@@ -405,13 +405,16 @@ impl GxserverEndpoint {
         timeout: Duration,
     ) -> Result<Value, String> {
         let url = format!("{}{path}", self.base_url);
-        let agent: ureq::Agent = crate::http_agent::config()
-            .http_status_as_error(false)
+        // CDXC:ServerDaemon 2026-12-08 WHY: a new agent per call opened (and on drop closed) one TCP
+        // connection per report and per chat-channel poll, about one a second per running session:
+        // ~11 new loopback connections a second on a busy computer, 2,000 sockets in TIME_WAIT and a
+        // /proc/net/tcp of 2,800 lines for every client's listener-owner check to read. One shared
+        // agent keeps its connections alive between calls; the time limit is set per request.
+        let mut req = crate::http_agent::answering_agent()
+            .post(&url)
+            .config()
             .timeout_global(Some(timeout))
             .build()
-            .into();
-        let mut req = agent
-            .post(&url)
             .header("Content-Type", "application/json")
             .header(
                 GXSERVER_PROTOCOL_HEADER,

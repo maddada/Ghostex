@@ -3,6 +3,10 @@
 ## Unreleased
 
 - **Lend a Browser tab to an agent:** the robot button in the Browser toolbar hands the tab you're looking at to a running agent, which then works in that tab with your logins. A row under the toolbar says which agent is using it, and Take back ends it.
+- **Ghostex explains itself:** hovering Autopilot, Boost, Workers, Resources, Subagents or Background above the chat box now says what it does, and a new one-page tour, "Ghostex in one minute", shows once after setup and stays in Help (on the phone, once after the first computer is added and in Settings).
+- **Settings stays still on hover:** pointing at a question row in the Sidebar look preview, or at an extension's card, no longer makes it grow or pushes the text over. The card's Edit and Remove buttons keep their place and only fade in.
+- **Drop a session beside the browser:** dragging a session from the sidebar onto the browser in the side panel now says "Drop to put <session name> beside the browser" while you hover, and letting go adds it as a new pane next to the browser, instead of doing nothing.
+- **Browser pages follow Ghostex's theme:** the browser's ⋯ menu has a new Appearance choice, Match Ghostex, and it is now the default: pages show their dark look while Ghostex is dark and their light look while it is light. If you already picked System, Light or Dark, that choice stays.
 - **Use VS Code settings says what it linked:** a line under the switch lists what came over from VS Code (settings, keyboard shortcuts, snippets, MCP servers, tasks), or says VS Code isn't on this computer. On Linux the switch now finds VS Code's settings in `~/.config`.
 
 - **Setup explains the macOS background notice:** on a Mac, the first setup screen now says macOS will show a notice that Ghostex can run in the background, that this is Ghostex's server keeping agents running when the window is closed, and that it can be turned off in Login Items.

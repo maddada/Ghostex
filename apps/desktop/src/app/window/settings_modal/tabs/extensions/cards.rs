@@ -358,11 +358,11 @@ pub(crate) fn grid_card(p: &SettingsPalette, spec: GridCardSpec) -> AnyElement {
             .flex_shrink_0()
             .items_center()
             .gap(px(2.0))
-            .overflow_hidden()
+            // The actions keep their room and only fade in, so the text beside them never
+            // narrows and rewraps when the pointer reaches the card.
             .when(!editing, |this| {
-                this.max_w(px(0.0))
-                    .opacity(0.0)
-                    .group_hover(group.clone(), |this| this.max_w(px(256.0)).opacity(1.0))
+                this.opacity(0.0)
+                    .group_hover(group.clone(), |this| this.opacity(1.0))
             })
             .children(spec.actions)
     });

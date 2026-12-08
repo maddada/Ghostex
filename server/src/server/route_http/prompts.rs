@@ -179,8 +179,10 @@ pub(super) async fn route_prompts_http(
         // Search by Prompt (desktop) and the phone's Find; `ghostex f` searches in its own process
         // and reports `prompt_find` `opened` itself (ghostex_cli/launchers.rs).
         "/api/searchAgentPrompts" => {
-            let response =
-                handle_search_agent_prompts_http(&state, endpoint.path, request_id, &body_json);
+            // Scans every agent's prompt history on disk: off the async workers.
+            let response = crate::server::blocking_section(|| {
+                handle_search_agent_prompts_http(&state, endpoint.path, request_id, &body_json)
+            });
             if response.response.status().is_success() {
                 crate::telemetry::feature_used(
                     "prompt_find",
@@ -190,19 +192,21 @@ pub(super) async fn route_prompts_http(
             }
             response
         }
-        "/api/readAgentPromptText" => {
+        "/api/readAgentPromptText" => crate::server::blocking_section(|| {
             handle_read_agent_prompt_text_http(&state, endpoint.path, request_id, &body_json)
-        }
-        "/api/toggleAgentPromptFavorite" => {
+        }),
+        "/api/toggleAgentPromptFavorite" => crate::server::blocking_section(|| {
             handle_toggle_agent_prompt_favorite_http(&state, endpoint.path, request_id, &body_json)
-        }
+        }),
         "/api/resolveAgentPromptLaunch" => {
-            let response = handle_resolve_agent_prompt_launch_http(
-                &state,
-                endpoint.path,
-                request_id,
-                &body_json,
-            );
+            let response = crate::server::blocking_section(|| {
+                handle_resolve_agent_prompt_launch_http(
+                    &state,
+                    endpoint.path,
+                    request_id,
+                    &body_json,
+                )
+            });
             if response.response.status().is_success() {
                 crate::telemetry::feature_used(
                     "prompt_find",

@@ -33,12 +33,14 @@ pub(crate) async fn handle_session_chat_queue_http(
         )
         .await
         {
-            return match crate::session_chat_queue::handle_session_chat_queue_endpoint(
-                &state.paths,
-                state.metadata.server_id.as_str(),
-                "/api/readSessionChatQueue",
-                &params,
-            ) {
+            return match crate::server::blocking_section(|| {
+                crate::session_chat_queue::handle_session_chat_queue_endpoint(
+                    &state.paths,
+                    state.metadata.server_id.as_str(),
+                    "/api/readSessionChatQueue",
+                    &params,
+                )
+            }) {
                 Ok(result) => routed_json(
                     Some(endpoint_path),
                     StatusCode::OK,
@@ -81,12 +83,16 @@ pub(crate) async fn handle_session_chat_queue_http(
         )
         .await;
     }
-    match crate::session_chat_queue::handle_session_chat_queue_endpoint(
-        &state.paths,
-        state.metadata.server_id.as_str(),
-        &endpoint_path,
-        &params,
-    ) {
+    // The queue and draft rows are SQLite reads and writes (`setSessionChatDraft` alone is several
+    // a second while someone types): off the async workers (`blocking_section`).
+    match crate::server::blocking_section(|| {
+        crate::session_chat_queue::handle_session_chat_queue_endpoint(
+            &state.paths,
+            state.metadata.server_id.as_str(),
+            &endpoint_path,
+            &params,
+        )
+    }) {
         Ok(result) => {
             /*
             Every mutation restates the queue to the session's other followers,
@@ -94,7 +100,13 @@ pub(crate) async fn handle_session_chat_queue_http(
             anyone re-reading.
             */
             if result.broadcast {
-                broadcast_session_chat_queue_state(state, &result.project_id, &result.session_id);
+                crate::server::blocking_section(|| {
+                    broadcast_session_chat_queue_state(
+                        state,
+                        &result.project_id,
+                        &result.session_id,
+                    )
+                });
             }
             // Retry on a row of a sleeping session wakes it (CDXC:SessionChat 2026-10-29 in
             // session_chat_send_wake.rs).

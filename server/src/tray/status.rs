@@ -190,19 +190,25 @@ fn connected_computers(now: i64) -> (Vec<Value>, u32, u32) {
 /// sessions.
 pub(crate) async fn tray_status(state: &AppState) -> Result<Value, String> {
     let now = chrono::Utc::now().timestamp_millis();
-    let rows = {
-        let db = open_gxserver_database(&state.paths).map_err(|error| error.to_string())?;
-        let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
-        let projects = repository.list_projects().map_err(|error| error.message)?;
-        let sessions = repository
-            .list_sessions_excluding_stopped(None)
-            .map_err(|error| error.message)?;
-        crate::live_activity::runtime::rows_of(&projects, &sessions, now).0
-    };
-    let here = grouped(&rows);
-    let (computers, working_elsewhere, needs_you_elsewhere) = connected_computers(now);
-    let start_at_login =
-        crate::computer_startup::ComputerStartupSettings::read(&state.paths).start_server;
+    // Every project and live session row, read every 2.5 s while the tray is up: off the async
+    // workers (`blocking_section`), which it held for about 175 ms each time.
+    let (here, (computers, working_elsewhere, needs_you_elsewhere), start_at_login) =
+        crate::server::blocking_section(|| -> Result<_, String> {
+            let rows = {
+                let db = open_gxserver_database(&state.paths).map_err(|error| error.to_string())?;
+                let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+                let projects = repository.list_projects().map_err(|error| error.message)?;
+                let sessions = repository
+                    .list_sessions_excluding_stopped(None)
+                    .map_err(|error| error.message)?;
+                crate::live_activity::runtime::rows_of(&projects, &sessions, now).0
+            };
+            Ok((
+                grouped(&rows),
+                connected_computers(now),
+                crate::computer_startup::ComputerStartupSettings::read(&state.paths).start_server,
+            ))
+        })?;
     Ok(json!({
         "version": GXSERVER_VERSION,
         "working": here.working + working_elsewhere,

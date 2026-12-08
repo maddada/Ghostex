@@ -275,39 +275,60 @@ fn trusted_uid(listener_uid: u32, own_uid: u32) -> bool {
 /// Who listens on `port` according to one /proc/net/tcp or /proc/net/tcp6 table.
 #[cfg(any(target_os = "linux", test))]
 fn owner_in_proc_net_tcp(table: &str, port: u16, own_uid: u32) -> Owner {
+    owner_among_listeners(
+        table.lines().skip(1).filter_map(|line| {
+            // sl local_address rem_address st tx:rx tr:when retrnsmt uid ...
+            let mut fields = line.split_whitespace();
+            let local = fields.nth(1)?;
+            let state = fields.nth(1)?;
+            let owner_uid = fields.nth(3)?;
+            if state != "0A" {
+                return None;
+            }
+            let local_port = local
+                .rsplit_once(':')
+                .and_then(|(_, hex)| u16::from_str_radix(hex, 16).ok())?;
+            // A uid that does not read is nobody we trust.
+            Some((local_port, owner_uid.parse::<u32>().unwrap_or(u32::MAX)))
+        }),
+        port,
+        own_uid,
+    )
+}
+
+/// Who listens on `port`, given every listening socket as `(port, uid)`.
+#[cfg(any(target_os = "linux", test))]
+fn owner_among_listeners(
+    listeners: impl IntoIterator<Item = (u16, u32)>,
+    port: u16,
+    own_uid: u32,
+) -> Owner {
     let mut owner = Owner::Nobody;
-    for line in table.lines().skip(1) {
-        let fields: Vec<&str> = line.split_whitespace().collect();
-        // sl local_address rem_address st tx:rx tr:when retrnsmt uid ...
-        let (Some(local), Some(state), Some(owner_uid)) =
-            (fields.get(1), fields.get(3), fields.get(7))
-        else {
-            continue;
-        };
-        if *state != "0A" {
-            continue;
-        }
-        let Some(local_port) = local
-            .rsplit_once(':')
-            .and_then(|(_, hex)| u16::from_str_radix(hex, 16).ok())
-        else {
-            continue;
-        };
+    for (local_port, listener_uid) in listeners {
         if local_port != port {
             continue;
         }
-        match owner_uid.parse::<u32>() {
-            Ok(listener_uid) if trusted_uid(listener_uid, own_uid) => owner = Owner::Ours(None),
-            _ => return Owner::Other,
+        if !trusted_uid(listener_uid, own_uid) {
+            return Owner::Other;
         }
+        owner = Owner::Ours(None);
     }
     owner
 }
 
+/// CDXC:ServerDaemon 2026-12-08 WHY: reading /proc/net/tcp listed every socket on the computer,
+/// TIME_WAIT ones included: 2,800 lines (424 KB) and 13.6 ms per check on a busy computer, on every
+/// request of every client, about half a second of kernel time a second. The kernel's socket
+/// diagnostics answer for listening sockets only (about 50), with the same owner uid. The verdict
+/// is still taken fresh on every call (no time-based trust, see the module comment); the tables are
+/// read only when netlink is unavailable (a sandbox that forbids it).
 #[cfg(target_os = "linux")]
 fn listener_owner(port: u16, _known_pid: Option<u32>) -> Owner {
     // SAFETY: geteuid has no preconditions.
     let uid = unsafe { libc::geteuid() };
+    if let Some(listeners) = netlink::tcp_listeners() {
+        return owner_among_listeners(listeners, port, uid);
+    }
     let mut owner = Owner::Nobody;
     for table in ["/proc/net/tcp", "/proc/net/tcp6"] {
         match std::fs::read_to_string(table).map(|text| owner_in_proc_net_tcp(&text, port, uid)) {
@@ -317,6 +338,138 @@ fn listener_owner(port: u16, _known_pid: Option<u32>) -> Owner {
         }
     }
     owner
+}
+
+#[cfg(target_os = "linux")]
+mod netlink {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+
+    /// `SOCK_DIAG_BY_FAMILY` (linux/sock_diag.h).
+    const SOCK_DIAG_BY_FAMILY: u16 = 20;
+    /// `TCP_LISTEN` in the kernel's TCP state numbering.
+    const TCP_LISTEN: u32 = 10;
+    const NLMSG_HEADER: usize = 16;
+    /// `sizeof(struct inet_diag_req_v2)`.
+    const REQUEST_BODY: usize = 56;
+    /// Offsets in `struct inet_diag_msg`: `id.idiag_sport` (big-endian) and `idiag_uid`.
+    const MSG_SPORT: usize = 4;
+    const MSG_UID: usize = 64;
+    const MSG_MIN: usize = 72;
+
+    /// Every listening TCP socket (IPv4 and IPv6) as `(port, uid)`, or `None` when the kernel's
+    /// socket diagnostics could not be read whole.
+    pub(super) fn tcp_listeners() -> Option<Vec<(u16, u32)>> {
+        // SAFETY: plain socket call; the descriptor is owned right away.
+        let raw = unsafe {
+            libc::socket(
+                libc::AF_NETLINK,
+                libc::SOCK_DGRAM | libc::SOCK_CLOEXEC,
+                libc::NETLINK_SOCK_DIAG,
+            )
+        };
+        if raw < 0 {
+            return None;
+        }
+        // SAFETY: `raw` is a fresh descriptor nobody else owns.
+        let socket = unsafe { OwnedFd::from_raw_fd(raw) };
+        let timeout = libc::timeval {
+            tv_sec: 1,
+            tv_usec: 0,
+        };
+        // SAFETY: `timeout` is a valid timeval of the size given.
+        unsafe {
+            libc::setsockopt(
+                socket.as_raw_fd(),
+                libc::SOL_SOCKET,
+                libc::SO_RCVTIMEO,
+                &timeout as *const _ as *const libc::c_void,
+                std::mem::size_of::<libc::timeval>() as libc::socklen_t,
+            );
+        }
+        let mut listeners = Vec::new();
+        for (sequence, family) in [(1u32, libc::AF_INET), (2, libc::AF_INET6)] {
+            dump(&socket, sequence, family as u8, &mut listeners)?;
+        }
+        Some(listeners)
+    }
+
+    fn dump(
+        socket: &OwnedFd,
+        sequence: u32,
+        family: u8,
+        listeners: &mut Vec<(u16, u32)>,
+    ) -> Option<()> {
+        let mut request = [0u8; NLMSG_HEADER + REQUEST_BODY];
+        let flags = (libc::NLM_F_REQUEST | libc::NLM_F_DUMP) as u16;
+        request[0..4].copy_from_slice(&((NLMSG_HEADER + REQUEST_BODY) as u32).to_ne_bytes());
+        request[4..6].copy_from_slice(&SOCK_DIAG_BY_FAMILY.to_ne_bytes());
+        request[6..8].copy_from_slice(&flags.to_ne_bytes());
+        request[8..12].copy_from_slice(&sequence.to_ne_bytes());
+        request[NLMSG_HEADER] = family;
+        request[NLMSG_HEADER + 1] = libc::IPPROTO_TCP as u8;
+        request[NLMSG_HEADER + 4..NLMSG_HEADER + 8]
+            .copy_from_slice(&(1u32 << TCP_LISTEN).to_ne_bytes());
+        // SAFETY: an all-zero sockaddr_nl addresses the kernel.
+        let mut kernel: libc::sockaddr_nl = unsafe { std::mem::zeroed() };
+        kernel.nl_family = libc::AF_NETLINK as libc::sa_family_t;
+        // SAFETY: the buffer and address are valid for the sizes given.
+        let sent = unsafe {
+            libc::sendto(
+                socket.as_raw_fd(),
+                request.as_ptr() as *const libc::c_void,
+                request.len(),
+                0,
+                &kernel as *const _ as *const libc::sockaddr,
+                std::mem::size_of::<libc::sockaddr_nl>() as libc::socklen_t,
+            )
+        };
+        if sent != request.len() as isize {
+            return None;
+        }
+        let mut buffer = vec![0u8; 32 * 1024];
+        loop {
+            // SAFETY: `buffer` holds `buffer.len()` writable bytes.
+            let received = unsafe {
+                libc::recv(
+                    socket.as_raw_fd(),
+                    buffer.as_mut_ptr() as *mut libc::c_void,
+                    buffer.len(),
+                    0,
+                )
+            };
+            if received <= 0 {
+                return None;
+            }
+            let mut message = &buffer[..received as usize];
+            while message.len() >= NLMSG_HEADER {
+                let length = u32::from_ne_bytes(message[0..4].try_into().ok()?) as usize;
+                let kind = u16::from_ne_bytes(message[4..6].try_into().ok()?);
+                let reply_sequence = u32::from_ne_bytes(message[8..12].try_into().ok()?);
+                if length < NLMSG_HEADER || length > message.len() {
+                    return None;
+                }
+                if reply_sequence == sequence {
+                    match i32::from(kind) {
+                        libc::NLMSG_DONE => return Some(()),
+                        libc::NLMSG_ERROR => return None,
+                        _ if kind == SOCK_DIAG_BY_FAMILY => {
+                            let body = &message[NLMSG_HEADER..length];
+                            if body.len() < MSG_MIN {
+                                return None;
+                            }
+                            let port = u16::from_be_bytes([body[MSG_SPORT], body[MSG_SPORT + 1]]);
+                            let uid =
+                                u32::from_ne_bytes(body[MSG_UID..MSG_UID + 4].try_into().ok()?);
+                            listeners.push((port, uid));
+                        }
+                        _ => {}
+                    }
+                }
+                let aligned = (length + 3) & !3;
+                message = message.get(aligned..).unwrap_or(&[]);
+            }
+        }
+    }
 }
 
 #[cfg(target_os = "macos")]

@@ -93,7 +93,11 @@ pub(crate) fn refresh_gpui_visual_settings(
     settings: &shared_settings::SharedSidebarSettingsSnapshot,
 ) {
     let object = settings.object();
-    CHROME_LIGHT_APPEARANCE.store(sidebar_uses_light_theme(object), Ordering::Relaxed);
+    let light = sidebar_uses_light_theme(object);
+    if CHROME_LIGHT_APPEARANCE.swap(light, Ordering::Relaxed) != light {
+        // Browser pages on Match Ghostex take the new light or dark look, open ones too.
+        cef::refresh_browser_page_appearances();
+    }
     apply_theme_roles(object);
     SHOW_ACTIVE_PANE_OUTLINE.store(
         object
