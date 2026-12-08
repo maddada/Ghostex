@@ -206,6 +206,9 @@ impl GhostexGpuiApp {
             .border_color(browser_pane_border_color_for_state(border_state))
             .bg(workspace_terminal_placeholder_color())
             .child(self.render_browser_toolbar(pane_id, cx))
+            .when_some(self.render_browser_lend_bar(leaf, cx), |this, lend_bar| {
+                this.child(lend_bar)
+            })
             .when_some(
                 self.render_browser_media_permission_bar(leaf, cx),
                 |this, permission_bar| this.child(permission_bar),

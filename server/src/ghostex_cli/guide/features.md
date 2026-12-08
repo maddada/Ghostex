@@ -446,7 +446,14 @@ view from the strip.
   (Cmd+Shift+E) sends Open, Always and later agent pages to your default
   browser instead. The switch is Settings > Browser > Agents open pages in, and
   Always is Let agents open and switch pages without asking, which only you can
-  turn on. The phone's toast has the same switch and Always. Its tabs sit in the view panel's tab strip, in
+  turn on. The phone's toast has the same switch and Always.
+  **Lend to Agent** (the robot button in the Browser toolbar) hands the tab you
+  are looking at to one running agent on this computer: pick it from the list,
+  and that agent is told the tab and its browser tools drive it, signed in as
+  you. A row under the toolbar says which agent is using the tab, and **Take
+  back** ends it, after which the agent can no longer reach the tab. Each tab is
+  lent to one agent at a time, and each agent holds one lent tab. Without a lent
+  tab, an agent's tools reach only its own project's Browser tabs. Its tabs sit in the view panel's tab strip, in
   the same row as the view tabs, and stay there while you are in another view, so clicking one comes
   back to Browser with that tab in front. Each tab shows its page icon and
   title, closes with its own x or a middle click, and drags anywhere along the

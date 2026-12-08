@@ -47,6 +47,7 @@ pub(crate) mod browser_pane;
 pub(crate) mod browser_parked_runtime;
 pub(crate) mod browser_profile_settings;
 pub(crate) mod browser_site_requests;
+pub(crate) mod browser_tab_lend;
 pub(crate) mod canvas;
 pub(crate) mod cef_deferred_startup;
 pub(crate) mod chrome_input_focus;

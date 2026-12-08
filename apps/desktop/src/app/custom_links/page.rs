@@ -382,7 +382,7 @@ impl GhostexGpuiApp {
                     self.show_custom_link_profile_menu(bounds, window, cx);
                 }
             }
-            BrowserToolbarAction::ResetMediaPermissions => {}
+            BrowserToolbarAction::ResetMediaPermissions | BrowserToolbarAction::LendToAgent => {}
             BrowserToolbarAction::OpenExternally => self.open_custom_link_page_externally(),
         }
         cx.notify();
