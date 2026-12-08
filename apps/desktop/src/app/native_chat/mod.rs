@@ -32,6 +32,7 @@ mod box_picker;
 mod cards;
 mod carry_attachments;
 mod catch_up;
+mod catch_up_page;
 mod chat_hotkeys;
 mod chat_pills;
 mod chief_welcome;

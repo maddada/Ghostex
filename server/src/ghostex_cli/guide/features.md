@@ -5671,13 +5671,17 @@ version of the Projects features in Cursor and Claude Code.
   gray number of their own (left out first when the bar is short). Open, the
   header shows only **Inbox**, since each section counts itself. **Catch up**,
   the first row of the open Inbox (and the first item of the header's **⋯** menu
-  while it is folded), goes through everything one at a time: each status as a card with its
-  thread, its picture, its title and when it was sent; press → or **Read** (swipe
-  right on the phone) to read it, ← or **Later** (swipe left) to keep it in the
-  Inbox, **Undo** (Z) takes back the last one, and Enter opens the page. After the
-  statuses a card says how many asks wait, with **Go to the asks** and **Stop
-  here**; each ask then opens full size with a thin Catch up strip (**Later**,
-  **Stop**), and answering it moves on to the next. **All caught up** lists what
+  while it is folded), goes through everything one at a time in a card centered
+  over the window (the whole screen on the phone). Along its top a strip shows the
+  cards still to come, the current one marked; click one to jump to it. Each status
+  shows its Live page itself, to read and scroll right there (on the phone, tap
+  **Open page**); press → or **Read** (swipe right on the phone) to read it, ← or
+  **Later** (swipe left) to keep it in the Inbox, **Undo** (Z) takes back the last
+  one, and Enter (**Pop out**) opens the page in its own window. After the statuses
+  a card says how many asks wait, with **Go to the asks** and **Stop here**; an ask
+  that is a Live page shows inside the same card to answer there, any other ask
+  opens full size with a thin Catch up strip (**Later**, **Stop**), and answering
+  it moves on to the next. Escape or a click outside the card closes Catch up. **All caught up** lists what
   you kept for later and closes itself after two seconds. Under Statuses,
   **In progress** with its count lists the work running now and the Live pages you
   asked for that are not ready yet (a Live page carries a **Page** tag): click it (tap it on the phone) for each page's title, what you asked
