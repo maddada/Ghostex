@@ -778,23 +778,24 @@ impl Render for GhostexGpuiApp {
                         this
                     }),
             )
-            // Under the light line macOS draws along the window's top, so the two mix to the
-            // frame's line colour (`FRAME_LINE_MAC_TOP_UNDERLAY_RGB`). Painted chrome only: no id
-            // and no listener, so it takes no clicks from the drag region or the lights' row.
+            // Under the light line macOS draws round the window's edge (top, left, right and
+            // bottom), so the two mix to the frame's line colour (`FRAME_LINE_MAC_TOP_UNDERLAY_RGB`).
+            // Painted chrome only: no id and no listener, so they take no clicks from the drag
+            // region, the lights' row or the panes beside them.
             .when(
                 cfg!(all(target_os = "macos", not(ghostex_web)))
                     && !self.main_window_fullscreen
                     && !chrome_uses_light_appearance(),
                 |this| {
-                    this.child(
+                    let underlay = || {
                         div()
                             .absolute()
-                            .top_0()
-                            .left_0()
-                            .right_0()
-                            .h(px(1.0))
-                            .bg(gpui::rgb(FRAME_LINE_MAC_TOP_UNDERLAY_RGB)),
-                    )
+                            .bg(gpui::rgb(FRAME_LINE_MAC_TOP_UNDERLAY_RGB))
+                    };
+                    this.child(underlay().top_0().left_0().right_0().h(px(1.0)))
+                        .child(underlay().bottom_0().left_0().right_0().h(px(1.0)))
+                        .child(underlay().top_0().bottom_0().left_0().w(px(1.0)))
+                        .child(underlay().top_0().bottom_0().right_0().w(px(1.0)))
                 },
             )
             // Hides the sidebar extensions' web pages whose block this frame did not paint whole

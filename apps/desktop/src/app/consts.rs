@@ -91,8 +91,9 @@ pub(crate) const FRAME_LINE_DARK_RGB: u32 = 0x1e1e1e;
 /// The window frame's lines in light mode (`FRAME_LINE_DARK_RGB`).
 pub(crate) const FRAME_LINE_LIGHT_RGB: u32 = 0xe5e5e5;
 
-/// macOS, dark mode, outside full screen: the colour of the window's top point row, under the
-/// light edge line macOS draws over it, so the two mix to about `FRAME_LINE_DARK_RGB`.
+/// macOS, dark mode, outside full screen: the colour of the window's outer point rows and
+/// columns (top, left, right, bottom), under the light edge line macOS draws over them, so the
+/// two mix to about `FRAME_LINE_DARK_RGB`.
 ///
 /// CDXC:Workarea 2026-12-09 WHY:
 /// macOS draws its line over the window's own top row as white at about 8.5% (measured on the user's picture: #1D1F21 over #06080B and #1F2023 over #0B0D10, 8% to 9%), so Ghostex cannot make it opaque, only choose what lies under it. Neutral #090909 under 8.5% white comes out at #1E1E1E (#1D1D1D to #1F1F1F across the measured range) over glass, art and opaque themes alike. Light mode and full screen get no such line from macOS, so they paint nothing there.
