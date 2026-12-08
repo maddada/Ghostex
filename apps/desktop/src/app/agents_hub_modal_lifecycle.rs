@@ -22,7 +22,8 @@ pub(crate) enum AgentsHubTarget {
 
 impl GhostexGpuiApp {
     /// Opens the Hub for the `agentsHub` modal's open message. `initialTab` picks the first tab
-    /// (the React host never sent it, so the Hub opens on MDs as the React one did).
+    /// (the React host never sent it, so the Hub opens on MDs as the React one did), and
+    /// `initialAgent` an Agent Sync agent whose card to show.
     pub(crate) fn open_gpui_agents_hub_modal(
         &mut self,
         message: &serde_json::Value,
@@ -46,6 +47,12 @@ impl GhostexGpuiApp {
                 .get("initialSkillPath")
                 .and_then(serde_json::Value::as_str)
                 .filter(|path| !path.is_empty())
+                .map(str::to_string),
+            initial_agent: message
+                .get("initialAgent")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|agent| !agent.is_empty())
                 .map(str::to_string),
             word_wrap: crate::app::native_docs::storage::read_word_wrap(),
             embedded: false,
@@ -77,6 +84,7 @@ impl GhostexGpuiApp {
             initial_tab: AgentsHubTab::Mds,
             initial_skill: None,
             initial_skill_path: None,
+            initial_agent: None,
             word_wrap: crate::app::native_docs::storage::read_word_wrap(),
             embedded: true,
         };

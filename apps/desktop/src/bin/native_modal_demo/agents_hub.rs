@@ -398,6 +398,9 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
         // `skill:<name>` opens the Hub on that skill, as the Session details panel's skill rows do.
         initial_skill: state.strip_prefix("skill:").map(str::to_string),
         initial_skill_path: None,
+        // `syncagent:<id>` opens Agent Sync on that agent's card, as Settings > Agents' Skills
+        // button does.
+        initial_agent: state.strip_prefix("syncagent:").map(str::to_string),
         word_wrap: state == "wrap",
         embedded: false,
     };

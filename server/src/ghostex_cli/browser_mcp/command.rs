@@ -326,6 +326,7 @@ Which page the tools drive:
   Without a pageId the tools drive this agent's own page: the one it selected or used last (remembered across gx browser mcp runs), else the one it last opened with gx browser open, else the page in front of its project's Browser.
   They only ever pick from the agent's project (the folder it runs in, like browser open, else its session's project; --project-path or --project-id choose another). ghostex_list_pages lists that project's pages.
   Switching tabs in Ghostex by hand does not move the agent to another page. Pass a pageId to drive any other page; with no page of its own the tools say so instead of using someone else's tab.
+  A tab the user lends you (Lend to Agent in the Browser toolbar) comes first while it is lent, even when it belongs to another project; ghostex_list_pages marks it "lent". You are told its page id when it is lent, and the tools stop reaching it when the user takes it back.
 
 MCP tools exposed to the agent:
 {mcp_tools}
