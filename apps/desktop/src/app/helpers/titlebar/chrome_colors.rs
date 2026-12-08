@@ -187,7 +187,7 @@ pub(crate) fn popup_menu_surface() -> Hsla {
 }
 
 /// The corner radius of a header dropdown's panel and of the window that blurs behind it.
-pub(crate) const POPUP_MENU_RADIUS: f32 = 8.0;
+pub(crate) const POPUP_MENU_RADIUS: f32 = crate::app::window::native_modal_kit::UI_RADIUS_PANEL;
 
 /// The whole frame of a header dropdown: [`popup_menu_surface`], the menus' hairline
 /// ([`titlebar_popup_menu_border_color`]) and [`POPUP_MENU_RADIUS`]. The Commit dropdown and every

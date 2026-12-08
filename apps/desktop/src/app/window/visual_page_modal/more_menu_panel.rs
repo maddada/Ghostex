@@ -19,7 +19,7 @@ pub(crate) const SUBMENU_WIDTH: f32 = 150.0;
 const MENU_PADDING: f32 = 6.0;
 /// The panels' corners, which their host windows take too (`frosted_host.rs`
 /// `PAGE_WINDOW_MENU_HOST_RADIUS`).
-pub(crate) const MENU_RADIUS: f32 = 12.0;
+pub(crate) const MENU_RADIUS: f32 = crate::app::window::native_modal_kit::UI_RADIUS_PANEL;
 pub(crate) const ROW_HEIGHT: f32 = 32.0;
 const TITLE_HEIGHT: f32 = 44.0;
 const HEADING_HEIGHT: f32 = 24.0;
@@ -305,7 +305,7 @@ pub(crate) fn panel(
                         .items_center()
                         .px(px(ROW_PADDING_X))
                         .gap(px(8.0))
-                        .rounded(px(8.0))
+                        .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
                         .cursor_pointer()
                         .hover(move |style| style.bg(hover));
                     if open == Some(index) {

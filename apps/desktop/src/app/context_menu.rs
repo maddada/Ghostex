@@ -744,7 +744,7 @@ impl GpuiContextMenu {
                             .items_center()
                             .justify_center()
                             .size(px(22.0))
-                            .rounded(px(5.0))
+                            .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
                             .opacity(0.7)
                             .hover(|button| button.opacity(1.0).bg(titlebar_button_hover_color()))
                             .child(titlebar_svg_icon(

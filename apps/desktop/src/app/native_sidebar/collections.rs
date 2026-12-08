@@ -100,7 +100,7 @@ impl GhostexGpuiApp {
                 .on_prepaint(super::menus::record_menu_owner(&owner))
                 .bg(color.opacity(0.18))
                 .hover(|row| row.bg(color.opacity(0.22)))
-                .when(active, |row| row.bg(appearance.selected).rounded(px(5.0 * scale)).child(super::decorations::selected_outline(appearance)))
+                .when(active, |row| row.bg(appearance.selected).rounded(px(super::appearance::SIDEBAR_ROW_RADIUS * scale)).child(super::decorations::selected_outline(appearance)))
                 .when(drop_inside, |row| row.bg(color.opacity(0.28)))
                 .child(name)
                 .when(collection.collapsed && collection.working_count > 0, |row| row.child(div().text_size(px(10.0 * scale)).text_color(rgb(super::status::WORKING_COLOR)).child(collection.working_count.to_string())))

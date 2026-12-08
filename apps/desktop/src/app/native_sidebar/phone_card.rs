@@ -467,7 +467,7 @@ impl GhostexGpuiApp {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded(px(5.0 * scale))
+                    .rounded(px(super::appearance::SIDEBAR_ROW_RADIUS * scale))
                     .cursor_pointer()
                     .hover(|button| button.bg(appearance.hover))
                     .tooltip(|window, cx| {

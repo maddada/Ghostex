@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **One look for corners, hover and focus:** the sidebar, tabs, Settings, menus and the chat now share three corner sizes (small for tabs, rows and menu items, medium for menus, cards and dialogs, large for the chat box and bubbles), every Settings row lights up the same way when you point at it, and the Settings search field shows the same focus ring as the chat box. On the computer, the web and the phone.
 - **Settings stays still on hover:** pointing at a question row in the Sidebar look preview, or at an extension's card, no longer makes it grow or pushes the text over. The card's Edit and Remove buttons keep their place and only fade in.
 - **Drop a session beside the browser:** dragging a session from the sidebar onto the browser in the side panel now says "Drop to put <session name> beside the browser" while you hover, and letting go adds it as a new pane next to the browser, instead of doing nothing.
 - **Browser pages follow Ghostex's theme:** the browser's ⋯ menu has a new Appearance choice, Match Ghostex, and it is now the default: pages show their dark look while Ghostex is dark and their light look while it is light. If you already picked System, Light or Dark, that choice stays.

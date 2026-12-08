@@ -1226,7 +1226,9 @@ impl GhostexGpuiApp {
             let backdrop = (!frosted)
                 .then(|| {
                     crate::app::helpers::floating_glass_backdrop(
-                        gpui::Corners::all(px(8.0 * scale)),
+                        gpui::Corners::all(px(
+                            crate::app::window::native_modal_kit::UI_RADIUS_PANEL * scale,
+                        )),
                         surface,
                         light,
                     )
@@ -1265,7 +1267,9 @@ impl GhostexGpuiApp {
                 .p(px(6.0 * scale))
                 .when(!searchable, |content| {
                     content
-                        .rounded(px(8.0 * scale))
+                        .rounded(px(
+                            crate::app::window::native_modal_kit::UI_RADIUS_PANEL * scale
+                        ))
                         .border_1()
                         .border_color(titlebar_popup_menu_border_color())
                         .bg(surface)
@@ -1877,7 +1881,9 @@ impl GhostexGpuiApp {
                                 })
                                 .occlude()
                                 .relative()
-                                .rounded(px(8.0 * scale))
+                                .rounded(px(
+                                    crate::app::window::native_modal_kit::UI_RADIUS_PANEL * scale
+                                ))
                                 .border_1()
                                 .border_color(titlebar_popup_menu_border_color())
                                 .bg(surface)

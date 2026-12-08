@@ -1100,7 +1100,7 @@ impl NativeChatView {
                 .min_w_0()
                 .when(!maximized, |this| this.mt(px(lead_in * s)))
                 .child(suggestion_anchor)
-                .rounded(px(22.0 * s))
+                .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_CHAT * s))
                 .border_1()
                 .border_color(p.composer_border)
                 // A sidebar session row held over the box shows where its link goes: the box

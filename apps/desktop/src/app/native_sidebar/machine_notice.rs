@@ -171,7 +171,7 @@ impl GhostexGpuiApp {
                             .size(px(20.0 * scale))
                             .mr(px(-4.0 * scale))
                             .justify_center()
-                            .rounded(px(5.0 * scale))
+                            .rounded(px(super::appearance::SIDEBAR_ROW_RADIUS * scale))
                             .cursor_pointer()
                             .hover(|button| button.bg(appearance.hover))
                             .child(titlebar_svg_icon(

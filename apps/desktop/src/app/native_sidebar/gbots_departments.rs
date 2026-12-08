@@ -92,7 +92,7 @@ impl GhostexGpuiApp {
             .gap(px(5.0 * scale))
             .text_size(px(11.5 * scale))
             .text_color(chrome_color(0xd8d8d8, 0x292929).opacity(0.42))
-            .rounded(px(5.0 * scale))
+            .rounded(px(super::appearance::SIDEBAR_ROW_RADIUS * scale))
             .hover(|row| {
                 row.bg(chrome_ink().opacity(0.06))
                     .text_color(chrome_color(0xd8d8d8, 0x292929).opacity(0.62))

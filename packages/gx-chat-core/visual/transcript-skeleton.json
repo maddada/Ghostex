@@ -4,7 +4,7 @@
   "barHeight": 10,
   "barGap": 12,
   "bubbleHeight": 60,
-  "bubbleRadius": 16,
+  "bubbleRadius": 18,
   "tint": 0.12,
   "pulseMs": 1400,
   "pulseMinOpacity": 0.5,

@@ -158,7 +158,9 @@ impl GhostexGpuiApp {
             .occlude()
             .p(scaled(PANEL_PADDING))
             .gap(scaled(ROW_GAP))
-            .rounded(scaled(8.0))
+            .rounded(scaled(
+                crate::app::window::native_modal_kit::UI_RADIUS_PANEL,
+            ))
             .border_1()
             .border_color(titlebar_popup_menu_border_color())
             .bg(if frosted {

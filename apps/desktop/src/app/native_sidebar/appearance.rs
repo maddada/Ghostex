@@ -3,6 +3,10 @@ use serde_json::Value;
 
 use crate::app::helpers::*;
 
+/// The corner of the sidebar's rows, cards and small buttons, before the zoom: the UI scale's
+/// small corner.
+pub(crate) const SIDEBAR_ROW_RADIUS: f32 = crate::app::window::native_modal_kit::UI_RADIUS_SMALL;
+
 /// The sidebar's text size, before the zoom.
 pub(crate) const SIDEBAR_TEXT_SIZE: f32 = 15.55;
 

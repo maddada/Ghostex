@@ -213,7 +213,7 @@ pub(crate) fn multi_selected_outline(scale: f32) -> AnyElement {
     div()
         .absolute()
         .inset_0()
-        .rounded(px(5.0 * scale))
+        .rounded(px(super::appearance::SIDEBAR_ROW_RADIUS * scale))
         .border_1()
         .border_color(rgb(0x2f8cff))
         .into_any_element()
@@ -227,13 +227,13 @@ fn outline(appearance: &SidebarAppearance, outline: gpui::Hsla) -> AnyElement {
         move |bounds, _, window, _| {
             window.paint_quad(gpui::quad(
                 bounds,
-                px(5.0 * scale),
+                px(super::appearance::SIDEBAR_ROW_RADIUS * scale),
                 gpui::transparent_black(),
                 px(1.0),
                 outline,
                 gpui::BorderStyle::Solid,
             ));
-            let inset = px(5.0 * scale);
+            let inset = px(super::appearance::SIDEBAR_ROW_RADIUS * scale);
             let line = gpui::Bounds {
                 origin: gpui::point(bounds.left() + inset, bounds.top() + px(1.0)),
                 size: gpui::size((bounds.size.width - inset * 2.0).max(px(0.0)), px(1.0)),

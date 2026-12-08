@@ -105,7 +105,7 @@ impl GhostexGpuiApp {
                                     .pl(px(26.0 * scale))
                                     .flex()
                                     .items_center()
-                                    .rounded(px(5.0 * scale))
+                                    .rounded(px(super::appearance::SIDEBAR_ROW_RADIUS * scale))
                                     .hover(|row| row.bg(appearance.hover))
                                     .relative()
                                     .child(label)

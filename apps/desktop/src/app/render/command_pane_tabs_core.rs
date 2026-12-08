@@ -571,6 +571,7 @@ impl GhostexGpuiApp {
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(command_pane_tab_title_text_color(is_active, is_sleeping))
             .cursor_default()
+            .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
             .bg(command_pane_tab_background_color(is_active, is_sleeping))
             .managed_tooltip_with_placement(ManagedTooltipPlacement::Right, move |window, cx| {
                 Tooltip::new(tab_tooltip.clone()).build(window, cx)
