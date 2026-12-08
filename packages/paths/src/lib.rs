@@ -22,6 +22,7 @@ pub mod shell_path_line;
 pub mod tailcat;
 pub mod tailcat_forward;
 pub mod tool_path;
+pub mod vscode_user_config;
 pub mod windows_gxserver_port;
 pub mod windows_tray_pause;
 

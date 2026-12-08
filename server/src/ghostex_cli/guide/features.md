@@ -406,8 +406,11 @@ view from the strip.
 - **VS Code**: the built-in VS Code based editor (code-server). Opens files from
   chat links, `ghostex edit <file>`, and Open In. `ghostex edit` opens a file in
   its project's VS Code view, and a file that is in no project in the VS Code
-  view of the project on screen, without adding a project. Optional Use VS Code settings
-  reuses the local VS Code configuration. VS Code shows one window per project;
+  view of the project on screen, without adding a project. Use VS Code settings
+  (on by default) links this computer's VS Code settings, keyboard shortcuts,
+  snippets, MCP servers and tasks into it; the line under the switch says which
+  were found, or that VS Code isn't on this computer. Extensions don't come over.
+  VS Code shows one window per project;
   turn on Open VS Code windows as tabs (Settings > Files & Links > Editor,
   advanced) and a window VS Code opens (File > New Window, a folder or workspace
   opened in a new window, or the + after the window tabs) becomes another window
