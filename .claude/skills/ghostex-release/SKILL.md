@@ -318,8 +318,12 @@ does the CLI half (sessions, messages, reply waits, the crash baseline, the
 the GUI presses with the `cua-driver` skill. The steps: any current crash
 checks (none since 11.12.0), threads and coordinators with the latest Claude
 and Codex, a terminal command, a browser search, typing in fields, an inline
-page and the chat box, a model change on both, and (once their text lands)
-a phone step and a Windows and Linux pass. It may restart the app itself. A
+page and the chat box, the Settings pages an extension hides (5.5: Shared
+Chats and Default Apps are hidden on a fresh home by design, so a release's
+smoke brief never lists them among the pages Settings shows), a model change
+on both, and (once their text lands) a phone step and a Windows and Linux
+pass. On a test server, Claude runs on one of the user's saved cswap accounts
+through `scripts/cswap-bridge.sh` (user decision 2026-12-08). It may restart the app itself. A
 crash or a typing failure **stops** the release (fix, rebuild, run every step
 again); every other failed step is a **warning** in the report, and a warning
 does not stop the dispatch. Crash checks stay for three releases. It takes

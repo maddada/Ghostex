@@ -14,7 +14,9 @@ the 2.1, 2.2, 3.1, 3.2 and 4.1 sessions, sends their messages, waits for the
 replies, takes the crash baseline, publishes the 5.3 page, puts Claude's and
 Codex's defaults back after 6.1 and 6.2, and cleans up, with every ref in one
 `$W/refs.json`. The agent does only the GUI presses. `smoke.sh help` lists its
-commands; each step below says which one to run.
+commands; each step below says which one to run. On a test server,
+`scripts/cswap-bridge.sh` lets its Claude chats run on one of the user's
+saved cswap accounts (see "Claude on a saved cswap account").
 
 ## The rules (the user's decisions, 2026-11-17)
 
@@ -113,11 +115,15 @@ only by its own pid and window ids. What 12.2.0's run learned:
   `GHOSTEX_GXSERVER_BASE_URL` from that agent's process (`ps eww`, matched by
   its ref) into the command's environment, printing none of them. Test
   servers only.
-- **Without a working Claude login on the test server**, 2.1, 3.1 and 6.1's
-  reply are Warn, and 5.3 runs on the 2.2 Codex chat (`$S page 2.2`). Since
-  2026-11-27 every test server has its own HOME, so no agent there has a
-  login: never start one with `--real-home` to get one (user rule: test
-  servers never touch the user's real agent logins).
+- **Claude runs on one of the user's saved cswap accounts** (user decision
+  2026-12-08, Q916: "for smoke i think u can use the logins i have in cswap
+  already"; replaces, for the smoke only, the 2026-11-27 rule that left
+  every smoke Claude chat without a login). Install the bridge right after
+  the test server starts and before `$S run`: see "Claude on a saved cswap
+  account" below. Every other test server keeps the 2026-11-27 rule, and
+  `--real-home` stays off for the smoke too. Only when the bridge can't
+  install (no ready account, macOS: untried there) are 2.1, 3.1 and 6.1's
+  replies Warn and 5.3 runs on the 2.2 Codex chat (`$S page 2.2`).
 - **Agent browser tools** (`ghostex browser mcp`) are checked against a local
   fixture page served by `python3 -m http.server` from the scratch folder: a
   button, a link, a text field, a file input, a button under an overlay and a
@@ -156,6 +162,77 @@ What 12.3.0's run added:
 - **Inbox Snoozed and Recent rows** come from `ghostex needs-you add` run as
   the test agent: `needs-you done Q<n>` puts one under Recent, and the row's
   ⋯ > Snooze > 1 hour puts one under Snoozed.
+
+### Claude on a saved cswap account (test servers, from 2026-12-08)
+
+The user's decision (Q916, above) lets the smoke's Claude chats on a test
+server use one of the logins saved in Claude Swap (cswap). The test server
+keeps its own HOME; `scripts/cswap-bridge.sh` (beside `smoke.sh`) lets it
+start that one account through cswap's own store. Linux only so far (proven
+on Arch, 2026-12-08); on macOS the script refuses and the old Warn rule
+above applies.
+
+1. In a shell that sourced the test server's `env.sh`:
+   `B=.claude/skills/ghostex-release/scripts/cswap-bridge.sh; $B install auto`.
+   It puts a `cswap` in front of the real one in the test server's
+   `gxserver/bin`, lets the test server read the accounts (`ghostex accounts
+   --refresh --json` there), and picks the account the way Ghostex would:
+   the test server's own default Claude account when it is ready, else the
+   ready one with the most room left; never one at a limit, signed out,
+   turned off, or cswap's default login. It prints `picked account <N>
+   <email>`; write the number in the report ("Claude account: #N, cswap
+   bridge"). `$S run` then starts 2.1 with `--account <N>` by itself.
+2. Run `$S` (and every send) from a terminal session on the test server, as
+   before: an agent's shell can't send there ("its session can't be
+   identified").
+3. At clean-up, `$S cleanup` removes the smoke's Claude transcripts from the
+   real `~/.claude/projects/<the scratch folder's name>` (by the conversation
+   id of each Claude session the run recorded; anything else there is
+   listed, not deleted), removes the bridge (`$B remove`) and prints `cswap
+   list`'s line for the account: it must still say `usageStatus ok`. Then
+   `cargo xtask test-server remove`.
+
+Why it is safe for the user's logins (read before changing the script):
+- **No copy of the login.** A copied OAuth login in the test HOME would fork
+  it: Claude rotates the refresh token, so the first refresh on either side
+  spends the grant the other copy still holds, and the user's saved account
+  stops at "Login expired". The bridge runs the real cswap with the real
+  HOME and XDG folders, so `cswap run <N> --share-history` sets up the
+  account's own profile (`~/.local/share/claude-swap/sessions/<N>-<email>`,
+  its `CLAUDE_CONFIG_DIR`) exactly as the user's Ghostex does, and a refresh
+  lands back in that profile under Claude's and cswap's own locks: the same
+  as two of the user's own sessions on one account.
+- **One account, read-only otherwise.** The bridge passes only `list`,
+  `status`, `--version`, `help`, `run --help` and `run <N>` for the picked
+  account; every other verb (switch, add, remove, disable, import, auto,
+  config set, upgrade, run on another account) is refused and logged in
+  `$GHOSTEX_HOME/cswap-bridge.log`. cswap's default login is never picked:
+  `cswap run` on it starts plain `claude` on `~/.claude`, and the bridge's
+  `claude` refuses to start without an account profile.
+- **Claude keeps the test HOME.** A `claude` shim gives Claude the test
+  server's HOME and XDG folders back, so only `CLAUDE_CONFIG_DIR` leads into
+  the real store; the real `~/.claude.json` and default login stay unread.
+- **gxserver sees one account.** gxserver reads cswap's folder itself (the
+  account's identity before a start, its profile for the transcript and the
+  live record). The bridge gives the test HOME a `claude-swap` folder with
+  only that account: `sequence.json` cut down to it (names and ids, no
+  login) and a link to its profile. Not the whole store, because gxserver
+  also writes folder trust and skill settings into every profile it finds
+  there.
+
+On the 2026-12-08 trial (Arch, `$S run --start-coordinators`), 2.1 passed
+on account #2 in 6 seconds. 3.1's coordinator started on the same account
+but stopped after announcing its first Bash call (`ghostex coordinator
+guide`) and never replied (Warn); the cause wasn't looked into.
+
+What still reaches the real `~/.claude` (what `--share-history` intends,
+checked on 2026-12-08): the chat's transcript, in
+`~/.claude/projects/<scratch folder name>/`, which `$S cleanup` removes, and
+cswap's shared `settings.json` link (read, not written: `skillOverrides`
+unchanged). Not touched in that run: `history.jsonl` (the chat mode writes
+no prompt history), the real `~/.claude.json`, the account's `.credentials.json`
+and cswap's saved copy (same size and time before and after) and the
+profile's links.
 
 ## Before the first step
 
@@ -400,6 +477,7 @@ say them in the report. `$ref` is a step's `globalRef` (`$S show`).
 | 3.1, 3.2 | Warn |
 | 4.1, 4.2 | Stop if keys don't land; otherwise Warn |
 | 5.1 to 5.4 | Stop |
+| 5.5 Settings pages an extension hides | Warn; its Collab half is an expected NOT RUN when Install asks for approval (not a Stop) |
 | 6.1, 6.2 | Stop if stray text is left in the input box; otherwise Warn |
 | 7.1 Phone launch | Stop on a crash |
 | 7.2 Phone connect and chat | Warn; NOT RUN only if the pairing itself fails |
@@ -495,7 +573,7 @@ coordinator list`) and the reply comes within 120 seconds. **Warn** otherwise.
    `document.body.innerText` (results or the error). Report what it read:
    letters there and an error page is a **Warn** (network), not a Stop.
 
-### 5. Typing in fields (all Stop)
+### 5. Typing in fields (5.1 to 5.4 Stop) and Settings' hidden pages (5.5 Warn)
 
 Use `type_text` through cua-driver, then read the value back with
 `get_window_state` (`query`) or `verify_state`. If the field's value can't be
@@ -595,6 +673,50 @@ not keystrokes); Settings' search, the chat box (5.4) and the terminal
    newline), press Return (`b89d89a10`, next release).
 3. **Pass:** each time the box empties and the message shows in the transcript
    (`read-session-chat $ref --limit 6 --json`), and never stays on "sending".
+
+**5.5 Settings pages an extension hides** (Warn; user decision 2026-12-08,
+Q917 option C, after 12.13.0's smoke warned "Shared Chats and Default Apps
+aren't in Settings on a fresh home"). Two pages show only while their
+extension is on: **Shared Chats** while Collab is installed (CDXC:Collab
+2026-11-08 in `settings_modal/store.rs`) and **Default Apps** while the
+Experimental built-in extension `osIntegration` is on (setting
+`osIntegrationHidden`, true by default). Hidden on a fresh home is the
+design, so it is a **Pass**, never a warning, and a release's smoke brief
+must not list either page among the ones Settings shows.
+1. **The state first.** `ghostex settings get osIntegrationHidden --json`
+   (`current`, `currentSource`), and Collab's card in Settings > Extensions >
+   Built-in (it says Install, or Update/Uninstall when installed). On a fresh
+   home (a test copy) both are off; the user's real app may have either on.
+2. **Hidden while off.** Open Settings from the rail's gear and read the page
+   list (`get_window_state` with `query:"Shared Chats|Default Apps"`, plus the
+   screenshot). **Pass:** a page whose extension is off is not listed, and
+   one whose extension is on is. **Warn** otherwise.
+3. **Default Apps appears.** `$S add setting osIntegrationHidden` (saves the
+   value for the clean-up), then turn it on as a user does: Settings >
+   Extensions, Default Apps' switch (Experimental), pressed by its `query`
+   token. If no background press reaches the switch, `ghostex settings set
+   osIntegrationHidden false` and say so. **Pass:** Default Apps is in the
+   page list and opens.
+4. **Shared Chats appears** (a fresh home only: never install or uninstall
+   Collab in the user's real app, where Uninstall ends every share). Press
+   the Collab card's `Install` by its token. Install waits for the owner's
+   approval ("Approve on this computer or your phone to install Collab"),
+   and the smoke agent never answers an approval (the one exception is
+   7.2's pairing): leave it unanswered (it lapses, and the test server's
+   removal deletes it) and report this half `NOT RUN: Collab's install needs
+   the owner's approval`. That NOT RUN is expected and counts as neither a
+   Stop nor a Warn. If Collab installs without asking, `$S add collab`, and
+   **Pass:** Shared Chats is in the page list and opens.
+5. **The search row** (from the first release that ships
+   `apps/desktop/src/app/window/settings_modal/search_hits.rs`: `git log
+   --oneline <release point> -- <that file>` prints a commit; skip it
+   before). With Collab not installed, type `shared chats` into Settings'
+   search. **Pass:** a row with `Install Collab` shows under the search
+   field (don't press it).
+6. **Put back.** `$S cleanup` restores `osIntegrationHidden` (reset when it
+   was the default) and prints a by-hand line for Collab if it was
+   installed: Settings > Extensions > Collab > Uninstall (it never asks).
+   Check the page list once more: both back as in step 1.
 
 ### 6. Change the model in the chat view (picker, by cua-driver)
 
@@ -795,8 +917,10 @@ Steps 2, 4.1 and 5 against a throwaway gxserver and the GPUI web build in headle
    longer than usual to load"): restart `ghostex web` for a new tab.
 2. Create Claude threads in a project folder Claude already trusts (the repo): in a new
    folder Claude stops at its own "trust this folder" prompt, which agents don't answer.
-   Since 2026-11-27 the test server has its own HOME and so no Claude login: a thread there
-   shows Claude's sign-in, so the reply checks are Warn (never `--real-home` for a login).
+   The test server has its own HOME and so no Claude login of its own; since 2026-12-08 its
+   Claude threads run on one of the user's saved cswap accounts through `cswap-bridge.sh
+   install auto` (see "Claude on a saved cswap account"; never `--real-home`). Without a ready
+   account a thread shows Claude's sign-in and the reply checks are Warn.
 3. Send messages by typing in the page's chat box: from an agent's shell the CLI refuses
    `agents send` and `send-session-chat-message` on the test server ("its session can't be
    identified", the 2026-11-19 guard).
@@ -808,14 +932,14 @@ Steps 2, 4.1 and 5 against a throwaway gxserver and the GPUI web build in headle
    the page's main thread pins at 100% after "Failed to poll device during resize: Timeout"
    (SwiftShader WebGL2; the real GPU path renders blank), so read replies with `ghostex
    read-session-chat` and screenshot only empty chats, the sidebar and terminals. The web build
-   has no Settings window and no Browser pane (5.1 and 4.2 NOT RUN there), and Ctrl+P goes to
-   a focused terminal.
+   has no Settings window and no Browser pane (5.1, 5.5 and 4.2 NOT RUN there), and Ctrl+P
+   goes to a focused terminal.
 
 **Stop rule for the Linux pass** (Main Coordinator's decision, 2026-11-20; the
 user can override it): the Mac's rule. A crash, or typing that doesn't land
 (4.1's typed or pasted line, 5.4's typing), stops the release, and every other
 Linux failure is a warning. The steps the web build doesn't have (4.2 Browser,
-5.1 Settings, 5.2 Search palette) are reported as `NOT RUN (web build)` and
+5.1 and 5.5 Settings, 5.2 Search palette) are reported as `NOT RUN (web build)` and
 don't count as a Stop; any other `NOT RUN` on a Linux Stop step counts as a
 Stop, as on the Mac. Report the Linux lines under the Mac's, each marked
 `Linux`.
@@ -963,8 +1087,12 @@ retires the 5.3 page and any you added, closes the browser tabs you recorded
 (`$S add tab <port> <id>` with the DevTools target from `/json/list`: closing
 the target drops the tab and the split cleanly, since the tab's x isn't in the
 accessibility tree and File > Close Pane stays disabled), removes recorded
-projects, puts back any Claude or Codex default not already restored by
-`$S check 6.x`, and then checks none of those sessions still runs. It prints
+projects, puts back recorded settings (`$S add setting <key>`, 5.5), prints a
+by-hand line for a recorded Collab install (`$S add collab`), puts back any
+Claude or Codex default not already restored by `$S check 6.x`, on a test
+server with the cswap bridge removes the smoke's Claude transcripts from the
+real `~/.claude/projects` and the bridge itself (see "Claude on a saved cswap
+account"), and then checks none of those sessions still runs. It prints
 what it removed (keep the list for the report) and exits 1 if anything was
 left. Then, by hand: close the page window (its `Close` button is in the
 tree), restore the clipboard, put the window frame back from
@@ -982,9 +1110,11 @@ release report (step 10 of SKILL.md). One line per step, and a verdict first.
 Smoke test for X.Y.Z: PASS | PASS WITH WARNINGS | STOP
 Release point: <commit>   App: rebuilt <time>, dev build / optimized   Run: N   Took: NN min
 Typecheck: PASS, all-targets check: PASS (before the rebuild)   Models: Claude <model>, Codex <model>
+Claude account: real accounts | #N <email> (cswap bridge on the test server)
 2.1 PASS  smoke-ok-2.1 9 s after the send
 2.2 WARN  no smoke-ok-2.2 120 s after the send (account #2 at its limit)
 ...
+5.5 PASS  hidden on a fresh home; Default Apps appears when on; Collab half NOT RUN (needs the owner's approval)
 6.2 PASS
 7 (phone), Windows, Linux: <their lines, or NOT RUN: why>
 Crashes: none | <step, file or panic line>

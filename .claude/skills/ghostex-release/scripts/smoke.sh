@@ -13,7 +13,9 @@
 #                                         coordinators nobody started)
 #   smoke.sh page [2.1]                   5.3: publish the fixture, have that chat echo its card
 #   smoke.sh add <kind> <value> [<value>] record what a GUI step made: session <ref>,
-#                                         page <id>, tab <devtools-port> <target-id>, project <id>
+#                                         page <id>, tab <devtools-port> <target-id>, project <id>,
+#                                         setting <key> (before changing it: saves its value),
+#                                         collab (Collab was installed: uninstall it at clean-up)
 #   smoke.sh restore-defaults [claude|codex]
 #   smoke.sh show                         print $W and refs.json
 #   smoke.sh cleanup                      close, kill, retire and restore everything recorded
@@ -31,6 +33,8 @@
 #   SMOKE_CLAUDE_SETTINGS, SMOKE_CODEX_CONFIG   the defaults files (default
 #                      ~/.claude/settings.json and ~/.codex/config.toml)
 #   SMOKE_REPLY_TIMEOUT  seconds a reply may take (default 120)
+#   SMOKE_CLAUDE_ACCOUNT  saved Claude account for 2.1 (`create-agent --account`); on a test
+#                      server with the cswap bridge (cswap-bridge.sh) it defaults to the bridged one
 #
 # Exit codes: 0 every check passed, 1 a check failed or timed out, 2 usage or setup error.
 # Needs bash 3.2 (macOS /bin/bash), jq, and the ghostex CLI of the server under test first
@@ -320,6 +324,13 @@ cmd_run() {
   if [ -z "$P" ]; then P="$(ghostex agents whoami --json 2>/dev/null | jq -r '.projectId // .project.id // empty')"; fi
   [ -n "$P" ] || die "no project id: set SMOKE_PROJECT_ID (no Ghostex session in this shell?)"
 
+  # The saved Claude account the cswap bridge lets this test server start (smoke-test.md,
+  # "Claude on a saved cswap account"); empty on the user's real server.
+  local acct="${SMOKE_CLAUDE_ACCOUNT:-}" bridged=""
+  if [ -n "${GHOSTEX_HOME:-}" ] && [ -s "$GHOSTEX_HOME/cswap-bridge.slot" ]; then
+    bridged="$(cat "$GHOSTEX_HOME/cswap-bridge.slot")"; [ -n "$acct" ] || acct="$bridged"
+  fi
+
   local mc mx
   mc="$(latest_model claude)"; mx="$(latest_model codex)"
   [ -n "$mc" ] && [ -n "$mx" ] || die "could not read the latest models from \`ghostex coordinator options --json\`"
@@ -328,12 +339,14 @@ cmd_run() {
     --arg srv "${GHOSTEX_GXSERVER_BASE_URL:-default}" --arg cli "$(command -v ghostex)" \
     --arg st "$STATE_DIR" --arg at "$(stamp)" --arg mc "$mc" --arg mx "$mx" '
     {w: $w, release: $rel, run: $run, projectId: $p, server: $srv, cli: $cli, stateDir: $st,
-     startedAt: $at, models: {claude: $mc, codex: $mx}, sessions: {}, extra: [], results: {},
-     cleanedUp: []}' > "$REFS"
+     startedAt: $at, models: {claude: $mc, codex: $mx}, claudeAccount: $acct,
+     cswapBridge: (if $br == "" then null else {slot: $br, removed: false} end),
+     sessions: {}, extra: [], results: {}, cleanedUp: []}' --arg acct "$acct" --arg br "$bridged" > "$REFS"
 
   say "Smoke run $run for $short in $W"
   say "Server: ${GHOSTEX_GXSERVER_BASE_URL:-the default (real) gxserver}  CLI: $(command -v ghostex)  Project: $P"
   say "Models: Claude $mc, Codex $mx"
+  [ -n "$acct" ] && say "Claude account for 2.1: #$acct$([ -n "$bridged" ] && echo " (cswap bridge; say it in the report)")"
 
   crash_snapshot before
   say "Crash baseline saved (crashes-, panic-, diag-, crashreports-before.txt; state $STATE_DIR)"
@@ -344,7 +357,11 @@ cmd_run() {
   # 2.1 and 2.2: threads on the latest model.
   for step in 2.1 2.2; do
     if [ "$step" = 2.1 ]; then agent=claude; model="$mc"; else agent=codex; model="$mx"; fi
-    out="$(ghostex create-agent "$agent" --project-id "$P" --model "$model" --effort low 2>&1)"
+    if [ "$agent" = claude ] && [ -n "$acct" ]; then
+      out="$(ghostex create-agent "$agent" --project-id "$P" --model "$model" --effort low --account "$acct" 2>&1)"
+    else
+      out="$(ghostex create-agent "$agent" --project-id "$P" --model "$model" --effort low 2>&1)"
+    fi
     ref="$(printf '%s' "$out" | jq -r '.session.globalRef // empty' 2>/dev/null)"
     sid="$(printf '%s' "$out" | jq -r '.session.sessionId // empty' 2>/dev/null)"
     printf '%s\n' "$out" > "$W/c${step/./}.json"
@@ -616,7 +633,13 @@ cmd_add() {
     tab) [ $# -ge 2 ] || die "add tab <devtools-port> <target-id>"
       jqset '.extra += [{kind: "tab", port: $p, id: $v}]' --arg p "$1" --arg v "$2" ;;
     project) [ $# -ge 1 ] || die "add project <id>"; jqset '.extra += [{kind: "project", id: $v}]' --arg v "$1" ;;
-    *) die "add: session <ref> | page <id> | tab <port> <id> | project <id>" ;;
+    setting) [ $# -ge 1 ] || die "add setting <key> (before you change it)"
+      local got; got="$(ghostex settings get "$1" --json 2>/dev/null)" || die "settings get $1 failed"
+      jqset '.extra += [{kind: "setting", id: $k, value: ($g.current), source: ($g.currentSource // "")}]' \
+        --arg k "$1" --argjson g "$got"
+      say "  $1 is $(printf '%s' "$got" | jq -c .current) ($(printf '%s' "$got" | jq -r '.currentSource // "?"')); clean-up puts it back" ;;
+    collab) jqset '.extra += [{kind: "collab", id: "collab"}]' ;;
+    *) die "add: session <ref> | page <id> | tab <port> <id> | project <id> | setting <key> | collab" ;;
   esac
   say "recorded $kind $*"
 }
@@ -624,6 +647,44 @@ cmd_add() {
 cmd_show() { use_w; say "W=$W"; jq . "$REFS"; }
 
 # ---------------------------------------------------------------- cleanup
+
+# The cswap bridge (smoke-test.md, "Claude on a saved cswap account"): Claude ran on a saved
+# account with --share-history, so its transcripts went into the real ~/.claude/projects. Remove
+# exactly the smoke's own: the conversation file of each Claude session this run made, in the
+# folder Claude names after the run's project, then that folder if it is empty, then the bridge.
+cleanup_cswap_bridge() {
+  local slot; slot="$(jqget '.cswapBridge.slot // empty')"
+  [ -n "$slot" ] || return 0
+  [ "$(jqget '.cswapBridge.removed')" = true ] && return 0
+  local real_home folder project_path slug ref thread rc=0
+  real_home="$(getent passwd "$(id -u)" 2>/dev/null | cut -d: -f6)"
+  [ -n "$real_home" ] || real_home="$(cd ~"$(id -un)" && pwd)"
+  project_path="$(ghostex projects --json 2>/dev/null | jq -r --arg p "$(jqget .projectId)" \
+    '[.. | objects | select((.projectId? // .id?) == $p) | (.path? // .projectPath?)] | map(select(. != null)) | first // empty')"
+  if [ -n "$project_path" ]; then
+    slug="$(printf '%s' "$project_path" | sed 's/[^A-Za-z0-9]/-/g')"
+    folder="$real_home/.claude/projects/$slug"
+    for ref in $(jqget '[.sessions[] | select(.agent == "claude") | .ref] + [.extra[] | select(.kind == "session") | .ref] | .[]'); do
+      thread="$(ghostex read-session-chat "$ref" --all --last 1 --format text 2>/dev/null | head -1 \
+        | grep -oE 'thread [0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' | cut -d' ' -f2)"
+      [ -n "$thread" ] && [ -f "$folder/$thread.jsonl" ] || continue
+      rm -f "$folder/$thread.jsonl" && cleaned "removed transcript $thread.jsonl from ~/.claude/projects/$slug"
+    done
+    if [ -d "$folder" ]; then
+      if rmdir "$folder" 2>/dev/null; then cleaned "removed the empty ~/.claude/projects/$slug"
+      else say "  BY HAND: left in ~/.claude/projects/$slug (not matched to a smoke session): $(ls "$folder" | tr '\n' ' ')"; fi
+    fi
+  else
+    say "  cswap bridge: no project path for $(jqget .projectId); check ~/.claude/projects by hand"; rc=1
+  fi
+  if "$SCRIPT_DIR/cswap-bridge.sh" remove >/dev/null 2>&1; then
+    jqset '.cswapBridge.removed = true'; cleaned "removed the cswap bridge (account #$slot)"
+  else
+    say "  cswap-bridge.sh remove failed"; rc=1
+  fi
+  "$SCRIPT_DIR/cswap-bridge.sh" check "$slot" | sed 's/^/  after: /'
+  return $rc
+}
 
 cmd_cleanup() {
   use_w
@@ -650,8 +711,20 @@ cmd_cleanup() {
           else say "  closing tab $id on $port failed"; rc=1; fi ;;
       project) if ghostex remove-project --project-id "$id" >/dev/null 2>&1; then cleaned "removed project $id"
           else say "  remove-project $id failed"; rc=1; fi ;;
+      setting) local value source
+        value="$(jqget --arg k "$id" '[.extra[] | select(.kind == "setting" and .id == $k)][0].value | tojson')"
+        source="$(jqget --arg k "$id" '[.extra[] | select(.kind == "setting" and .id == $k)][0].source')"
+        if [ "$source" = default ]; then
+          if ghostex settings reset "$id" >/dev/null 2>&1; then cleaned "setting $id back to its default"
+          else say "  settings reset $id failed: put it back in Settings by hand"; rc=1; fi
+        else
+          if ghostex settings set "$id" "$value" >/dev/null 2>&1; then cleaned "setting $id back to $value"
+          else say "  settings set $id $value failed: put it back in Settings by hand"; rc=1; fi
+        fi ;;
+      collab) say "  BY HAND: Collab was installed for the smoke: Settings > Extensions > Collab > Uninstall (it never asks)" ;;
     esac
   done
+  cleanup_cswap_bridge || rc=1
   # Defaults: only those not put back yet (check 6.1 / 6.2 does it straight after the pick).
   [ "$(jqget '.defaults.claude.restored')" = true ] || { restore_claude && cleaned "Claude default restored"; } || rc=1
   [ "$(jqget '.defaults.codex.restored')" = true ] || { restore_codex && cleaned "Codex defaults restored"; } || rc=1
