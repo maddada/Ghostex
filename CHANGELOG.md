@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Skills button per agent:** each agent in Settings > Agents has a Skills button that opens its Agent Sync card in the Agents Hub, with every skill it has and Fix for what's missing. An agent that can't see the Ghostex skill says "Missing Ghostex skill" on its row.
 - **Use VS Code settings says what it linked:** a line under the switch lists what came over from VS Code (settings, keyboard shortcuts, snippets, MCP servers, tasks), or says VS Code isn't on this computer. On Linux the switch now finds VS Code's settings in `~/.config`.
 
 - **Setup explains the macOS background notice:** on a Mac, the first setup screen now says macOS will show a notice that Ghostex can run in the background, that this is Ghostex's server keeping agents running when the window is closed, and that it can be turned off in Login Items.
