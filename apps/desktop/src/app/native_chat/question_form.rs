@@ -349,14 +349,12 @@ impl NativeChatView {
                     action["caret"] = json!(caret);
                     this.invoke(action, cx)
                 }
-                // Ctrl+Shift+Enter (Cmd+Shift+Enter on macOS) skips the rest and sends; Ctrl+Enter
-                // (Cmd+Enter) sends the form from its note or text box.
+                // Ctrl+Enter (Cmd+Enter on macOS) sends the form from its note or text box.
+                // Skip all has no keyboard shortcut; Shift+Enter adds a new line, and
+                // Cmd/Ctrl+Shift+Enter does nothing.
                 InputEvent::PressEnter {
                     secondary: true,
-                    shift: true,
-                } => this.invoke(json!({"type":"formSkipAll","form":form_id}), cx),
-                InputEvent::PressEnter {
-                    secondary: true, ..
+                    shift: false,
                 } if !this.form_images_pending(&form_id) => {
                     this.invoke(json!({"type":"formSend","form":form_id}), cx)
                 }
@@ -620,15 +618,42 @@ impl NativeChatView {
                 slot.child(ask_info_hint(SKIPPED_HINT, p))
             })
             .into_any_element();
+        let skip_prompt = enabled.then(|| skip_all_confirm_prompt(form)).flatten();
+        let confirming_skip =
+            enabled && skip_prompt.is_some() && self.confirm_skip_all_form.as_deref() == Some(id);
         // A canceled form has no buttons: it opens to be read and takes no answer.
         let footer = if canceled {
             vec![status_slot]
+        } else if let Some(prompt) = skip_prompt.as_ref().filter(|_| confirming_skip) {
+            let prompt_slot = div()
+                .flex_1()
+                .min_w_0()
+                .text_size(px(12.5 * s))
+                .line_height(px(18.0 * s))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(p.foreground)
+                .child(prompt.clone())
+                .into_any_element();
+            vec![
+                prompt_slot,
+                self.keep_picks_button(id, p, cx),
+                self.ask_primary_button(
+                    SharedString::from(format!("question-form-skip-confirm:{id}")),
+                    "Skip all".to_string(),
+                    None,
+                    None,
+                    json!({"type":"formSkipAll","form":id}),
+                    false,
+                    p,
+                    cx,
+                ),
+            ]
         } else {
             vec![
                 status_slot,
                 self.later_button(id, enabled, later, p, cx),
                 self.snooze_button(id, enabled, p, cx),
-                self.skip_all_button(id, enabled, p, cx),
+                self.skip_all_button(id, enabled, skip_prompt.is_some(), p, cx),
                 {
                     let send = self.ask_primary_button(
                         SharedString::from(format!("question-form-send:{id}")),
@@ -653,24 +678,28 @@ impl NativeChatView {
                 },
             ]
         };
-        // CDXC:SessionChat 2026-10-11 DECISION: User: Ctrl+Enter (Cmd+Enter on macOS) presses the form's send button from anywhere in it, a note box included; the page kit (server/src/visual_pages/kit.rs) does the same. Adding Shift presses Skip all (2026-10-16, the SessionChat DECISION on `SKIPPED` in packages/gx-visual/src/questions.rs).
+        // CDXC:SessionChat 2026-10-11 DECISION: User: Ctrl+Enter (Cmd+Enter on macOS) presses the form's send button from anywhere in it, a note box included; the page kit (server/src/visual_pages/kit.rs) does the same. Skip all has no keyboard shortcut (2026-12-08 hotfix: Cmd/Ctrl+Shift+Enter no longer triggers Skip all).
         let send_form = id.to_string();
         div()
             .w_full()
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape"
+                    && this.confirm_skip_all_form.as_deref() == Some(send_form.as_str())
+                {
+                    this.confirm_skip_all_form = None;
+                    cx.notify();
+                    cx.stop_propagation();
+                    return;
+                }
                 // With Alt it is the Pick key (Ctrl+Alt+Shift+Enter on Windows and Linux), not
-                // Send or Skip all (question_steps.rs).
+                // Send (question_steps.rs). Shift+Enter / Cmd+Shift+Enter never triggers Skip all.
                 if event.keystroke.key == "enter"
                     && super::keyboard::primary_held(&event.keystroke.modifiers)
                     && !event.keystroke.modifiers.alt
+                    && !event.keystroke.modifiers.shift
                 {
-                    let action = if event.keystroke.modifiers.shift {
-                        "formSkipAll"
-                    } else {
-                        "formSend"
-                    };
-                    if action == "formSkipAll" || !this.form_images_pending(&send_form) {
-                        this.invoke(json!({"type":action,"form":send_form}), cx);
+                    if !this.form_images_pending(&send_form) {
+                        this.invoke(json!({"type":"formSend","form":send_form}), cx);
                     }
                     cx.stop_propagation();
                 }
@@ -997,20 +1026,84 @@ impl NativeChatView {
         &self,
         id: &str,
         enabled: bool,
+        needs_confirm: bool,
         p: &ChatAppearance,
         cx: &Context<Self>,
     ) -> AnyElement {
         if !enabled {
             return div().into_any_element();
         }
-        self.ask_soft_button(
-            SharedString::from(format!("question-form-skip-all:{id}")),
-            "Skip all".to_string(),
-            Some(("Skip all".to_string(), skip_all_chord())),
-            json!({"type":"formSkipAll","form":id}),
-            p,
-            cx,
-        )
+        if !needs_confirm {
+            return self.ask_soft_button(
+                SharedString::from(format!("question-form-skip-all:{id}")),
+                "Skip all".to_string(),
+                None,
+                json!({"type":"formSkipAll","form":id}),
+                p,
+                cx,
+            );
+        }
+        let s = p.scale;
+        let (rest, hover) = if p.light { (0.07, 0.11) } else { (0.10, 0.15) };
+        let hover_fill = p.foreground.opacity(hover);
+        let form_id = id.to_string();
+        div()
+            .id(SharedString::from(format!("question-form-skip-all:{id}")))
+            .role(gpui::Role::Button)
+            .aria_label("Skip all")
+            .h(px(28.0 * s))
+            .px(px(11.0 * s))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(8.0 * s))
+            .bg(p.foreground.opacity(rest))
+            .text_color(p.foreground)
+            .text_size(px(13.0 * s))
+            .font_weight(FontWeight::MEDIUM)
+            .child("Skip all")
+            .chat_cursor_pointer()
+            .hover(move |style| style.bg(hover_fill))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.confirm_skip_all_form = Some(form_id.clone());
+                cx.notify();
+            }))
+            .into_any_element()
+    }
+
+    fn keep_picks_button(
+        &self,
+        id: &str,
+        p: &ChatAppearance,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let s = p.scale;
+        let (rest, hover) = if p.light { (0.07, 0.11) } else { (0.10, 0.15) };
+        let hover_fill = p.foreground.opacity(hover);
+        div()
+            .id(SharedString::from(format!("question-form-keep-picks:{id}")))
+            .role(gpui::Role::Button)
+            .aria_label("Keep my picks")
+            .h(px(28.0 * s))
+            .px(px(11.0 * s))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(8.0 * s))
+            .bg(p.foreground.opacity(rest))
+            .text_color(p.foreground)
+            .text_size(px(13.0 * s))
+            .font_weight(FontWeight::MEDIUM)
+            .child("Keep my picks")
+            .chat_cursor_pointer()
+            .hover(move |style| style.bg(hover_fill))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.confirm_skip_all_form = None;
+                cx.notify();
+            }))
+            .into_any_element()
     }
 
     /// "Snooze", beside Skip all while the form is open: the dock's lengths (1 hour, 6 hours, 24
@@ -1141,20 +1234,49 @@ fn step_outline(
         .into_any_element()
 }
 
-/// The chords the footer's tooltips name, written the way the app's tooltips write shortcuts.
+/// Confirmation message shown before Skip all drops existing picks or typed notes on a form.
+fn skip_all_confirm_prompt(form: &Value) -> Option<String> {
+    let picked = form["drafts"]
+        .as_array()
+        .map(|drafts| {
+            drafts
+                .iter()
+                .filter(|draft| {
+                    let has_pick = draft["indices"]
+                        .as_array()
+                        .is_some_and(|indices| !indices.is_empty());
+                    let has_text = !text(draft, "other").trim().is_empty();
+                    has_pick || has_text
+                })
+                .count()
+        })
+        .unwrap_or(0);
+    let has_notes = !text(form, "notes").trim().is_empty();
+    if picked > 0 && has_notes {
+        Some(format!(
+            "Skip all and drop your {} {} and notes?",
+            picked,
+            if picked == 1 { "pick" } else { "picks" }
+        ))
+    } else if picked > 0 {
+        Some(format!(
+            "Skip all and drop your {} {}?",
+            picked,
+            if picked == 1 { "pick" } else { "picks" }
+        ))
+    } else if has_notes {
+        Some("Skip all and drop what you typed?".to_string())
+    } else {
+        None
+    }
+}
+
+/// The chord the Send button's tooltip names, written the way the app's tooltips write shortcuts.
 fn send_chord() -> String {
     if super::keyboard::chat_mac_keys() {
         "⌘Enter".to_string()
     } else {
         "Ctrl+Enter".to_string()
-    }
-}
-
-fn skip_all_chord() -> String {
-    if super::keyboard::chat_mac_keys() {
-        "⌘⇧Enter".to_string()
-    } else {
-        "Ctrl+Shift+Enter".to_string()
     }
 }
 

@@ -340,6 +340,15 @@ html[data-gx-theme=light] .gx-ref{color:#5f9878}
 .gx-skip-all:hover{background:color-mix(in srgb,var(--gx-fg) 14%,transparent)}
 .gx-send-button,.gx-skip-all{position:relative}
 .gx-skip-all+.gx-send-button{margin-left:0}
+.gx-skip-confirm{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:4px;padding:10px 14px;border:1px solid color-mix(in srgb,var(--gx-warn) 38%,transparent);border-radius:14px;background:color-mix(in srgb,var(--gx-warn) 10%,var(--gx-footer));box-shadow:var(--gx-glass-shadow);-webkit-backdrop-filter:blur(22px) saturate(1.15);backdrop-filter:blur(22px) saturate(1.15);font-size:13px;color:var(--gx-fg)}
+.gx-skip-confirm[hidden]{display:none}
+.gx-skip-confirm-msg{flex:1;min-width:180px;font-weight:500}
+.gx-skip-confirm-actions{display:flex;align-items:center;gap:8px;margin-left:auto;flex:none}
+.gx-skip-keep,.gx-skip-go{display:inline-flex;align-items:center;height:28px;box-sizing:border-box;padding:0 11px;font:inherit;font-size:13px;font-weight:500;border-radius:8px;cursor:pointer;white-space:nowrap;flex:none}
+.gx-skip-keep{border:1px solid var(--gx-line-strong);background:var(--gx-option);color:var(--gx-fg)}
+.gx-skip-keep:hover{background:color-mix(in srgb,var(--gx-fg) 10%,var(--gx-option))}
+.gx-skip-go{border:1px solid color-mix(in srgb,var(--destructive) 42%,transparent);background:color-mix(in srgb,var(--destructive) 14%,transparent);color:var(--destructive)}
+.gx-skip-go:hover{background:color-mix(in srgb,var(--destructive) 22%,transparent)}
 .gx-send-status{flex:1;min-width:0;font-size:12.5px;color:var(--gx-muted)}
 .gx-send-status.gx-error{color:var(--destructive)}
 .gx-send-info{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;padding:0;border:0;background:none;color:var(--gx-muted);font:inherit;cursor:default}
@@ -612,8 +621,8 @@ function richBox(area){
   ed.addEventListener("compositionend",function(){syncBox(area);});
   ["keyup","keypress"].forEach(function(type){ed.addEventListener(type,function(e){if(e.key!=="Escape")e.stopPropagation();});});
   ed.addEventListener("keydown",function(e){
-    /* The box keeps its keys from the page's own key handlers (see the SessionChat 2026-12-01 WHY on KIT_SCRIPT); Escape and Ctrl or Cmd+Enter still reach the kit and the window. */
-    if(e.key!=="Escape"&&!(e.key==="Enter"&&(e.ctrlKey||e.metaKey)))e.stopPropagation();
+    /* The box keeps its keys from the page's own key handlers (see the SessionChat 2026-12-01 WHY on KIT_SCRIPT); Escape and Ctrl or Cmd+Enter (without Shift/Alt) still reach the kit and the window. */
+    if(e.key!=="Escape"&&!(e.key==="Enter"&&(e.ctrlKey||e.metaKey)&&!e.shiftKey&&!e.altKey))e.stopPropagation();
     if(area.readOnly||e.isComposing)return;
     /* Enter writes a line break into the text itself, so what the browser makes of it never decides the value. */
     if(e.key==="Enter"&&!e.ctrlKey&&!e.metaKey&&!e.altKey){
@@ -1152,7 +1161,7 @@ function setup(root){
   function prefill(){questions.forEach(function(q){q.prefill();});}
   function syncSeenButton(){if(!seen||exported||!archiveState||!sendState||button.disabled)return;var sending=hasReply();button.setAttribute("data-gx-mode",sending?"send":"archive");archiveState.setAttribute("aria-hidden",sending?"true":"false");sendState.setAttribute("aria-hidden",sending?"false":"true");button.setAttribute("data-gx-tip",sending?"Send to agent":"Archive");button.setAttribute("aria-label",sending?"Send to agent":"Archive");}
   /* The reader's picks so far are kept on the host (PAGE_API's draft), so closing and reopening the page loses nothing. */
-  function changed(){syncOptions();syncSeenButton();if(window.ghostex&&ghostex.__saveDraft)ghostex.__saveDraft("kit",collect());}
+  function changed(){hideSkipConfirm();syncOptions();syncSeenButton();if(window.ghostex&&ghostex.__saveDraft)ghostex.__saveDraft("kit",collect());}
   addRowChoices(root);
   var made=addCardChoices(root),orphans=[];
   questions=Array.prototype.map.call(root.querySelectorAll("gx-question"),function(qe,index){return question(qe,index,used,changed);});
@@ -1207,17 +1216,42 @@ function setup(root){
   var mac=/Mac|iPhone|iPad/.test(navigator.platform||"");
   /* The shortcuts show in the kit's tooltip as key caps, the keys this platform uses, not on the buttons. */
   button.setAttribute("data-gx-tip",seen?"Archive":"Send answers");button.setAttribute("data-gx-tip-keys",mac?"⌘ Enter":"Ctrl Enter");
-  /* Skip all: sends at once with every question as skipped and no notes, whatever is picked or typed (see the SessionChat DECISION on SKIPPED in packages/gx-visual/src/questions.rs). */
-  var skipAll=el("button","gx-skip-all");skipAll.type="button";skipAll.append(el("span",null,"Skip all"));skipAll.setAttribute("data-gx-tip","Skip all");skipAll.setAttribute("data-gx-tip-keys",mac?"⌘ ⇧ Enter":"Ctrl Shift Enter");
-  button.type="button";if(seen){var archiveText=root.getAttribute("submit")||"Archive";button.classList.add("gx-send-seen");button.setAttribute("data-gx-mode","archive");button.setAttribute("aria-label",archiveText);archiveState=el("span","gx-btn-state gx-btn-archive");archiveState.insertAdjacentHTML("afterbegin",'<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>');archiveLabel=el("span",null,archiveText);archiveState.append(archiveLabel);sendState=el("span","gx-btn-state gx-btn-send");sendLabel=el("span",null,"Send to agent");sendState.append(sendLabel);sendState.setAttribute("aria-hidden","true");button.append(archiveState,sendState);bar.append(status,button);}else{button.append(label);bar.append(status,skipAll,button);}if(notesCard)root.append(notesCard);root.append(bar);
+  /* Skip all: has no keyboard shortcut, asks before dropping any picks or typed text, and never clears picks, notes or typed text on the page (the draft keeps them until the user really sends). */
+  var skipAll=el("button","gx-skip-all");skipAll.type="button";skipAll.append(el("span",null,"Skip all"));skipAll.setAttribute("data-gx-tip","Skip all");
+  var skipConfirm=el("div","gx-skip-confirm"),skipMsg=el("span","gx-skip-confirm-msg"),skipActions=el("span","gx-skip-confirm-actions"),skipKeep=el("button","gx-skip-keep","Keep my picks"),skipGo=el("button","gx-skip-go","Skip all");
+  skipConfirm.hidden=true;skipConfirm.setAttribute("role","alertdialog");skipConfirm.setAttribute("aria-live","polite");
+  skipKeep.type="button";skipGo.type="button";skipActions.append(skipKeep,skipGo);skipConfirm.append(skipMsg,skipActions);
+  function hideSkipConfirm(){if(skipConfirm)skipConfirm.hidden=true;}
+  function skipPrompt(){
+    var picked=questions.filter(function(q){return q.el.classList.contains("gx-has-answer");}).length;
+    var extraNotes=!!(notes&&notes.value.trim())||allRows.some(function(o){return !!o.note.value.trim();});
+    var typed=boxes().some(function(b){return !!b.value.trim();});
+    if(picked>0&&extraNotes)return"Skip all and drop your "+picked+(picked===1?" pick":" picks")+" and notes?";
+    if(picked>0)return"Skip all and drop your "+picked+(picked===1?" pick":" picks")+"?";
+    if(typed)return"Skip all and drop what you typed?";
+    return"";
+  }
+  function doSkipAll(){
+    if(button.disabled)return;
+    hideSkipConfirm();
+    var out={};questions.forEach(function(q){out[q.key]=SKIPPED;});
+    /* Never clear picks, notes or typed text on the page; the draft keeps them until the user really sends. */
+    send(out);
+  }
+  button.type="button";if(seen){var archiveText=root.getAttribute("submit")||"Archive";button.classList.add("gx-send-seen");button.setAttribute("data-gx-mode","archive");button.setAttribute("aria-label",archiveText);archiveState=el("span","gx-btn-state gx-btn-archive");archiveState.insertAdjacentHTML("afterbegin",'<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>');archiveLabel=el("span",null,archiveText);archiveState.append(archiveLabel);sendState=el("span","gx-btn-state gx-btn-send");sendLabel=el("span",null,"Send to agent");sendState.append(sendLabel);sendState.setAttribute("aria-hidden","true");button.append(archiveState,sendState);bar.append(status,button);}else{button.append(label);bar.append(status,skipAll,button);}if(notesCard)root.append(notesCard);if(!seen)root.append(skipConfirm);root.append(bar);
   skipAll.addEventListener("click",function(){
     if(button.disabled)return;
-    var out={};questions.forEach(function(q){out[q.key]=SKIPPED;});
-    /* Once sent, the page shows what went: no picks and no notes. */
-    send(out,function(){restore({});root.querySelectorAll("textarea").forEach(function(t){t.value="";});});
+    var prompt=skipPrompt();
+    if(!prompt){doSkipAll();return;}
+    if(!skipConfirm.hidden){hideSkipConfirm();return;}
+    skipMsg.textContent=prompt;skipConfirm.hidden=false;skipKeep.focus();
+    if(skipConfirm.scrollIntoView)try{skipConfirm.scrollIntoView({block:"nearest",behavior:"smooth"});}catch(x){}
   });
+  skipKeep.addEventListener("click",hideSkipConfirm);
+  skipGo.addEventListener("click",doSkipAll);
+  document.addEventListener("keydown",function(e){if(e.key==="Escape"&&!skipConfirm.hidden){e.preventDefault();hideSkipConfirm();skipAll.focus();}});
   var dictStop=null;
-  function lock(){if(dictStop)dictStop();questions.forEach(function(q){q.lock();});var replied=hasReply();if(notes){notes.readOnly=true;notesCard.hidden=!notes.value.trim();}syncOptions();allPills();button.disabled=true;skipAll.remove();if(seen&&archiveState&&sendState){button.setAttribute("data-gx-mode",replied?"send":"archive");archiveState.setAttribute("aria-hidden",replied?"true":"false");sendState.setAttribute("aria-hidden",replied?"false":"true");archiveLabel.textContent="Archived";sendLabel.textContent="Sent";button.setAttribute("aria-label",replied?"Sent":"Archived");}else{label.textContent=seen?"Archived":"Sent";}button.removeAttribute("data-gx-tip");button.removeAttribute("data-gx-tip-keys");status.classList.remove("gx-error");status.textContent=seen?(replied?"Sent to the agent and archived.":"Archived."):"Sent to the agent.";}
+  function lock(){if(dictStop)dictStop();hideSkipConfirm();questions.forEach(function(q){q.lock();});var replied=hasReply();if(notes){notes.readOnly=true;notesCard.hidden=!notes.value.trim();}syncOptions();allPills();button.disabled=true;skipAll.remove();skipConfirm.remove();if(seen&&archiveState&&sendState){button.setAttribute("data-gx-mode",replied?"send":"archive");archiveState.setAttribute("aria-hidden",replied?"true":"false");sendState.setAttribute("aria-hidden",replied?"false":"true");archiveLabel.textContent="Archived";sendLabel.textContent="Sent";button.setAttribute("aria-label",replied?"Sent":"Archived");}else{label.textContent=seen?"Archived":"Sent";}button.removeAttribute("data-gx-tip");button.removeAttribute("data-gx-tip-keys");status.classList.remove("gx-error");status.textContent=seen?(replied?"Sent to the agent and archived.":"Archived."):"Sent to the agent.";}
   function showDelivery(){
     var failure=ghostex.deliveryFailure&&ghostex.deliveryFailure("owner");
     if(!failure){if(ghostex.deliveryPending)status.textContent="Your answers are saved and on their way.";return;}
@@ -1360,6 +1394,7 @@ function setup(root){
         if(notesTitleEl)notesTitleEl.textContent=entry.by+"'s note";
         if(notesCard)notesCard.hidden=!notes.value.trim();
       }
+      hideSkipConfirm();
       setPreviewHidden(bar,true);
       setPreviewHidden(ownerTally,true);
       setPreviewHidden(ownerRowbar,true);
@@ -1426,12 +1461,12 @@ function setup(root){
       if(target)enterPreview(target);
     };
   }
-  if(!window.ghostex){button.disabled=true;skipAll.remove();status.textContent="This Ghostex can't send answers from a page; type them in the chat.";return;}
+  if(!window.ghostex){button.disabled=true;skipAll.remove();skipConfirm.remove();status.textContent="This Ghostex can't send answers from a page; type them in the chat.";return;}
   if(ghostex.answered){restore(ghostex.answers||{});lock();showDelivery();setupOutsideAnswers();return;}
   document.addEventListener("gx-answers-restored",function(){restore(ghostex.answers||{});lock();showDelivery();});
   /* An exported page has no Ghostex to send to: Send becomes Export answers, which shows the answers to copy or download, and the page stays open for more (exported.rs). */
   exported=!!ghostex.exported;
-  if(exported){if(seen){button.classList.remove("gx-send-seen");button.removeAttribute("data-gx-mode");button.removeAttribute("aria-label");archiveState=sendState=null;button.textContent="";button.append(label);}else{var svg=button.querySelector("svg");if(svg)svg.remove();}label.textContent="Export answers";button.setAttribute("data-gx-tip","Export answers");skipAll.remove();infoText=seen?"Exports that you saw the page, with your reply if you write one.":"Questions you leave blank are exported as skipped.";info.setAttribute("aria-label",infoText);info.setAttribute("data-gx-tip",infoText);}
+  if(exported){if(seen){button.classList.remove("gx-send-seen");button.removeAttribute("data-gx-mode");button.removeAttribute("aria-label");archiveState=sendState=null;button.textContent="";button.append(label);}else{var svg=button.querySelector("svg");if(svg)svg.remove();}label.textContent="Export answers";button.setAttribute("data-gx-tip","Export answers");skipAll.remove();skipConfirm.remove();infoText=seen?"Exports that you saw the page, with your reply if you write one.":"Questions you leave blank are exported as skipped.";info.setAttribute("aria-label",infoText);info.setAttribute("data-gx-tip",infoText);}
   var saved=ghostex.__draft&&ghostex.__draft("kit");if(saved&&typeof saved==="object")restore(saved);else prefill();syncOptions();
   syncSeenButton();
   /* Pasted images: see the Clipboard DECISIONs on KIT_SCRIPT. */
@@ -1523,9 +1558,9 @@ function setup(root){
     /* A send that can't reach Ghostex keeps trying with everything left as typed, and says so (PAGE_API's submit). */
     ghostex.submit(out,function(message){status.classList.add("gx-error");status.textContent=message;}).then(function(){if(sent)sent();lock();showDelivery();},function(error){button.disabled=false;syncSeenButton();status.classList.add("gx-error");status.textContent=error&&error.message||"Your answers were not sent.";});
   }
-  button.addEventListener("click",function(){send(collect());});
-  /* Ctrl+Enter (Cmd+Enter on macOS) presses the send button from anywhere on the page, a note box included; with Shift it presses Skip all. */
-  document.addEventListener("keydown",function(e){if(e.key==="Enter"&&(e.ctrlKey||e.metaKey)&&!e.isComposing&&!button.disabled){e.preventDefault();(e.shiftKey&&!seen?skipAll:button).click();}});
+  button.addEventListener("click",function(){hideSkipConfirm();send(collect());});
+  /* Ctrl+Enter (Cmd+Enter on macOS) presses the send button from anywhere on the page, a note box included. Skip all has no keyboard shortcut (Shift+Enter adds a new line in text boxes, and Cmd/Ctrl+Shift+Enter does nothing). */
+  document.addEventListener("keydown",function(e){if(e.key==="Enter"&&(e.ctrlKey||e.metaKey)&&!e.shiftKey&&!e.altKey&&!e.isComposing&&!button.disabled){e.preventDefault();button.click();}});
   /* The app's question keys (issue #1069, CDXC:Hotkeys 2026-12-03 DECISION in packages/settings-catalog/src/hotkey_definitions.rs): the page's window catches them before the page and calls `step` with next, back, up, down, pick or note. Next walks the questions, then "Anything else?", then Send; Back walks back; Up and Down move between the focused question's answers; Pick picks (or ticks, on a pick-any question) the answer in focus, types in a text question, and on Send sends; Note puts the keyboard in the focused question's note box (or "Anything else?"). The focused question and answer wear an outline that moves, never a fill. `stepKeys` gets the keys' labels for the Send button's tooltip. */
   var stepAt=-1,stepAnswer=-1;
   function stepSlots(){var s=questions.filter(function(q){return !q.el.hidden;}).map(function(q){return{q:q,el:q.el};});if(notesCard&&notes&&!notes.hidden)s.push({notes:true,el:notesCard});s.push({send:true,el:button});return s;}

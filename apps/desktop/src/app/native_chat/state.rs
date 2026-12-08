@@ -454,6 +454,8 @@ pub(crate) struct NativeChatView {
     pub(super) composer_above_top: std::rc::Rc<std::cell::Cell<Option<gpui::Pixels>>>,
     /// The note and text boxes of the open question forms, by `<form id>:<question>`.
     pub(super) form_inputs: std::collections::HashMap<String, super::question_form::FormInput>,
+    /// Open question form currently asking the reader to confirm Skip all (`question_form.rs`).
+    pub(super) confirm_skip_all_form: Option<String>,
     /// Transcript search (Cmd+F): the field, and the navigation it last scrolled to.
     pub(super) search_input: Option<Entity<InputState>>,
     pub(super) search_subscription: Option<Subscription>,
@@ -943,6 +945,7 @@ impl NativeChatView {
             boost_pill_bounds: Default::default(),
             composer_above_top: Default::default(),
             form_inputs: Default::default(),
+            confirm_skip_all_form: None,
             search_input: None,
             search_subscription: None,
             search_scrolled_revision: -1,
@@ -1531,6 +1534,13 @@ impl NativeChatView {
             && self.handle_pending_target_tray_action(&action, cx)
         {
             return;
+        }
+        if action
+            .get("type")
+            .and_then(Value::as_str)
+            .is_some_and(|kind| kind.starts_with("form"))
+        {
+            self.confirm_skip_all_form = None;
         }
         self.hold_for_answer(&action, cx);
         self.note_resource_modal_send(&action);
