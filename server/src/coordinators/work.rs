@@ -2920,6 +2920,12 @@ pub fn next_free_question_tag(db: &Connection, key: &SessionKey, items: &[WorkIt
 /// notes) and `work["pendingPastePages"]` (published in the current working turn, shown in
 /// `ghostex coordinator status`). Older clients ignore these optional keys.
 pub(super) fn attach_unpasted_pages(work: &mut Value, db: &Connection, key: &SessionKey) {
+    // Coordinators v2: `ghostex show` pages surface straight into the Inbox (both direct worker
+    // publishes and the coordinator's own pages on turn end), so nagging the coordinator to paste
+    // ```visual blocks bloats chat replies for nothing.
+    if super::v2_rollout::is_coordinator_v2(db, key) {
+        return;
+    }
     let root = crate::paths::get_gxserver_paths(None).root_dir;
     let pages = crate::session_chat_open_questions::list_unpasted_pages(&root, db, key);
     if pages.is_empty() {
@@ -3870,9 +3876,11 @@ pub fn handle_work_request(
                                 "{tag} on page “{title}” was already answered, so {name} cannot wait on it."
                             )));
                         }
-                        wait_warnings.push(format!(
-                            "{tag} is on published page “{title}”, which is not pasted in a chat reply yet. Paste its ```visual block in your reply (Ghostex will also put it in Needs you if missed)."
-                        ));
+                        if !super::v2_rollout::is_coordinator_v2(db, key) {
+                            wait_warnings.push(format!(
+                                "{tag} is on published page “{title}”, which is not pasted in a chat reply yet. Paste its ```visual block in your reply (Ghostex will also put it in Needs you if missed)."
+                            ));
+                        }
                     } else {
                         return Err(bad(format!(
                             "{tag} has not been sent to the user (no open ask, to-do, chat form/page, or active Live page has {tag}). Ask it with `ghostex coordinator item ask {name}` or publish the page with `ghostex show` first."

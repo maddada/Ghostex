@@ -194,7 +194,7 @@ pub const PLAYBOOK_OVERRIDES_PRECEDENCE: &str = "The user wrote these overrides 
 /// User: "Let us actually make people override parts of the original playbook, not edit it ok? So they have a section for overriding any part of the playbook so this way updates still work and all that. we need to add a note that what the user mentions in the override below takes higher precedence than the playbook instructions since the playbook instructions are general while the overrides are specific to the actual current user". Ghostex's playbook is never edited any more; the user's overrides (one text for every coordinator) follow it under their own heading with that precedence line.
 /// The reply format a coordinator's guide ends with while Marked handovers is Off (see
 /// `coordinator_guide_for`): news in prose.
-pub const COORDINATOR_REPLY_FORMAT: &str = "Reply format: keep chat replies to 1-3 short lines; the Inbox holds all details (Being built, Statuses, Blocked, Pings). Name work in plain words (no bare W<n>). Put every user ask in a ping or page, never plain text only. No marked emoji sections (Marked handovers is Off).";
+pub const COORDINATOR_REPLY_FORMAT: &str = "Reply format: keep chat replies to 1-3 short lines; never repeat what the Inbox already shows (Being built, Statuses, Blocked, Pings). Name work in plain words (no bare W<n>). Put every user ask in a ping or page, never plain text only. No marked emoji sections (Marked handovers is Off).";
 
 /// The reply format a coordinator's guide ends with while Marked handovers is Coordinators only or
 /// Every session, after the line that names the value ([`coordinator_marked_reply_format`]): what a
@@ -210,7 +210,14 @@ pub const COORDINATOR_REPLY_FORMAT: &str = "Reply format: keep chat replies to 1
 /// things into the section. Now every ❓ Needs you and 🛑 Blocked bullet points at an open ping by
 /// its tag, and the drift check reminds a coordinator whose reply has either section with no ping
 /// open (coordinators/drift.rs). Supersedes the Needs you part of the 2026-11-11 decision below.
-pub const COORDINATOR_MARKED_REPLY_FORMAT: &str = "Keep chat replies ultra-short (the Inbox is the user's primary view). Use non-empty marked sections, marker + title alone on their line, capitalized short bullets below, only for what changed this turn: ✅ Done, 🚀 Shipped, 📣 Comms, 🛫 Kicked off, 🔄 In progress, 📦 Held for release, 🧪 Untested; then ⚠️ Read this, 🛑 Blocked, 💡 Suggestions, ❓ Needs you (last). Point ❓/🛑 bullets at an existing ping tag only (never duplicate page questions or approval cards). Answer the user's own question in a plain section, never under 💡, which is only for ideas they didn't ask for. Name work in plain words (no bare W<n>).";
+///
+/// CDXC:Coordinators 2026-12-08 DECISION:
+/// User, after a v2 coordinator sent multi-paragraph Done / Kicked off / In progress sections
+/// repeating the Inbox ("how to avoid this man... again i get this"): keep the 2026-11-11 marked
+/// sections and headings, never drop them, but cap every bullet to one short single-clause line
+/// (~15 words max) with no explanatory clauses or spec recaps, and omit status details already
+/// shown in Being built, Statuses (Done cards, status pages), Blocked, or Pings.
+pub const COORDINATOR_MARKED_REPLY_FORMAT: &str = "Keep chat replies ultra-short (the Inbox is the user's primary view). Use non-empty marked sections, marker + title alone on their line, capitalized bullets below, only for what changed this turn: ✅ Done, 🚀 Shipped, 📣 Comms, 🛫 Kicked off, 🔄 In progress, 📦 Held for release, 🧪 Untested; then ⚠️ Read this, 🛑 Blocked, 💡 Suggestions, ❓ Needs you (last). Hard length cap: one short line per bullet (about 15 words max, single clause; no multi-sentence explanations, background, or spec recaps). Do not repeat what the Inbox already shows: Being built lists started and running threads (keep 🛫 Kicked off to name + tiny phrase, omit 🔄 In progress for unchanged running threads); Statuses holds Done cards and status pages (keep ✅ Done to outcome + commit/link); drop any section that only echoes Inbox cards. Point ❓/🛑 bullets at an existing ping tag only (never duplicate page questions or approval cards). Keep ⚠️ Read this to genuine 1-line caveats. Answer the user's own question in a plain section, never under 💡, which is only for unasked ideas (1 short line each). Name work in plain words (no bare W<n>).";
 
 /// The marked reply format with its opening, which says what the user picked: the guide changes
 /// with the setting, so a coordinator re-reads it after a change (playbook.rs `playbook_update_note`).

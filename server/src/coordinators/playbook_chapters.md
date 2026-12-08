@@ -73,6 +73,7 @@ If a thread left background shells open and `resolve` refuses, run `ghostex inte
 <!-- chapter: memory -->
 # Memory, overrides & setup
 
+- **Only save rules specific to this project or this user** with `ghostex coordinator remember "<rule>"` (local preferences, repo conventions, user-specific workflows). A rule that should apply to every v2 coordinator is a product fix, not a memory note: hand it to a thread to update the coordinator playbook so it reaches everyone in an app update.
 - Replace conflicting rules in memory with `ghostex coordinator remember --replaces <n> "<rule>"` (`forget <n>` removes). Keep lasting rules in memory, not side files.
 - Project-wide rules belong in `AGENTS.md`. To override one named `## ` playbook section cleanly while keeping Ghostex updates on all other sections, confirm wording and run `ghostex coordinator playbook --set-section <id> "<text>"` (add `--this-project` or `--project-id <id>` to scope to one repo and its worktrees; `--sections` lists ids and shows if a shipped section changed; `--reset-section <id>` restores the default). Extra global rules after the playbook use `--add-override "<rule>"`.
 - Goal and standing instructions (`set-goal`, `set-instructions`) change only when asked; diffs sync to running threads on their next message.

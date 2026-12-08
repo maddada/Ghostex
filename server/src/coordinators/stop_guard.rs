@@ -282,9 +282,18 @@ fn check_long_reply_without_page(ctx: &StopCheckContext<'_>) -> Option<String> {
     }
     let lines = prose_line_count(&without_code(ctx.reply));
     Some(match ctx.role {
-        StopRole::Coordinator => format!(
-            "Your reply is long ({lines} lines) with no Live page. Build a page from your items with `ghostex coordinator item page` (or write one and run `ghostex show <file.html>`), then reply with its ```visual block and a 1-2 line summary."
-        ),
+        StopRole::Coordinator => {
+            let key = (ctx.project_id.to_string(), ctx.session_id.to_string());
+            if super::v2_rollout::is_coordinator_v2(ctx.db, &key) {
+                format!(
+                    "Your reply is long ({lines} lines). Trim it to short one-line bullets (about 15 words max, single clause) and drop anything already shown in Being built, Statuses, or Pings. Keep non-empty marked sections when Marked handovers is on. Only publish a Live page with `ghostex show <file.html>` if you have a standalone report the Inbox does not hold, then end with a 1-line pointer."
+                )
+            } else {
+                format!(
+                    "Your reply is long ({lines} lines) with no Live page. Build a page from your items with `ghostex coordinator item page` (or write one and run `ghostex show <file.html>`), then reply with its ```visual block and a 1-2 line summary."
+                )
+            }
+        }
         StopRole::Thread => format!(
             "Your reply is long ({lines} lines) with no Live page. Build a v2 status page with `ghostex visual build` and publish it directly with `ghostex show <file.html>` (auto-checked and routed to the user's Statuses Inbox), then reply in 1-3 short lines."
         ),

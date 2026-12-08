@@ -50,6 +50,11 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
                     println!("{line}");
                 }
             }
+            if command == "remember" {
+                println!(
+                    "\nSave only rules specific to this project or this user. A rule that should apply to every v2 coordinator is a product fix: hand it to a thread to update the playbook instead of saving it in memory."
+                );
+            }
             println!("\nFull reference: ghostex coordinator --help --all.");
         } else {
             println!("ghostex coordinator: manage a coordinator and its threads.\n  create | promote | make-main | options | list | status | inbox | suggest | start-thread\n  link | unlink | rename | rename-self | note | resolve | reopen\n  item | board | page | remember | forget | set-goal | set-instructions\n  guide | playbook | set-playbook | next-tag | setup\n  <verb> --help shows its usage; --help --all shows the full reference.");

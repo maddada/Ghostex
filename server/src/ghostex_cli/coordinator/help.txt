@@ -529,14 +529,17 @@ BOARD
   deleted after 7 days.
 
 MEMORY AND INSTRUCTIONS
-  remember saves a one-line note (a preference, a decision, a pitfall) in the
-  coordinator's memory; the coordinator passes on the ones a thread needs in
-  its brief. forget removes note <number> as numbered by
-  status. set-goal and set-instructions replace the goal and the standing
-  instructions; an empty value clears them. edit sets any of the goal, the
-  instructions and the whole note list (--notes-json takes a JSON array of
-  strings) in one call, the way the Goal & Instructions and Memory editors on
-  a coordinator's sidebar menu save.
+  remember saves a one-line note in the coordinator's memory for rules specific
+  to this project or this user (local preferences, decisions, pitfalls); the
+  coordinator passes on the ones a thread needs in its brief. Do not use
+  remember for general rules that should apply to every v2 coordinator: those
+  are product fixes that belong in the coordinator playbook (hand them to a
+  thread to change the playbook so everyone gets them in an app update). forget
+  removes note <number> as numbered by status. set-goal and set-instructions
+  replace the goal and the standing instructions; an empty value clears them.
+  edit sets any of the goal, the instructions and the whole note list
+  (--notes-json takes a JSON array of strings) in one call, the way the Goal &
+  Instructions and Memory editors on a coordinator's sidebar menu save.
 
 SETUP
   The setup every coordinator shares lives in Settings > Coordinators, and

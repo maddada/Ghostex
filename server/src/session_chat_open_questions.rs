@@ -1224,7 +1224,11 @@ pub(crate) fn list_unpasted_pages(
         else {
             continue;
         };
-        if summary.retired || summary.answered {
+        if summary.retired
+            || summary.answered
+            || summary.immediate_surface
+            || summary.from_thread.is_some()
+        {
             continue;
         }
         let current_turn = if working {
