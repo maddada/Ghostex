@@ -284,6 +284,21 @@ impl GhostexGpuiApp {
         self.close_native_app_modal_from_bridge(cx);
     }
 
+    /// A failed setup step's card in the onboarding (`dispatch_gpui_setup_failure`).
+    pub(crate) fn show_gpui_onboarding_setup_failure(
+        &mut self,
+        title: &str,
+        reason: &str,
+        details: Option<String>,
+        retry: Option<&'static str>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let (title, reason) = (title.to_string(), reason.to_string());
+        self.update_gpui_onboarding(cx, move |view, cx| {
+            view.receive_setup_failure(&title, &reason, details, retry, cx)
+        });
+    }
+
     fn update_gpui_onboarding(
         &mut self,
         cx: &mut gpui::Context<Self>,
@@ -420,6 +435,13 @@ impl GhostexGpuiApp {
             }
             OnboardingCommand::OpenShownCommandTerminal(command_id) => {
                 self.gx_store_open_shown_command_terminal(None, command_id, None, cx);
+            }
+            // Retry on a failed setup step's card: the command its Settings button sends.
+            OnboardingCommand::RetrySetupStep(command) => {
+                let message = serde_json::json!({ "message": { "type": command } });
+                self.defer_in_main_window(cx, move |app, window, cx| {
+                    app.handle_gpui_app_modal_sidebar_command(message, window, cx);
+                });
             }
             OnboardingCommand::IntroVideoSeen => {
                 self.persist_gpui_first_run_onboarding_marker(

@@ -151,14 +151,19 @@ fn page_row_menu(row: &Value) -> Vec<Value> {
     if row["showInChat"].is_object() {
         rows.push(json!({ "label": "Show in chat", "iconPath": "titlebar/message-share.svg", "command": row["showInChat"] }));
     }
+    // A Recent row's Mark as unread: back where it came from, unread (gx-chat-core
+    // extras/recent_answers.rs, where the user's decision lives).
+    if row["markUnread"].is_object() {
+        rows.push(json!({ "label": "Mark as unread", "iconPath": "titlebar/circle-dot.svg", "command": row["markUnread"] }));
+    }
     // Mark answered, beside Dismiss: one answered in the chat box closes by hand
     // (gx-chat-core `questions::later::mark_answered`).
     if row["markAnswered"].is_object() {
         rows.push(json!({ "label": "Mark answered", "iconPath": "titlebar/circle-check.svg", "command": row["markAnswered"] }));
     }
     // Dismiss, or on a row that asks no question gx-chat-core's `dismissLabel`: Seen on a page
-    // that only waits to be seen, Not needed on a to-do. None sends the agent anything now; Seen
-    // and Not needed show an Undo toast. This menu (and the phone's swipe) is the only place they
+    // that only waits to be seen, Not needed on a to-do. None sends the agent anything now, and
+    // neither shows a toast: Recent's Mark as unread brings them back. This menu (and the phone's swipe) is the only place they
     // live: the row has no button of its own for them (gx-chat-core work_cards.rs, Q4917). A
     // status row is the exception: its Seen is its own check (inbox_statuses.rs, Q706).
     if row["dismiss"].is_object() {
@@ -1239,9 +1244,31 @@ impl NativeChatView {
                     || row["open"].is_object()
                     || row["readOnly"].is_object();
                 let (icon_path, icon_color) = super::recent_panel::recent_mark(row);
+                // Its ⋯ over the age on hover and its right-click menu: Mark as unread and the
+                // row's other actions (`row_menu`), as an open row's.
+                let hover = gpui::SharedString::from(format!("dock-recent-hover:{key}:{idx}"));
+                let has_menu = !self.row_menu(row, cx).is_empty();
+                let right_row = row.clone();
+                let age_slot = (has_menu && !age.is_empty())
+                    .then(|| self.row_age_menu(&format!("recent:{key}"), &age, &hover, row, p, cx));
                 body = body.child(
                     div()
                         .id(gpui::SharedString::from(format!("dock-recent:{key}:{idx}")))
+                        // Named after its row, so accessibility clients can find it.
+                        .aria_label(title.clone())
+                        .group(hover.clone())
+                        .when(has_menu, |el| {
+                            el.on_mouse_down(
+                                gpui::MouseButton::Right,
+                                cx.listener(
+                                    move |this, event: &gpui::MouseDownEvent, window, cx| {
+                                        cx.stop_propagation();
+                                        let rows = this.row_menu(&right_row, cx);
+                                        this.show_dock_row_menu(rows, event.position, window, cx);
+                                    },
+                                ),
+                            )
+                        })
                         .w_full()
                         .min_w_0()
                         .px(px(DOCK_ROW_PAD_X * s))
@@ -1286,8 +1313,12 @@ impl NativeChatView {
                                     .child(outcome),
                             )
                         })
-                        .when(!age.is_empty(), |el| {
-                            el.child(div().flex_shrink_0().text_color(p.muted).child(age))
+                        .map(|el| match age_slot {
+                            Some(slot) => el.child(slot),
+                            None if !age.is_empty() => {
+                                el.child(div().flex_shrink_0().text_color(p.muted).child(age))
+                            }
+                            None => el,
                         })
                         .into_any_element(),
                 );
@@ -1854,7 +1885,8 @@ impl NativeChatView {
     }
 
     /// Raises the app's toast with Undo (window/toast.rs `GpuiAppToastAction::ChatUndo`) once for
-    /// each new press of Seen, Not needed or Clear Inbox (gx-chat-core `workDock.undoToast`), for
+    /// each new press of Clear Inbox or the Statuses' Mark all read (gx-chat-core
+    /// `workDock.undoToast`; one row's Seen or Not needed has none since 2026-12-08), for
     /// as long as the core keeps the undo. The host finds this view by its session and makes the
     /// toast's Undo run the core's command here, so it restores exactly what that press hid and
     /// takes back the note for the agent.

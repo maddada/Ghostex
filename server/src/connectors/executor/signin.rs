@@ -92,6 +92,7 @@ pub(crate) fn sign_in(host: Option<&str>) -> Result<Value, String> {
     let refused = std::cell::RefCell::new(None::<String>);
     let started = run_login(
         "The Executor CLI",
+        "The Executor CLI didn't show a sign-in link. Try again, or sign in from a terminal.",
         command,
         login_key(),
         |lines| {

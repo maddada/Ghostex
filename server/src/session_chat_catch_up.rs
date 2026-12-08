@@ -463,9 +463,10 @@ async fn run_agent(
     command: &str,
 ) -> Result<String, DomainStateError> {
     let shell = crate::platform::shell::command_shell();
+    let (shell_args, stdout_marker) = shell.interactive_command_output_args(shell_command);
     let mut child = tokio::process::Command::new(&shell.executable);
     crate::platform::process::NoConsoleWindow::no_console_window(&mut child);
-    child.args(shell.interactive_script_args(shell_command));
+    child.args(shell_args);
     let home = state.paths.home_dir.to_string_lossy().to_string();
     child.current_dir(
         cwd.filter(|cwd| std::path::Path::new(cwd).is_dir())
@@ -512,9 +513,10 @@ async fn run_agent(
         })?
         .map_err(|error| failure("failed", format!("{label} could not run: {error}")))?;
     if output.status.success() {
-        // See CDXC:SessionTitles 2026-12-08 on `strip_terminal_escapes`.
-        return Ok(crate::platform::shell::strip_terminal_escapes(
+        // See CDXC:SessionTitles 2026-12-08 on `interactive_command_output_args` and `strip_terminal_escapes`.
+        return Ok(crate::platform::shell::extract_interactive_command_stdout(
             &String::from_utf8_lossy(&output.stdout),
+            &stdout_marker,
         ));
     }
     let stderr = String::from_utf8_lossy(&output.stderr);

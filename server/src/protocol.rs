@@ -1178,6 +1178,7 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/readConnectorRules"
         | "/api/setConnectorRule"
         | "/api/signInConnectorCli"
+        | "/api/cancelConnectorCliSignIn"
         | "/api/signOutConnectorCli"
         | "/api/setConnectorCliClient" => full_local(path),
         /*

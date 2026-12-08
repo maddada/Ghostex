@@ -284,6 +284,13 @@ impl GhostexGpuiApp {
             GpuiAppToastAction::RepairSpaceo => {
                 self.repair_gpui_spaceo(cx);
             }
+            // The same command the step's Settings button sends.
+            GpuiAppToastAction::RetrySetupStep { command } => {
+                let message = serde_json::json!({ "message": { "type": command } });
+                self.defer_in_main_window(cx, move |app, window, cx| {
+                    app.handle_gpui_app_modal_sidebar_command(message, window, cx);
+                });
+            }
             GpuiAppToastAction::SecurityApproval {
                 request,
                 deny,

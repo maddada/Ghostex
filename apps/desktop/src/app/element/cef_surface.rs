@@ -3,6 +3,7 @@
 // modules can still reach them). See docs/2026-08-22/repo-restructure/SPLITS.md C1.
 
 use crate::*;
+use gpui::{CursorStyle, MouseMoveEvent, SharedString};
 
 #[path = "cef_surface_site_prompt.rs"]
 mod site_prompt;
@@ -30,6 +31,19 @@ impl PageBridge {
 /// After a failed wait (the page navigated), how long before asking its next document.
 const PAGE_BRIDGE_RETRY: std::time::Duration = std::time::Duration::from_secs(1);
 
+/// DevTools beside the page (cef/shell/docked_devtools.rs): the narrowest it gets, the narrowest
+/// the page keeps while it is dragged wider, and the divider between them.
+const DEVTOOLS_MIN_WIDTH: f32 = 320.0;
+const DEVTOOLS_PAGE_MIN_WIDTH: f32 = 240.0;
+const DEVTOOLS_DIVIDER_WIDTH: f32 = 5.0;
+
+/// DevTools' width in a pane `row` wide when it would take `wanted`: at least
+/// `DEVTOOLS_MIN_WIDTH`, leaving the page `DEVTOOLS_PAGE_MIN_WIDTH`, as far as the pane allows.
+fn dev_tools_width(wanted: f32, row: f32) -> f32 {
+    let max = (row - DEVTOOLS_PAGE_MIN_WIDTH - DEVTOOLS_DIVIDER_WIDTH).max(0.0);
+    wanted.clamp(DEVTOOLS_MIN_WIDTH.min(max), max)
+}
+
 pub(crate) struct CefSurface {
     background: Hsla,
     browser: Rc<CefBrowser>,
@@ -50,6 +64,12 @@ pub(crate) struct CefSurface {
     pending_show: std::cell::Cell<Option<bool>>,
     /// What stands in for the page while something covers it (`picture`, `page_cover.rs`).
     picture: picture::SharedPagePicture,
+    /// DevTools beside the page: its share of the pane's width, kept while the app runs.
+    dev_tools_fraction: f32,
+    /// A divider drag in progress: where it started and the share DevTools had then.
+    dev_tools_drag: Option<(f32, f32)>,
+    /// The width of the pane's row DevTools shares, from the last paint.
+    dev_tools_row_width: Rc<std::cell::Cell<f32>>,
 }
 
 impl CefSurface {
@@ -198,6 +218,27 @@ impl CefSurface {
                     .detach();
             }));
         }
+        {
+            // DevTools opening or closing beside the page (the ⋯ menu, Inspect element, or CEF
+            // closing it) lays the pane out again.
+            let surface = cx.entity().downgrade();
+            let async_cx = cx.to_async();
+            let foreground = cx.foreground_executor().clone();
+            browser.on_dev_tools_change(Rc::new(move || {
+                let surface = surface.clone();
+                let mut async_cx = async_cx.clone();
+                foreground
+                    .spawn(async move {
+                        let _ = surface.update(&mut async_cx, |surface, cx| {
+                            if !surface.browser.dev_tools_docked() {
+                                surface.dev_tools_drag = None;
+                            }
+                            cx.notify();
+                        });
+                    })
+                    .detach();
+            }));
+        }
         let browser_id = browser.identifier();
         site_prompt::register_site_prompt_surface(browser_id, cx.weak_entity());
         let entity_id = cx.entity_id();
@@ -218,6 +259,9 @@ impl CefSurface {
             show_when_placed: false,
             pending_show: std::cell::Cell::new(None),
             picture: Default::default(),
+            dev_tools_fraction: crate::cef::DEFAULT_DEVTOOLS_FRACTION,
+            dev_tools_drag: None,
+            dev_tools_row_width: Rc::new(std::cell::Cell::new(0.0)),
         }
     }
 
@@ -335,6 +379,159 @@ impl CefSurface {
 
     pub(crate) fn toggle_dev_tools(&mut self) {
         self.browser.toggle_dev_tools();
+    }
+
+    /// Follows a drag of the divider between the page and DevTools.
+    fn drag_dev_tools_divider(&mut self, x: f32, pressed: bool, cx: &mut gpui::Context<Self>) {
+        let Some((start_x, start_fraction)) = self.dev_tools_drag else {
+            return;
+        };
+        if !pressed {
+            self.dev_tools_drag = None;
+            cx.notify();
+            return;
+        }
+        let row = self.dev_tools_row_width.get();
+        if row <= 0.0 {
+            return;
+        }
+        // DevTools is on the right: moving left widens it.
+        let width = dev_tools_width(start_fraction * row + (start_x - x), row);
+        self.dev_tools_fraction = width / row;
+        cx.notify();
+    }
+
+    /// The page with DevTools beside it, a divider between them that drags to resize.
+    fn render_docked_dev_tools(
+        &self,
+        page: gpui::Stateful<gpui::Div>,
+        under_site_prompt: bool,
+        cx: &mut gpui::Context<Self>,
+    ) -> AnyElement {
+        let row_width = self.dev_tools_row_width.clone();
+        let dragging = self.dev_tools_drag.is_some();
+        let row = row_width.get();
+        let width: gpui::Length = if row > 0.0 {
+            px(dev_tools_width(self.dev_tools_fraction * row, row)).into()
+        } else {
+            gpui::relative(self.dev_tools_fraction).into()
+        };
+        let view = cx.entity();
+        let divider_line = if dragging {
+            sidebar_divider_hover_line_color()
+        } else {
+            sidebar_divider_line_color()
+        };
+        let divider = div()
+            .id(SharedString::from(format!("{}-devtools-divider", self.id)))
+            .flex()
+            .flex_none()
+            .justify_center()
+            .w(px(DEVTOOLS_DIVIDER_WIDTH))
+            .h_full()
+            .bg(self.background)
+            .cursor(CursorStyle::ResizeLeftRight)
+            .group("cef-devtools-divider")
+            .child(
+                div()
+                    .w(px(1.0))
+                    .h_full()
+                    .bg(divider_line)
+                    .group_hover("cef-devtools-divider", |style| {
+                        style.bg(sidebar_divider_hover_line_color())
+                    }),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.dev_tools_drag =
+                        Some((event.position.x.as_f32(), this.dev_tools_fraction));
+                    cx.notify();
+                }),
+            );
+        let dev_tools = {
+            let view = view.clone();
+            let browser = self.browser.clone();
+            let focus_handle = self.focus_handle.clone();
+            let surface_id = self.id.clone();
+            div()
+                .flex_none()
+                .h_full()
+                .w(width)
+                .bg(self.background)
+                .child(
+                    canvas(
+                        move |bounds, window, cx| {
+                            if view.read(cx).visible {
+                                place_dev_tools_view(&browser, &surface_id, bounds, window);
+                            }
+                            window.occlude_native_region(bounds);
+                            bounds
+                        },
+                        move |_, bounds, window, _| {
+                            // A press GPUI sees in DevTools takes the keyboard off GPUI's own fields,
+                            // as one on the page does (`CefElement::paint`).
+                            let focus_handle = focus_handle.clone();
+                            window.on_mouse_event(
+                                move |event: &MouseDownEvent, phase, window, cx| {
+                                    if phase.bubble()
+                                        && event.button == MouseButton::Left
+                                        && bounds.contains(&event.position)
+                                    {
+                                        focus_handle.focus(window, cx);
+                                    }
+                                },
+                            );
+                        },
+                    )
+                    .size_full(),
+                )
+        };
+        div()
+            .relative()
+            .flex()
+            .flex_row()
+            .when(!under_site_prompt, |row| row.size_full())
+            .when(under_site_prompt, |row| row.w_full().flex_1().min_h_0())
+            .child(
+                canvas(
+                    move |bounds, _, _| row_width.set(bounds.size.width.as_f32()),
+                    move |_, _, window, _| {
+                        if !dragging {
+                            return;
+                        }
+                        // The drag follows the pointer anywhere in the window, over the page and
+                        // DevTools too, until the button comes up.
+                        let view_move = view.clone();
+                        window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                            if phase.bubble() {
+                                view_move.update(cx, |surface, cx| {
+                                    surface.drag_dev_tools_divider(
+                                        event.position.x.as_f32(),
+                                        event.pressed_button == Some(MouseButton::Left),
+                                        cx,
+                                    );
+                                });
+                            }
+                        });
+                        let view_up = view.clone();
+                        window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                            if phase.bubble() && event.button == MouseButton::Left {
+                                view_up.update(cx, |surface, cx| {
+                                    surface.drag_dev_tools_divider(0.0, false, cx);
+                                });
+                            }
+                        });
+                    },
+                )
+                .absolute()
+                .size_full(),
+            )
+            .child(page)
+            .child(divider)
+            .child(dev_tools)
+            .into_any_element()
     }
 
     pub(crate) fn set_mobile_user_agent(&mut self, agent: Option<cef::BrowserMobileUserAgent>) {
@@ -632,13 +829,18 @@ impl Render for CefSurface {
         let focus_handle = self.focus_handle.clone();
         let id = self.id.clone();
         let site_prompt_row = self.render_site_prompt_row(window, cx);
+        let dev_tools_docked = self.browser.dev_tools_docked();
 
         let page = div()
             .id(id)
             .key_context(CEF_KEY_CONTEXT)
             .track_focus(&focus_handle)
-            .when(site_prompt_row.is_none(), |page| page.size_full())
-            .when(site_prompt_row.is_some(), |page| {
+            // Beside DevTools the page takes what DevTools and the divider leave.
+            .when(dev_tools_docked, |page| page.h_full().flex_1().min_w_0())
+            .when(!dev_tools_docked && site_prompt_row.is_none(), |page| {
+                page.size_full()
+            })
+            .when(!dev_tools_docked && site_prompt_row.is_some(), |page| {
                 page.w_full().flex_1().min_h_0()
             })
             .bg(if self.id == "gpui-sidebar" {
@@ -673,6 +875,11 @@ impl Render for CefSurface {
                 window,
                 cx,
             ));
+        let page = if dev_tools_docked {
+            self.render_docked_dev_tools(page, site_prompt_row.is_some(), cx)
+        } else {
+            page.into_any_element()
+        };
         // A page's question sits above the page, which shrinks to make room (`site_prompt`).
         match site_prompt_row {
             Some(row) => div()
@@ -682,7 +889,7 @@ impl Render for CefSurface {
                 .child(row)
                 .child(page)
                 .into_any_element(),
-            None => page.into_any_element(),
+            None => page,
         }
     }
 }
@@ -708,6 +915,55 @@ fn place_browser_view(browser: &CefBrowser, bounds: Bounds<Pixels>, window: &Win
     );
     if !hold {
         browser.set_bounds(bounds, scale_factor);
+    }
+}
+
+/// Gives DevTools beside the page its frame, held through a panel slide as the page is
+/// (`place_browser_view`), and clips it to the work area card's corners where it meets them.
+fn place_dev_tools_view(
+    browser: &CefBrowser,
+    surface_id: &str,
+    bounds: Bounds<Pixels>,
+    window: &Window,
+) {
+    let scale_factor = window.scale_factor();
+    let hold = crate::app::panel_motion::view_panel_sliding() && {
+        let mask = window.content_mask().bounds;
+        let tolerance = px(0.5);
+        let clipped = bounds.origin.x < mask.origin.x - tolerance
+            || bounds.origin.y < mask.origin.y - tolerance
+            || bounds.right() > mask.right() + tolerance
+            || bounds.bottom() > mask.bottom() + tolerance;
+        clipped || browser.dev_tools_bounds_differ(bounds, scale_factor)
+    };
+    browser.set_dev_tools_motion_hidden(
+        hold,
+        crate::app::panel_motion::panel_content_fade_duration(),
+    );
+    if !hold {
+        browser.place_dev_tools(bounds, scale_factor);
+    }
+    if surface_id == APP_MODAL_HOST_ID {
+        return;
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(native_view) = browser.dev_tools_native_view() {
+        super::work_area_frame::refresh_native_work_area_frame_clip(native_view, window);
+    }
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    {
+        let radii = super::work_area_frame::work_area_frame_corner_radii(bounds, window).map_or(
+            [0.0; 4],
+            |corners| {
+                [
+                    corners.top_left.as_f32(),
+                    corners.top_right.as_f32(),
+                    corners.bottom_right.as_f32(),
+                    corners.bottom_left.as_f32(),
+                ]
+            },
+        );
+        browser.set_dev_tools_corner_radii(radii, scale_factor);
     }
 }
 
@@ -847,7 +1103,19 @@ impl Element for CefElement {
             return;
         };
         let bounds = hitbox.bounds;
-        picture::paint_page_picture(&self.parent, &self.browser, bounds, window, cx);
+        // A piece over DevTools beside the page takes both off screen: DevTools follows the page.
+        let cover_bounds = self
+            .browser
+            .dev_tools_bounds()
+            .map_or(bounds, |dev_tools| bounds.union(&dev_tools));
+        picture::paint_page_picture(
+            &self.parent,
+            &self.browser,
+            bounds,
+            cover_bounds,
+            window,
+            cx,
+        );
         // Mouse listeners may only be registered while painting (gpui `debug_assert_paint`).
         let browser = self.browser.clone();
         let focus_handle = self.focus_handle.clone();

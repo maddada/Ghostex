@@ -48,36 +48,43 @@ pub(crate) fn gpui_cua_driver_skill_pack_installed() -> bool {
     gpui_is_file(&gpui_cua_driver_skill_pack_path().join("SKILL.md"))
 }
 
-fn gpui_run_cua_driver_skills(args: &[&str]) -> Result<(), String> {
+fn gpui_run_cua_driver_skills(args: &[&str]) -> Result<(), GpuiSetupFailure> {
     let Some(cua_driver_path) = gpui_cua_driver_executable_path() else {
         return Err(
             "The cua-driver command was not found. Install Fast Computer & Browser Use first."
-                .to_string(),
+                .into(),
         );
     };
-    match gpui_run_command_with_timeout(&cua_driver_path, args, CUA_DRIVER_SKILLS_TIMEOUT) {
-        Ok(true) => Ok(()),
-        Ok(false) => Err(format!(
-            "cua-driver {} did not finish successfully. Current integration status was refreshed.",
-            args.join(" ")
-        )),
-        Err(_) => Err(format!(
-            "cua-driver {} could not be started. Current integration status was refreshed.",
-            args.join(" ")
-        )),
-    }
+    gpui_run_setup_command(
+        "Cua Driver skill install",
+        &cua_driver_path,
+        args,
+        CUA_DRIVER_SKILLS_TIMEOUT,
+    )
 }
 
 /// CDXC:AgentSkills 2026-10-05 WHY:
 /// `cua-driver skills install` never replaces a pack it already fetched, so a pack left from an older driver is refreshed with `skills update`, which re-fetches it for the installed driver version and relinks every agent.
-pub(crate) fn gpui_install_cua_driver_skill() -> Result<String, String> {
+pub(crate) fn gpui_install_cua_driver_skill() -> Result<String, GpuiSetupFailure> {
     let refresh = gpui_cua_driver_skill_pack_installed();
     gpui_run_cua_driver_skills(&["skills", if refresh { "update" } else { "install" }])?;
     if gpui_cua_driver_skill_path().is_none() {
-        return Err(
-            "cua-driver finished, but no agent skills folder links the Cua Driver skill yet. Current integration status was refreshed."
+        return Err(GpuiSetupFailure {
+            reason: "Cua Driver finished, but none of your agents' skills folders has the skill yet. Install an agent, then try again."
                 .to_string(),
-        );
+            details: Some(gpui_setup_failure_details(
+                "Cua Driver skill install",
+                Some(&format!(
+                    "cua-driver skills {}",
+                    if refresh { "update" } else { "install" }
+                )),
+                "exit code 0, but no agent skills folder links cua-driver",
+                &format!(
+                    "Looked for a cua-driver link in: {}",
+                    GPUI_CUA_DRIVER_SKILL_LINK_DIRS.join(", ")
+                ),
+            )),
+        });
     }
     Ok(if refresh {
         "Cua Driver skill updated to match the installed driver.".to_string()

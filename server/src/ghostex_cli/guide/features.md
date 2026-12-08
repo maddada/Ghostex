@@ -1945,6 +1945,9 @@ you can still edit before pressing Rename. It uses the Title Generation Agent
 Antigravity is not offered as the Title Generation Agent (titles and Catch Me Up),
 since `agy -p` would run outside a chat on your Google account; a saved
 Antigravity pick uses Claude.
+If the agent picked as Title Generation Agent is switched off in Settings >
+Agents, its menu reads "Unavailable (<agent>)" with a hint; switch the agent
+back on or pick another one.
 In a Hermes chat, `/rename <name>` is sent as Hermes' own `/title <name>`.
 A renamed agent session shows its new name right away, on the computer and the
 phone, while the agent saves it. If the agent has not taken the name within 8
@@ -3210,8 +3213,9 @@ says Seen. Pages an agent showed before this came in don't wait. In that list,
 a page's row has **Seen** in its ⋯ menu (on the phone, swipe the row), which does
 the same without opening it, and **Clear Inbox** in the Inbox header's ⋯ marks
 every such page seen at once; either way the agent hears it with your next
-message, the page stays in the chat box's Resources pill, and a small toast at the
-bottom of the window offers **Undo** for a few seconds. When
+message and the page stays in the chat box's Resources pill. Clear Inbox shows a
+small toast at the bottom of the window with **Undo** for a few seconds; a row
+marked Seen moves to Recent, where **Mark as unread** brings it back. When
 an agent shows a newer version of the same file, the older cards say Replaced
 and stop counting in every chat that shows them: the newest card is the page.
 An agent can also retire a page it replaced or no longer needs, with its
@@ -4871,8 +4875,8 @@ for new chats, because Cursor's terminal agent is now part of Grok Build: an ope
 Cursor session keeps running until you close it, then stays in the sidebar as
 history (searchable and exportable) and isn't reopened. A default agent of Cursor
 CLI becomes Grok Build when Grok Build is installed, otherwise Claude Code, also
-when settings sync brings it from another computer. If you used Cursor CLI, a
-one-time note says so, and its row in Settings > Agents reads Now part of Grok
+when settings sync brings it from another computer. If you started a Cursor CLI
+chat in Ghostex, a one-time note says so, and its row in Settings > Agents reads Now part of Grok
 Build with a Use Grok Build button. Once no Cursor session runs, Ghostex takes its
 own hooks and status line out of `~/.cursor` and leaves your Cursor settings
 alone. Gemini CLI is no longer
@@ -5716,10 +5720,14 @@ version of the Projects features in Cursor and Claude Code.
   the row); a group of pages from one turn has **All seen**. The Inbox header's
   ⋯ has **Clear Inbox**, which marks every page that only waits to be seen as
   seen and every such to-do as not needed at once: questions stay, nothing is
-  deleted, and seen pages stay in the chat box's Resources pill. After Seen, Not
-  needed or Clear Inbox, a small toast at the bottom of the window says what was
+  deleted, and seen pages stay in the chat box's Resources pill. After Clear
+  Inbox or Mark all read, a small toast at the bottom of the window says what was
   marked ("Marked 2 pages seen") with **Undo** for a few seconds, which brings
-  back exactly those rows and takes back what the agent would have been told. A
+  back exactly those rows and takes back what the agent would have been told; a
+  single row's Seen or Not needed shows no toast. Anything in **Recent** that was
+  marked seen, read, done or not needed has **Mark as unread** in its ⋯ menu (or
+  right-click it; a long press on the phone), which puts it back where it came
+  from (Statuses, Pings or Blocked), unread again, on every device. A
   row's answers and Reply always stay on one line: when they don't fit, the
   answers fold into one **Choose an answer** dropdown beside Reply (the same on
   the Work panel's cards). A question that takes several answers always shows
@@ -9927,7 +9935,11 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   Droid, Hermes and others) get a link to it in their own skills folder, so
   every agent uses the same copy. Only agents you have get the link (their
   folder, such as `~/.kiro`, already exists); Ghostex never makes a folder for
-  an agent you don't use. No agent picks the Ghostex skill up on its
+  an agent you don't use. Under an installed skill, one line per agent on the
+  computer (Claude Code, each Claude profile and Claude Swap account, Codex and
+  the rest) says Installed or Can't see it; Fix links the skill into that
+  agent's skills folder (on the phone, the same lines are on Edit machine). No
+  agent picks the Ghostex skill up on its
   own: it works only when you type `/ghostex`. An extension's skill that
   agents may pick up by themselves, such as Thread brief, is kept at
   `user-invocable-only` under `skillOverrides` in Claude's settings and turned
