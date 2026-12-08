@@ -20,6 +20,7 @@ mod path_links;
 mod privacy;
 mod project_path_actions;
 mod session_links;
+mod settings;
 mod side_chat;
 mod sidebar_rail;
 mod toasts;

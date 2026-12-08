@@ -225,11 +225,20 @@ impl CoordinatorsTab {
                 Ok(answer) => {
                     let path = text(&answer, "flowPagePath").to_string();
                     // A proper file URL: Windows drive paths and spaces are escaped.
+                    #[cfg(not(ghostex_web))]
                     if let Ok(url) =
                         gpui::http_client::Url::from_file_path(std::path::Path::new(&path))
                     {
                         cx.open_url(url.as_str());
                     }
+                    // A browser page cannot open a file on the computer that runs gxserver.
+                    #[cfg(ghostex_web)]
+                    let _ = this.update(cx, |page, cx| {
+                        page.error = Some(format!(
+                            "Open {path} on the computer to read how coordinators work."
+                        ));
+                        cx.notify();
+                    });
                 }
                 Err(error) => {
                     let _ = this.update(cx, |page, cx| {

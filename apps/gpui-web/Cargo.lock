@@ -1675,8 +1675,10 @@ dependencies = [
  "ghostex-gx-core",
  "ghostex-gx-protocol",
  "ghostex-i18n",
+ "ghostex-paths",
  "ghostex-settings-catalog",
  "gpui",
+ "gpui-base",
  "gpui-component",
  "gpui-component-assets",
  "gpui_platform",
@@ -1685,10 +1687,16 @@ dependencies = [
  "instant",
  "js-sys",
  "log",
+ "percent-encoding",
+ "qrcode",
  "regex",
+ "resvg 0.45.1",
  "rust-embed",
  "serde",
  "serde_json",
+ "sys-locale",
+ "url",
+ "uuid",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
@@ -4471,6 +4479,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "qrcode"
+version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ace1a365f55004297f2cf24acfd96d02966246ca423385273b58a7dc873ee14d"
+
+[[package]]
 name = "quick-error"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5764,7 +5778,10 @@ version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8eab9a99a024a169fe8a903cf9d4a3b3601109bcc13bd9e3c6fff259138626c4"
 dependencies = [
+ "js-sys",
  "libc",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]

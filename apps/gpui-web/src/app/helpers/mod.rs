@@ -11,6 +11,7 @@ pub(crate) mod floating_glass;
 pub(crate) mod indicator_animation;
 pub(crate) mod markdown_table_csv;
 pub(crate) mod space_tint;
+pub(crate) mod theme_role_defaults;
 pub(crate) mod theme_roles;
 #[allow(dead_code, unused_imports)]
 pub(crate) mod titlebar {
@@ -41,6 +42,16 @@ pub(crate) mod ids {
     include!(concat!(env!("OUT_DIR"), "/ids.rs"));
 }
 pub(crate) mod web;
+/// Settings counts a built-in extension turned on or off (desktop `helpers/telemetry.rs`); the page sends no client telemetry.
+pub(crate) mod telemetry {
+    pub(crate) fn record_gpui_built_in_extension_toggled_telemetry(_id: &str, _enabled: bool) {}
+}
+/// Settings > General's web runtime row (desktop `helpers/web_runtime_removed.rs`): the mark lives on the desktop's disk, which a page cannot read, so the row shows the runtime as installed.
+pub(crate) mod web_runtime_removed {
+    pub(crate) fn web_runtime_removed() -> bool {
+        false
+    }
+}
 pub(crate) mod window_art;
 pub(crate) mod window_art_style;
 /// The work area frame's sizes and colours (the desktop's file): the page draws the same card.

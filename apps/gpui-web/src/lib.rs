@@ -79,6 +79,7 @@ mod terminal_scrollbar_reveal;
 #[allow(dead_code)]
 mod terminal_wheel;
 mod ui_fonts;
+mod web_owner_keys;
 
 // Linux-only window identity on the desktop; a canvas has neither.
 fn gpui_platform_window_app_id() -> Option<String> {

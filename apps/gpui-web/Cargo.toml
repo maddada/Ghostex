@@ -21,6 +21,16 @@ ghostex-i18n = { path = "../../packages/i18n" }
 ghostex-gx-chat-core = { path = "../../packages/gx-chat-core" }
 ghostex-gx-chat-client = { path = "../../packages/gx-chat-client" }
 anyhow = "1"
+# The desktop's Settings window (app/window/settings_modal/) needs these, as the desktop crate has them.
+gpui-base = { path = "../../.dependencies/gpui-component/crates/base" }
+qrcode = { version = "0.15", default-features = false, features = ["std"] }
+percent-encoding = "2"
+sys-locale = { version = "0.3", features = ["js"] }
+url = "2"
+uuid = { version = "1", features = ["v4", "js"] }
+ghostex-paths = { path = "../../packages/paths" }
+# The Space editor rasterizes a picked SVG logo (space_editor_logo.rs); the version gpui already locks, without the desktop's system-font features a page cannot use.
+resvg = { version = "0.45", default-features = false }
 base64 = "0.23"
 chrono = { version = "0.4.45", default-features = false, features = ["std", "clock", "wasmbind"] }
 icu_normalizer = "2"

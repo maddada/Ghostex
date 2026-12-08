@@ -354,3 +354,8 @@ pub(crate) fn workspace_background_color() -> gpui::Hsla {
     )
     .into()
 }
+
+/// Whether a remote machine's SSH tunnel is waiting for its password (desktop `helpers/remote/ssh_connection_share.rs`). The page opens no tunnels.
+pub(crate) fn gpui_remote_ssh_sign_in_needed(_remote_machine_id: &str) -> bool {
+    false
+}

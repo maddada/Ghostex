@@ -1,8 +1,8 @@
 //! The rail's items in the web build: what a page can open. The desktop's are in
 //! apps/desktop/src/app/sidebar_rail/host.rs; a page has no Claude or Grok embed, no Hubs, no
-//! side panel views and no bell, so those items do not apply here. Nor do Settings and Theme: a
-//! page opens no Settings window, Theme editor or Usage window, so the rail's gear, its Usage
-//! button and those ⋯ rows stay out.
+//! side panel views and no bell, so those items do not apply here. Settings and the Theme editor
+//! open as overlay canvases (web_host/settings.rs); a page has no Usage window, so the rail's Usage
+//! button stays out.
 
 use gpui::Window;
 use serde_json::json;
@@ -15,7 +15,7 @@ impl GhostexGpuiApp {
         let snapshot = self.native_sidebar.snapshot.as_ref();
         let mut state = RailItemState::default();
         match key {
-            "search" => state.available = true,
+            "search" | "settings" | "theme" => state.available = true,
             "mainHub" => {
                 state.available = true;
             }
@@ -51,6 +51,10 @@ impl GhostexGpuiApp {
                 window,
                 cx,
             ),
+            "settings" => {
+                self.open_app_modal_from_bridge(json!({ "modal": "settings", "type": "open" }), cx)
+            }
+            "theme" => self.open_web_theme_editor_modal(cx),
             "hermes" => self.toggle_native_sidebar_bots_mode(cx),
             "autopilot" => self.toggle_native_sidebar_autopilot_mode(cx),
             _ => {}

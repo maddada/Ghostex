@@ -37,6 +37,11 @@ fn opens_in_browser(kind: GpuiAppModalKind) -> bool {
             | GpuiAppModalKind::AddSessionLink
             | GpuiAppModalKind::NativeModeIntro
             | GpuiAppModalKind::CoordinatorsV2Intro
+            | GpuiAppModalKind::Settings
+            | GpuiAppModalKind::Hotkeys
+            | GpuiAppModalKind::ConfigureAgents
+            | GpuiAppModalKind::ConfigureActions
+            | GpuiAppModalKind::OpenTargets
     )
 }
 
@@ -165,13 +170,17 @@ impl GhostexGpuiApp {
             GpuiAppModalKind::WorkLinkPicker => self.open_gpui_work_link_picker_modal(message, cx),
             GpuiAppModalKind::NativeModeIntro => self.open_gpui_native_mode_intro_modal(cx),
             GpuiAppModalKind::CoordinatorsV2Intro => self.open_gpui_coordinators_v2_intro_modal(cx),
+            kind if kind.is_settings_modal_entry() => {
+                self.open_gpui_settings_modal(kind, message, cx)
+            }
             _ => {}
         }
     }
 
-    /// Opens an explicit preview modal on `gpui-web` when `?previewModal=nativeModeIntro` is in
-    /// the query string (used for visual verification and screenshots; normal `gpui-web` visits
-    /// never auto-open the desktop first-launch modal).
+    /// Opens an explicit preview modal on `gpui-web` when `?previewModal=nativeModeIntro`,
+    /// `coordinatorsV2Intro` or `settings` is in the query string (used for visual verification and
+    /// screenshots; normal `gpui-web` visits never auto-open the desktop first-launch modal).
+    /// `settings` waits for the first settings read so the window opens on the saved values.
     pub(crate) fn maybe_open_web_preview_modal(&mut self, cx: &mut Context<Self>) {
         use std::sync::atomic::{AtomicBool, Ordering};
         static OPENED: AtomicBool = AtomicBool::new(false);
@@ -183,14 +192,23 @@ impl GhostexGpuiApp {
             .unwrap_or_default();
         let open_native = search.contains("previewModal=nativeModeIntro");
         let open_cv2 = search.contains("previewModal=coordinatorsV2Intro");
-        if !open_native && !open_cv2 {
+        let open_settings = search.contains("previewModal=settings");
+        if !open_native && !open_cv2 && !open_settings {
+            return;
+        }
+        if open_settings && self.settings_window.is_some() {
             return;
         }
         OPENED.store(true, Ordering::Relaxed);
         let app = cx.weak_entity();
         cx.defer(move |cx| {
             let _ = app.update(cx, |app, cx| {
-                if open_cv2 {
+                if open_settings {
+                    app.open_app_modal_from_bridge(
+                        serde_json::json!({ "modal": "settings", "type": "open" }),
+                        cx,
+                    );
+                } else if open_cv2 {
                     app.open_gpui_coordinators_v2_intro_modal(cx);
                 } else {
                     app.open_gpui_native_mode_intro_modal(cx);
@@ -293,7 +311,9 @@ impl GhostexGpuiApp {
         self.remove_native_app_modal_window(cx);
     }
 
-    /// Opens `kind` as an overlay window centred on the page, replacing any open dialog.
+    /// Opens `kind` as an overlay window centred on the page, replacing any open dialog. Settings
+    /// (and the pages that open it) has a slot of its own, as on the desktop, so a dialog it opens
+    /// shows over it instead of closing it.
     pub(crate) fn open_native_app_modal<V: crate::app::window::ModalCornerClose>(
         &mut self,
         kind: GpuiAppModalKind,
@@ -302,7 +322,11 @@ impl GhostexGpuiApp {
         build: impl FnOnce(&mut Window, &mut gpui::App) -> gpui::Entity<V>,
         cx: &mut Context<Self>,
     ) {
+        let settings = kind.is_settings_modal_entry();
         self.remove_native_app_modal_window(cx);
+        if settings {
+            self.remove_settings_window(cx);
+        }
         let page = web_sys::window()
             .map(|window| {
                 let dimension = |value: Result<wasm_bindgen::JsValue, wasm_bindgen::JsValue>| {
@@ -356,10 +380,15 @@ impl GhostexGpuiApp {
             frame_modal_canvas(window_border, palette.glass);
         }
         let view = view_slot.borrow_mut().take();
-        self.native_app_modal = match (window, view) {
+        let modal = match (window, view) {
             (Some(window), Some(view)) => Some(NativeAppModal { kind, window, view }),
             _ => None,
         };
+        if settings {
+            self.settings_window = modal;
+        } else {
+            self.native_app_modal = modal;
+        }
         self.sync_app_modal_over_chat(cx);
     }
 
@@ -367,7 +396,7 @@ impl GhostexGpuiApp {
     /// controls step down while a dialog is open over the page.
     pub(crate) fn sync_app_modal_over_chat(&self, cx: &mut gpui::App) {
         crate::app::native_chat::frosted_overlay_window::set_app_modal_over_chat(
-            self.native_app_modal.is_some(),
+            self.native_app_modal.is_some() || self.settings_window.is_some(),
             cx,
         );
     }
@@ -378,10 +407,29 @@ impl GhostexGpuiApp {
         kind: GpuiAppModalKind,
         cx: &mut Context<Self>,
     ) {
+        if kind.is_settings_modal_entry() {
+            if self.settings_window.as_ref().map(|modal| modal.kind) == Some(kind) {
+                self.settings_window = None;
+                self.sync_app_modal_over_chat(cx);
+            }
+            return;
+        }
         if self.native_app_modal_kind() == Some(kind) {
             self.native_app_modal = None;
             self.sync_app_modal_over_chat(cx);
         }
+    }
+
+    /// Closes the Settings window, if open.
+    pub(crate) fn remove_settings_window(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(modal) = self.settings_window.take() else {
+            return false;
+        };
+        self.sync_app_modal_over_chat(cx);
+        modal
+            .window
+            .update(cx, |_root, window, _cx| window.remove_window())
+            .is_ok()
     }
 
     pub(crate) fn remove_native_app_modal_window(&mut self, cx: &mut Context<Self>) -> bool {

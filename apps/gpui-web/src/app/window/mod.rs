@@ -75,10 +75,32 @@ pub(crate) fn attach_gpui_app_modal_window_to_main_window(
     _main_window_native_view: *mut std::ffi::c_void,
 ) {
 }
-#[allow(dead_code, unused_imports)]
-pub(crate) mod space_editor_modal {
-    use crate::*;
-    include!(concat!(env!("OUT_DIR"), "/space_editor_modal.rs"));
+/// The Space editor dialog (the desktop's file): Settings' icon pickers and searchable lists use
+/// its icon allowlist and scorer.
+pub(crate) mod space_editor_modal;
+
+/// Where the Settings window was last left (the desktop's `visual_page_modal/frame.rs`, which moves
+/// native windows across displays). A page's Settings opens centred over the page each time, so
+/// there is no place to keep.
+pub(crate) mod visual_page_modal {
+    pub(crate) mod frame {
+        pub(crate) struct FrameMemory;
+
+        impl FrameMemory {
+            pub(crate) fn save(&self) {}
+        }
+
+        pub(crate) static SETTINGS_WINDOW: FrameMemory = FrameMemory;
+
+        pub(crate) fn keep_moved_frame<T: 'static>(
+            _memory: &'static FrameMemory,
+            _window: &mut gpui::Window,
+            _cx: &mut gpui::Context<T>,
+            _shown: fn(&T) -> bool,
+        ) -> Option<gpui::Task<()>> {
+            None
+        }
+    }
 }
 
 /// The 11.0.1 security notice's window size (`window/security_upgrade_modal.rs` on the desktop),

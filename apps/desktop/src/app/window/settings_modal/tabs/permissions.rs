@@ -25,6 +25,9 @@ use super::super::page::{PageBlock, settings_page};
 use super::super::palette::SettingsPalette;
 use super::super::rail::{rail_pages, render_no_matches};
 use super::super::store::{SettingsStore, SettingsValues, store_gxserver_rpc};
+/// A page cannot ask the system for Touch ID or a password, so the web build's stand-in always refuses (apps/gpui-web/src/web_owner_keys.rs).
+#[cfg(ghostex_web)]
+use crate::web_owner_keys as ghostex_owner_keys;
 use ghostex_settings_catalog::folder_trust::{
     TRUST_PROJECT_FOLDERS_CONFIRMED_SETTING, TRUST_PROJECT_FOLDERS_SETTING,
     trust_project_folders_on,
