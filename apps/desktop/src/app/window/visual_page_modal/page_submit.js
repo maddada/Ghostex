@@ -21,3 +21,18 @@
     },
   });
 })();
+
+// Tells the window the page's HTML is in and read (DOMContentLoaded), so the window shows the page
+// while its pictures still load instead of waiting for the whole load (page_submit.rs `htmlReady`).
+(() => {
+  if (window.top !== window) return;
+  const tell = () => {
+    try {
+      if (typeof window.__ghostexPageBridge === 'function') {
+        window.__ghostexPageBridge(JSON.stringify({ type: 'htmlReady', path: location.pathname }));
+      }
+    } catch (_) {}
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', tell, { once: true });
+  else tell();
+})();

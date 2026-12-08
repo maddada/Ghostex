@@ -332,6 +332,8 @@ impl GhostexGpuiApp {
     /// The web runtime changed (`refresh_web_runtime_views`): a page window opened before it was
     /// up gets its page now, says why it failed, or keeps saying it is loading.
     pub(crate) fn sync_visual_page_modal_with_web_runtime(&mut self, cx: &mut gpui::Context<Self>) {
+        // The first page window after the app started needs no storage read either.
+        visual_page_modal::kept_draft::warm_kept_index(cx.background_executor());
         let _ = self.update_native_app_modal(
             GpuiAppModalKind::VisualPage,
             cx,

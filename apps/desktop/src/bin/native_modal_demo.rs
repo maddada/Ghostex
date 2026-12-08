@@ -151,6 +151,10 @@ mod onboarding_demo;
 mod page_band_geometry;
 #[path = "native_modal_demo/page_window_band.rs"]
 mod page_window_band_demo;
+#[path = "../app/window/visual_page_modal/busy_screen.rs"]
+mod page_window_busy_card;
+#[path = "native_modal_demo/page_window_busy.rs"]
+mod page_window_busy_demo;
 #[path = "native_modal_demo/page_window_menu.rs"]
 mod page_window_menu_demo;
 #[path = "../app/window/visual_page_modal/more_menu_panel.rs"]
@@ -1023,6 +1027,7 @@ fn open_demo(demo: &DemoEnv, cx: &mut App) -> bool {
         "browser-route-icon" => browser_route_icon_demo::open(&demo, cx),
         "page-window-band" => page_window_band_demo::open(&demo, cx),
         "page-window-menu" => page_window_menu_demo::open(&demo, cx),
+        "page-window-busy" => page_window_busy_demo::open(&demo, cx),
         "session-note" => session_note_demo::open(&demo, cx),
         "chief-row" => chief_row_demo::open(&demo, cx),
         "extension-menu" => extension_menu_demo::open(&demo, cx),

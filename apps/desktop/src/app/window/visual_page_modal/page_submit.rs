@@ -49,6 +49,7 @@ impl GpuiVisualPageModalWindow {
                 };
                 let alive = this.update_in(cx, |this, window, cx| match message["type"].as_str() {
                     Some("submit") => this.hand_off_answers(&message, window, cx),
+                    Some("htmlReady") => this.html_arrived(message["path"].as_str(), cx),
                     Some("dictate") => {
                         if let Some(dictation) = &this.dictation {
                             dictation.take_message(&message, cx);

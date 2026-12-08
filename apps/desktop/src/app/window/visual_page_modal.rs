@@ -19,6 +19,7 @@
 //! CDXC:SessionChat 2026-11-04 WHY:
 //! The controls can't float over the page itself: the page is a windowed CEF browser, a native view nothing drawn in the window can sit above, and a press the page passed back through the page bridge would arrive after its mouse-down, too late to start a window move (`start_window_move` drags with the event being handled). So the band is the window's own, and the page starts under it.
 //! SEE-ALSO: apps/desktop/src/app/visual_page_modal_lifecycle.rs (open and close), apps/desktop/src/app/native_chat/visual.rs (the card), packages/gx-visual (the `open` mark).
+mod busy_screen;
 pub(crate) mod frame;
 mod glass;
 pub(crate) mod kept_draft;
@@ -92,12 +93,10 @@ pub(crate) const FLUSH_ON_QUIT_WAIT: Duration = Duration::from_millis(150);
 /// message showing in its place.
 ///
 /// CDXC:SessionChat 2026-12-07 WHY:
-/// User, on the Linux desktop while gxserver was overloaded: "wtf is this status page? it's completely blank". Linux cannot hold the page's view see-through until the page paints (cef/shell/page_first_paint.rs), so the view went on screen at once, filled with the top colour of the page's own dusk or dawn, and stayed that way for as long as gxserver took to send the page: a window that looked exactly like a page with nothing on it, with only a small spinner in its band. There the view now stays off screen until the page has loaded (an unmapped X host window keeps loading, `set_native_view_visible` in cef/linux_x11.rs), and the window says "Opening the page…", then why it waits (`SLOW_OPEN_AFTER`). On macOS and Windows the view is see-through until the page paints, so the same message shows through it.
+/// User, on the Linux desktop while gxserver was overloaded: "wtf is this status page? it's completely blank". Linux cannot hold the page's view see-through until the page paints (cef/shell/page_first_paint.rs), so the view went on screen at once, filled with the top colour of the page's own dusk or dawn, and stayed that way for as long as gxserver took to send the page: a window that looked exactly like a page with nothing on it, with only a small spinner in its band. There the view now stays off screen until the page's HTML is in (`html_arrived`, since 2026-12-08; before that until the whole load ended) or it has loaded (an unmapped X host window keeps loading, `set_native_view_visible` in cef/linux_x11.rs), and the window says "Opening the page…", then why it waits (`busy_screen.rs`). On macOS and Windows the view is see-through until the page paints, so the same message shows through it.
 const VIEW_WAITS_FOR_LOAD: bool = cfg!(target_os = "linux");
-/// How long a page may take to load before the window says that Ghostex is busy.
+/// How long a page may take to arrive before the window says why it waits and offers a way out.
 const SLOW_OPEN_AFTER: Duration = Duration::from_secs(4);
-/// The second line of the opening message once `SLOW_OPEN_AFTER` passed.
-const SLOW_OPEN_LINE: &str = "Ghostex is busy, so this page is taking longer than usual.";
 
 pub(crate) enum VisualPageModalCommand {
     /// Escape, the close button, or the page closing itself once its answers were sent.
@@ -194,8 +193,15 @@ pub(crate) struct GpuiVisualPageModalWindow {
     /// The page has loaded once; until then the header shows a spinner and the page's area says
     /// it is opening (`opening_message`).
     loaded: bool,
-    /// The page has taken `SLOW_OPEN_AFTER` without loading, so the window says why it waits.
+    /// The page has taken `SLOW_OPEN_AFTER` without arriving, so the window says why it waits.
     slow_open: bool,
+    /// The page's HTML has arrived and been read (`htmlReady` from `page_submit.js`), so the page
+    /// is shown while its pictures still load; before it, a wait is gxserver's.
+    html_ready: bool,
+    /// The page's view was taken off screen so the busy screen's buttons can be pressed.
+    view_hidden_for_busy: bool,
+    /// Turns `slow_open` on after `SLOW_OPEN_AFTER`; Try again starts it over.
+    _slow_open_timer: Option<Task<()>>,
     error: Option<String>,
     focus_handle: FocusHandle,
     /// The page's id on the gxserver that serves it, for Refresh.
@@ -270,22 +276,13 @@ pub(super) async fn fade_out_and_close(
     }
 }
 
-/// "Opening the page…", and once `slow` why it is taking a while.
-fn opening_message(slow: bool) -> impl IntoElement {
+/// "Opening the page…" while a page is on its way.
+fn opening_message() -> impl IntoElement {
     v_flex()
         .items_center()
-        .gap(px(4.0))
         .px(px(28.0))
         .text_center()
         .child(ghostex_i18n::tr("Opening the page…"))
-        .when(slow, |this| {
-            this.child(
-                div()
-                    .text_size(px(12.5))
-                    .max_w(px(260.0))
-                    .child(ghostex_i18n::tr(SLOW_OPEN_LINE)),
-            )
-        })
 }
 
 /// Which side of the floating window's top band holds its controls, as the page's
@@ -381,6 +378,9 @@ impl GpuiVisualPageModalWindow {
             _page_bridge: None,
             loaded: false,
             slow_open: false,
+            html_ready: false,
+            view_hidden_for_busy: false,
+            _slow_open_timer: None,
             error: None,
             focus_handle,
             page_id,
@@ -606,9 +606,7 @@ impl GpuiVisualPageModalWindow {
                                 open_timing::mark("pageLoaded");
                                 open_timing::finish("loaded");
                                 this.loaded = true;
-                                if VIEW_WAITS_FOR_LOAD && let Some(surface) = &this.surface {
-                                    surface.update(cx, |surface, _| surface.set_visible(true));
-                                }
+                                this.reveal_page(cx);
                                 cx.notify();
                             }
                             this.send_question_step_keys(cx);
@@ -702,18 +700,7 @@ impl GpuiVisualPageModalWindow {
                     }
                 });
                 self.surface = Some(surface);
-                let slow = cx.background_executor().timer(SLOW_OPEN_AFTER);
-                cx.spawn(async move |this, cx| {
-                    slow.await;
-                    let _ = this.update(cx, |this, cx| {
-                        if !this.loaded && this.error.is_none() {
-                            open_timing::mark("slowOpenShown");
-                            this.slow_open = true;
-                            cx.notify();
-                        }
-                    });
-                })
-                .detach();
+                self.start_slow_open_timer(cx);
                 self.follow_page_glass(window, cx);
             }
             Err(error) => {
@@ -727,6 +714,104 @@ impl GpuiVisualPageModalWindow {
             }
         }
         cx.notify();
+    }
+
+    /// The page is on its way, not shown yet: the window's own message shows in its place.
+    fn page_pending(&self) -> bool {
+        self.surface.is_some() && !self.loaded && !self.html_ready && self.error.is_none()
+    }
+
+    /// Says why the page waits once `SLOW_OPEN_AFTER` passed without its HTML.
+    fn start_slow_open_timer(&mut self, cx: &mut Context<Self>) {
+        let slow = cx.background_executor().timer(SLOW_OPEN_AFTER);
+        self._slow_open_timer = Some(cx.spawn(async move |this, cx| {
+            slow.await;
+            let _ = this.update(cx, |this, cx| {
+                if !this.page_pending() {
+                    return;
+                }
+                open_timing::mark("slowOpenShown");
+                this.slow_open = true;
+                // The busy screen's buttons are under the page's view where it is on screen but
+                // see-through until it paints (macOS, Windows); nothing of the page shows yet, so
+                // the view goes off screen until the page arrives.
+                if !VIEW_WAITS_FOR_LOAD && let Some(surface) = &this.surface {
+                    surface.update(cx, |surface, _| surface.set_visible(false));
+                    this.view_hidden_for_busy = true;
+                }
+                cx.notify();
+            });
+        }));
+    }
+
+    /// Puts the page's view on screen once its HTML is in or it has loaded, where it was held off
+    /// screen (`VIEW_WAITS_FOR_LOAD`, or the busy screen).
+    fn reveal_page(&mut self, cx: &mut Context<Self>) {
+        self.slow_open = false;
+        if !(VIEW_WAITS_FOR_LOAD || std::mem::take(&mut self.view_hidden_for_busy)) {
+            return;
+        }
+        if let Some(surface) = &self.surface {
+            surface.update(cx, |surface, _| surface.set_visible(true));
+        }
+    }
+
+    /// The page's HTML arrived and was read (`htmlReady`, page_submit.js): the page shows now and
+    /// its pictures load in it.
+    ///
+    /// CDXC:SessionChat 2026-12-08 WHY:
+    /// Linux held the page off screen until its whole load ended (CDXC:SessionChat 2026-12-07 on `VIEW_WAITS_FOR_LOAD`), so a page with large pictures stayed behind "Opening the page…" after its text was already there. The blank window that rule fixed was gxserver not having sent the page yet; once the HTML is read, the page has something to paint, so it shows from then on.
+    pub(super) fn html_arrived(&mut self, path: Option<&str>, cx: &mut Context<Self>) {
+        if self.html_ready || self.loaded {
+            return;
+        }
+        // A message from another document the window loaded (an error page) does not count.
+        if self.page_id.is_some() && path.and_then(page::page_id) != self.page_id {
+            return;
+        }
+        open_timing::mark("htmlReady");
+        self.html_ready = true;
+        self.reveal_page(cx);
+        cx.notify();
+    }
+
+    /// The busy screen's Try again: asks for the page again and waits afresh.
+    fn retry_open(&mut self, cx: &mut Context<Self>) {
+        let Some(surface) = &self.surface else {
+            return;
+        };
+        open_timing::mark("retried");
+        let page_url = self.page_url.clone();
+        surface.update(cx, |surface, _| surface.load_url(&page_url));
+        self.slow_open = false;
+        self.start_slow_open_timer(cx);
+        cx.notify();
+    }
+
+    /// The busy screen (`busy_screen.rs`) once `SLOW_OPEN_AFTER` passed, before it "Opening the
+    /// page…".
+    fn busy_screen(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        if !self.slow_open {
+            return opening_message().into_any_element();
+        }
+        let p = self.palette;
+        let ink = busy_screen::BusyInk {
+            title: hsla(p.foreground),
+            text: hsla(p.muted),
+            button: hsla(p.raised),
+            button_hover: hsla(p.raised_hover),
+            border: hsla(p.hairline),
+        };
+        busy_screen::busy_card(
+            ink,
+            self.remote.is_some(),
+            cx.listener(|this, _, _, cx| {
+                open_timing::finish("openedInBrowser");
+                let url = this.url.clone();
+                (this.host)(VisualPageModalCommand::OpenInBrowser { url }, cx);
+            }),
+            cx.listener(|this, _, _, cx| this.retry_open(cx)),
+        )
     }
 
     /// Keeps where the reader moved the window and the size they gave it for the next page window,
@@ -1059,27 +1144,26 @@ impl Render for GpuiVisualPageModalWindow {
                             ),
                     ),
                     None if web_runtime_loading() => this.child(web_runtime_loading_message()),
-                    None => this.child(opening_message(self.slow_open)),
+                    None => this.child(opening_message()),
                 }
             })
-            // Under the page's view until the page has loaded: the view is see-through until it
-            // paints, or off screen (`VIEW_WAITS_FOR_LOAD`). Drawn only, never pressed.
-            .when(
-                self.surface.is_some() && !self.loaded && self.error.is_none(),
-                |this| {
-                    this.relative().child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_size(px(13.0))
-                            .text_color(hsla(p.muted))
-                            .child(opening_message(self.slow_open)),
-                    )
-                },
-            )
+            // Under the page's view until the page's HTML is in: the view is see-through until it
+            // paints, or off screen (`VIEW_WAITS_FOR_LOAD`). Once the busy screen shows, the view
+            // is off screen on every system (`start_slow_open_timer`), so its buttons take presses.
+            .when(self.page_pending(), |this| {
+                let busy = self.busy_screen(cx);
+                this.relative().child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(px(13.0))
+                        .text_color(hsla(p.muted))
+                        .child(busy),
+                )
+            })
             .when_some(self.error.clone(), |this, error| {
                 this.flex()
                     .items_center()
