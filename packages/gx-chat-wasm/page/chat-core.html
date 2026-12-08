@@ -37,11 +37,13 @@
                                        The optional session is ignored. Identity, account filtering,
                                        policy and switching remain outside this call.
                                        Invalid JSON or time answers badArguments.
-    limitsCards [rows, nowMs]       -> [{index, limits: LimitBar[], tryAgain, resetsLeft,
+    limitsCards [rows, nowMs, order?] -> [{index, key, limits: LimitBar[], tryAgain, resetsLeft,
                                        resets: LimitReset[]}, ...]
                                        (no handle; rows is a JSON array of account rows with their
-                                       usage windows; cards come closest to a limit first, then the
-                                       accounts with no readable limit. LimitBar is
+                                       usage windows; order, optional, is the computer's saved
+                                       limitsOrder as a JSON array of card keys: the cards it names
+                                       come first in its order, the rest closest to a limit first,
+                                       then the accounts with no readable limit. LimitBar is
                                        {name, used, value, usedUp, nearlyUsedUp,
                                        resetIn: string|null}; LimitReset is {key, id, expiresAt,
                                        expiresIn, note, confirm}.)
@@ -154,6 +156,9 @@
       case 'limitsCards':
         if (typeof args[1] !== 'number') {
           return { error: { code: 'badArguments', message: 'nowMs must be a finite epoch-millisecond date.' } };
+        }
+        if (args.length > 2 && args[2] !== undefined && args[2] !== null) {
+          return { raw: callText('gx_limits_cards_in_order', [args[1]], [str(args[0]), str(args[2])]) };
         }
         return { raw: callText('gx_limits_cards', [args[1]], [str(args[0])]) };
       case 'new': {

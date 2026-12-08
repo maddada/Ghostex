@@ -1,9 +1,10 @@
-//! Usage's Limits view: a card per account, the closest to a limit first, every limit the same row
-//! with what is used. The order, the names and the maths are the chat core's (gx-chat-core
-//! `menus/limits_cards.rs`, which has the user's decisions), so the phone's Limits tab matches.
+//! Usage's Limits view: a card per account, in the order the user dragged them into (the closest to
+//! a limit first until then), every limit the same row with what is used. The order, the names and
+//! the maths are the chat core's (gx-chat-core `menus/limits_cards.rs`, which has the user's
+//! decisions), so the phone's Limits tab matches; moving a card is limits_drag.rs.
 //! Q445: an account whose limits could not be read gets Try again, which reads that account again.
 
-use ghostex_gx_chat_core::menus::limits_cards::{LimitBar, LimitsCard, limits_cards};
+use ghostex_gx_chat_core::menus::limits_cards::{LimitBar, LimitsCard, limits_cards_in_order};
 use gpui::{
     AnyElement, ClickEvent, Context, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
@@ -61,7 +62,8 @@ impl LimitsFit {
 /// User, of Limits laying its cards in a grid whose rows took the tallest card's height, leaving
 /// holes, with "Claude/GPT…" cut off ("wtf is this.. very bad man ... pls fix"): the cards pack in
 /// columns with no holes and every name shows in full. Each card goes into the shortest column in
-/// the order the chat core gives (so the first row still reads left to right), counted by its
+/// the order the chat core gives (so the first row still reads left to right; since 2026-12-08 the
+/// user's saved order, limits_drag.rs), counted by its
 /// folded height so opening a card's resets never moves cards between columns; the name, value
 /// and reset columns take the widest text on any card, so they still line up across cards (Q687),
 /// and a narrow window drops to two or one column rather than squeeze the bars.
@@ -152,7 +154,18 @@ impl UsageWindowRoot {
                 )
                 .into_any_element();
         }
-        let cards = limits_cards(&accounts, now);
+        let cards = limits_cards_in_order(
+            &accounts,
+            now,
+            self.limits_order.as_deref().unwrap_or_default(),
+        );
+        let shown = std::rc::Rc::new(
+            cards
+                .iter()
+                .map(|card| card.key.clone())
+                .filter(|key| !key.is_empty())
+                .collect::<Vec<_>>(),
+        );
         let fit = self.limits_fit.get();
         let columns = fit.card_columns();
         let lanes = masonry(&cards, columns);
@@ -172,7 +185,14 @@ impl UsageWindowRoot {
                     .gap(px(GAP))
                     .children(lane.into_iter().filter_map(|index| {
                         let limits = cards[index].take()?;
-                        Some(self.limits_card(&accounts[limits.index], limits, fit, p, cx))
+                        Some(self.limits_card(
+                            &accounts[limits.index],
+                            limits,
+                            fit,
+                            shown.clone(),
+                            p,
+                            cx,
+                        ))
                     }))
             }))
             .into_any_element()
@@ -246,10 +266,13 @@ impl UsageWindowRoot {
         account: &Value,
         limits: LimitsCard,
         fit: LimitsFit,
+        shown: std::rc::Rc<Vec<String>>,
         p: Ink,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let provider = text(account, "provider");
+        let name: SharedString =
+            crate::app::titlebar::account_usage::account_display_name(account).into();
         let machine = text(account, "titlebarMachine");
         let mut sub = crate::app::titlebar::account_usage::provider_label(provider).to_string();
         let plan = text(account, "plan");
@@ -280,9 +303,7 @@ impl UsageWindowRoot {
                     .text_size(px(13.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(p.ink)
-                    .child(crate::app::titlebar::account_usage::account_display_name(
-                        account,
-                    )),
+                    .child(name.clone()),
             )
             .child(div().flex_1())
             .child(label(sub, 11.5, p.muted).flex_shrink_0());
@@ -296,14 +317,15 @@ impl UsageWindowRoot {
                 .into_any_element()
         };
         let footer = self.resets_footer(account, &limits, p, cx);
-        card(p)
+        let key = limits.key.clone();
+        let card = card(p)
             .min_w_0()
             .px(px(16.0))
             .py(px(14.0))
             .child(head)
             .child(body)
-            .children(footer)
-            .into_any_element()
+            .children(footer);
+        self.movable_limits_card(card, key, name, shown, p, cx)
     }
 
     /// An account with no limit to show: why, and Try again when the core says it can be read

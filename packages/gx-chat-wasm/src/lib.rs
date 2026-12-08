@@ -241,6 +241,26 @@ pub unsafe extern "C" fn gx_limits_cards(
     finish(ghostex_gx_chat_json::limits_cards(rows, now_ms))
 }
 
+/// The Limits view's cards in the user's saved order (a JSON array of card keys).
+///
+/// # Safety
+/// The rows and order ranges must come from [`gx_alloc`].
+#[no_mangle]
+pub unsafe extern "C" fn gx_limits_cards_in_order(
+    now_ms: f64,
+    rows_ptr: *const u8,
+    rows_len: usize,
+    order_ptr: *const u8,
+    order_len: usize,
+) -> *const u8 {
+    let (Some(rows), Some(order)) = (text(rows_ptr, rows_len), text(order_ptr, order_len)) else {
+        return finish(BAD_TEXT.to_string());
+    };
+    finish(ghostex_gx_chat_json::limits_cards_in_order(
+        rows, order, now_ms,
+    ))
+}
+
 /// One Cloud Boxes provider call (`ghostex_gx_cloud::json_api::call`): a request built or an answer
 /// read, for the phone's computer-off path (apps/mobile/app/src/cloudBoxes/providerOps.ts).
 ///

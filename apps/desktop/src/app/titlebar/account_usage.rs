@@ -956,6 +956,16 @@ impl GhostexGpuiApp {
                                 // rows stay flagged (`flag_stopped_machine_accounts`).
                                 Ok(_) if machine != "local" && !this.remote_gxserver_connections.contains_key(&machine) => return,
                             Ok(result) => {
+                                // The Limits cards' saved order is this computer's (limits_order.rs).
+                                if machine == "local" {
+                                    let order = result["limitsOrder"].as_array().map(|keys| {
+                                        keys.iter().filter_map(|key| key.as_str().map(str::to_string)).collect::<Vec<_>>()
+                                    });
+                                    if order != this.titlebar_limits_order {
+                                        this.titlebar_limits_order = order;
+                                        cx.notify();
+                                    }
+                                }
                                 let logins_changed = remember_swap_logins(
                                     &machine,
                                     result["swapLogins"].as_array().cloned().unwrap_or_default(),
