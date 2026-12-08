@@ -122,7 +122,14 @@ async fn route_http_unboxed(
             .and_then(|value| value.to_str().ok())
             .map(str::to_string);
         let query = parts.uri.query().map(str::to_string);
-        return crate::visual_pages::serve(state.paths.root_dir.clone(), path, query, host).await;
+        return crate::visual_pages::serve(
+            state.paths.clone(),
+            state.metadata.server_id.as_str().to_string(),
+            path,
+            query,
+            host,
+        )
+        .await;
     }
 
     // A Ghostex App and its icon (`/app/<id>`, `/app/<id>/icon`) and its own calls

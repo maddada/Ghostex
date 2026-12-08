@@ -69,6 +69,11 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         instructions: "93ebf3b48bead106",
         changes: "- Answer the user's own question in a plain section of your reply, never under `💡`: a `💡` section is only for ideas the user didn't ask for, and Ghostex now turns each `💡` section into a single Suggestion card (its bullets listed inside) instead of one card per bullet.",
     },
+    CoordinatorRelease {
+        version: "2.4",
+        instructions: "ab16bd442aee9015",
+        changes: "- A worker's question page takes answers wherever the user opens it (your chat, Resources, the Inbox), and the answers go straight to the worker that asked; a done worker reopens, and you get one line in your passive digest. Don't forward those answers yourself.",
+    },
 ];
 
 /// A `major.minor` coordinator version.

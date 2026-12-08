@@ -233,71 +233,8 @@ async fn attempt(
     job: Delivery,
 ) -> Result<(), String> {
     let owner_ref = record["sessionRef"].as_str().unwrap_or_default().trim();
-    // Coordinators v2: when a worker thread published this question page directly into its
-    // coordinator's Inbox (`replyToSessionRef`), deliver the user's answers straight back to that
-    // worker thread while it is still open and unresolved, and record only a passive digest note
-    // on the coordinator (avoiding a needless coordinator wake-up).
-    let direct_worker_target: Option<(String, String, String)> = record["replyToSessionRef"]
-        .as_str()
-        .map(str::trim)
-        .filter(|r| !r.is_empty() && r.starts_with(&format!("{}:", state.metadata.server_id)))
-        .and_then(|worker_ref| {
-            let (Some(wp), Some(ws)) =
-                crate::agent_hooks::probing::parse_global_session_ref(worker_ref)
-            else {
-                return None;
-            };
-            let db = crate::storage::open_gxserver_database(&state.paths).ok()?;
-            let thread = crate::coordinators::read_thread(&db, &wp, &ws).ok()??;
-            if thread.is_resolved() {
-                return None;
-            }
-            let repo = crate::domain::DomainRepository::new(&db, state.metadata.server_id.as_str());
-            let title = repo
-                .get_session(&wp, &ws)
-                .ok()??
-                .get("title")
-                .and_then(Value::as_str)
-                .unwrap_or("thread")
-                .to_string();
-            Some((wp, ws, title))
-        });
-    if let Some((wp, ws, thread_title)) = direct_worker_target {
-        let request_id = format!("{REQUEST_PREFIX}{id}-{key}");
-        let started = Instant::now();
-        let (error, _) = super::answers::deliver_message(
-            state,
-            wp,
-            ws,
-            job.message,
-            request_id,
-            job.as_user,
-            job.collab,
-        )
-        .await;
-        log_timing(
-            state,
-            "visualPageWorkerDirectSend",
-            started.elapsed(),
-            json!({"pageId": id}),
-        );
-        if error.is_none() {
-            if let (Some(cp), Some(cs)) =
-                crate::agent_hooks::probing::parse_global_session_ref(owner_ref)
-            {
-                let page_title = record["title"].as_str().unwrap_or("Live page");
-                if let Ok(db) = crate::storage::open_gxserver_database(&state.paths) {
-                    crate::coordinators::record_coordinator_digest(
-                        &db,
-                        &(cp, cs),
-                        &format!(
-                            "User answered Live page \"{page_title}\" (routed directly to thread \"{thread_title}\")"
-                        ),
-                    );
-                }
-            }
-        }
-        return error.map_or(Ok(()), |error| Err(plain_reason(&error)));
+    if let Some(target) = thread_target(state, record, owner_ref).await {
+        return send_to_thread(state, id, key, record, job, target).await;
     }
     let reference = owner_ref;
     let Some((server_id, _)) = reference.split_once(':') else {
@@ -346,6 +283,127 @@ async fn attempt(
         json!({"pageId": id}),
     );
     error.map_or(Ok(()), |error| Err(plain_reason(&error)))
+}
+
+/// A coordinator thread a page's answers go straight to, and the coordinator that gets the digest
+/// line instead of the answers.
+struct ThreadTarget {
+    thread: crate::coordinators::SessionKey,
+    title: String,
+    coordinator: crate::coordinators::SessionKey,
+}
+
+/// The thread a page's answers go straight to (CDXC:Coordinators 2026-12-08 in
+/// thread_answers.rs): the worker thread that published the page into its coordinator's Inbox
+/// (`replyToSessionRef`, publish.rs), or a v2 coordinator's thread that published the page in its
+/// own chat. Done and sleeping threads included (the send wakes them, `send_to_thread` reopens
+/// them); a thread whose session is gone or whose worktree was cleaned up is not, so its Inbox
+/// page's answers fall back to the coordinator as before.
+async fn thread_target(
+    state: &Arc<AppState>,
+    record: &Value,
+    owner_ref: &str,
+) -> Option<ThreadTarget> {
+    let (state, record, owner_ref) = (state.clone(), record.clone(), owner_ref.to_string());
+    tokio::task::spawn_blocking(move || {
+        let server_id = state.metadata.server_id.as_str();
+        let db = crate::storage::open_gxserver_database(&state.paths).ok()?;
+        let reply_to = record["replyToSessionRef"]
+            .as_str()
+            .map(str::trim)
+            .filter(|r| !r.is_empty() && r.starts_with(&format!("{server_id}:")));
+        let (thread, coordinator) = match reply_to {
+            Some(worker_ref) => {
+                let (Some(project), Some(session)) =
+                    crate::agent_hooks::probing::parse_global_session_ref(worker_ref)
+                else {
+                    return None;
+                };
+                crate::coordinators::read_thread(&db, &project, &session).ok()??;
+                let (Some(cp), Some(cs)) =
+                    crate::agent_hooks::probing::parse_global_session_ref(&owner_ref)
+                else {
+                    return None;
+                };
+                ((project, session), (cp, cs))
+            }
+            None => super::thread_answers::v2_thread(&db, server_id, &owner_ref)?,
+        };
+        let title = super::thread_answers::deliverable_thread_title(&db, server_id, &thread)?;
+        Some(ThreadTarget {
+            thread,
+            title,
+            coordinator,
+        })
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+/// Types the answers into the thread, reopens it when it was marked done, and leaves its
+/// coordinator a passive digest line (never a wake).
+async fn send_to_thread(
+    state: &Arc<AppState>,
+    id: &str,
+    key: &str,
+    record: &Value,
+    job: Delivery,
+    target: ThreadTarget,
+) -> Result<(), String> {
+    let request_id = format!("{REQUEST_PREFIX}{id}-{key}");
+    let started = Instant::now();
+    let plan = crate::session_chat_send::plan_page_answer_reopen(
+        state,
+        &target.thread,
+        chrono::Utc::now().timestamp_millis(),
+    )
+    .await;
+    let (error, _) = super::answers::deliver_message(
+        state,
+        target.thread.0.clone(),
+        target.thread.1.clone(),
+        job.message.clone(),
+        request_id.clone(),
+        job.as_user,
+        job.collab,
+    )
+    .await;
+    if let Some(error) = error {
+        return Err(plain_reason(&error));
+    }
+    let reopened = match plan {
+        Some(plan) => {
+            crate::session_chat_send::apply_page_answer_reopen(state, plan, job.message, request_id)
+                .await
+        }
+        None => false,
+    };
+    log_timing(
+        state,
+        "visualPageWorkerDirectSend",
+        started.elapsed(),
+        json!({"pageId": id, "reopenedThread": reopened}),
+    );
+    let (state, page_title) = (
+        state.clone(),
+        record["title"].as_str().unwrap_or("Live page").to_string(),
+    );
+    let _ = tokio::task::spawn_blocking(move || {
+        if let Ok(db) = crate::storage::open_gxserver_database(&state.paths) {
+            crate::coordinators::record_coordinator_digest(
+                &db,
+                &target.coordinator,
+                &format!(
+                    "User answered Live page \"{page_title}\" (sent straight to thread \"{}\"{})",
+                    target.title,
+                    if reopened { ", which it reopened" } else { "" }
+                ),
+            );
+        }
+    })
+    .await;
+    Ok(())
 }
 
 pub(crate) fn plain_reason(error: &str) -> String {

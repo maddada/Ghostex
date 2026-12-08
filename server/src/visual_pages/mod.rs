@@ -34,6 +34,7 @@ mod source;
 mod status_page;
 mod store;
 mod theme;
+mod thread_answers;
 mod thumbnail;
 mod version;
 
