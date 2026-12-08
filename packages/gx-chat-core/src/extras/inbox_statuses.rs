@@ -169,7 +169,7 @@ fn notes(state: &ChatState) -> Vec<Value> {
 }
 
 /// The to-do style statuses: the unread ones as Statuses rows, in a to-do's shape (its row and
-/// floating card: title, Markdown details, Seen in place of Done, no Reply), and the ones seen
+/// floating card: title, Markdown details, Seen in place of Done, and its Reply), and the ones seen
 /// within Recent's day as Recent rows with their read-only view.
 pub fn note_rows(
     state: &ChatState,
@@ -244,6 +244,22 @@ pub fn note_rows(
         // gxserver offers Do it and Reply on an unseen suggestion (`answerable`); an older one
         // does not, and its card keeps Seen.
         let answerable = note["answerable"] == true;
+        let suggestion = if answerable {
+            suggestion_actions(id, &key, title, &seen_command)
+        } else {
+            Value::Null
+        };
+        // Every other status takes the to-do's Reply beside its Seen, when gxserver says it takes
+        // one (`replyable`); a suggestion's Reply is in its own foot, so it is never shown twice.
+        let reply = if suggestion.is_null() && note["replyable"] == true {
+            reply_of(id, &key, title)
+        } else {
+            Value::Null
+        };
+        // A `Done:` status names the work item it reports: Copy reference and Reference in chat
+        // point at it, as a to-do's do (`work_item_link`).
+        let link = crate::transcript::item_references::work_item_link(title, text(&note, "item"))
+            .unwrap_or_default();
         let row = json!({
             "key": key,
             "kind": "status",
@@ -269,10 +285,11 @@ pub fn note_rows(
             // Its card's one button, where a to-do's Done stands. A suggestion's card draws its own
             // three (`suggestion`) in place of it; an older renderer keeps this Seen.
             "buttons": [{ "label": "Seen", "command": seen_command }],
-            "suggestion": if answerable { suggestion_actions(id, &key, title, &seen_command) } else { Value::Null },
+            "suggestion": suggestion,
+            "reply": reply,
             "showInChat": Value::Null,
-            "mention": "",
-            "reference": "",
+            "mention": link,
+            "reference": link,
         });
         unread.push((sent_at, row));
     }
@@ -303,6 +320,19 @@ fn suggestion_actions(id: &str, key: &str, title: &str, seen_command: &Value) ->
     })
 }
 
+/// A status's Reply: every ping's floating reply box (desktop reply_popover.rs, the phone's
+/// QuestionReply sheet) on the session's one Reply draft; its `send` takes the words as `text` to
+/// gxserver, which sends them to the coordinator with the card named
+/// (server/src/session_needs_you/suggestion_answers.rs, CDXC:Coordinators 2026-12-08).
+fn reply_of(id: &str, key: &str, title: &str) -> Value {
+    json!({
+        "key": key,
+        "tag": "",
+        "name": super::work_cards::reply_name(title),
+        "send": { "type": "inboxStatuses", "op": "answer", "id": id, "answer": "reply" },
+    })
+}
+
 /// A suggestion's Do it (`answer: "do"`) or Reply (`answer: "reply"` with its `text`): the card goes
 /// at once, as a Seen does, and gxserver sends the coordinator the answer
 /// (`/api/coordinatorBoard {op: "do" | "reply", item: "S3", text}`, server/src/session_needs_you/
@@ -326,9 +356,10 @@ fn answer_suggestion(
         "reply" if !words.is_empty() => "reply",
         _ => return None,
     };
-    let known = notes(state)
-        .iter()
-        .any(|note| text(note, "id").eq_ignore_ascii_case(&id) && note["answerable"] == true);
+    let known = notes(state).iter().any(|note| {
+        text(note, "id").eq_ignore_ascii_case(&id)
+            && (note["answerable"] == true || (op == "reply" && note["replyable"] == true))
+    });
     if !known {
         return None;
     }

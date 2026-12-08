@@ -12,6 +12,14 @@
 //! 2026-12-05 in server/src/visual_pages/delivery.rs): the card is marked at once, the message
 //! goes in the background with the same request id on each retry, and only a send that finally
 //! fails reaches the user, as a ping saying why.
+//!
+//! CDXC:Coordinators 2026-12-08 DECISION:
+//! User, of a "Done: …" status card with only Seen: "i really wanna be able to reply here. need a
+//! button to reply. also we need in the 3 dots the ability to mention this card or reference it or
+//! reply to it in chat etc just like we have to todo cards". Every unseen status takes Reply
+//! (`replyable`): the words go to the coordinator as `The user replied to the status "<title>"
+//! (S3, W6, from thread "<name>"): <words>`, the card is marked seen, and the coordinator decides
+//! whether to reopen the work. Do it stays a suggestion's alone.
 //! SEE-ALSO: packages/gx-chat-core/src/extras/inbox_statuses.rs (the card's buttons),
 //! apps/desktop/src/app/native_chat/dock_ask_modal.rs (the desktop and web card),
 //! apps/mobile/app/src/chat/native/cards/InboxStatuses.tsx (the phone's card).
@@ -33,7 +41,7 @@ use super::store::{self, AnswerDelivery, NeedsYouRecord, RUNTIME_KEY};
 /// Seconds before each retry, as a Live page's answers wait (visual_pages/delivery.rs).
 const RETRY_DELAYS: [i64; 5] = [5, 10, 20, 40, 60];
 const REQUEST_PREFIX: &str = "suggestion-answer-";
-const NOTICE_TITLE: &str = "Suggestion answer not sent";
+const NOTICE_TITLE: &str = "Reply not sent";
 /// How much of a suggestion's detail the Do it message repeats.
 const MAX_DETAIL_CHARS: usize = 1_500;
 
@@ -88,14 +96,32 @@ pub(super) fn answer(
     else {
         return Err(bad(format!("{id} is not a status of this session.")));
     };
-    if !note.is_suggestion() {
+    let suggestion = note.is_suggestion();
+    if op != "reply" && !suggestion {
         return Err(bad(format!("{id} is not a suggestion.")));
     }
     if !note.seen_at.is_empty() {
         return Err(bad(format!("{id} was already answered.")));
     }
     let title = subject(&note.title).to_string();
-    let (label, message) = if op == "do" {
+    let (label, message) = if !suggestion {
+        // Any other status's Reply: the words go to the coordinator with the card named (its work
+        // item and thread when it has them); the coordinator decides whether to reopen the work.
+        let mut about = vec![id.clone()];
+        if !note.item.is_empty() {
+            about.push(note.item.clone());
+        }
+        if !note.thread.is_empty() {
+            about.push(format!("from thread \"{}\"", note.thread));
+        }
+        (
+            format!("Replied: {words}"),
+            format!(
+                "The user replied to the status \"{title}\" ({}): {words}",
+                about.join(", ")
+            ),
+        )
+    } else if op == "do" {
         let detail: String = note.detail.trim().chars().take(MAX_DETAIL_CHARS).collect();
         let message = if detail.is_empty() {
             format!("The user said Do it to your suggestion \"{title}\".")
@@ -295,7 +321,7 @@ fn settle(
     };
     if let Some((title, reason)) = failure {
         let detail = format!(
-            "Your answer to the suggestion \"{title}\" did not reach the coordinator. {reason} Send it again in the chat."
+            "Your reply to \"{title}\" did not reach the coordinator. {reason} Send it again in the chat."
         );
         let _ = super::api::add_ghostex_item(
             state,

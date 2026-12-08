@@ -87,6 +87,9 @@
 //! User: the picked mockup's outline must never be cut off and needs more padding so it is not tight on the design: a tagged option gets 14px of room and a 2px ring inside its own box (content-box, so a fixed-width mockup keeps its width), because an outline drawn outside the box is clipped by a scrolling wrapper such as an `overflow-x:auto` frame.
 //! User: every question page offers "Other / none of these" with a note box, consistently, instead of each agent hand-rolling it, and the reader may leave a question unanswered. An agent marks the one it recommends with a Recommended mark, and since 2026-11-28 that choice opens picked (below). Mockups can use the full width of the page between or above the questions, and the Answered note is as wide as the question cards.
 //!
+//! CDXC:SessionChat 2026-12-08 DECISION:
+//! User, of a page with four options squeezed into one row: "next live page don't squeeze 4 like this in 1 row! not good ... use 2 options in 1 row max". A `.gx-options` row holds at most two cards side by side (each column is at least half the row), so three or four options wrap onto a second row; narrow windows still stack them one per row.
+//!
 //! CDXC:SessionChat 2026-11-26 DECISION:
 //! The coordinator's setup interview: the user asked for questions "prefilled with a recommendation so it can be sent as is", then picked "Prefilled" over "blank means Recommended" and "Three menus per kind of work: agent, model, effort" over a list of ready combos. So a `<gx-choice picked>` (a `<gx-pick picked>`, or `data-picked` on a `data-pick` row) opens already picked when the page has no saved draft; the reader can clear it like any pick, and sending without a click sends it. A `<gx-question type="menus">` holds named `<select>` menus (usually in a `.gx-menus` row of `<label>`s): each opens on its `selected` option, its answer is `{ "<menu name>": "<value>" }`, and an `<option data-when="agent=claude,codex">` shows only while that menu of the same question has one of those values (`agent=Cursor; model=Opus 5.5` needs both; a menu whose pick got hidden moves to a visible option with the same value, else its visible `data-default` option, else its first). The user then asked for the picker as "proper controls in Ghostex's style ... not plain selects", so `<select data-look="tiles">` draws its options as logo tiles in a wrapping grid (`data-logo` names the logo's class, `data-note` adds a small line) and `data-look="seg"` as wrapping segmented buttons, the pick marked in pick ink; the hidden select stays what the answer reads. Supersedes "No choice is ever preselected" of 2026-10-30 for these marks only: an unmarked page still opens blank.
 //!
@@ -169,7 +172,7 @@ gx-page>gx-wide,gx-questions>gx-wide,html:not([data-gx-app])>body:not(:has(gx-pa
 .gx-callout :where(b,strong),.gx-card :where(b,strong){color:var(--gx-fg)}
 .gx-card{padding:18px 20px;border-radius:16px;background:var(--gx-card);border:1px solid var(--gx-card-border);box-shadow:var(--gx-glass-shadow);-webkit-backdrop-filter:blur(22px) saturate(1.15);backdrop-filter:blur(22px) saturate(1.15)}
 .gx-grid{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(min(100%,var(--gx-grid-min,240px)),1fr))}
-.gx-options{display:grid;gap:14px;align-items:stretch;grid-template-columns:repeat(auto-fit,minmax(min(100%,var(--gx-option-min,250px)),1fr))}
+.gx-options{display:grid;gap:14px;align-items:stretch;grid-template-columns:repeat(auto-fit,minmax(max(min(100%,var(--gx-option-min,250px)),calc(50% - 7px)),1fr))}
 gx-wide>.gx-options{width:100%}
 .gx-options>*{min-width:0;margin:0}
 .gx-options>[data-question][data-choice]{display:flex;flex-direction:column;gap:10px}

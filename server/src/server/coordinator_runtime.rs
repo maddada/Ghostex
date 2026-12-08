@@ -3498,6 +3498,7 @@ pub(crate) fn handle_coordinator_http(
                     &detail_parts.join("\n\n"),
                     thread_label,
                     "done",
+                    output.result["ref"].as_str().unwrap_or_default(),
                 ) {
                     if let Some(obj) = output.result.as_object_mut() {
                         obj.insert("statusId".to_string(), json!(status_id));

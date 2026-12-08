@@ -5627,7 +5627,11 @@ version of the Projects features in Cursor and Claude Code.
   with a gray icon, the thread that sent it and when ("2:14 PM", "Yesterday"). A
   status is a Live page (page icon) or, for a short one without pictures, a
   to-do style status (checkbox icon) that opens like a to-do, its details in a
-  floating card with **Seen** where a to-do has Done. Point at a status on the
+  floating card with **Seen** where a to-do has Done, and **Reply** beside it:
+  your words go to the coordinator with the status named, and the card is
+  marked seen. Its **⋯** menu (a long press on the phone) has **Copy as
+  Markdown**, and on a "Done:" status **Copy reference** and **Reference in
+  chat**, which point at the work item it reports. Point at a status on the
   computer and its time turns into a check: click it to mark it **Seen**; the
   phone shows that check at the end of every status. Statuses have no
   right-click menu or swipe. It shows the three newest, then **N more**; **Mark

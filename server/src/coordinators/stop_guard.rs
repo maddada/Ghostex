@@ -694,6 +694,7 @@ fn extract_and_post_suggestions(
             &detail,
             "",
             "suggestion",
+            "",
         );
     }
 }

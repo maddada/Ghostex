@@ -304,9 +304,6 @@ impl Render for GhostexGpuiApp {
         } else {
             None
         };
-        // A floating panel joined to the rail is open: the card's tab under the lights takes its
-        // colour (`floating_panel_lights_corner_fill`); the rail's column keeps the rail's.
-        let panel_corner_fill = card_notch.and(self.floating_panel_lights_corner_fill());
         // Read before the header and the floating sidebar lay out from `window_controls_shown`.
         self.main_window_fullscreen = window.is_fullscreen();
         #[cfg(target_os = "macos")]
@@ -671,7 +668,6 @@ impl Render for GhostexGpuiApp {
                         this.child(crate::app::element::work_area_frame_glass_gutter(
                             card_left_gutter == 0.0,
                             card_notch,
-                            panel_corner_fill.is_some(),
                         ))
                     })
                     .map(|row| {
@@ -757,10 +753,12 @@ impl Render for GhostexGpuiApp {
                                 .pl(left)
                                 .child(crate::app::element::work_area_frame_card(card)),
                         )
+                        // The tab keeps the rail's colour with a floating panel open too, which steps
+                        // around it (CDXC:Titlebar 2026-12-08 on `floating_reveal_lights_tab`).
                         .when_some(card_notch, |row, notch| {
                             row.child(crate::app::element::work_area_card_notch_overlay(
                                 notch,
-                                panel_corner_fill.unwrap_or_else(work_area_card_notch_tab_color),
+                                work_area_card_notch_tab_color(),
                                 work_area_frame_border_color(),
                             ))
                         })

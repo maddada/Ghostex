@@ -88,8 +88,9 @@ const RAIL_DIVIDER_TOP: f32 = 0.0;
 
 /// The rail-coloured tab under the macOS lights, for a surface whose top-left corner is at window
 /// (`left`, `top`) and steps around them: the work area card with the sidebar hidden
-/// (`work_area_card_notch`). It ends `mac_lights_tab_right` in from the window's left, at the
-/// header's bottom.
+/// (`work_area_card_notch`) and the floating panels that join the rail (`floating_reveal_lights_tab`).
+/// One shape for both, so the panel's step lands exactly on the card's: it ends
+/// `mac_lights_tab_right` in from the window's left, at the header's bottom.
 #[cfg(not(ghostex_web))]
 pub(crate) fn window_lights_tab(left: f32, top: f32) -> crate::app::element::WorkAreaCardNotch {
     crate::app::element::WorkAreaCardNotch {
@@ -579,8 +580,8 @@ impl GhostexGpuiApp {
                 }
             } else {
                 // The whole column, its top slot under the macOS lights included, with a floating
-                // panel open or not (CDXC:Titlebar 2026-12-08 on `floating_panel_lights_corner_fill`
-                // in app/floating_reveal/model.rs).
+                // panel open or not (CDXC:Titlebar 2026-12-08 on `floating_reveal_lights_tab` in
+                // app/floating_reveal/model.rs).
                 sidebar_rail_fill(appearance.glass)
             })
             // Which half has the pointer, for the hidden sidebar's reveal
