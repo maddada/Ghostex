@@ -354,6 +354,48 @@ pub fn title(id: &str) -> &'static str {
         .unwrap_or("This feature")
 }
 
+/// A built-in extension that takes Settings pages or rows away while it is off: its id, the
+/// Settings pages it owns (`settingsPages`) and its rows on other pages (`settingKeys`).
+pub struct SettingsGate {
+    pub id: &'static str,
+    pub pages: Vec<&'static str>,
+    pub keys: Vec<&'static str>,
+}
+
+/// Every built-in extension that takes Settings pages or rows away while it is off and exists on
+/// `platform`, in catalog order, for a Settings search to say what turning it on would show.
+pub fn settings_gates(platform: Platform) -> Vec<SettingsGate> {
+    GHOSTEX_OFFICIAL_EXTENSIONS
+        .as_array()
+        .iter()
+        .filter_map(|entry| {
+            let id = entry.get("id").and_then(J::as_str)?;
+            let pages: Vec<&'static str> = strings(entry, "settingsPages").collect();
+            let keys: Vec<&'static str> = strings(entry, "settingKeys").collect();
+            (entry.get("settingsKey").is_some()
+                && (!pages.is_empty() || !keys.is_empty())
+                && available_on(id, platform))
+            .then_some(SettingsGate { id, pages, keys })
+        })
+        .collect()
+}
+
+/// The line under a Settings search result for built-in extension `id` while it is off: what it
+/// is and what turning it on shows (`page`: its own Settings page, else rows on other pages).
+///
+/// CDXC:Settings 2026-12-08 DECISION:
+/// User (Q917 "search hit"): "for searching in settings, when enabling an extension would show something related to the search term then list it". A Settings search that matches the page or rows of an extension that is off (or Collab, not installed) lists one row for that extension, with the button Settings > Extensions has for it (Turn on, Install Collab). The page list and the rows themselves stay hidden until it is on, as before.
+pub fn off_search_line(id: &str, page: bool) -> String {
+    let state =
+        if entry(id).and_then(|entry| entry.get("category")) == Some(&J::Str("experimental")) {
+            "Experimental and off"
+        } else {
+            "Off"
+        };
+    let what = if page { "its page" } else { "its settings" };
+    format!("{state}. Turn it on to see {what}.")
+}
+
 /// The one sentence every surface shows when something belongs to a feature that is off.
 pub fn turned_off_message(id: &str) -> String {
     format!(

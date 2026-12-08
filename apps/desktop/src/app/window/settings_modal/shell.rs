@@ -58,6 +58,8 @@ pub(crate) struct GpuiSettingsModalWindow {
     /// The save of where the window was moved, once it has been still for a moment
     /// (`frame::keep_moved_frame`).
     frame_save: Option<Task<()>>,
+    /// The search result row's Install Collab while it waits or runs (search_hits.rs).
+    pub(crate) collab_install: super::search_hits::CollabInstallState,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -136,6 +138,7 @@ impl GpuiSettingsModalWindow {
             focus_handle: cx.focus_handle(),
             open_forms_save: None,
             frame_save: None,
+            collab_install: Default::default(),
             _subscriptions: vec![search_subscription, store_subscription],
         };
         // However the window goes away, the forms it had open are kept for the next open, and
@@ -522,6 +525,23 @@ impl Render for GpuiSettingsModalWindow {
         self.ensure_tab_view(active_tab, window, cx);
         let rail = render_rail(self, &p, pages, active_tab, cx);
         let search = self.render_search(&p, window, cx);
+        // Extensions that are off whose page or rows the search matches (search_hits.rs), laid out
+        // like the search field above them.
+        let hidden_hits = self.render_hidden_search_hits(&p, cx).map(|hits| {
+            h_flex()
+                .w_full()
+                .flex_shrink_0()
+                .justify_center()
+                .pr(px(BODY_PADDING))
+                .mb(px(12.0))
+                .child(
+                    div()
+                        .w_full()
+                        .max_w(px(CONTENT_MAX_WIDTH + CONTENT_GUTTER * 2.0))
+                        .px(px(CONTENT_GUTTER))
+                        .child(hits),
+                )
+        });
         let page = self.tabs.get(&active_tab).cloned();
         // Over an art theme the window is frosted glass (CDXC:Settings 2026-11-25 on
         // `SettingsPalette::over_artwork`).
@@ -578,6 +598,7 @@ impl Render for GpuiSettingsModalWindow {
                                     .min_w_0()
                                     .h_full()
                                     .child(search)
+                                    .children(hidden_hits)
                                     .child(div().flex_1().min_h_0().w_full().children(page)),
                             ),
                     ),
