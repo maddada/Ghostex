@@ -1,4 +1,4 @@
-//! Settings > Computer Use's permission rows for SpaceO and Fast Computer & Browser Use: the
+//! Settings > Computer Use's permission rows for SpaceO and Fast Computer Use: the
 //! Grant button, SpaceO's restart, and the quick re-check Settings polls (helpers in
 //! helpers/os_cli/tool_permissions.rs).
 
@@ -95,7 +95,7 @@ impl GhostexGpuiApp {
                 let Some(path) = gpui_cua_driver_executable_path() else {
                     self.dispatch_gpui_app_modal_toast(
                         "warning",
-                        "Fast Computer & Browser Use is not installed",
+                        "Fast Computer Use is not installed",
                         "Install it first, then grant its permissions.",
                         cx,
                     );
@@ -119,7 +119,7 @@ impl GhostexGpuiApp {
                         if let Some(Err(message)) = result {
                             this.dispatch_gpui_app_modal_toast(
                                 "warning",
-                                "Fast Computer & Browser Use did not finish granting",
+                                "Fast Computer Use did not finish granting",
                                 &message,
                                 cx,
                             );
@@ -148,7 +148,7 @@ impl GhostexGpuiApp {
                 if let Some(Err(message)) = result {
                     this.dispatch_gpui_app_modal_toast(
                         "warning",
-                        "Fast Computer & Browser Use did not restart",
+                        "Fast Computer Use did not restart",
                         if message.is_empty() {
                             "Try the Restart button again."
                         } else {

@@ -1,9 +1,9 @@
-//! The info icon beside Fast Computer & Browser Use's name and the popup it opens on click.
+//! The info icon beside Fast Computer Use's name and the popup it opens on click.
 
 use super::*;
 use gpui::{Anchor, AnchoredPositionMode, MouseDownEvent, anchored, deferred, point};
 
-/// What the info icon beside the Fast Computer & Browser Use name opens: what it does, how to
+/// What the info icon beside the Fast Computer Use name opens: what it does, how to
 /// start it, and what it costs (the last line is drawn quieter).
 ///
 /// CDXC:Extensions 2026-12-09 DECISION:

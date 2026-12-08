@@ -51,8 +51,7 @@ pub(crate) fn gpui_cua_driver_skill_pack_installed() -> bool {
 fn gpui_run_cua_driver_skills(args: &[&str]) -> Result<(), GpuiSetupFailure> {
     let Some(cua_driver_path) = gpui_cua_driver_executable_path() else {
         return Err(
-            "The cua-driver command was not found. Install Fast Computer & Browser Use first."
-                .into(),
+            "The cua-driver command was not found. Install Fast Computer Use first.".into(),
         );
     };
     gpui_run_setup_command(
@@ -104,8 +103,7 @@ pub(crate) fn gpui_install_cua_driver_skill_for_agents_action(
     if gpui_cua_driver_executable_path().is_none() {
         return GpuiGhostexCliActionResult::success(
             action,
-            "Install Fast Computer & Browser Use to add the cua-driver skill agents read."
-                .to_string(),
+            "Install Fast Computer Use to add the cua-driver skill agents read.".to_string(),
         );
     }
     match gpui_install_cua_driver_skill() {

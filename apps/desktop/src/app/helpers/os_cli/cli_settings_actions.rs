@@ -93,9 +93,9 @@ impl GpuiGhostexCliSettingsAction {
             Self::InstallCuaDriverSkill => "Cua Driver skill installed",
             Self::FinishDesktopControlSetup {
                 was_update: true, ..
-            } => "Fast Computer & Browser Use updated",
+            } => "Fast Computer Use updated",
             Self::FinishDesktopControlSetup { .. } => "Desktop Control installed",
-            Self::FinishTrycuaUninstall { .. } => "Fast Computer & Browser Use uninstalled",
+            Self::FinishTrycuaUninstall { .. } => "Fast Computer Use uninstalled",
             Self::FinishSpaceoSetup {
                 was_update: true, ..
             } => "SpaceO updated",
@@ -125,9 +125,9 @@ impl GpuiGhostexCliSettingsAction {
             Self::InstallCuaDriverSkill => "Cua Driver skill install failed",
             Self::FinishDesktopControlSetup {
                 was_update: true, ..
-            } => "Fast Computer & Browser Use update failed",
+            } => "Fast Computer Use update failed",
             Self::FinishDesktopControlSetup { .. } => "Computer Use install failed",
-            Self::FinishTrycuaUninstall { .. } => "Fast Computer & Browser Use uninstall failed",
+            Self::FinishTrycuaUninstall { .. } => "Fast Computer Use uninstall failed",
             Self::FinishSpaceoSetup {
                 was_update: true, ..
             } => "SpaceO update failed",
@@ -233,9 +233,9 @@ pub(crate) fn gpui_run_ghostex_cli_settings_action(
             GpuiGhostexCliActionResult::success(
                 action,
                 if cfg!(target_os = "macos") {
-                    "Fast Computer & Browser Use was removed. Its Accessibility and Screen Recording permissions were kept for a later reinstall."
+                    "Fast Computer Use was removed. Its Accessibility and Screen Recording permissions were kept for a later reinstall."
                 } else {
-                    "Fast Computer & Browser Use was removed. You can reinstall it from Settings."
+                    "Fast Computer Use was removed. You can reinstall it from Settings."
                 }
                 .to_string(),
             )
@@ -243,7 +243,7 @@ pub(crate) fn gpui_run_ghostex_cli_settings_action(
         GpuiGhostexCliSettingsAction::FinishTrycuaUninstall { succeeded: false } => {
             GpuiGhostexCliActionResult::failure(
                 action,
-                "The Fast Computer & Browser Use uninstaller did not finish successfully. Settings shows its last output; plugin status was refreshed."
+                "The Fast Computer Use uninstaller did not finish successfully. Settings shows its last output; plugin status was refreshed."
                     .to_string(),
             )
         }
@@ -292,11 +292,11 @@ pub(crate) fn gpui_run_ghostex_cli_settings_action(
     }
 }
 
-pub(crate) const GPUI_CUA_DRIVER_INSTALL_RUNNING_MESSAGE: &str = "The official Fast Computer & Browser Use installer is running in the background. Settings shows its progress.";
-pub(crate) const GPUI_CUA_DRIVER_REINSTALL_RUNNING_MESSAGE: &str = "The official Fast Computer & Browser Use installer is reinstalling the latest release in the background. Settings shows its progress.";
-pub(crate) const GPUI_CUA_DRIVER_UNINSTALL_RUNNING_MESSAGE: &str = "The official Fast Computer & Browser Use uninstaller is running in the background. Settings shows its progress.";
+pub(crate) const GPUI_CUA_DRIVER_INSTALL_RUNNING_MESSAGE: &str = "The official Fast Computer Use installer is running in the background. Settings shows its progress.";
+pub(crate) const GPUI_CUA_DRIVER_REINSTALL_RUNNING_MESSAGE: &str = "The official Fast Computer Use installer is reinstalling the latest release in the background. Settings shows its progress.";
+pub(crate) const GPUI_CUA_DRIVER_UNINSTALL_RUNNING_MESSAGE: &str = "The official Fast Computer Use uninstaller is running in the background. Settings shows its progress.";
 #[cfg(target_os = "macos")]
-pub(crate) const GPUI_CUA_DRIVER_UPDATE_RUNNING_MESSAGE: &str = "Fast Computer & Browser Use is checking for and applying the latest official update in the background. Settings shows its progress.";
+pub(crate) const GPUI_CUA_DRIVER_UPDATE_RUNNING_MESSAGE: &str = "Fast Computer Use is checking for and applying the latest official update in the background. Settings shows its progress.";
 
 /*
 CDXC:Extensions 2026-08-09:
@@ -370,7 +370,7 @@ pub(crate) fn gpui_cua_driver_command_action() -> GpuiInstallJobAction {
             script: gpui_cua_driver_update_script(&executable),
             operation: "update",
             running_message: GPUI_CUA_DRIVER_UPDATE_RUNNING_MESSAGE,
-            toast_title: "Updating Fast Computer & Browser Use",
+            toast_title: "Updating Fast Computer Use",
         };
     }
 
@@ -383,7 +383,7 @@ pub(crate) fn gpui_cua_driver_reinstall_command_action() -> GpuiInstallJobAction
     GpuiInstallJobAction {
         operation: "reinstall",
         running_message: GPUI_CUA_DRIVER_REINSTALL_RUNNING_MESSAGE,
-        toast_title: "Reinstalling Fast Computer & Browser Use",
+        toast_title: "Reinstalling Fast Computer Use",
         ..gpui_cua_driver_installer_command_action()
     }
 }
@@ -393,7 +393,7 @@ pub(crate) fn gpui_cua_driver_uninstall_command_action() -> GpuiInstallJobAction
         script: GPUI_TRYCUA_UNINSTALL_COMMAND.to_string(),
         operation: "uninstall",
         running_message: GPUI_CUA_DRIVER_UNINSTALL_RUNNING_MESSAGE,
-        toast_title: "Uninstalling Fast Computer & Browser Use",
+        toast_title: "Uninstalling Fast Computer Use",
     }
 }
 
@@ -432,7 +432,7 @@ fn gpui_cua_driver_installer_command_action() -> GpuiInstallJobAction {
         script,
         operation: "install",
         running_message: GPUI_CUA_DRIVER_INSTALL_RUNNING_MESSAGE,
-        toast_title: "Installing Fast Computer & Browser Use",
+        toast_title: "Installing Fast Computer Use",
     }
 }
 

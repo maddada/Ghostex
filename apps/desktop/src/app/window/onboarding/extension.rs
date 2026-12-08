@@ -388,7 +388,7 @@ impl GpuiOnboardingWindow {
         extension_panel(s, 885.0, INTEGRATION_LEAD, &INTEGRATION_TERMS, preview)
     }
 
-    /// The Fast Computer & Browser use preview, `left` on the stage, its demo clock from `mounted`.
+    /// The Fast Computer Use preview, `left` on the stage, its demo clock from `mounted`.
     pub(super) fn render_computer_use_panel(
         &self,
         s: S,

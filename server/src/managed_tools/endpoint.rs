@@ -31,7 +31,7 @@ pub(crate) async fn dispatch(
         .unwrap_or("read");
     let fresh = params.get("fresh").and_then(Value::as_bool) == Some(true);
     if action == "list" {
-        // Fast Computer & Browser Use and SpaceO only for a client that draws them (desktop_control.rs).
+        // Fast Computer Use and SpaceO only for a client that draws them (desktop_control.rs).
         let desktop_control =
             params.get("includeDesktopControl").and_then(Value::as_bool) == Some(true);
         let tools = tokio::task::spawn_blocking(move || {

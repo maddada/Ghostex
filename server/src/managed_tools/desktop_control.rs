@@ -1,4 +1,4 @@
-//! Fast Computer & Browser Use (Trycua's `cua-driver`) and SpaceO as managed tools, so a remote Mac
+//! Fast Computer Use (Trycua's `cua-driver`) and SpaceO as managed tools, so a remote Mac
 //! installs, updates, reinstalls and uninstalls them through its own gxserver like the other tools
 //! (Settings > Integrations with that Mac picked, and the phone's machine screen). Both run only on
 //! macOS (SpaceO only on Apple Silicon with macOS 14 or later), and both need Accessibility and
@@ -6,7 +6,7 @@
 //! says so (`permissionNote`) instead of looking finished.
 //!
 //! CDXC:ManagedTools 2026-10-26 DECISION:
-//! User (Q610), asked whether Fast Computer & Browser Use and SpaceO should be installable on a remote Mac from the machine picker: "Allow it on a remote Mac." This supersedes the 2026-09-29 reason in apps/desktop/src/app/helpers/os_cli/cli_settings_actions.rs for keeping them out of gxserver ("Trycua controls the desktop it runs on"): a Mac's own gxserver runs the official installers here. They are never offered for Linux or Windows, and only the `list` that asks for them (`includeDesktopControl`) shows them, since this computer's Settings already draws its own Desktop control rows.
+//! User (Q610), asked whether Fast Computer Use and SpaceO should be installable on a remote Mac from the machine picker: "Allow it on a remote Mac." This supersedes the 2026-09-29 reason in apps/desktop/src/app/helpers/os_cli/cli_settings_actions.rs for keeping them out of gxserver ("Trycua controls the desktop it runs on"): a Mac's own gxserver runs the official installers here. They are never offered for Linux or Windows, and only the `list` that asks for them (`includeDesktopControl`) shows them, since this computer's Settings already draws its own Desktop control rows.
 //! SEE-ALSO: apps/desktop/src/app/helpers/os_cli/cli_settings_actions.rs and spaceo_job.rs (the same official commands, which this computer's own Desktop control rows run as desktop jobs; change both together), apps/desktop/src/app/window/settings_modal/tabs/integrations/remote_machine.rs, apps/mobile/app (the machine screen).
 use std::{
     path::{Path, PathBuf},
@@ -200,7 +200,7 @@ pub(crate) fn status(tool: ToolId, home: &Path) -> (Status, Option<Grants>) {
     let trycua = tool == ToolId::Trycua;
     let supported = if platform::os() != Os::Mac {
         Err(if trycua {
-            "Ghostex installs Fast Computer & Browser Use only on a Mac.".to_string()
+            "Ghostex installs Fast Computer Use only on a Mac.".to_string()
         } else {
             "SpaceO runs only on Apple Silicon Macs with macOS 14 or later.".to_string()
         })
@@ -376,7 +376,7 @@ pub(crate) fn run_operation(
             .is_err()
             {
                 log.line(&format!(
-                    "The cua-driver skill could not be {}; use Install skill on the Fast Computer & Browser Use row later.",
+                    "The cua-driver skill could not be {}; use Install skill on the Fast Computer Use row later.",
                     if verb == "update" { "updated" } else { "installed" }
                 ));
             }
@@ -392,7 +392,7 @@ pub(crate) fn run_operation(
 /// User (Q4262, "for browser and computer use let's just refer to the /cua-driver skill"): the Ghostex Computer Use and Browser Use wrapper skills are retired, so `ghostex computer-use install-skill` and `ghostex browser-use install-skill` install this skill instead of refusing; the Computer use and Browser use Boosts send agents there when the skill is missing (Opus review, finding 2).
 pub(crate) fn install_trycua_skill(home: &Path) -> Result<String, String> {
     let Some(executable) = trycua_executable(home) else {
-        return Err("Cua Driver isn't installed: install Fast Computer & Browser Use in Settings > Computer Use first, which adds the cua-driver skill.".to_string());
+        return Err("Cua Driver isn't installed: install Fast Computer Use in Settings > Computer Use first, which adds the cua-driver skill.".to_string());
     };
     let refresh = home
         .join(".cua-driver/skills/cua-driver/SKILL.md")

@@ -385,7 +385,7 @@ fn ghostex_cli_status(state: &str) -> Value {
         "integrations-trycua-missing" | "computer-use-missing"
     );
     // `integrations-permissions`: SpaceO granted Accessibility after it started and still lacks
-    // Screen Recording; Fast Computer & Browser Use has both.
+    // Screen Recording; Fast Computer Use has both.
     let mixed = state == "integrations-permissions";
     let spaceo_permission = |mixed_state: &str| match permissions_granted {
         _ if mixed => json!(mixed_state),

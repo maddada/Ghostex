@@ -1,4 +1,4 @@
-//! The computer and browser tools, one section each: Fast Computer & Browser Use and SpaceO on
+//! The computer and browser tools, one section each: Fast Computer Use and SpaceO on
 //! Settings > Computer Use, the embedded browser on Settings > Browser Use (CDXC:Settings
 //! 2026-12-09 at `SettingsTabId::RAIL_ORDER`). A section holds the tool's install rows, then its
 //! skills, then its macOS permissions.
@@ -11,14 +11,14 @@ use super::super::super::fields::{RowSpec, setting_row};
 use super::super::general;
 use super::*;
 
-pub(super) const COMPUTER_BROWSER_USE_TITLE: &str = "Computer & browser use";
+pub(super) const COMPUTER_BROWSER_USE_TITLE: &str = "Computer use on your screen";
 pub(super) const HIDDEN_SCREEN_TITLE: &str = "Computer use on a hidden screen";
 pub(super) const EMBEDDED_BROWSER_TITLE: &str = "Embedded browser";
 
 /// Says where the skills that left the Agent skills list went; its deep links land on that list.
 ///
 /// CDXC:AgentSkills 2026-11-20: the Ghostex computer use, browser and SpaceO skills are retired (Q4262), so the note says where agents look now.
-pub(super) const TOOL_SKILLS_POINTER: &str = "For computer use, agents read the cua-driver skill, which Fast Computer & Browser Use on Settings > Computer Use installs.";
+pub(super) const TOOL_SKILLS_POINTER: &str = "For computer use, agents read the cua-driver skill, which Fast Computer Use on Settings > Computer Use installs.";
 
 /// The section a bundled skill's row sits in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -199,7 +199,7 @@ mod tests {
         let cases: &[(&str, &str)] = &[
             ("Fast Computer", "cuaDriver"),
             ("cua-driver", "cuaDriver"),
-            ("Fast Computer & Browser Use Permissions", "cuaPermissions"),
+            ("Fast Computer Use Permissions", "cuaPermissions"),
         ];
         for (query, key) in cases {
             let search = extra_tab_search(query, "computerUse", false, &[]);

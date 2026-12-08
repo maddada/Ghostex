@@ -299,7 +299,7 @@ fn trycua_repository() -> (String, String) {
 fn trycua_name() -> String {
     let name = settings_catalog().text(SKILLS_MODULE, "GHOSTEX_TRYCUA_PRODUCT_NAME");
     if name.is_empty() {
-        "Fast Computer & Browser Use".to_string()
+        "Fast Computer Use".to_string()
     } else {
         name
     }
@@ -378,7 +378,7 @@ pub(crate) struct IntegrationsTab {
     shown_machine_name: Option<String>,
     /// That machine's integrations (integrations/remote_machine.rs).
     remote: remote_machine::RemoteIntegrations,
-    /// Fast Computer & Browser Use's how-to popup (trycua_info.rs) and where its info icon sits.
+    /// Fast Computer Use's how-to popup (trycua_info.rs) and where its info icon sits.
     trycua_info_open: bool,
     trycua_info_trigger: Rc<Cell<Option<Bounds<Pixels>>>>,
 }
@@ -989,7 +989,7 @@ impl IntegrationsTab {
             Some(ICON_DOWNLOAD),
             ButtonVariant::Outline,
             disabled,
-            Some("Fast Computer & Browser Use is busy.".into()),
+            Some("Fast Computer Use is busy.".into()),
             |page: &mut Self, _window, cx| page.post("installCuaDriverSkill", cx),
             cx,
         );
@@ -1561,7 +1561,7 @@ impl Render for IntegrationsTab {
 }
 
 impl IntegrationsTab {
-    /// Settings > Computer Use: Fast Computer & Browser Use and SpaceO, each with its install rows
+    /// Settings > Computer Use: Fast Computer Use and SpaceO, each with its install rows
     /// and its macOS permissions (tool_sections.rs).
     fn computer_use_blocks(
         &mut self,
@@ -1577,7 +1577,7 @@ impl IntegrationsTab {
             return;
         }
         let show_driver = search.row_visible(section, "cuaDriver");
-        // Accessibility and Screen Recording are macOS grants; Fast Computer & Browser Use needs none on Windows or Linux.
+        // Accessibility and Screen Recording are macOS grants; Fast Computer Use needs none on Windows or Linux.
         let show_permissions =
             cfg!(target_os = "macos") && search.row_visible(section, "cuaPermissions");
         // SpaceO runs only on Apple Silicon Macs with macOS 14 or later; the status says when this one can't.

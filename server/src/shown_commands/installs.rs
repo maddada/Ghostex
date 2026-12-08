@@ -1,5 +1,5 @@
 //! Run in terminal beside a failed install: the command of an install Ghostex runs itself with one
-//! click (Fast Computer & Browser Use, SpaceO, Hex and the agent CLIs), offered only once that
+//! click (Fast Computer Use, SpaceO, Hex and the agent CLIs), offered only once that
 //! install failed, so the user can run it in a Main Hub terminal and answer what it asks.
 //!
 //! CDXC:ManagedTools 2026-11-25 DECISION: The user chose "Yes, as a fallback after a failed install" for the install commands Ghostex already runs with a button: Run in terminal shows beside a failed install only, never while the install works. gxserver advertises the id on the failed job (`job.runInTerminal`), so a computer on an older gxserver shows no button, and resolves the text itself: a tool's official installer line (the one its install plan names), or the command the failed agent CLI job ran. Not on Windows, where these jobs run commands for PowerShell or cmd that a Main Hub terminal may not run as they are.
