@@ -20,7 +20,7 @@ use crate::gxserver::health;
 use crate::util::{home_dir, kill_pid, output, root, sleep_ms, stdout_if_ok, xdg_state_root, Res};
 
 const USAGE: &str = "Usage: cargo xtask test-server <command>
-  start [--name <n>] [--projects <path>...] [--port <p>] [--network online|offline|probe] [--no-build] [--dry-run] [--binaries <dir>] [--real-home]
+  start [--name <n>] [--projects <path>...] [--port <p>] [--network online|offline|probe] [--no-build] [--dry-run] [--binaries <dir>] [--real-home] [--keep]
                 build (or reuse) the debug gxserver, start it on its own GHOSTEX_HOME and port,
                 add the projects, and print the env lines for the ghostex CLI and `ghostex web`;
                 --binaries runs the gxserver and ghostex in <dir> instead (an older release's, to check
@@ -30,7 +30,10 @@ const USAGE: &str = "Usage: cargo xtask test-server <command>
                 keyring), so its agents use no login of yours (~/.claude, ~/.claude.json, ~/.codex,
                 saved accounts, keyring logins) and pairing writes no SSH key line into your ~/.ssh;
                 --real-home gives it your real HOME, XDG folders and session bus instead
-                (warned: its agents then run on your own logins and write into your home files)
+                (warned: its agents then run on your own logins and write into your home files);
+                a server nobody used for 3 hours (no `source env.sh`, `env`, `start` or `network`) is
+                stopped by the next `start` or `list` (folders kept; `start` brings it back);
+                --keep exempts it, for long debugging runs (GHOSTEX_TEST_SERVER_IDLE_HOURS changes the 3)
   network <name> online|offline|probe
                 switch what a running test server's online check sees: offline holds Autopilot and
                 coordinator reports as a real outage does, online brings them back, probe uses the real check
@@ -40,11 +43,17 @@ const USAGE: &str = "Usage: cargo xtask test-server <command>
   stop <name>   close its sessions, stop it, remove any LaunchAgent it created, and end anything still
                 running its programs (a `ghostex web` started from its env.sh)
   remove <name> stop it and delete its folder
-  list          show the test servers and whether they run";
+  list          show the test servers and whether they run (and stop idle ones, see start)";
 
 /// Ports the test servers pick from: clear of the real gxserver (58744/58745/58746) and the isolated app variants (58747, 58751).
 const PORT_RANGE: std::ops::RangeInclusive<u16> = 58900..=58999;
 const RECORD_FILE: &str = "test-server.json";
+/// Touched by every `source env.sh`, `env`, `start` and `network`: when the server was last used.
+const LAST_USED_FILE: &str = "last-used";
+/// Present when started with `--keep`: the idle reaper leaves the server running.
+const KEEP_FILE: &str = "keep";
+/// How long a server may go unused before the next `start` or `list` stops it.
+const DEFAULT_IDLE_HOURS: u64 = 3;
 /// Present (holding the tailcat helper's path) for a server with its own HOME: every server unless started with `--real-home`.
 const ISOLATED_HOME_MARKER: &str = "isolated-home";
 /// The session bus address a server with its own HOME gets: a socket that cannot exist (only root
@@ -113,6 +122,7 @@ pub fn run(args: &[String]) -> Res<i32> {
         "start" => start(rest),
         "env" => {
             let server = Server::load(single_name(rest)?)?;
+            server.touch_last_used();
             print!("{}", env_lines(&server)?);
             eprint!("{}", env_help(&server));
             Ok(0)
@@ -170,11 +180,15 @@ pub fn run(args: &[String]) -> Res<i32> {
             let server = Server::load(name)?;
             require_network_flag(&server)?;
             set_network(&server, state)?;
+            server.touch_last_used();
             println!("Test server {name}'s online check now sees: {state}.");
             warn_if_other_build(&server);
             Ok(0)
         }
-        "list" => list(),
+        "list" => {
+            reap_idle(None)?;
+            list()
+        }
         "help" | "--help" | "-h" => {
             println!("{USAGE}");
             Ok(0)
@@ -384,6 +398,27 @@ impl Server {
         environment
     }
 
+    fn touch_last_used(&self) {
+        let _ = fs::File::create(self.folder.join(LAST_USED_FILE));
+    }
+
+    fn set_keep(&self, keep: bool) {
+        let path = self.folder.join(KEEP_FILE);
+        let _ = if keep {
+            fs::write(path, "")
+        } else {
+            fs::remove_file(path)
+        };
+    }
+
+    /// When the server was last used: the newest of `last-used` and its record (written by `start`).
+    fn last_used(&self) -> Option<std::time::SystemTime> {
+        [LAST_USED_FILE, RECORD_FILE]
+            .iter()
+            .filter_map(|file| fs::metadata(self.folder.join(file)).ok()?.modified().ok())
+            .max()
+    }
+
     fn has_isolated_home(&self) -> bool {
         self.folder.join(ISOLATED_HOME_MARKER).is_file()
     }
@@ -404,6 +439,12 @@ impl Server {
                 }
             }
         }
+        for (key, value) in machine_editor_variables() {
+            match value {
+                Some(value) => command.env(key, value),
+                None => command.env_remove(key),
+            };
+        }
         command.envs(self.environment());
         let mut path = std::env::var("PATH").unwrap_or_default();
         if self.has_isolated_home() {
@@ -422,6 +463,8 @@ impl Server {
             "# Source this to point the ghostex CLI and `ghostex web` at this test server.".to_string(),
             "# It first drops the GHOSTEX_*/ZMX_* variables an agent's shell carries for the real server, and".to_string(),
             "# the agent's own CLAUDE_*/CLAUDECODE/CODEX_* ones (its account folders).".to_string(),
+            "# VISUAL/EDITOR naming the real server's prompt-editor wrapper go back to the machine's editor (machine_editor_variables).".to_string(),
+            "for gxts_name in VISUAL EDITOR; do eval \"gxts_value=\\${$gxts_name:-}; gxts_machine=\\${GHOSTEX_PROMPT_EDITOR_MACHINE_$gxts_name:-}\"; case \"$gxts_value\" in */prompt-editor) if [ -n \"$gxts_machine\" ]; then export \"$gxts_name=$gxts_machine\"; else unset \"$gxts_name\"; fi ;; esac; done; unset gxts_name gxts_value gxts_machine".to_string(),
             format!(
                 "for gxts_name in $(env | awk -F= '/^({})/ {{print $1}}'); do unset \"$gxts_name\"; done; unset gxts_name",
                 INHERITED_PREFIXES
@@ -452,6 +495,10 @@ impl Server {
         lines.push(format!(
             "export PATH={}:\"$PATH\"",
             shell_quote(&self.bin().display().to_string())
+        ));
+        lines.push(format!(
+            "touch {} 2>/dev/null || :",
+            shell_quote(&self.folder.join(LAST_USED_FILE).display().to_string())
         ));
         fs::write(self.folder.join("env.sh"), lines.join("\n") + "\n")?;
         Ok(())
@@ -524,6 +571,7 @@ fn start(args: &[String]) -> Res<i32> {
     // Online unless asked: a throwaway server should not depend on the shell reaching the agents' API hosts (the plan's default was the real check; online is deliberate, since the real check is what failed).
     let mut network: Option<String> = None;
     let mut isolated_home = true;
+    let mut keep = false;
     let mut index = 0;
     while index < args.len() {
         let value = |index: usize| -> Res<&String> {
@@ -560,6 +608,7 @@ fn start(args: &[String]) -> Res<i32> {
             // The default since 2026-11-27; still accepted so older commands keep working.
             "--isolated-home" => isolated_home = true,
             "--real-home" => isolated_home = false,
+            "--keep" => keep = true,
             // Another build's gxserver and ghostex (an older release's, for a compatibility check): staged instead of
             // server/target/debug, with the same isolation.
             "--binaries" => {
@@ -586,6 +635,9 @@ fn start(args: &[String]) -> Res<i32> {
         })
         .collect::<Res<Vec<PathBuf>>>()?;
 
+    if !dry_run {
+        reap_idle(name.as_deref())?;
+    }
     let built = if build { build_binaries() } else { Ok(()) };
     let lock = lock()?;
     let linked = binaries.is_some();
@@ -622,6 +674,8 @@ fn start(args: &[String]) -> Res<i32> {
                 println!("Its online check now sees: {state}.");
                 warn_if_other_build(existing);
             }
+            existing.set_keep(keep);
+            existing.touch_last_used();
             add_projects(existing, &projects)?;
             print_env(existing);
             return Ok(0);
@@ -667,6 +721,8 @@ fn start(args: &[String]) -> Res<i32> {
         return prepared.map(|_| 0);
     }
     launch(&server)?;
+    server.set_keep(keep);
+    server.touch_last_used();
     drop(lock);
     add_projects(&server, &projects)?;
     println!(
@@ -2026,4 +2082,75 @@ fn list() -> Res<i32> {
         );
     }
     Ok(0)
+}
+
+/// VISUAL and EDITOR as a test server's sessions should inherit them. A shell inside one of the
+/// user's Ghostex sessions has both pointing at the real server's prompt-editor wrapper (the machine's
+/// own editor is kept in `GHOSTEX_PROMPT_EDITOR_MACHINE_*`, which `INHERITED_PREFIXES` drops), so a
+/// test session took the real wrapper as the machine editor and chained into the real profile.
+fn machine_editor_variables() -> Vec<(&'static str, Option<String>)> {
+    [
+        ("VISUAL", "GHOSTEX_PROMPT_EDITOR_MACHINE_VISUAL"),
+        ("EDITOR", "GHOSTEX_PROMPT_EDITOR_MACHINE_EDITOR"),
+    ]
+    .into_iter()
+    .filter(|(key, _)| std::env::var(key).is_ok_and(|value| value.ends_with("/prompt-editor")))
+    .map(|(key, machine)| (key, std::env::var(machine).ok().filter(|v| !v.is_empty())))
+    .collect()
+}
+
+fn idle_limit() -> Duration {
+    let hours = std::env::var("GHOSTEX_TEST_SERVER_IDLE_HOURS")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or(DEFAULT_IDLE_HOURS);
+    Duration::from_secs(hours * 3600)
+}
+
+/*
+CDXC:Build 2026-12-08 DECISION:
+User approved "auto-stop idle test servers" (speed plan Q914): four forgotten test servers ran next to 23 live sessions and several builds (load average 22.3 on 32 cores). Every `start` and `list` stops a running server nobody used for `idle_limit` (3 hours; activity is `source env.sh`, `env`, `start`, `network`), keeping its folders so `start --name` brings it back; `--keep` exempts one for long debugging runs. Only stopped, never removed.
+*/
+fn reap_idle(except: Option<&str>) -> Res {
+    let limit = idle_limit();
+    if limit.is_zero() {
+        return Ok(());
+    }
+    let Ok(entries) = fs::read_dir(servers_root()) else {
+        return Ok(());
+    };
+    let now = std::time::SystemTime::now();
+    let idle: Vec<Server> = entries
+        .flatten()
+        .filter_map(|entry| Server::load(&entry.file_name().to_string_lossy()).ok())
+        .filter(|server| Some(server.name.as_str()) != except)
+        .filter(|server| !server.folder.join(KEEP_FILE).exists())
+        // An env.sh written before the reaper never stamps its use, so its server is left alone.
+        .filter(|server| {
+            fs::read_to_string(server.folder.join("env.sh"))
+                .is_ok_and(|env| env.contains(LAST_USED_FILE))
+        })
+        .filter(|server| {
+            server
+                .last_used()
+                .and_then(|used| now.duration_since(used).ok())
+                .is_some_and(|age| age > limit)
+        })
+        .filter(|server| server.pid().is_some_and(pid_alive) || server.health().is_some())
+        .collect();
+    if idle.is_empty() {
+        return Ok(());
+    }
+    let _lock = lock()?;
+    for server in idle {
+        println!(
+            "Stopping test server {}: unused for over {} hours (`start --name {0}` brings it back, `--keep` exempts it).",
+            server.name,
+            limit.as_secs() / 3600
+        );
+        if let Err(error) = stop(&server) {
+            eprintln!("Could not stop test server {}: {error}", server.name);
+        }
+    }
+    Ok(())
 }
