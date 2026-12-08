@@ -12,13 +12,17 @@
 //! the chat's pane is hidden, never left behind at its last place.
 
 use gpui::{
-    AnyElement, Context, Entity, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    Styled as _, div,
+    AnyElement, Context, Entity, FontWeight, InteractiveElement as _, IntoElement as _,
+    ParentElement as _, Styled as _, div, px, svg,
 };
 use serde_json::json;
 
+use super::appearance::ChatAppearance;
 use super::state::NativeChatView;
 use crate::app::element::CefSurface;
+use crate::app::visual_page_modal_lifecycle::{
+    ResolvedVisualPageUrl, resolve_visual_page_url_with_target, visual_page_reader_url,
+};
 
 /// The page Catch up shows now, once its browser is made.
 #[derive(Default)]
@@ -31,33 +35,91 @@ pub(super) struct CatchUpPage {
     failed: bool,
 }
 
-/// `url` as the card loads it: the app's theme, and the page script the floating window adds.
-fn page_url(url: &str, light: bool) -> String {
-    let base = url.split('#').next().unwrap_or(url);
-    let (path, query) = base.split_once('?').unwrap_or((base, ""));
-    let query = if query.split('&').any(|pair| pair == "gx-page-script=1") {
-        query.to_string()
-    } else if query.is_empty() {
-        "gx-page-script=1".to_string()
-    } else {
-        format!("{query}&gx-page-script=1")
-    };
-    let theme = if light { "light" } else { "dark" };
-    format!("{path}?{query}#gx-theme={theme}")
-}
-
 impl NativeChatView {
     /// The page at `url` for the card, `None` while its browser is being made or could not be
-    /// (the card shows the page's picture meanwhile).
+    /// (the card shows the page's picture meanwhile). A remote computer's page resolves through
+    /// the same tunnel path as the chat's page card (`resolve_machine_visual_page_url`), never
+    /// against this computer's 127.0.0.1.
     pub(super) fn catch_up_page_element(
         &mut self,
         url: &str,
         light: bool,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if self.board.catch_up_page.url != url {
+        let resolved = self
+            .config
+            .app
+            .as_ref()
+            .and_then(|app| {
+                app.read_with(cx, |app, _| {
+                    app.resolve_machine_visual_page_url(
+                        &self.config.machine_id,
+                        &self.config.project_id,
+                        url,
+                    )
+                })
+                .ok()
+            })
+            .unwrap_or_else(|| {
+                resolve_visual_page_url_with_target(
+                    &self.config.machine_id,
+                    &self.config.project_id,
+                    self.config.remote.as_ref(),
+                    url,
+                )
+            });
+        let (resolved_url, remote_project) = match resolved {
+            ResolvedVisualPageUrl::Ready {
+                url,
+                remote_project,
+                ..
+            } => (url, remote_project),
+            ResolvedVisualPageUrl::Disconnected { machine_name } => {
+                self.drop_catch_up_page(cx);
+                let p = ChatAppearance::current(&self.snapshot);
+                let s = p.scale;
+                return Some(
+                    div()
+                        .id("inbox-catch-up-page-disconnected")
+                        .size_full()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .justify_center()
+                        .gap(px(6.0 * s))
+                        .px(px(24.0 * s))
+                        .child(
+                            svg()
+                                .path("titlebar/file.svg")
+                                .size(px(22.0 * s))
+                                .text_color(p.card_muted),
+                        )
+                        .child(
+                            div()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(p.foreground)
+                                .child("This page is on another computer"),
+                        )
+                        .child(
+                            div()
+                                .text_color(p.card_muted)
+                                .child(format!("Connect {machine_name} to view it.")),
+                        )
+                        .into_any_element(),
+                );
+            }
+            ResolvedVisualPageUrl::MachineLoopback { .. } => {
+                self.drop_catch_up_page(cx);
+                return None;
+            }
+        };
+        let Some(load) = visual_page_reader_url(&resolved_url, light) else {
             self.drop_catch_up_page(cx);
-            self.board.catch_up_page.url = url.to_string();
+            return None;
+        };
+        if self.board.catch_up_page.url != resolved_url {
+            self.drop_catch_up_page(cx);
+            self.board.catch_up_page.url = resolved_url.clone();
         }
         let page = &mut self.board.catch_up_page;
         if let Some(surface) = &page.surface {
@@ -79,8 +141,7 @@ impl NativeChatView {
             return None;
         };
         page.making = true;
-        let load = page_url(url, light);
-        let wanted = url.to_string();
+        let wanted = resolved_url;
         // Made on the next turn of the loop: making a browser waits for Chromium, and this runs
         // while the card is drawn.
         cx.spawn(async move |this, cx| {
@@ -90,22 +151,32 @@ impl NativeChatView {
                     return;
                 }
                 page.making = false;
+                let app = this.config.app.clone();
                 let chat = cx.weak_entity();
                 let async_cx = cx.to_async();
                 let foreground = cx.foreground_executor().clone();
-                // A link the page opens goes where the chat's links go.
+                // A link the page opens goes through the page window's and Files view's shared
+                // link router (`open_visual_page_link`), routed by the computer the page came from.
                 let links: crate::cef::BrowserPopupOpenHandler =
                     std::rc::Rc::new(move |href, _| {
+                        let app = app.clone();
+                        let remote_project = remote_project.clone();
                         let chat = chat.clone();
                         let mut async_cx = async_cx.clone();
                         foreground
                             .spawn(async move {
-                                let _ = chat.update(&mut async_cx, |chat, cx| {
-                                    chat.invoke(
-                                        json!({"type": "openMarkdownLink", "href": href, "external": true}),
-                                        cx,
-                                    );
-                                });
+                                if let Some(app) = app {
+                                    let _ = app.update(&mut async_cx, |app, cx| {
+                                        app.open_visual_page_link(href, remote_project, cx);
+                                    });
+                                } else {
+                                    let _ = chat.update(&mut async_cx, |chat, cx| {
+                                        chat.invoke(
+                                            json!({"type": "openMarkdownLink", "href": href, "external": true}),
+                                            cx,
+                                        );
+                                    });
+                                }
                             })
                             .detach();
                     });

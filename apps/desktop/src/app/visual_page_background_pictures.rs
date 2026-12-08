@@ -205,22 +205,15 @@ impl GhostexGpuiApp {
         let (Some(page_id), Some(url)) = (text("pageId"), text("url")) else {
             return;
         };
-        // A remote session's page is reached through this computer's tunnel to its machine.
-        let (url, remote) = match self
-            .remote_project_for_terminal_target(GpuiEngineTerminalEventTarget::Agents(session_id))
-        {
-            None => (url, None),
-            Some(remote_project) => {
-                let Some(target) =
-                    self.gpui_remote_gxserver_request_target(&remote_project.remote_machine_id)
-                else {
-                    return;
-                };
-                match gpui_remote_machine_url(&url, &target) {
-                    GpuiRemoteMachineUrl::Gxserver(url) => (url, Some(target)),
-                    _ => return,
-                }
-            }
+        // A remote session's page is reached through this computer's tunnel to its machine
+        // (shared with Open, Catch up and Export in visual_page_modal_lifecycle.rs).
+        let (url, remote) = match self.resolve_session_visual_page_url(session_id, &url) {
+            crate::app::visual_page_modal_lifecycle::ResolvedVisualPageUrl::Ready {
+                url,
+                remote,
+                ..
+            } => (url, remote),
+            _ => return,
         };
         let port = remote
             .as_ref()

@@ -93,7 +93,10 @@ mod workspace_groups;
 mod workspace_return;
 mod workspaces;
 
-pub(crate) use cloud_boxes::{cloud_box_endpoint, cloud_box_request_target, cloud_box_send_target};
+pub(crate) use cloud_boxes::{
+    cloud_box_endpoint, cloud_box_request_target, cloud_box_send_target,
+    resolve_remote_visual_page_url,
+};
 pub(crate) use host::GxStoreHost;
 #[allow(unused_imports)]
 pub(crate) use primary_launcher::{

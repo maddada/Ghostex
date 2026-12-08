@@ -786,9 +786,9 @@ impl GhostexGpuiApp {
                 }
             }
             // A web link or a page card's Open (the page cannot float an agent's page,
-            // `visual_popup.rs`): a new tab of this browser, which runs on the session's own
-            // computer (`ghostex web` listens on its loopback only), so a localhost address in it
-            // is the session's.
+            // `visual_popup.rs`): a new tab of this browser. A remote session's Live page (such as
+            // a Cloud Box's) resolves onto that machine's endpoint (`resolve_remote_visual_page_url`),
+            // matching Catch up and the desktop's tunnel resolution.
             // On a Ghostex Collab guest's page, a page card's Open reads the page through the
             // share's tunnel instead (collab_guest.rs), since the owner's address is not the guest's.
             Some("openLink") => {
@@ -796,9 +796,26 @@ impl GhostexGpuiApp {
                     .as_str()
                     .filter(|url| url.starts_with("https://") || url.starts_with("http://"))
                     && !crate::app::collab_guest::open_page_for_guest(url)
-                    && let Some(window) = web_sys::window()
                 {
-                    let _ = window.open_with_url_and_target(url, "_blank");
+                    let machine_id = session
+                        .machine
+                        .remote_id()
+                        .unwrap_or(crate::app::gx_chat::LOCAL_MACHINE_ID);
+                    match crate::app::gx_store::resolve_remote_visual_page_url(machine_id, url) {
+                        Ok(resolved) => {
+                            if let Some(window) = web_sys::window() {
+                                let _ = window.open_with_url_and_target(&resolved, "_blank");
+                            }
+                        }
+                        Err(reason) => {
+                            self.dispatch_gpui_app_modal_toast(
+                                "warning",
+                                "This page is on another computer",
+                                &reason,
+                                cx,
+                            );
+                        }
+                    }
                 }
             }
             // A guest opens the chat's HTML files in its page viewer; any other file stays on the

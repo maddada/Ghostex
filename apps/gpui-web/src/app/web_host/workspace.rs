@@ -52,12 +52,12 @@ impl GhostexGpuiApp {
             .map(|project| project.project_id.clone())
     }
 
-    /// No tunnels in a page (`remote_conn/`).
+    /// Connected Cloud Box target in the browser build (`gx_store/cloud_boxes.rs`).
     pub(crate) fn gpui_remote_gxserver_request_target(
         &self,
-        _remote_machine_id: &str,
+        remote_machine_id: &str,
     ) -> Option<GpuiRemoteGxserverRequestTarget> {
-        None
+        crate::app::gx_store::cloud_box_request_target(remote_machine_id)
     }
 
     /// A message for the open app modal: the page's only modals are native dialogs.
