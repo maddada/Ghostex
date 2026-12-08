@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Title Generation Agent shows Unavailable:** when the agent picked for titles is switched off, its menu in Settings > Agents now reads "Unavailable (<agent>)" with a hint to switch it on or pick another agent, instead of looking like a working choice.
+
 ## 12.13.0 - 2026-12-08
 
 **Ghostex 12.13.0 is out.** Coordinators v2 arrives with work that tracks itself under In progress, the Inbox gets Snooze all, Mark all read and suggestion cards you can answer, the phone picks its own sound for approvals, questions and waits, the Mac's window buttons move back into the corner, Settings pages get clearer names, and you can now uninstall the built-in browser.
