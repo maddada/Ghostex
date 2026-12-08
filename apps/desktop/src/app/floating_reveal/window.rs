@@ -163,7 +163,7 @@ impl Render for FloatingRevealWindow {
                 CDXC:Titlebar 2026-12-08 DECISION:
                 User, on the window top page (Q797, "Looks right, build it"): the floating sidebar's right edge line ran from the window's top edge, so above the work area it crossed the frame's gutter into the window's edge. It starts at the work area card's top line, one gutter down, where the card's own border meets it; the gutter above stays clear.
                 CDXC:Titlebar 2026-12-08 DECISION:
-                User, on the same panel (Q810): "the right edge line doesn't look like the line that goes around the main chat/sidepanel areas", pointing at it beside the work area card's top line. It had the card's border colour, but that colour is see-through (6% ink in dark), and the panel laid it over its own sidebar fill where the card lays it over the card's fill, so it came out a different line. The panel's last point is now painted the way the main window paints the card's edge: the frame's gutter above the card's top line (the glass gutter ring's `sidebar_glass_tint` under glass and art, `work_area_frame_gutter_fill` on an opaque theme), and below it the card's fill (`workspace_column_background`) with the card's border colour over it. The content stops one point short of it, so nothing of the sidebar lies under it. Drawn with the panel, it moves with the panel's edge while it slides.
+                User, on the same panel (Q810): "the right edge line doesn't look like the line that goes around the main chat/sidepanel areas", pointing at it beside the work area card's top line. It had the card's border colour, but that colour is see-through (6% ink in dark), and the panel laid it over its own sidebar fill where the card lays it over the card's fill, so it came out a different line. The panel's last point is now painted the way the main window paints the card's edge: the frame's gutter above the card's top line (the glass gutter ring's `sidebar_glass_tint` under glass and art, `work_area_frame_gutter_fill` on an opaque theme), and below it the card's border colour, opaque since CDXC:Workarea 2026-12-08 (`work_area_frame_border_color`), so it needs nothing under it. The content stops one point short of it, so nothing of the sidebar lies under it. Drawn with the panel, it moves with the panel's edge while it slides.
                 */
                 .when(joins_rail, |this| {
                     let gutter = div()
@@ -187,8 +187,7 @@ impl Render for FloatingRevealWindow {
                             .bottom_0()
                             .right_0()
                             .w(px(WORK_AREA_FRAME_BORDER))
-                            .bg(workspace_column_background())
-                            .child(div().size_full().bg(work_area_frame_border_color())),
+                            .bg(work_area_frame_border_color()),
                     )
                 })
                 .into_any_element()

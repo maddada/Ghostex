@@ -823,7 +823,8 @@ impl AgentsTab {
                 if error.is_some() {
                     "Retry install"
                 } else {
-                    "Install CLI"
+                    // User: "call install just install not install cli" (the row's button).
+                    "Install"
                 },
                 icons::DOWNLOAD,
                 title,
@@ -1219,9 +1220,10 @@ impl AgentsTab {
                     _ => "Installing…",
                 }
             } else if installed {
-                "Update CLI"
+                // User: "call it just Install" (and Update beside it), as on the row.
+                "Update"
             } else {
-                "Install CLI"
+                "Install"
             };
             let start_disabled = running
                 || loading

@@ -1,4 +1,28 @@
+/// Caps glibc's malloc arenas before any thread starts.
+///
+/// CDXC:Memory 2026-12-08 WHY: glibc gives each thread that meets a busy arena a new 64 MiB one, up
+/// to eight per core, and freed memory mostly stays in the arena it came from. With ~110 Tokio
+/// worker and blocking threads the user's gxserver sat at 3.9 GB RSS an hour after starting, 2.6 GB
+/// of it in 42 full 64 MiB arenas. Under the same Live page load (48 clients, release build, test
+/// server) four arenas held 300 MB instead of 500 to 540 MB at no measurable cost in speed. mimalloc
+/// as the Rust allocator was tried and held 509 MB, no better than glibc's default, so it was
+/// dropped. `MALLOC_ARENA_MAX` in the environment still wins, for tuning without a rebuild.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn cap_malloc_arenas() {
+    const GXSERVER_MALLOC_ARENAS: libc::c_int = 4;
+    if std::env::var_os("MALLOC_ARENA_MAX").is_none() {
+        // SAFETY: mallopt only changes glibc's allocator settings; called once, before other threads exist.
+        unsafe {
+            libc::mallopt(libc::M_ARENA_MAX, GXSERVER_MALLOC_ARENAS);
+        }
+    }
+}
+
+#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+fn cap_malloc_arenas() {}
+
 fn main() {
+    cap_malloc_arenas();
     // Before the CLI check: the `ghostex` link and gxserver are one program, and the child must
     // start with nothing else running (server/src/ghostex_apps/icon.rs).
     if std::env::args_os().nth(1).as_deref()

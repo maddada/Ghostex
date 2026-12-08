@@ -160,9 +160,12 @@
     if (!(img instanceof HTMLImageElement) || !img.isConnected || !img.complete || !img.naturalWidth) return false;
     if (img.closest(SKIP) || img.closest('[data-gx-picture-viewer]')) return false;
     const box = img.getBoundingClientRect();
-    return box.width >= MIN_SIZE && box.height >= MIN_SIZE && /^(data:image\/|https:|blob:)/i.test(sourceOf(img));
+    return box.width >= MIN_SIZE && box.height >= MIN_SIZE && (/^(data:image\/|https:|blob:)/i.test(sourceOf(img)) || isPageAsset(sourceOf(img)));
   };
+  /** A picture gxserver split out of the page as it served it (server/src/visual_pages/assets.rs). */
+  const isPageAsset = (src) => /^https?:\/\/[^/]+\/visual\/[0-9a-f]{32}\/asset\/[0-9a-f]{32}$/i.test(src);
   const nameOf = (src) => {
+    if (isPageAsset(src)) return 'image';
     if (/^data:/i.test(src)) {
       const type = ((/^data:image\/([a-z0-9.+-]+)/i.exec(src) || [])[1] || 'png').toLowerCase();
       return 'image.' + ({ jpeg: 'jpg', 'svg+xml': 'svg' }[type] || type);

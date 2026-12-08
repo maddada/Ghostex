@@ -69,6 +69,11 @@ pub(crate) struct RowSpec {
     /// VS Code settings linked (CDXC:CodeEditor 2026-12-08 in tabs/general/chat_tools.rs). Unlike
     /// `subtitle`, it shows on the row, not in the tooltip.
     pub(crate) hint: Option<SharedString>,
+    /// A problem with the setting on this computer: a yellow info circle just left of the control,
+    /// with this text behind it (Use VS Code settings when VS Code isn't found, CDXC:CodeEditor
+    /// 2026-12-08 in tabs/general/chat_tools.rs). Show each thing once: a row with an issue doesn't
+    /// repeat it as its `hint`.
+    pub(crate) issue: Option<SharedString>,
 }
 
 impl RowSpec {
@@ -91,6 +96,11 @@ impl RowSpec {
 
     pub(crate) fn hint(mut self, hint: impl Into<SharedString>) -> Self {
         self.hint = Some(hint.into());
+        self
+    }
+
+    pub(crate) fn issue(mut self, issue: impl Into<SharedString>) -> Self {
+        self.issue = Some(issue.into());
         self
     }
 
@@ -562,6 +572,31 @@ fn setting_row_bound(
     } else {
         0.0
     };
+    // CDXC:Settings 2026-12-08 DECISION: User: "please show a yellow i circle icon next to the
+    // toggle on the left when there's an issue". Always shown (not only on hover), in Settings'
+    // warning yellow; hovering it shows the issue, and a click on it never flips the switch.
+    let issue = spec.issue.clone().map(|issue| {
+        let icon = div()
+            .id(ElementId::Name(format!("{id}-issue").into()))
+            .flex_shrink_0()
+            .size(px(18.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(settings_icon(
+                icon::INFO_CIRCLE,
+                15.0,
+                p.agent_flag_warning_yellow(),
+            ));
+        click_shield(placed_tooltip(
+            icon,
+            SharedString::from(ghostex_i18n::tr(&issue).to_string()),
+            ManagedTooltipPlacement::Left,
+            8.0,
+            Some(350.0),
+            false,
+        ))
+    });
     let wash = switch_row_wash(p.foreground);
     let toggles = toggle.is_some();
     let row = div()
@@ -607,6 +642,8 @@ fn setting_row_bound(
                     .flex()
                     .items_center()
                     .justify_end()
+                    .gap(px(8.0))
+                    .children(issue)
                     .child(control),
             )
             .into_any_element()

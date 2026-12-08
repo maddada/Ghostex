@@ -50,6 +50,8 @@ const AGENT_DEFAULT_KEYS: &[&str] = &[
     "preferredAgentInterfaceOverrides",
     "newSessionAgentScope",
     "sessionTitleGenerationAgent",
+    "sessionTitleGenerationModel",
+    "sessionTitleGenerationEffort",
     "agentAcceptAllEnabled",
     "agentSessionMode",
     "agentDefaultModels",
