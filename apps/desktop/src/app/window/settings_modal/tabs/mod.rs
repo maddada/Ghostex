@@ -73,7 +73,9 @@ pub(crate) fn settings_tab_view(
         SettingsTabId::Actions => actions::actions_tab_view(store, window, cx),
         SettingsTabId::About => about::about_tab_view(store, cx),
         SettingsTabId::Debugging => debugging::debugging_tab_view(store, cx),
-        SettingsTabId::Integrations => integrations::integrations_tab_view(store, cx),
+        SettingsTabId::Integrations | SettingsTabId::BrowserUse | SettingsTabId::ComputerUse => {
+            integrations::integrations_tab_view(store, tab, cx)
+        }
         SettingsTabId::GrokBot => grok_bot::grok_bot_tab_view(store, window, cx),
         SettingsTabId::CloudBoxes => cloud_boxes::cloud_boxes_tab_view(store, cx),
         SettingsTabId::Hotkeys => hotkeys::hotkeys_tab_view(store, cx),

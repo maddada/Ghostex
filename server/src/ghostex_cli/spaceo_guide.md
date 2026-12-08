@@ -14,11 +14,11 @@ themselves), they drive the same daemon and you may use them instead.
 
 - An Apple Silicon Mac with macOS 14 or later. SpaceO does not run on Intel
   Macs, Windows or Linux.
-- SpaceO must be installed. Ghostex installs it from Settings > Integrations,
+- SpaceO must be installed. Ghostex installs it from Settings > Computer Use,
   which runs SpaceO's official installer and keeps its daemon running in the
   background (the `com.spaceo.daemon` LaunchAgent).
 - Accessibility and Screen Recording must be on for the app SpaceO names.
-  Settings > Integrations shows which app that is and opens the right pane.
+  Settings > Computer Use shows which app that is and opens the right pane.
 
 Check the machine before acting (read-only, nothing is changed):
 
@@ -31,7 +31,7 @@ spaceo doctor                            # full report; every MISS line names it
 If `spaceo` is not on PATH, call `~/.local/bin/spaceo`. If no daemon answers
 and the LaunchAgent is installed, restart it with
 `launchctl kickstart -k gui/$(id -u)/com.spaceo.daemon`. If permissions are
-missing, stop and tell the user to turn them on in Settings > Integrations.
+missing, stop and tell the user to turn them on in Settings > Computer Use.
 
 ## Sessions and the lease
 
@@ -79,7 +79,7 @@ Never print or share the lease. Pick a session name unique to your task.
   completed" or "display safety circuit is open", SpaceO is stuck and only the
   user can fix it. Run `ghostex spaceo status` (read-only), then stop and tell
   the user what it says and to click Repair in Ghostex (the "SpaceO is stuck"
-  notice, or Settings > Integrations > SpaceO). Don't retry, and never run
+  notice, or Settings > Computer Use > SpaceO). Don't retry, and never run
   `ghostex spaceo repair` or `spaceo safety clear-host-health` yourself.
 - If you need the user (a 2FA code, a destructive confirmation), run
   `spaceo session pause --reason "<why>"`, tell the user, and wait; they can take

@@ -1,4 +1,4 @@
-//! Settings > Integrations' permission rows for SpaceO and Fast Computer & Browser Use: the
+//! Settings > Computer Use's permission rows for SpaceO and Fast Computer & Browser Use: the
 //! Grant button, SpaceO's restart, and the quick re-check Settings polls (helpers in
 //! helpers/os_cli/tool_permissions.rs).
 

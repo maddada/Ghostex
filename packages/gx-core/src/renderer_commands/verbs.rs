@@ -46,7 +46,7 @@ pub const DEBUG_SHOW_MODALS: [&str; 2] = ["native-mode-intro", "coordinators-v2-
 /// (apps/desktop/src/app/window/settings_modal/model.rs) plus the old ids it still opens
 /// (`settings`, `interface`, `voice`). The `ghostex` CLI checks `--tab` against this same list
 /// (server/src/ghostex_cli/settings.rs) before the desktop app checks it again.
-pub const SETTINGS_MODAL_TABS: [&str; 43] = [
+pub const SETTINGS_MODAL_TABS: [&str; 45] = [
     "settings",
     "updates",
     "experience",
@@ -63,6 +63,8 @@ pub const SETTINGS_MODAL_TABS: [&str; 43] = [
     "sizeZoom",
     "windowLayout",
     "integrations",
+    "browserUse",
+    "computerUse",
     "grokBot",
     "voiceAgent",
     "voice",

@@ -90,7 +90,7 @@ pub(crate) fn permission_note(grants: &Grants) -> Option<String> {
     }
     let unknown = grants.accessibility.is_none() && grants.screen_recording.is_none();
     Some(format!(
-        "{} Only someone at that Mac can allow {}: in Ghostex's Settings > Integrations there, or System Settings > Privacy & Security.",
+        "{} Only someone at that Mac can allow {}: in Ghostex's Settings > Computer Use there, or System Settings > Privacy & Security.",
         if unknown {
             "Installed, but Ghostex couldn't check its permissions yet."
         } else {
@@ -392,7 +392,7 @@ pub(crate) fn run_operation(
 /// User (Q4262, "for browser and computer use let's just refer to the /cua-driver skill"): the Ghostex Computer Use and Browser Use wrapper skills are retired, so `ghostex computer-use install-skill` and `ghostex browser-use install-skill` install this skill instead of refusing; the Computer use and Browser use Boosts send agents there when the skill is missing (Opus review, finding 2).
 pub(crate) fn install_trycua_skill(home: &Path) -> Result<String, String> {
     let Some(executable) = trycua_executable(home) else {
-        return Err("Cua Driver isn't installed: install Fast Computer & Browser Use in Settings > Integrations first, which adds the cua-driver skill.".to_string());
+        return Err("Cua Driver isn't installed: install Fast Computer & Browser Use in Settings > Computer Use first, which adds the cua-driver skill.".to_string());
     };
     let refresh = home
         .join(".cua-driver/skills/cua-driver/SKILL.md")

@@ -3166,8 +3166,8 @@ inline HTML, inline questions and inline graphs. **Boosts** ask for these, and m
 of the strip on top of the chat box opens one list of them in sections: Show (Live page; Chart it, a Live page of charts and tables;
 Options, a Live page of real options side by side with a question for each kind of choice;
 Map it, Ask me in a form), Actions (Browser use, where the agent works on
-websites in your own signed-in Chrome with OpenCode Browse, which you install yourself (see
-OpenCode Browse below); Computer use, where it drives your desktop apps itself with Cua
+websites in your own signed-in Chrome with OpenCode Browse, which you set up yourself from
+Settings > Browser Use (see OpenCode Browse below); Computer use, where it drives your desktop apps itself with Cua
 Driver (it reads the screen for each step, often with a screenshot, so it uses many more tokens
 than usual); Embedded Browser use, where it drives pages in Ghostex's own browser; Fix and prove, where the agent reproduces
 the problem first, then shows the same screenshot or test passing after its fix (it took the
@@ -10000,8 +10000,10 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   automatically each time Ghostex starts; a copy an older Ghostex left in an
   agent's own folder is replaced by a link then. Offline installs use the copy
   inside the app.
-  Its Computer & browser use section holds everything for Fast Computer &
-  Browser Use, Trycua's open-source driver (the `trycua/cua` link next to its
+- Settings > Computer Use (right after Integrations) is where you install,
+  update and allow the tools that let agents use the apps on your computer
+  (`ghostex settings open --tab computerUse`). Its Computer & browser use
+  section holds everything for Fast Computer & Browser Use, Trycua's open-source driver (the `trycua/cua` link next to its
   name opens the project on GitHub): its install row, then its permissions.
   Installing it also installs Trycua's cua-driver skill (`cua-driver skills
   install`), which agents read for pages in Chrome, Edge or an Electron app
@@ -10069,9 +10071,17 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   any time with its x. SpaceO is macOS only: on Windows and Linux its rows
   are hidden. Ask agents to use SpaceO; they read `ghostex spaceo guide` to
   drive a Mac app on its hidden display.
-  The Embedded browser section points to Settings > Browser, which holds the
-  Chromium runtime (CEF); agents control Ghostex's browser panes with
-  `ghostex browser` (`ghostex browser --help`).
+- Settings > Browser Use (right after Integrations) is about how agents use
+  websites (`ghostex settings open --tab browserUse`). Its Your own Chrome
+  section shows whether OpenCode Browse (below) is set up on this computer:
+  Set up in terminal opens a terminal with Browse's installer typed in for
+  you to run, and once it is set up, Pair browser types `browse pair` and the
+  trash button types `browse uninstall` (on Windows, Setup steps opens Browse's
+  own instructions instead). The Browser view's Lend to Agent menu ends with
+  Use your own Chrome…, which opens this section. Its Embedded browser section
+  points to Settings > Browser, which holds the Chromium runtime (CEF); agents
+  control Ghostex's browser panes with `ghostex browser` (`ghostex browser
+  --help`).
   Commands: `ghostex spaceo guide`, `spaceo doctor`.
 - OpenCode Browse (websites in your own browser) lets agents use your real,
   signed-in Chrome (or Edge, Brave, Arc, Helium, Vivaldi, Opera, Chromium, or
@@ -10081,8 +10091,9 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   person is needed (a login, 2FA, a payment), the agent hands the tab back:
   a small card on the page waits for your Continue. It is free and open
   source (MIT) from Anomaly, the makers of OpenCode, needs no account, and talks only to
-  your own computer. Ghostex does not install it and has no Settings row for
-  it; the Browser use Boost sends a website task to it, and Computer use stays
+  your own computer. Ghostex does not install it itself: Settings > Browser
+  Use shows whether it is set up and types its commands into a terminal for
+  you; the Browser use Boost sends a website task to it, and Computer use stays
   on Cua Driver for desktop apps. To set it up on a Mac or Linux, run `curl
   -fsSL https://opencode.ai/browse/install | bash` in a terminal (Windows:
   `irm https://opencode.ai/browse/install.ps1 | iex` in PowerShell; Browse's

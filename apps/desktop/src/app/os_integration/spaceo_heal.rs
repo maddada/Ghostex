@@ -1,7 +1,7 @@
 //! Keeps SpaceO healthy on this Mac (packages/spaceo-heal, CDXC:ManagedTools 2026-11-16): a
 //! check soon after launch and whenever SpaceO's daemon log shows a failure, the safe fixes done
 //! on their own, the "SpaceO is stuck" notice with Repair, and the Repair job itself, which runs
-//! only from the user's click (the notice's button or Settings > Integrations > SpaceO).
+//! only from the user's click (the notice's button or Settings > Computer Use > SpaceO).
 
 use std::{
     sync::{Arc, Mutex},
@@ -250,7 +250,7 @@ impl GhostexGpuiApp {
             self.dispatch_gpui_app_modal_toast(
                 "warning",
                 "SpaceO isn't installed",
-                "Install it from Settings > Integrations.",
+                "Install it from Settings > Computer Use.",
                 cx,
             );
             return;

@@ -1,5 +1,5 @@
 //! The Accessibility and Screen Recording grants of the desktop-control tools (SpaceO and Fast
-//! Computer & Browser Use) for Settings > Integrations: each grant's state, the Grant button's
+//! Computer & Browser Use) for Settings > Computer Use: each grant's state, the Grant button's
 //! real system request from the tool's own identity, SpaceO's restart once a grant lands, and
 //! the quick permission-only refresh Settings polls while it is open.
 

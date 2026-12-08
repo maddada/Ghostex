@@ -1,4 +1,4 @@
-//! Settings > Integrations' SpaceO buttons: install or update, reinstall, uninstall and the
+//! Settings > Computer Use's SpaceO buttons: install or update, reinstall, uninstall and the
 //! explicit update check, run like Trycua's (cua_gte_and_file_open.rs).
 
 use gpui::Window;

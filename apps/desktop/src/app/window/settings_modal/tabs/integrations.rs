@@ -18,6 +18,7 @@ use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
 use super::super::palette::SettingsPalette;
 use super::super::rail::{rail_pages, render_no_matches};
+use super::super::search::TabSearch;
 use super::super::store::{
     SettingsStore, SettingsStoreEvent, post_store_message, store_copy_to_clipboard,
 };
@@ -36,6 +37,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 mod gemini_api;
+mod open_code_browse;
 mod permissions;
 mod remote_machine;
 mod skill_agents;
@@ -344,12 +346,22 @@ const AMBER_200: u32 = 0xfde68a;
 const AMBER_LIGHT_TEXT: u32 = 0x92400e;
 const SKY_400: u32 = 0x38bdf8;
 
-pub(crate) fn integrations_tab_view(store: &Entity<SettingsStore>, cx: &mut App) -> AnyView {
-    cx.new(|cx| IntegrationsTab::new(store.clone(), cx)).into()
+/// Integrations, Browser Use or Computer Use (`tab`): one page type, since the two use pages were
+/// split out of Integrations and share its status, install jobs and rows (CDXC:Settings 2026-12-09
+/// at `SettingsTabId::RAIL_ORDER`).
+pub(crate) fn integrations_tab_view(
+    store: &Entity<SettingsStore>,
+    tab: SettingsTabId,
+    cx: &mut App,
+) -> AnyView {
+    cx.new(|cx| IntegrationsTab::new(store.clone(), tab, cx))
+        .into()
 }
 
 pub(crate) struct IntegrationsTab {
     store: Entity<SettingsStore>,
+    /// Which page this is: Integrations, Browser Use or Computer Use.
+    tab: SettingsTabId,
     fields: FieldStates,
     /// `ghostexCliStatusLoading`: set when a request or action is posted, cleared by the answer.
     loading: bool,
@@ -371,7 +383,7 @@ pub(crate) struct IntegrationsTab {
 }
 
 impl IntegrationsTab {
-    fn new(store: Entity<SettingsStore>, cx: &mut Context<Self>) -> Self {
+    fn new(store: Entity<SettingsStore>, tab: SettingsTabId, cx: &mut Context<Self>) -> Self {
         cx.observe(&store, |page: &mut Self, _, cx| {
             page.follow_machine(cx);
             cx.notify();
@@ -404,6 +416,9 @@ impl IntegrationsTab {
         cx.spawn(async move |page, cx| {
             let _ = page.update(cx, |page, cx| {
                 // A Settings opened on a remote machine reads its Tools as it follows it.
+                if page.tab != SettingsTabId::Integrations {
+                    return;
+                }
                 if !page.follow_machine(cx) {
                     page.load_managed_tools(cx);
                     page.load_remote_integrations(cx);
@@ -414,6 +429,7 @@ impl IntegrationsTab {
         .detach();
         let mut page = Self {
             store,
+            tab,
             fields: FieldStates::default(),
             loading: missing,
             copied: None,
@@ -433,6 +449,10 @@ impl IntegrationsTab {
     /// Follows the machine picker: another machine drops the last one's answers and reads the new
     /// machine's integrations and Tools. Says whether the machine changed.
     fn follow_machine(&mut self, cx: &mut Context<Self>) -> bool {
+        // Only Integrations has the machine picker; Browser Use and Computer Use show this computer.
+        if self.tab != SettingsTabId::Integrations {
+            return false;
+        }
         let choice = machine_picker::picked_machine_choice(&self.store, cx);
         let machine = choice.as_ref().and_then(|choice| choice.machine_id.clone());
         self.shown_machine_name = choice.map(|choice| choice.name);
@@ -1477,6 +1497,7 @@ fn save(
 impl Render for IntegrationsTab {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.observe_permission_window(window, cx);
+        let tab = self.tab;
         let (p, search, matching, status) = {
             let store = self.store.read(cx);
             let matching: Vec<SettingsTabId> = if store.is_searching() {
@@ -1486,7 +1507,7 @@ impl Render for IntegrationsTab {
             };
             (
                 store.palette(),
-                store.tab_search(SettingsTabId::Integrations),
+                store.tab_search(tab),
                 matching,
                 store.host_payload("ghostexCliStatus").cloned(),
             )
@@ -1498,14 +1519,132 @@ impl Render for IntegrationsTab {
             let store = self.store.clone();
             blocks.push(PageBlock::plain(render_no_matches(
                 &p,
-                SettingsTabId::Integrations,
+                tab,
                 &matching,
                 move |tab, _window, cx| store.update(cx, |store, cx| store.set_active_tab(tab, cx)),
             )));
         }
+        match tab {
+            SettingsTabId::ComputerUse => {
+                self.computer_use_blocks(&p, &search, status, checking, &mut blocks, cx)
+            }
+            SettingsTabId::BrowserUse => {
+                self.browser_use_blocks(&p, &search, status, checking, &mut blocks, cx)
+            }
+            _ => self.integrations_blocks(&p, &search, status, checking, &mut blocks, window, cx),
+        }
+        // The Gemini API CLI explainer its row's (i) opens, over the whole Settings window.
+        if let Some(explainer) = self.gemini_api_explainer(&p, window, cx) {
+            blocks.push(PageBlock::plain(explainer));
+        }
+        settings_page(&self.store, tab, &p, blocks, cx)
+    }
+}
+
+impl IntegrationsTab {
+    /// Settings > Computer Use: Fast Computer & Browser Use and SpaceO, each with its install rows
+    /// and its macOS permissions (tool_sections.rs).
+    fn computer_use_blocks(
+        &mut self,
+        p: &SettingsPalette,
+        search: &TabSearch,
+        status: Option<&Value>,
+        checking: bool,
+        blocks: &mut Vec<PageBlock>,
+        cx: &mut Context<Self>,
+    ) {
+        let section = "computerUse";
+        if !search.section(section).has_visible() {
+            return;
+        }
+        let show_driver = search.row_visible(section, "cuaDriver");
+        // Accessibility and Screen Recording are macOS grants; Fast Computer & Browser Use needs none on Windows or Linux.
+        let show_permissions =
+            cfg!(target_os = "macos") && search.row_visible(section, "cuaPermissions");
+        // SpaceO runs only on Apple Silicon Macs with macOS 14 or later; the status says when this one can't.
+        let spaceo_possible =
+            cfg!(target_os = "macos") && flag(status, "spaceoSupported") != Some(false);
+        let show_spaceo = spaceo_possible && search.row_visible(section, "spaceo");
+        let show_spaceo_permissions =
+            spaceo_possible && search.row_visible(section, "spaceoPermissions");
+        blocks.extend(
+            self.computer_browser_use_section(
+                p,
+                status,
+                checking,
+                show_driver,
+                show_permissions,
+                cx,
+            )
+            .map(|element| PageBlock::section("computerBrowserUse", element)),
+        );
+        blocks.extend(
+            self.hidden_screen_section(
+                p,
+                status,
+                checking,
+                show_spaceo,
+                show_driver,
+                show_spaceo_permissions,
+                cx,
+            )
+            .map(|element| PageBlock::section("hiddenScreen", element)),
+        );
+    }
+
+    /// Settings > Browser Use: OpenCode Browse (your own Chrome, open_code_browse.rs) and the
+    /// Embedded browser section (tool_sections.rs).
+    fn browser_use_blocks(
+        &mut self,
+        p: &SettingsPalette,
+        search: &TabSearch,
+        status: Option<&Value>,
+        checking: bool,
+        blocks: &mut Vec<PageBlock>,
+        cx: &mut Context<Self>,
+    ) {
+        let section = "browserUse";
+        if !search.section(section).has_visible() {
+            return;
+        }
+        if search.row_visible(section, "openCodeBrowse") {
+            blocks.extend(
+                self.open_code_browse_section(p, status, checking, cx)
+                    .map(|element| PageBlock::section("openCodeBrowse", element)),
+            );
+        }
+        let show_embedded = search.row_visible(section, "embeddedBrowser");
+        blocks.extend(
+            self.embedded_browser_section(
+                p,
+                status,
+                checking,
+                // The Chromium runtime (CEF) row is on Settings > Browser; this section keeps a
+                // line pointing there (tool_sections.rs).
+                show_embedded,
+                show_embedded,
+                cx,
+            )
+            .map(|element| PageBlock::section("embeddedBrowser", element)),
+        );
+    }
+
+    /// Settings > Integrations: Floating Capture, the Ghostex CLI, Agent skills and Tools, or a
+    /// picked remote machine's integrations.
+    #[allow(clippy::too_many_arguments)]
+    fn integrations_blocks(
+        &mut self,
+        p: &SettingsPalette,
+        search: &TabSearch,
+        status: Option<&Value>,
+        checking: bool,
+        blocks: &mut Vec<PageBlock>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(picker) = machine_picker::render_machine_picker(
             self,
-            &p,
+            p,
             &self.store.clone(),
             "integrations",
             window,
@@ -1528,7 +1667,7 @@ impl Render for IntegrationsTab {
                 .map(|_| self.shown_machine_label());
             let machine = self.shown_machine.clone();
             if let Some(notice) = windows_link_notice::render_windows_link_notice(
-                &p,
+                p,
                 &self.store.clone(),
                 machine.as_deref(),
                 remote_name.as_deref(),
@@ -1539,11 +1678,11 @@ impl Render for IntegrationsTab {
         }
         let section = "integrations";
         if self.shown_machine.is_some() {
-            for (anchor, element) in self.remote_sections(&p, cx) {
+            for (anchor, element) in self.remote_sections(p, cx) {
                 blocks.push(PageBlock::section(anchor, element));
             }
             blocks.extend(
-                self.managed_tools_section(&p, cx)
+                self.managed_tools_section(p, cx)
                     .map(|element| PageBlock::section("managedTools", element)),
             );
         } else if search.section(section).has_visible() {
@@ -1554,80 +1693,29 @@ impl Render for IntegrationsTab {
             );
             if capture_on && search.row_visible(section, "ghostexCapture") {
                 blocks.extend(
-                    self.ghostex_capture_section(&p, cx)
+                    self.ghostex_capture_section(p, cx)
                         .map(|element| PageBlock::section("ghostexCapture", element)),
                 );
             }
             if search.row_visible(section, "ghostexCli") {
                 blocks.extend(
-                    self.cli_section(&p, status, checking, cx)
+                    self.cli_section(p, status, checking, cx)
                         .map(|element| PageBlock::section("ghostexCli", element)),
                 );
             }
-            let show_skills = search.row_visible(section, "bundledAgentSkills");
-            if show_skills {
+            if search.row_visible(section, "bundledAgentSkills") {
                 blocks.extend(
-                    self.skills_section(&p, status, checking, cx)
+                    self.skills_section(p, status, checking, cx)
                         .map(|element| PageBlock::section("agentSkills", element)),
                 );
             }
-            // Accessibility and Screen Recording are macOS grants; Fast Computer & Browser Use needs none on Windows or Linux.
-            let show_permissions =
-                cfg!(target_os = "macos") && search.row_visible(section, "cuaPermissions");
-            // SpaceO runs only on Apple Silicon Macs with macOS 14 or later; the status says when this one can't.
-            let spaceo_possible =
-                cfg!(target_os = "macos") && flag(status, "spaceoSupported") != Some(false);
-            let show_spaceo = spaceo_possible && search.row_visible(section, "spaceo");
-            let show_spaceo_permissions =
-                spaceo_possible && search.row_visible(section, "spaceoPermissions");
-            blocks.extend(
-                self.computer_browser_use_section(
-                    &p,
-                    status,
-                    checking,
-                    show_skills,
-                    show_permissions,
-                    cx,
-                )
-                .map(|element| PageBlock::section("computerBrowserUse", element)),
-            );
-            blocks.extend(
-                self.hidden_screen_section(
-                    &p,
-                    status,
-                    checking,
-                    show_spaceo,
-                    show_skills,
-                    show_spaceo_permissions,
-                    cx,
-                )
-                .map(|element| PageBlock::section("hiddenScreen", element)),
-            );
-            blocks.extend(
-                self.embedded_browser_section(
-                    &p,
-                    status,
-                    checking,
-                    // The Chromium runtime (CEF) row is on Settings > Browser; while browsing,
-                    // this section keeps a line pointing there (tool_sections.rs).
-                    !search.tab.is_searching,
-                    show_skills,
-                    cx,
-                )
-                .map(|element| PageBlock::section("embeddedBrowser", element)),
-            );
             // CDXC:Settings 2026-09-30 DECISION: User: "please move the tools list to the bottom of the integrations".
             if search.row_visible(section, "managedTools") {
                 blocks.extend(
-                    self.managed_tools_section(&p, cx)
+                    self.managed_tools_section(p, cx)
                         .map(|element| PageBlock::section("managedTools", element)),
                 );
             }
         }
-        // The Gemini API CLI explainer its row's (i) opens, over the whole Settings window.
-        if let Some(explainer) = self.gemini_api_explainer(&p, window, cx) {
-            blocks.push(PageBlock::plain(explainer));
-        }
-        settings_page(&self.store, SettingsTabId::Integrations, &p, blocks, cx)
     }
 }

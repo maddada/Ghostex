@@ -40,6 +40,10 @@ pub(crate) enum SettingsTabId {
     SizeZoom,
     WindowLayout,
     Integrations,
+    /// Browser Use (id `browserUse`) and Computer Use (id `computerUse`), right after Integrations
+    /// (CDXC:Settings 2026-12-09 at `RAIL_ORDER`).
+    BrowserUse,
+    ComputerUse,
     GrokBot,
     CloudBoxes,
     Extensions,
@@ -200,7 +204,7 @@ impl SettingsTabId {
     /// The rail order across all its entries (CDXC:Settings 2026-12-05 at `RailTier`). Pages the
     /// shell filters (Collab while uninstalled, OS Integration, Connectors, the built-in
     /// extensions' pages while off) leave the rail while hidden.
-    pub(crate) const RAIL_ORDER: [SettingsTabId; 42] = [
+    pub(crate) const RAIL_ORDER: [SettingsTabId; 44] = [
         SettingsTabId::Updates,
         SettingsTabId::Experience,
         SettingsTabId::Theme,
@@ -233,6 +237,10 @@ impl SettingsTabId {
         SettingsTabId::Autopilot,
         SettingsTabId::Secrets,
         SettingsTabId::Integrations,
+        // CDXC:Settings 2026-12-09 DECISION:
+        // User (Q998): "i want a separate page called \"Browser Use\" and a separate page called \"Computer Use\". Each just specific to installing/managing/and other settins related to that feature specifically since those 2 are super important". Both come out of Integrations and sit right after it: Browser Use holds OpenCode Browse (your own Chrome, which the Browser's Lend to Agent menu opens) and the Embedded browser section; Computer Use holds Fast Computer & Browser Use (Cua Driver) and SpaceO with their permissions. Integrations keeps Floating Capture, the Ghostex CLI, Agent skills and Tools, and a picked remote machine's integrations. The rows are packages/settings-catalog/src/pages/browser_use.rs and computer_use.rs; the pages are tabs/integrations.rs, which draws all three (`IntegrationsTab::tab`).
+        SettingsTabId::BrowserUse,
+        SettingsTabId::ComputerUse,
         // CDXC:GrokBot 2026-11-19 DECISION: User (Q4206): Grok Bot is "a new page in settings below integrations", the Grok Bot Integration built-in extension's own page; it stays listed while the extension is off, to show the switch that turns it back on (official_extensions.rs).
         SettingsTabId::GrokBot,
         SettingsTabId::Remote,
@@ -308,6 +316,8 @@ impl SettingsTabId {
             | SettingsTabId::Autopilot
             | SettingsTabId::Secrets
             | SettingsTabId::Integrations
+            | SettingsTabId::BrowserUse
+            | SettingsTabId::ComputerUse
             | SettingsTabId::GrokBot => RailTier::AgentsAccounts,
             SettingsTabId::Remote
             | SettingsTabId::Sync
@@ -373,6 +383,8 @@ impl SettingsTabId {
             SettingsTabId::SizeZoom => "sizeZoom",
             SettingsTabId::WindowLayout => "windowLayout",
             SettingsTabId::Integrations => "integrations",
+            SettingsTabId::BrowserUse => "browserUse",
+            SettingsTabId::ComputerUse => "computerUse",
             SettingsTabId::GrokBot => "grokBot",
             SettingsTabId::CloudBoxes => "cloudBoxes",
             SettingsTabId::Extensions => "extensions",
@@ -443,6 +455,8 @@ impl SettingsTabId {
             SettingsTabId::SizeZoom => "Size & Zoom",
             SettingsTabId::WindowLayout => "Window & Layout",
             SettingsTabId::Integrations => "Integrations",
+            SettingsTabId::BrowserUse => "Browser Use",
+            SettingsTabId::ComputerUse => "Computer Use",
             SettingsTabId::GrokBot => "Grok Bot",
             SettingsTabId::CloudBoxes => "Cloud Boxes",
             SettingsTabId::Extensions => "Extensions",
@@ -492,6 +506,8 @@ impl SettingsTabId {
             SettingsTabId::SizeZoom => "modals/settings/arrows-maximize.svg",
             SettingsTabId::WindowLayout => "modals/settings/browser.svg",
             SettingsTabId::Integrations => "modals/settings/tools.svg",
+            SettingsTabId::BrowserUse => "modals/settings/browser.svg",
+            SettingsTabId::ComputerUse => "modals/settings/device-laptop.svg",
             SettingsTabId::GrokBot => "agent-icons/grok-build.svg",
             SettingsTabId::CloudBoxes => "modals/settings/box.svg",
             SettingsTabId::Extensions => "modals/settings/puzzle.svg",
@@ -843,6 +859,8 @@ mod tests {
                         "Autopilot",
                         "Secrets",
                         "Integrations",
+                        "Browser Use",
+                        "Computer Use",
                         "Grok Bot"
                     ]
                 ),

@@ -351,7 +351,7 @@ impl GpuiOnboardingWindow {
                         sans(s, 11.5, 400.0, hex(0x8a93a4))
                             .line_height(s.px(11.5 * 1.45))
                             .child(if drive {
-                                "It can open pages, click, type, read the page and take screenshots. Ask your agent to use it; remove it in Settings → Integrations."
+                                "It can open pages, click, type, read the page and take screenshots. Ask your agent to use it; remove it in Settings → Computer Use."
                             } else {
                                 "Switch it on and agents can open pages, click, type, read the page and take screenshots."
                             }),

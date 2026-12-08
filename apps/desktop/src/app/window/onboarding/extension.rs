@@ -50,7 +50,7 @@ const COMPUTER_USE_TERMS: [(&str, &str); 3] = [
         "What agents can do",
         "Click, type and read other apps and web pages when a task needs it.",
     ),
-    ("To turn it off", "Settings → Integrations, any time."),
+    ("To turn it off", "Settings → Computer Use, any time."),
 ];
 const INTEGRATION_SESSIONS: [(&str, &str, &str); 3] = [
     ("claude", "claude", "refactor-auth"),

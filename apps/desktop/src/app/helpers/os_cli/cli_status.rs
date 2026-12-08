@@ -1,5 +1,5 @@
 use std::{
-    path::Path,
+    path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -341,6 +341,7 @@ pub(crate) fn gpui_ghostex_cli_status_message_with_cua_update_check(
             .map(|fix| fix.command.clone()),
         "agentGuideSkillInstalled": agent_guide_skill_installed,
         "agentGuideSkillPath": probe.agent_guide_skill_path,
+        "openCodeBrowseInstalled": gpui_open_code_browse_path().is_some(),
         "type": "ghostexCliStatus",
     });
     if let (Some(payload), serde_json::Value::Object(spaceo)) = (
@@ -352,6 +353,20 @@ pub(crate) fn gpui_ghostex_cli_status_message_with_cua_update_check(
     gpui_cua_driver_add_permission_fields(&mut payload, &cua_permission_status);
     gpui_decorate_ghostex_cli_status(&mut payload);
     payload
+}
+
+/// OpenCode Browse's `browse` command for Settings > Browser Use: on PATH, or where its installer
+/// puts it (`~/.local/bin`), which the app's own PATH may lack. Read-only, like every probe here.
+fn gpui_open_code_browse_path() -> Option<PathBuf> {
+    gpui_which_command("browse").or_else(|| {
+        let name = if cfg!(target_os = "windows") {
+            "browse.exe"
+        } else {
+            "browse"
+        };
+        let path = gpui_home_dir().join(".local").join("bin").join(name);
+        gpui_is_file(&path).then_some(path)
+    })
 }
 
 #[cfg(test)]

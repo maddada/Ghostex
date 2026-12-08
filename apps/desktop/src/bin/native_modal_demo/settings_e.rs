@@ -10,6 +10,9 @@
 //! `integrations-update` (a Trycua update available), `integrations-skills` (some skills installed),
 //! `integrations-cli-path` (ghostex in ~/.local/bin off PATH, before Repair),
 //! `integrations-cli-path-repaired` (the same after Repair added the line to ~/.zshrc),
+//! `computer-use` and `computer-use-missing` (Settings > Computer Use, Cua Driver and SpaceO not
+//! installed in the second), `browser-use` and `browser-use-missing` (Settings > Browser Use,
+//! OpenCode Browse set up or not),
 //! `hotkeys-page` (the Hotkeys page), `hotkeys-recording` (a recorder listening),
 //! `hotkeys-duplicate` (two actions on one chord), `theme`, `theme-light-scheme`, `theme-more`
 //! (every More options open), `theme-custom` (Custom colours in both modes),
@@ -344,6 +347,8 @@ pub(super) fn open_message(state: &str) -> Option<Value> {
         | "integrations-skills"
         | "integrations-cli-path"
         | "integrations-cli-path-repaired" => "integrations",
+        "computer-use" | "computer-use-missing" => "computerUse",
+        "browser-use" | "browser-use-missing" => "browserUse",
         "hotkeys-page" | "hotkeys-recording" | "hotkeys-duplicate" => "hotkeys",
         state if state.starts_with("theme") => "theme",
         _ => return None,
@@ -371,11 +376,14 @@ pub(super) fn open_message(state: &str) -> Option<Value> {
 /// The story's `ghostexCliStatus` for the Integrations states.
 fn ghostex_cli_status(state: &str) -> Value {
     let permissions_granted = match state {
-        "integrations" => Some(false),
+        "integrations" | "computer-use" => Some(false),
         "integrations-update" | "integrations-skills" => Some(true),
         _ => None,
     };
-    let driver_installed = state != "integrations-trycua-missing";
+    let driver_installed = !matches!(
+        state,
+        "integrations-trycua-missing" | "computer-use-missing"
+    );
     // `integrations-permissions`: SpaceO granted Accessibility after it started and still lacks
     // Screen Recording; Fast Computer & Browser Use has both.
     let mixed = state == "integrations-permissions";
@@ -429,6 +437,7 @@ fn ghostex_cli_status(state: &str) -> Value {
         "gxUsable": false,
         "installed": true,
         "moveCodexSessionSkillInstalled": false,
+        "openCodeBrowseInstalled": state != "browser-use-missing",
         "type": "ghostexCliStatus"
     });
     // The ~/.local/bin-off-PATH row before and after Repair (cli_status.rs `gpui_cli_problem`).

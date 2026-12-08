@@ -834,7 +834,7 @@ To drive a desktop app, read the cua-driver skill (Trycua's Cua Driver,
 installed with it) and follow it.
 
 Desktop Control requirements:
-  Install Desktop Control from Ghostex setup or Settings > Integrations.
+  Install Desktop Control from Ghostex setup or Settings > Computer Use.
   Cua Driver must be installed, and macOS Accessibility plus Screen Recording
   permissions must be granted before desktop automation can work.
 
@@ -871,7 +871,7 @@ Guide:
 
 Requirements:
   macOS only: an Apple Silicon Mac with macOS 14 or later. Install SpaceO
-  from Settings > Integrations, then grant Accessibility and Screen Recording
+  from Settings > Computer Use, then grant Accessibility and Screen Recording
   from its rows there. `spaceo doctor` checks the Mac without changing it.
 
 Boundary:

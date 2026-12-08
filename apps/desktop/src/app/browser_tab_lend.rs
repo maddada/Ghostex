@@ -197,7 +197,37 @@ impl GhostexGpuiApp {
                 },
             );
         }
+        // CDXC:Boosts 2026-12-09 DECISION:
+        // User (Q998, picked "Add a Use your own Chrome… row to the Lend to Agent menu"): "dont show the command there. just open settings to opencode browse in settings please". The row opens Settings > Browser Use at OpenCode Browse, which says whether it is set up and types its commands into a terminal (tabs/integrations/open_code_browse.rs).
+        let app = app.clone();
+        menu = menu.separator().menu_with_callback(
+            "Use your own Chrome…",
+            false,
+            move |window, cx| {
+                let _ = app.update(cx, |this, cx| {
+                    this.open_gpui_settings_open_code_browse(Some(window), cx);
+                });
+            },
+        );
         menu.toggle_below(trigger_bounds, window, cx);
+    }
+
+    /// Settings > Browser Use, scrolled to OpenCode Browse (the Lend to Agent menu's last row).
+    fn open_gpui_settings_open_code_browse(
+        &mut self,
+        window: Option<&mut gpui::Window>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let modal = GpuiAppModalKind::Settings;
+        let sidebar_state_message = self.gpui_app_modal_sidebar_state_message_for_open(modal, cx);
+        let mut open_message = json!({
+            "initialTab": "browserUse",
+            "initialSection": "openCodeBrowse",
+            "modal": modal.modal_id(),
+            "type": "open",
+        });
+        open_message["latestSidebarStateMessage"] = sidebar_state_message.clone();
+        self.open_gpui_app_modal_window(modal, open_message, sidebar_state_message, window, cx);
     }
 
     /// Lends the tab on screen in `pane_id` to `candidate` and tells the agent.

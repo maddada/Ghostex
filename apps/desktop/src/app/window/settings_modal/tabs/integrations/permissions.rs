@@ -199,7 +199,7 @@ impl IntegrationsTab {
         let (active, status) = {
             let store = self.store.read(cx);
             (
-                store.active_tab() == SettingsTabId::Integrations,
+                store.active_tab() == SettingsTabId::ComputerUse,
                 store.host_payload("ghostexCliStatus").cloned(),
             )
         };

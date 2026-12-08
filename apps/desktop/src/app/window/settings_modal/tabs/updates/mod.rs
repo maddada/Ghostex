@@ -232,6 +232,10 @@ impl UpdatesTab {
             Some("agent") => SettingsTabId::Agents,
             Some("helper") => SettingsTabId::Accounts,
             Some("machine") => SettingsTabId::Remote,
+            // Cua Driver and SpaceO are on Settings > Computer Use (CDXC:Settings 2026-12-09).
+            _ if matches!(item["id"].as_str(), Some("trycua" | "spaceo")) => {
+                SettingsTabId::ComputerUse
+            }
             _ => SettingsTabId::Integrations,
         };
         self.store

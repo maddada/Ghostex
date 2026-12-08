@@ -1,6 +1,7 @@
-//! The Integrations page's computer and browser tools, one section each: Fast Computer & Browser
-//! Use, SpaceO and the embedded browser. A section holds the tool's install rows, then its skills,
-//! then its macOS permissions.
+//! The computer and browser tools, one section each: Fast Computer & Browser Use and SpaceO on
+//! Settings > Computer Use, the embedded browser on Settings > Browser Use (CDXC:Settings
+//! 2026-12-09 at `SettingsTabId::RAIL_ORDER`). A section holds the tool's install rows, then its
+//! skills, then its macOS permissions.
 //!
 //! CDXC:Settings 2026-10-31 DECISION:
 //! User: "can we please have everything related to computer use/spaceo/browser use and their skills in 1 place together under integrations. right now the skill is not next to the install for cua and stuff pls fix". Each tool's skill row sits right after its install rows instead of in the Agent skills list, which keeps the other skills and the Refresh and Uninstall all buttons. Supersedes the "Desktop control" section of the 2026-09-09 decision on `skills_section`.
@@ -17,7 +18,7 @@ pub(super) const EMBEDDED_BROWSER_TITLE: &str = "Embedded browser";
 /// Says where the skills that left the Agent skills list went; its deep links land on that list.
 ///
 /// CDXC:AgentSkills 2026-11-20: the Ghostex computer use, browser and SpaceO skills are retired (Q4262), so the note says where agents look now.
-pub(super) const TOOL_SKILLS_POINTER: &str = "For computer and browser use, agents read the cua-driver skill, which Fast Computer & Browser Use below installs.";
+pub(super) const TOOL_SKILLS_POINTER: &str = "For computer use, agents read the cua-driver skill, which Fast Computer & Browser Use on Settings > Computer Use installs.";
 
 /// The section a bundled skill's row sits in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,8 +59,8 @@ impl IntegrationsTab {
             .collect()
     }
 
-    /// Search shows Trycua's install rows and every skill row through one catalog row,
-    /// `bundledAgentSkills`, so both follow `show_skills`.
+    /// Search shows Trycua's install rows and its skill rows through one catalog row, `cuaDriver`
+    /// on Computer Use, so both follow `show_skills`.
     pub(super) fn computer_browser_use_section(
         &mut self,
         p: &SettingsPalette,
@@ -196,14 +197,25 @@ mod tests {
     #[test]
     fn search_finds_every_moved_row() {
         let cases: &[(&str, &str)] = &[
-            ("Fast Computer", "bundledAgentSkills"),
-            ("cua-driver", "bundledAgentSkills"),
+            ("Fast Computer", "cuaDriver"),
+            ("cua-driver", "cuaDriver"),
             ("Fast Computer & Browser Use Permissions", "cuaPermissions"),
         ];
         for (query, key) in cases {
-            let search = extra_tab_search(query, "integrations", false, &[]);
+            let search = extra_tab_search(query, "computerUse", false, &[]);
             assert!(
-                search.section("integrations").visible_keys.contains(*key),
+                search.section("computerUse").visible_keys.contains(*key),
+                "{query} should show {key}"
+            );
+        }
+        for (query, key) in [
+            ("OpenCode Browse", "openCodeBrowse"),
+            ("own Chrome", "openCodeBrowse"),
+            ("Embedded browser", "embeddedBrowser"),
+        ] {
+            let search = extra_tab_search(query, "browserUse", false, &[]);
+            assert!(
+                search.section("browserUse").visible_keys.contains(key),
                 "{query} should show {key}"
             );
         }
@@ -212,9 +224,9 @@ mod tests {
                 ("SpaceO", "spaceo"),
                 ("SpaceO Permissions", "spaceoPermissions"),
             ] {
-                let search = extra_tab_search(query, "integrations", false, &[]);
+                let search = extra_tab_search(query, "computerUse", false, &[]);
                 assert!(
-                    search.section("integrations").visible_keys.contains(key),
+                    search.section("computerUse").visible_keys.contains(key),
                     "{query} should show {key}"
                 );
             }

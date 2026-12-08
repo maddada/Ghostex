@@ -48,6 +48,15 @@ pub(crate) const SYSTEM_TOOLS_INSTALL: &str = "systemToolsInstall";
 /// One Settings > Cloud Boxes step (agentbox/command.rs `terminal_command`); its `command` and
 /// arguments (`provider`, `agent`, `host`, `alias`, `ssh`).
 pub(crate) const AGENTBOX_STEP: &str = "agentboxStep";
+/// Settings > Browser Use > Your own Chrome: OpenCode Browse's installer, `browse pair` and
+/// `browse uninstall` (apps/desktop/src/app/window/settings_modal/tabs/integrations/open_code_browse.rs).
+/// Ghostex only types them; the user runs them (CDXC:Boosts 2026-11-27 in gx-chat-core's boosts.rs).
+pub(crate) const OPEN_CODE_BROWSE_INSTALL: &str = "openCodeBrowseInstall";
+pub(crate) const OPEN_CODE_BROWSE_PAIR: &str = "openCodeBrowsePair";
+pub(crate) const OPEN_CODE_BROWSE_UNINSTALL: &str = "openCodeBrowseUninstall";
+
+/// OpenCode Browse's official installer line for macOS and Linux (Help's features.md shows the same).
+const OPEN_CODE_BROWSE_INSTALL_LINE: &str = "curl -fsSL https://opencode.ai/browse/install | bash";
 
 pub(crate) struct ShownCommand {
     /// The new terminal's title in the sidebar.
@@ -161,6 +170,23 @@ pub(crate) async fn resolve(
             crate::accounts::model::Provider::Codex.install_command(&home),
         )),
         BUN_UPGRADE => Ok(ShownCommand::new("Update Bun", "bun upgrade")),
+        // Browse's Windows installer is a PowerShell line a Main Hub terminal may not run as it is.
+        OPEN_CODE_BROWSE_INSTALL | OPEN_CODE_BROWSE_PAIR | OPEN_CODE_BROWSE_UNINSTALL
+            if cfg!(windows) =>
+        {
+            Err(DomainStateError::bad_request(
+                "On Windows, follow OpenCode Browse's own setup steps in PowerShell.",
+            ))
+        }
+        OPEN_CODE_BROWSE_INSTALL => Ok(ShownCommand::new(
+            "Set up OpenCode Browse",
+            OPEN_CODE_BROWSE_INSTALL_LINE,
+        )),
+        OPEN_CODE_BROWSE_PAIR => Ok(ShownCommand::new("Pair a browser", "browse pair")),
+        OPEN_CODE_BROWSE_UNINSTALL => Ok(ShownCommand::new(
+            "Uninstall OpenCode Browse",
+            "browse uninstall",
+        )),
         SYSTEM_TOOLS_INSTALL => {
             let command = tokio::task::spawn_blocking(move || {
                 crate::managed_tools::system_tools::terminal_command(&home)

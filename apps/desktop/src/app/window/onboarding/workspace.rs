@@ -166,7 +166,7 @@ impl GpuiOnboardingWindow {
         }
     }
 
-    /// CDXC:Onboarding 2026-11-11 WHY: the switch only ever turns Fast Computer & Browser use on, after a click, and says first what the computer will ask for (the preview beside it and its toast); nothing in setup installs it or raises a permission prompt by itself. Turning it off is Settings > Integrations, as the preview says.
+    /// CDXC:Onboarding 2026-11-11 WHY: the switch only ever turns Fast Computer & Browser use on, after a click, and says first what the computer will ask for (the preview beside it and its toast); nothing in setup installs it or raises a permission prompt by itself. Turning it off is Settings > Computer Use, as the preview says.
     fn ws_toggle_computer_use(&mut self, cx: &mut Context<Self>) {
         self.ws_show_computer_use();
         if self.computer_use_state() != ComputerUseState::Off

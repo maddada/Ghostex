@@ -1,4 +1,4 @@
-//! SpaceO (github.com/ParthJadhav/SpaceO) for Settings > Integrations: whether this Mac can run
+//! SpaceO (github.com/ParthJadhav/SpaceO) for Settings > Computer Use: whether this Mac can run
 //! it, where `spaceo` is, its installed and latest versions, and its Accessibility and Screen
 //! Recording grants (tool_permissions.rs). Every probe is read-only.
 

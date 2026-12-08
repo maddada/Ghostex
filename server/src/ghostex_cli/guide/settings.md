@@ -637,14 +637,25 @@ How to use this file:
 
 - **Floating Capture** `ghostexCapture` (Settings UI row without a settings key; use `ghostex settings open`): A small button that floats over every app and shows how many agents are working, waiting for you, or asking a question. Screenshot an area, an app or the whole screen, mark it up, and send a prompt to any project or session without switching to Ghostex. Cmd+Ctrl+Shift+S (Alt+Ctrl+Shift+S on Windows and Linux) opens it; A, Space, F or T instead of S capture an area, the current app or the full screen, or write a prompt, right away.
 - **Ghostex CLI** `ghostexCli` (Settings UI row without a settings key; use `ghostex settings open`): Ghostex keeps the app-bundled ghostex command linked automatically for mobile apps and CLI-backed integration setup.
-- **Bundled Agent Skills** `bundledAgentSkills` (Settings UI row without a settings key; use `ghostex settings open`): Install the Ghostex skill: type /ghostex ($ghostex in Codex) and any agent reads what Ghostex can do, and the guide for each job, from the ghostex CLI, which always matches this Ghostex. It is copied to ~/.agents/skills and can be updated or uninstalled. For computer and browser use, agents read the cua-driver skill that Fast Computer & Browser Use installs.
-- **Fast Computer & Browser Use Permissions** `cuaPermissions` (Settings UI row without a settings key; use `ghostex settings open`): Fast Computer & Browser Use needs Accessibility to click and type in apps, and Screen Recording to understand what is visible on the desktop.
-- **SpaceO** `spaceo` (Settings UI row without a settings key; use `ghostex settings open`): On an Apple Silicon Mac with macOS 14 or later, install SpaceO so agents can use Mac apps on their own hidden screen while you keep your own screen, pointer and focus. Ghostex runs the official installer and keeps SpaceO running in the background, and agents read ghostex spaceo guide to use it; once installed, update, reinstall or uninstall it from the same row. Only on macOS.
-- **SpaceO Permissions** `spaceoPermissions` (Settings UI row without a settings key; use `ghostex settings open`): SpaceO needs Accessibility to click and type in apps, and Screen Recording to take screenshots of the apps it runs. Only on macOS.
+- **Bundled Agent Skills** `bundledAgentSkills` (Settings UI row without a settings key; use `ghostex settings open`): Install the Ghostex skill: type /ghostex ($ghostex in Codex) and any agent reads what Ghostex can do, and the guide for each job, from the ghostex CLI, which always matches this Ghostex. It is copied to ~/.agents/skills and can be updated or uninstalled. For computer use, agents read the cua-driver skill that Fast Computer & Browser Use on Settings > Computer Use installs.
 - **Tools** `managedTools` (Settings UI row without a settings key; use `ghostex settings open`): Install, update, reinstall or uninstall the tools Ghostex sets up for you: Node.js and npm, uv, Homebrew, Linux system tools, the GitHub and GitLab CLIs, and Google's Gemini API CLI. Each Install button says how it installs; your own copies are used when you have them.
 ### Floating Capture
 
 - **Switch to the session after sending** `ghostexCaptureSwitchToSession` (boolean, default true): After a prompt is sent from Floating Capture, the Ghostex window shows the session it went to, without coming in front of the app you are in.
+## Browser Use (tab `browserUse`)
+
+### Browser Use
+
+- **OpenCode Browse (your own Chrome)** `openCodeBrowse` (Settings UI row without a settings key; use `ghostex settings open`): Lets agents use your real, signed-in Chrome (or Edge, Brave, Arc and other Chromium browsers) in background tabs of their own, with the logins you already have. It is free and open source from the makers of OpenCode. Ghostex shows whether it is set up; Set up, Pair browser and Uninstall open a terminal with its command typed in for you to run. The Browser use Boost sends website tasks to it.
+- **Embedded browser** `embeddedBrowser` (Settings UI row without a settings key; use `ghostex settings open`): Agents can drive the pages in Ghostex's own Browser with ghostex browser, and the Embedded Browser use Boost asks for it. The Chromium runtime it runs on is in Settings > Browser.
+## Computer Use (tab `computerUse`)
+
+### Computer Use
+
+- **Fast Computer & Browser Use** `cuaDriver` (Settings UI row without a settings key; use `ghostex settings open`): Install, update, reinstall or uninstall Trycua's Cua Driver, which lets any agent use the apps on your computer: it looks at the screen, clicks and types. It also adds the cua-driver skill agents read. Start it with the Computer use Boost; it uses many more tokens than reading a page as text.
+- **Fast Computer & Browser Use Permissions** `cuaPermissions` (Settings UI row without a settings key; use `ghostex settings open`): Fast Computer & Browser Use needs Accessibility to click and type in apps, and Screen Recording to understand what is visible on the desktop.
+- **SpaceO** `spaceo` (Settings UI row without a settings key; use `ghostex settings open`): On an Apple Silicon Mac with macOS 14 or later, install SpaceO so agents can use Mac apps on their own hidden screen while you keep your own screen, pointer and focus. Ghostex runs the official installer and keeps SpaceO running in the background, and agents read ghostex spaceo guide to use it; once installed, update, reinstall or uninstall it from the same row. Only on macOS.
+- **SpaceO Permissions** `spaceoPermissions` (Settings UI row without a settings key; use `ghostex settings open`): SpaceO needs Accessibility to click and type in apps, and Screen Recording to take screenshots of the apps it runs. Only on macOS.
 ## Grok Bot (tab `grokBot`)
 
 ### Grok Bot Integration

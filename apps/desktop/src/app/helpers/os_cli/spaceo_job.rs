@@ -124,7 +124,7 @@ fn gpui_spaceo_permissions_lost_after_update() -> String {
         String::new()
     } else {
         format!(
-            " The updated SpaceO still needs {}: grant it in Settings > Integrations.",
+            " The updated SpaceO still needs {}: grant it in Settings > Computer Use.",
             lost.join(" and ")
         )
     }
