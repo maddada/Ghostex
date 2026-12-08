@@ -17,7 +17,7 @@ Usage:
   ghostex work item ask <W7> (--done <Q12> | --withdraw <Q12>) [--json]
   ghostex work item wait <W7> [--on <W8|Q12|release|ota|rebuild>]... [--until <YYYY-MM-DD>] [--every <7d>] ["<line>"] [--json]
   ghostex work item done <W7> "<what changed>" [--landed main|app|release|phone|none]
-                         [--release <name>] [--link <url|path>] [--final] [--force] [--json]
+                         [--release <name>] [--link <url|path>] [--final] [--force] [--wake] [--json]
   ghostex work item drop <W7> [--json]
   ghostex work item restore <W7> [--json]
   ghostex work item edit <W7> [--title "<name>"] [--status <status>] [--link <url|path>]...
