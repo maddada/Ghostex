@@ -368,8 +368,8 @@ impl GhostexGpuiApp {
         // the header's toggle in view and keeps none. Supersedes the 2026-11-06 row that only kept
         // the lights clear.
         // The row keeps no toggle (the decision above), and the panel, which
-        // starts at the rail's edge, steps around the window's own lights at their place in the
-        // corner (`floating_reveal_lights_tab`), so its buttons start past that step.
+        // starts at the rail's edge, shows the window's own lights at their place in the corner,
+        // so its buttons start past the lights' tab (`mac_lights_tab_button_x`).
         let floating_toggle_x = floating_row.then(|| {
             (lights_row.map_or(
                 crate::app::helpers::sidebar_toggle_leading_x(false),
