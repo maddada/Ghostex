@@ -249,6 +249,25 @@ pub(crate) async fn handle_import_http(
             tokio::task::spawn_blocking(move || note_delivery(&state_dir, &id, noted.as_deref()))
                 .await;
     }
+    if error.is_none() {
+        let mut details = serde_json::Map::new();
+        details.insert("pageId".to_string(), json!(page_id));
+        details.insert("pageTitle".to_string(), json!(title));
+        details.insert("projectId".to_string(), json!(project_id));
+        details.insert("sessionId".to_string(), json!(session_id));
+        details.insert(
+            "answerKeys".to_string(),
+            json!(crate::answer_sender_log::answer_keys_from_value(
+                &imported.answers
+            )),
+        );
+        crate::answer_sender_log::log_answer_submitted(
+            state,
+            &crate::answer_sender_log::AnswerOrigin::routine("user", "page_import"),
+            "page_import",
+            details,
+        );
+    }
     let mut result = json!({
         "pageId": page_id,
         "title": title,

@@ -56,6 +56,45 @@ pub(crate) async fn submit(
     path: String,
     body: Body,
 ) -> crate::server::RoutedResponse {
+    submit_from(
+        state,
+        path,
+        body,
+        crate::answer_sender_log::AnswerOrigin::routine("unknown", "internal"),
+    )
+    .await
+}
+
+/// HTTP `POST /visual/<id>/answers`: reads optional sender/surface hints from headers or body
+/// `meta`, falling back to `User-Agent` (so 11.2.1+ phones and opaque-origin pages need no CORS
+/// preflight or header changes).
+pub(crate) async fn submit_http(
+    state: Arc<AppState>,
+    path: String,
+    headers: axum::http::HeaderMap,
+    body: Body,
+) -> crate::server::RoutedResponse {
+    submit_inner(state, path, Some(headers), body, None).await
+}
+
+/// In-process page answer submit with a known caller (`Autopilot`, `AutopilotSupervisor`,
+/// `VoiceAgent`, `FlowPageSeen`).
+pub(crate) async fn submit_from(
+    state: Arc<AppState>,
+    path: String,
+    body: Body,
+    origin: crate::answer_sender_log::AnswerOrigin,
+) -> crate::server::RoutedResponse {
+    submit_inner(state, path, None, body, Some(origin)).await
+}
+
+async fn submit_inner(
+    state: Arc<AppState>,
+    path: String,
+    headers: Option<axum::http::HeaderMap>,
+    body: Body,
+    explicit_origin: Option<crate::answer_sender_log::AnswerOrigin>,
+) -> crate::server::RoutedResponse {
     let Some(id) = path
         .strip_prefix(VISUAL_PAGE_ROUTE_PREFIX)
         .and_then(|rest| rest.strip_suffix(VISUAL_PAGE_ANSWERS_SUFFIX))
@@ -82,9 +121,10 @@ pub(crate) async fn submit(
             return reply(status, result);
         }
     }
-    let answers = match body {
+    let (answers, body_meta) = match body {
         Ok(Value::Object(mut body)) if body.contains_key("answers") => {
-            body.remove("answers").unwrap_or(Value::Null)
+            let meta = body.remove("meta");
+            (body.remove("answers").unwrap_or(Value::Null), meta)
         }
         _ => {
             return reply(
@@ -93,6 +133,11 @@ pub(crate) async fn submit(
             )
         }
     };
+    let origin = explicit_origin.unwrap_or_else(|| {
+        let empty = axum::http::HeaderMap::new();
+        let headers = headers.as_ref().unwrap_or(&empty);
+        crate::answer_sender_log::AnswerOrigin::from_page_http(headers, body_meta.as_ref())
+    });
     let state_dir = state.paths.root_dir.clone();
     // The message the agent will get, built once (it reads the page's record and questions from
     // disk) and measured before anything is stored. A seen-only acknowledgement on a page with no
@@ -173,6 +218,30 @@ pub(crate) async fn submit(
         }
     };
     let answered_at = record["answeredAt"].clone();
+    {
+        let mut details = serde_json::Map::new();
+        details.insert("pageId".to_string(), json!(id));
+        if let Some(title) = record.get("title").and_then(Value::as_str) {
+            details.insert("pageTitle".to_string(), json!(title));
+        }
+        if let Some(session_ref) = record.get("sessionRef").and_then(Value::as_str) {
+            details.insert("sessionRef".to_string(), json!(session_ref));
+        }
+        if let Some(reply_ref) = record.get("replyToSessionRef").and_then(Value::as_str) {
+            details.insert("replyToSessionRef".to_string(), json!(reply_ref));
+        }
+        details.insert("seenOnly".to_string(), json!(seen_only));
+        details.insert(
+            "answerKeys".to_string(),
+            json!(crate::answer_sender_log::answer_keys_from_value(&answers)),
+        );
+        let kind = if seen_only {
+            "live_page_seen"
+        } else {
+            "live_page"
+        };
+        crate::answer_sender_log::log_answer_submitted(&state, &origin, kind, details);
+    }
     delivery::log_timing(
         &state,
         "visualPageAnswersSaved",
@@ -328,10 +397,11 @@ pub(crate) async fn mark_flow_page_seen(state: &AppState, id: &str) -> bool {
     if record.get("answeredAt").is_some_and(|at| !at.is_null()) || !is_flow_page(state, &record) {
         return false;
     }
-    let routed = submit(
+    let routed = submit_from(
         Arc::new(state.clone()),
         format!("{VISUAL_PAGE_ROUTE_PREFIX}{id}{VISUAL_PAGE_ANSWERS_SUFFIX}"),
         Body::from(json!({"answers": {"seen": true}}).to_string()),
+        crate::answer_sender_log::AnswerOrigin::routine("user", "inbox_seen"),
     )
     .await;
     routed.response.status().is_success()
@@ -619,6 +689,7 @@ pub(crate) async fn submit_outside_answers(
     let name_owned = name.clone();
     let delivery_id = submission_id.unwrap_or_else(uuid::Uuid::new_v4).to_string();
     let key = delivery_id.clone();
+    let outside_keys = crate::answer_sender_log::answer_keys_from_value(&answers);
     let stored = tokio::task::spawn_blocking(move || {
         store_outside_answers(
             &state_dir,
@@ -654,6 +725,17 @@ pub(crate) async fn submit_outside_answers(
             ));
         }
     };
+    {
+        let mut details = serde_json::Map::new();
+        details.insert("pageId".to_string(), json!(id));
+        details.insert("answerKeys".to_string(), json!(outside_keys));
+        crate::answer_sender_log::log_answer_submitted(
+            &state,
+            &crate::answer_sender_log::AnswerOrigin::routine("shared_link", "shared_page"),
+            "shared_link",
+            details,
+        );
+    }
     delivery::log_timing(
         &state,
         "sharedVisualPageAnswersSaved",

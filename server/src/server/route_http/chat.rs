@@ -274,6 +274,9 @@ pub(super) async fn route_chat_http(
             )
             .await;
             crate::session_chat_send::sender_mark::record_as_user_log(as_user_log, &response);
+            if response.response.status().is_success() {
+                log_chat_form_send_if_answers(&state, &caller, &body_json);
+            }
             crate::session_chat_send_diagnostics::record_response(
                 &state,
                 &request_id,
@@ -323,6 +326,7 @@ pub(super) async fn route_chat_http(
         }
         "/api/answerSessionChatPrompt" => {
             let caller = caller.clone();
+            let caller_for_log = caller.clone();
             let mut response = crate::session_chat_send_requests::send_once(
                 &state,
                 endpoint.path,
@@ -343,6 +347,9 @@ pub(super) async fn route_chat_http(
                 },
             )
             .await;
+            if response.response.status().is_success() {
+                log_prompt_answer_http(&state, &caller_for_log, &body_json);
+            }
             crate::session_chat_send_diagnostics::record_response(
                 &state,
                 &request_id,
@@ -491,6 +498,7 @@ pub(super) async fn route_chat_http(
                                 &queue_caller,
                                 &body,
                             );
+                            log_chat_form_send_if_answers(&queue_state, &queue_caller, &body);
                         }
                         response
                     },
@@ -520,6 +528,9 @@ pub(super) async fn route_chat_http(
                 response
             };
             crate::session_chat_send::sender_mark::record_as_user_log(as_user_log, &response);
+            if response.response.status().is_success() {
+                log_chat_form_send_if_answers(&state, &caller, &body_json);
+            }
             crate::session_chat_send_diagnostics::record_response(
                 &state,
                 &request_id,
@@ -996,4 +1007,88 @@ pub(super) async fn route_chat_http(
             });
         }
     })
+}
+
+fn log_prompt_answer_http(
+    state: &crate::server::AppState,
+    caller: &crate::security::Principal,
+    body_json: &Value,
+) {
+    let Some(params) = body_json.get("params").and_then(Value::as_object) else {
+        return;
+    };
+    let prompt_kind = params
+        .get("kind")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    // Skip pure UI bookkeeping events that are not user/agent answers.
+    if matches!(
+        prompt_kind,
+        "pageOpened" | "questionLater" | "questionRemind" | "questionStar" | "pingRead"
+    ) {
+        return;
+    }
+    let default_surface = if params.get("relayedFrom").is_some() {
+        "coordinator_card"
+    } else if prompt_kind == "questionRemove" {
+        "inbox_dismiss"
+    } else {
+        "chat_card"
+    };
+    let origin =
+        crate::answer_sender_log::AnswerOrigin::from_chat_rpc(caller, Some(params), default_surface);
+    let mut details = serde_json::Map::new();
+    if let Some(project_id) = params.get("projectId").and_then(Value::as_str) {
+        details.insert("projectId".to_string(), serde_json::json!(project_id));
+    }
+    if let Some(session_id) = params.get("sessionId").and_then(Value::as_str) {
+        details.insert("sessionId".to_string(), serde_json::json!(session_id));
+    }
+    if !prompt_kind.is_empty() {
+        details.insert("promptKind".to_string(), serde_json::json!(prompt_kind));
+    }
+    if let Some(question_id) = params.get("questionId").and_then(Value::as_str) {
+        details.insert("questionId".to_string(), serde_json::json!(question_id));
+    }
+    crate::answer_sender_log::log_answer_submitted(state, &origin, "chat_prompt", details);
+}
+
+fn log_chat_form_send_if_answers(
+    state: &crate::server::AppState,
+    caller: &crate::security::Principal,
+    body_json: &Value,
+) {
+    let Some(params) = body_json.get("params").and_then(Value::as_object) else {
+        return;
+    };
+    let Some(text) = params.get("text").and_then(Value::as_str) else {
+        return;
+    };
+    if !text.contains("<ghostex-page-answers") {
+        return;
+    }
+    // Internal Live page delivery / question_forms / import calls already log at their own source.
+    let send_id = params
+        .get("sendRequestId")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if send_id.starts_with("visual-page-delivery-")
+        || send_id.starts_with("visual-page-import-")
+        || send_id.starts_with("question-form-")
+    {
+        return;
+    }
+    let origin =
+        crate::answer_sender_log::AnswerOrigin::from_chat_rpc(caller, Some(params), "chat_form");
+    let mut details = serde_json::Map::new();
+    if let Some(project_id) = params.get("projectId").and_then(Value::as_str) {
+        details.insert("projectId".to_string(), serde_json::json!(project_id));
+    }
+    if let Some(session_id) = params.get("sessionId").and_then(Value::as_str) {
+        details.insert("sessionId".to_string(), serde_json::json!(session_id));
+    }
+    if let Some(page_id) = crate::answer_sender_log::page_id_from_answers_envelope(text) {
+        details.insert("pageId".to_string(), serde_json::json!(page_id));
+    }
+    crate::answer_sender_log::log_answer_submitted(state, &origin, "chat_form", details);
 }

@@ -163,7 +163,13 @@ async fn route_http_unboxed(
     }
 
     if method == Method::POST && crate::visual_pages::is_answers_route(&path) {
-        return crate::visual_pages::submit_answers(state.clone(), path, body).await;
+        return crate::visual_pages::submit_answers_http(
+            state.clone(),
+            path,
+            parts.headers.clone(),
+            body,
+        )
+        .await;
     }
 
     if method == Method::POST && crate::visual_pages::is_draft_route(&path) {

@@ -1415,6 +1415,20 @@ pub(super) async fn answer(
             .unwrap_or_default();
         Err(error_text(&String::from_utf8_lossy(&bytes)))
     };
+    if result.is_ok() {
+        let mut details = serde_json::Map::new();
+        details.insert("projectId".to_string(), json!(key.0));
+        details.insert("sessionId".to_string(), json!(key.1));
+        if let Some(prompt_kind) = params.get("kind").and_then(Value::as_str) {
+            details.insert("promptKind".to_string(), json!(prompt_kind));
+        }
+        crate::answer_sender_log::log_answer_submitted(
+            state,
+            &crate::answer_sender_log::AnswerOrigin::autopilot("autopilot_prompt"),
+            "chat_prompt",
+            details,
+        );
+    }
     // A question's answer is the agent's own choice; anything else (an approval, a permission or
     // trust prompt in the terminal) is Autopilot letting the agent do something.
     if params.get("kind").and_then(Value::as_str) != Some("question") {

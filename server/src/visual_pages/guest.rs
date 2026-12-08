@@ -193,6 +193,20 @@ pub(crate) fn save_guest_answers(
         &delivery,
     )
     .map_err(|_| "The answers could not be saved.".to_string())?;
+    {
+        let mut details = serde_json::Map::new();
+        details.insert("pageId".to_string(), serde_json::json!(page_id));
+        details.insert(
+            "answerKeys".to_string(),
+            serde_json::json!(crate::answer_sender_log::answer_keys_from_value(&answers)),
+        );
+        crate::answer_sender_log::log_answer_submitted(
+            &state,
+            &crate::answer_sender_log::AnswerOrigin::routine("collab_guest", "collab_page"),
+            "collab_guest",
+            details,
+        );
+    }
     super::delivery::start(state, page_id.to_string(), key);
     Ok(serde_json::json!({"answeredAt": answered_at}))
 }

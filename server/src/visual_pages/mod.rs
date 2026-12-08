@@ -42,8 +42,8 @@ mod version;
 
 pub(crate) use answers::{
     deliver_message as deliver_chat_message, is_answers_route, mark_flow_page_seen,
-    submit as submit_answers, submit_outside_answers,
-    ANSWERS_BODY_MAX_BYTES as VISUAL_PAGE_ANSWERS_BODY_MAX_BYTES,
+    submit_from as submit_answers_from, submit_http as submit_answers_http,
+    submit_outside_answers, ANSWERS_BODY_MAX_BYTES as VISUAL_PAGE_ANSWERS_BODY_MAX_BYTES,
 };
 pub(crate) use assets::{is_asset_route, serve_asset as serve_page_asset};
 pub(crate) use autofix::autofix_page;

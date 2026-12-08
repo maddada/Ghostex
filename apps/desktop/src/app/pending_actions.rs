@@ -376,6 +376,8 @@ fn post(url: &str, body: &str) -> (Option<u16>, Option<String>) {
     let Ok(mut response) = agent
         .post(url)
         .header("Content-Type", "text/plain;charset=UTF-8")
+        .header("X-Ghostex-Answer-Sender", "desktop")
+        .header("X-Ghostex-Answer-Surface", "visual_page_window")
         .send(body)
     else {
         return (None, None);

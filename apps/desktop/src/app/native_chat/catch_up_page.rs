@@ -113,7 +113,15 @@ impl NativeChatView {
                 return None;
             }
         };
-        let Some(load) = visual_page_reader_url(&resolved_url, light) else {
+        let Some(load) = visual_page_reader_url(&resolved_url, light).map(|url| {
+            let (base, fragment) = url.split_once('#').unwrap_or((url.as_str(), ""));
+            let sep = if base.contains('?') { '&' } else { '?' };
+            if fragment.is_empty() {
+                format!("{base}{sep}gx-surface=catch_up")
+            } else {
+                format!("{base}{sep}gx-surface=catch_up#{fragment}")
+            }
+        }) else {
             self.drop_catch_up_page(cx);
             return None;
         };

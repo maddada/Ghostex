@@ -192,6 +192,8 @@ impl GhostexGpuiApp {
         let url = self.native_docs_page_browser_area_url()?;
         let (base, fragment) = url.split_once('#').unwrap_or((url.as_str(), ""));
         let base = crate::app::window::visual_page_modal::with_theme_menu_query(base);
+        let sep = if base.contains('?') { '&' } else { '?' };
+        let base = format!("{base}{sep}gx-surface=files_view");
         Some(if fragment.is_empty() {
             base
         } else {

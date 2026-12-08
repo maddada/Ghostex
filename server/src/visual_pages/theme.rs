@@ -184,7 +184,7 @@ pub(super) const PAGE_BOOTSTRAP: &str = concat!(
     "if(!l)return;var r=(l.getAttribute(\"href\")||\"\").trim();",
     "if(/^\\/visual\\/[0-9a-f]{32}$/.test(location.pathname)&&/^https?:$/.test(location.protocol)",
     "&&!/^([a-z][a-z0-9+.-]*:|[\\/\\\\#?])/i.test(r)&&/\\.html?$/i.test(r.split(/[?#]/)[0])){",
-    "e.preventDefault();var q=location.search.slice(1).split(\"&\").filter(function(s){return s===\"gx-page-script=1\"||s===\"gx-readonly=1\"||s===\"gx-theme-menu=1\";}),cs=d.getAttribute(\"data-gx-controls\"),cv=parseFloat(d.style.getPropertyValue(\"--gx-controls-inset\"));",
+    "e.preventDefault();var q=location.search.slice(1).split(\"&\").filter(function(s){return s===\"gx-page-script=1\"||s===\"gx-readonly=1\"||s===\"gx-theme-menu=1\"||/^gx-surface=[a-z0-9_-]{1,32}$/i.test(s);}),cs=d.getAttribute(\"data-gx-controls\"),cv=parseFloat(d.style.getPropertyValue(\"--gx-controls-inset\"));",
     "q.unshift(\"href=\"+encodeURIComponent(r));",
     "location.href=location.pathname+\"/link?\"+q.join(\"&\")+\"#gx-theme=\"+(d.getAttribute(\"data-gx-theme\")||\"dark\")+(d.hasAttribute(\"data-gx-floating\")?\"&gx-floating=1\":\"\")+(cs===\"left\"||cs===\"right\"?\"&gx-controls=\"+cs:\"\")+(isFinite(cv)&&cv>=0?\"&gx-controls-inset=\"+cv:\"\");return;}",
     "try{u=new URL(r,document.baseURI);}catch(x){return;}",
@@ -309,7 +309,7 @@ get deliveryPending(){return !!(st&&st.deliveryPending);},
 deliveryFailure:function(id){return st&&st.deliveryFailures&&st.deliveryFailures[id]||"";},
 retryDelivery:function(id){return retryDelivery(sh&&id==="owner"?st.receipt:id);},
 get draft(){return draft.page===undefined?null:draft.page;},saveDraft:function(value){save("page",value===undefined?null:value);},
-submit:function(answers,retrying){var body=JSON.stringify({answers:answers===undefined?null:answers}),tries=0,wait=0;return new Promise(function(resolve,reject){if(previewing){reject(new Error("You are previewing someone else's answers. Press Back to return to your page."));return;}if(window.__gxReadOnly){reject(new Error(window.__gxReadOnlyWhy||"This page was posted by a Worker, so it is read-only here. Nothing was sent: answer through your coordinator."));return;}
+submit:function(answers,retrying){function pageMeta(){var m=/[?&]gx-surface=([a-z0-9_-]{1,32})(&|$)/i.exec(location.search),s=m?m[1].toLowerCase():"";if(s==="catch_up")return{sender:"desktop",surface:"catch_up"};if(s==="web_catch_up")return{sender:"web",surface:"catch_up"};if(s==="files_view")return{sender:"desktop",surface:"files_view"};if(s)return{sender:"desktop",surface:s};if(document.documentElement.hasAttribute("data-gx-floating"))return{sender:"desktop",surface:"visual_page_window"};if(window.parent!==window)return{sender:"web",surface:"web_frame"};return{sender:"browser",surface:"browser_tab"};}var body=JSON.stringify({answers:answers===undefined?null:answers,meta:pageMeta()}),tries=0,wait=0;return new Promise(function(resolve,reject){if(previewing){reject(new Error("You are previewing someone else's answers. Press Back to return to your page."));return;}if(window.__gxReadOnly){reject(new Error(window.__gxReadOnlyWhy||"This page was posted by a Worker, so it is read-only here. Nothing was sent: answer through your coordinator."));return;}
 if(ex){exportAnswers(answers);resolve({exported:true});return;}
 if(sh){
   if(!sh.answerable){reject(new Error("This shared page has no open questions to answer."));return;}
