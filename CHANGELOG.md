@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Setup explains the macOS background notice:** on a Mac, the first setup screen now says macOS will show a notice that Ghostex can run in the background, that this is Ghostex's server keeping agents running when the window is closed, and that it can be turned off in Login Items.
 - **Memory notice:** the Claude memory and Codex memories warning in Settings > Agents now says in one line why Ghostex suggests turning memory off, notes that this also changes the agent outside Ghostex, and has a Turn off button next to Dismiss.
 - **Linear and Jira home page buttons fit:** choosing where Linear or Jira opens now shows Cancel and Save as two even buttons, instead of Cancel filling the row and pushing Save past the edge.
 - **Failed installs say why:** when a setup step or a Settings install fails (Fast Computer & Browser Use, the Cua Driver skill, SpaceO, the Ghostex skill), the message gives the reason in plain words, with **Retry** and **Copy details** to paste to support, instead of "Current integration status was refreshed". The same card shows inside first-run setup.

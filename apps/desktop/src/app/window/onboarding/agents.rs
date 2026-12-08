@@ -718,6 +718,7 @@ impl GpuiOnboardingWindow {
             format!("Connect {} agents & continue", needs_helper.len())
         };
         out.extend(self.render_sign_in_line(s, now, window, cx));
+        out.extend(self.render_background_notice(s, connect_failed));
         out.push(
             foot_actions(s, 1)
                 // What failed, for support (CDXC:Onboarding 2026-12-08 in

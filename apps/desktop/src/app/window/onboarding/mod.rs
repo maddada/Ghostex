@@ -16,6 +16,7 @@
 mod agent_cli;
 mod agents;
 mod backdrop;
+mod background_notice;
 mod extension;
 mod first_chat;
 pub(crate) mod fonts;
@@ -96,6 +97,9 @@ pub(crate) struct OnboardingConfig {
     pub(crate) initial_panel: InitialPanel,
     /// Open on the intro video page before Welcome (the automatic first run, once per install).
     pub(crate) intro_video: bool,
+    /// Say on the Agents step that macOS will show a background activity notice for Ghostex's
+    /// server (the automatic first run on macOS).
+    pub(crate) background_notice: bool,
     /// Why this computer cannot show agent alerts, if it is known (Linux without notify-send,
     /// Windows with Ghostex's notifications off).
     pub(crate) notification_problem: Option<String>,
@@ -283,6 +287,7 @@ pub(crate) struct GpuiOnboardingWindow {
     host: OnboardingHost,
     focus_handle: FocusHandle,
     first_run: bool,
+    background_notice: bool,
     has_projects: bool,
     catalog: Vec<CatalogAgent>,
     theme: model::ThemeTable,
@@ -373,6 +378,7 @@ impl GpuiOnboardingWindow {
             host,
             focus_handle,
             first_run: config.first_run,
+            background_notice: config.background_notice,
             has_projects: config.has_projects,
             catalog: config.catalog,
             theme: config.theme,

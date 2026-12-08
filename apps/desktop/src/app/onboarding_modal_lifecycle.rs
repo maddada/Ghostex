@@ -186,6 +186,7 @@ impl GhostexGpuiApp {
             cli_available: true,
             initial_panel: InitialPanel::Panel(1),
             intro_video,
+            background_notice: first_run && cfg!(target_os = "macos"),
             notification_problem: gpui_attention_notification_problem(),
             art_preview: std::rc::Rc::new(|object, light, cx| {
                 window_art_style_preview(object, light, cx).map(|preview| {
