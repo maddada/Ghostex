@@ -244,6 +244,7 @@ impl GhostexGpuiApp {
                 extensions_refresh_in_flight: false,
                 extensions_refreshed_at: None,
                 titlebar_accounts: Vec::new(),
+                titlebar_limits_order: None,
                 titlebar_accounts_refresh_in_flight: Default::default(),
                 titlebar_accounts_revision: 0,
                 updater_started: false,

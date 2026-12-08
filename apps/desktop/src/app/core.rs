@@ -226,6 +226,9 @@ pub struct GhostexGpuiApp {
     pub(crate) extensions_refresh_in_flight: bool,
     pub(crate) extensions_refreshed_at: Option<std::time::Instant>,
     pub(crate) titlebar_accounts: Vec<serde_json::Value>,
+    /// The order the user arranged Usage > Limits' cards in, as this computer's gxserver keeps it
+    /// (`limitsOrder`); None while it hasn't answered one (an older gxserver can't save one).
+    pub(crate) titlebar_limits_order: Option<Vec<String>>,
     pub(crate) titlebar_accounts_refresh_in_flight: std::collections::HashSet<String>,
     pub(crate) titlebar_accounts_revision: u64,
     // Platform-neutral updater state drives the native titlebar. Sparkle owns

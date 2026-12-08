@@ -291,6 +291,11 @@ pub(crate) fn dispatch(
                 }
             }
         }
+        // Usage > Limits' cards moved by the user (limits_order.rs).
+        "setLimitsOrder" => {
+            super::limits_order::set(&mut registry, params)?;
+            store::write(&db, &registry)?;
+        }
         // "Don't use on <computer>" and its Undo, from a usage popup or the phone's Usage pane
         // (`SavedAccount::sign_in_ignored`).
         "setSignInIgnored" => {
@@ -836,6 +841,11 @@ pub(crate) fn dispatch(
         &state.paths.home_dir,
         params,
     )?;
+    // The saved Limits order (limits_order.rs). New and optional: older clients ignore it, and a
+    // client only offers moving cards when its computer answers it.
+    if matches!(operation, "list" | "titlebar" | "setLimitsOrder") {
+        value["limitsOrder"] = json!(registry.limits_order);
+    }
     if operation == "roster" {
         super::cli::roster(
             &repository,
