@@ -628,9 +628,10 @@ impl ChatOptionMenu {
         // their normal size become rows under it (gx-core sidebar_menu/quick_fit.rs), as in the
         // sidebar's menus (native_sidebar/menu_tile_fit.rs); a moved tile shows its hotkey too.
         {
-            use ghostex_gx_core::quick_tiles::{fit_quick_rows, quick_tiles_that_fit};
+            use ghostex_gx_core::quick_tiles::{fit_quick_rows, quick_tiles_that_fit_at};
             let inner = f32::from(width) / scale - metrics.chrome();
-            if fit_quick_rows(&mut rows, quick_tiles_that_fit(inner)) {
+            let min_tile = super::geometry::quick_tile_min_width(&rows, &self.appearance, cx);
+            if fit_quick_rows(&mut rows, quick_tiles_that_fit_at(inner, min_tile)) {
                 for row in &mut rows {
                     if let Some(action) = row["hotkeyAction"].as_str() {
                         row["detail"] =

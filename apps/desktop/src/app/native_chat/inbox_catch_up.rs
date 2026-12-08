@@ -1082,6 +1082,7 @@ fn pop_out_button(
     div()
         .id("inbox-catch-up-open")
         .role(gpui::Role::Button)
+        .aria_label(label.to_string())
         .h(px(30.0 * s))
         .px(px(10.0 * s))
         .flex()
