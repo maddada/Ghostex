@@ -44,7 +44,7 @@ unsafe extern "C" {
 /// What the native panel needs for its corners: whether it shows the main window's own traffic
 /// lights in its top-left (native/macos/GpuiSidebarReveal.m finds them on the window), its
 /// corner radii (`floating_panel_corner_radii`), and the step its top-left corner takes around the
-/// lights as width, height and inner radius, all 0 for none (no panel takes one today).
+/// lights (`floating_reveal_lights_tab`) as width, height and inner radius, all 0 for none.
 struct NativeWindowControls {
     shown: bool,
     radii: [f64; 4],
@@ -112,12 +112,17 @@ impl GhostexGpuiApp {
                 self.main_window_fullscreen,
             )
         };
-        // No panel steps around the lights any more: it shows them through its holes, on its own
-        // colour (CDXC:Titlebar 2026-12-08 DECISION on `floating_panel_lights_corner_fill`).
+        // Joined to the rail, the panel steps around the main window's tab under the lights, which
+        // keeps the rail's colour (CDXC:Titlebar 2026-12-08 DECISION on `floating_reveal_lights_tab`).
+        let lights_tab = self
+            .floating_reveal_lights_tab(content)
+            .map_or([0.0; 3], |tab| {
+                [tab.width, tab.height, tab.radius()].map(f64::from)
+            });
         NativeWindowControls {
             shown: self.floating_reveal_carries_window_controls(content),
             radii: radii.map(f64::from),
-            lights_tab: [0.0; 3],
+            lights_tab,
         }
     }
 
