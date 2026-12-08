@@ -63,7 +63,7 @@ USAGE
   ghostex coordinator item restore <W7> [--json]
   ghostex coordinator item edit <W7> [--title "<name>"] [--status <status>] [--link <url|path>]...
                               [--release <name>] [--parent <W10> | --clear-parent]
-                              [--thread <ref>]... [--detach <ref>]...
+                              [--thread <ref>]... [--detach [<ref>]]...
                               [--untested | --tested] [--json]
   ghostex coordinator board [--all] [--json] [--coordinator <ref>]
   ghostex coordinator board add "<title>" [--group <group>] [--note "<line>"] [--link <url|path>]
@@ -501,7 +501,7 @@ WORK ITEMS
   Items finished on `main` show as "in your app after the next rebuild" until rebuilt.
   Re-running done on an already-finished item is idempotent, and a follow-up thread
   that becomes active after done resurfaces the item as In progress (flagged in
-  `item list --check`). Its open questions and tasks for the user stay under Needs you
+  `item list --check`) unless that thread moved on to an open or newer finished item. Its open questions and tasks for the user stay under Needs you
   until they answer or mark them done, or you withdraw them. drop takes it off with everything it asks
   (restore brings it back for 7 days). edit renames it, attaches or detaches threads, or sets its status
   (needs-you, blocked, moving, waiting, later, next, held, parked, backlog,

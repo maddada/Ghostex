@@ -1169,6 +1169,41 @@ impl<'a> WorkContext<'a> {
             .copied()
     }
 
+    /// Whether `thread` has moved on from finished `item` to another non-dropped item of this
+    /// coordinator: either an open item (so `thread`'s active turn belongs there) or a more
+    /// recently finished item (so at most the single latest finished item on a reused thread can
+    /// resurface when follow-up work starts before a new item is created).
+    fn thread_moved_on(&self, item: &WorkItem, thread: &WorkThread) -> bool {
+        let item_finished = item.finished_at.as_deref().and_then(parse_time);
+        self.items.iter().any(|other| {
+            if other.number == item.number || other.dropped_at.is_some() {
+                return false;
+            }
+            if !other.threads.iter().any(|t| same_work_thread(t, thread)) {
+                return false;
+            }
+            let other_is_finished = other.finished_at.is_some() || other.status == "finished";
+            if !other_is_finished {
+                if other.for_thread {
+                    return match (parse_time(&other.created_at), item_finished) {
+                        (Some(created), Some(finished)) => created > finished,
+                        _ => false,
+                    };
+                }
+                return true;
+            }
+            match (
+                other.finished_at.as_deref().and_then(parse_time),
+                item_finished,
+            ) {
+                (Some(other_at), Some(item_at)) => {
+                    other_at > item_at || (other_at == item_at && other.number > item.number)
+                }
+                _ => false,
+            }
+        })
+    }
+
     fn ask(&self, tag: &str) -> Option<(&'a WorkItem, &'a WorkAsk)> {
         self.items.iter().find_map(|item| {
             item.asks
@@ -1462,24 +1497,85 @@ fn thread_is_active_work(row: &Value) -> bool {
         || !text(row, "unfinished").is_empty()
 }
 
-/// An attached thread that became active *after* `item.finished_at` (follow-up work started on an
-/// item already marked done, work-items review Card 6).
-fn reopening_thread<'a>(item: &WorkItem, threads: &[&'a Value]) -> Option<&'a Value> {
-    let finished = parse_time(item.finished_at.as_deref()?)?;
-    threads.iter().copied().find(|row| {
-        thread_is_active_work(row)
-            && parse_time(row["activeAt"].as_str().unwrap_or_default())
-                .is_some_and(|at| at > finished)
-    })
+fn same_work_thread(a: &WorkThread, b: &WorkThread) -> bool {
+    (a.server_id.is_empty()
+        || b.server_id.is_empty()
+        || a.server_id.eq_ignore_ascii_case(&b.server_id))
+        && a.project_id.eq_ignore_ascii_case(&b.project_id)
+        && a.session_id.eq_ignore_ascii_case(&b.session_id)
 }
 
-/// Whether any attached thread has activity recorded strictly after `item.finished_at`.
+/// Removes attached threads matching `raw` (`<sessionId>`, `<projectId>:<sessionId>`, or
+/// `<serverId>:<projectId>:<sessionId>`), preferring exact remote `serverId` matches before
+/// matching local threads whose stored `server_id` is empty. Returns the removed session IDs.
+fn detach_matching_threads(threads: &mut Vec<WorkThread>, raw: &str) -> Vec<String> {
+    let target = raw.trim();
+    if target.is_empty() {
+        return Vec::new();
+    }
+    let parts: Vec<&str> = target.split(':').collect();
+    let exact_remote = match parts.as_slice() {
+        [server, project, session] => threads.iter().any(|thread| {
+            !thread.server_id.is_empty()
+                && thread.server_id.eq_ignore_ascii_case(server)
+                && thread.project_id.eq_ignore_ascii_case(project)
+                && thread.session_id.eq_ignore_ascii_case(session)
+        }),
+        _ => false,
+    };
+    let mut removed = Vec::new();
+    threads.retain(|thread| {
+        let matches = match parts.as_slice() {
+            [session] => thread.session_id.eq_ignore_ascii_case(session),
+            [project, session] => {
+                thread.project_id.eq_ignore_ascii_case(project)
+                    && thread.session_id.eq_ignore_ascii_case(session)
+            }
+            [server, project, session] => {
+                let server_ok = if exact_remote {
+                    !thread.server_id.is_empty() && thread.server_id.eq_ignore_ascii_case(server)
+                } else {
+                    thread.server_id.is_empty() || thread.server_id.eq_ignore_ascii_case(server)
+                };
+                server_ok
+                    && thread.project_id.eq_ignore_ascii_case(project)
+                    && thread.session_id.eq_ignore_ascii_case(session)
+            }
+            _ => thread.session_id.eq_ignore_ascii_case(target),
+        };
+        if matches {
+            removed.push(thread.session_id.clone());
+        }
+        !matches
+    });
+    removed
+}
+
+/// An attached thread that became active *after* `item.finished_at` without having moved on to an
+/// open or more recently finished item (follow-up work started on an item already marked done,
+/// work-items review Card 6).
+fn reopening_thread<'a>(item: &WorkItem, context: &WorkContext<'a>) -> Option<&'a Value> {
+    let finished = parse_time(item.finished_at.as_deref()?)?;
+    item.threads
+        .iter()
+        .filter(|thread| !context.thread_moved_on(item, thread))
+        .filter_map(|thread| context.thread(thread))
+        .find(|row| {
+            thread_is_active_work(row)
+                && parse_time(row["activeAt"].as_str().unwrap_or_default())
+                    .is_some_and(|at| at > finished)
+        })
+}
+
+/// Whether any attached thread that has not moved on to another item has activity recorded
+/// strictly after `item.finished_at`.
 fn has_thread_activity_after_finish(item: &WorkItem, context: &WorkContext<'_>) -> bool {
     let Some(finished) = item.finished_at.as_deref().and_then(parse_time) else {
         return false;
     };
     item.threads
         .iter()
+        .filter(|thread| !context.thread_moved_on(item, thread))
         .filter_map(|thread| context.thread(thread))
         .any(|row| {
             parse_time(row["activeAt"].as_str().unwrap_or_default()).is_some_and(|at| at > finished)
@@ -1487,7 +1583,8 @@ fn has_thread_activity_after_finish(item: &WorkItem, context: &WorkContext<'_>) 
 }
 
 /// Attached threads that block marking an item done (still working, waiting, or unfinished),
-/// excluding `self_thread` when a worker thread itself is completing its own ticket.
+/// excluding `self_thread` when a worker thread itself is completing its own ticket and threads
+/// that already moved on from an already-finished item.
 fn active_threads_blocking_done(
     item: &WorkItem,
     context: &WorkContext<'_>,
@@ -1495,6 +1592,9 @@ fn active_threads_blocking_done(
 ) -> Vec<String> {
     let mut active = Vec::new();
     for thread in &item.threads {
+        if item.finished_at.is_some() && context.thread_moved_on(item, thread) {
+            continue;
+        }
         if let Some((pid, sid)) = self_thread {
             if thread.server_id.is_empty() && thread.project_id == pid && thread.session_id == sid {
                 continue;
@@ -1706,8 +1806,9 @@ pub fn derive(item: &WorkItem, context: &WorkContext<'_>) -> (&'static str, Valu
         }
         // CDXC:Coordinators 2026-12-06 WHY (work-items review Card 6):
         // If a coordinator sent a follow-up to an attached thread after marking the item done, the
-        // work is active again and must not stay hidden under Finished.
-        if let Some(row) = reopening_thread(item, &threads) {
+        // work is active again and must not stay hidden under Finished (unless that thread moved on
+        // to an open or more recently finished item).
+        if let Some(row) = reopening_thread(item, context) {
             return ("moving", thread_owner(row));
         }
         return ("finished", nobody());
@@ -2165,12 +2266,7 @@ pub fn item_value(item: &WorkItem, context: &WorkContext<'_>, history: usize) ->
     if let Some(at) = &item.finished_at {
         out["finishedAt"] = json!(at);
         if status == "moving" {
-            let thread_rows: Vec<&Value> = item
-                .threads
-                .iter()
-                .filter_map(|thread| context.thread(thread))
-                .collect();
-            if let Some(row) = reopening_thread(item, &thread_rows) {
+            if let Some(row) = reopening_thread(item, context) {
                 let label = format!("{} {}", text(row, "sessionId"), text(row, "title"));
                 out["reopenedByThread"] = json!(label.trim());
             }
@@ -2684,7 +2780,7 @@ pub const WORK_PROBLEM_KINDS: [(&str, &str, &str, &str); 10] = [
         "reopened",
         "Marked done, but a thread is active again",
         "active after done",
-        "Move it back (`item now W<n> \"<line>\"`), wait for the thread, then finish again (`item done W<n> \"<line>\" --landed ...`).",
+        "Move it back (`item now W<n> \"<line>\"`), wait for the thread, then finish again (`item done W<n> \"<line>\" --landed ...`), or attach the thread to its new item / run `item edit W<n> --detach` if reused.",
     ),
     (
         "delivered",
@@ -4251,11 +4347,36 @@ pub fn handle_work_request(
                 item.reason.clear();
                 item.record("status", status_heading("moving"), &now);
             }
-            for detached in param_list(params, "detach") {
-                item.threads
-                    .retain(|thread| !thread.session_id.eq_ignore_ascii_case(&detached));
+            let detach_all = params.get("detachAll").and_then(Value::as_bool) == Some(true)
+                || params.get("detach").and_then(Value::as_bool) == Some(true);
+            let mut unmatched_detach = Vec::new();
+            if detach_all {
+                for thread in std::mem::take(&mut item.threads) {
+                    item.record("thread", format!("Thread {} detached", thread.session_id), &now);
+                }
+            } else {
+                for detached in param_list(params, "detach") {
+                    let removed = detach_matching_threads(&mut item.threads, &detached);
+                    if removed.is_empty() {
+                        unmatched_detach.push(detached);
+                    } else {
+                        for sid in removed {
+                            item.record("thread", format!("Thread {sid} detached"), &now);
+                        }
+                    }
+                }
             }
             item.updated_at = now.clone();
+            if !unmatched_detach.is_empty() {
+                write_work_item(db, key, &item)?;
+                prune(db, key)?;
+                let mut out = answer(&item, threads, db, key);
+                out["warning"] = json!(format!(
+                    "{name} has no attached thread matching {}.",
+                    unmatched_detach.join(", ")
+                ));
+                return Ok((out, true));
+            }
         }
         // A card's one-click answer, recorded once: the client sends the coordinator its message
         // only after this succeeds, so a second click, another client or a reload cannot send it
