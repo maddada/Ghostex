@@ -291,12 +291,13 @@ pub(super) async fn route_chat_http(
             request_id,
             &body_json,
         ),
-        "/api/saveSessionChatImage" => {
+        // Decodes and writes the image or file: off the async workers (`blocking_section`).
+        "/api/saveSessionChatImage" => crate::server::blocking_section(|| {
             handle_save_session_chat_image_http(&state, endpoint.path, request_id, &body_json)
-        }
-        "/api/saveSessionChatAttachment" => {
+        }),
+        "/api/saveSessionChatAttachment" => crate::server::blocking_section(|| {
             handle_save_session_chat_attachment_http(&state, endpoint.path, request_id, &body_json)
-        }
+        }),
         "/api/readSessionChatImage" => {
             let (fallback_path, fallback_id) = (endpoint.path.clone(), request_id.clone());
             let state = state.clone();
@@ -850,12 +851,14 @@ pub(super) async fn route_chat_http(
                 .await
         }
         crate::visual_pages::READ_VISUAL_PAGE_THUMBNAIL_ENDPOINT => {
-            crate::visual_pages::handle_read_visual_page_thumbnail_http(
-                &state,
-                endpoint.path,
-                request_id,
-                &body_json,
-            )
+            crate::server::blocking_section(|| {
+                crate::visual_pages::handle_read_visual_page_thumbnail_http(
+                    &state,
+                    endpoint.path,
+                    request_id,
+                    &body_json,
+                )
+            })
         }
         // It may read and prepare an HTML file (visual_pages/forward.rs).
         crate::visual_pages::READ_VISUAL_PAGE_ENDPOINT => {
@@ -908,28 +911,34 @@ pub(super) async fn route_chat_http(
             .await
         }
         crate::visual_pages::READ_VISUAL_PAGE_SOURCE_ENDPOINT => {
-            crate::visual_pages::handle_read_visual_page_source_http(
-                &state,
-                endpoint.path,
-                request_id,
-                &body_json,
-            )
+            crate::server::blocking_section(|| {
+                crate::visual_pages::handle_read_visual_page_source_http(
+                    &state,
+                    endpoint.path,
+                    request_id,
+                    &body_json,
+                )
+            })
         }
         crate::visual_pages::REFRESH_VISUAL_PAGE_ENDPOINT => {
-            crate::visual_pages::handle_refresh_visual_page_http(
-                &state,
-                endpoint.path,
-                request_id,
-                &body_json,
-            )
+            crate::server::blocking_section(|| {
+                crate::visual_pages::handle_refresh_visual_page_http(
+                    &state,
+                    endpoint.path,
+                    request_id,
+                    &body_json,
+                )
+            })
         }
         crate::visual_pages::STORE_VISUAL_PAGE_THUMBNAIL_ENDPOINT => {
-            crate::visual_pages::handle_store_visual_page_thumbnail_http(
-                &state,
-                endpoint.path,
-                request_id,
-                &body_json,
-            )
+            crate::server::blocking_section(|| {
+                crate::visual_pages::handle_store_visual_page_thumbnail_http(
+                    &state,
+                    endpoint.path,
+                    request_id,
+                    &body_json,
+                )
+            })
         }
         crate::agent_message_deliveries::WATCH_AGENT_MESSAGE_DELIVERY_ENDPOINT => {
             let response = handle_domain_http(
@@ -967,12 +976,14 @@ pub(super) async fn route_chat_http(
             .await
         }
         crate::visual_pages::PUBLISH_VISUAL_PAGE_ENDPOINT => {
-            crate::visual_pages::handle_publish_visual_page_http(
-                &state,
-                endpoint.path,
-                request_id,
-                &body_json,
-            )
+            crate::server::blocking_section(|| {
+                crate::visual_pages::handle_publish_visual_page_http(
+                    &state,
+                    endpoint.path,
+                    request_id,
+                    &body_json,
+                )
+            })
         }
         _ => {
             return Err(RouteHttpRequest {
