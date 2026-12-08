@@ -5250,10 +5250,10 @@ skills folder, agents that do not read the shared instructions); open a row to
 see which agents it affects and what the fix does. The left list shows each
 agent with "to fix" or a check, profiles nested under their agent, and a To fix /
 In sync / All filter; select an agent to see its Skills, Instructions, and Hook
-scripts cards. In Settings > Agents, each agent on this computer that Agent Sync
-knows has a Skills button that opens the Hub on that agent's card with its skill
-list open, and its row says "Missing Ghostex skill" when it can't see the Ghostex
-skill. Review and fix all, a row's Fix, or an agent's Review and fix
+scripts cards. In Settings > Agents, open an agent on this computer that Agent
+Sync knows: its Skills group has a Skills button that opens the Hub on that
+agent's card with its skill list open, and says "Missing the Ghostex skill" when
+the agent can't see the Ghostex skill. Review and fix all, a row's Fix, or an agent's Review and fix
 opens a plan first:
 one relative symlink per skill in every agent's skills folder, whole-folder links
 converted to per-skill links, the one-line pointer written into each agent's

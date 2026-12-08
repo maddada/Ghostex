@@ -688,6 +688,11 @@ impl AgentsTab {
             let rows = self.memory_rows(p, memory_agent, cx);
             children.extend(rows.into_iter().map(panel_child));
         }
+        // The agent's skills in Agent Sync (skills.rs `render_skills_row`).
+        if let Some(row) = self.render_skills_row(p, agent, cx) {
+            children.push(group_title(p, "Skills"));
+            children.push(panel_child(row));
+        }
         if let Some(controls) = self.render_cli_controls(p, cli_agent, window, cx) {
             children.push(group_title(p, "CLI"));
             children.push(controls);

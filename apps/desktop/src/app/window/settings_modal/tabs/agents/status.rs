@@ -62,7 +62,7 @@ impl RowProblem {
 }
 
 /// An amber "⚠ text" problem label.
-fn problem_label(p: &SettingsPalette, text: &'static str) -> AnyElement {
+pub(super) fn problem_label(p: &SettingsPalette, text: &'static str) -> AnyElement {
     let (color, icon) = amber(p);
     h_flex()
         .flex_shrink_0()
@@ -223,28 +223,6 @@ impl AgentsTab {
                 }
             }
             None => {}
-        }
-        // Skills opens the agent's Agent Sync card; the row says so only when it can't see the
-        // Ghostex skill and nothing else is wrong (skills.rs).
-        //
-        // CDXC:AgentSkills 2026-12-08 DECISION:
-        // User: "swap placement of skills button with the install button". Skills sits right
-        // after the row's warning, before Install (or Update, Install hook), so the row's own
-        // fix is the last button beside the switch.
-        if let Some(sync_agent) = self.sync_agent(agent) {
-            let spoke = problem.is_some()
-                || (agent.is_default
-                    && super::memory::memory_agent(&agent.agent_id)
-                        .is_some_and(|memory_agent| self.memory_warning(memory_agent)));
-            let missing = !sync_agent.sees_ghostex && !spoke;
-            if missing {
-                items.insert(0, problem_label(p, "Missing Ghostex skill"));
-            }
-            let after_label = usize::from(spoke || missing).min(items.len());
-            items.insert(
-                after_label,
-                self.render_skills_button(p, agent, &sync_agent, cx),
-            );
         }
         items
     }
