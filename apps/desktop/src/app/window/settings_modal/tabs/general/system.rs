@@ -481,7 +481,7 @@ fn sounds_section(
         s,
         "quietPhoneWhileActive",
         "Quiet the phone while I'm at a computer",
-        "Pause phone push notifications while you are typing, clicking or focusing Ghostex on this or any connected computer. Phone pushes resume after 2 minutes away. Security alerts and the Lock Screen Live Activity still go through.",
+        "Pause phone push notifications while you are typing, clicking or focusing Ghostex on this or any connected computer. Phone pushes resume after 2 minutes away. Approval requests, alerts to check an action was you, and the Lock Screen Live Activity still go through.",
         false,
         cx,
     ));

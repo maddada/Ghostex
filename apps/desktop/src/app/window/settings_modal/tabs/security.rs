@@ -292,7 +292,7 @@ impl SecurityTab {
             p,
             FoldRow {
                 id: "security-log-fold",
-                label: "Security log",
+                label: "Activity log",
                 open,
                 frame: FoldFrame::SectionRow,
                 trailing: Some(
@@ -319,7 +319,7 @@ impl SecurityTab {
             rows.push(settings_list_item_wrapped_with_status(
                 p,
                 ListItemStatus::Warning,
-                "The security log was changed",
+                "The activity log was changed",
                 div()
                     .child(format!(
                         "{} Something on this computer edited the log after Ghostex wrote it: check what happened before trusting the entries.",
@@ -333,13 +333,13 @@ impl SecurityTab {
             ));
         }
         if !open {
-            return settings_section(p, "Security log", Some(LOG_DESCRIPTION.into()), None, rows);
+            return settings_section(p, "Activity log", Some(LOG_DESCRIPTION.into()), None, rows);
         }
         let Some(entries) = self.entries.clone() else {
             if self.error.is_none() {
-                rows.push(settings_note_row(p, "Reading the security log\u{2026}"));
+                rows.push(settings_note_row(p, "Reading the activity log\u{2026}"));
             }
-            return settings_section(p, "Security log", Some(LOG_DESCRIPTION.into()), None, rows);
+            return settings_section(p, "Activity log", Some(LOG_DESCRIPTION.into()), None, rows);
         };
         if entries.is_empty() {
             // In the row inset, as Secrets' notes are, not flush against the card's edges.
@@ -359,7 +359,7 @@ impl SecurityTab {
                 None,
             ));
         }
-        settings_section(p, "Security log", Some(LOG_DESCRIPTION.into()), None, rows)
+        settings_section(p, "Activity log", Some(LOG_DESCRIPTION.into()), None, rows)
     }
 
     /*

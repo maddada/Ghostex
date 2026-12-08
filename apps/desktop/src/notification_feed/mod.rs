@@ -194,7 +194,7 @@ impl GpuiNotificationFeedKind {
             Self::Failed => "Failed",
             Self::ResetExpiring => "Reset expiring",
             Self::ResetRedeemed => "Reset used",
-            Self::Security => "Security",
+            Self::Security => "Check this was you",
         }
     }
 

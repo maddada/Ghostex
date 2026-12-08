@@ -43,13 +43,17 @@ fn helper_names() -> Section {
     )
 }
 
+/*
+CDXC:Security 2026-12-08 DECISION:
+User (Q1, after Security merged into Permissions): rename what still said Security "to not scare ppl", picking Activity log and Check this was you. The log is the Activity log (rows, fold, CLI output, Help), and the bell kind, alert subtitles and the phone push say Check this was you. The `security` page id, the `securityLog` row ids, the `security` notification kind and the `ghostex security log` verb stay, so links, older phones and scripts keep working.
+*/
 fn log() -> Section {
     section(
         "log",
-        "Security log",
+        "Activity log",
         vec![
-            row("securityLogCheck", "Security log check", "Whether the security log is intact. Each entry is chained to the one before it, so an entry that was changed or removed after it was written shows here."),
-            row("securityLog", "Security log", "Every sensitive action on this computer, newest first: pairing a phone, Easy Connect changes, sharing a chat in Collab, letting a connected computer's agents in, Autopilot answering an approval, and attempts to change settings only you can change. Each says who asked, when and how it ended. The important ones also show in the notification bell and on your paired phones: anything that opens this computer to other people or devices (turning on Collab, sharing a chat, pairing a phone, turning on or widening Easy Connect, letting a computer in), a new owner or approver key, a protection turned off, anything an agent, a phone, another computer or a Collab guest did, the same request refused three times, and an edited log. `ghostex security log` reads the same list."),
+            row("securityLogCheck", "Activity log check", "Whether the activity log is intact. Each entry is chained to the one before it, so an entry that was changed or removed after it was written shows here."),
+            row("securityLog", "Activity log", "Every sensitive action on this computer, newest first: pairing a phone, Easy Connect changes, sharing a chat in Collab, letting a connected computer's agents in, Autopilot answering an approval, and attempts to change settings only you can change. Each says who asked, when and how it ended. The important ones also show in the notification bell and on your paired phones: anything that opens this computer to other people or devices (turning on Collab, sharing a chat, pairing a phone, turning on or widening Easy Connect, letting a computer in), a new owner or approver key, a protection turned off, anything an agent, a phone, another computer or a Collab guest did, the same request refused three times, and an edited log. `ghostex security log` reads the same list."),
         ],
     )
 }

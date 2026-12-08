@@ -43,7 +43,7 @@ pub(crate) async fn handle_security_log_http(
             StatusCode::INTERNAL_SERVER_ERROR,
             rpc_error(
                 "internalError",
-                format!("The security log could not be read: {error}"),
+                format!("The activity log could not be read: {error}"),
                 Some(request_id),
             ),
         ),

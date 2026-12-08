@@ -2829,7 +2829,7 @@
     {
       "key": "quietPhoneWhileActive",
       "title": "Quiet the phone while I'm at a computer",
-      "subtitle": "Pause phone push notifications while you are typing, clicking or focusing Ghostex on this or any connected computer. Phone pushes resume after 2 minutes away. Security alerts and the Lock Screen Live Activity still go through.",
+      "subtitle": "Pause phone push notifications while you are typing, clicking or focusing Ghostex on this or any connected computer. Phone pushes resume after 2 minutes away. Approval requests, alerts to check an action was you, and the Lock Screen Live Activity still go through.",
       "tab": "notifications",
       "tabTitle": "Notifications",
       "section": "sounds",
@@ -11772,23 +11772,23 @@
     },
     {
       "key": "securityLogCheck",
-      "title": "Security log check",
-      "subtitle": "Whether the security log is intact. Each entry is chained to the one before it, so an entry that was changed or removed after it was written shows here.",
+      "title": "Activity log check",
+      "subtitle": "Whether the activity log is intact. Each entry is chained to the one before it, so an entry that was changed or removed after it was written shows here.",
       "tab": "permissions",
       "tabTitle": "Permissions",
       "section": "log",
-      "sectionTitle": "Security log",
+      "sectionTitle": "Activity log",
       "type": "ui",
       "agentWritable": false
     },
     {
       "key": "securityLog",
-      "title": "Security log",
+      "title": "Activity log",
       "subtitle": "Every sensitive action on this computer, newest first: pairing a phone, Easy Connect changes, sharing a chat in Collab, letting a connected computer's agents in, Autopilot answering an approval, and attempts to change settings only you can change. Each says who asked, when and how it ended. The important ones also show in the notification bell and on your paired phones: anything that opens this computer to other people or devices (turning on Collab, sharing a chat, pairing a phone, turning on or widening Easy Connect, letting a computer in), a new owner or approver key, a protection turned off, anything an agent, a phone, another computer or a Collab guest did, the same request refused three times, and an edited log. `ghostex security log` reads the same list.",
       "tab": "permissions",
       "tabTitle": "Permissions",
       "section": "log",
-      "sectionTitle": "Security log",
+      "sectionTitle": "Activity log",
       "type": "ui",
       "agentWritable": false
     },
