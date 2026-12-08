@@ -121,10 +121,9 @@ impl GhostexGpuiApp {
             .items_center()
             .justify_center()
             .rounded(px(super::navigation::SIDEBAR_TOP_ROW_BUTTON_RADIUS * scale))
-            .border_1()
-            .border_color(appearance.foreground.opacity(0.08))
+            .bg(super::usage::usage_card_fills(appearance.light).rest)
             .cursor_pointer()
-            .hover(|tile| tile.bg(appearance.hover))
+            .hover(|tile| tile.bg(super::usage::usage_card_fills(appearance.light).hover))
             .active(|tile| tile.bg(appearance.selected))
             .child(
                 gpui::svg()

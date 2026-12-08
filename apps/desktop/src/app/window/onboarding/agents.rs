@@ -1166,10 +1166,10 @@ fn agent_row(
     let border = interact::tween_color(
         key,
         "border",
-        if selected {
-            rgba(189, 189, 189, 0.5)
-        } else if interact::hovered(key) {
-            rgba(195, 195, 195, 0.24)
+        // A picked row is a fill on the resting hairline, not an outline (CDXC:DesignSystem
+        // 2026-12-09 on `ModalPalette::card_picked_fill`).
+        if interact::hovered(key) && !selected {
+            rgba(195, 195, 195, 0.18)
         } else {
             rgba(165, 165, 165, 0.12)
         },
@@ -1186,15 +1186,8 @@ fn agent_row(
         .pr(s.px(20.0))
         .border_color(border)
         .when(selected, |this| {
-            this.bg(linear_gradient(
-                180.0,
-                linear_color_stop(rgba(28, 33, 48, 0.88), 0.0),
-                linear_color_stop(rgba(14, 17, 26, 0.88), 1.0),
-            ))
-            .shadow(vec![
-                inset_shadow(white(0.06), 0.0, 1.0, 0.0, 0.0, s),
-                shadow(rgba(106, 106, 106, 0.08), 0.0, 0.0, 30.0, 0.0, s),
-            ])
+            this.bg(white(0.10))
+                .shadow(vec![inset_shadow(white(0.06), 0.0, 1.0, 0.0, 0.0, s)])
         })
         .opacity(opacity)
 }

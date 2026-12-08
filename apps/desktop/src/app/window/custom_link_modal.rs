@@ -326,7 +326,7 @@ impl GpuiCustomLinkModalWindow {
                     .justify_center()
                     .rounded(px(7.0))
                     .border_1()
-                    .border_color(hsla(if selected { p.primary } else { p.hairline }))
+                    .border_color(hsla(p.hairline))
                     .when(selected, |tile| tile.bg(hsla(tile_selected_bg)))
                     .cursor_pointer()
                     .hover(move |tile| {
@@ -357,7 +357,7 @@ impl GpuiCustomLinkModalWindow {
                     .justify_center()
                     .rounded(px(7.0))
                     .border_1()
-                    .border_color(hsla(if selected { p.primary } else { p.hairline }))
+                    .border_color(hsla(p.hairline))
                     .when(selected, |tile| tile.bg(hsla(tile_selected_bg)))
                     .cursor_pointer()
                     .hover(move |tile| {

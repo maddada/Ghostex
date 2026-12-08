@@ -66,7 +66,8 @@ pub(crate) fn modal_error(p: &ModalPalette, text: impl Into<SharedString>) -> An
         .into_any_element()
 }
 
-/// A section panel (`--gx-modal-panel`, hairline border, 12px radius), contents supplied by the caller.
+/// A section panel (`--gx-modal-panel`, hairline border, the panel corner), contents supplied by the
+/// caller: the one boxed look inside a dialog.
 pub(crate) fn modal_panel(p: &ModalPalette) -> Div {
     v_flex()
         .w_full()
@@ -77,13 +78,14 @@ pub(crate) fn modal_panel(p: &ModalPalette) -> Div {
         .overflow_hidden()
 }
 
-/// A raised control box (`--gx-modal-raised`, hairline border, 8px radius).
+/// A raised box (`--gx-modal-raised`, the small corner) for a path or a command inside a panel.
+///
+/// CDXC:DesignSystem 2026-12-09 DECISION: User picked "Borders: one look for picked, filled and
+/// boxed?" on the UI consistency page ("Panels in dialogs: some bordered, some boxed twice, most flat
+/// → one panel"): only `modal_panel` draws a box's outline; a box inside it is a fill with no border,
+/// so nothing reads as boxed twice.
 pub(crate) fn modal_raised_box(p: &ModalPalette) -> Div {
-    div()
-        .rounded(px(MODAL_RADIUS_CONTROL))
-        .border_1()
-        .border_color(hsla(p.hairline))
-        .bg(hsla(p.raised))
+    div().rounded(px(MODAL_RADIUS_CONTROL)).bg(hsla(p.raised))
 }
 
 /// The row inside a panel list: 9px 12px padding, label 13px/500 and 12px muted description, control on the right.

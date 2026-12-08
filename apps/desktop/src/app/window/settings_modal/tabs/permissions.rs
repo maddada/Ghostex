@@ -445,8 +445,12 @@ impl PermissionsTab {
                 .py(px(12.0))
                 .rounded(px(12.0))
                 .border_1()
-                .border_color(hsla(if selected { p.foreground } else { p.hairline }))
-                .bg(hsla(p.raised))
+                .border_color(hsla(p.hairline))
+                .bg(hsla(if selected {
+                    p.card_picked_fill()
+                } else {
+                    p.raised
+                }))
                 .cursor_pointer()
                 .hover(move |this| this.bg(hsla(hover)))
                 .on_press(cx, move |page: &mut Self, window, cx| {

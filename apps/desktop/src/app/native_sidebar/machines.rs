@@ -181,8 +181,7 @@ impl GhostexGpuiApp {
             && machine.state != ghostex_gx_core::MACHINE_STATE_CONNECTED
             && !ghostex_gx_core::machine_state_is_busy(&machine.state);
         let dot_group = format!("native-machine-dots-{id}");
-        let (selected_background, selected_outline) =
-            super::selectors::space_tile_selected_colors(appearance);
+        let (selected_background, _) = super::selectors::space_tile_selected_colors(appearance);
         let tooltip = self.native_machine_tooltip(machine);
         let tooltip_span = self.native_sidebar_tooltip_span(scale);
         // An update waiting there: the tab's arrow, small on the tile's top-right corner, or its
@@ -227,17 +226,15 @@ impl GhostexGpuiApp {
             .items_center()
             .justify_center()
             .rounded(px(super::navigation::SIDEBAR_TOP_ROW_BUTTON_RADIUS * scale))
-            .border_1()
-            .border_color(appearance.foreground.opacity(0.08))
+            .bg(super::usage::usage_card_fills(appearance.light).rest)
             .cursor_pointer()
             .when(selected, |tile| {
                 tile.bg(selected_background)
-                    .border_color(selected_outline)
                     .when(appearance.light && !appearance.glass, |tile| {
                         tile.shadow_sm()
                     })
             })
-            .hover(|tile| tile.bg(appearance.hover))
+            .hover(|tile| tile.bg(super::usage::usage_card_fills(appearance.light).hover))
             .child(self.native_machine_icon(machine, systems, appearance, 15.0 * scale))
             /*
             CDXC:Sidebar 2026-09-25 DECISION:
@@ -390,10 +387,9 @@ impl GhostexGpuiApp {
             .items_center()
             .justify_center()
             .rounded(px(super::navigation::SIDEBAR_TOP_ROW_BUTTON_RADIUS * scale))
-            .border_1()
-            .border_color(appearance.foreground.opacity(0.08))
+            .bg(super::usage::usage_card_fills(appearance.light).rest)
             .cursor_pointer()
-            .hover(|tile| tile.bg(appearance.hover))
+            .hover(|tile| tile.bg(super::usage::usage_card_fills(appearance.light).hover))
             .child(self.native_machine_icon(picked, systems, appearance, 15.0 * scale))
             .children(super::status::tile_status_dot(
                 tile_counts,

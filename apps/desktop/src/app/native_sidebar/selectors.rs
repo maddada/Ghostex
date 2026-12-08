@@ -24,6 +24,11 @@ use crate::app::helpers::*;
 /// User: the selected Space's grey box looked bad in light mode, make it nicer. In light mode it is
 /// a raised white tile (white fill, hairline outline, small shadow); dark mode keeps its translucent
 /// fill.
+///
+/// CDXC:DesignSystem 2026-12-09 DECISION: User picked "Borders: one look for picked, filled and
+/// boxed?" on the UI consistency page ("Sidebar top: New session is filled, the three under it are
+/// outlined → fill, no border"): the Space, workspace and computer tiles take New session's fill
+/// (`usage_card_fills`) and no outline; a picked tile shows only its stronger fill.
 pub(super) fn space_tile_selected_colors(
     appearance: &SidebarAppearance,
 ) -> (gpui::Hsla, gpui::Hsla) {
@@ -400,8 +405,7 @@ impl GhostexGpuiApp {
             .items_center()
             .justify_center()
             .rounded(px(super::navigation::SIDEBAR_TOP_ROW_BUTTON_RADIUS * scale))
-            .border_1()
-            .border_color(appearance.foreground.opacity(0.08))
+            .bg(super::usage::usage_card_fills(appearance.light).rest)
             .cursor_pointer()
             // A hidden Space, drawn while Show Hidden is on (gx-core `SpaceView::hidden`).
             .when(space.hidden, |row| row.opacity(0.4))
@@ -410,14 +414,12 @@ impl GhostexGpuiApp {
             })
             .when(space.contains_active_session && !space.selected, |row| {
                 row.bg(appearance.selected)
-                    .border_color(appearance.selected_outline)
             })
             .when(space.selected, |row| {
                 row.bg(selected_background)
-                    .border_color(selected_outline)
                     .when(appearance.light && !appearance.glass, |row| row.shadow_sm())
             })
-            .hover(|row| row.bg(appearance.hover))
+            .hover(|row| row.bg(super::usage::usage_card_fills(appearance.light).hover))
             .when(self.native_sidebar_space_drop_target(&id), |row| {
                 super::sections::section_drop_highlight(row, scale)
             })

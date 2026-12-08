@@ -1322,13 +1322,9 @@ impl GpuiExportTranscriptModalWindow {
             .pl(px(10.0))
             .rounded(px(MODAL_RADIUS_CONTROL))
             .border_1()
-            .border_color(hsla(if selected {
-                p.card_selected_border()
-            } else {
-                p.hairline
-            }))
+            .border_color(hsla(p.hairline))
             .bg(hsla(if selected {
-                p.card_selected_background()
+                p.card_picked_fill()
             } else {
                 p.raised
             }))

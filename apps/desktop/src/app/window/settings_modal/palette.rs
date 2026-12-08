@@ -192,6 +192,12 @@ impl SettingsPalette {
         css_fade(self.foreground, weight)
     }
 
+    /// A picked card's fill, as in the dialogs (`ModalPalette::card_picked_fill`, CDXC:DesignSystem
+    /// 2026-12-09): no outline, a clear fill.
+    pub(crate) fn card_picked_fill(&self) -> Rgba {
+        css_mix(self.foreground, 0.12, self.raised)
+    }
+
     /// `color-mix(in srgb, var(--muted-foreground) 72%, var(--background))`: resting rail subsections.
     pub(crate) fn rail_dim(&self) -> Rgba {
         css_mix(self.muted, 0.72, self.surface)

@@ -366,9 +366,15 @@ impl ModalPalette {
         css_mix(self.foreground, 0.06, self.raised)
     }
 
-    /// `color-mix(in srgb, var(--foreground) 45%, var(--gx-modal-hairline))`.
-    pub(crate) fn card_selected_border(&self) -> Rgba {
-        css_mix(self.foreground, 0.45, self.hairline)
+    /// The fill of a picked card, tile or chip: the foreground at 12% over the raised fill, a clear
+    /// step above its hover (one wash over the raised fill).
+    ///
+    /// CDXC:DesignSystem 2026-12-09 DECISION: User picked "Borders: one look for picked, filled
+    /// and boxed?" on the UI consistency page ("Picked: a white outline on cards, a fill on
+    /// segments → fill"): a picked card shows this fill and keeps its resting hairline, like a
+    /// segmented control's picked segment, never a white outline.
+    pub(crate) fn card_picked_fill(&self) -> Rgba {
+        css_mix(self.foreground, 0.12, self.raised)
     }
 
     /// `color-mix(in srgb, var(--foreground) 10%, transparent)`: the icon chips.

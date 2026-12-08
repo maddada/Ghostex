@@ -190,12 +190,15 @@ impl GpuiOnboardingWindow {
         let rows = PermissionLevel::ALL.into_iter().map(|level| {
             let selected = level == picked;
             let key = SharedString::from(format!("onboarding-permission-{}", level.as_str()));
-            let border = if selected {
-                white(0.34)
+            // A picked card is a fill on the resting hairline, never an outline; hover adds the
+            // one wash (CDXC:DesignSystem 2026-12-09 on `ModalPalette::card_picked_fill`).
+            let border = white(0.08);
+            let fill = if selected {
+                white(0.10)
             } else if interact::hovered(&key) {
-                white(0.16)
+                white(0.06)
             } else {
-                white(0.08)
+                white(0.02)
             };
             let row = div()
                 .id(key.clone())
@@ -208,7 +211,7 @@ impl GpuiOnboardingWindow {
                 .rounded(s.px(ONBOARDING_RADIUS_PANEL))
                 .border_1()
                 .border_color(border)
-                .bg(if selected { white(0.06) } else { white(0.02) })
+                .bg(fill)
                 .cursor_pointer()
                 .child(radio(s, selected))
                 .child(

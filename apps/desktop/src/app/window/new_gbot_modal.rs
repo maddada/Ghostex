@@ -372,8 +372,12 @@ impl GpuiNewGbotModalWindow {
                 .h(px(28.0))
                 .rounded(px(8.0))
                 .border_1()
-                .border_color(if picked { p.foreground } else { p.hairline })
-                .bg(if picked { p.raised_hover } else { p.raised })
+                .border_color(p.hairline)
+                .bg(if picked {
+                    p.card_picked_fill()
+                } else {
+                    p.raised
+                })
                 .hover(|chip| chip.bg(p.raised_hover))
                 .cursor_pointer()
                 .text_size(px(12.5))
