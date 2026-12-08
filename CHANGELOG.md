@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **No Grok Build note on a fresh install:** the note that Cursor CLI is now Grok Build, and Cursor CLI's row in Settings > Agents, show only to people who started a Cursor chat in Ghostex, not to everyone who has Cursor's command-line tool.
+
 ## 12.13.0 - 2026-12-08
 
 **Ghostex 12.13.0 is out.** Coordinators v2 arrives with work that tracks itself under In progress, the Inbox gets Snooze all, Mark all read and suggestion cards you can answer, the phone picks its own sound for approvals, questions and waits, the Mac's window buttons move back into the corner, Settings pages get clearer names, and you can now uninstall the built-in browser.
