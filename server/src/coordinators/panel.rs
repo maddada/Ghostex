@@ -1141,8 +1141,76 @@ fn session_exists(db: &Connection, key: &SessionKey) -> bool {
         .unwrap_or(false)
 }
 
+/// How many rebuilds' changed lists `RebuildLog` keeps for callers that waited on them.
+const REBUILD_LOG_LEN: usize = 32;
+
+/// The rebuilds that ran most recently: the request number each one started after, and the
+/// panels it changed.
+struct RebuildLog {
+    /// Oldest first, at most `REBUILD_LOG_LEN`.
+    finished: std::collections::VecDeque<(u64, Vec<SessionKey>)>,
+}
+
+/// Counts calls to `refresh_coordinator_panels`; a rebuild that starts after call `n` was counted
+/// read everything that call's caller wrote before calling.
+static REBUILD_REQUESTS: AtomicU64 = AtomicU64::new(0);
+
+fn rebuild_log() -> &'static Mutex<RebuildLog> {
+    static LOG: OnceLock<Mutex<RebuildLog>> = OnceLock::new();
+    LOG.get_or_init(|| {
+        Mutex::new(RebuildLog {
+            finished: std::collections::VecDeque::new(),
+        })
+    })
+}
+
+/// CDXC:Coordinators 2026-12-08 WHY:
+/// Two rebuilds at once (the supervisor's tick, a `coordinatorWork` or `coordinatorBoard` change,
+/// a thread's report) each took the shared row caches with `mem::take`, so the second found them
+/// empty and read and rebuilt every thread's row (672 threads, 484 work items on the profiled
+/// computer) while the first's work was thrown away by whichever wrote back last. Rebuilds now run
+/// one at a time; a caller that waited while another ran takes the changed panels of the rebuilds
+/// that started after it asked (they read what it wrote), and rebuilds itself only when none did.
+/// Coordinators whose inputs did not change are already kept as they are (`PANEL_REBUILD_EVERY`).
 /// Rebuilds every coordinator's panel and returns the coordinators whose panel changed.
 pub fn refresh_coordinator_panels(
+    db: &Connection,
+    repository: &DomainRepository<'_>,
+) -> Vec<SessionKey> {
+    let asked = REBUILD_REQUESTS.fetch_add(1, Ordering::SeqCst) + 1;
+    // A rebuild that panicked leaves the log as it was, so it stays usable.
+    let mut log = rebuild_log()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let covering = log
+        .finished
+        .iter()
+        .filter(|(started_after, _)| *started_after >= asked)
+        .collect::<Vec<_>>();
+    // The log reaches back to this call when its oldest rebuild started before it asked.
+    let complete = log
+        .finished
+        .front()
+        .is_some_and(|(started_after, _)| *started_after < asked);
+    if complete && !covering.is_empty() {
+        let mut changed = covering
+            .into_iter()
+            .flat_map(|(_, changed)| changed.iter().cloned())
+            .collect::<Vec<_>>();
+        changed.sort();
+        changed.dedup();
+        return changed;
+    }
+    let started_after = REBUILD_REQUESTS.load(Ordering::SeqCst);
+    let changed = rebuild_coordinator_panels(db, repository);
+    if log.finished.len() == REBUILD_LOG_LEN {
+        log.finished.pop_front();
+    }
+    log.finished.push_back((started_after, changed.clone()));
+    changed
+}
+
+fn rebuild_coordinator_panels(
     db: &Connection,
     repository: &DomainRepository<'_>,
 ) -> Vec<SessionKey> {
