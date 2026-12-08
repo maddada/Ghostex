@@ -16,7 +16,14 @@ use super::alert_kinds::{
     ALERT_KINDS_FILE_NAME, ALERT_KINDS_TEMP_FILE_NAME,
 };
 use super::limiter::PhoneBudget;
-use super::registration::{is_expo_push_token, is_printable_id, DEVICE_ID_MAX, MACHINE_ID_MAX};
+use super::registration::{
+    is_apns_token, is_expo_push_token, is_printable_id, pairing_key_bytes, DEVICE_ID_MAX,
+    MACHINE_ID_MAX,
+};
+use super::relay_registrations::{
+    merge_registrations, read_relay_registrations, relay_registrations_bytes, ApnsRoute, RelayFile,
+    RELAY_REGISTRATIONS_FILE_NAME, RELAY_REGISTRATIONS_TEMP_FILE_NAME,
+};
 use super::sounds::{
     push_sounds_bytes, read_push_sounds, PushSounds, SOUNDS_FILE_NAME, SOUNDS_TEMP_FILE_NAME,
 };
@@ -118,6 +125,8 @@ impl AlertChoices {
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct PushRegistration {
+    /// The token pushes go to: the phone's Expo push token, or its APNs device token (lowercase hex)
+    /// when `apns` is set.
     pub(crate) token: String,
     pub(crate) machine_id: String,
     pub(crate) kinds: PushKinds,
@@ -135,6 +144,11 @@ pub(crate) struct PushRegistration {
     /// phones, which follow the computer's default-on setting; `Some(false)` opts that phone out).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) quiet_while_active: Option<bool>,
+    /// Set for a phone that registered an APNs device token: its pushes go through the push relay
+    /// instead of Expo. Such a registration lives in `push-relay-registrations.json` with its route
+    /// (push/relay_registrations.rs), never in `push-registrations.json`.
+    #[serde(skip)]
+    pub(crate) apns: Option<ApnsRoute>,
     pub(crate) registered_at: String,
 }
 
@@ -150,6 +164,7 @@ impl fmt::Debug for PushRegistration {
             .field("session_names", &self.session_names)
             .field("alerts", &self.alerts)
             .field("quiet_while_active", &self.quiet_while_active)
+            .field("apns", &self.apns)
             .field("registered_at", &self.registered_at)
             .finish()
     }
@@ -167,9 +182,10 @@ pub(crate) struct PendingReceipt {
 }
 
 /// Everything the private file holds: the registrations, each phone's send budget, and the
-/// receipts still to read; and, from their own files, the sound each phone chose for its pushes
-/// (`push-sounds.json`, see push/sounds.rs) and the registrations' separate Approvals, Questions
-/// and Waiting choices (`push-alert-kinds.json`, see push/alert_kinds.rs).
+/// receipts still to read; and, from their own files, the registrations of the phones on the push
+/// relay (`push-relay-registrations.json`, see push/relay_registrations.rs), the sound each phone
+/// chose for its pushes (`push-sounds.json`, see push/sounds.rs) and the registrations' separate
+/// Approvals, Questions and Waiting choices (`push-alert-kinds.json`, see push/alert_kinds.rs).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct PushStoreData {
     pub(crate) registrations: Vec<PushRegistration>,
@@ -177,6 +193,9 @@ pub(crate) struct PushStoreData {
     pub(crate) receipts: Vec<PendingReceipt>,
     /// By computer id; only phones that sent `sounds`.
     pub(crate) sounds: BTreeMap<String, PushSounds>,
+    /// Whether `push-relay-registrations.json` could be read, and its keys this gxserver does not
+    /// know.
+    pub(crate) relay_file: RelayFile,
 }
 
 impl PushStoreData {
@@ -219,7 +238,7 @@ struct StoreFile {
 #[derive(Serialize)]
 struct StoreFileOut<'a> {
     version: u32,
-    registrations: &'a [PushRegistration],
+    registrations: Vec<&'a PushRegistration>,
     #[serde(skip_serializing_if = "no_budgets")]
     budgets: &'a BTreeMap<String, PhoneBudget>,
     #[serde(skip_serializing_if = "no_receipts")]
@@ -234,11 +253,16 @@ fn no_receipts(receipts: &&[PendingReceipt]) -> bool {
     receipts.is_empty()
 }
 
-/// The bytes `push-registrations.json` holds for `data`.
+/// The bytes `push-registrations.json` holds for `data`: every phone but those on the push relay,
+/// which live in `push-relay-registrations.json`.
 fn registrations_bytes(data: &PushStoreData) -> Result<Vec<u8>, PushStoreError> {
     serde_json::to_vec(&StoreFileOut {
         version: STORE_VERSION,
-        registrations: &data.registrations,
+        registrations: data
+            .registrations
+            .iter()
+            .filter(|registration| registration.apns.is_none())
+            .collect(),
         budgets: &data.budgets,
         receipts: &data.receipts,
     })
@@ -252,6 +276,11 @@ pub(crate) enum PushStoreError {
     WriteFailed(io::Error),
     /// The write failed after `push-registrations.json` was already replaced.
     PartlySaved(io::Error),
+    /// `push-relay-registrations.json` could not be read or is damaged, so no phone can register
+    /// for the push relay.
+    RelayDamaged,
+    /// One of the two registration files was replaced and the other could not be.
+    HalfSaved(io::Error),
 }
 
 impl fmt::Display for PushStoreError {
@@ -272,6 +301,14 @@ impl fmt::Display for PushStoreError {
             Self::PartlySaved(error) => write!(
                 formatter,
                 "The phone push registrations were saved, but not completely ({error}): the previous registrations are already replaced, and a phone's separate Approvals, Questions and Waiting choices may read as its combined Needs you choice until it registers again."
+            ),
+            Self::RelayDamaged => write!(
+                formatter,
+                "The phone push registrations file {RELAY_REGISTRATIONS_FILE_NAME} in gxserver's auth folder could not be read or is damaged, so the phones that get their pushes through the push relay get none and cannot register for it; phones on Expo are not affected. Delete the file to reset those phones' push registrations; they register again."
+            ),
+            Self::HalfSaved(error) => write!(
+                formatter,
+                "The phone push registrations were saved in only one of their two files ({error}): a phone that moved between Expo and the push relay stays in both until the next save and gets its pushes as it registered last."
             ),
         }
     }
@@ -305,8 +342,8 @@ impl ReplaceError {
 
 static STORE_LOCK: Mutex<()> = Mutex::new(());
 
-/// CDXC:Notifications 2026-10-31 WHY:
-/// Phone push tokens are send credentials, so they live in one private file next to gxserver's own auth token (folder 0700, file 0600 on macOS and Linux), keyed by the computer id each phone sends; the settings file, the state database and every endpoint stay free of them.
+/// CDXC:Notifications 2026-12-04 WHY:
+/// Phone push tokens are send credentials, so they live in private files next to gxserver's own auth token (folder 0700, files 0600 on macOS and Linux), keyed by the computer id each phone sends: Expo tokens in `push-registrations.json`, APNs device tokens with their pairing keys in `push-relay-registrations.json` (push/relay_registrations.rs); the settings file, the state database and every endpoint stay free of them. This replaces the 2026-10-31 entry, which kept every token in one file.
 /// The same file keeps each phone's recent send times and the Expo receipts still to read, so a gxserver restart neither resets the rate limits nor forgets to check whether a token died. Receipts and queued work name a token by its SHA-256, never by a copy.
 /// Unlike the work-mode credentials file, a damaged or unreadable file is reported instead of read as empty: reading it as empty would let the next registration overwrite every other phone's entry and would let an unpair report success while a token linked to that device stays behind.
 /// Holding a store handle holds the one process-wide lock, so registration, unregistration, unpair cleanup and the sender read and replace the file one at a time; the sender never holds it during a network request.
@@ -319,6 +356,8 @@ pub(crate) struct PushRegistrationStore {
     sounds_temp_file: PathBuf,
     alert_kinds_file: PathBuf,
     alert_kinds_temp_file: PathBuf,
+    relay_file: PathBuf,
+    relay_temp_file: PathBuf,
     _guard: MutexGuard<'static, ()>,
 }
 
@@ -334,73 +373,162 @@ impl PushRegistrationStore {
             sounds_temp_file: paths.auth_dir.join(SOUNDS_TEMP_FILE_NAME),
             alert_kinds_file: paths.auth_dir.join(ALERT_KINDS_FILE_NAME),
             alert_kinds_temp_file: paths.auth_dir.join(ALERT_KINDS_TEMP_FILE_NAME),
+            relay_file: paths.auth_dir.join(RELAY_REGISTRATIONS_FILE_NAME),
+            relay_temp_file: paths.auth_dir.join(RELAY_REGISTRATIONS_TEMP_FILE_NAME),
             _guard: guard,
         }
     }
 
+    /// Reads both registration files as one list (push/relay_registrations.rs). A damaged
+    /// `push-registrations.json` fails the read; a damaged `push-relay-registrations.json` only
+    /// leaves its phones out (`relay_file.damaged`).
     pub(crate) fn read(&self) -> Result<PushStoreData, PushStoreError> {
-        let bytes = match fs::read(&self.file) {
-            Ok(bytes) => bytes,
+        let (main, budgets, receipts) = match fs::read(&self.file) {
+            Ok(bytes) => {
+                let store: StoreFile =
+                    serde_json::from_slice(&bytes).map_err(|_| PushStoreError::Damaged)?;
+                if store.version != STORE_VERSION
+                    || !registrations_are_valid(&store.registrations)
+                    || !receipts_are_valid(&store.receipts)
+                    || !store.budgets.iter().all(|(machine_id, budget)| {
+                        is_printable_id(machine_id, MACHINE_ID_MAX) && budget.is_valid()
+                    })
+                {
+                    return Err(PushStoreError::Damaged);
+                }
+                (store.registrations, store.budgets, store.receipts)
+            }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                return Ok(PushStoreData {
-                    sounds: read_push_sounds(&self.sounds_file),
-                    ..PushStoreData::default()
-                })
+                (Vec::new(), BTreeMap::new(), Vec::new())
             }
             Err(error) => return Err(PushStoreError::Unreadable(error)),
         };
-        let store: StoreFile =
-            serde_json::from_slice(&bytes).map_err(|_| PushStoreError::Damaged)?;
-        if store.version != STORE_VERSION
-            || !registrations_are_valid(&store.registrations)
-            || !receipts_are_valid(&store.receipts)
-            || !store.budgets.iter().all(|(machine_id, budget)| {
-                is_printable_id(machine_id, MACHINE_ID_MAX) && budget.is_valid()
-            })
-        {
-            return Err(PushStoreError::Damaged);
-        }
-        let mut registrations = store.registrations;
+        let (relay, relay_file) = match read_relay_registrations(&self.relay_file) {
+            Some(relay) => (relay, RelayFile { damaged: false }),
+            None => (Vec::new(), RelayFile { damaged: true }),
+        };
+        let mut registrations = merge_registrations(main, relay);
         apply_alert_kinds(
             &mut registrations,
             &read_alert_kinds(&self.alert_kinds_file),
         );
         Ok(PushStoreData {
             registrations,
-            budgets: store.budgets,
-            receipts: store.receipts,
+            budgets,
+            receipts,
             sounds: read_push_sounds(&self.sounds_file),
+            relay_file,
         })
     }
 
-    /// Serializes `push-registrations.json` and `push-alert-kinds.json` before it touches either
-    /// file (`push-sounds.json`, written first, is compared with the file on disk before it is
-    /// encoded), then replaces `push-registrations.json` before `push-alert-kinds.json`.
-    /// A write that fails before `push-registrations.json` is renamed into place keeps the earlier
-    /// registrations with their separate choices (`WriteFailed`). Once it is renamed, the separate
-    /// choices are written even when flushing the folder failed, so they keep matching the new
-    /// registrations; a failure from the rename on is `PartlySaved`, and a phone whose separate
-    /// choices did not reach `push-alert-kinds.json` reads with its combined Needs you choice until
-    /// it registers again (push/alert_kinds.rs). The sender's budget and receipt changes use
-    /// `write_main_only` instead.
+    /// Serializes `push-registrations.json`, `push-relay-registrations.json` and
+    /// `push-alert-kinds.json` before it touches any file (`push-sounds.json`, written first, is
+    /// compared with the file on disk before it is encoded), then replaces the two registration
+    /// files, each only when it changes, before `push-alert-kinds.json`.
+    /// A phone that moves from the push relay to Expo is written to `push-registrations.json`
+    /// before it leaves `push-relay-registrations.json`, and any other change writes the relay file
+    /// first, so a phone that moves is in both files, never in neither, when the second one fails
+    /// (`HalfSaved`; the store reads it as its later registration, push/relay_registrations.rs). A
+    /// write that fails before the first changed file is renamed into place keeps the earlier
+    /// registrations with their separate choices (`WriteFailed`). Once both are in place, the
+    /// separate choices are written even when flushing the folder failed, so they keep matching the
+    /// new registrations; a flush failure is `PartlySaved`, and a phone whose separate choices did
+    /// not reach `push-alert-kinds.json` reads with its combined Needs you choice until it
+    /// registers again (push/alert_kinds.rs). A damaged relay file is left as it is, and a write
+    /// that would put a phone in it fails with `RelayDamaged` before it touches any file. The
+    /// sender's budget and receipt changes use `write_main_only` instead.
     pub(crate) fn write(&self, data: &PushStoreData) -> Result<(), PushStoreError> {
         let bytes = registrations_bytes(data)?;
+        let relay_bytes = if data.relay_file.damaged {
+            if data
+                .registrations
+                .iter()
+                .any(|registration| registration.apns.is_some())
+            {
+                return Err(PushStoreError::RelayDamaged);
+            }
+            None
+        } else {
+            Some(
+                relay_registrations_bytes(&data.registrations)
+                    .map_err(PushStoreError::WriteFailed)?,
+            )
+        };
         let alert_kinds = alert_kinds_of(&data.registrations);
         let alert_kinds_bytes =
             alert_kinds_bytes(&alert_kinds).map_err(PushStoreError::WriteFailed)?;
         self.write_sounds(data)
             .map_err(PushStoreError::WriteFailed)?;
-        let flushed = match self.replace_file(&self.file, &self.temp_file, &bytes) {
-            Ok(()) => Ok(()),
-            Err(ReplaceError::BeforeRename(error)) => {
-                return Err(PushStoreError::WriteFailed(error))
+        let main_first = relay_bytes.is_some() && self.moves_to_expo(data);
+        let mut saved = false;
+        let mut flush_error = None;
+        for main in [main_first, !main_first] {
+            let written = match (main, &relay_bytes) {
+                (true, _) => self.replace_if_changed(&self.file, &self.temp_file, Some(&bytes)),
+                (false, None) => Ok(false),
+                (false, Some(relay)) => self.replace_if_changed(
+                    &self.relay_file,
+                    &self.relay_temp_file,
+                    relay.as_deref(),
+                ),
+            };
+            match written {
+                Ok(changed) => saved |= changed,
+                Err(ReplaceError::BeforeRename(error)) if !saved => {
+                    return Err(PushStoreError::WriteFailed(error))
+                }
+                Err(ReplaceError::BeforeRename(error)) => {
+                    return Err(PushStoreError::HalfSaved(error))
+                }
+                Err(ReplaceError::AfterRename(error)) => {
+                    saved = true;
+                    flush_error.get_or_insert(error);
+                }
             }
-            Err(ReplaceError::AfterRename(error)) => Err(error),
-        };
+        }
         let alert_kinds = self.write_alert_kinds(&alert_kinds, alert_kinds_bytes);
-        flushed
-            .and(alert_kinds)
-            .map_err(PushStoreError::PartlySaved)
+        match flush_error {
+            Some(error) => Err(PushStoreError::PartlySaved(error)),
+            None => alert_kinds.map_err(PushStoreError::PartlySaved),
+        }
+    }
+
+    /// Whether `data` keeps on Expo a phone that `push-relay-registrations.json` holds now.
+    fn moves_to_expo(&self, data: &PushStoreData) -> bool {
+        let Some(on_relay) = read_relay_registrations(&self.relay_file) else {
+            return false;
+        };
+        data.registrations.iter().any(|registration| {
+            registration.apns.is_none()
+                && on_relay
+                    .iter()
+                    .any(|relay| relay.machine_id == registration.machine_id)
+        })
+    }
+
+    /// Replaces `file` with `bytes`, or removes it for `None`, unless it already holds exactly that;
+    /// returns whether it changed the file.
+    fn replace_if_changed(
+        &self,
+        file: &Path,
+        temp_file: &Path,
+        bytes: Option<&[u8]>,
+    ) -> Result<bool, ReplaceError> {
+        match bytes {
+            Some(bytes) => {
+                if fs::read(file).is_ok_and(|on_disk| on_disk == bytes) {
+                    return Ok(false);
+                }
+                self.replace_file(file, temp_file, bytes).map(|()| true)
+            }
+            None => match fs::remove_file(file) {
+                Ok(()) => sync_directory(&self.directory)
+                    .map(|()| true)
+                    .map_err(ReplaceError::AfterRename),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+                Err(error) => Err(ReplaceError::BeforeRename(error)),
+            },
+        }
     }
 
     /// Replaces only `push-registrations.json`, for the sender's budget and receipt changes, which
@@ -514,12 +642,12 @@ pub(crate) fn remove_device_push_registrations(
 
 /// Each computer id, token and device id appears at most once, and every field has the shape
 /// registration accepts.
-fn registrations_are_valid(registrations: &[PushRegistration]) -> bool {
+pub(super) fn registrations_are_valid(registrations: &[PushRegistration]) -> bool {
     registrations
         .iter()
         .enumerate()
         .all(|(index, registration)| {
-            is_expo_push_token(&registration.token)
+            registration_token_is_valid(registration)
                 && is_printable_id(&registration.machine_id, MACHINE_ID_MAX)
                 && registration
                     .device_id
@@ -533,6 +661,20 @@ fn registrations_are_valid(registrations: &[PushRegistration]) -> bool {
                             || earlier.device_id != registration.device_id)
                 })
         })
+}
+
+/// An Expo push token, or an APNs device token with a well-formed pairing key if there is one.
+fn registration_token_is_valid(registration: &PushRegistration) -> bool {
+    match &registration.apns {
+        None => is_expo_push_token(&registration.token),
+        Some(route) => {
+            is_apns_token(&registration.token)
+                && route
+                    .pairing_key
+                    .as_deref()
+                    .is_none_or(|key| pairing_key_bytes(key).is_some())
+        }
+    }
 }
 
 fn receipts_are_valid(receipts: &[PendingReceipt]) -> bool {

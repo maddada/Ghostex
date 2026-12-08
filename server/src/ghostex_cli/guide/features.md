@@ -9928,7 +9928,14 @@ the app; opening the app shows in the bell what needs you, what finished and
 what failed, without a burst of old alerts.
 
 A computer that supports push and has accepted this iPhone can also notify
-while Ghostex is closed or paused, through the Expo Push Service. iOS decides
+while Ghostex is closed or paused, through the Expo Push Service. An iPhone app
+that takes its pushes straight from Apple gets them from a computer that
+supports it through Ghostex's push relay instead: the computer seals the alert's
+names with a key the iPhone made for that computer, so the relay and Apple see
+only **Ghostex**, the event's words (such as **Finished**) and identifiers
+without names (which computer and session, a sound file, a link into the app),
+and the iPhone shows the names; without that key the alert shows only those
+words. iOS decides
 when to deliver a push, so it can be late or missing. With Ghostex 11.4.0 on the
 computer the same choices apply to pushes: a kind that is Off is not sent, a
 Silent one comes without a sound, and Workers notices come only if you chose

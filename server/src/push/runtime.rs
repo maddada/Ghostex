@@ -1,6 +1,9 @@
 use std::{
     collections::VecDeque,
-    sync::{mpsc, Arc, Condvar, Mutex, MutexGuard, PoisonError},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc, Arc, Condvar, Mutex, MutexGuard, PoisonError,
+    },
     thread::JoinHandle,
     time::Duration,
 };
@@ -21,12 +24,16 @@ use super::{
     expo::{ExpoClient, Failure, ReceiptState, ReceiptsOutcome, SendOutcome},
     limiter::prune_budgets,
     message::{
-        alert_message, silent_message, AgentStartEvent, AlertEvent, AlertKind, ALERT_TTL_MS,
-        SILENT_TTL_MS,
+        alert_message, alert_title_for, silent_message, AgentStartEvent, AlertEvent, AlertKind,
+        ALERT_TTL_MS, SILENT_TTL_MS,
     },
+    registration::pairing_key_bytes,
+    relay_alert,
+    relay_registrations::ApnsRoute,
     sounds::DEFAULT_SOUND,
     store::{token_fingerprint, AlertChoice, PendingReceipt, PushRegistrationStore, PushStoreData},
 };
+use crate::live_activity::relay::RelayClient;
 
 /// Alert jobs (one per event and phone) waiting to be sent, retried or fanned out.
 pub(crate) const ALERT_QUEUE_CAPACITY: usize = 64;
@@ -90,6 +97,10 @@ struct Shared {
     paths: GxserverPaths,
     clock: Arc<dyn PushClock>,
     client: ExpoClient,
+    /// The push relay's alert route, for phones that registered an APNs device token.
+    relay: RelayClient,
+    /// Whether the damaged relay registrations file was logged since it was last readable.
+    relay_damage_logged: AtomicBool,
     logger: Arc<GxserverLogger>,
     presence: Arc<ClientPresence>,
 }
@@ -150,6 +161,19 @@ impl Shared {
         self.info("pushAlertSkipped", details);
     }
 
+    /// An alert about to go out, to Expo or to the push relay alike.
+    fn log_alert_sending(&self, event: &AlertEvent, machine_id: &str) {
+        self.info(
+            "pushAlertSending",
+            json!({
+                "kind": event.kind.wire(),
+                "sessionId": event.session_id,
+                "notificationId": event.notification_id,
+                "machineId": machine_id,
+            }),
+        );
+    }
+
     /// A refusal from the push service: its code and its own words, as it gave them (never a token; the log's
     /// sanitizer cuts any out again).
     fn warn_failure(&self, event: &str, failure: &Failure) {
@@ -175,6 +199,7 @@ impl Shared {
 /// One worker thread sends every push, so the hook that committed a feed row only queues it and never waits on the network. Alerts go before start messages, at most 64 alert jobs wait (a full queue drops the newest with one warning per overflow), and start messages coalesce into one pending wake per phone, so they never take an alert's place.
 /// Each send checks the phone again first: an unregistered or rotated token, a switched-off kind or a spent budget ends the job. A message expires an hour (alerts) or a minute (start messages) after its event; up to two retries on rate limits, server errors or no answer wait 1 s and then 2 s, or longer if Expo or the phone's budget asks, never past that expiry, and resend the same feed row id. A request already handed to Expo cannot be taken back.
 /// Receipts are read about 15 minutes after a send and kept 24 hours in the private store, so they are checked after a restart too; a dead token is deleted only while it is still the phone's current one. When the store cannot be read or written during a receipt reading, the next one waits another 15 minutes instead of asking Expo again at once. A stop drops the queued messages (the feed keeps the rows, and nothing is replayed later) and waits at most for the request in flight, which times out after 5 s.
+/// A phone that registered an APNs device token is sent to through the push relay instead (push/relay_alert.rs), through the same queue, checks, budget and retries. The relay has no receipts: its "token gone" answer is the only one that deletes the registration, and its other refusals are logged or retried like Expo's.
 pub(crate) struct PushRuntime {
     shared: Arc<Shared>,
     worker: Mutex<Option<(JoinHandle<()>, mpsc::Receiver<()>)>>,
@@ -225,6 +250,8 @@ impl PushRuntime {
             paths,
             clock,
             client,
+            relay: relay_alert::alert_client(),
+            relay_damage_logged: AtomicBool::new(false),
             logger,
             presence,
         });
@@ -354,7 +381,10 @@ fn run(shared: &Shared) {
     let mut next_receipt_due = PushRegistrationStore::open(&shared.paths)
         .read()
         .ok()
-        .and_then(|data| earliest_receipt(&data));
+        .and_then(|data| {
+            note_relay_file(shared, &data);
+            earliest_receipt(&data)
+        });
     loop {
         let (events, start) = {
             let mut queue = shared.lock();
@@ -415,6 +445,16 @@ fn run(shared: &Shared) {
     }
 }
 
+/// Logs once that `push-relay-registrations.json` is damaged, so its phones get no pushes until it
+/// is deleted (push/relay_registrations.rs), and again if it breaks after being readable.
+fn note_relay_file(shared: &Shared, data: &PushStoreData) {
+    if !data.relay_file.damaged {
+        shared.relay_damage_logged.store(false, Ordering::Relaxed);
+    } else if !shared.relay_damage_logged.swap(true, Ordering::Relaxed) {
+        shared.warn("pushRelayStoreDamaged", "relayRegistrations");
+    }
+}
+
 /// Turns events into one job per phone that wants them.
 fn fan_out(shared: &Shared, events: VecDeque<AlertEvent>, start: Option<AgentStartEvent>) {
     let now = shared.clock.now_ms();
@@ -425,6 +465,7 @@ fn fan_out(shared: &Shared, events: VecDeque<AlertEvent>, start: Option<AgentSta
             return;
         }
     };
+    note_relay_file(shared, &data);
     if data.registrations.is_empty() {
         return;
     }
@@ -529,9 +570,11 @@ fn take_due_silent(shared: &Shared) -> Option<SilentJob> {
 
 /// The phone's current token when the job still applies to it, after charging its budget.
 enum Admission {
-    /// The phone's token, its "Show session names" switch, and the sound this one plays, if any.
+    /// The phone's token and relay route, its "Show session names" switch, and the sound this one
+    /// plays, if any.
     Send {
         token: String,
+        apns: Option<ApnsRoute>,
         session_names: bool,
         hide_project_names: bool,
         sound: Option<String>,
@@ -563,7 +606,8 @@ fn send_alert(shared: &Shared, mut job: AlertJob, next_receipt_due: &mut Option<
         }
         let chose_choices = registration.alerts.is_some();
         let (token, session_names) = (registration.token.clone(), registration.session_names);
-        let hide_project_names = registration.hide_project_names;
+        let (apns, hide_project_names) =
+            (registration.apns.clone(), registration.hide_project_names);
         let first = job.sends == 0;
         let budget = data.budgets.entry(job.machine_id.clone()).or_default();
         // CDXC:Notifications 2026-11-11 DECISION: several notices close together play one sound: for a phone
@@ -590,18 +634,20 @@ fn send_alert(shared: &Shared, mut job: AlertJob, next_receipt_due: &mut Option<
         });
         Some(Admission::Send {
             token,
+            apns,
             session_names,
             hide_project_names,
             sound,
         })
     });
-    let (token, session_names, hide_project_names, sound) = match admission {
+    let (token, apns, session_names, hide_project_names, sound) = match admission {
         Admission::Send {
             token,
+            apns,
             session_names,
             hide_project_names,
             sound,
-        } => (token, session_names, hide_project_names, sound),
+        } => (token, apns, session_names, hide_project_names, sound),
         Admission::Later(at) => {
             job.not_before = at;
             requeue(shared, |queue| queue.jobs.push(job));
@@ -616,33 +662,55 @@ fn send_alert(shared: &Shared, mut job: AlertJob, next_receipt_due: &mut Option<
             return;
         }
     };
-    let ttl_secs = remaining_secs(job.expires_at, now);
-    let Some(message) = alert_message(
-        &token,
-        &job.machine_id,
-        &job.event,
-        session_names,
-        hide_project_names,
-        crate::session_chat_notice::screenshot_mode_on(),
-        sound.as_deref(),
-        effective_kind,
-        ttl_secs,
-    ) else {
-        shared.warn("pushMessageTooLarge", "alert");
-        return;
+    let outcome = if let Some(route) = apns {
+        let envelope = route
+            .pairing_key
+            .as_deref()
+            .and_then(pairing_key_bytes)
+            .and_then(|key| {
+                let title = alert_title_for(&job.event, session_names, hide_project_names);
+                let sealed = relay_alert::seal_alert(&key, &title, effective_kind.words());
+                if sealed.is_none() {
+                    // Without a fresh nonce the text is not sent at all: the relay's fixed words go alone.
+                    shared.warn("pushEnvelopeUnsealed", "alert");
+                }
+                sealed
+            });
+        let request = relay_alert::alert_request(
+            &token,
+            route.environment,
+            &job.machine_id,
+            &job.event,
+            effective_kind.relay_kind(),
+            event_secs(job.expires_at, ALERT_TTL_MS),
+            sound.is_some(),
+            envelope,
+        );
+        drop(token);
+        shared.log_alert_sending(&job.event, &job.machine_id);
+        relay_alert::send_outcome(shared.relay.send(&request))
+    } else {
+        let ttl_secs = remaining_secs(job.expires_at, now);
+        let Some(message) = alert_message(
+            &token,
+            &job.machine_id,
+            &job.event,
+            session_names,
+            hide_project_names,
+            crate::session_chat_notice::screenshot_mode_on(),
+            sound.as_deref(),
+            effective_kind,
+            ttl_secs,
+        ) else {
+            shared.warn("pushMessageTooLarge", "alert");
+            return;
+        };
+        drop(token);
+        shared.log_alert_sending(&job.event, &job.machine_id);
+        let outcome = shared.client.send(&message);
+        drop(message);
+        outcome
     };
-    drop(token);
-    shared.info(
-        "pushAlertSending",
-        json!({
-            "kind": job.event.kind.wire(),
-            "sessionId": job.event.session_id,
-            "notificationId": job.event.notification_id,
-            "machineId": job.machine_id,
-        }),
-    );
-    let outcome = shared.client.send(&message);
-    drop(message);
     job.sends += 1;
     if let Some(at) = after_send(
         shared,
@@ -702,7 +770,8 @@ fn send_silent(shared: &Shared, mut job: SilentJob, next_receipt_due: &mut Optio
         return;
     }
     let admission = charge_budget(shared, &job.machine_id, &job.token_hash, |data| {
-        let token = data.registration(&job.machine_id)?.token.clone();
+        let registration = data.registration(&job.machine_id)?;
+        let (token, apns) = (registration.token.clone(), registration.apns.clone());
         let budget = data.budgets.entry(job.machine_id.clone()).or_default();
         if !budget.silent_slot_free(now) {
             return Some(Admission::Drop);
@@ -710,22 +779,35 @@ fn send_silent(shared: &Shared, mut job: SilentJob, next_receipt_due: &mut Optio
         budget.record_silent(now);
         Some(Admission::Send {
             token,
+            apns,
             session_names: false,
             hide_project_names: false,
             sound: None,
         })
     });
-    let Admission::Send { token, .. } = admission else {
+    let Admission::Send { token, apns, .. } = admission else {
         return;
     };
-    let ttl_secs = remaining_secs(job.expires_at, now);
-    let Some(message) = silent_message(&token, &job.machine_id, &job.session_id, ttl_secs) else {
-        shared.warn("pushMessageTooLarge", "start");
-        return;
+    let outcome = if let Some(route) = apns {
+        let request = relay_alert::background_request(
+            &token,
+            route.environment,
+            event_secs(job.expires_at, SILENT_TTL_MS),
+        );
+        drop(token);
+        relay_alert::send_outcome(shared.relay.send(&request))
+    } else {
+        let ttl_secs = remaining_secs(job.expires_at, now);
+        let Some(message) = silent_message(&token, &job.machine_id, &job.session_id, ttl_secs)
+        else {
+            shared.warn("pushMessageTooLarge", "start");
+            return;
+        };
+        drop(token);
+        let outcome = shared.client.send(&message);
+        drop(message);
+        outcome
     };
-    drop(token);
-    let outcome = shared.client.send(&message);
-    drop(message);
     job.sends += 1;
     if let Some(at) = after_send(
         shared,
@@ -811,6 +893,7 @@ fn after_send(
             }
             None
         }
+        SendOutcome::Sent => None,
         SendOutcome::DeviceNotRegistered => {
             update_store(shared, |data| data.remove_if_token(machine_id, token_hash));
             None
@@ -962,4 +1045,10 @@ fn earliest_receipt(data: &PushStoreData) -> Option<i64> {
 /// Whole seconds left until `expires_at`, rounded up so a message is never sent with ttl 0.
 fn remaining_secs(expires_at: i64, now: i64) -> i64 {
     (expires_at - now + 999) / 1000
+}
+
+/// The event's time in unix seconds, as the push relay takes it: the job's expiry less the
+/// message's lifetime.
+fn event_secs(expires_at: i64, ttl_ms: i64) -> i64 {
+    (expires_at - ttl_ms).div_euclid(1000)
 }

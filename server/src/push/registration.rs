@@ -10,6 +10,7 @@ use crate::{
     storage::open_gxserver_database,
 };
 
+use super::relay_registrations::{ApnsEnvironment, ApnsRoute};
 use super::sounds::PushSounds;
 use super::store::{
     AlertChoice, AlertChoices, PushKinds, PushRegistration, PushRegistrationStore, PushStoreError,
@@ -20,10 +21,19 @@ pub(crate) const MACHINE_ID_MAX: usize = 64;
 pub(crate) const DEVICE_ID_MAX: usize = 128;
 pub(crate) const SESSION_ID_MAX: usize = 64;
 pub(crate) const NOTIFICATION_ID_MAX: usize = 128;
+/// `ghostex server endpoint` lists this when `/api/registerPushToken` takes `apnsToken`,
+/// `apnsEnvironment` and `pairingKey` and this computer sends those phones' alerts through the push
+/// relay (`push/relay_alert.rs`).
+pub(crate) const PUSH_RELAY_ALERTS_CAPABILITY: &str = "pushRelayAlerts";
+/// The pairing key's length in bytes (ChaCha20-Poly1305's key).
+pub(crate) const PAIRING_KEY_BYTES: usize = 32;
 
 const REGISTER_FIELDS: &[&str] = &[
     "action",
     "token",
+    "apnsToken",
+    "apnsEnvironment",
+    "pairingKey",
     "machineId",
     "kinds",
     "deviceId",
@@ -38,6 +48,7 @@ const UNREGISTER_FIELDS: &[&str] = &["action", "machineId"];
 enum PushTokenRequest {
     Register {
         token: String,
+        apns: Option<ApnsRoute>,
         machine_id: String,
         kinds: PushKinds,
         device_id: Option<String>,
@@ -70,6 +81,26 @@ pub(crate) fn is_expo_push_token(value: &str) -> bool {
 /// 1 to `max` printable ASCII characters without spaces.
 pub(crate) fn is_printable_id(value: &str, max: usize) -> bool {
     (1..=max).contains(&value.len()) && value.bytes().all(|byte| (0x21..=0x7e).contains(&byte))
+}
+
+/// An APNs device token as stored: 64 to 512 lowercase hex characters, whole bytes (the push
+/// relay's own limits).
+pub(crate) fn is_apns_token(value: &str) -> bool {
+    (64..=512).contains(&value.len())
+        && value.len().is_multiple_of(2)
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+/// The 32 bytes of a pairing key sent in standard base64.
+pub(crate) fn pairing_key_bytes(value: &str) -> Option<[u8; PAIRING_KEY_BYTES]> {
+    use base64::Engine as _;
+    base64::engine::general_purpose::STANDARD
+        .decode(value)
+        .ok()?
+        .try_into()
+        .ok()
 }
 
 /// `caller_token_hash` is the SHA-256 of the paired phone's own API token when that token, not the
@@ -117,11 +148,7 @@ fn parse_push_token_request(body: &Value) -> Result<PushTokenRequest, PushTokenE
     match params.get("action").and_then(Value::as_str) {
         Some("register") => {
             reject_unknown_fields(&params, REGISTER_FIELDS)?;
-            let token = params
-                .get("token")
-                .and_then(Value::as_str)
-                .filter(|token| is_expo_push_token(token))
-                .ok_or_else(|| PushTokenError::bad_request("token must be an Expo push token."))?;
+            let (token, apns) = read_push_target(&params)?;
             let machine_id = read_machine_id(&params)?;
             let kinds = params
                 .get("kinds")
@@ -187,7 +214,8 @@ fn parse_push_token_request(body: &Value) -> Result<PushTokenRequest, PushTokenE
                 })?),
             };
             Ok(PushTokenRequest::Register {
-                token: token.to_string(),
+                token,
+                apns,
                 machine_id,
                 kinds,
                 device_id,
@@ -208,6 +236,66 @@ fn parse_push_token_request(body: &Value) -> Result<PushTokenRequest, PushTokenE
             "action must be register or unregister.",
         )),
     }
+}
+
+/// The token pushes go to, and the relay route when it is an APNs device token.
+///
+/// CDXC:Notifications 2026-12-01 WHY: a phone that takes pushes straight from Apple sends its device token (`apnsToken`, hex), the token's `apnsEnvironment` and the `pairingKey` it made for this computer (32 random bytes, standard base64) instead of an Expo `token`; one registration holds one of the two, so a phone is never reached twice. The phone makes the key because its notification service extension looks it up by the computer id each push carries (`data.machineId`, this registration's `machineId`); the key arrives over the paired link with the registration, like the token, and each registration replaces the last, key included. Without a key the phone still gets its alerts, with the relay's fixed words only. A phone that sends neither new field keeps its Expo registration exactly as before.
+fn read_push_target(
+    params: &Map<String, Value>,
+) -> Result<(String, Option<ApnsRoute>), PushTokenError> {
+    let Some(apns_token) = params.get("apnsToken") else {
+        if params.contains_key("apnsEnvironment") || params.contains_key("pairingKey") {
+            return Err(PushTokenError::bad_request(
+                "apnsEnvironment and pairingKey are sent only with apnsToken.",
+            ));
+        }
+        let token = params
+            .get("token")
+            .and_then(Value::as_str)
+            .filter(|token| is_expo_push_token(token))
+            .ok_or_else(|| PushTokenError::bad_request("token must be an Expo push token."))?;
+        return Ok((token.to_string(), None));
+    };
+    if params.contains_key("token") {
+        return Err(PushTokenError::bad_request(
+            "Send either token or apnsToken, not both.",
+        ));
+    }
+    let token = apns_token
+        .as_str()
+        .map(str::to_ascii_lowercase)
+        .filter(|token| is_apns_token(token))
+        .ok_or_else(|| {
+            PushTokenError::bad_request(
+                "apnsToken must be an APNs device token in hex (64 to 512 characters).",
+            )
+        })?;
+    let environment = params
+        .get("apnsEnvironment")
+        .and_then(|value| serde_json::from_value::<ApnsEnvironment>(value.clone()).ok())
+        .ok_or_else(|| {
+            PushTokenError::bad_request("apnsEnvironment must be production or sandbox.")
+        })?;
+    let pairing_key = match params.get("pairingKey") {
+        None => None,
+        Some(value) => Some(
+            value
+                .as_str()
+                .filter(|key| pairing_key_bytes(key).is_some())
+                .ok_or_else(|| {
+                    PushTokenError::bad_request("pairingKey must be 32 bytes in standard base64.")
+                })?
+                .to_string(),
+        ),
+    };
+    Ok((
+        token,
+        Some(ApnsRoute {
+            environment,
+            pairing_key,
+        }),
+    ))
 }
 
 const ALERT_FIELDS: &[&str] = &[
@@ -345,6 +433,7 @@ fn apply_push_token_request(
         }
         PushTokenRequest::Register {
             token,
+            apns,
             machine_id,
             kinds,
             device_id,
@@ -354,6 +443,9 @@ fn apply_push_token_request(
             sounds,
             quiet_while_active,
         } => {
+            if apns.is_some() && data.relay_file.damaged {
+                return Err(PushStoreError::RelayDamaged.into());
+            }
             let device_id = match (caller_device, device_id) {
                 (Some(caller), Some(sent)) if sent != caller => {
                     return Err(PushTokenError::forbidden(
@@ -408,6 +500,7 @@ fn apply_push_token_request(
                 hide_project_names,
                 alerts,
                 quiet_while_active,
+                apns,
                 registered_at: chrono::Utc::now()
                     .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
             };
