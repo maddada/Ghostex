@@ -44,7 +44,7 @@ const COMPUTER_USE_LEAD: &str = "This hands over the whole machine: supported ag
 const COMPUTER_USE_TERMS: [(&str, &str); 3] = [
     (
         "What's added",
-        "A Computer Use skill, the Browser's skill and a small helper app.",
+        "Trycua's cua-driver skill and its small helper app.",
     ),
     (
         "What agents can do",

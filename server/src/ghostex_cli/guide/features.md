@@ -3129,7 +3129,8 @@ Options, a Live page of real options side by side with a question for each kind 
 Map it, Ask me in a form), Actions (Browser use, where the agent works on
 websites in your own signed-in Chrome with OpenCode Browse, which you install yourself (see
 OpenCode Browse below); Computer use, where it drives your desktop apps itself with Cua
-Driver; Embedded Browser use, where it drives pages in Ghostex's own browser; Fix and prove, where the agent reproduces
+Driver (it reads the screen for each step, often with a screenshot, so it uses many more tokens
+than usual); Embedded Browser use, where it drives pages in Ghostex's own browser; Fix and prove, where the agent reproduces
 the problem first, then shows the same screenshot or test passing after its fix (it took the
 place of Show screenshots, whose pill still works); Second opinion, where an agent on another
 model checks the answer and, when code changed, reviews the diff), Work (Triage,
@@ -9960,7 +9961,12 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   Installing it also installs Trycua's cua-driver skill (`cua-driver skills
   install`), which agents read for pages in Chrome, Edge or an Electron app
   and for desktop apps (type `/cua-driver`); if that skill is missing, the row
-  shows an Install skill button.
+  shows an Install skill button. No keyword starts it on its own: in a chat,
+  add the Computer use Boost to the message (or type * and pick it), then say
+  what to do; the row says this too. It reads the screen, often with a
+  screenshot, to choose and check each step, so it uses many more tokens than
+  usual. For a website, the Browser use and Embedded Browser use Boosts read
+  the page as text and usually cost less.
   Every update of the driver (this row, the Updates page, Update all or an
   automatic update) also refreshes the cua-driver skill to match the new
   driver while any agent still has it, fetching it again if an earlier

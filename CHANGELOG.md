@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Computer use says how to start it and what it costs:** Fast Computer & Browser Use in Settings > Integrations now says to add the Computer use Boost to a message (or type *), and that it uses many more tokens than usual, with the browser Boosts as the cheaper way for websites. The Computer use Boost and the new-chat tip say it uses many tokens, and out-of-date mentions of the retired Computer Use skill are gone.
 - **Use VS Code settings says what it linked:** a line under the switch lists what came over from VS Code (settings, keyboard shortcuts, snippets, MCP servers, tasks), or says VS Code isn't on this computer. On Linux the switch now finds VS Code's settings in `~/.config`.
 
 - **Setup explains the macOS background notice:** on a Mac, the first setup screen now says macOS will show a notice that Ghostex can run in the background, that this is Ghostex's server keeping agents running when the window is closed, and that it can be turned off in Login Items.

@@ -188,7 +188,7 @@ pub const BOOSTS: [Boost; 22] = [
         label: "Computer use",
         icon: "titlebar/device-desktop.svg",
         category: "do",
-        description: "The agent drives your desktop apps with Cua Driver, and shows what it did.",
+        description: "The agent drives your desktop apps with Cua Driver and shows what it did. It uses many tokens.",
         preview: "app",
         prompt: "Do this by driving the desktop apps on my computer yourself with Cua Driver. Read the cua-driver skill first and follow it (if it isn't installed, `ghostex computer-use install-skill` adds it), then show me what you did with a screenshot.",
     },
