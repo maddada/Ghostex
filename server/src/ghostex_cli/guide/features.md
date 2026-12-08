@@ -411,7 +411,8 @@ view from the strip.
   view of the project on screen, without adding a project. Use VS Code settings
   (on by default) links this computer's VS Code settings, keyboard shortcuts,
   snippets, MCP servers and tasks into it; the line under the switch says which
-  were found, or that VS Code isn't on this computer. No sign-in is needed: it reads
+  were found, or that VS Code isn't on this computer (then a yellow i beside
+  the switch marks the problem). No sign-in is needed: it reads
   this computer's VS Code files, and the code view has Settings Sync off.
   Extensions don't come over.
   VS Code shows one window per project;
@@ -9980,7 +9981,10 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   Installing it also installs Trycua's cua-driver skill (`cua-driver skills
   install`), which agents read for pages in Chrome, Edge or an Electron app
   and for desktop apps (type `/cua-driver`); if that skill is missing, the row
-  shows an Install skill button. No keyword starts it on its own: in a chat,
+  shows an Install skill button. Ghostex installs it without adding it to
+  Claude Code's, Codex's or Cursor's own settings as a tool server, so a new
+  chat never starts it by itself. On a Mac, Install opens Cua Driver's own
+  setup window next, where you allow Accessibility and Screen Recording. No keyword starts it on its own: in a chat,
   add the Computer use Boost to the message (or type * and pick it), then say
   what to do; the row says this too. It reads the screen, often with a
   screenshot, to choose and check each step, so it uses many more tokens than
