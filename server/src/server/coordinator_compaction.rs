@@ -60,10 +60,18 @@ fn next_arrival_seq() -> u64 {
     SEQ.fetch_add(1, Ordering::Relaxed)
 }
 
+/// Which thread sent a compaction-queued note, so flush re-checks live ownership.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum QueuedNoteThread {
+    Local(SessionKey),
+    Remote(coordinators::RemoteThreadKey),
+}
+
 /// A thread note (`ghostex coordinator note`) that arrived while its coordinator was compacting.
 #[derive(Clone, Debug)]
 pub(super) struct QueuedCoordinatorNote {
     pub(super) seq: u64,
+    pub(super) thread: QueuedNoteThread,
     pub(super) message: String,
     pub(super) send_request_id: String,
 }
@@ -108,6 +116,7 @@ pub(super) enum NoteHold {
 /// Enqueues a thread note if `coordinator` is currently compacting.
 pub(super) fn enqueue_note_if_holding(
     coordinator: &SessionKey,
+    thread: QueuedNoteThread,
     message: String,
     send_request_id: String,
 ) -> NoteHold {
@@ -124,6 +133,7 @@ pub(super) fn enqueue_note_if_holding(
     }
     queued.push(QueuedCoordinatorNote {
         seq,
+        thread,
         message,
         send_request_id,
     });
@@ -590,6 +600,31 @@ impl CoordinatorCompactionTracker {
         if !notes.is_empty() {
             entry.released_notes.extend(notes);
             entry.released_notes.sort_by_key(|note| note.seq);
+        }
+    }
+
+    /// Moves a released note onto the thread's new coordinator after adoption. If that coordinator
+    /// is compacting, the note enters its compaction gate; otherwise it joins its released queue
+    /// (respecting [`MAX_QUEUED_NOTES_PER_COORDINATOR`]).
+    pub(super) fn reroute_note(
+        &mut self,
+        new_coordinator: &SessionKey,
+        note: QueuedCoordinatorNote,
+    ) {
+        match enqueue_note_if_holding(
+            new_coordinator,
+            note.thread.clone(),
+            note.message.clone(),
+            note.send_request_id.clone(),
+        ) {
+            NoteHold::Queued | NoteHold::Full => {}
+            NoteHold::NotHolding => {
+                let entry = self.entries.entry(new_coordinator.clone()).or_default();
+                if entry.released_notes.len() < MAX_QUEUED_NOTES_PER_COORDINATOR {
+                    entry.released_notes.push(note);
+                    entry.released_notes.sort_by_key(|item| item.seq);
+                }
+            }
         }
     }
 

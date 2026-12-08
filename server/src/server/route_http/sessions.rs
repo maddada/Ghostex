@@ -914,7 +914,8 @@ pub(super) async fn route_sessions_http(
         | "/api/coordinatorWork"
         | "/api/setMainCoordinator"
         | "/api/checkAgentSessionWrite"
-        | crate::coordinators::READ_REMOTE_THREAD_WAIT_ENDPOINT => {
+        | crate::coordinators::READ_REMOTE_THREAD_WAIT_ENDPOINT
+        | crate::coordinators::REPOINT_REMOTE_THREAD_ENDPOINT => {
             let path = endpoint.path.clone();
             // Which computer a check came from, said by gxserver, never by the caller: a thread on
             // another computer is found by it (coordinators/thread_messages.rs, GitHub #554), and a
@@ -923,6 +924,7 @@ pub(super) async fn route_sessions_http(
             if path == "/api/checkAgentSessionWrite"
                 || path == crate::coordinators::RENAME_THREAD_ENDPOINT
                 || path == crate::coordinators::READ_REMOTE_THREAD_WAIT_ENDPOINT
+                || path == crate::coordinators::REPOINT_REMOTE_THREAD_ENDPOINT
             {
                 if let Some(params) = body_json.get_mut("params").and_then(Value::as_object_mut) {
                     params.remove(crate::coordinators::SENDER_SERVER_ID_PARAM);
@@ -977,10 +979,12 @@ pub(super) async fn route_sessions_http(
         }
         path if crate::coordinators::REMOTE_THREAD_ENDPOINTS.contains(&path) => {
             let path = endpoint.path.clone();
-            handle_domain_http(
+            let mut moved_remote = None;
+            let mut result_value = None;
+            let response = handle_domain_http(
                 &state,
-                endpoint.path,
-                request_id,
+                endpoint.path.clone(),
+                request_id.clone(),
                 &body_json,
                 |repository, db, params, _| {
                     let output = crate::coordinators::handle_remote_thread_endpoint(
@@ -990,14 +994,53 @@ pub(super) async fn route_sessions_http(
                         &caller,
                         params,
                     )?;
-                    if let Some((project_id, session_id)) = &output.changed_coordinator {
-                        schedule_presentation_session_delta(
-                            &state, db, repository, project_id, session_id,
-                        )?;
+                    let mut delta_targets = Vec::new();
+                    if let Some(prev) = &output.previous_coordinator {
+                        delta_targets.push(prev.clone());
                     }
+                    if let Some(next) = &output.changed_coordinator {
+                        if !delta_targets.contains(next) {
+                            delta_targets.push(next.clone());
+                        }
+                    }
+                    if !delta_targets.is_empty() {
+                        for (project_id, session_id) in
+                            crate::coordinators::refresh_coordinator_panels(db, repository)
+                        {
+                            republish_session_chat(&state, &project_id, &session_id);
+                            if !delta_targets
+                                .iter()
+                                .any(|(p, s)| p == &project_id && s == &session_id)
+                            {
+                                delta_targets.push((project_id, session_id));
+                            }
+                        }
+                        for (project_id, session_id) in &delta_targets {
+                            schedule_presentation_session_delta(
+                                &state, db, repository, project_id, session_id,
+                            )?;
+                        }
+                    }
+                    moved_remote = output.moved_remote;
+                    result_value = Some(output.result.clone());
                     Ok(output.result)
                 },
-            )
+            );
+            if response.response.status().is_success() {
+                if let (Some(moved), Some(mut result)) = (moved_remote, result_value) {
+                    let synced =
+                        coordinator_remote_runtime::sync_moved_remote_thread_peer(moved).await;
+                    if let Some(obj) = result.as_object_mut() {
+                        obj.insert("peerSynced".to_string(), json!(synced));
+                    }
+                    return Ok(routed_json(
+                        Some(endpoint.path),
+                        StatusCode::OK,
+                        rpc_success(request_id, result),
+                    ));
+                }
+            }
+            response
         }
         "/api/readCoordinatorSetup" | "/api/setCoordinatorSetup" => {
             let path = endpoint.path.clone();

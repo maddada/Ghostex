@@ -446,9 +446,20 @@ pub fn remote_thread_view(thread: &RemoteThreadRecord) -> Value {
 }
 
 /// What an endpoint answered, plus the coordinator whose presentation changed.
+/// A remote thread whose coordinator changed locally, so its peer computer's
+/// `remoteCoordinatorThreadOf` runtime setting can be updated best-effort when reachable.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MovedRemoteThread {
+    pub key: RemoteThreadKey,
+    pub previous_coordinator: SessionKey,
+    pub coordinator: SessionKey,
+}
+
 pub struct RemoteThreadEndpointOutput {
     pub result: Value,
     pub changed_coordinator: Option<SessionKey>,
+    pub previous_coordinator: Option<SessionKey>,
+    pub moved_remote: Option<MovedRemoteThread>,
 }
 
 /*
@@ -501,6 +512,8 @@ pub fn handle_remote_thread_endpoint(
                     return Ok(RemoteThreadEndpointOutput {
                         result: json!({ "linked": false }),
                         changed_coordinator: None,
+                        previous_coordinator: None,
+                        moved_remote: None,
                     });
                 }
                 return Err(DomainStateError::not_found(
@@ -508,15 +521,18 @@ pub fn handle_remote_thread_endpoint(
                 ));
             }
             // A thread another coordinator already has stays its thread.
+            let mut previous_coordinator = None;
             if let Some(existing) = read_remote_thread(db, &key)? {
-                if existing.coordinator_key() != coordinator
-                    && !caller.has(crate::security::Capability::ManageAnyThreads)
-                {
-                    return Err(DomainStateError {
-                        code: "forbidden",
-                        message: "That session is already a thread of another coordinator."
-                            .to_string(),
-                    });
+                let existing_coord = existing.coordinator_key();
+                if existing_coord != coordinator {
+                    if !caller.has(crate::security::Capability::ManageAnyThreads) {
+                        return Err(DomainStateError {
+                            code: "forbidden",
+                            message: "That session is already a thread of another coordinator."
+                                .to_string(),
+                        });
+                    }
+                    previous_coordinator = Some(existing_coord);
                 }
             }
             link_remote_thread(
@@ -538,12 +554,19 @@ pub fn handle_remote_thread_endpoint(
                 text(params, "pageAsk").as_deref(),
                 &text(params, "title").unwrap_or_default(),
             );
+            let moved_remote = previous_coordinator.as_ref().map(|prev| MovedRemoteThread {
+                key: key.clone(),
+                previous_coordinator: prev.clone(),
+                coordinator: coordinator.clone(),
+            });
             Ok(RemoteThreadEndpointOutput {
                 result: json!({
                     "linked": true,
                     "globalRef": crate::ids::create_global_session_ref(&key.0, &key.1, &key.2),
                 }),
                 changed_coordinator: Some(coordinator),
+                previous_coordinator,
+                moved_remote,
             })
         }
         "/api/updateRemoteCoordinatorThread" => {
@@ -572,6 +595,8 @@ pub fn handle_remote_thread_endpoint(
             Ok(RemoteThreadEndpointOutput {
                 result: json!({ "updated": changed, "globalRef": thread.global_ref() }),
                 changed_coordinator: Some(thread.coordinator_key()),
+                previous_coordinator: None,
+                moved_remote: None,
             })
         }
         _ => {
@@ -587,6 +612,8 @@ pub fn handle_remote_thread_endpoint(
             Ok(RemoteThreadEndpointOutput {
                 result: json!({ "threads": threads.iter().map(remote_thread_view).collect::<Vec<_>>() }),
                 changed_coordinator: None,
+                previous_coordinator: None,
+                moved_remote: None,
             })
         }
     }

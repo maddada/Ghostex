@@ -880,6 +880,9 @@ fn peer_foreign_ref_keys(caller: &Principal, path: &str) -> &'static [&'static s
         crate::coordinators::THREAD_NOTE_ENDPOINT => &["projectId"],
         crate::coordinators::RENAME_THREAD_ENDPOINT
         | crate::coordinators::READ_REMOTE_THREAD_WAIT_ENDPOINT => &["coordinatorProjectId"],
+        crate::coordinators::REPOINT_REMOTE_THREAD_ENDPOINT => {
+            &["coordinatorProjectId", "previousCoordinatorProjectId"]
+        }
         "/api/checkAgentSessionWrite" | crate::session_chat_send::HELD_WITH_NEXT_ENDPOINT => {
             &["senderProjectId"]
         }

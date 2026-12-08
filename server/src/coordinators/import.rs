@@ -32,7 +32,9 @@ use super::records::{
     link_thread, list_threads_for, now_iso, read_coordinator, sql_error, CoordinatorRecord,
     SessionKey, STARTED_BY_COORDINATOR_KEY,
 };
-use super::remote_threads::{link_remote_thread, list_remote_threads_for, RemoteThreadKey};
+use super::remote_threads::{
+    link_remote_thread, list_remote_threads_for, MovedRemoteThread, RemoteThreadKey,
+};
 use super::state::{
     classify_thread_session, thread_needs_user_approval, ThreadProgress, ThreadState,
 };
@@ -91,7 +93,7 @@ pub(crate) fn run_coordinator_import(
     source_key: &SessionKey,
     dest_key: &SessionKey,
     options: &ImportOptions,
-) -> Result<(Value, Option<OldCoordinatorNote>), DomainStateError> {
+) -> Result<(Value, Option<OldCoordinatorNote>, Vec<MovedRemoteThread>), DomainStateError> {
     if source_key == dest_key {
         return Err(DomainStateError::bad_request(
             "Source and destination coordinators are the same session.",
@@ -333,6 +335,7 @@ pub(crate) fn run_coordinator_import(
     }
 
     let mut moved_remote_count = 0usize;
+    let mut moved_remote_threads: Vec<MovedRemoteThread> = Vec::new();
     for remote in list_remote_threads_for(db, source_key)? {
         if remote.resolved_at.is_some() {
             left_resolved_or_closed_count += 1;
@@ -392,6 +395,11 @@ pub(crate) fn run_coordinator_import(
                 remote.session_id.clone(),
             );
             link_remote_thread(db, &key, dest_key, &remote.task, &remote.title)?;
+            moved_remote_threads.push(MovedRemoteThread {
+                key,
+                previous_coordinator: source_key.clone(),
+                coordinator: dest_key.clone(),
+            });
         }
         moved_remote_count += 1;
         moved_threads.push(json!({
@@ -406,9 +414,9 @@ pub(crate) fn run_coordinator_import(
             "remote": true,
         }));
     }
-    if moved_remote_count > 0 {
+    if moved_remote_count > 0 && options.dry_run {
         warnings.push(format!(
-            "Moved {moved_remote_count} remote thread(s); their remote computer's stored peer tag still names {source_ref} until re-linked from that computer, so remote approval relay or peer rename may need a re-link there."
+            "Would move {moved_remote_count} remote thread(s); their remote computer's stored peer tag will be updated when reachable (offline peers keep {source_ref} until re-linked)."
         ));
     }
 
@@ -1084,7 +1092,7 @@ pub(crate) fn run_coordinator_import(
             "pending"
         },
     });
-    Ok((result, old_note))
+    Ok((result, old_note, moved_remote_threads))
 }
 
 /// Delivers the post-import handover note to the source coordinator without failing the import if

@@ -373,6 +373,43 @@ pub(crate) fn remote_rpc(computer: &ConnectedComputer, path: &str, params: Value
         .and_then(|(_, envelope)| envelope.get("result").cloned())
 }
 
+/// Best-effort peer sync after a remote thread moves from one local coordinator to another.
+/// Returns `true` when the remote computer answered OK (updated or already pointing at the new
+/// coordinator), and `false` cleanly when offline, waiting, lacking agent access, older (404), or
+/// when the remote session does not carry the previous coordinator ref.
+pub(crate) async fn sync_moved_remote_thread_peer(
+    moved: crate::coordinators::MovedRemoteThread,
+) -> bool {
+    let Some(computer) = crate::connected_computers::find(&moved.key.0)
+        .filter(|computer| computer.agent_access && computer.waiting.is_none())
+    else {
+        return false;
+    };
+    let key = moved.key.clone();
+    let params = json!({
+        "projectId": moved.key.1,
+        "sessionId": moved.key.2,
+        "previousCoordinatorProjectId": moved.previous_coordinator.0,
+        "previousCoordinatorSessionId": moved.previous_coordinator.1,
+        "coordinatorProjectId": moved.coordinator.0,
+        "coordinatorSessionId": moved.coordinator.1,
+    });
+    let synced = tokio::task::spawn_blocking(move || {
+        remote_rpc(
+            &computer,
+            crate::coordinators::REPOINT_REMOTE_THREAD_ENDPOINT,
+            params,
+        )
+        .is_some()
+    })
+    .await
+    .unwrap_or(false);
+    if synced {
+        crate::coordinators::note_remote_thread_read(&key, None);
+    }
+    synced
+}
+
 /// Remote page answers use the same request ID on every POST, including after a tunnel drops.
 pub(crate) async fn deliver_remote_page_answers(
     server_id: &str,

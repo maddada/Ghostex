@@ -18,7 +18,7 @@ use crate::session_chat_queue_runtime::SessionChatTranscriptGate;
 
 use super::coordinator_compaction::{
     enqueue_note_if_holding, run_coordinator_compaction, CompactionStart,
-    CoordinatorCompactionTracker, NoteHold, QueuedCoordinatorNote,
+    CoordinatorCompactionTracker, NoteHold, QueuedCoordinatorNote, QueuedNoteThread,
 };
 use super::coordinator_report_retry::{
     announce_round, clear_retry, init_report_retry, pause_for_outage, pause_for_usage_limit,
@@ -396,20 +396,139 @@ fn format_limit_resume_line(threads: &[ResumedThreadNotice]) -> String {
     }
 }
 
-fn ready_limit_resume_lines(now: i64) -> HashMap<SessionKey, (String, Vec<SessionKey>)> {
+enum NoteOwner {
+    SameCoordinator,
+    MovedTo(SessionKey),
+    UnownedOrResolved,
+    DbError,
+}
+
+fn live_note_owner(
+    db: &rusqlite::Connection,
+    thread: &QueuedNoteThread,
+    expected: &SessionKey,
+) -> NoteOwner {
+    let current = match thread {
+        QueuedNoteThread::Local((project_id, session_id)) => {
+            match coordinators::read_thread(db, project_id, session_id) {
+                Ok(Some(row)) if !row.is_resolved() && row.closed_with_coordinator_at.is_none() => {
+                    Some(row.coordinator_key())
+                }
+                Ok(_) => None,
+                Err(_) => return NoteOwner::DbError,
+            }
+        }
+        QueuedNoteThread::Remote(key) => match coordinators::read_remote_thread(db, key) {
+            Ok(Some(row)) if row.resolved_at.is_none() => Some(row.coordinator_key()),
+            Ok(_) => None,
+            Err(_) => return NoteOwner::DbError,
+        },
+    };
+    match current {
+        Some(owner) if owner == *expected => NoteOwner::SameCoordinator,
+        Some(owner) => NoteOwner::MovedTo(owner),
+        None => NoteOwner::UnownedOrResolved,
+    }
+}
+
+fn ready_limit_resume_lines(
+    db: &rusqlite::Connection,
+    now: i64,
+) -> HashMap<SessionKey, Vec<ResumedThreadNotice>> {
     let wait_ms = coordinators::test_scaled(LIMIT_RESUME_COALESCE_MS);
-    let Ok(pending) = limit_resumes_map().lock() else {
+    let thread_keys: Vec<SessionKey> = {
+        let Ok(pending) = limit_resumes_map().lock() else {
+            return HashMap::new();
+        };
+        if pending.is_empty() {
+            return HashMap::new();
+        }
+        let mut keys = Vec::new();
+        for batch in pending.values() {
+            for thread in &batch.threads {
+                if !keys.contains(&thread.key) {
+                    keys.push(thread.key.clone());
+                }
+            }
+        }
+        keys
+    };
+    // Re-check live thread ownership outside the mutex so SQLite I/O never blocks other callers.
+    let mut owners: HashMap<SessionKey, Option<SessionKey>> = HashMap::new();
+    for key in thread_keys {
+        if let Ok(record) = coordinators::read_thread(db, &key.0, &key.1) {
+            let live_owner = record
+                .filter(|row| !row.is_resolved() && row.closed_with_coordinator_at.is_none())
+                .map(|row| row.coordinator_key());
+            owners.insert(key, live_owner);
+        }
+    }
+    let Ok(mut pending) = limit_resumes_map().lock() else {
         return HashMap::new();
     };
+    let mut moved: Vec<(SessionKey, i64, ResumedThreadNotice)> = Vec::new();
+    for (bucket_coord, batch) in pending.iter_mut() {
+        let first_at = batch.first_at;
+        let mut kept = Vec::with_capacity(batch.threads.len());
+        for notice in std::mem::take(&mut batch.threads) {
+            match owners.get(&notice.key) {
+                Some(Some(owner)) if owner == bucket_coord => kept.push(notice),
+                Some(Some(owner)) => moved.push((owner.clone(), first_at, notice)),
+                Some(None) => {}
+                None => kept.push(notice),
+            }
+        }
+        batch.threads = kept;
+    }
+    for (new_coord, first_at, notice) in moved {
+        let batch = pending
+            .entry(new_coord)
+            .or_insert_with(|| PendingLimitResume {
+                first_at,
+                threads: Vec::new(),
+            });
+        batch.first_at = batch.first_at.min(first_at);
+        if !batch
+            .threads
+            .iter()
+            .any(|existing| existing.key == notice.key)
+        {
+            batch.threads.push(notice);
+        }
+    }
+    pending.retain(|_, batch| !batch.threads.is_empty());
     pending
         .iter()
         .filter(|(_, batch)| !batch.threads.is_empty() && now - batch.first_at >= wait_ms)
-        .map(|(coordinator, batch)| {
-            let line = format_limit_resume_line(&batch.threads);
-            let keys = batch.threads.iter().map(|t| t.key.clone()).collect();
-            (coordinator.clone(), (line, keys))
-        })
+        .map(|(coordinator, batch)| (coordinator.clone(), batch.threads.clone()))
         .collect()
+}
+
+fn requeue_limit_resume_threads(moved: Vec<(SessionKey, ResumedThreadNotice)>, now: i64) {
+    let mut wake_coords = Vec::new();
+    if let Ok(mut pending) = limit_resumes_map().lock() {
+        for (new_coord, notice) in moved {
+            let batch = pending
+                .entry(new_coord.clone())
+                .or_insert_with(|| PendingLimitResume {
+                    first_at: now,
+                    threads: Vec::new(),
+                });
+            if !batch
+                .threads
+                .iter()
+                .any(|existing| existing.key == notice.key)
+            {
+                batch.threads.push(notice);
+            }
+            if !wake_coords.contains(&new_coord) {
+                wake_coords.push(new_coord);
+            }
+        }
+    }
+    for coord in wake_coords {
+        crate::server::request_report_retry(&coord);
+    }
 }
 
 fn ack_limit_resume_threads(coordinator: &SessionKey, delivered_keys: &[SessionKey]) {
@@ -435,7 +554,7 @@ struct Delivery {
     /// The network is back: said first (`follow_network`).
     back_line: Option<String>,
     /// Threads that resumed automatically after a usage-limit reset: said once per burst.
-    limit_resume_line: Option<(String, Vec<SessionKey>)>,
+    limit_resume_threads: Vec<ResumedThreadNotice>,
 }
 
 #[derive(Default)]
@@ -862,7 +981,7 @@ fn supervise(
         for coordinator in memory.compactions.coordinators_with_ready_notes() {
             pending.entry(coordinator).or_default();
         }
-        let deliveries = collect_deliveries(state, repository, memory, pending, now);
+        let deliveries = collect_deliveries(state, db, repository, memory, pending, now);
         return TickOutput {
             deliveries,
             compactions,
@@ -1274,7 +1393,7 @@ fn supervise(
     for coordinator in memory.compactions.coordinators_with_ready_notes() {
         pending.entry(coordinator).or_default();
     }
-    let deliveries = collect_deliveries(state, repository, memory, pending, now);
+    let deliveries = collect_deliveries(state, db, repository, memory, pending, now);
     TickOutput {
         deliveries,
         compactions,
@@ -1330,12 +1449,13 @@ fn is_urgent_report(report: &PendingReport, turns: &HashMap<SessionKey, TurnRead
 
 fn collect_deliveries(
     state: &AppState,
+    db: &rusqlite::Connection,
     repository: &DomainRepository<'_>,
     memory: &mut SupervisorMemory,
     mut pending: std::collections::BTreeMap<SessionKey, Vec<PendingReport>>,
     now: i64,
 ) -> Vec<Delivery> {
-    let mut limit_resumes = ready_limit_resume_lines(now);
+    let mut limit_resumes = ready_limit_resume_lines(db, now);
     for coordinator in limit_resumes.keys() {
         pending.entry(coordinator.clone()).or_default();
     }
@@ -1422,7 +1542,24 @@ fn collect_deliveries(
         } else {
             memory.compactions.take_ready_queue(&coordinator)
         };
-        let mut items: Vec<DeliveryItem> = queued_notes
+        let mut rerouted_coords = Vec::new();
+        let mut filtered_notes = Vec::with_capacity(queued_notes.len());
+        for note in queued_notes {
+            match live_note_owner(db, &note.thread, &coordinator) {
+                NoteOwner::SameCoordinator | NoteOwner::DbError => filtered_notes.push(note),
+                NoteOwner::MovedTo(new_coord) => {
+                    memory.compactions.reroute_note(&new_coord, note);
+                    if !rerouted_coords.contains(&new_coord) {
+                        rerouted_coords.push(new_coord);
+                    }
+                }
+                NoteOwner::UnownedOrResolved => {}
+            }
+        }
+        for target in rerouted_coords {
+            crate::server::request_report_retry(&target);
+        }
+        let mut items: Vec<DeliveryItem> = filtered_notes
             .into_iter()
             .map(DeliveryItem::Note)
             .chain(reports.into_iter().map(|report| {
@@ -1434,22 +1571,25 @@ fn collect_deliveries(
             }))
             .collect();
         items.sort_by_key(DeliveryItem::seq);
-        memory.in_flight.insert(coordinator.clone());
         let back_line = if holding {
             None
         } else {
             memory.back_lines.get(&coordinator).cloned()
         };
-        let limit_resume_line = if holding {
-            None
+        let limit_resume_threads = if holding {
+            Vec::new()
         } else {
-            limit_resumes.remove(&coordinator)
+            limit_resumes.remove(&coordinator).unwrap_or_default()
         };
+        if items.is_empty() && back_line.is_none() && limit_resume_threads.is_empty() {
+            continue;
+        }
+        memory.in_flight.insert(coordinator.clone());
         deliveries.push(Delivery {
             coordinator,
             items,
             back_line,
-            limit_resume_line,
+            limit_resume_threads,
         });
     }
     deliveries
@@ -1695,9 +1835,37 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
             memory.back_lines.remove(&coordinator);
         }
     }
-    if !coordinator_open {
-        if let Some((_, keys)) = delivery.limit_resume_line.as_ref() {
-            ack_limit_resume_threads(&coordinator, keys);
+    if !coordinator_open && !delivery.limit_resume_threads.is_empty() {
+        let keys: Vec<SessionKey> = delivery
+            .limit_resume_threads
+            .iter()
+            .map(|thread| thread.key.clone())
+            .collect();
+        let check_state = state.clone();
+        let expected = coordinator.clone();
+        let candidates = delivery.limit_resume_threads.clone();
+        let moved = tokio::task::spawn_blocking(move || {
+            let Ok(db) = open_gxserver_database(&check_state.paths) else {
+                return Vec::new();
+            };
+            candidates
+                .into_iter()
+                .filter_map(|notice| {
+                    let row =
+                        coordinators::read_thread(&db, &notice.key.0, &notice.key.1).ok()??;
+                    if row.is_resolved() || row.closed_with_coordinator_at.is_some() {
+                        return None;
+                    }
+                    let owner = row.coordinator_key();
+                    (owner != expected).then_some((owner, notice))
+                })
+                .collect()
+        })
+        .await
+        .unwrap_or_default();
+        ack_limit_resume_threads(&coordinator, &keys);
+        if !moved.is_empty() {
+            requeue_limit_resume_threads(moved, now_ms());
         }
     }
     if let Some(line) = delivery.back_line.filter(|_| coordinator_open) {
@@ -1723,28 +1891,72 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
             Err(_) => failed = true,
         }
     }
-    if !failed {
-        if let Some((line, keys)) = delivery.limit_resume_line.filter(|_| coordinator_open) {
-            let ledger_key = (coordinator.clone(), line.clone());
-            let send_request_id = memory
-                .lock()
-                .map(|mut memory| {
-                    memory
-                        .report_send_ids
-                        .entry(ledger_key.clone())
-                        .or_insert_with(|| Uuid::new_v4().to_string())
-                        .clone()
-                })
-                .unwrap_or_else(|_| Uuid::new_v4().to_string());
-            match send_to_coordinator(&state, &coordinator, &line, &send_request_id).await {
-                Ok(()) => {
-                    delivered_any = true;
-                    if let Ok(mut memory) = memory.lock() {
-                        memory.report_send_ids.remove(&ledger_key);
+    if !failed && coordinator_open && !delivery.limit_resume_threads.is_empty() {
+        let check_state = state.clone();
+        let expected = coordinator.clone();
+        let candidates = delivery.limit_resume_threads;
+        let checked = tokio::task::spawn_blocking(move || {
+            let db = open_gxserver_database(&check_state.paths).ok()?;
+            let mut still_mine = Vec::new();
+            let mut moved = Vec::new();
+            let mut stale_keys = Vec::new();
+            for notice in candidates {
+                match coordinators::read_thread(&db, &notice.key.0, &notice.key.1) {
+                    Ok(Some(row))
+                        if !row.is_resolved() && row.closed_with_coordinator_at.is_none() =>
+                    {
+                        let owner = row.coordinator_key();
+                        if owner == expected {
+                            still_mine.push(notice);
+                        } else {
+                            stale_keys.push(notice.key.clone());
+                            moved.push((owner, notice));
+                        }
                     }
-                    ack_limit_resume_threads(&coordinator, &keys);
+                    Ok(_) => stale_keys.push(notice.key),
+                    Err(_) => return None,
                 }
-                Err(_) => failed = true,
+            }
+            Some((still_mine, moved, stale_keys))
+        })
+        .await
+        .ok()
+        .flatten();
+        match checked {
+            None => failed = true,
+            Some((still_mine, moved, stale_keys)) => {
+                if !stale_keys.is_empty() {
+                    ack_limit_resume_threads(&coordinator, &stale_keys);
+                }
+                if !moved.is_empty() {
+                    requeue_limit_resume_threads(moved, now_ms());
+                }
+                if !still_mine.is_empty() {
+                    let line = format_limit_resume_line(&still_mine);
+                    let keys: Vec<SessionKey> =
+                        still_mine.iter().map(|thread| thread.key.clone()).collect();
+                    let ledger_key = (coordinator.clone(), line.clone());
+                    let send_request_id = memory
+                        .lock()
+                        .map(|mut memory| {
+                            memory
+                                .report_send_ids
+                                .entry(ledger_key.clone())
+                                .or_insert_with(|| Uuid::new_v4().to_string())
+                                .clone()
+                        })
+                        .unwrap_or_else(|_| Uuid::new_v4().to_string());
+                    match send_to_coordinator(&state, &coordinator, &line, &send_request_id).await {
+                        Ok(()) => {
+                            delivered_any = true;
+                            if let Ok(mut memory) = memory.lock() {
+                                memory.report_send_ids.remove(&ledger_key);
+                            }
+                            ack_limit_resume_threads(&coordinator, &keys);
+                        }
+                        Err(_) => failed = true,
+                    }
+                }
             }
         }
     }
@@ -1763,6 +1975,39 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
     while let Some(item) = item_iter.next() {
         let (report_seq, report) = match item {
             DeliveryItem::Note(note) => {
+                let owner = {
+                    let check_state = state.clone();
+                    let note_thread = note.thread.clone();
+                    let expected = coordinator.clone();
+                    tokio::task::spawn_blocking(move || {
+                        match open_gxserver_database(&check_state.paths) {
+                            Ok(db) => live_note_owner(&db, &note_thread, &expected),
+                            Err(_) => NoteOwner::DbError,
+                        }
+                    })
+                    .await
+                    .unwrap_or(NoteOwner::DbError)
+                };
+                match owner {
+                    NoteOwner::SameCoordinator => {}
+                    NoteOwner::MovedTo(new_coord) => {
+                        if let Ok(mut memory) = memory.lock() {
+                            memory.compactions.reroute_note(&new_coord, note);
+                        }
+                        crate::server::request_report_retry(&new_coord);
+                        continue;
+                    }
+                    NoteOwner::UnownedOrResolved => continue,
+                    NoteOwner::DbError => {
+                        unattempted_notes.push(note);
+                        failed = true;
+                        failed_in_a_row += 1;
+                        if failed_in_a_row >= 2 {
+                            break;
+                        }
+                        continue;
+                    }
+                }
                 match send_to_coordinator(
                     &state,
                     &coordinator,
@@ -3658,7 +3903,7 @@ pub(crate) async fn handle_import_coordinator_work_http(
     })
     .await;
 
-    let (mut result, old_note) = match run_result {
+    let (mut result, old_note, moved_remote_threads) = match run_result {
         Ok(Ok(outcome)) => outcome,
         Ok(Err(error)) => return fail(error),
         Err(error) => {
@@ -3668,6 +3913,47 @@ pub(crate) async fn handle_import_coordinator_work_http(
             })
         }
     };
+    if !moved_remote_threads.is_empty() {
+        let mut synced_count = 0usize;
+        let mut unsynced_refs = Vec::new();
+        for moved in moved_remote_threads {
+            let thread_ref =
+                crate::ids::create_global_session_ref(&moved.key.0, &moved.key.1, &moved.key.2);
+            let synced =
+                super::coordinator_remote_runtime::sync_moved_remote_thread_peer(moved).await;
+            if synced {
+                synced_count += 1;
+            } else {
+                unsynced_refs.push(thread_ref.clone());
+            }
+            if let Some(threads) = result.get_mut("threads").and_then(Value::as_array_mut) {
+                for entry in threads {
+                    if entry.get("ref").and_then(Value::as_str) == Some(thread_ref.as_str()) {
+                        if let Some(obj) = entry.as_object_mut() {
+                            obj.insert("peerSynced".to_string(), json!(synced));
+                        }
+                    }
+                }
+            }
+        }
+        result["remotePeersSynced"] = json!(synced_count);
+        result["remotePeersUnsynced"] = json!(unsynced_refs.len());
+        if !unsynced_refs.is_empty() {
+            let source_ref = result
+                .pointer("/from/globalRef")
+                .and_then(Value::as_str)
+                .unwrap_or("the previous coordinator")
+                .to_string();
+            let warning = format!(
+                "Could not update peer tag on {} moved remote thread(s) ({}); their remote computer still names {source_ref} until reachable and re-linked.",
+                unsynced_refs.len(),
+                unsynced_refs.join(", "),
+            );
+            if let Some(warnings) = result.get_mut("warnings").and_then(Value::as_array_mut) {
+                warnings.push(Value::String(warning));
+            }
+        }
+    }
     if let Some(note) = old_note {
         let status = coordinators::deliver_old_coordinator_note(state, note).await;
         result["oldCoordinatorNotified"] = json!(status);
@@ -3779,6 +4065,12 @@ pub(crate) async fn handle_send_coordinator_thread_note_http(
         }
     }
 
+    let note_thread = match &peer_server {
+        Some(server_id) => {
+            QueuedNoteThread::Remote((server_id.clone(), project_id.clone(), session_id.clone()))
+        }
+        None => QueuedNoteThread::Local((project_id.clone(), session_id.clone())),
+    };
     let db_state = state.clone();
     let db_project = project_id.clone();
     let db_session = session_id.clone();
@@ -3923,7 +4215,12 @@ pub(crate) async fn handle_send_coordinator_thread_note_http(
     let body_text = coordinators::note_report_body(&note);
     let message = agent_message(&sender, &body_text);
     let send_request_id = Uuid::new_v4().to_string();
-    let hold = enqueue_note_if_holding(&coordinator_key, message.clone(), send_request_id.clone());
+    let hold = enqueue_note_if_holding(
+        &coordinator_key,
+        note_thread,
+        message.clone(),
+        send_request_id.clone(),
+    );
     if hold == NoteHold::Full {
         return fail(DomainStateError {
             code: "tooManyNotes",
