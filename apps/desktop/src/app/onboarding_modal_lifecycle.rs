@@ -458,9 +458,6 @@ impl GhostexGpuiApp {
                 let has_projects = self.gpui_onboarding_has_projects(cx);
                 self.complete_first_launch_setup();
                 self.close_gpui_onboarding_window(cx);
-                // "Ghostex in one minute" follows once what opens next has closed
-                // (CDXC:ExplainGhostex 2026-12-08 in window/ghostex_tour_modal.rs).
-                self.queue_ghostex_tour_after_setup();
                 // The devices page's switches: Connect a Device (CDXC:RemotePairing 2026-11-10 in
                 // window/connect_device_modal.rs) and Settings > Remote's Add a computer, each waiting
                 // for the first reply (os_integration/first_run_onboarding.rs).

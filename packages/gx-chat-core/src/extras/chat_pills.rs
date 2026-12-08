@@ -76,7 +76,7 @@ pub fn pill_dots(working: u64, approval: u64, question: u64) -> Vec<PillDot> {
     .collect()
 }
 
-/// The pills' hover lines (`ChatPill::hint`, CDXC:ExplainGhostex 2026-12-08 in document/panels.rs).
+/// The pills' hover lines (`ChatPill::hint`, CDXC:ExplainGhostex 2026-12-09 in document/panels.rs).
 const RESOURCES_HINT: &str = "Pages, forms and questions agents made in this chat.";
 const WORKERS_HINT: &str = "Agents this coordinator runs for you.";
 const SUBAGENTS_HINT: &str = "Helpers this agent started for one task.";

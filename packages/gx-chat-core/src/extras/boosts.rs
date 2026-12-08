@@ -1071,7 +1071,7 @@ pub fn document(state: &ChatState, allow_hint: bool) -> Value {
             "label": "Boost",
             "ariaLabel": "Boosts: add one to your message",
             // The hover text and the line atop the phone's Boosts sheet (CDXC:ExplainGhostex
-            // 2026-12-08 in document/panels.rs).
+            // 2026-12-09 in document/panels.rs).
             "hint": MENU_PILL_HINT,
             "active": !in_draft.is_empty(),
         },

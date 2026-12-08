@@ -343,7 +343,7 @@ impl NativeChatView {
         let active = pill["active"] == true;
         let bounds: Rc<Cell<Bounds<Pixels>>> = self.boost_pill_bounds.clone();
         let measured = bounds.clone();
-        // What Boosts are, from the core (CDXC:ExplainGhostex 2026-12-08 in gx-chat-core
+        // What Boosts are, from the core (CDXC:ExplainGhostex 2026-12-09 in gx-chat-core
         // document/panels.rs).
         let hint = text(pill, "hint");
         Some(

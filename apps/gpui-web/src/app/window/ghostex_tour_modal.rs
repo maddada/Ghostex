@@ -1,1 +1,0 @@
-../../../../desktop/src/app/window/ghostex_tour_modal.rs

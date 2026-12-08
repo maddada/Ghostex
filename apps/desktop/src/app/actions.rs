@@ -551,11 +551,6 @@ pub(crate) struct RunGpuiTitlebarHelpQuestion {
     pub(crate) question_index: u64,
 }
 
-/// Help's "Ghostex in one minute" row: opens the tour (app/ghostex_tour.rs).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Action)]
-#[action(namespace = ghostex_gpui, no_json)]
-pub(crate) struct OpenGpuiGhostexTour;
-
 /// A row of the top bar's Updates list: Update all, or open Settings > Updates.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Action)]
 #[action(namespace = ghostex_gpui, no_json)]

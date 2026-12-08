@@ -476,12 +476,6 @@ impl Render for GpuiTitlebarPopupWindow {
                     });
                 },
             ))
-            .on_action(cx.listener(|this, _: &OpenGpuiGhostexTour, window, cx| {
-                this.update_main_window(cx, move |app, _main_window, cx| {
-                    app.open_ghostex_tour(cx);
-                });
-                this.close_from_popup_window(window, cx);
-            }))
             .on_action(
                 cx.listener(|this, action: &RunGpuiTitlebarHelpQuestion, window, cx| {
                     let question_index = action.question_index as usize;

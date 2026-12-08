@@ -109,8 +109,10 @@ pub struct ChatPill {
     /// of the phone's sheet for it. Empty for a pill with nothing to explain; a renderer that does
     /// not know the field keeps its old tooltip.
     ///
-    /// CDXC:ExplainGhostex 2026-12-08 DECISION:
-    /// The user picked "Hover text and a one-page tour" on the explain-the-app page: new users met
+    /// CDXC:ExplainGhostex 2026-12-09 DECISION:
+    /// The user picked "Hover text and a one-page tour" on the explain-the-app page; on 2026-12-09
+    /// they removed the tour ("We can add this back later as part of the onboarding") and kept the
+    /// hover text. New users met
     /// Autopilot, Boost and the other chat-box pills with no word on what they do. Each of them
     /// (Autopilot, Workers, Resources, Subagents, Background; Boost's is in `extras::boosts`)
     /// says what it does on hover, and the phone shows the same line at the top of its sheet.
