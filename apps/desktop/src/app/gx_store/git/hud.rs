@@ -170,7 +170,7 @@ impl GhostexGpuiApp {
             Err(ScopeMiss::Unknown) => self.git_toast(
                 GitToastLevel::Warning,
                 "Git unavailable",
-                ToastOptions::described("No active gxserver project is available."),
+                ToastOptions::described("Pick a project in the sidebar first."),
                 cx,
             ),
         }
@@ -350,7 +350,7 @@ impl GhostexGpuiApp {
                     self.git_toast(
                         GitToastLevel::Error,
                         "Could not refresh Git state",
-                        ToastOptions::described("gxserver could not inspect the selected project."),
+                        ToastOptions::described("Git info didn't load. Try again in a moment."),
                         cx,
                     );
                 }

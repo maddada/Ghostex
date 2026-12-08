@@ -158,7 +158,7 @@ impl GhostexGpuiApp {
                 this.dispatch_gpui_app_modal_toast(
                     "warning",
                     "Recent Projects unavailable",
-                    "The project could not be updated through gxserver.",
+                    "Try again in a moment.",
                     cx,
                 );
             });

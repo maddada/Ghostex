@@ -486,7 +486,7 @@ impl GhostexGpuiApp {
                 if let Err(message) = result {
                     this.dispatch_gpui_app_modal_toast(
                         "warning",
-                        "Could not reveal the exported transcript",
+                        "Couldn't show the saved chat",
                         &message,
                         cx,
                     );

@@ -247,12 +247,7 @@ impl GhostexGpuiApp {
             Ok(inserted) => inserted,
             Err(message) => {
                 self.cancel_sidebar_focus_border_handoff();
-                self.dispatch_gpui_app_modal_toast(
-                    "warning",
-                    "Session attach unavailable",
-                    message,
-                    cx,
-                );
+                self.dispatch_gpui_app_modal_toast("warning", "Terminal didn't open", message, cx);
                 return false;
             }
         };
@@ -319,12 +314,7 @@ impl GhostexGpuiApp {
         let (pane_id, session_id) = match result {
             Ok(inserted) => inserted,
             Err(message) => {
-                self.dispatch_gpui_app_modal_toast(
-                    "warning",
-                    "Session attach unavailable",
-                    message,
-                    cx,
-                );
+                self.dispatch_gpui_app_modal_toast("warning", "Terminal didn't open", message, cx);
                 return false;
             }
         };

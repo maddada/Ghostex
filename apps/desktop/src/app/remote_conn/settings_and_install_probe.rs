@@ -337,7 +337,7 @@ impl GhostexGpuiApp {
             self.dispatch_gpui_app_modal_toast(
                 "warning",
                 "SSH password not saved",
-                "The remote machine changed before GPUI could update its saved password.",
+                "Enter the password again.",
                 cx,
             );
             return;
@@ -430,7 +430,7 @@ impl GhostexGpuiApp {
             self.dispatch_gpui_app_modal_toast(
                 "warning",
                 gpui_remote_machine_password_failure_title(has_password),
-                "The remote machine changed before GPUI could update its saved password.",
+                "Enter the password again.",
                 cx,
             );
             return;

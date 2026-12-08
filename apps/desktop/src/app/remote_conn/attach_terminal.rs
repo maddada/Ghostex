@@ -35,7 +35,7 @@ impl GhostexGpuiApp {
             self.dispatch_gpui_app_modal_toast(
                 "warning",
                 "Remote action unavailable",
-                "Reconnect the remote machine before using its sessions.",
+                "Reconnect that computer from the sidebar, then try again.",
                 cx,
             );
             return false;
@@ -45,7 +45,7 @@ impl GhostexGpuiApp {
             self.dispatch_gpui_app_modal_toast(
                 "warning",
                 "Remote action unavailable",
-                "Reconnect the remote machine before using its sessions.",
+                "Reconnect that computer from the sidebar, then try again.",
                 cx,
             );
             return false;
@@ -58,7 +58,7 @@ impl GhostexGpuiApp {
             self.dispatch_gpui_app_modal_toast(
                 "warning",
                 "Remote action unavailable",
-                "The saved remote machine is missing required SSH settings.",
+                "This computer's connection details are missing. Add them in Settings > Remote, then try again.",
                 cx,
             );
             return false;

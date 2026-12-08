@@ -73,7 +73,7 @@ impl GhostexGpuiApp {
                 Ok(true) => this.dispatch_gpui_app_modal_toast(
                     "info",
                     "Close After Done enabled",
-                    "Closes after Done stays visible for 3m.",
+                    "The terminal closes 3 minutes after it finishes.",
                     cx,
                 ),
                 Ok(false) => {

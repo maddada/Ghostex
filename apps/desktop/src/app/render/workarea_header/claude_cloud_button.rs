@@ -269,7 +269,7 @@ impl GhostexGpuiApp {
                 let _ = this.update(cx, |this, cx| {
                     this.dispatch_gpui_workspace_action_toast(
                         "warning",
-                        "Could not change the session's account",
+                        "Account not changed",
                         &error,
                         cx,
                     );

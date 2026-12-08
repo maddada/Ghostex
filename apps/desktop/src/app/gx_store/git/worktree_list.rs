@@ -105,7 +105,7 @@ impl GhostexGpuiApp {
             (None, None, None) => self
                 .git_active_scoped_project_id()
                 .filter(|id| !id.starts_with("remote:"))
-                .ok_or_else(|| "No active gxserver project is available.".to_string())?,
+                .ok_or_else(|| "Pick a project in the sidebar first.".to_string())?,
             (None, id, path) => {
                 return Err(format!(
                     "Project {} is not registered with gxserver. Close this dialog and open it again from the project header.",
@@ -116,7 +116,7 @@ impl GhostexGpuiApp {
         self.git_scope_for_project(&project_id)
             .map_err(|miss| match miss {
                 ScopeMiss::RemoteUnavailable | ScopeMiss::Unknown => {
-                    "No active gxserver project is available.".to_string()
+                    "Pick a project in the sidebar first.".to_string()
                 }
             })
     }

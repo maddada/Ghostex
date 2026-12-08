@@ -357,7 +357,7 @@ impl GhostexGpuiApp {
                             ghostex_gx_core::git_menu::GitToastLevel::Warning,
                             "Remote agent prompt failed",
                             super::toasts::ToastOptions::described(
-                                "The remote gxserver could not start that agent session or deliver its prompt.",
+                                "The agent didn't start on that computer. Try again.",
                             ),
                             cx,
                         );

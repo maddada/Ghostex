@@ -1919,8 +1919,12 @@ impl NativeChatView {
                 Some("toast") => {
                     let message = request["params"]["message"].as_str().unwrap_or_default().to_string();
                     if !message.is_empty() {
-                        let level = if request["params"]["level"] == "error" { "error" } else { "info" };
-                        cx.emit(NativeChatEvent::Host(json!({"type": "toast", "level": level, "title": message})));
+                        let level = match request["params"]["level"].as_str() {
+                            Some(level @ ("error" | "warning" | "success")) => level,
+                            _ => "info",
+                        };
+                        let (title, description) = ghostex_gx_chat_core::session::error_card::toast_title_and_detail(&message);
+                        cx.emit(NativeChatEvent::Host(json!({"type": "toast", "level": level, "title": title, "description": description})));
                     }
                 }
                 Some("dictationInserted") => self.dictation_inserted(&request["params"], cx),

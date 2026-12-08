@@ -701,7 +701,10 @@ pub fn rpc_settled(
         state.core.request_publish();
         return Some(vec![Effect::Toast {
             level: "error".to_string(),
-            message: format!("Couldn't mark it unread: {message}"),
+            message: crate::session::error_card::failure_toast_message(
+                "Not marked unread",
+                message,
+            ),
         }]);
     }
     if let Some(id) = opened {
@@ -722,20 +725,20 @@ pub fn rpc_settled(
     };
     let what = if let Some(id) = star {
         state.questions.later.starring.remove(&id);
-        "change the page's star"
+        "Star not changed"
     } else if let Some(id) = marked {
         state.questions.later.pending.remove(&id);
-        "change For later"
+        "For later not changed"
     } else {
         if let Some(id) = removed {
             state.questions.later.removing.remove(&id);
         }
-        "remove the question"
+        "Question not removed"
     };
     state.core.request_publish();
     Some(vec![Effect::Toast {
         level: "error".to_string(),
-        message: format!("Couldn't {what}: {message}"),
+        message: crate::session::error_card::failure_toast_message(what, message),
     }])
 }
 

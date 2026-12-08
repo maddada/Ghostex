@@ -354,7 +354,7 @@ impl GhostexGpuiApp {
                 let _ = this.update(cx, |this, cx| {
                     this.show_gpui_gxserver_bootstrap_toast(
                         "error",
-                        "WSL gxserver unavailable",
+                        "Ghostex's Linux part didn't start",
                         &message,
                         true,
                         cx,

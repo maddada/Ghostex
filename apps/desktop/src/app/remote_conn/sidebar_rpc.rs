@@ -92,7 +92,7 @@ impl GhostexGpuiApp {
                 self.dispatch_gpui_app_modal_toast(
                     "warning",
                     "Remote action unavailable",
-                    "Reconnect the remote machine before using its sessions.",
+                    "Reconnect that computer from the sidebar, then try again.",
                     cx,
                 );
             }
@@ -139,7 +139,7 @@ impl GhostexGpuiApp {
                     this.dispatch_gpui_app_modal_toast(
                         "warning",
                         "Remote action failed",
-                        "The remote gxserver action did not complete.",
+                        "It didn't finish on that computer. Try again.",
                         cx,
                     );
                 }

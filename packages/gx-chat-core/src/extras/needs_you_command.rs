@@ -338,15 +338,14 @@ pub fn settle_rpc(
             Some(Vec::new())
         }
         Err(message) => {
-            let clean = if message.trim().is_empty() {
+            let clean = crate::session::error_card::failure_toast_message(
                 if is_stop {
-                    "Could not stop the command.".to_string()
+                    "Command not stopped"
                 } else {
-                    "Could not start the command.".to_string()
-                }
-            } else {
-                message
-            };
+                    "Command didn't start"
+                },
+                &message,
+            );
             if !is_stop {
                 state.extras.panels.command_runs.insert(
                     key,

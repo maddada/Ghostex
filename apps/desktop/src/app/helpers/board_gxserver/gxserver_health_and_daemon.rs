@@ -98,7 +98,7 @@ fn gpui_gxserver_rpc_result_after(
 }
 
 /// CDXC:ServerApi 2026-09-28 WHY:
-/// Every refusal here surfaced as "gxserver request failed with HTTP 503." in toasts such as "Session attach unavailable", hiding the reason gxserver sent (a wmx timeout, a missing project folder, a session that could not be woken). gxserver's `{ok:false, error:<code>, message}` envelope carries that reason as plain user-facing text, so show it and keep the status line only as the fallback.
+/// Every refusal here surfaced as "gxserver request failed with HTTP 503." in toasts such as "Terminal didn't open", hiding the reason gxserver sent (a wmx timeout, a missing project folder, a session that could not be woken). gxserver's `{ok:false, error:<code>, message}` envelope carries that reason as plain user-facing text, so show it and keep the status line only as the fallback.
 fn gpui_gxserver_rpc_error_message(status_code: u16, body: &str) -> String {
     serde_json::from_str::<serde_json::Value>(body)
         .ok()

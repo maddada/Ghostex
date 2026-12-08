@@ -229,7 +229,7 @@ impl GhostexGpuiApp {
             self.dispatch_gpui_workspace_action_toast(
                 "warning",
                 "Image paste unavailable",
-                "The saved remote machine is missing required SSH settings.",
+                "This computer's connection details are missing. Add them in Settings > Remote, then try again.",
                 cx,
             );
             return true;

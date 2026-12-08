@@ -150,8 +150,8 @@ impl GhostexGpuiApp {
     ) {
         self.dispatch_gpui_workspace_action_toast(
             "info",
-            "Bringing the session to this computer…",
-            "Ghostex makes a new worktree and continues the session there.",
+            "Bringing the chat to this computer…",
+            "It continues in a new copy of the project.",
             cx,
         );
         let params = json!({
@@ -176,7 +176,7 @@ impl GhostexGpuiApp {
                 }
                 Err(error) => this.dispatch_gpui_workspace_action_toast(
                     "warning",
-                    "Could not bring the session to this computer",
+                    "Chat not brought here",
                     &error.message,
                     cx,
                 ),

@@ -269,15 +269,11 @@ fn settle_fork_bring_back(
     Some(match outcome {
         RpcOutcome::Ok { .. } => Effect::Toast {
             level: "info".to_string(),
-            message: "Brought back to the parent session.".to_string(),
+            message: "Brought back. Its new messages are in the chat it came from now.".to_string(),
         },
         RpcOutcome::Err { message, .. } => Effect::Toast {
             level: "error".to_string(),
-            message: if message.trim().is_empty() {
-                "Could not bring back to the parent session.".to_string()
-            } else {
-                message.clone()
-            },
+            message: crate::session::error_card::failure_toast_message("Not brought back", message),
         },
     })
 }

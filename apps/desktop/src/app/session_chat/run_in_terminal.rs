@@ -34,7 +34,7 @@ impl GhostexGpuiApp {
                 self.dispatch_gpui_app_modal_toast(
                     "warning",
                     "Could not run the command",
-                    "This chat's session is not open.",
+                    "Open the chat's terminal first, then try again.",
                     cx,
                 );
                 return;

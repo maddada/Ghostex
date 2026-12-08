@@ -716,7 +716,7 @@ impl GhostexGpuiApp {
                             "Remote agent failed",
                             Some(&gpui_remote_sidebar_rpc_failure_reason(
                                 &error,
-                                "The remote gxserver could not create that agent session.",
+                                "The agent didn't start on that computer. Try again.",
                             )),
                             cx,
                         );
@@ -765,7 +765,7 @@ impl GhostexGpuiApp {
                                 "Remote agent failed",
                                 Some(&gpui_remote_sidebar_rpc_failure_reason(
                                     &error,
-                                    "The remote gxserver could not start that agent session.",
+                                    "The agent didn't start on that computer. Try again.",
                                 )),
                                 cx,
                             );

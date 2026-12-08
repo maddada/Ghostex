@@ -144,7 +144,7 @@ impl GhostexGpuiApp {
             self.dispatch_gpui_app_modal_toast(
                 "warning",
                 "Delayed Send unavailable",
-                "The selected terminal is not attached to a gxserver session.",
+                "This terminal isn't connected to Ghostex. Reopen it, then try again.",
                 cx,
             );
             return;
@@ -173,7 +173,7 @@ impl GhostexGpuiApp {
             self.dispatch_gpui_app_modal_toast(
                 "warning",
                 "Delayed Send unavailable",
-                "Choose exactly one valid Delayed Send trigger.",
+                "Pick one time or event to send at.",
                 cx,
             );
             return;
@@ -228,7 +228,7 @@ impl GhostexGpuiApp {
                     this.dispatch_gpui_app_modal_toast(
                         "warning",
                         "Delayed Send unavailable",
-                        "gxserver could not persist this Delayed Send.",
+                        "It wasn't saved. Try again.",
                         cx,
                     );
                 }

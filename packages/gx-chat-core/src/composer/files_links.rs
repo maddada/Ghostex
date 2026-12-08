@@ -316,7 +316,8 @@ pub fn advance_jump(state: &mut ChatState, context: &ChatContext) -> Vec<Effect>
     if found.is_none() {
         return vec![Effect::Toast {
             level: "info".to_string(),
-            message: "Could not reach that message in the loaded history.".to_string(),
+            message: "Message not loaded. Scroll up to load older messages, then try again."
+                .to_string(),
         }];
     }
     Vec::new()

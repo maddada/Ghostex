@@ -963,11 +963,10 @@ pub fn settle_change(
         Ok(_) => Vec::new(),
         Err(message) => vec![crate::effect::Effect::Toast {
             level: "error".to_string(),
-            message: if message.is_empty() {
-                "Couldn't change the board.".to_string()
-            } else {
-                message
-            },
+            message: crate::session::error_card::failure_toast_message(
+                "Board not changed",
+                &message,
+            ),
         }],
     })
 }
@@ -2039,7 +2038,7 @@ pub fn show_item(state: &mut ChatState, item: u64) -> Vec<crate::effect::Effect>
     let Some((group, key)) = group else {
         return vec![crate::effect::Effect::Toast {
             level: "info".to_string(),
-            message: format!("{reference} is not on this chat's board."),
+            message: "That item isn't on this board any more.".to_string(),
         }];
     };
     let panels = &mut state.extras.panels;
@@ -2320,11 +2319,8 @@ pub fn settle_answer(
         )],
         Err(message) if message.contains("already answered") && !reply => Vec::new(),
         Err(message) => {
-            let message = if message.is_empty() {
-                "Couldn't send that answer.".to_string()
-            } else {
-                message
-            };
+            let message =
+                crate::session::error_card::failure_toast_message("Answer not sent", &message);
             if !message.contains("already answered") {
                 state.extras.panels.board_answers.remove(&key);
             }
@@ -2358,11 +2354,8 @@ fn settle_answer_message(
         Err(message) => {
             panels.board_answers.remove(key);
             panels.board_answer_unsent.insert(key.to_string());
-            let message = if message.is_empty() {
-                "Couldn't send that answer.".to_string()
-            } else {
-                message
-            };
+            let message =
+                crate::session::error_card::failure_toast_message("Answer not sent", &message);
             let mut effects = vec![crate::effect::Effect::Toast {
                 level: "error".to_string(),
                 message: message.clone(),
@@ -2971,7 +2964,7 @@ mod tests {
 
         let missing = show_item(&mut state, 99);
         assert!(
-            matches!(&missing[..], [crate::effect::Effect::Toast { message, .. }] if message.contains("B99"))
+            matches!(&missing[..], [crate::effect::Effect::Toast { message, .. }] if message.contains("isn't on this board"))
         );
         assert_eq!(
             coordinator_board(&state, &context()).unwrap().focus["seq"],

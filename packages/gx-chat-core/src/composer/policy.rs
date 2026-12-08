@@ -31,7 +31,8 @@ pub const DESKTOP_COMPOSER_PLACEHOLDER: &str =
 
 /// The desktop placeholder while Settings > Chat > Tab to queue (`chatTabQueues`) is off, when Tab
 /// no longer queues (apps/desktop/src/app/native_chat/keyboard.rs, `tab_queues`).
-pub const DESKTOP_COMPOSER_PLACEHOLDER_WITHOUT_TAB: &str = "@ files, / commands, $ skills, * boosts";
+pub const DESKTOP_COMPOSER_PLACEHOLDER_WITHOUT_TAB: &str =
+    "@ files, / commands, $ skills, * boosts";
 
 /// The desktop chat box's placeholder: the core's own text, with "Tab to Queue" left out while Tab
 /// does not queue.
@@ -67,14 +68,14 @@ pub struct SendGate {
 /// Why sending is blocked, or `None` when it is not.
 pub fn send_blocked_reason(state: &SendGate) -> Option<&'static str> {
     if !state.can_send {
-        return Some("Input is held by another device.");
+        return Some("Another device is typing in this chat. Finish there, or wait.");
     }
     if state.account_switch_busy {
         return Some("Wait for the account switch to complete.");
     }
     if state.conversation_locked {
         return Some(
-            "This conversation is open elsewhere. Use Continue here or close it in the other app and retry.",
+            "This chat is open in another app. Choose Continue here, or close it there and send again.",
         );
     }
     if state.terminal_choice_pending {
@@ -127,11 +128,11 @@ pub fn hold_words(state: &SendGate) -> Option<&'static str> {
 /// account switch) holds the send instead of refusing it. Only these blocks need the user.
 pub fn send_refused_reason(state: &SendGate) -> Option<&'static str> {
     if !state.can_send {
-        return Some("Input is held by another device.");
+        return Some("Another device is typing in this chat. Finish there, or wait.");
     }
     if state.conversation_locked {
         return Some(
-            "This conversation is open elsewhere. Use Continue here or close it in the other app and retry.",
+            "This chat is open in another app. Choose Continue here, or close it there and send again.",
         );
     }
     if state.terminal_choice_pending && state.notice_card_visible {
@@ -149,7 +150,7 @@ pub fn composer_placeholder(
     session_option_switching: bool,
 ) -> Option<&'static str> {
     if !can_send {
-        return Some("Input is held by another device.");
+        return Some("Another device is typing in this chat. Finish there, or wait.");
     }
     if terminal_choice_pending {
         if controls_only {

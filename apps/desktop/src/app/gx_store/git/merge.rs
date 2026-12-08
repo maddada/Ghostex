@@ -52,7 +52,7 @@ impl GhostexGpuiApp {
                     GitToastLevel::Error,
                     "Direct merge unavailable",
                     ToastOptions::described(
-                        "The selected gxserver project is no longer available.",
+                        "That project was closed. Pick it again in the sidebar.",
                     ),
                     cx,
                 );
@@ -243,12 +243,9 @@ impl GhostexGpuiApp {
                 let (title, fallback) = match remote {
                     true => (
                         "Remote direct merge failed",
-                        "Remote gxserver could not merge the selected worktree.",
+                        "Remote The merge didn't finish. Try again.",
                     ),
-                    false => (
-                        "Direct merge failed",
-                        "gxserver could not merge the selected worktree.",
-                    ),
+                    false => ("Direct merge failed", "The merge didn't finish. Try again."),
                 };
                 self.git_toast(
                     GitToastLevel::Error,

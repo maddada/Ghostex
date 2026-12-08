@@ -1068,7 +1068,7 @@ impl GhostexGpuiApp {
     }
 
     /// CDXC:AppModal 2026-10-24 WHY:
-    /// The restore pass (`attach_surfaced_local_workspace_terminals`) runs on every sidebar snapshot and re-asked gxserver to attach the shown tab of a session whose account was removed; its refusal came back as the sidebar focus it had turned into and raised "Session attach unavailable" again each time, a stream of the same toast. gxserver's `accountUnavailable` refusal cannot change until the session's account does, so the pass waits for that: the account the row names now differs from the one refused, or the user clicks, forks or wakes the session. Other refusals (a restart, a slow wake) still retry on their own.
+    /// The restore pass (`attach_surfaced_local_workspace_terminals`) runs on every sidebar snapshot and re-asked gxserver to attach the shown tab of a session whose account was removed; its refusal came back as the sidebar focus it had turned into and raised "Terminal didn't open" again each time, a stream of the same toast. gxserver's `accountUnavailable` refusal cannot change until the session's account does, so the pass waits for that: the account the row names now differs from the one refused, or the user clicks, forks or wakes the session. Other refusals (a restart, a slow wake) still retry on their own.
     pub(crate) fn local_workspace_attach_refused_still(
         &mut self,
         key: &GpuiLocalWorkspaceSessionKey,

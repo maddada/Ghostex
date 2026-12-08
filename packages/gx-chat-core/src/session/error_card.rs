@@ -42,3 +42,46 @@ fn lead_in(message: &str) -> &str {
     }
     first_line.trim_end_matches('.')
 }
+
+/// The longest first sentence (in characters) a toast shows as its title.
+const TOAST_TITLE_MAX: usize = 60;
+
+/// A chat toast's one message as a title and a description: the first sentence when it is short
+/// and more follows, else the words before a `": "`, else the whole message as the title with no
+/// description.
+///
+/// CDXC:SessionChat 2026-12-08 WHY: the chat core's toasts carry one message (`Effect::Toast`), and the desktop drew every one as a bold title, a whole sentence or two long, with no description, against the card wording rule (2 to 6 words, then at most two plain sentences). The phone shows the message as the toast's body, which reads fine there, so only the desktop splits it, here, so the core's wording decides both.
+pub fn toast_title_and_detail(message: &str) -> (String, String) {
+    let message = message.trim();
+    let short = |lead: &str| (2..=TOAST_TITLE_MAX).contains(&lead.trim().chars().count());
+    if let Some(end) = message.find(". ") {
+        let (lead, rest) = (&message[..end], message[end + 2..].trim());
+        if short(lead) && !rest.is_empty() {
+            return (lead.trim().to_string(), rest.to_string());
+        }
+    }
+    if let Some((lead, rest)) = message.split_once(": ") {
+        if short(lead) && !rest.trim().is_empty() {
+            let rest = rest.trim();
+            let mut first = rest.chars();
+            let rest = match first.next() {
+                Some(letter) => letter.to_uppercase().collect::<String>() + first.as_str(),
+                None => String::new(),
+            };
+            return (lead.trim().to_string(), rest);
+        }
+    }
+    (message.trim_end_matches('.').to_string(), String::new())
+}
+
+/// A failure toast's message: a short title sentence saying what did not happen, then the
+/// computer's own reason, or "Try again." when it gave none ([`toast_title_and_detail`] splits
+/// them on the desktop).
+pub fn failure_toast_message(title: &str, reason: &str) -> String {
+    let reason = reason.trim();
+    if reason.is_empty() {
+        format!("{title}. Try again.")
+    } else {
+        format!("{title}. {reason}")
+    }
+}

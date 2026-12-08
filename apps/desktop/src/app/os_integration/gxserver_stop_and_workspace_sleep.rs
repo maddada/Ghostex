@@ -100,8 +100,8 @@ impl GhostexGpuiApp {
                         if !restart_after_stop {
                             this.show_gpui_gxserver_bootstrap_toast(
                                 "info",
-                                "gxserver stopped",
-                                "The local gxserver control plane was stopped. zmx sessions keep running.",
+                                "Ghostex service stopped",
+                                "Your terminals and agents keep running.",
                                 false,
                                 cx,
                             );
@@ -110,7 +110,7 @@ impl GhostexGpuiApp {
                     Some(message) => {
                         this.show_gpui_gxserver_bootstrap_toast(
                             "error",
-                            "gxserver stop failed",
+                            "Ghostex service didn't stop",
                             &message,
                             true,
                             cx,

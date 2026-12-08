@@ -285,8 +285,8 @@ impl GhostexGpuiApp {
                         false => "Could not delete worktree",
                     },
                     ToastOptions::keyed(&toast_id).with_description(match remote {
-                        true => "Remote gxserver worktree removal failed.",
-                        false => "gxserver worktree removal failed.",
+                        true => "Remote The worktree wasn't deleted. Close its terminals, then try again.",
+                        false => "The worktree wasn't deleted. Close its terminals, then try again.",
                     }),
                     cx,
                 ),
@@ -315,7 +315,7 @@ impl GhostexGpuiApp {
                 },
                 ToastOptions::described(match remote {
                     true => "The selected remote project is no longer a worktree.",
-                    false => "The selected gxserver project is no longer a worktree.",
+                    false => "This project isn't a worktree any more.",
                 }),
                 cx,
             );

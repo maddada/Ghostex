@@ -355,7 +355,7 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
 
 /// Why a draft stayed in the chat box when the chat switched to its terminal.
 pub const SECRET_HANDOFF_KEPT: &str =
-    "Your message stayed in the chat box because it looks like it holds a key or token.";
+    "Message kept in the chat box. It looks like it holds a password or key: remove it, then send.";
 
 /// The revision the composer's field is on, which every send and transfer carries.
 fn draft_version(action: &UserAction) -> Option<crate::composer::queue::DraftVersion> {

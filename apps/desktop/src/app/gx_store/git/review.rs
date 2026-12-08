@@ -94,7 +94,7 @@ impl GhostexGpuiApp {
                     GitToastLevel::Error,
                     unavailable.0,
                     ToastOptions::described(
-                        "The selected gxserver project is no longer available.",
+                        "That project was closed. Pick it again in the sidebar.",
                     ),
                     cx,
                 );
@@ -339,7 +339,7 @@ impl GhostexGpuiApp {
                 self.git_toast(
                     GitToastLevel::Warning,
                     "Git unavailable",
-                    ToastOptions::described("No active gxserver project is available."),
+                    ToastOptions::described("Pick a project in the sidebar first."),
                     cx,
                 );
                 return self.git_publish_menu_state(cx);

@@ -784,7 +784,7 @@ impl GhostexGpuiApp {
             if self.pending_session_chat_draft_handoffs.remove(&session_id) {
                 self.dispatch_gpui_app_modal_toast(
                     "warning",
-                    "Draft handoff failed",
+                    "Draft not moved",
                     "The draft stayed in chat. Try switching again.",
                     cx,
                 );

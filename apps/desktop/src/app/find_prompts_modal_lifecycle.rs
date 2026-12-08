@@ -71,7 +71,7 @@ impl GhostexGpuiApp {
                 } else {
                     self.dispatch_gpui_app_modal_toast(
                         "warning",
-                        "Could not open session",
+                        "Chat not opened",
                         "The sidebar is not ready. Try opening the search result again.",
                         cx,
                     );

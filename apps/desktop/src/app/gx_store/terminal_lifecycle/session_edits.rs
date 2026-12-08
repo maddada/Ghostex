@@ -152,7 +152,7 @@ impl GhostexGpuiApp {
                             this.gx_store_clear_session_patch(&session, cx);
                             this.dispatch_gpui_app_modal_toast(
                                 "error",
-                                "Could not rename session",
+                                "Name not changed",
                                 &error.message,
                                 cx,
                             );
@@ -219,12 +219,7 @@ impl GhostexGpuiApp {
         let params = match plan {
             Ok(params) => params,
             Err(reason) => {
-                self.dispatch_gpui_app_modal_toast(
-                    "error",
-                    "Could not generate session name",
-                    reason,
-                    cx,
-                );
+                self.dispatch_gpui_app_modal_toast("error", "Name not generated", reason, cx);
                 return;
             }
         };
@@ -233,7 +228,7 @@ impl GhostexGpuiApp {
                 let _ = this.update(cx, |this, cx| {
                     this.dispatch_gpui_app_modal_toast(
                         "error",
-                        "Could not generate session name",
+                        "Name not generated",
                         &error.message,
                         cx,
                     );
@@ -264,8 +259,8 @@ impl GhostexGpuiApp {
                 let _ = this.update(cx, |this, cx| {
                     this.dispatch_gpui_app_modal_toast(
                         "warning",
-                        "Could not save the session note",
-                        "gxserver refused the note. This session may not have an agent conversation yet.",
+                        "Note not saved",
+                        "Send the agent a message first, then add the note.",
                         cx,
                     );
                 });
@@ -303,7 +298,7 @@ impl GhostexGpuiApp {
         if !is_terminal {
             self.dispatch_gpui_app_modal_toast(
                 "info",
-                "Delayed Send is only available for remote terminal sessions.",
+                "Delayed Send works on terminals on another computer.",
                 "",
                 cx,
             );
@@ -390,7 +385,7 @@ impl GhostexGpuiApp {
             self.dispatch_gpui_app_modal_toast(
                 "error",
                 "Delayed Send could not be postponed",
-                "The selected agent session is unavailable.",
+                "That chat was closed.",
                 cx,
             );
             return;
@@ -438,7 +433,7 @@ impl GhostexGpuiApp {
             self.dispatch_gpui_app_modal_toast(
                 "error",
                 "Delayed Send could not be canceled",
-                "The selected agent session is unavailable.",
+                "That chat was closed.",
                 cx,
             );
             return;

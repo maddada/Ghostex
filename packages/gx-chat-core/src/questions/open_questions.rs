@@ -1353,7 +1353,8 @@ pub fn jump_to_tag(state: &mut ChatState, context: &ChatContext, tag: &str) -> V
     let Some(asker) = tag_target(&state.transcript_view.askers, tag).cloned() else {
         return vec![Effect::Toast {
             level: "info".to_string(),
-            message: format!("{tag} isn't asked in the loaded part of this chat."),
+            message: "Question not loaded. Scroll up to load older messages, then try again."
+                .to_string(),
         }];
     };
     show(state, context, &asker.id)

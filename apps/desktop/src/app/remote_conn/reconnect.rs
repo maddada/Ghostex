@@ -26,7 +26,7 @@ impl GhostexGpuiApp {
             self.dispatch_gpui_app_modal_toast(
                 "warning",
                 "Remote connect failed",
-                "Ghostex couldn't identify the remote machine to connect.",
+                "Pick the computer again in the sidebar.",
                 cx,
             );
             return;
@@ -322,7 +322,7 @@ impl GhostexGpuiApp {
                 self.dispatch_gpui_app_modal_toast(
                     "warning",
                     "Install approval required",
-                    "gxserver is not installed on that machine. Approve the install to continue.",
+                    "Ghostex isn't installed on that computer yet. Approve to install it there.",
                     cx,
                 );
                 self.open_gpui_remote_gxserver_install_modal(remote_machine_id, cx);

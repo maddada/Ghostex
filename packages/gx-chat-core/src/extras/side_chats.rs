@@ -264,7 +264,8 @@ pub fn settle(
     let effect = match (call, answer) {
         (SideChatCall::BringBack(_), Ok(_)) => Effect::Toast {
             level: "info".to_string(),
-            message: "Brought back to the main session.".to_string(),
+            message: "Side chat brought back. Its new messages are in the main chat now."
+                .to_string(),
         },
         (SideChatCall::Delete(_), Ok(result)) => Effect::HostAction {
             action: "sideChatDeleted".to_string(),
@@ -276,15 +277,13 @@ pub fn settle(
         },
         (call, Err(message)) => Effect::Toast {
             level: "error".to_string(),
-            message: if message.is_empty() {
+            message: crate::session::error_card::failure_toast_message(
                 match call {
-                    SideChatCall::BringBack(_) => "Could not bring back that side chat.",
-                    SideChatCall::Delete(_) => "Could not delete that side chat.",
-                }
-                .to_string()
-            } else {
-                message
-            },
+                    SideChatCall::BringBack(_) => "Side chat not brought back",
+                    SideChatCall::Delete(_) => "Side chat not deleted",
+                },
+                &message,
+            ),
         },
     };
     Some(vec![effect])

@@ -192,7 +192,7 @@ pub fn apply_fork_answer(
     let Some(session_id) = forked else {
         return vec![ForkFollowUp::Toast {
             level: ToastLevel::Error,
-            title: "Could not fork session".to_string(),
+            title: "Copy not made".to_string(),
             has_description: true,
         }];
     };

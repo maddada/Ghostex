@@ -636,7 +636,8 @@ fn go_to_quote(
     }
     vec![Effect::Toast {
         level: "info".to_string(),
-        message: "That message isn't in the loaded part of this chat.".to_string(),
+        message: "Message not loaded. Scroll up to load older messages, then try again."
+            .to_string(),
     }]
 }
 
@@ -645,7 +646,6 @@ fn show_message(
     context: &ChatContext,
     reference: &crate::transcript::message_numbers::MessageRef,
 ) -> Vec<Effect> {
-    let written = reference.written();
     let here = reference.is_in(&state.identity.session_id);
     let id = here
         .then(|| {
@@ -665,10 +665,8 @@ fn show_message(
         {
             return Vec::new()
         }
-        _ if !here => format!(
-            "{written} is a message in another chat: `ghostex message show {written}` prints it."
-        ),
-        _ => format!("{written} isn't in the loaded part of this chat."),
+        _ if !here => "That message is in another chat. Open that chat to see it.".to_string(),
+        _ => "Message not loaded. Scroll up to load older messages, then try again.".to_string(),
     };
     vec![Effect::Toast {
         level: "info".to_string(),

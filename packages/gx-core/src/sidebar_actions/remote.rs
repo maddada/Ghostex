@@ -276,7 +276,7 @@ pub fn plan_remote_session_action(
                 fork_params(&session, message),
                 Some(RemoteFailureToast {
                     level: ToastLevel::Error,
-                    title: "Remote fork failed",
+                    title: "Copy not made on that computer",
                     description: None,
                 }),
             )],

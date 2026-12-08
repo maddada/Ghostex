@@ -173,11 +173,10 @@ pub fn settle_rpc(
                 end_stopping_all(state);
                 vec![Effect::Toast {
                     level: "error".to_string(),
-                    message: if message.trim().is_empty() {
-                        "Background work couldn't be stopped.".to_string()
-                    } else {
-                        message.clone()
-                    },
+                    message: crate::session::error_card::failure_toast_message(
+                        "Background work not stopped",
+                        message,
+                    ),
                 }]
             }
         });
@@ -202,11 +201,10 @@ pub fn settle_rpc(
                     .retain(|id| *id != task);
                 vec![Effect::Toast {
                     level: "error".to_string(),
-                    message: if message.trim().is_empty() {
-                        "The background command couldn't be stopped.".to_string()
-                    } else {
-                        message.clone()
-                    },
+                    message: crate::session::error_card::failure_toast_message(
+                        "Background command not stopped",
+                        message,
+                    ),
                 }]
             }
         });

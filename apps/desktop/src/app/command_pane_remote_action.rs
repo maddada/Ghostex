@@ -135,7 +135,7 @@ impl GhostexGpuiApp {
             self.dispatch_gpui_workspace_action_toast(
                 "warning",
                 "Remote Action unavailable",
-                "The saved remote machine is missing required SSH settings.",
+                "This computer's connection details are missing. Add them in Settings > Remote, then try again.",
                 cx,
             );
             return;
@@ -246,7 +246,7 @@ impl GhostexGpuiApp {
         ) else {
             self.close_command_terminal_after_gxserver_attach_failure(
                 slot_id,
-                "The saved remote machine is missing required SSH settings.",
+                "This computer's connection details are missing. Add them in Settings > Remote, then try again.",
                 cx,
             );
             return;

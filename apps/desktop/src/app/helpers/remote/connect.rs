@@ -117,7 +117,7 @@ pub(crate) fn gpui_connect_remote_gxserver_platform_inner(
     if config.ssh_host.trim().is_empty() || config.remote_machine_id.trim().is_empty() {
         return GpuiRemoteGxserverConnectResult::without_connection(
             GpuiRemoteGxserverConnectState::Invalid,
-            "The saved remote machine is missing required SSH settings.",
+            "This computer's connection details are missing. Add them in Settings > Remote, then try again.",
         );
     }
     // A machine that reuses the user's SSH connection must not open one: this connect either

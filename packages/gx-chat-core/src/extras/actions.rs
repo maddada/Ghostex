@@ -214,7 +214,9 @@ pub fn handle_with_ids(
             } else {
                 vec![crate::effect::Effect::Toast {
                     level: "info".to_string(),
-                    message: "That turn isn't loaded in this chat any more.".to_string(),
+                    message:
+                        "That reply isn't loaded. Scroll up to load older messages, then try again."
+                            .to_string(),
                 }]
             }
         }

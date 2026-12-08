@@ -185,7 +185,7 @@ impl GhostexGpuiApp {
         self.gx_store_create_toast(
             "error",
             "Open Terminal failed",
-            Some("gxserver could not create the requested terminal."),
+            Some("Ghostex could not open the terminal. Try again."),
             cx,
         );
     }
@@ -233,7 +233,7 @@ impl GhostexGpuiApp {
                     this.gx_store_create_toast(
                         "error",
                         "Open failed",
-                        Some("gxserver could not open a requested folder as a project."),
+                        Some("Ghostex could not open that folder as a project. Try again."),
                         cx,
                     );
                 }

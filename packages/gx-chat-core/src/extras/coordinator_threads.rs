@@ -614,11 +614,10 @@ pub fn settle_open(
         }
         Err(message) => Effect::Toast {
             level: "error".to_string(),
-            message: if message.is_empty() {
-                "Could not open that worker.".to_string()
-            } else {
-                message
-            },
+            message: crate::session::error_card::failure_toast_message(
+                "Worker didn't open",
+                &message,
+            ),
         },
     }])
 }

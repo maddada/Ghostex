@@ -202,11 +202,10 @@ pub fn settle_toggle(
             state.session.autopilot = previous;
             vec![Effect::Toast {
                 level: "error".to_string(),
-                message: if message.is_empty() {
-                    "Couldn't change Autopilot.".to_string()
-                } else {
-                    message
-                },
+                message: crate::session::error_card::failure_toast_message(
+                    "Autopilot not changed",
+                    &message,
+                ),
             }]
         }
     })

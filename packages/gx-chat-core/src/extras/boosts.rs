@@ -802,7 +802,7 @@ pub fn settle_rpc(
                 return Some(vec![Effect::Toast {
                     level: "info".to_string(),
                     message: format!(
-                        "Saved as a Boost: {label}. It is in the Boost menu's Custom tab; Settings > Boosts on your computer edits it."
+                        "Boost saved. Find \"{label}\" under Custom in the Boost menu."
                     ),
                 }]);
             }
@@ -813,11 +813,10 @@ pub fn settle_rpc(
             if state.extras.boosts.saving.take().is_some() {
                 return Some(vec![Effect::Toast {
                     level: "error".to_string(),
-                    message: if message.is_empty() {
-                        "Couldn't save the Boost.".to_string()
-                    } else {
-                        message.clone()
-                    },
+                    message: crate::session::error_card::failure_toast_message(
+                        "Boost not saved",
+                        message,
+                    ),
                 }]);
             }
             if state.extras.boosts.hint_seen.is_none() {

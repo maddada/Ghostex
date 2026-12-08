@@ -186,8 +186,8 @@ impl GhostexGpuiApp {
                 }
                 Err(_) => this.gx_store_create_toast(
                     "warning",
-                    "Remote session failed",
-                    Some("The remote gxserver could not create that session."),
+                    "Terminal didn't start",
+                    Some("The terminal didn't start on that computer. Try again."),
                     cx,
                 ),
             });

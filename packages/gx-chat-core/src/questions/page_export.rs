@@ -62,7 +62,10 @@ pub fn rpc_settled(
             return if message.contains("exportVisualPage") || message.contains("Unknown") {
                 refused("Update Ghostex on the computer to export pages.".to_string())
             } else {
-                refused(format!("The page could not be exported: {message}"))
+                refused(crate::session::error_card::failure_toast_message(
+                    "Page not exported",
+                    message,
+                ))
             };
         }
     };

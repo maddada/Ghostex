@@ -38,18 +38,13 @@ impl GhostexGpuiApp {
             self.dispatch_gpui_app_modal_toast(
                 "warning",
                 "Stash Prompt unavailable",
-                "This terminal is not attached to a gxserver session.",
+                "This terminal isn't connected to Ghostex. Reopen it, then try again.",
                 cx,
             );
             return;
         };
         if !gpui_write_prompt_stash_request_marker(&key.project_id, &key.session_id, "1\n") {
-            self.dispatch_gpui_app_modal_toast(
-                "warning",
-                "Stash Prompt failed",
-                "Could not write the stash request marker.",
-                cx,
-            );
+            self.dispatch_gpui_app_modal_toast("warning", "Stash Prompt failed", "Try again.", cx);
             return;
         }
         if let Some(view) = self
