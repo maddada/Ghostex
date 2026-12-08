@@ -29,6 +29,7 @@ mod questions;
 mod retire;
 mod scroll;
 mod serve;
+mod serve_lane;
 mod shared;
 mod source;
 mod status_page;

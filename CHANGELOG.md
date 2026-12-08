@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **Agents rows put Skills first:** in Settings > Agents, the Skills button now sits before the row's Install button, and Install CLI is just called Install.
+- **Cua Driver no longer pops up on its own:** Install Fast Computer & Browser Use no longer adds Cua Driver to Claude Code, Codex and Cursor as a tool server, so a new chat doesn't start it and open its setup window. On a Mac, the Install row says that setup window comes next.
 - **Use VS Code settings flags a problem:** when VS Code isn't found on this computer, a yellow i beside the switch says so when you point at it.
 
 - **One look for corners, hover and focus:** the sidebar, tabs, Settings, menus and the chat now share three corner sizes (small for tabs, rows and menu items, medium for menus, cards and dialogs, large for the chat box and bubbles), every Settings row lights up the same way when you point at it, and the Settings search field shows the same focus ring as the chat box. On the computer, the web and the phone.
