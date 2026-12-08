@@ -56,18 +56,6 @@ pub(crate) struct SettingsPalette {
     pub(crate) ring: Rgba,
 }
 
-/// How much of what is behind it a Settings dialog's fill covers under glass
-/// (CDXC:Settings 2026-11-11 on [`SettingsPalette::dialog_surface`]): nearly all of it, since a
-/// dialog drawn inside the Settings window cannot blur that window's own page. Shared with the
-/// notice window through the modal kit (`ModalPalette::lifted_dialog_fill`).
-const GLASS_DIALOG_ALPHA: f32 = LIFTED_DIALOG_GLASS_ALPHA;
-
-/// How far a Settings dialog's fill is lifted from the theme colour toward white, dark and light.
-/// The see-through tint it replaces read as the popovers' fill ([`SettingsPalette::solid_dialog_surface`],
-/// 5.5% and 60%) brightened by the page under it; this solid fill sits a smidge darker than that.
-const DIALOG_LIFT_DARK: f32 = LIFTED_DIALOG_LIFT_DARK;
-const DIALOG_LIFT_LIGHT: f32 = LIFTED_DIALOG_LIFT_LIGHT;
-
 /// `--ghostex-accent` for the default tint: the sky accent the React modal host publishes before
 /// the settings arrive.
 const DEFAULT_GHOSTEX_ACCENT: u32 = 0x86d3f8;
@@ -214,35 +202,22 @@ impl SettingsPalette {
         css_mix(self.muted, 0.82, self.foreground)
     }
 
-    /// The surface of a dialog drawn inside Settings over its backdrop: the theme's own colour (the
-    /// tinted chrome) lifted a step toward the ink's opposite, so the sheet reads as a raised pane
-    /// of the theme instead of a black box. Under glass it covers [`GLASS_DIALOG_ALPHA`] of the page,
-    /// which the dialog's backdrop veils in the theme's colour (fields/nested_glass.rs).
+    /// The fill of a dialog drawn inside Settings over its backdrop: Settings' own surface. Over an
+    /// art theme it is clear, and the dialog draws the Settings window's own frosted artwork behind
+    /// itself (`fields::settings_dialog_surface`); otherwise it is the theme's opaque elevated
+    /// surface, the colour Settings itself has without glass, so no page text reads through it.
     ///
-    /// CDXC:Settings 2026-11-03 DECISION:
-    /// User, of the Remote > Add a machine dialog drawn solid black with near-black fields: "make this not black bg like this, should fit the theme better please with transparency when it's enabled". Every dialog drawn inside Settings takes this themed surface and [`Self::nested_dialog`]'s ink washes for its fields, switches and segmented controls.
-    ///
-    /// CDXC:Settings 2026-11-08 DECISION:
-    /// User, of the Playbook overrides editor still drawn as an opaque near-black panel over the glass Settings window: "this isn't transparent like it should be look at other dialogs in settings please", next to the frosted New Coordinator dialog. This supersedes the 2026-11-03 rule that the sheet stays opaque under glass (a GPUI window blurs only what is behind the window, so a see-through sheet showed the page's text sharply through it). Under glass every dialog nested in Settings is a frosted tint like the app's own glass dialogs. Asked whether to hide the page behind an open dialog or keep it dimmed (Q1996), the user answered "dim page": the page stays in view behind the see-through sheet, and under glass the backdrop is a veil of the theme's own colour instead of the black dim (`nested_glass::nested_backdrop`), so its text never reads sharply through the tint and a light theme does not turn grey. Popovers and the Pick Color dialog, drawn without a backdrop, keep the opaque [`Self::solid_dialog_surface`].
-    ///
-    /// CDXC:Settings 2026-11-11 DECISION:
-    /// User, of the Remote computer dialog with the page's rows reading straight through its form: "this one is too see through please make it more blurred bg behind it and make its color smidge darker. do same for all similar modals in settings pls they should all have 1 look basically". A dialog drawn inside the Settings window is a panel of that window, and GPUI can only blur what is behind a whole window (the frosted menus and tooltips get their blur from a window of their own, frosted_host.rs), so the panel cannot blur the page under it. It takes the solid reading of the app's frosted dialogs instead: the theme colour lifted toward white ([`DIALOG_LIFT_DARK`], [`DIALOG_LIFT_LIGHT`]: a smidge darker than the old tint read with the page under it, never black) covering [`GLASS_DIALOG_ALPHA`] of the page under glass, so no text reads through it. Every dialog a Settings page opens draws on this fill through `fields::settings_dialog_surface` (one border, radius and shadow). The scrim behind it is unchanged. Supersedes the 2026-11-08 see-through tint (42% dark, 55% light).
+    /// CDXC:Settings 2026-12-08 DECISION:
+    /// User, of Playbook overrides drawn as a flat mid-grey slab over a Settings page washed light grey: "This is very ugly please fix the 2nd image colors to fit the rest of the settings please". Every dialog drawn inside Settings now looks like Settings itself: over an artwork it is the Settings window's frosted artwork (`art_window_glass_backdrop`), without one the theme's opaque surface, and its fields, chips, rows, buttons and edges take Settings' own tokens ([`Self::nested_dialog`]). The page behind still dims (Q1996 "dim page"), but with a dark scrim (`nested_glass::nested_backdrop`) instead of a veil of the lifted theme colour. Keeps 2026-11-03 (themed, never a black box) and 2026-11-11 (one look for every Settings dialog, blurred behind, no text reading through); supersedes 2026-11-08's theme-coloured veil and 2026-11-11's fill lifted toward white, which read as grey on grey.
     pub(crate) fn dialog_surface(&self) -> Rgba {
-        let base = Rgba {
-            a: 1.0,
-            ..self.modal.solid_surface
-        };
-        let solid = if self.light {
-            css_mix(rgb(0xffffff), DIALOG_LIFT_LIGHT, base)
+        let alpha = if crate::app::helpers::art_window_glass_ready() {
+            0.0
         } else {
-            css_mix(rgb(0xffffff), DIALOG_LIFT_DARK, base)
+            1.0
         };
-        if !self.glass {
-            return solid;
-        }
         Rgba {
-            a: GLASS_DIALOG_ALPHA,
-            ..solid
+            a: alpha,
+            ..self.modal.solid_surface
         }
     }
 
@@ -261,20 +236,13 @@ impl SettingsPalette {
     }
 
     /// This palette for the body of a dialog drawn inside Settings: the dialog's surface
-    /// ([`Self::dialog_surface`]) and the dialogs' ink washes (`frosted_dialog_washes`) for its
-    /// inputs, raised controls and hairlines, so they follow the theme instead of the page's solid
-    /// near-black fills.
+    /// ([`Self::dialog_surface`]) with Settings' own panels, hovers and hairlines for its inputs,
+    /// chips and buttons (CDXC:Settings 2026-12-08 on [`Self::dialog_surface`]).
     pub(crate) fn nested_dialog(&self) -> Self {
-        let washes = frosted_dialog_washes(self.light);
         Self {
             surface: self.dialog_surface(),
-            raised: washes.raised,
-            raised_hover: washes.raised_hover,
-            hairline: washes.hairline,
-            focus_border: css_mix(self.foreground, 0.58, washes.hairline),
             ..*self
         }
-        .with_theme_roles()
     }
 
     /// `color-mix(in srgb, var(--settings-raised) 82%, transparent)`: text inputs.

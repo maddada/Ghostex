@@ -2,7 +2,7 @@
 //! nested`): the 12px-rounded panel on the theme's dialog surface (`SettingsPalette::dialog_surface`) with a
 //! hairline edge and a 1px foreground/10 ring, 16px padding and 12px between its parts, a 16/16
 //! medium title, a 14/20 muted description, the page's body and a right-aligned footer. A
-//! `nested` dialog also lays its own black/65 backdrop over the whole Settings window (rail, search
+//! `nested` dialog also lays its own dark scrim over the whole Settings window (rail, search
 //! and page); clicking the backdrop or pressing Escape dismisses it, as Base UI's `onOpenChange`.
 use super::super::super::native_modal_kit::*;
 use super::super::palette::SettingsPalette;
@@ -91,18 +91,27 @@ pub(crate) fn dialog_background(p: &SettingsPalette) -> gpui::Rgba {
     p.dialog_surface()
 }
 
-/// The one surface every dialog a Settings page opens is drawn on: the 12px corners, the frosted
-/// dialogs' ink hairline (`frosted_dialog_washes`), the dialog fill
-/// (`SettingsPalette::dialog_surface`, nearly opaque under glass) and a soft drop shadow that lifts
-/// it off the dimmed page (CDXC:Settings 2026-11-11 on `SettingsPalette::dialog_surface`).
-pub(crate) fn settings_dialog_surface<E: gpui::Styled>(p: &SettingsPalette, panel: E) -> E {
-    let hairline = frosted_dialog_washes(p.light).hairline;
+/// The one surface every dialog a Settings page opens is drawn on: the 12px corners, Settings'
+/// own hairline, Settings' surface (`SettingsPalette::dialog_surface`) and a soft drop shadow
+/// that lifts it off the dimmed page. Over an art theme the dialog shows the Settings window's own
+/// frosted artwork behind its content, lined up with the artwork (CDXC:Settings 2026-12-08 on
+/// `SettingsPalette::dialog_surface`), so it must be given its children after this call.
+pub(crate) fn settings_dialog_surface<E: gpui::Styled + gpui::ParentElement>(
+    p: &SettingsPalette,
+    panel: E,
+) -> E {
     let shadow_alpha = if p.light { 0.16 } else { 0.4 };
+    let glass = crate::app::helpers::art_window_glass_backdrop(
+        gpui::Corners::all(px(MODAL_RADIUS_SECTION)),
+        p.light,
+    );
     panel
+        .relative()
         .rounded(px(MODAL_RADIUS_SECTION))
         .border_1()
-        .border_color(hsla(hairline))
+        .border_color(hsla(p.hairline))
         .bg(hsla(dialog_background(p)))
+        .children(glass)
         .shadow(vec![
             gpui::BoxShadow {
                 color: hsla(modal_rgba(0x000000, shadow_alpha)),
@@ -176,6 +185,19 @@ pub(crate) fn settings_dialog<V: 'static>(
                 .text_color(hsla(p.muted))
                 .child(description)
         }));
+    // The panel holds the frosted artwork (settings_dialog_surface) and a scrolling column for the
+    // content, so the artwork stays put while the content scrolls.
+    let content = v_flex()
+        .id(SharedString::from(format!("{}-scroll", spec.id)))
+        .w_full()
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll()
+        .p(px(spec.padding))
+        .gap(px(spec.gap))
+        .child(header)
+        .children(body)
+        .children(footer);
     let panel = settings_dialog_surface(p, v_flex())
         .id(spec.id.clone())
         .when_some(focus, |this, focus| this.track_focus(focus))
@@ -183,9 +205,6 @@ pub(crate) fn settings_dialog<V: 'static>(
         .w(px(spec.width))
         .max_w(window.viewport_size().width - px(32.0))
         .max_h(window.viewport_size().height - px(32.0))
-        .overflow_y_scroll()
-        .p(px(spec.padding))
-        .gap(px(spec.gap))
         .font_family(MODAL_UI_FONT)
         .text_size(px(14.0))
         .line_height(px(20.0))
@@ -210,9 +229,7 @@ pub(crate) fn settings_dialog<V: 'static>(
         .on_mouse_down_out(cx.listener(move |page, _: &MouseDownEvent, window, cx| {
             mouse_dismiss(page, window, cx);
         }))
-        .child(header)
-        .children(body)
-        .children(footer);
+        .child(content);
     let viewport = window.viewport_size();
     deferred(
         anchored()

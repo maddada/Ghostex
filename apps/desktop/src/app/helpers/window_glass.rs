@@ -1186,8 +1186,7 @@ pub(crate) fn glass_lifted_opaque_surface(fallback: Hsla) -> Hsla {
 const GLASS_VEIL_ALPHA: f32 = 0.6;
 
 /// A dimming layer under glass (a scrim behind a card, a busy pane, a picture viewer): a veil of
-/// the work area's own colour instead of black, as Settings' nested dialogs dim their page
-/// (`nested_glass::nested_backdrop`). Glass off, `fallback`.
+/// the work area's own colour instead of black. Glass off, `fallback`.
 pub(crate) fn glass_veil(fallback: Hsla) -> Hsla {
     if window_glass_active() {
         workspace_background_color().opacity(GLASS_VEIL_ALPHA)

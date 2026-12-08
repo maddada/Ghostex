@@ -10,9 +10,10 @@
 //!
 //! CDXC:Coordinators 2026-10-19 WHY: the editor is a dialog nested in the Settings window, not an app modal of its own: opening another app modal replaced the open one (`open_native_app_modal`), which closed Settings under the reader until Settings got a slot of its own (CDXC:Settings 2026-12-05). The user's decision (2026-11-07, overrides instead of editing) is on server/src/coordinators/playbook.rs.
 use super::super::super::native_modal_kit::*;
+use super::super::catalog::SettingOption;
 use super::super::fields::{
     ButtonVariant, SettingsPage, settings_button, settings_dialog_sheet,
-    settings_dialog_sheet_close_shown, settings_textarea,
+    settings_dialog_sheet_close_shown, settings_segmented, settings_textarea,
 };
 use super::super::palette::SettingsPalette;
 use super::super::store::store_gxserver_rpc;
@@ -37,6 +38,8 @@ const RPC_TIMEOUT: Duration = Duration::from_secs(15);
 const SWITCH_ARM_TIMEOUT: Duration = Duration::from_secs(4);
 const USE_GHOSTEX: &str = "Use Ghostex's Playbook";
 const USE_GHOSTEX_CONFIRM: &str = "Click again to switch";
+/// The section picker's value for Extra rules (no playbook section id).
+const EXTRA_RULES_SEGMENT: &str = "__extra_rules__";
 
 /// One overridable `## ` section reported by `/api/readCoordinatorPlaybook` (`sections[]`).
 #[derive(Clone, Debug, Default)]
@@ -714,78 +717,58 @@ pub(crate) fn render_playbook_sheet<V: HasOrchestratorPlaybook>(
     };
     let mut body: Vec<AnyElement> = Vec::new();
     if !known.sections.is_empty() {
-        let mut picker = div().w_full().flex().flex_wrap().gap(px(6.0));
-        for section in &known.sections {
-            let is_selected = selected_section.as_deref() == Some(section.id.as_str());
-            let sec_id = section.id.clone();
-            let suffix = if section.orphaned {
-                " · Orphaned"
-            } else if section.overridden && section.default_changed {
-                " · Updated"
-            } else if section.overridden {
-                " · Edited"
-            } else {
-                ""
-            };
-            let mut tab = div()
-                .id(gpui::SharedString::from(format!(
-                    "playbook-section-tab:{}",
-                    section.id
-                )))
-                .px(px(10.0))
-                .py(px(5.0))
-                .rounded(px(6.0))
-                .border_1()
-                .border_color(hsla(if is_selected {
-                    p.foreground
+        // Picking which part to edit is a pick-one, so it is Settings' own segmented control;
+        // the strip scrolls sideways when the sheet is narrower than its labels.
+        let mut options: Vec<SettingOption> = known
+            .sections
+            .iter()
+            .map(|section| {
+                let suffix = if section.orphaned {
+                    " · Orphaned"
+                } else if section.overridden && section.default_changed {
+                    " · Updated"
+                } else if section.overridden {
+                    " · Edited"
                 } else {
-                    p.hairline
-                }))
-                .text_size(px(12.0))
-                .text_color(hsla(if is_selected { p.foreground } else { p.muted }))
-                .cursor_pointer()
-                .child(format!("{}{}", section.heading, suffix))
-                .on_click(cx.listener(move |page: &mut V, _, _window, cx| {
-                    select_target(page, Some(sec_id.clone()), cx);
-                }));
-            if is_selected {
-                tab = tab.bg(hsla(p.raised));
+                    ""
+                };
+                SettingOption {
+                    label: format!("{}{}", section.heading, suffix),
+                    value: section.id.clone(),
+                }
+            })
+            .collect();
+        options.push(SettingOption {
+            label: if known.text.is_empty() {
+                "Extra rules"
+            } else {
+                "Extra rules · Edited"
             }
-            picker = picker.child(tab);
-        }
-        let extra_selected = selected_section.is_none();
-        let extra_label = if known.text.is_empty() {
-            "Extra rules"
-        } else {
-            "Extra rules · Edited"
-        };
-        let mut extra_tab = div()
-            .id("playbook-section-tab:extra")
-            .px(px(10.0))
-            .py(px(5.0))
-            .rounded(px(6.0))
-            .border_1()
-            .border_color(hsla(if extra_selected {
-                p.foreground
-            } else {
-                p.hairline
-            }))
-            .text_size(px(12.0))
-            .text_color(hsla(if extra_selected {
-                p.foreground
-            } else {
-                p.muted
-            }))
-            .cursor_pointer()
-            .child(extra_label)
-            .on_click(cx.listener(|page: &mut V, _, _window, cx| {
-                select_target(page, None, cx);
-            }));
-        if extra_selected {
-            extra_tab = extra_tab.bg(hsla(p.raised));
-        }
-        picker = picker.child(extra_tab);
-        body.push(picker.into_any_element());
+            .to_string(),
+            value: EXTRA_RULES_SEGMENT.to_string(),
+        });
+        let selected = selected_section
+            .clone()
+            .unwrap_or_else(|| EXTRA_RULES_SEGMENT.to_string());
+        let picker = settings_segmented(
+            p,
+            "playbook-section-tabs",
+            &options,
+            Some(selected.as_str()),
+            |page: &mut V, value: String, _window, cx| {
+                let target = (value != EXTRA_RULES_SEGMENT).then_some(value);
+                select_target(page, target, cx);
+            },
+            cx,
+        );
+        body.push(
+            div()
+                .id("playbook-section-tabs-strip")
+                .w_full()
+                .overflow_x_scroll()
+                .child(picker)
+                .into_any_element(),
+        );
     }
     if let Some(ref section) = active_section {
         let status_label = if section.orphaned {
@@ -930,7 +913,7 @@ pub(crate) fn render_playbook_sheet<V: HasOrchestratorPlaybook>(
     let sheet_width = if known.sections.is_empty() {
         560.0
     } else {
-        640.0
+        960.0
     };
     Some(if close_shown {
         settings_dialog_sheet_close_shown(
