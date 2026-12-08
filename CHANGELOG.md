@@ -2,37 +2,81 @@
 
 ## Unreleased
 
-- **An answered ping shows a check, not your whole answer:** an answer you picked now shows as a small check button (its words when you point at it), so a long answer no longer fills its button over several lines, on the computer and the phone. Pressing Done on a line of work that needs you now takes it out of the Inbox right away too, like any answered ping.
-- **Read message opens in a floating panel:** Read message on a page under Being built now opens the whole message you asked in, with its pictures at a size you can see, in the Inbox's floating panel (a sheet on the phone) instead of a squeezed bubble. At its bottom right, **Mention** opens the Reply box with the message mentioned before your words, **Jump to message** takes the chat to it, and the ⋯ has the same rows as a History card.
-- **Window buttons on the rail's colour (Mac):** with the floating sidebar or chat open from the rail, the rail's colour now steps right under the green button and the panel steps around it, so the red, yellow and green buttons all sit on the rail's own colour, with no outline round the step and no box of a different shade behind them. The window's thin top edge line now runs on along the top of the panel too, so the panel no longer looks cut off there.
-- **Coordinator v2 worker Live pages and linked sections take answers everywhere:** Live pages a v2 worker publishes directly to its coordinator's Inbox (and section pages opened through links on those pages) no longer open read-only from the Inbox or Resources list, and answers on linked section pages route straight back to the worker thread.
-- **Cleaner lines at the window's top (Mac):** with the sidebar hidden and a view open, the divider beside the view panel now runs in one straight line from the top of the work area down. When you hover the rail, the floating sidebar or chat that slides out no longer draws an outline around the red, yellow and green buttons. The floating sidebar's edge line no longer runs up into the window's top edge, and the floating chat has no line under the space above its messages.
-- **Arrange your Limits cards:** in Usage > Limits, drag a card onto another to move it (on the phone, hold a card, then drag). The order is kept on the computer, so its app, the phone and other connected computers show the cards in the same order; a new account goes at the end.
-- **Limits opens without a jump:** Usage > Limits now draws its cards with the right column widths and number of columns from the first frame, instead of briefly showing them narrower or in three columns and then snapping into place.
-- **The `ghostex` command waits out a busy computer:** when Ghostex is slow to answer (a big build running) or restarting, `ghostex` commands print "gxserver is busy, retrying" and keep trying for up to five minutes instead of failing after 15 seconds, so coordinator updates and pings are no longer lost; a change is still applied only once.
-- **Clearer Settings page names:** Sidebar & Sessions is now **Sessions**, Collab is **Shared Chats**, Sharing is **Share Links** and OS Integration is **Default Apps**, on the computer and the phone. Session tooltips, Dim sleeping sessions and Dim inactive projects moved to the **Sidebar** page, since they only change how the sidebar looks. Security is now part of **Permissions**: how you approve requests for this computer and the **Activity log** (was the security log) sit at the bottom of that page, and alerts about sensitive actions say **Check this was you** instead of Security, on the computer and the phone. Links and `ghostex settings open` keep working with the old page ids.
-- **One suggestion card per idea, not per bullet:** a coordinator idea with several steps now shows as one Suggestion card in the Inbox with the steps listed inside, and Do it, Reply and Not now answer the whole card; coordinators also answer your own questions in their reply instead of as suggestions.
-- **A warning for pictures pasted as paths:** `ghostex needs-you add` and `needs-you status` now warn "Show pictures on a Live page (ghostex show), not as a path." when their text names a png, jpg, gif or webp file by its path, which you could not open from a ping.
-- **Coordinators show pictures on a Live page:** coordinators and their threads no longer paste screenshot file paths into replies or pings, which you could not open; pictures go on a Live page you can see, including screenshots taken on another computer.
-- **Answer a coordinator's suggestion from its card:** a suggestion in the Inbox now opens with **Not now**, **Reply** and **Do it** instead of only Seen. Do it tells the coordinator to go ahead, Reply opens the same reply box as every other card (with Reply in chat box) to send your own words, and Not now just clears it; the card goes at once and the message is retried in the background, with a ping only if it can't be delivered. On the computer, the web and the phone.
-- **Old Live pages show the old-layout notice again:** layout detection now ignores Ghostex's injected page kit, so pages written before the current guide stop being treated as modern pages and show their old-layout notice until dismissed.
-- **Upgrade to v2 starts blank, without an import list:** a coordinator moved to v2 no longer asks what to import or copies your standing instructions; its first message says you can ask it to bring back anything from the old coordinator, which stays open as a backup. The Meet Coordinators v2 window also reads more simply.
-- **A thread's status stays read:** opening a status a stopped thread left in a coordinator's Inbox now moves it to Recent for good on every computer and the phone, instead of bringing it back a moment later; and a status titled from a brief that starts with a quote keeps its opening quote.
-- **Mark all read clears the ping count:** pressing Mark all read in the Inbox's Pings header now also clears the pink ping number and the sidebar dot, like email; the pings stay in the list, dimmed, and a new ping counts again. On the computer, the web and the phone.
-- **Coordinator versions and the Use Coordinator v2 switch:** Settings > Coordinators has a **Use Coordinator v2** switch (off by default, on the computer and the phone) that picks whether new coordinators start on v1 or v2; coordinators you have keep theirs. Coordinators now carry a version (1.0, 2.1 and so on) shown in **Your coordinators** and `ghostex coordinator status`, and when an update brings a newer version of the same generation each coordinator gets a short "What changed" message once it is idle instead of only noticing on its next re-read.
-- **Window buttons back in the corner (Mac):** the red, yellow and green buttons sit in the window's top-left corner again, on the rail's top row, with Toggle sidebar and the rail's icons one row lower; they stay there with the sidebar hidden, on a small tab of the rail's colour that the work area steps around, and stay visible and clickable over the sidebar or chat that slides out when you hover the rail. Full screen, Windows and Linux are unchanged.
-- **More room around the window buttons (Mac):** with the sidebar hidden, the tab under the red, yellow and green buttons now leaves as much space right of the green button as left of the red one, and the sidebar or chat that slides out when you hover the rail steps around the same tab, so the buttons always sit on the rail's colour instead of half over the panel.
-- **The pinned sidebar keeps the same room after the window buttons (Mac):** its top row now starts as far past the green button as the header and the floating sidebar do, instead of right beside it.
-- **Snooze all and Mark all read for Inbox pings:** the pings now sit under a Pings header that folds away, and while it is open it offers Snooze all (1 hour, 6 hours, 24 hours or 1 week, each ping coming back with its own Unsnooze) and Mark all read, which dims the pings you have looked at without answering or dismissing anything. On the computer, the web and the phone.
-- **Usage counts five more agents:** Cost and Tokens now also read local usage records from Amp (`ledger.jsonl`), Cursor (`state.vscdb`), GitHub Copilot in VS Code (chat session snapshots and operation logs), Goose (`sessions.db`), and Mux / Xum (`session-usage.json`), on both desktop and phone.
-- **More accurate Antigravity usage:** Antigravity's live quota now respects disabled buckets from `agy usage --json`, keeps exhausted (100% used) buckets whose `remaining_fraction` is omitted, reads `-7d` windows and fresh plan/email fields when reported, and refreshes once a window's reset time passes; Cost and Tokens also read Antigravity IDE and migrated conversation stores (`~/.gemini/antigravity` and `~/.gemini/antigravity-ide` `conversations/*.db`) without double-counting.
-- **Design a theme names every way to draw the artwork:** the line beside the button on Settings > Themes now says the artwork is drawn with what you already have (a Codex account, Gemini through Antigravity, or code) instead of naming only Codex.
-- **Inbox reminders show a clock:** a ping that only reminds you of something you were already asked (back from a snooze, waiting over 24 hours, or moved from an older coordinator) now has a clock instead of a page or question icon, on the computer and the phone.
-- **Suggested messages skip one- and two-word guesses,** so the chat box no longer offers a faint "ok" after a reply, on the computer and the phone.
-- **Coordinators v2 (programmatic routing, worker ownership and section overrides):** threads started by a coordinator now auto-attach a live work item with GitHub issue/PR URLs, appear automatically in **Being built** alongside pending Live pages, update and close their own item (`item now/step/wait/done`) with automatic `Done:` statuses (clearing `unseenFinished` to prevent duplicate reminders) and quiet auto-resolve, keep `coordinator note` and round-1 stall/idle nudges silent (piggybacked in a passive `<ghostex-system>` digest), support `--holds` on `needs-you add` for **Blocked** asks with direct worker answer routing and legacy 11.2.1+ phone echo suppression, and publish validated v2 Live pages directly to the coordinator's Inbox (strict dark + light + look gates, automatic monotonic `Q<n>` tags, and `fromThread` attribution). Added per-section playbook replace overrides (`ghostex coordinator playbook --sections` / `--set-section` / `--reset-section` / `--clear-sections`, global or per-project with worktree inheritance, Settings > Coordinators UI on desktop and phone, and worker-thread refusal), `ghostex coordinator suggest` (and auto-extracted `Suggestion:` statuses with monochrome bulb icon), and `ghostex coordinator inbox`, closed a cross-session `--coordinator` security gate gap on `/api/coordinatorWork` and `/api/coordinatorBoard`, aligned desktop, web and phone Inbox surfaces, and cut the coordinator playbook by 76%.
-- **"Chrome on when idle" and "Full permissions when idle" finish on coordinators:** a coordinator restarts once it is idle instead of waiting forever for its threads, which run on their own. When background tasks hold the restart, the Mode pill says how many ("Chrome on when idle · 2 background tasks running") and the Mode menu offers Restart now, which ends them and restarts at once. A restart that can't happen now always says why, instead of leaving the pill waiting. On the computer, the web and the phone.
-- **A message that couldn't be sent shows its latest reason,** not the first one, and the Mode menu greys out every mode the agent turned down, not just the first. Restart now lines up with the Claude in Chrome switch above it.
-- **Inbox:** a status's Seen check and a row's ⋯ now line up with the group chevrons above and below them.
+## 12.13.0 - 2026-12-08
+
+**Ghostex 12.13.0 is out.** Coordinators v2 arrives with work that tracks itself under In progress, the Inbox gets Snooze all, Mark all read and suggestion cards you can answer, the phone picks its own sound for approvals, questions and waits, the Mac's window buttons move back into the corner, Settings pages get clearer names, and you can now uninstall the built-in browser.
+
+### 🧭 Coordinators
+
+- **Coordinators v2:** threads a coordinator starts now track their own work: each gets a work item (with its GitHub issue or PR), shows under In progress, posts its own progress and a short Done status when it finishes, and asks you directly, with Blocked asks routed straight back to it. Their Live pages land in your Inbox at once after a dark and light check. Coordinators can also suggest ideas, and you can replace whole sections of their playbook in Settings > Coordinators, on the computer and the phone.
+- **Use Coordinator v2 and versions:** Settings > Coordinators has a **Use Coordinator v2** switch (off by default, on the computer and the phone) that picks whether new coordinators start on v1 or v2; coordinators you have keep theirs. Each coordinator shows its version in `ghostex coordinator status`, and gets a short "What changed" message once it is idle when an update brings a newer one. A one-time notice and a numbers page introduce v2.
+- **Upgrade to v2 starts blank:** a coordinator moved to v2 no longer asks what to import; its first message says you can ask it to bring back anything from the old coordinator, which stays open as a backup.
+- **Coordinator 2.6 keeps replies short:** coordinators answer in a few short lines and leave out what In progress, Statuses and Pings already show, and remember whether an instruction is for this project or all of them.
+- **Thread pages take answers everywhere:** Live pages a v2 thread sends (and section pages linked from them) take answers wherever you open them, and the answers go straight back to the thread.
+- **Answer a coordinator's suggestion from its card:** a suggestion in the Inbox now has **Not now**, **Reply** and **Do it**, one card per idea with its steps listed inside. Do it tells the coordinator to go ahead, Reply opens the usual reply box, and Not now clears it. On the computer, the web and the phone.
+- **Read message opens in a floating panel:** Read message on an In progress row opens the whole message you asked in, pictures included, in the Inbox's floating panel (a sheet on the phone), with **Mention**, **Jump to message** and the History card's ⋯ rows.
+- **A one-line Coordinator start card:** a new coordinator's start card takes one line with an info button, and the First message card no longer shows the setup line.
+- **A saved Topic shows at once** when you press Enter, instead of after a moment.
+- **Coordinators show pictures on a Live page:** coordinators and their threads no longer paste screenshot file paths you can't open; pictures go on a Live page, and `ghostex needs-you` warns when a to-do or status names a picture by its path.
+- **"Chrome on when idle" and "Full permissions when idle" finish on coordinators:** a coordinator restarts once it is idle instead of waiting for its threads. When background tasks hold the restart, the Mode pill says how many and the Mode menu offers Restart now. On the computer, the web and the phone.
+- **The Low effort warning shows only at Low effort,** whatever the model, and its X folds it to a small "i".
+- **Fewer coordinator settings:** "Finished since you looked", the Your coordinators list and the Answers as Live pages switch are gone; finished work already shows under Done in the Inbox, and long reports always go on a Live page.
+
+### 📥 Inbox and Live pages
+
+- **In progress, at a glance:** the Inbox's Being built fold is now called **In progress**. Each row starts with a dot (green while working, pink while it waits on you, grey once stopped), shows a short age and the thread's latest progress, and opens its message when clicked; a Live page on its way carries a Page tag. On the computer, the web and the phone.
+- **Snooze all and Mark all read for pings:** pings sit under a Pings header that folds away, with Snooze all (1 hour to 1 week, each with its own Unsnooze) and Mark all read, which also clears the pink ping number and the sidebar dot while the pings stay in the list, dimmed. On the computer, the web and the phone.
+- **Answered pings show a check:** an answer you picked shows as a small check (its words when you point at it), and pressing Done on work that needs you takes it out of the Inbox right away.
+- **The Inbox bar never runs off the edge:** its counts show only while the Inbox is folded, Catch up moves to the top of the open Inbox and its ⋯ menu, and a narrow chat drops the less important counts first.
+- **Reply on status cards:** every unread status has Reply beside Seen, sending your words to the coordinator about that status, and a Done status's ⋯ can copy or insert a reference to its work.
+- **Inbox reminders show a clock** instead of a page or question icon, on the computer and the phone.
+- **A thread's status stays read** once you open it, on every computer and the phone.
+- **At most two options side by side** on a Live page, so option cards stay readable.
+- **Old Live pages show the old-layout notice again** until you dismiss it.
+
+### 🍎 On the Mac
+
+- **Window buttons back in the corner:** the red, yellow and green buttons sit in the window's top-left corner on the rail's top row, with Toggle sidebar one row lower. With the sidebar hidden they sit on a small tab of the rail's colour with even room around them, and the sidebar or chat that slides out from the rail steps around it. Full screen, Windows and Linux are unchanged.
+- **Cleaner lines at the window's top:** the divider beside the view panel runs in one straight line, no outline is drawn around the window buttons, and the window's top edge line runs on over a floating panel.
+- **The pinned sidebar keeps the same room after the window buttons** as the header and the floating sidebar.
+- **Chat box keys work like other Mac text fields:** Cmd+Left/Right, Home/End, Shift-selection and Cmd+Backspace stop at the line you see in a wrapped message, and your text replacements from System Settings (such as -- to a dash) apply as you type.
+
+### 🎨 Settings and sidebar
+
+- **Clearer Settings page names:** Sidebar & Sessions is now **Sessions**, Collab is **Shared Chats**, Sharing is **Share Links** and OS Integration is **Default Apps**, on the computer and the phone. Session tooltips and the two dimming switches moved to **Sidebar**. Security is now part of **Permissions**, with the **Activity log** at its bottom, and alerts about sensitive actions say **Check this was you**. Old links to the pages keep working.
+- **Uninstall the built-in browser:** Settings > Browser > Web runtime has an Uninstall button that removes the browser and its cache. Links and pages then open in your default browser, and Ghostex stops downloading it until you press Install.
+- **Dialogs inside Settings look like Settings,** with its own surface and a plain dim behind them.
+- **An empty project's New Session row starts your last agent** instead of a terminal, on the computer and the phone.
+- **Design a theme** now says the artwork can be drawn with a Codex account, Gemini through Antigravity, or code.
+
+### 💬 Chat
+
+- **Pasted pictures appear at once:** pasting a picture puts its placeholder at the caret right away (grey while it uploads, red if it fails); keep typing around it, and you can send before it finishes. On the computer and the phone.
+- **The answer stays in view:** when a short closing line follows an agent's real answer, the answer is no longer folded into "Worked for".
+- **Folds behave better:** fold headers round every corner, the line beside an open fold closes it, and reopening a fold closes the ones inside it. On the computer and the phone.
+- **Chat times follow your region and 24-hour clock setting,** on the computer and the phone.
+- **Suggested messages skip one- and two-word guesses** such as "ok".
+- **A message that couldn't be sent shows its latest reason,** and the Mode menu greys out every mode the agent turned down.
+
+### 📱 On the phone
+
+- **Separate sounds for approvals, questions and waits:** Settings > Notifications picks Sound, Silent or Off for Approvals, Questions and Waiting on their own, with an optional switch for worker questions, and the test notification plays the chosen sound. On iPhone, the system's notification settings for Ghostex open its own Notifications page (needs the new iPhone app), thanks to @cagatay-io.
+- **Arrange your Limits cards:** in Usage > Limits, drag a card onto another to move it (hold, then drag on the phone); the order is kept on the computer, so every device shows the same order.
+
+### 📊 Usage
+
+- **Usage counts five more agents:** Cost and Tokens now read local usage from Amp, Cursor, GitHub Copilot in VS Code, Goose and Mux, on the computer and the phone.
+- **More accurate Antigravity usage:** its live limits skip turned-off buckets, keep used-up ones, read weekly windows and refresh when a window resets, and Cost and Tokens read the Antigravity IDE's conversations too.
+- **Limits opens without a jump,** with the right columns from the first frame.
+
+### 🩹 Fixes and polish
+
+- **Settings no longer crashes** when a settings change arrives from another device while it is open.
+- **Generated session titles no longer show terminal codes** from some shells' startup files.
+- **Chat no longer crashes on some links with non-English characters,** thanks to @birnayt.
+- **The `ghostex` command waits out a busy computer:** commands print "gxserver is busy, retrying" and keep trying for up to five minutes instead of failing after 15 seconds; a change is still applied only once.
+- **A to-do snoozed before its first alert never alerts** while snoozed.
+- **Inbox row icons line up** with the group chevrons.
 
 ## 12.12.0 - 2026-12-07
 
