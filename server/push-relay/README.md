@@ -46,7 +46,7 @@ relay's:
 
 | `kind` | Words | `kind` | Words |
 | --- | --- | --- | --- |
-| `finished` | Finished | `security` | Security: check this was you |
+| `finished` | Finished | `security` | Check this was you |
 | `approval` | Waiting for approval | `stuck` | Not moving: it may be stuck |
 | `waiting` | Waiting for you | `blocked` | Blocked: out of usage on every account |
 | `question` | Has a question | `threadReport` | Reported to its coordinator |

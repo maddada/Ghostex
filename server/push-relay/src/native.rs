@@ -29,7 +29,7 @@ pub const ALERT_WORDS: &[(&str, &str)] = &[
     ("waiting", "Waiting for you"),
     ("question", "Has a question"),
     ("failed", "Ended with an error"),
-    ("security", "Security: check this was you"),
+    ("security", "Check this was you"),
     ("stuck", "Not moving: it may be stuck"),
     ("blocked", "Blocked: out of usage on every account"),
     ("threadReport", "Reported to its coordinator"),
