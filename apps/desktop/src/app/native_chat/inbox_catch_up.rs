@@ -1,5 +1,5 @@
 //! Catch up (gx-chat-core `extras::inbox_catch_up`, the dock's `catchUpButton` and `catchUp`): the
-//! Inbox header's Catch up button, and the run it starts. A status, the pause between statuses
+//! Catch up row at the top of the open Inbox (and in the Inbox header's ⋯ menu), and the run it starts. A status, the pause between statuses
 //! and asks, and the end draw as one card floating over the chat above the Inbox, inside the
 //! chat's own window; ← (Later), → (Read), Enter (Open page), Z (Undo) and Escape (close) work
 //! while it shows. An ask opens full size as itself (a page in its window, any other ask in its
@@ -28,15 +28,17 @@ use serde_json::{Value, json};
 /// The card's widest, and the picture's height inside it.
 const PANEL_MAX_WIDTH: f32 = 640.0;
 const PICTURE_HEIGHT: f32 = 240.0;
-const ICON: &str = "titlebar/stack.svg";
+pub(super) const ICON: &str = "titlebar/stack.svg";
 
 impl NativeChatView {
     fn inbox_catch_up(&self) -> &Value {
         &self.snapshot["workDock"]["catchUp"]
     }
 
-    /// The Inbox header's Catch up button: a quiet filled button, never accent coloured.
-    pub(super) fn work_dock_catch_up_button(
+    /// The first row of the open Inbox: Catch up and what it goes through ("6 statuses, 5 asks"),
+    /// a quiet filled row, never accent coloured. Folded, the header's ⋯ menu carries it
+    /// (`work_dock_header_menu`). The Q776 C decision is on `work_dock_header`.
+    pub(super) fn work_dock_catch_up_row(
         &self,
         value: &Value,
         p: &ChatAppearance,
@@ -49,21 +51,21 @@ impl NativeChatView {
             .id("work-dock-catch-up")
             .role(gpui::Role::Button)
             .aria_label(format!("{}: {hint}", text(value, "label")))
+            .min_w_0()
             .flex_shrink_0()
-            .h(px(24.0 * s))
-            .px(px(8.0 * s))
+            .mx(px(2.0 * s))
+            .mt(px(2.0 * s))
+            .mb(px(4.0 * s))
+            .px(px(10.0 * s))
+            .py(px(6.0 * s))
             .flex()
             .items_center()
-            .gap(px(6.0 * s))
-            .rounded(px(6.0 * s))
+            .gap(px(8.0 * s))
+            .rounded(px(8.0 * s))
             .border_1()
             .text_color(p.foreground)
             .chat_filled(p.neutral_button_fills(), true)
             .chat_cursor_pointer()
-            .tooltip(move |window, cx| {
-                gpui_component::tooltip::Tooltip::new(format!("Go through {hint}"))
-                    .build(window, cx)
-            })
             .child(
                 svg()
                     .path(ICON)
@@ -71,7 +73,22 @@ impl NativeChatView {
                     .flex_shrink_0()
                     .text_color(p.card_muted),
             )
-            .child(text(value, "label"))
+            .child(div().flex_shrink_0().child(text(value, "label")))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(p.card_muted)
+                    .child(format!("· {hint}, one at a time")),
+            )
+            .child(
+                svg()
+                    .path("titlebar/arrow-right.svg")
+                    .size(px(13.0 * s))
+                    .flex_shrink_0()
+                    .text_color(p.card_muted),
+            )
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
                 this.invoke(command.clone(), cx);

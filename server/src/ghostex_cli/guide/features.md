@@ -5655,9 +5655,11 @@ version of the Projects features in Cursor and Claude Code.
   ahead, **Reply** opens the usual reply box to send it your own words (or
   put them in the chat box), and **Not now** only clears it. The card leaves at once and the message
   is retried on its own; you get a ping only if it can't be delivered. Statuses never count in the pink number, make a sound or
-  send a notification: the Inbox header shows them as a small gray number of
-  their own. **Catch up** in the Inbox header (there even while the Inbox is
-  folded) goes through everything one at a time: each status as a card with its
+  send a notification: while the Inbox is folded its header shows them as a small
+  gray number of their own (left out first when the bar is short). Open, the
+  header shows only **Inbox**, since each section counts itself. **Catch up**,
+  the first row of the open Inbox (and the first item of the header's **⋯** menu
+  while it is folded), goes through everything one at a time: each status as a card with its
   thread, its picture, its title and when it was sent; press → or **Read** (swipe
   right on the phone) to read it, ← or **Later** (swipe left) to keep it in the
   Inbox, **Undo** (Z) takes back the last one, and Enter opens the page. After the

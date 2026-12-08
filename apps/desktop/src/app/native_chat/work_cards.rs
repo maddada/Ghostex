@@ -410,6 +410,10 @@ pub(super) const DOCK_TRAIL_BUTTON: f32 = AGE_SLOT_MIN;
 pub(super) const DOCK_TRAIL_BUTTON_RIGHT: f32 = -(DOCK_TRAIL_BUTTON - DOCK_CHEVRON) / 2.0;
 /// The rows' width before the dock has painted once (the chat box's own width).
 const DOCK_ROW_WIDTH_GUESS: f32 = 736.0;
+/// The Inbox bar's gap between its items, and the padding inside each count (and the Inbox
+/// label) that its hover fill covers: together one even space between everything on the bar.
+const HEAD_GAP: f32 = 2.0;
+const HEAD_CHIP_PAD: f32 = 4.0;
 
 /// How a dock row is drawn (`dock_row_look`): the dock's own (the default), or a Work panel Needs
 /// you card's (coordinator_board.rs `board_dock_card`).
@@ -877,6 +881,11 @@ impl NativeChatView {
                 .flex()
                 .flex_col()
                 .p(px(4.0 * s));
+            // Catch up opens the Inbox's list (inbox_catch_up.rs, Q776 C on `work_dock_header`).
+            let catch_up = dock["catchUpButton"].clone();
+            if catch_up.is_object() {
+                list = list.child(self.work_dock_catch_up_row(&catch_up, p, cx));
+            }
             // The Pings header over the asks (inbox_pings.rs), `null` from a core before it or
             // with no ping: then the rows sit straight under the Inbox bar, as before.
             let pings = dock["pings"].clone();
@@ -1330,7 +1339,8 @@ impl NativeChatView {
         out
     }
 
-    /// The Inbox header (Q4680 B + E): `[inbox icon] Inbox [ghost count chips]` and chevron.
+    /// The Inbox header (Q4680 B + E): `[inbox icon] Inbox [ghost count chips]`, ⋯ and chevron;
+    /// the count chips only while the Inbox is folded (Q776 C below).
     /// Count chips sit clean at rest (no dotted underline); hovering a count chip lights up only
     /// that chip (pill background, subtle border, brighter label) and never lights up the collapse
     /// bar behind it.
@@ -1377,65 +1387,40 @@ impl NativeChatView {
             let blocked = rows.iter().filter(|row| row["kind"] == "blocked").count() as u64;
             vec![("needs", needs), ("blocked", blocked)]
         };
-        let counts: Vec<(&'static str, u64)> =
-            counts.into_iter().filter(|(_, count)| *count > 0).collect();
+        // CDXC:Coordinators 2026-12-08 DECISION:
+        // User, of the Inbox bar running past the chat's edge: "too filled and things overflowing
+        // out which isn't supposed to happen", "The num of status pages doesn't matter on inbox bar
+        // when there's no space like on phone or narrow screen. Also we should please move the
+        // catch up button ... the gap between it and other buttons is not correct". They picked
+        // Q776 C: the counts show only while the Inbox is folded (open, each section counts
+        // itself), Catch up leaves the bar for the first row of the open Inbox and the first item
+        // of the ⋯ menu, every item sits one even gap apart, and when the bar is short things drop
+        // in a fixed order instead of overflowing: the statuses count, then the counts' words,
+        // then the Inbox word, then In progress; pings and blocked always stay. Supersedes Q649 B's
+        // Catch up button in the bar.
+        let counts: Vec<(&'static str, u64)> = if open {
+            Vec::new()
+        } else {
+            counts.into_iter().filter(|(_, count)| *count > 0).collect()
+        };
         // The unread statuses (gx-chat-core `inbox_statuses`): a gray number of their own beside
         // the pings, never among them (Q648).
-        let status_count = self.snapshot["workDock"]["statusCount"]
-            .as_u64()
-            .unwrap_or(0);
+        let status_count = if open {
+            0
+        } else {
+            self.snapshot["workDock"]["statusCount"]
+                .as_u64()
+                .unwrap_or(0)
+        };
         let name_of = |group: &str, count: u64| match group {
             "needs" if count == 1 => ASKS_GROUP_SINGULAR,
             "needs" => ASKS_GROUP_PLURAL,
             "blocked" => "blocked",
             _ => "in progress",
         };
-        let room = match self.board.dock_width.get() {
-            width if width > 0.0 => width,
-            _ => DOCK_ROW_WIDTH_GUESS,
-        } - 12.0
-            - 5.0
-            - 8.0
-            - if collapsible { 24.0 + 6.0 } else { 0.0 }
-            - if self.snapshot["workDock"]["clearInbox"].is_object() {
-                crate::app::window::page_band_geometry::CONTROL_SIZE + 6.0
-            } else {
-                0.0
-            };
+        let has_menu = self.snapshot["workDock"]["clearInbox"].is_object()
+            || self.snapshot["workDock"]["catchUpButton"].is_object();
         let bar_font = crate::assets::chat_working::VISUAL.font_size;
-        // Catch up (inbox_catch_up.rs): in the header whether the Inbox is open or folded.
-        let catch_up = self.snapshot["workDock"]["catchUpButton"].clone();
-        let room = room
-            - if catch_up.is_object() {
-                8.0 + 13.0 + 6.0 + dock_text_width("Catch up", bar_font, p, cx) + 8.0 + 6.0
-            } else {
-                0.0
-            };
-        let inbox_label_width = 14.0 + 5.0 + dock_text_width(INBOX_NAME, bar_font, p, cx) + 10.0;
-        let named_width: f32 = counts
-            .iter()
-            .map(|(group, count)| {
-                12.0 + 13.0
-                    + 5.0
-                    + dock_text_width(&count.to_string(), bar_font, p, cx)
-                    + 4.0
-                    + dock_text_width(name_of(group, *count), bar_font, p, cx)
-            })
-            .sum::<f32>()
-            + 6.0 * counts.len().saturating_sub(1) as f32
-            + if status_count > 0 {
-                12.0 + 13.0
-                    + 5.0
-                    + dock_text_width(&status_count.to_string(), bar_font, p, cx)
-                    + 6.0
-                    + if counts.is_empty() {
-                        4.0 + dock_text_width("statuses", bar_font, p, cx)
-                    } else {
-                        0.0
-                    }
-            } else {
-                0.0
-            };
         // CDXC:Coordinators 2026-11-26 DECISION:
         // User, of the Inbox bar above the chat box: "keep inbox on the right side of the bar and
         // on the left side we should always have some text there with the spinner or an icon like
@@ -1443,20 +1428,76 @@ impl NativeChatView {
         // the left in that bar and then to the right". The left side always has the status: the
         // spark and its words while working, the check and "Worked for 26s" when done, a circle
         // and "Idle" otherwise (`idle_line_in_bar`). The Inbox label and its counts stay at the
-        // right end, and whether they show their words is decided from the bar's width with room
-        // kept for a long "Worked for" line, never from the status's own words, so nothing on the
-        // right moves or changes as the status changes; a longer status is cut with an ellipsis.
-        // Supersedes the status-less bar starting with the Inbox label at its left end.
+        // right end, and what they show is decided from the bar's width with room kept for a long
+        // "Worked for" line, never from the status's own words, so nothing on the right moves or
+        // changes as the status changes; a longer status is cut with an ellipsis. Supersedes the
+        // status-less bar starting with the Inbox label at its left end.
         let status_card = self.dock_status_card();
         let status_width = 24.0 + dock_text_width("Worked for 59m 59s", bar_font, p, cx) + 12.0;
-        let show_inbox_text = inbox_label_width + named_width + status_width <= room;
-        let named = (if show_inbox_text {
-            inbox_label_width
-        } else {
-            24.0
-        }) + named_width
-            + status_width
-            <= room;
+        let room = match self.board.dock_width.get() {
+            width if width > 0.0 => width,
+            _ => DOCK_ROW_WIDTH_GUESS,
+        } - 12.0
+            - STRIP_PAD_X
+            - HEAD_GAP
+            - if collapsible { 24.0 + HEAD_GAP } else { 0.0 }
+            - if has_menu {
+                crate::app::window::page_band_geometry::CONTROL_SIZE + HEAD_GAP
+            } else {
+                0.0
+            }
+            - status_width;
+        let chip_width = |number: String, word: Option<&str>| {
+            HEAD_CHIP_PAD * 2.0
+                + 13.0
+                + 5.0
+                + dock_text_width(&number, bar_font, p, cx)
+                + word.map_or(0.0, |word| 4.0 + dock_text_width(word, bar_font, p, cx))
+        };
+        // What fits, tried in the order things drop: (statuses count, words, Inbox word,
+        // In progress).
+        let fits = |statuses: bool, words: bool, inbox_word: bool, moving: bool| {
+            let mut widths = vec![
+                HEAD_CHIP_PAD * 2.0
+                    + 14.0
+                    + if inbox_word {
+                        5.0 + dock_text_width(INBOX_NAME, bar_font, p, cx)
+                    } else {
+                        0.0
+                    },
+            ];
+            let shown: Vec<&(&str, u64)> = counts
+                .iter()
+                .filter(|(group, _)| moving || *group != "moving")
+                .collect();
+            for (group, count) in &shown {
+                widths.push(chip_width(
+                    count.to_string(),
+                    words.then(|| name_of(group, *count)),
+                ));
+            }
+            if statuses && status_count > 0 {
+                widths.push(chip_width(
+                    status_count.to_string(),
+                    (words && shown.is_empty()).then_some("statuses"),
+                ));
+            }
+            widths.iter().sum::<f32>() + HEAD_GAP * widths.len().saturating_sub(1) as f32 <= room
+        };
+        let (show_statuses, named, show_inbox_text, show_moving) = [
+            (true, true, true, true),
+            (false, true, true, true),
+            (false, false, true, true),
+            (false, false, false, true),
+        ]
+        .into_iter()
+        .find(|(statuses, words, inbox_word, moving)| fits(*statuses, *words, *inbox_word, *moving))
+        .unwrap_or((false, false, false, false));
+        let counts: Vec<(&'static str, u64)> = counts
+            .into_iter()
+            .filter(|(group, _)| show_moving || *group != "moving")
+            .collect();
+        let status_count = if show_statuses { status_count } else { 0 };
         let chip_hover_bg = p.foreground.opacity(if p.light { 0.075 } else { 0.105 });
         let chip_active_bg = p.foreground.opacity(if p.light { 0.13 } else { 0.16 });
         let chip_hover_border = p.foreground.opacity(0.10);
@@ -1490,7 +1531,7 @@ impl NativeChatView {
                     .flex()
                     .items_center()
                     .gap(px(5.0 * s))
-                    .px(px(6.0 * s))
+                    .px(px(HEAD_CHIP_PAD * s))
                     .py(px(2.0 * s))
                     .rounded(px(6.0 * s))
                     .border_1()
@@ -1582,7 +1623,7 @@ impl NativeChatView {
                     .flex()
                     .items_center()
                     .gap(px(5.0 * s))
-                    .px(px(6.0 * s))
+                    .px(px(HEAD_CHIP_PAD * s))
                     .py(px(2.0 * s))
                     .flex_shrink_0()
                     .text_color(p.muted)
@@ -1612,13 +1653,12 @@ impl NativeChatView {
                     .into_any_element(),
             );
         }
-        let quiet = marks.is_empty();
         let inbox_badge = div()
             .id("work-dock-inbox-label")
             .flex()
             .items_center()
             .gap(px(5.0 * s))
-            .when(!quiet, |badge| badge.mr(px(6.0 * s)))
+            .px(px(HEAD_CHIP_PAD * s))
             .flex_shrink_0()
             .tooltip(|window, cx| {
                 gpui_component::tooltip::Tooltip::new(INBOX_FULL_NAME)
@@ -1647,7 +1687,7 @@ impl NativeChatView {
             .min_w_0()
             .flex()
             .items_center()
-            .gap(px(6.0 * s))
+            .gap(px(HEAD_GAP * s))
             .pl(px(12.0 * s))
             // CDXC:Coordinators 2026-11-25 DECISION:
             // User, of the Inbox label sitting almost on the bar's right edge, above the chat box
@@ -1694,10 +1734,7 @@ impl NativeChatView {
                     .flex_shrink_0()
                     .flex()
                     .items_center()
-                    .gap(px(4.0 * s))
-                    .when(catch_up.is_object(), |right| {
-                        right.child(self.work_dock_catch_up_button(&catch_up, p, cx))
-                    })
+                    .gap(px(HEAD_GAP * s))
                     .child(inbox_badge)
                     .children(marks),
             )
@@ -1753,9 +1790,10 @@ impl NativeChatView {
     }
 
     /// The Inbox header's ⋯: the round control the Work item pop-up and the page window wear
-    /// (page_controls.rs `control_button`), with one item, Clear Inbox, and the line under it saying
-    /// what it marks and that nothing is deleted (gx-chat-core `clear_inbox_hint`). It shows only
-    /// while some row asks nothing. Its Undo is the toast (`sync_inbox_undo_toast`).
+    /// (page_controls.rs `control_button`), with Catch up (while there is something to go
+    /// through) and Clear Inbox, each with the line under it saying what it does (Clear Inbox: what
+    /// it marks and that nothing is deleted, gx-chat-core `clear_inbox_hint`). It shows only while
+    /// one of them does. Clear Inbox's Undo is the toast (`sync_inbox_undo_toast`).
     ///
     /// CDXC:Coordinators 2026-11-25 DECISION:
     /// User (Q4932): Archive all moves to a new ⋯ in the Inbox header; "pls name it correct so
@@ -1768,7 +1806,8 @@ impl NativeChatView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let clear = self.snapshot["workDock"]["clearInbox"].clone();
-        if !clear.is_object() {
+        let catch_up = self.snapshot["workDock"]["catchUpButton"].clone();
+        if !clear.is_object() && !catch_up.is_object() {
             return None;
         }
         let controls = crate::app::window::page_controls::ControlGlass::for_theme(p.light);
@@ -1781,13 +1820,26 @@ impl NativeChatView {
         .on_click(
             cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                 cx.stop_propagation();
-                let rows = vec![json!({
-                    "label": text(&clear, "label"),
-                    "description": text(&clear, "hint"),
-                    "wrap": true,
-                    "iconPath": "titlebar/check.svg",
-                    "command": clear["command"],
-                })];
+                // Catch up first, then Clear Inbox (Q776 C on `work_dock_header`).
+                let mut rows = Vec::new();
+                if catch_up.is_object() {
+                    rows.push(json!({
+                        "label": text(&catch_up, "label"),
+                        "description": format!("{}, one at a time", text(&catch_up, "hint")),
+                        "wrap": true,
+                        "iconPath": super::inbox_catch_up::ICON,
+                        "command": catch_up["command"],
+                    }));
+                }
+                if clear.is_object() {
+                    rows.push(json!({
+                        "label": text(&clear, "label"),
+                        "description": text(&clear, "hint"),
+                        "wrap": true,
+                        "iconPath": "titlebar/check.svg",
+                        "command": clear["command"],
+                    }));
+                }
                 let in_main = this
                     .open_main_window(cx)
                     .is_none_or(|main| main == window.window_handle());
@@ -2052,10 +2104,14 @@ impl NativeChatView {
             None => answers
                 .iter()
                 .map(|answer| {
+                    // A picked answer is its check alone (`work_actions::picked_tooltip`).
+                    if super::work_actions::check_only(answer) {
+                        return icon_width;
+                    }
                     dock_button_width(
                         &text(answer, "label"),
                         false,
-                        answer["recommended"] == true || answer["picked"] == true,
+                        answer["recommended"] == true,
                         p,
                         cx,
                     )

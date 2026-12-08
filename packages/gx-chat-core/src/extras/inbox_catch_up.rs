@@ -17,6 +17,10 @@
 //! status and the first ask with Go to the asks or Stop here (Q652 A); an ask opens full size with
 //! a thin Catch up strip (Q653 A); the end shows what was read, answered and kept, with the kept
 //! ones listed (Q654 A), and "close after 2 seconds of showing".
+//! CDXC:Coordinators 2026-12-08 DECISION: User, of the Inbox bar overflowing: "we should please
+//! move the catch up button, it is taking lots of space", picking Q776 C: `catchUpButton` is drawn
+//! as the first row of the open Inbox and the first item of the header's ⋯ menu, no longer in the
+//! bar. Supersedes Q649 B's placement; the run itself is unchanged.
 //! SEE-ALSO: apps/desktop/src/app/native_chat/inbox_catch_up.rs (desktop and web),
 //! apps/mobile/app/src/chat/native/cards/InboxCatchUp.tsx (the phone).
 
