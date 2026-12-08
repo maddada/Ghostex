@@ -251,8 +251,12 @@ enum Act {
     Leave {
         note: String,
     },
-    /// Answer its open Ghostex forms with their recommended choices.
-    Forms,
+    /// Answer its open Ghostex forms and/or Live pages with their recommended choices.
+    Forms {
+        forms: bool,
+        live_pages: bool,
+        more_after_ms: Option<i64>,
+    },
     /// Hand it to the supervisor.
     Judge {
         why: String,
@@ -657,7 +661,7 @@ fn plan_kind(act: &Act) -> Option<Kind> {
         } => Some(Kind::Interrupt),
         Act::Reload => Some(Kind::Reload),
         Act::Keys { .. } => Some(Kind::CarryOn),
-        Act::Answer { .. } | Act::Forms => Some(Kind::Answer),
+        Act::Answer { .. } | Act::Forms { .. } => Some(Kind::Answer),
         Act::Decline { .. } | Act::Leave { .. } | Act::Judge { .. } | Act::Check { .. } => None,
         Act::Switch => Some(Kind::Switch),
         Act::Park => None,
@@ -747,7 +751,7 @@ fn decide(
         let fingerprint = super::autopilot_answers::current_fingerprint(&pilot.prompts);
         let mut changed = card::seen(&key.0, &key.1, fingerprint.as_deref());
         let line = match &prompt.act {
-            PromptAct::Wait | PromptAct::Forms => None,
+            PromptAct::Wait | PromptAct::Forms { .. } => None,
             PromptAct::Hold { after_ms } => Some(Line::AnswersAt(now + after_ms)),
             PromptAct::Answer { .. } | PromptAct::Decline { .. } => Some(Line::Looking),
             PromptAct::Leave { note } => Some(Line::WontRun(card::wont_run_reason(note))),
@@ -780,7 +784,15 @@ fn decide(
                 did,
             },
             PromptAct::Leave { note } => Act::Leave { note },
-            PromptAct::Forms => Act::Forms,
+            PromptAct::Forms {
+                forms,
+                live_pages,
+                more_after_ms,
+            } => Act::Forms {
+                forms,
+                live_pages,
+                more_after_ms,
+            },
             PromptAct::Judge { why, detail } => Act::Judge { why, detail },
             PromptAct::Check { why, detail, check } => Act::Check { why, detail, check },
         };
@@ -1214,13 +1226,21 @@ async fn execute(state: Arc<AppState>, memory: Arc<Mutex<Memory>>, plan: Plan) {
             finish(&memory, &key, None, now, |_| {});
             return;
         }
-        Act::Forms => {
+        Act::Forms {
+            forms,
+            live_pages,
+            more_after_ms,
+        } => {
             use crate::voice_agent::question_forms::{
                 autopilot_answer_recommended, AutopilotForms,
             };
-            match autopilot_answer_recommended(&state, &key.0, &key.1).await {
+            match autopilot_answer_recommended(&state, &key.0, &key.1, *forms, *live_pages).await {
                 Ok(AutopilotForms::Answered(picked)) => {
-                    mark_prompt_done(&memory, &key);
+                    if let Some(after_ms) = *more_after_ms {
+                        requeue_after(key.clone(), after_ms + 1_000);
+                    } else {
+                        mark_prompt_done(&memory, &key);
+                    }
                     Ok(format!(
                         "Answered with the recommended choices: {}.",
                         picked.join("; ")
@@ -1248,12 +1268,20 @@ async fn execute(state: Arc<AppState>, memory: Arc<Mutex<Memory>>, plan: Plan) {
                         why: "Its chat asks questions without a recommended choice, and the user didn't answer in time.".to_string(),
                         detail: format!("Its open questions (answer them in this order with --answer):\n- {}", questions.join("\n- ")),
                     });
-                    mark_prompt_done(&memory, &key);
+                    if let Some(after_ms) = *more_after_ms {
+                        requeue_after(key.clone(), after_ms + 1_000);
+                    } else {
+                        mark_prompt_done(&memory, &key);
+                    }
                     finish(&memory, &key, None, now, |_| {});
                     return;
                 }
                 Ok(AutopilotForms::None) => {
-                    mark_prompt_done(&memory, &key);
+                    if let Some(after_ms) = *more_after_ms {
+                        requeue_after(key.clone(), after_ms + 1_000);
+                    } else {
+                        mark_prompt_done(&memory, &key);
+                    }
                     finish(&memory, &key, None, now, |_| {});
                     return;
                 }

@@ -219,6 +219,10 @@ pub struct AutopilotConfig {
     pub limits: HardLimits,
     pub answer_questions: bool,
     pub answer_after_minutes: u64,
+    /// Whether Autopilot answers Live pages (separate from normal questions and Ghostex forms).
+    /// Off ("Wait for me") by default so Live pages wait for the user unless explicitly enabled.
+    pub answer_live_pages: bool,
+    pub answer_live_pages_after_minutes: u64,
     /// On unless the user turned it off ([`AutopilotConfig::answer_approvals_set`]).
     pub answer_approvals: bool,
     /// The user set "Answer approval cards" themselves; until then it is on.
@@ -292,6 +296,8 @@ impl Default for AutopilotConfig {
             limits: HardLimits::default(),
             answer_questions: false,
             answer_after_minutes: 10,
+            answer_live_pages: false,
+            answer_live_pages_after_minutes: 10,
             answer_approvals: true,
             answer_approvals_set: false,
             read_only_leave_plan: false,
@@ -320,6 +326,9 @@ impl AutopilotConfig {
         self.sweep_seconds = self.sweep_seconds.clamp(SWEEP_MIN_SECS, SWEEP_MAX_SECS);
         if !ANSWER_WAITS.contains(&self.answer_after_minutes) {
             self.answer_after_minutes = 10;
+        }
+        if !ANSWER_WAITS.contains(&self.answer_live_pages_after_minutes) {
+            self.answer_live_pages_after_minutes = 10;
         }
         if !CHECKUP_MINUTES.contains(&self.checkup_minutes) {
             self.checkup_minutes = CHECKUP_DEFAULT_MINUTES;
@@ -352,6 +361,7 @@ impl AutopilotConfig {
         if self.tier == Tier::Heal {
             self.tier = Tier::Decide;
             self.answer_questions = false;
+            self.answer_live_pages = false;
             self.answer_approvals = false;
             self.answer_approvals_set = true;
         }

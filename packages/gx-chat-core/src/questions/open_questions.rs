@@ -867,6 +867,7 @@ pub fn answers_on_the_way(state: &ChatState) -> Vec<PageAnswers> {
                 tags: Vec::new(),
                 by: None,
                 outside: false,
+                autopilot: false,
             })
         })
         .collect();

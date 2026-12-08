@@ -254,6 +254,10 @@ fn lets_autopilot_do_more(
     } else if after.answer_after_minutes < before.answer_after_minutes {
         // Also while it answers none: the shorter wait holds once the user turns that on.
         Some("Let Autopilot answer questions sooner")
+    } else if after.answer_live_pages && !before.answer_live_pages {
+        Some("Let Autopilot answer Live pages")
+    } else if after.answer_live_pages_after_minutes < before.answer_live_pages_after_minutes {
+        Some("Let Autopilot answer Live pages sooner")
     } else if after.checkup_minutes > 0
         && (before.checkup_minutes == 0 || after.checkup_minutes < before.checkup_minutes)
     {

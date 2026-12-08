@@ -354,10 +354,10 @@ impl AutopilotTab {
             p,
             "autopilotAnswerQuestions",
             RowSpec::new("When it asks a question").description(match question.as_str() {
-                "wait" => "Questions wait for you.".to_string(),
-                "0" => "As soon as a question shows, it picks each question's recommended choice and says so in the chat. A question with none goes to the supervisor.".to_string(),
+                "wait" => "Normal questions and Ghostex forms wait for you. Live pages have their own setting below.".to_string(),
+                "0" => "As soon as a normal question or Ghostex form shows, it picks each question's recommended choice and badges the answer as Autopilot. A question with none goes to the supervisor. Live pages have their own setting below.".to_string(),
                 minutes => format!(
-                    "After {minutes} {} without your answer, it picks each question's recommended choice and says so in the chat. A question with none goes to the supervisor.",
+                    "After {minutes} {} without your answer, it picks each normal question or Ghostex form's recommended choice and badges the answer as Autopilot. A question with none goes to the supervisor. Live pages have their own setting below.",
                     if minutes == "1" { "minute" } else { "minutes" }
                 ),
             }),
@@ -372,6 +372,31 @@ impl AutopilotTab {
             Some(question.as_str()),
             None,
             |page: &mut Self, value, _, cx| page.set(question_patch(&value), cx),
+            cx,
+        ));
+        let live_pages = live_page_choice(&config);
+        rows.push(segmented_field(
+            p,
+            "autopilotAnswerLivePages",
+            RowSpec::new("When it shows a Live page").description(match live_pages.as_str() {
+                "wait" => "Live pages wait for you, even when normal questions are answered automatically.".to_string(),
+                "0" => "As soon as a Live page with questions shows, it picks each question's recommended choice and badges the answer as Autopilot (coordinators build on a draft PR only, never merging without you).".to_string(),
+                minutes => format!(
+                    "After {minutes} {} without your answer, it picks each Live page question's recommended choice and badges the answer as Autopilot (coordinators build on a draft PR only, never merging without you).",
+                    if minutes == "1" { "minute" } else { "minutes" }
+                ),
+            }),
+            None,
+            &[
+                option("Wait for me", "wait"),
+                option("Right away", "0"),
+                option("5 min", "5"),
+                option("10 min", "10"),
+                option("15 min", "15"),
+            ],
+            Some(live_pages.as_str()),
+            None,
+            |page: &mut Self, value, _, cx| page.set(live_page_patch(&value), cx),
             cx,
         ));
         // CDXC:Autopilot 2026-11-21 in server/src/autopilot/config.rs (`use_limit_resets`): off by
@@ -631,6 +656,25 @@ fn question_patch(choice: &str) -> Value {
     match choice.parse::<u64>() {
         Ok(minutes) => json!({ "answerQuestions": true, "answerAfterMinutes": minutes }),
         Err(_) => json!({ "answerQuestions": false }),
+    }
+}
+
+/// When it shows a Live page: `wait`, or the minutes it waits before answering (separate from
+/// normal questions and Ghostex forms).
+fn live_page_choice(config: &Value) -> String {
+    if config["answerLivePages"].as_bool() != Some(true) || config["tier"] == "heal" {
+        return "wait".to_string();
+    }
+    match config["answerLivePagesAfterMinutes"].as_u64() {
+        Some(minutes @ (0 | 5 | 15)) => minutes.to_string(),
+        _ => "10".to_string(),
+    }
+}
+
+fn live_page_patch(choice: &str) -> Value {
+    match choice.parse::<u64>() {
+        Ok(minutes) => json!({ "answerLivePages": true, "answerLivePagesAfterMinutes": minutes }),
+        Err(_) => json!({ "answerLivePages": false }),
     }
 }
 

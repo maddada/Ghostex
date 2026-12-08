@@ -1608,6 +1608,7 @@ mod tests {
                 tags: Vec::new(),
                 by: None,
                 outside: false,
+                autopilot: false,
             });
         *state.transcript_view.askers =
             crate::transcript::open_questions::askers(&state.messages.composed, &[old.clone()]);
@@ -1657,6 +1658,7 @@ mod tests {
                 tags: Vec::new(),
                 by: None,
                 outside: false,
+                autopilot: false,
             });
         *state.transcript_view.askers =
             crate::transcript::open_questions::askers(&state.messages.composed, &[form.id.clone()]);
@@ -1697,6 +1699,7 @@ mod tests {
                 tags: Vec::new(),
                 by: None,
                 outside: false,
+                autopilot: false,
             });
         *state.transcript_view.askers =
             crate::transcript::open_questions::askers(&state.messages.composed, &[old.clone()]);

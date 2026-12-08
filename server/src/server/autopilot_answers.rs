@@ -48,8 +48,14 @@ pub(super) enum PromptAct {
     Leave { note: String },
     /// A question in the user's wait: nothing yet, look again in this many milliseconds.
     Hold { after_ms: i64 },
-    /// Answer the session's open Ghostex forms with their recommended choices.
-    Forms,
+    /// Answer the session's open Ghostex forms and/or Live pages with their recommended choices.
+    Forms {
+        forms: bool,
+        live_pages: bool,
+        /// When the other kind (forms vs Live pages) still has a longer wait pending, wake again
+        /// in this many milliseconds instead of marking the waiting card done yet.
+        more_after_ms: Option<i64>,
+    },
     /// Hand it to the supervisor.
     Judge { why: String, detail: String },
     /// A removal Claude flagged as dangerous that the rules would approve: the supervisor checks
@@ -421,28 +427,40 @@ fn approve_why(config: &AutopilotConfig, class: Class, read_only: bool, reads: b
     .to_string()
 }
 
-/// ", and you didn't answer for 10 minutes", or nothing when questions are answered right away.
-fn unanswered_for(config: &AutopilotConfig) -> String {
-    if config.answer_after_minutes == 0 {
+/// ", and you didn't answer for 10 minutes", or nothing when answered right away.
+fn unanswered_for_minutes(minutes: u64) -> String {
+    if minutes == 0 {
         String::new()
     } else {
         format!(
             " and you didn't answer for {}",
-            ghostex_gx_protocol::plural(config.answer_after_minutes, "minute", "minutes")
+            ghostex_gx_protocol::plural(minutes, "minute", "minutes")
         )
     }
 }
 
-/// Why Autopilot answers a question now, for the chat's "Autopilot did" rows.
-fn question_why(config: &AutopilotConfig) -> String {
-    if config.answer_after_minutes == 0 {
-        "You set questions to be answered right away, with the recommended choice.".to_string()
+fn unanswered_for(config: &AutopilotConfig) -> String {
+    unanswered_for_minutes(config.answer_after_minutes)
+}
+
+/// Why Autopilot answers a question or Live page now, for the chat's "Autopilot did" rows.
+fn question_why_for(minutes: u64, live_page: bool) -> String {
+    if minutes == 0 {
+        if live_page {
+            "You set Live pages to be answered right away, with the recommended choice.".to_string()
+        } else {
+            "You set questions to be answered right away, with the recommended choice.".to_string()
+        }
     } else {
         format!(
             "You didn't answer for {}, so it took the recommended choice.",
-            ghostex_gx_protocol::plural(config.answer_after_minutes, "minute", "minutes")
+            ghostex_gx_protocol::plural(minutes, "minute", "minutes")
         )
     }
+}
+
+fn question_why(config: &AutopilotConfig) -> String {
+    question_why_for(config.answer_after_minutes, false)
 }
 
 /// Whether what stops an approval is only the "GitHub commands" choice set to the supervisor's
@@ -1521,27 +1539,71 @@ pub(super) fn decide_prompt(
         };
     }
 
-    // Ghostex question forms the agent printed in its chat.
+    // Ghostex question forms and Live pages the agent printed in its chat (configured separately).
     if open_forms > 0 {
-        if !config.answer_questions || config.tier == Tier::Heal {
+        if (!config.answer_questions && !config.answer_live_pages) || config.tier == Tier::Heal {
             return wait();
         }
-        if waited < question_wait {
-            return hold(question_wait - waited);
+        let (form_count, page_count) =
+            crate::voice_agent::question_forms::open_question_counts(state, &key.0, &key.1);
+        let want_forms = form_count > 0 && config.answer_questions;
+        let want_pages = page_count > 0 && config.answer_live_pages;
+        if !want_forms && !want_pages {
+            return wait();
         }
-        memory.why = Some(question_why(config));
+        let live_page_wait = crate::coordinators::test_scaled(
+            config.answer_live_pages_after_minutes as i64 * 60_000,
+        );
+        let forms_due = want_forms && waited >= question_wait;
+        let pages_due = want_pages && waited >= live_page_wait;
+        if !forms_due && !pages_due {
+            let remaining = [
+                want_forms.then_some(question_wait - waited),
+                want_pages.then_some(live_page_wait - waited),
+            ]
+            .into_iter()
+            .flatten()
+            .min()
+            .unwrap_or(0);
+            return hold(remaining);
+        }
+        let more_after_ms = [
+            (want_forms && !forms_due).then_some(question_wait - waited),
+            (want_pages && !pages_due).then_some(live_page_wait - waited),
+        ]
+        .into_iter()
+        .flatten()
+        .min();
+        let (wait_minutes, live_page_only) = if pages_due && !forms_due {
+            (config.answer_live_pages_after_minutes, true)
+        } else {
+            (config.answer_after_minutes, false)
+        };
+        memory.why = Some(question_why_for(wait_minutes, live_page_only));
+        let due_count = (if forms_due { form_count } else { 0 })
+            + (if pages_due { page_count } else { 0 });
+        let subject = if pages_due && !forms_due {
+            if due_count == 1 {
+                "a Live page".to_string()
+            } else {
+                format!("{due_count} Live pages")
+            }
+        } else if due_count == 1 {
+            "a question".to_string()
+        } else {
+            format!("{due_count} questions")
+        };
         return decision(
             "question",
             format!(
-                "Its chat asks {}{}.",
-                if open_forms == 1 {
-                    "a question".to_string()
-                } else {
-                    format!("{open_forms} questions")
-                },
-                unanswered_for(config)
+                "Its chat asks {subject}{}.",
+                unanswered_for_minutes(wait_minutes)
             ),
-            PromptAct::Forms,
+            PromptAct::Forms {
+                forms: forms_due,
+                live_pages: pages_due,
+                more_after_ms,
+            },
         );
     }
     None

@@ -1534,6 +1534,7 @@ mod canceled_tests {
                 tags: Vec::new(),
                 by: None,
                 outside: false,
+                autopilot: false,
             });
         assert_eq!(project(&state)[&id]["state"], "queued");
         assert_eq!(project(&state)[&id]["canSend"], false);

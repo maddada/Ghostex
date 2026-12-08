@@ -26,7 +26,8 @@ fn allowed() -> Section {
         "allowed",
         "While you are away",
         vec![
-            row("autopilotAnswerQuestions", "When it asks a question", "Wait for me, Right away, or after 5, 10 (the default) or 15 minutes without your answer pick each question's recommended choice (a question with none goes to the supervisor)."),
+            row("autopilotAnswerQuestions", "When it asks a question", "Wait for me, Right away, or after 5, 10 (the default) or 15 minutes without your answer pick each normal question or Ghostex form's recommended choice (a question with none goes to the supervisor). Separate from Live pages."),
+            row("autopilotAnswerLivePages", "When it shows a Live page", "Wait for me (the default), Right away, or after 5, 10 or 15 minutes without your answer pick each Live page question's recommended choice and badge the answer as Autopilot. Separate from normal questions and Ghostex forms."),
             row("autopilotUseLimitResets", "Use a limit reset when an account hits its limit", "Off by default. When a session Autopilot covers waits on its Claude account's usage limit and no other account has room, Autopilot uses one of that account's limit resets: the soonest-expiring one that clears the limit, once Anthropic confirms the account is at that limit. It waits if the limit lifts on its own within 30 minutes. Each use is in the security log and the bell. Only you can turn it on (agents are refused). Also ghostex autopilot limit-resets on|off."),
         ],
     )

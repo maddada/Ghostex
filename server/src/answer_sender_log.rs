@@ -66,6 +66,18 @@ impl AnswerOrigin {
         }
     }
 
+    pub(crate) fn is_autopilot(&self) -> bool {
+        matches!(self.sender.as_str(), "autopilot" | "autopilot_supervisor")
+    }
+
+    pub(crate) fn autopilot_label(&self) -> &'static str {
+        if self.sender == "autopilot_supervisor" {
+            "Autopilot supervisor"
+        } else {
+            "Autopilot"
+        }
+    }
+
     /// Infers origin for an HTTP `POST /visual/<id>/answers` request from optional client headers,
     /// optional JSON `meta` (`{"sender", "surface"}`), or `User-Agent` fallback (keeping 11.2.1+
     /// phones and older browsers working with zero CORS preflight).

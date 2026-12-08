@@ -143,7 +143,14 @@ async fn submit_inner(
     // disk) and measured before anything is stored. A seen-only acknowledgement on a page with no
     // questions sends nothing to the chat (`is_seen_only_answers`).
     let prepared = {
-        let (state_dir, id, answers) = (state_dir.clone(), id.clone(), answers.clone());
+        let (state_dir, id, answers, autopilot_by) = (
+            state_dir.clone(),
+            id.clone(),
+            answers.clone(),
+            origin
+                .is_autopilot()
+                .then(|| origin.autopilot_label().to_string()),
+        );
         tokio::task::spawn_blocking(move || {
             let has_questions =
                 page_questions(&state_dir, &id).is_some_and(|(_, questions)| !questions.is_empty());
@@ -160,7 +167,10 @@ async fn submit_inner(
                         .map(str::to_string)
                 })
                 .unwrap_or_else(|| "Live page".to_string());
-            Some(tagged_answers_message(&state_dir, &id, &title, &answers))
+            Some(match autopilot_by.as_deref() {
+                Some(by) => tagged_autopilot_answers_message(&state_dir, &id, &title, &answers, by),
+                None => tagged_answers_message(&state_dir, &id, &title, &answers),
+            })
         })
         .await
     };
@@ -544,6 +554,27 @@ pub(crate) fn tagged_answers_message(
         })
         .unwrap_or_default();
     ghostex_gx_visual::questions::page_answers_message_tagged(id, title, answers, &keys)
+}
+
+/// [`tagged_answers_message`] tagged with `source="autopilot"` and `by="Autopilot"` (or
+/// `"Autopilot supervisor"`) so coordinators and chat views distinguish Autopilot submissions from
+/// the user's own clicks.
+pub(crate) fn tagged_autopilot_answers_message(
+    state_dir: &std::path::Path,
+    id: &str,
+    title: &str,
+    answers: &Value,
+    by: &str,
+) -> String {
+    let keys: Vec<(String, String)> = super::questions::page_questions(state_dir, id)
+        .map(|(_, questions)| {
+            questions
+                .into_iter()
+                .map(|question| (question.key, question.tag))
+                .collect()
+        })
+        .unwrap_or_default();
+    ghostex_gx_visual::questions::page_answers_message_autopilot(id, title, answers, &keys, by)
 }
 
 /// Maximum sanitized length of an outside visitor's display name.

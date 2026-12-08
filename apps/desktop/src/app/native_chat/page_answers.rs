@@ -93,6 +93,37 @@ pub(super) fn answered_color(p: &ChatAppearance) -> Hsla {
     rgb(if p.light { 0x059669 } else { 0x34d399 }).into()
 }
 
+/// Yellow warning accent used to badge Autopilot-submitted answers in the chat.
+fn autopilot_badge_color(p: &ChatAppearance) -> Hsla {
+    rgb(if p.light { 0xca8a04 } else { 0xfacc15 }).into()
+}
+
+/// Readable label text for the yellow Autopilot badge.
+fn autopilot_badge_text(p: &ChatAppearance) -> Hsla {
+    rgb(if p.light { 0x854d0e } else { 0xfef08a }).into()
+}
+
+/// Pill badge shown on cards whose answers came from Ghostex Autopilot (`source="autopilot"`).
+fn autopilot_badge(p: &ChatAppearance) -> AnyElement {
+    let s = p.scale;
+    let accent = autopilot_badge_color(p);
+    div()
+        .flex_shrink_0()
+        .whitespace_nowrap()
+        .px(px(8.0 * s))
+        .py(px(1.5 * s))
+        .rounded_full()
+        .border(px(s))
+        .border_color(accent.opacity(if p.light { 0.48 } else { 0.45 }))
+        .bg(accent.opacity(if p.light { 0.16 } else { 0.14 }))
+        .text_size(px(11.5 * s))
+        .line_height(px(16.0 * s))
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .text_color(autopilot_badge_text(p))
+        .child("Answered by Autopilot")
+        .into_any_element()
+}
+
 impl NativeChatView {
     /// The reader's answers card is the very next row after this form or page, so its own Answered
     /// line is left out (gx-chat-core `transcript/page_answers.rs` `answers_below`, Q2995).
@@ -135,6 +166,7 @@ impl NativeChatView {
             .is_object()
             .then(|| self.answers_delivery(&key, delivery, p, cx));
         let outside = answers["outside"] == true;
+        let autopilot = answers["autopilot"] == true;
         if body_only {
             let body = div()
                 .flex()
@@ -146,14 +178,18 @@ impl NativeChatView {
                 .children(note)
                 .into_any_element();
             let card = self.lined_ask_card(div().into_any_element(), Some(body), p);
-            return if outside {
-                let green = answered_color(p);
+            return if outside || autopilot {
+                let accent = if outside {
+                    answered_color(p)
+                } else {
+                    autopilot_badge_color(p)
+                };
                 div()
                     .w_full()
                     .min_w_0()
                     .rounded(px(12.0 * p.scale))
                     .border_l(px(2.5 * p.scale))
-                    .border_color(green.opacity(0.55))
+                    .border_color(accent.opacity(if outside { 0.55 } else { 0.7 }))
                     .child(card)
                     .into_any_element()
             } else {
@@ -188,14 +224,18 @@ impl NativeChatView {
             p,
             cx,
         );
-        if outside {
-            let green = answered_color(p);
+        if outside || autopilot {
+            let accent = if outside {
+                answered_color(p)
+            } else {
+                autopilot_badge_color(p)
+            };
             div()
                 .w_full()
                 .min_w_0()
                 .rounded(px(10.0 * p.scale))
                 .border_l(px(2.5 * p.scale))
-                .border_color(green.opacity(0.55))
+                .border_color(accent.opacity(if outside { 0.55 } else { 0.7 }))
                 .child(card)
                 .into_any_element()
         } else {
@@ -218,6 +258,7 @@ impl NativeChatView {
         let s = p.scale;
         let shape = &*SINGLE_LINE_CARD;
         let outside = answers["outside"] == true;
+        let autopilot = answers["autopilot"] == true;
         let by = text(answers, "by");
         let summary = text(answers, "summary");
         let head_label = text(answers, "headLabel");
@@ -226,7 +267,7 @@ impl NativeChatView {
         } else {
             text(answers, "title")
         };
-        let count = if outside {
+        let count = if outside || autopilot {
             summary
         } else {
             match (by.is_empty(), summary.is_empty()) {
@@ -236,6 +277,9 @@ impl NativeChatView {
             }
         };
         let mut trailing: Vec<AnyElement> = Vec::new();
+        if autopilot {
+            trailing.push(autopilot_badge(p));
+        }
         if !count.is_empty() {
             trailing.push(
                 div()
@@ -278,6 +322,12 @@ impl NativeChatView {
                 "Hide shared-link answers"
             } else {
                 "Show shared-link answers"
+            }
+        } else if autopilot {
+            if open {
+                "Hide Autopilot answers"
+            } else {
+                "Show Autopilot answers"
             }
         } else if open {
             "Hide your answers"

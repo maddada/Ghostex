@@ -48,6 +48,8 @@ pub struct PageAnswers {
     /// True when submitted by an outside visitor via a shared Live page link (does not lock out
     /// the user from answering or overriding the page).
     pub outside: bool,
+    /// True when submitted automatically by Ghostex Autopilot (`source="autopilot"`).
+    pub autopilot: bool,
 }
 
 fn attribute(head: &str, name: &str) -> Option<String> {
@@ -243,8 +245,10 @@ pub fn parse_page_answers(text: &str) -> Option<PageAnswers> {
     let by = attribute(head, "by")
         .map(|name| js_trim(&name).to_string())
         .filter(|name| !name.is_empty());
-    let outside = attribute(head, "source").as_deref() == Some("shared-link")
+    let source = attribute(head, "source");
+    let outside = source.as_deref() == Some("shared-link")
         || attribute(head, "outside").as_deref() == Some("true");
+    let autopilot = source.as_deref() == Some("autopilot");
     Some(PageAnswers {
         page_id,
         title,
@@ -252,6 +256,7 @@ pub fn parse_page_answers(text: &str) -> Option<PageAnswers> {
         tags,
         by,
         outside,
+        autopilot,
     })
 }
 
@@ -598,6 +603,10 @@ pub fn project_page_answers(answers: &PageAnswers, form: Option<&QuestionForm>) 
             plain_words(&answers.title)
         ));
     }
+    if answers.autopilot {
+        out["autopilot"] = json!(true);
+        out["source"] = json!("autopilot");
+    }
     out
 }
 
@@ -704,6 +713,7 @@ mod tests {
             tags: Vec::new(),
             by: None,
             outside: false,
+            autopilot: false,
         };
         let card = project_page_answers(&answers, None);
         assert_eq!(card["title"], "About the picker");
