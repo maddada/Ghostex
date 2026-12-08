@@ -114,6 +114,11 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         instructions: "311d11b0a66282e3",
         changes: "- Added `ghostex coordinator import <from-ref> [--dry-run] [--include-sleeping | --skip-sleeping] [--json]` so a v2 coordinator can take over a v1 (or other) coordinator's open work without copying its goal, standing instructions, memory rules, or playbook overrides. Preview with `--dry-run`; a real import moves open items (remapping requests, parents, waits, and colliding Q tags), active threads, asks/to-dos, inline forms, pending/unread Live pages (repointed in place), coming pages, and open suggestions + reminder memory notes as **Later** items, notifies the old coordinator, and publishes one summary Live page.\n- Fixed thread adoption (`coordinator link`) to clear stale closed/prompt/pending/idle fields, refresh `startedByCoordinator` when already set, clear old read grants, re-check ownership before delivering in-flight reports, and route worker-page passive digests to the thread's current coordinator.",
     },
+    CoordinatorRelease {
+        version: "2.11",
+        instructions: "f030713365277233",
+        changes: "- Answers tagged `source=\"autopilot\"` came from Ghostex Autopilot, not the user's click: you may have a thread build on a draft branch and open a draft PR labeled `Built from Autopilot pick`, but never merge to main (or ship) without the user's explicit click.",
+    },
 ];
 
 /// A `major.minor` coordinator version.

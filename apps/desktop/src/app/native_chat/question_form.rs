@@ -1057,7 +1057,7 @@ impl NativeChatView {
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(8.0 * s))
+            .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL * s))
             .bg(p.foreground.opacity(rest))
             .text_color(p.foreground)
             .text_size(px(13.0 * s))
@@ -1072,12 +1072,7 @@ impl NativeChatView {
             .into_any_element()
     }
 
-    fn keep_picks_button(
-        &self,
-        id: &str,
-        p: &ChatAppearance,
-        cx: &Context<Self>,
-    ) -> AnyElement {
+    fn keep_picks_button(&self, id: &str, p: &ChatAppearance, cx: &Context<Self>) -> AnyElement {
         let s = p.scale;
         let (rest, hover) = if p.light { (0.07, 0.11) } else { (0.10, 0.15) };
         let hover_fill = p.foreground.opacity(hover);
@@ -1091,7 +1086,7 @@ impl NativeChatView {
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(8.0 * s))
+            .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL * s))
             .bg(p.foreground.opacity(rest))
             .text_color(p.foreground)
             .text_size(px(13.0 * s))
@@ -1226,7 +1221,7 @@ fn step_outline(
                 .left(px(around * s))
                 .right(px(around * s))
                 .bottom(px(around * s))
-                .rounded(px(12.0 * s))
+                .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_PANEL * s))
                 .border_2()
                 .border_color(p.foreground.opacity(0.42))
                 .children(scroll.map(super::question_steps::StepScroll::anchor)),
@@ -1308,7 +1303,7 @@ pub(super) fn note_box(
         .pl(px(10.0 * s))
         .pr(px((10.0 + DICTATED_INTO_GLYPH + DICTATED_INTO_GAP) * s))
         .py(px(6.0 * s))
-        .rounded(px(9.0 * s))
+        .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL * s))
         .border_1()
         .border_color(if dictated_into {
             p.ring

@@ -1580,8 +1580,8 @@ pub(super) fn decide_prompt(
             (config.answer_after_minutes, false)
         };
         memory.why = Some(question_why_for(wait_minutes, live_page_only));
-        let due_count = (if forms_due { form_count } else { 0 })
-            + (if pages_due { page_count } else { 0 });
+        let due_count =
+            (if forms_due { form_count } else { 0 }) + (if pages_due { page_count } else { 0 });
         let subject = if pages_due && !forms_due {
             if due_count == 1 {
                 "a Live page".to_string()

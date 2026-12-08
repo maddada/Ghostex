@@ -1035,8 +1035,11 @@ fn log_prompt_answer_http(
     } else {
         "chat_card"
     };
-    let origin =
-        crate::answer_sender_log::AnswerOrigin::from_chat_rpc(caller, Some(params), default_surface);
+    let origin = crate::answer_sender_log::AnswerOrigin::from_chat_rpc(
+        caller,
+        Some(params),
+        default_surface,
+    );
     let mut details = serde_json::Map::new();
     if let Some(project_id) = params.get("projectId").and_then(Value::as_str) {
         details.insert("projectId".to_string(), serde_json::json!(project_id));
