@@ -342,17 +342,6 @@ pub struct CoordinatorBoard {
     /// the renderers offer it; a gxserver from before Topics sends none and gets no Topic line.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub topic_editable: bool,
-    /// Q637 Option A: count of finished items since the user last marked them seen (top summary
-    /// bar; omitted when 0).
-    #[serde(default, skip_serializing_if = "is_zero_usize")]
-    pub unseen_finished_count: usize,
-    /// Command sent by the top bar's Mark seen button (`coordinatorBoardChange`, op `markSeen`).
-    #[serde(default, skip_serializing_if = "Value::is_null")]
-    pub mark_seen_command: Value,
-}
-
-fn is_zero_usize(value: &usize) -> bool {
-    *value == 0
 }
 
 fn text<'a>(value: &'a Value, key: &str) -> &'a str {
@@ -904,10 +893,7 @@ pub fn change(
         ("move", "removed") => "drop",
         (op, _) => op,
     };
-    if !matches!(
-        op,
-        "drop" | "restore" | "done" | "move" | "tag" | "markSeen"
-    ) {
+    if !matches!(op, "drop" | "restore" | "done" | "move" | "tag") {
         return None;
     }
     let thread = |key: &str| params.get(key).and_then(Value::as_str).unwrap_or_default();
@@ -1472,22 +1458,7 @@ pub fn coordinator_board_with(
         .iter()
         .filter(|group| !matches!(group.id.as_str(), "ideas" | "removed"))
         .all(|group| group.count == 0 && group.column_rows.is_empty());
-    let unseen_finished_count = if work_mode {
-        board
-            .get("unseenFinishedCount")
-            .and_then(Value::as_u64)
-            .unwrap_or(0) as usize
-    } else {
-        0
-    };
-    let mark_seen_command = if unseen_finished_count > 0 {
-        json!({ "type": "coordinatorBoardChange", "op": "markSeen" })
-    } else {
-        Value::Null
-    };
     Some(CoordinatorBoard {
-        unseen_finished_count,
-        mark_seen_command,
         topic: if work_mode {
             crate::extras::work_source::topic(state)
         } else {

@@ -528,7 +528,8 @@ pub struct WorkItem {
     pub updated_at: String,
     pub finished_at: Option<String>,
     pub dropped_at: Option<String>,
-    /// When the user marked this finished item seen (`userSeenAt`, migration 0097, Q637).
+    /// When the user marked this finished item seen (`userSeenAt`, migration 0097); no longer read
+    /// since the "Finished since you looked" feature went (2026-12-08), kept for going back.
     pub user_seen_at: Option<String>,
     /// Optional one-level parent item number (`parentNumber`, migration 0097, Q638).
     pub parent_number: Option<i64>,
@@ -2245,13 +2246,6 @@ pub fn item_value(item: &WorkItem, context: &WorkContext<'_>, history: usize) ->
     if let Some(at) = &item.user_seen_at {
         out["userSeenAt"] = json!(at);
     }
-    if status == "finished"
-        && item.finished_at.is_some()
-        && item.user_seen_at.is_none()
-        && !item.for_thread
-    {
-        out["unseenFinished"] = json!(true);
-    }
     if let Some(at) = &item.dropped_at {
         out["droppedAt"] = json!(at);
     }
@@ -2590,24 +2584,7 @@ pub fn work_value(
             })
         })
         .collect();
-    let unseen_finished: Vec<Value> = rows
-        .iter()
-        .filter(|row| row["kind"] == "item" && row["unseenFinished"] == true)
-        .map(|row| {
-            json!({
-                "ref": row["ref"],
-                "title": row["title"],
-                "landedLabel": row.get("landedLabel").cloned().unwrap_or(Value::Null),
-                "finishedAt": row.get("finishedAt").cloned().unwrap_or(Value::Null),
-            })
-        })
-        .collect();
-    let mut payload = json!({ "items": rows, "asks": asks, "counts": counts });
-    if !unseen_finished.is_empty() {
-        payload["unseenFinishedCount"] = json!(unseen_finished.len());
-        payload["unseenFinished"] = json!(unseen_finished);
-    }
-    payload
+    json!({ "items": rows, "asks": asks, "counts": counts })
 }
 
 /// What `item list` and `status` tell the coordinator about its items: the delivered ones (what
@@ -3008,73 +2985,6 @@ pub fn work_problems_note(
     Some((digest, note))
 }
 
-/// Marks one finished work item as already surfaced to the user (`user_seen_at`), e.g. when a
-/// worker's `quiet-self-done` completion auto-posted a `Done:` `StatusNote` directly into Inbox
-/// Statuses, so `unseen_finished_note` does not prompt the coordinator to build a duplicate
-/// "Finished since you looked" page. The `StatusNote` itself remains unread until marked Seen.
-pub fn mark_item_user_seen(db: &Connection, key: &SessionKey, item_ref: &str) -> bool {
-    let Some(number) = item_number_of(item_ref) else {
-        return false;
-    };
-    let Ok(items) = list_work_items(db, key) else {
-        return false;
-    };
-    let Some(mut item) = items.into_iter().find(|entry| entry.number == number) else {
-        return false;
-    };
-    if item.finished_at.is_none() || item.user_seen_at.is_some() {
-        return false;
-    }
-    item.user_seen_at = Some(now_iso());
-    write_work_item(db, key, &item).is_ok()
-}
-
-/// A compact `<ghostex-system>` reminder for the "Finished since you looked" pile (work-items
-/// review Card 3): when items finished quietly while other threads worked and all running threads
-/// have now settled, prompt the coordinator to put them into one Live page and one ping instead of
-/// leaving them buried or dumping them in chat. Returns `(digest, note)` or `None` while threads
-/// are still working or no unseen finished items exist.
-pub fn unseen_finished_note(db: &Connection, key: &SessionKey) -> Option<(String, String)> {
-    let threads = super::panel::cached_thread_rows(key);
-    if threads.iter().any(|row| row["state"] == "working") {
-        return None;
-    }
-    let (_, work) = cached_coordinator_work(db, key)?;
-    let rows = work["unseenFinished"].as_array()?;
-    if rows.is_empty() {
-        return None;
-    }
-    let mut refs: Vec<String> = rows
-        .iter()
-        .map(|row| text(row, "ref"))
-        .filter(|r| !r.is_empty())
-        .collect();
-    if refs.is_empty() {
-        return None;
-    }
-    refs.sort();
-    let digest = refs.join("|");
-    let max_named = 6usize;
-    let mut named: Vec<String> = rows
-        .iter()
-        .take(max_named)
-        .map(|row| {
-            let iref = text(row, "ref");
-            let title = short_work_title(&text(row, "title"), 44);
-            format!("{iref} {title}")
-        })
-        .collect();
-    if rows.len() > max_named {
-        named.push(format!("and {} more", rows.len() - max_named));
-    }
-    let note = format!(
-        "Finished since you looked ({}): {}. Build one Live page and one ping with `ghostex coordinator item page --unseen`, publish it with `ghostex show <file.html>`, then run `ghostex coordinator item mark-seen --all`.",
-        rows.len(),
-        named.join(", ")
-    );
-    Some((digest, note))
-}
-
 /// A short summary of a coordinator's open work, next free question tag, memory notes, global
 /// playbook overrides, and open item problems, sent right after a context reset (compaction or
 /// `/clear`) so the coordinator does not lose track of open problems or reuse question tags.
@@ -3370,6 +3280,7 @@ pub fn handle_work_request(
     if op == "delivered" {
         return delivered_request(db, key, threads, params, &now);
     }
+    // CDXC:Coordinators 2026-12-08 DECISION: User: "i dont like the idea of 'finished since u last looked'. we already share this info in the done area in inbox this is useless pls lets take this feature out". The reminder, `item page --unseen`, `item mark-seen` and the Work panel's "N finished since you looked" bar are gone; this op still answers so older desktops' Mark seen button and older CLIs keep working, and `userSeenAt` (migration 0097) stays in the database unused.
     if op == "markSeen" {
         let wanted: Vec<i64> = param_list(params, "items")
             .iter()

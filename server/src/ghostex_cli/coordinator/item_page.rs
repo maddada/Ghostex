@@ -2,10 +2,6 @@
 //! file directly from a coordinator's work items — one `.gx-card` per item with the user's own
 //! words, status/where it landed, what changed, steps, links, screenshots, and any open asks as
 //! `<gx-question>` placed right under that item's card.
-//!
-//! With `--unseen`, gathers the "Finished since you looked" pile into one page and appends a
-//! single `<gx-question>` (unless `--no-ping` is passed or the items already have open asks) so
-//! publishing the page delivers one page and one ping instead of burying finished work in chat.
 
 use std::{
     fs,
@@ -24,24 +20,21 @@ use crate::ghostex_cli::{
     rpc::{call_gxserver_rpc, CliError, CliResult},
 };
 
-const PAGE_HELP: &str = "Usage: ghostex coordinator item page [W1 W2 ... | --turn | --unseen]
+const PAGE_HELP: &str = "Usage: ghostex coordinator item page [W1 W2 ... | --turn]
                                       [--title \"<title>\"] [--out <file.html>]
-                                      [--ping | --no-ping] [--json] [--coordinator <ref>]
+                                      [--ping] [--json] [--coordinator <ref>]
 
 Builds a v2 Live page HTML file from your work items: one card per item with the user's own
 words, status and where it landed, what changed, steps, links and images, and open asks placed as
 <gx-question> right below each card.
 
   W1 W2 ...    Include these exact items (in the order given).
-  --unseen     Include every finished item the user has not seen yet (\"Finished since you looked\"),
-               with one question at the end so `ghostex show` sends one page and one ping.
   --turn       Include items touched recently or still needing attention (default when no items are named).
   --title      Custom page title (must name a real subject, never a generic word like \"Report\").
   --out        Where to write the HTML file (default: ~/.local/share/agent-work/Ghostex/item-pages/...).
   --ping       Append a single review question when none of the cards has an open ask.
-  --no-ping    Skip the review question on `--unseen` so the page is a quiet status page.
 
-Then publish it with `ghostex show <file.html>` (and for `--unseen`, run `ghostex coordinator item mark-seen --all`).";
+Then publish it with `ghostex show <file.html>`.";
 
 const RECENT_TURN_HOURS: i64 = 4;
 
@@ -56,10 +49,8 @@ pub(super) fn run_item_page(parsed: &ParsedArgs, words: &[String]) -> CliResult<
         return Ok(());
     }
     let (coordinator, flags) = target_coordinator(parsed)?;
-    let unseen_mode = parsed.flags.truthy("unseen") || parsed.flags.truthy("finished");
     let turn_mode = parsed.flags.truthy("turn");
     let explicit_ping = parsed.flags.truthy("ping");
-    let no_ping = parsed.flags.truthy("noPing") || parsed.flags.truthy("no-ping");
     let json_out = parsed.flags.truthy("json");
     let custom_title = flag_text(&parsed.flags, "title");
     let out_flag = flag_text(&parsed.flags, "out");
@@ -94,22 +85,12 @@ pub(super) fn run_item_page(parsed: &ParsedArgs, words: &[String]) -> CliResult<
             }
         }
         chosen
-    } else if unseen_mode {
-        all_items
-            .iter()
-            .copied()
-            .filter(|item| item["unseenFinished"] == true)
-            .collect()
     } else {
         select_turn_items(&all_items, turn_mode)
     };
 
     if selected.is_empty() {
-        let message = if unseen_mode {
-            "No unseen finished items to put on a page."
-        } else {
-            "No matching work items to put on a page. Pass item refs (W1 W2 ...) or --unseen."
-        };
+        let message = "No matching work items to put on a page. Pass item refs (W1 W2 ...).";
         if json_out {
             print_json(&json!({ "ok": false, "empty": true, "message": message }));
             return Ok(());
@@ -119,28 +100,19 @@ pub(super) fn run_item_page(parsed: &ParsedArgs, words: &[String]) -> CliResult<
 
     let next_tag_start = parse_tag_number(agents::text(&work, "nextFreeTag")).unwrap_or(1);
     let session_title = agents::text(&coordinator, "title");
-    let page_title = custom_title.unwrap_or_else(|| default_title(&selected, unseen_mode));
-    let eyebrow = if unseen_mode {
-        "Finished since you looked".to_string()
-    } else if !session_title.is_empty() {
+    let page_title = custom_title.unwrap_or_else(|| default_title(&selected));
+    let eyebrow = if !session_title.is_empty() {
         session_title.to_string()
     } else {
         "Work items".to_string()
     };
-    let want_ping = (unseen_mode && !no_ping) || explicit_ping;
+    let want_ping = explicit_ping;
 
-    let built = render_items_html(
-        &page_title,
-        &eyebrow,
-        &selected,
-        unseen_mode,
-        want_ping,
-        next_tag_start,
-    );
+    let built = render_items_html(&page_title, &eyebrow, &selected, want_ping, next_tag_start);
 
     let out_path = match out_flag {
         Some(path) => PathBuf::from(path),
-        None => default_output_path(agents::text(&coordinator, "sessionId"), unseen_mode)?,
+        None => default_output_path(agents::text(&coordinator, "sessionId"))?,
     };
     if let Some(parent) = out_path.parent() {
         fs::create_dir_all(parent).map_err(|error| {
@@ -163,7 +135,6 @@ pub(super) fn run_item_page(parsed: &ParsedArgs, words: &[String]) -> CliResult<
             "title": page_title,
             "items": item_refs,
             "questionTags": built.tags,
-            "unseen": unseen_mode,
         }));
         return Ok(());
     }
@@ -178,12 +149,6 @@ pub(super) fn run_item_page(parsed: &ParsedArgs, words: &[String]) -> CliResult<
         if built.tags.len() == 1 { "" } else { "s" },
     );
     println!("Next: ghostex show {quoted}");
-    if unseen_mode {
-        println!(
-            "After showing: ghostex coordinator item mark-seen {}",
-            item_refs.join(" ")
-        );
-    }
     Ok(())
 }
 
@@ -223,9 +188,6 @@ fn select_turn_items<'a>(items: &[&'a Value], strict_turn: bool) -> Vec<&'a Valu
             if status == "dropped" {
                 return false;
             }
-            if item["unseenFinished"] == true {
-                return true;
-            }
             if matches!(status, "needs" | "blocked") {
                 return true;
             }
@@ -260,26 +222,17 @@ fn select_turn_items<'a>(items: &[&'a Value], strict_turn: bool) -> Vec<&'a Valu
     picked
 }
 
-fn default_title(selected: &[&Value], unseen_mode: bool) -> String {
+fn default_title(selected: &[&Value]) -> String {
     let first_ref = agents::text(selected[0], "ref");
     let first_title = clip_words(agents::text(selected[0], "title"), 52);
-    if unseen_mode {
-        if selected.len() == 1 {
-            format!("Finished: {first_title}")
-        } else {
-            format!(
-                "Finished since you looked: {first_title} and {} more",
-                selected.len() - 1
-            )
-        }
-    } else if selected.len() == 1 {
+    if selected.len() == 1 {
         format!("{first_ref}: {first_title}")
     } else {
         format!("{first_title} and {} more", selected.len() - 1)
     }
 }
 
-fn default_output_path(session_id: &str, unseen_mode: bool) -> CliResult<PathBuf> {
+fn default_output_path(session_id: &str) -> CliResult<PathBuf> {
     let home = std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
         .map(PathBuf::from)
@@ -294,17 +247,15 @@ fn default_output_path(session_id: &str, unseen_mode: bool) -> CliResult<PathBuf
         safe_sid
     };
     let stamp = Local::now().format("%Y%m%d-%H%M%S");
-    let kind = if unseen_mode { "finished" } else { "items" };
     Ok(home
         .join(".local/share/agent-work/Ghostex/item-pages")
-        .join(format!("{safe_sid}-{kind}-{stamp}.html")))
+        .join(format!("{safe_sid}-items-{stamp}.html")))
 }
 
 fn render_items_html(
     title: &str,
     eyebrow: &str,
     items: &[&Value],
-    unseen_mode: bool,
     want_ping: bool,
     mut next_tag: u64,
 ) -> BuiltItemPage {
@@ -530,20 +481,12 @@ fn render_items_html(
         }
     }
 
-    // For `--unseen` (or explicit `--ping`), when none of the cards has an open ask, add one short
-    // confirmation question so publishing produces one page and one ping instead of a silent status.
+    // With `--ping`, when none of the cards has an open ask, add one short confirmation question so
+    // publishing produces one page and one ping instead of a silent status.
     if want_ping && open_ask_count == 0 {
         let tag = format!("Q{next_tag}");
         tags.push(tag.clone());
-        let q_title = if unseen_mode {
-            format!(
-                "Finished since you looked ({} item{})",
-                items.len(),
-                if items.len() == 1 { "" } else { "s" }
-            )
-        } else {
-            format!("Review: {}", clip_words(title, 48))
-        };
+        let q_title = format!("Review: {}", clip_words(title, 48));
         cards_html.push_str(&format!(
             "  <gx-question tag=\"{}\" title=\"{}\">\n",
             attr(&tag),
@@ -566,22 +509,11 @@ fn render_items_html(
         "</gx-page>"
     };
 
-    let lede = if unseen_mode {
-        format!(
-            "{} finished while other work ran. Everything is collected here in one place.",
-            if items.len() == 1 {
-                "1 item".to_string()
-            } else {
-                format!("{} items", items.len())
-            }
-        )
-    } else {
-        format!(
-            "{} item{} from this coordinator.",
-            items.len(),
-            if items.len() == 1 { "" } else { "s" }
-        )
-    };
+    let lede = format!(
+        "{} item{} from this coordinator.",
+        items.len(),
+        if items.len() == 1 { "" } else { "s" }
+    );
 
     let mut chips = vec![format!(
         "<b>{}</b> item{}",

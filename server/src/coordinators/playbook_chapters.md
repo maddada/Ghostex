@@ -47,7 +47,7 @@ Statuses derived by Ghostex:
 - **Waiting**: external target (`item wait W<n> --on <W<m>|Q<n>|release|ota|rebuild>` or `--until YYYY-MM-DD [--every 7d]`). Use `item delivered release|ota|rebuild <name>` when it ships.
 - **Later** (`--status parked`): deferred work with a date or trigger.
 
-Worker threads update their own attached item (`item now/step/ask/wait/done`, omitting `W<n>`). Useful coordinator verbs: `item ready`, `item list --check`, `item search "<words>"`, `item page --unseen`, `item mark-seen --all`, `item drop W<n>`, `item restore W<n>`, `item transfer <from> --all-open`. Full flags: `ghostex coordinator --help --all`.
+Worker threads update their own attached item (`item now/step/ask/wait/done`, omitting `W<n>`). Useful coordinator verbs: `item ready`, `item list --check`, `item search "<words>"`, `item page`, `item drop W<n>`, `item restore W<n>`, `item transfer <from> --all-open`. Full flags: `ghostex coordinator --help --all`.
 
 <!-- chapter: briefs -->
 # Briefs & start receipts

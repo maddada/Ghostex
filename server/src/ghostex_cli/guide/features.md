@@ -5853,18 +5853,15 @@ version of the Projects features in Cursor and Claude Code.
   Pings), a plain subtitle line under finished item titles saying where they
   landed (with merged fixes staying visible as "In your app after the next
   rebuild" until rebuilt), compact ask cards that expand to reveal your quoted
-  request and per-ask checklist rows, a single top "N finished since you looked"
-  bar with Mark seen (`item mark-seen`), optional one-level parent grouping
+  request and per-ask checklist rows, optional one-level parent grouping
   (`--parent W<n>`) nested inside expanded parent cards, one "what can move now"
   queue (`item ready`) listing unblocked items with no open waits, asks or
   running threads, and a Playbook switch
   in Settings > Coordinators (**Answers as Live pages**) that reminds
   coordinators when a reply is long with no Live page. Coordinators can build a
   v2 Live page directly from work items with `item page` (one card per item with
-  your words, what changed, links and questions); items that finish quietly while
-  other threads run pile up and prompt the coordinator once threads settle to
-  deliver one "Finished since you looked" Live page and one ping (`item page
-  --unseen`). `ghostex coordinator remember` supports `--replaces <n>` and lists
+  your words, what changed, links and questions); finished work shows in the
+  Inbox's Done area. `ghostex coordinator remember` supports `--replaces <n>` and lists
   overlapping existing notes so a rule the user states replaces the old one in
   memory in the same turn instead of stacking or landing in side files, and
   after a smoke or test run Ghostex lists any throwaway sessions or test servers

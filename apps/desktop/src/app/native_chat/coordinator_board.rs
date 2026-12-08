@@ -317,15 +317,6 @@ fn expanded_card_height(row: &Value) -> f32 {
         + 32.0
 }
 
-/// Height reserved for the Q637 Option A "N finished since you looked" bar when visible.
-fn unseen_bar_height(board: &Value) -> f32 {
-    if board["unseenFinishedCount"].as_u64().unwrap_or(0) > 0 {
-        42.0
-    } else {
-        0.0
-    }
-}
-
 /// A card's ⋯ and right-click menu: the core's `menu` (Open, Mention in chat, Tags, Mark done,
 /// Drop), and on a Needs you card its dock row's own actions after Open and Mention: Show in chat,
 /// Mark answered, Dismiss (or Mark as read) and Snooze, which opens its choices
@@ -491,11 +482,7 @@ where
     } else {
         0.0
     };
-    let mut height = header
-        + 8.0
-        + LIST_BOTTOM
-        + super::work_topic::topic_height(board)
-        + unseen_bar_height(board);
+    let mut height = header + 8.0 + LIST_BOTTOM + super::work_topic::topic_height(board);
     for group in board["groups"].as_array().into_iter().flatten() {
         height += GROUP_HEIGHT;
         for row in group["rows"].as_array().into_iter().flatten() {
@@ -3534,7 +3521,6 @@ impl NativeChatView {
                 move |this, _, cx| this.close_work_panel_from_x(place, cx),
             ));
             let topic = self.work_topic_row(board, trailing, p, cx);
-            let unseen_bar = self.unseen_finished_bar(board, p, cx);
             let nothing_open = board_groups_empty(board).then(|| {
                 div()
                     .flex_shrink_0()
@@ -3556,7 +3542,7 @@ impl NativeChatView {
                         line.child(self.board_view_switch(place, p, cx))
                     })
             });
-            if topic.is_none() && unseen_bar.is_none() && nothing_open.is_none() {
+            if topic.is_none() && nothing_open.is_none() {
                 return None;
             }
             return Some(
@@ -3565,7 +3551,6 @@ impl NativeChatView {
                     .flex()
                     .flex_col()
                     .children(topic)
-                    .children(unseen_bar)
                     .children(nothing_open)
                     .into_any_element(),
             );
@@ -3652,103 +3637,6 @@ impl NativeChatView {
                 .flex_col()
                 .child(row)
                 .children(self.work_topic_row(board, Vec::new(), p, cx))
-                .children(self.unseen_finished_bar(board, p, cx))
-                .into_any_element(),
-        )
-    }
-
-    /// Q637 Option A: compact neutral summary bar at the top of the Work panel whenever finished
-    /// items have accumulated since the user last marked them seen.
-    fn unseen_finished_bar(
-        &self,
-        board: &Value,
-        p: &ChatAppearance,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let count = board["unseenFinishedCount"].as_u64().unwrap_or(0);
-        if count == 0 {
-            return None;
-        }
-        let s = p.scale;
-        let mark_seen = board["markSeenCommand"].clone();
-        let has_mark_seen = mark_seen.is_object();
-        let done_open = board["groups"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|group| group["id"] == "done")
-            .is_some_and(|group| group["open"] == true);
-        Some(
-            div()
-                .id("chat-board-unseen-finished-bar")
-                .flex_shrink_0()
-                .mb(px(6.0 * s))
-                .h(px(34.0 * s))
-                .px(px(10.0 * s))
-                .rounded(px(8.0 * s))
-                .border(px(s))
-                .border_color(p.foreground.opacity(0.1))
-                .bg(p.foreground.opacity(0.04))
-                .flex()
-                .items_center()
-                .gap(px(8.0 * s))
-                .child(
-                    div()
-                        .id("chat-board-unseen-finished-label")
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .items_center()
-                        .gap(px(4.0 * s))
-                        .text_size(px(12.0 * s))
-                        .chat_cursor_pointer()
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if !done_open {
-                                this.invoke(
-                                    json!({ "type": "toggleCoordinatorBoardGroup", "group": "done" }),
-                                    cx,
-                                );
-                            }
-                        }))
-                        .child(
-                            div()
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .text_color(p.foreground)
-                                .child(format!("{count} finished")),
-                        )
-                        .child(
-                            div()
-                                .truncate()
-                                .text_color(p.card_muted)
-                                .child("since you looked"),
-                        ),
-                )
-                .when(has_mark_seen, |bar| {
-                    bar.child(
-                        div()
-                            .id("chat-board-unseen-mark-seen")
-                            .role(gpui::Role::Button)
-                            .flex_shrink_0()
-                            .h(px(22.0 * s))
-                            .px(px(8.0 * s))
-                            .rounded(px(6.0 * s))
-                            .border(px(s))
-                            .border_color(p.foreground.opacity(0.14))
-                            .bg(p.foreground.opacity(0.05))
-                            .flex()
-                            .items_center()
-                            .text_size(px(11.5 * s))
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .text_color(p.foreground)
-                            .chat_cursor_pointer()
-                            .hover(|style| style.bg(p.foreground.opacity(0.1)))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.invoke(mark_seen.clone(), cx);
-                            }))
-                            .child("Mark seen"),
-                    )
-                })
                 .into_any_element(),
         )
     }

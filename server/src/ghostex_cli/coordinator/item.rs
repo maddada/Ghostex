@@ -151,22 +151,6 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
     let all = switch(parsed, "all", &mut words);
     let check = switch(parsed, "check", &mut words);
     match verb {
-        "mark-seen" => {
-            params.insert("op".into(), json!("markSeen"));
-            if all || words.is_empty() {
-                params.insert("all".into(), json!(true));
-            } else {
-                params.insert("items".into(), json!(words));
-            }
-            let res = call_gxserver_rpc("/api/coordinatorWork", &Value::Object(params), &flags)?;
-            if json_out {
-                print_json(&res);
-            } else {
-                let count = res["markedCount"].as_u64().unwrap_or(0);
-                println!("Marked {count} finished item(s) as seen.");
-            }
-            return Ok(());
-        }
         "requests" => {
             params.insert("op".into(), json!("requests"));
             params.insert("all".into(), json!(all));

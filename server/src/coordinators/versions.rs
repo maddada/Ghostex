@@ -45,6 +45,11 @@ pub const V1_RELEASES: &[CoordinatorRelease] = &[
         instructions: "f5e8a0e412495e89",
         changes: "- Answer the user's own question in a plain section of your reply, never under `💡`: a `💡` section is only for ideas the user didn't ask for, and Ghostex now turns each `💡` section into a single Suggestion card (its bullets listed inside) instead of one card per bullet.",
     },
+    CoordinatorRelease {
+        version: "1.3",
+        instructions: "3a8e40d101603ffc",
+        changes: "- The \"Finished since you looked\" page is gone: `ghostex coordinator item page --unseen` and `item mark-seen` no longer exist, and Ghostex no longer reminds you to build that page. Finished work already shows in the Inbox's Done area; don't gather it into a page of its own.",
+    },
 ];
 
 /// Coordinators v2 (`playbook.md`, `playbook_chapters.md`), oldest first.
@@ -73,6 +78,11 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         version: "2.4",
         instructions: "ab16bd442aee9015",
         changes: "- A worker's question page takes answers wherever the user opens it (your chat, Resources, the Inbox), and the answers go straight to the worker that asked; a done worker reopens, and you get one line in your passive digest. Don't forward those answers yourself.",
+    },
+    CoordinatorRelease {
+        version: "2.5",
+        instructions: "605ed8a6c79b9b24",
+        changes: "- The \"Finished since you looked\" page is gone: `ghostex coordinator item page --unseen` and `item mark-seen` no longer exist, and Ghostex no longer reminds you to build that page. Finished work already shows in the Inbox's Done area; don't gather it into a page of its own.",
     },
 ];
 
