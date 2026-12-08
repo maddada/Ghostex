@@ -46,7 +46,7 @@ pub fn renumber_image_references(current: &str, text: &str) -> String {
 }
 
 /// Images, videos, audio, and PDFs each count on their own: `/\[<noun> #(\d+)·?\]\(/g`, plus one.
-fn next_named_reference_index(text: &str, noun: &str) -> u32 {
+pub fn next_named_reference_index(text: &str, noun: &str) -> u32 {
     next_reference_index(text, |text, start| read_named_label(text, start, noun))
 }
 

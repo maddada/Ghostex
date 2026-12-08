@@ -120,6 +120,23 @@ pub fn begin_named(
         return vec![submission_failed(mode, text)];
     }
     let version = version.map(|version| unconsumed_version(state, context, version));
+    // The stand-ins of uploads still on their way never leave: their landed references go where
+    // the first one stood (`upload_tokens.rs`, `attaching.rs`). The text without them goes as the
+    // draft's next revision, since the draft may have been saved with them under this one.
+    let (stripped, first_stand_in) = crate::composer::upload_tokens::strip_upload_tokens(text);
+    let text = if first_stand_in.is_some() {
+        stripped.as_str()
+    } else {
+        text
+    };
+    let caret = first_stand_in.or(caret);
+    let version = match version {
+        Some(version) if first_stand_in.is_some() => Some(crate::composer::queue::DraftVersion {
+            revision: version.revision + 1,
+            ..version
+        }),
+        version => version,
+    };
     // A message that only answers one-click questions goes as the answers their pills send (the
     // SessionChat 2026-11-06 DECISION on `typed_answers`): this send carries the first, and each
     // other goes as its own answers message, as a click on its pill would send it.

@@ -341,6 +341,16 @@ pub(crate) struct NativeChatView {
     pub(super) paste_tiles: super::clipboard::PasteTiles,
     /// Pictures and files whose upload failed twice, still in the chat box (composer_attach.rs).
     pub(super) failed_uploads: Vec<super::composer_attach::FailedUpload>,
+    /// The chat box stand-ins of uploads on their way, `(upload id, stand-in token)`: each lands
+    /// in its own stand-in wherever it is by then (composer_attach.rs, gx-chat-core
+    /// `composer/upload_tokens.rs`).
+    pub(super) uploading_stand_ins: Vec<(u64, u64)>,
+    /// The last stand-in token given out in this chat box.
+    pub(super) last_upload_token: u64,
+    /// Uploads a send took whose stand-in the user had deleted: they land nowhere.
+    pub(super) dropped_uploads: Vec<u64>,
+    /// The stand-in states the chat box's pills were last drawn with (composer_references.rs).
+    pub(super) composer_stand_ins_state: Option<Vec<(u64, super::composer_attach::StandInState)>>,
     /// The last long paste saved as a file, for its toast's Keep inline (long_paste.rs).
     pub(super) long_paste: Option<ghostex_gx_chat_core::composer::long_paste::LongPaste>,
     /// Long pastes whose text looks like a key, by upload id, with their saved path once it is in
@@ -872,6 +882,10 @@ impl NativeChatView {
             paste_started: None,
             paste_tiles: Default::default(),
             failed_uploads: Vec::new(),
+            uploading_stand_ins: Vec::new(),
+            last_upload_token: 0,
+            dropped_uploads: Vec::new(),
+            composer_stand_ins_state: None,
             long_paste: None,
             secret_pastes: Vec::new(),
             failed_upload_undo: Default::default(),

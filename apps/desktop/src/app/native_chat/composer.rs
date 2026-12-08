@@ -68,6 +68,11 @@ impl NativeChatView {
         // Pictures whose upload failed go up again, and this send takes them along
         // (composer_attach.rs, issue #618 Q3274 A).
         self.retry_failed_uploads(cx);
+        // A pasted picture's stand-in that nothing uploads any more (a draft kept from an earlier
+        // run) never goes as words alone (composer_attach.rs).
+        if self.refuse_send_for_lost_stand_ins(cx) {
+            return;
+        }
         // A paste whose clipboard is still being read: the message waits for its tile
         // (composer_attach.rs).
         let requested = if interrupt { "interrupt" } else { mode };
@@ -182,6 +187,15 @@ impl NativeChatView {
                 .unwrap_or(self.draft.len());
             submission["caret"] = json!(super::byte_offset_to_utf16_clamped(&self.draft, caret));
             self.paste_tiles.claim_all();
+            // An upload whose stand-in the user deleted before Enter stays out of the message
+            // (composer_attach.rs).
+            let dropped: Vec<u64> = self
+                .uploading_stand_ins
+                .iter()
+                .filter(|(_, token)| !self.has_stand_in(*token))
+                .map(|(paste, _)| *paste)
+                .collect();
+            self.dropped_uploads.extend(dropped);
         }
         self.draft.clear();
         self.draft_id = next_id;

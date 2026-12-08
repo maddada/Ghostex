@@ -72,6 +72,57 @@ pub(super) fn parse(draft: &str, parsed: &Value) -> Vec<ComposerReference> {
         .collect()
 }
 
+/// Whether a pill is an upload's stand-in (`sync_stand_in_references`).
+pub(super) fn is_stand_in_kind(kind: &str) -> bool {
+    matches!(kind, "upload" | "uploadFailed" | "uploadLost")
+}
+
+/// An upload's stand-in: the picture's or file's pill, muted with a loading icon while it uploads,
+/// in the error colour once it failed; its tooltip says where it stands.
+fn stand_in_replacement(
+    reference: &ComposerReference,
+    appearance: &ChatAppearance,
+    font_px: f32,
+) -> InlineReplacement {
+    let picture = reference.label.starts_with("Image #");
+    let (color, icon, tooltip) = match reference.kind.as_str() {
+        "upload" => (
+            appearance.muted,
+            "titlebar/loader2.svg".to_string(),
+            if picture {
+                "Uploading the image…"
+            } else {
+                "Uploading the file…"
+            },
+        ),
+        "uploadFailed" => (
+            appearance.error(),
+            format!(
+                "chat-references/{}.svg",
+                if picture { "image" } else { "file" }
+            ),
+            super::composer_attach::UPLOAD_FAILED_WORDS,
+        ),
+        _ => (
+            appearance.error(),
+            format!(
+                "chat-references/{}.svg",
+                if picture { "image" } else { "file" }
+            ),
+            "Didn't finish uploading. Remove it, then paste it again.",
+        ),
+    };
+    InlineReplacement::new(reference.range.clone(), reference.pill.clone())
+        .color(color)
+        .icon(
+            icon,
+            gpui::px(font_px * markdown_links::VISUAL.icon_em * appearance.scale),
+            gpui::px(ICON_INSET_REM * ROOT_FONT_PX * appearance.scale),
+        )
+        .pointer(false)
+        .tooltip(tooltip.to_string())
+}
+
 /// Turn the draft's references into the input's display projection.
 ///
 /// CDXC:SessionChat 2026-11-18 DECISION:
@@ -90,6 +141,9 @@ pub(super) fn replacements(
         .iter()
         .filter(|reference| !reference.revealed)
         .filter_map(|reference| {
+            if is_stand_in_kind(&reference.kind) {
+                return Some(stand_in_replacement(reference, appearance, font_px));
+            }
             let color = markdown_links::composer_color(&reference.kind, appearance)?;
             // A mention of another session (gx-chat-core `session_mentions.rs`) leads with that
             // session's agent logo, as its pill does in the transcript.
@@ -365,11 +419,13 @@ impl NativeChatView {
             .unwrap_or(Value::Null);
             self.composer_references = parse(&draft, &parsed);
             self.composer_reference_draft = Some(draft);
+            self.composer_stand_ins_state = None;
             // Editing the draft moves every reference, so a click that has not opened yet no
             // longer refers to what the user pressed.
             self.cancel_composer_reference_open();
             self.composer_image_hover = None;
         }
+        self.sync_stand_in_references();
         self.sync_boost_tooltips();
         let replacements = replacements(&self.composer_references, appearance, COMPOSER_FONT_PX);
         if let Some(input) = self.input.clone() {
@@ -377,6 +433,53 @@ impl NativeChatView {
                 input.set_inline_replacements(replacements, cx)
             });
         }
+    }
+
+    /// The stand-ins of uploads (gx-chat-core `composer/upload_tokens.rs`), which the core's parser
+    /// reads as plain pictures by their label, as pills of their own: `upload` while on its way, `uploadFailed` once it failed
+    /// (Send uploads it again), `uploadLost` when nothing uploads it any more. Their state changes
+    /// without the draft changing, so they are looked at again whenever it does.
+    fn sync_stand_in_references(&mut self) {
+        use ghostex_gx_chat_core::composer::{reference_pills, upload_tokens};
+        let stand_ins = upload_tokens::find_upload_tokens(&self.draft);
+        let states: Vec<(u64, super::composer_attach::StandInState)> = stand_ins
+            .iter()
+            .map(|entry| (entry.token, self.stand_in_state(entry.token)))
+            .collect();
+        if self.composer_stand_ins_state.as_ref() == Some(&states) {
+            return;
+        }
+        // The core reads `[Image #N](ghostex-upload:…)` as a picture by its label; it is the
+        // stand-in's pill instead, never a tile.
+        self.composer_references.retain(|reference| {
+            !is_stand_in_kind(&reference.kind)
+                && upload_tokens::upload_token_of_path(&reference.path).is_none()
+        });
+        for (entry, (_, state)) in stand_ins.into_iter().zip(&states) {
+            if self.composer_references.iter().any(|reference| {
+                reference.range.start < entry.bytes.end && entry.bytes.start < reference.range.end
+            }) {
+                continue;
+            }
+            let kind = upload_tokens::stand_in_kind(&entry.label);
+            let path = upload_tokens::upload_path(entry.token);
+            self.composer_references.push(ComposerReference {
+                range: entry.bytes.clone(),
+                kind: match state {
+                    super::composer_attach::StandInState::Uploading => "upload",
+                    super::composer_attach::StandInState::Failed => "uploadFailed",
+                    super::composer_attach::StandInState::Lost => "uploadLost",
+                }
+                .to_owned(),
+                pill: reference_pills::reference_pill_text(&entry.label, &path, kind),
+                label: entry.label,
+                path,
+                revealed: false,
+            });
+        }
+        self.composer_references
+            .sort_by_key(|reference| reference.range.start);
+        self.composer_stand_ins_state = Some(states);
     }
 
     /// Handle a press on a composer reference pill. Returns whether one was hit.
@@ -402,6 +505,10 @@ impl NativeChatView {
         else {
             return false;
         };
+        // An upload's stand-in has nothing to open yet, and is never expanded into its source.
+        if is_stand_in_kind(&reference.kind) {
+            return true;
+        }
         // The Side Chat pill has nothing to open; a click takes it off, as the tooltip says.
         if reference.kind == "sideChat" {
             let draft = self.draft.clone();

@@ -54,6 +54,7 @@ pub mod terminal_snippets;
 pub mod text;
 pub mod transcript_menu;
 pub mod trigger;
+pub mod upload_tokens;
 pub mod view;
 
 pub mod send;

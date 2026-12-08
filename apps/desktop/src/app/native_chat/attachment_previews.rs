@@ -138,9 +138,16 @@ impl NativeChatView {
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        // An upload whose stand-in the user deleted lands nowhere, so it shows no spinner.
+        let deleted = self
+            .uploading_stand_ins
+            .iter()
+            .filter(|(_, token)| !self.has_stand_in(*token))
+            .count() as u64;
         let pending = self
             .paste_tiles
-            .shown(self.snapshot["pendingAttachments"].as_u64().unwrap_or(0));
+            .shown(self.snapshot["pendingAttachments"].as_u64().unwrap_or(0))
+            .saturating_sub(deleted);
         let active = self.composer_active_image(cx);
         let failed = self.failed_upload_tiles(p, cx);
         self.render_reference_previews(
@@ -162,18 +169,25 @@ impl NativeChatView {
     /// CDXC:Clipboard 2026-11-15 DECISION (issue #618, Q3274 A): never "tap the picture to retry"; Send retries.
     /// SEE-ALSO: apps/mobile/app/src/chat/native/composer/AttachmentPreviews.tsx (`PICTURE_FAILED_WORDS`).
     fn failed_upload_tiles(&self, p: &ChatAppearance, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        if self.failed_uploads.is_empty() {
+        // One whose stand-in the user took out of the chat box is gone with it (Cmd+Z brings both
+        // back); Send forgets it.
+        let shown: Vec<&super::composer_attach::FailedUpload> = self
+            .failed_uploads
+            .iter()
+            .filter(|failed| failed.token.is_none_or(|token| self.has_stand_in(token)))
+            .collect();
+        if shown.is_empty() {
             return Vec::new();
         }
         let s = p.scale;
         let remove = remove_button_look(p);
         let error = p.error();
         let words = super::composer_attach::UPLOAD_FAILED_WORDS;
-        let mut tiles: Vec<AnyElement> = self
-            .failed_uploads
-            .iter()
+        let mut tiles: Vec<AnyElement> = shown
+            .into_iter()
             .map(|failed| {
                 let key = failed.key;
+                let token = failed.token;
                 let (name, picture) = match &failed.upload {
                     super::composer_attach::Upload::Picture(image) => (
                         "Pasted image".to_owned(),
@@ -274,7 +288,21 @@ impl NativeChatView {
                                     .text_color(remove.glyph),
                             )
                             .on_click(cx.listener(move |this, _, window, cx| {
-                                this.drop_failed_upload(key, window, cx)
+                                // With a stand-in, the stand-in leaves the text, one undoable
+                                // edit, and the tile with it.
+                                let stand_in = token.and_then(|token| {
+                                    ghostex_gx_chat_core::composer::upload_tokens::find_upload_tokens(
+                                        &this.draft,
+                                    )
+                                    .into_iter()
+                                    .find(|entry| entry.token == token)
+                                });
+                                match stand_in {
+                                    Some(entry) => {
+                                        this.remove_composer_attachment(entry.bytes, window, cx)
+                                    }
+                                    None => this.drop_failed_upload(key, window, cx),
+                                }
                             })),
                     )
                     .into_any_element()
