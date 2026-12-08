@@ -97,6 +97,14 @@ pub(crate) const FLUSH_ON_QUIT_WAIT: Duration = Duration::from_millis(150);
 const VIEW_WAITS_FOR_LOAD: bool = cfg!(target_os = "linux");
 /// How long a page may take to arrive before the window says why it waits and offers a way out.
 const SLOW_OPEN_AFTER: Duration = Duration::from_secs(4);
+/// The waits between asking for a page that has not arrived again, the last one repeating. They
+/// grow so a page a busy gxserver is still preparing is not cancelled over and over.
+const RETRY_AFTER: [Duration; 4] = [
+    Duration::from_secs(6),
+    Duration::from_secs(10),
+    Duration::from_secs(15),
+    Duration::from_secs(20),
+];
 
 pub(crate) enum VisualPageModalCommand {
     /// Escape, the close button, or the page closing itself once its answers were sent.
@@ -198,9 +206,7 @@ pub(crate) struct GpuiVisualPageModalWindow {
     /// The page's HTML has arrived and been read (`htmlReady` from `page_submit.js`), so the page
     /// is shown while its pictures still load; before it, a wait is gxserver's.
     html_ready: bool,
-    /// The page's view was taken off screen so the busy screen's buttons can be pressed.
-    view_hidden_for_busy: bool,
-    /// Turns `slow_open` on after `SLOW_OPEN_AFTER`; Try again starts it over.
+    /// Turns `slow_open` on after `SLOW_OPEN_AFTER`, then asks for the page again until it arrives.
     _slow_open_timer: Option<Task<()>>,
     error: Option<String>,
     focus_handle: FocusHandle,
@@ -379,7 +385,6 @@ impl GpuiVisualPageModalWindow {
             loaded: false,
             slow_open: false,
             html_ready: false,
-            view_hidden_for_busy: false,
             _slow_open_timer: None,
             error: None,
             focus_handle,
@@ -721,34 +726,51 @@ impl GpuiVisualPageModalWindow {
         self.surface.is_some() && !self.loaded && !self.html_ready && self.error.is_none()
     }
 
-    /// Says why the page waits once `SLOW_OPEN_AFTER` passed without its HTML.
+    /// Shows the busy screen once `SLOW_OPEN_AFTER` passed without the page's HTML, then asks for
+    /// the page again after each wait in `RETRY_AFTER` (the last one repeating) until it arrives
+    /// (CDXC:SessionChat 2026-12-08 DECISION in busy_screen.rs).
     fn start_slow_open_timer(&mut self, cx: &mut Context<Self>) {
-        let slow = cx.background_executor().timer(SLOW_OPEN_AFTER);
         self._slow_open_timer = Some(cx.spawn(async move |this, cx| {
-            slow.await;
-            let _ = this.update(cx, |this, cx| {
+            cx.background_executor().timer(SLOW_OPEN_AFTER).await;
+            let shown = this.update(cx, |this, cx| {
                 if !this.page_pending() {
-                    return;
+                    return false;
                 }
                 open_timing::mark("slowOpenShown");
                 this.slow_open = true;
-                // The busy screen's buttons are under the page's view where it is on screen but
-                // see-through until it paints (macOS, Windows); nothing of the page shows yet, so
-                // the view goes off screen until the page arrives.
-                if !VIEW_WAITS_FOR_LOAD && let Some(surface) = &this.surface {
-                    surface.update(cx, |surface, _| surface.set_visible(false));
-                    this.view_hidden_for_busy = true;
-                }
                 cx.notify();
+                true
             });
+            if !matches!(shown, Ok(true)) {
+                return;
+            }
+            for attempt in 0.. {
+                let wait = RETRY_AFTER[attempt.min(RETRY_AFTER.len() - 1)];
+                cx.background_executor().timer(wait).await;
+                let again = this.update(cx, |this, cx| {
+                    if !this.page_pending() {
+                        return false;
+                    }
+                    if let Some(surface) = &this.surface {
+                        open_timing::mark("retried");
+                        let page_url = this.page_url.clone();
+                        surface.update(cx, |surface, _| surface.load_url(&page_url));
+                    }
+                    true
+                });
+                if !matches!(again, Ok(true)) {
+                    return;
+                }
+            }
         }));
     }
 
     /// Puts the page's view on screen once its HTML is in or it has loaded, where it was held off
-    /// screen (`VIEW_WAITS_FOR_LOAD`, or the busy screen).
+    /// screen (`VIEW_WAITS_FOR_LOAD`).
     fn reveal_page(&mut self, cx: &mut Context<Self>) {
         self.slow_open = false;
-        if !(VIEW_WAITS_FOR_LOAD || std::mem::take(&mut self.view_hidden_for_busy)) {
+        self._slow_open_timer = None;
+        if !VIEW_WAITS_FOR_LOAD {
             return;
         }
         if let Some(surface) = &self.surface {
@@ -775,22 +797,9 @@ impl GpuiVisualPageModalWindow {
         cx.notify();
     }
 
-    /// The busy screen's Try again: asks for the page again and waits afresh.
-    fn retry_open(&mut self, cx: &mut Context<Self>) {
-        let Some(surface) = &self.surface else {
-            return;
-        };
-        open_timing::mark("retried");
-        let page_url = self.page_url.clone();
-        surface.update(cx, |surface, _| surface.load_url(&page_url));
-        self.slow_open = false;
-        self.start_slow_open_timer(cx);
-        cx.notify();
-    }
-
     /// The busy screen (`busy_screen.rs`) once `SLOW_OPEN_AFTER` passed, before it "Opening the
     /// page…".
-    fn busy_screen(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn busy_screen(&self) -> gpui::AnyElement {
         if !self.slow_open {
             return opening_message().into_any_element();
         }
@@ -798,20 +807,8 @@ impl GpuiVisualPageModalWindow {
         let ink = busy_screen::BusyInk {
             title: hsla(p.foreground),
             text: hsla(p.muted),
-            button: hsla(p.raised),
-            button_hover: hsla(p.raised_hover),
-            border: hsla(p.hairline),
         };
-        busy_screen::busy_card(
-            ink,
-            self.remote.is_some(),
-            cx.listener(|this, _, _, cx| {
-                open_timing::finish("openedInBrowser");
-                let url = this.url.clone();
-                (this.host)(VisualPageModalCommand::OpenInBrowser { url }, cx);
-            }),
-            cx.listener(|this, _, _, cx| this.retry_open(cx)),
-        )
+        busy_screen::busy_card(ink, self.remote.is_some(), modal_spinner(p.muted))
     }
 
     /// Keeps where the reader moved the window and the size they gave it for the next page window,
@@ -1148,10 +1145,9 @@ impl Render for GpuiVisualPageModalWindow {
                 }
             })
             // Under the page's view until the page's HTML is in: the view is see-through until it
-            // paints, or off screen (`VIEW_WAITS_FOR_LOAD`). Once the busy screen shows, the view
-            // is off screen on every system (`start_slow_open_timer`), so its buttons take presses.
+            // paints, or off screen (`VIEW_WAITS_FOR_LOAD`). Drawn only, never pressed.
             .when(self.page_pending(), |this| {
-                let busy = self.busy_screen(cx);
+                let busy = self.busy_screen();
                 this.relative().child(
                     div()
                         .absolute()

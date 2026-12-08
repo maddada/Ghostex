@@ -1,5 +1,5 @@
 //! Preview of the Ghostex page window's busy screen (`visual_page_modal/busy_screen.rs`): the
-//! card a page window shows when its page has not arrived after a few seconds, on the window's
+//! spinner and card a page window shows while its page has not arrived after a few seconds, on the window's
 //! dark page colour under its band. Run it with `GHOSTEX_NATIVE_MODAL_DEMO=page-window-busy`
 //! (`GHOSTEX_NATIVE_MODAL_DEMO_STATE=remote` for a page on another computer).
 use super::page_band_geometry::TOP_BAND_HEIGHT;
@@ -20,9 +20,6 @@ impl Render for PageWindowBusyDemo {
         let ink = BusyInk {
             title: p.foreground.into(),
             text: p.muted.into(),
-            button: p.raised.into(),
-            button_hover: p.raised_hover.into(),
-            border: p.hairline.into(),
         };
         div()
             .size_full()
@@ -36,7 +33,11 @@ impl Render for PageWindowBusyDemo {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(busy_card(ink, self.remote, |_, _, _| {}, |_, _, _| {})),
+                    .child(busy_card(
+                        ink,
+                        self.remote,
+                        super::native_modal_kit::modal_spinner(p.muted),
+                    )),
             )
     }
 }
