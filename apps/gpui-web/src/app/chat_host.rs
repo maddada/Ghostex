@@ -475,8 +475,8 @@ impl GhostexGpuiApp {
                             Some("converted") | Some("alreadyConverted") => {
                                 app.dispatch_gpui_app_modal_toast(
                                     "info",
-                                    "Coordinators v2 ready",
-                                    "Your old v1 coordinator stays open as a silenced backup. Send all new work to v2 once open v1 items are done.",
+                                    "Coordinator v2 ready",
+                                    "Open work moved without v1 instructions. Your old v1 stays open as a silenced backup and forwards new work here.",
                                     cx,
                                 );
                                 if let (Some(pid), Some(sid)) = (

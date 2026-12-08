@@ -7,6 +7,10 @@ USAGE
                               [--model <m>] [--effort <e>] [--goal <text>]
                               [--task <first message>] [--start] [--json]
   ghostex coordinator promote [<session-ref>] [--goal <text>] [--computer <name>] [--json]
+  ghostex coordinator upgrade [<v1-coordinator-ref>] [--now] [--no-import]
+                              [--include-sleeping | --skip-sleeping] [--no-page] [--no-note]
+                              [--no-start] [--cancel] [--coordinator <ref>] [--computer <name>]
+                              [--json]
   ghostex coordinator make-main <session-ref> [--computer <name>] [--json]
   ghostex coordinator options [--json]
   ghostex coordinator list [--project-id <id>] [--json]
@@ -336,6 +340,25 @@ THREADS
   acknowledge-threads marks the coordinator's finished threads as seen, as
   opening the coordinator does: their blue dot clears, while a thread waiting
   on a question or approval keeps its dot.
+
+UPGRADE
+  upgrade moves a v1 project coordinator to v2 in one step (the same endpoint
+  the chat toolbar's Upgrade to v2 button calls). It starts a fresh v2
+  coordinator in the same project (transferring the main coordinator label if
+  v1 held it), imports v1's open work with the same data-only rules as import
+  (never copying goal, standing instructions, memory rules, or playbook
+  overrides), leaves v1 open and silenced as "<title> (v1 backup)", sends v1 a
+  message telling it to stop taking new work and forward anything new to v2,
+  and instructs v2 to take only data from v1, never its v1 playbook.
+  If v1 or any active awake thread is working, upgrade queues and runs
+  automatically once idle; pass --now to convert immediately, or --cancel to
+  cancel a queued upgrade. --no-import starts v2 blank without moving open work
+  yet; --include-sleeping / --skip-sleeping / --no-page / --no-note pass
+  through to the import and handover note; --no-start skips launching the new
+  v2 agent immediately (open it in Ghostex to start). Works even while Settings
+  > Coordinators > Use Coordinator v2 is off. Outside a session pass
+  <v1-coordinator-ref> (with --computer <name> for a connected computer); a v1
+  coordinator calling upgrade with no ref upgrades itself.
 
 IMPORT
   import, run by a v2 coordinator, takes over open work from a v1 (or other)

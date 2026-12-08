@@ -124,6 +124,11 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         instructions: "a694c9839892dfcb",
         changes: "- **Withdraw any open question & retire replaced pages:** ` ```questions {\"withdraw\": [\"Q...\"]} ` now settles unpasted and imported Live pages (removing a fully withdrawn page from the Inbox and Pings too), work-item asks, and Needs you to-dos (including imported inline forms). Added `ghostex coordinator withdraw <Q12|Q12-Q19|page-id|url|file.html>...`, `ghostex question withdraw <Q12|Q12-Q19>...`, and `ghostex coordinator page retire <page-id|url|file.html>...`; `ghostex question show` now finds unpasted/imported Live page questions and prints their page id. Worker threads replacing a Live page at a different file path can pass `--replaces <page-id|url|file.html>` to `ghostex show` (or run `ghostex page retire` / `ghostex question withdraw` / `item ask --withdraw` on their own item) through you, recorded in your passive digest.",
     },
+    CoordinatorRelease {
+        version: "2.13",
+        instructions: "616a0223123cdc5e",
+        changes: "- **One-step v1 to v2 upgrade:** the **Upgrade to v2** toolbar button and new `ghostex coordinator upgrade [<v1-ref>] [--now] [--no-import]` verb now start a fresh v2 coordinator, automatically import v1's open work (never copying v1 goal, standing instructions, memory rules, or playbook overrides), leave v1 open as a silenced backup, send v1 a stop-and-forward handover message pointing at v2, and instruct v2 to take only data from v1, never its v1 playbook.",
+    },
 ];
 
 /// A `major.minor` coordinator version.

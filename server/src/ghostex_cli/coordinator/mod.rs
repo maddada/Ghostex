@@ -14,6 +14,7 @@ mod sleep_threads;
 mod status;
 mod thread_account;
 mod threads;
+mod upgrade;
 mod usage_room;
 mod work_pick;
 

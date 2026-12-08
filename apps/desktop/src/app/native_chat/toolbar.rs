@@ -250,7 +250,7 @@ impl NativeChatView {
                     "titlebar/clock.svg",
                     "Queued for v2",
                     format!(
-                        "Waiting for {waiting_on} to finish, then upgrading to a blank v2 coordinator automatically. Click to cancel."
+                        "Waiting for {waiting_on} to finish, then upgrading to v2 automatically (moves open work without v1 instructions). Click to cancel."
                     ),
                 )
             } else if !idle {
@@ -259,14 +259,14 @@ impl NativeChatView {
                     "titlebar/coordinator-crown-points.svg",
                     "Upgrade to v2",
                     format!(
-                        "Busy ({waiting_on}). Click to queue Upgrade to v2 so it runs automatically when everything goes idle."
+                        "Busy ({waiting_on}). Click to queue Upgrade to v2 so it moves open work automatically when everything goes idle."
                     ),
                 )
             } else {
                 (
                     "titlebar/coordinator-crown-points.svg",
                     "Upgrade to v2",
-                    "Start a fresh blank v2 coordinator with no chat handover. Your standing instructions stay, and this v1 stays open as a silenced backup.".to_string(),
+                    "Start a v2 coordinator, move open work over (never v1 instructions or playbook), and keep this v1 open as a silenced backup told to forward new work.".to_string(),
                 )
             };
             return Some(
