@@ -34,7 +34,7 @@ fn gpui_cli_wrapper_name(command: &str) -> String {
 pub(crate) fn gpui_finish_desktop_control_setup(
     driver_installed: bool,
     was_update: bool,
-) -> Result<String, String> {
+) -> Result<String, GpuiSetupFailure> {
     /*
     CDXC:Extensions 2026-08-09:
     The Cua Driver installer/updater runs as a background job whose output Settings shows.
@@ -43,14 +43,12 @@ pub(crate) fn gpui_finish_desktop_control_setup(
     without claiming Desktop Control is ready.
     */
     if !driver_installed {
-        return Err(
-            if was_update {
-                "The Fast Computer & Browser Use update did not finish successfully. Settings shows its last output; plugin status was refreshed."
-            } else {
-                "The Fast Computer & Browser Use installer did not finish successfully. Settings shows its last output; plugin status was refreshed."
-            }
-            .to_string(),
-        );
+        // The job's own last error and output say why (CDXC:Onboarding 2026-12-08 in setup_failure.rs).
+        return Err(CUA_DRIVER_JOB.setup_failure(if was_update {
+            "Fast Computer & Browser Use update"
+        } else {
+            "Fast Computer & Browser Use install"
+        }));
     }
 
     // The cua-driver skill follows the driver it describes; a failure here only adds a note.
@@ -1154,10 +1152,10 @@ pub(crate) fn gpui_install_bundled_ghostex_skill_action(
 pub(crate) fn gpui_install_bundled_ghostex_skill(
     args: &[&str],
     display_name: &str,
-) -> Result<String, String> {
+) -> Result<String, GpuiSetupFailure> {
     /*
     CDXC:AgentSkills 2026-06-24-12:56:
-    GPUI Settings installs bundled Ghostex skills through the platform's owned CLI and only the known `ghostex <namespace> install-skill` argv. Command text never comes from React, child stdout/stderr are suppressed, failures are reported generically, and status is refreshed from disk afterward.
+    GPUI Settings installs bundled Ghostex skills through the platform's owned CLI and only the known `ghostex <namespace> install-skill` argv, and status is refreshed from disk afterward. Since 2026-12-08 the child's output is kept for Copy details and its failure says why (CDXC:Onboarding 2026-12-08 in setup_failure.rs); it is no longer suppressed and reported generically.
 
     CDXC:AgentSkills 2026-06-24-13:08:
     Executing a PATH `ghostex` command from Settings requires strict Ghostex ownership evidence: a repair marker plus `ghostex-cli.mjs`, or an app-owned realpath recognized by the CLI repair ownership helper. Broad read-only status strings are not sufficient for process execution.
@@ -1173,25 +1171,23 @@ pub(crate) fn gpui_install_bundled_ghostex_skill(
     let Some(ghostex_path) = gpui_which_command("ghostex") else {
         return Err(
             "Ghostex CLI was not found on PATH. Repair the Ghostex CLI before installing bundled skills."
-                .to_string(),
+                .into(),
         );
     };
     #[cfg(not(windows))]
     if !gpui_is_probably_ghostex_command(&ghostex_path, "ghostex") {
         return Err(
             "A ghostex command exists on PATH, but GPUI could not prove it belongs to Ghostex. Repair the Ghostex CLI before installing bundled skills."
-                .to_string(),
+                .into(),
         );
     }
-    match gpui_run_command_with_timeout(&ghostex_path, args, Duration::from_secs(120)) {
-        Ok(true) => Ok(format!("{display_name} installed.")),
-        Ok(false) => Err(format!(
-            "{display_name} install failed. Current integration status was refreshed."
-        )),
-        Err(_) => Err(format!(
-            "{display_name} install could not be started. Current integration status was refreshed."
-        )),
-    }
+    gpui_run_setup_command(
+        &format!("{display_name} skill install"),
+        &ghostex_path,
+        args,
+        Duration::from_secs(120),
+    )?;
+    Ok(format!("{display_name} installed."))
 }
 
 #[cfg(all(test, unix))]

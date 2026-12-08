@@ -30,40 +30,6 @@ pub(crate) fn gpui_background_command(
     process
 }
 
-pub(crate) fn gpui_run_command_with_timeout(
-    command: &Path,
-    args: &[&str],
-    timeout: Duration,
-) -> Result<bool, String> {
-    let mut process = gpui_background_command(command);
-    let mut child = process
-        .args(args)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .map_err(|_| "process spawn failed".to_string())?;
-    let started = Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => return Ok(status.success()),
-            Ok(None) => {
-                if started.elapsed() >= timeout {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Ok(false);
-                }
-                std::thread::sleep(Duration::from_millis(100));
-            }
-            Err(_) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Ok(false);
-            }
-        }
-    }
-}
-
 #[derive(Clone, Debug)]
 pub(crate) struct GpuiCapturedCommandOutput {
     pub(crate) stderr: String,
