@@ -233,12 +233,31 @@ impl AgentsTab {
             .read(cx)
             .power_user_flags_shown(super::super::super::model::SettingsTabId::Agents);
         // Only agents that are on are offered (the saved choice stays listed so it still shows).
+        let agent_on = |value: &str| agents.iter().any(|agent| agent.agent_id == value);
+        // CDXC:SessionTitles 2026-12-08 DECISION: a saved title agent that is switched off reads
+        // "Unavailable (<name>)" with a hint under the row, as the Default Prompt Agent does,
+        // instead of showing as a working choice. No hint before the agent list has loaded.
+        let off_title_agent =
+            (title_agent != "custom" && !agents.is_empty() && !agent_on(&title_agent)).then(|| {
+                options
+                    .iter()
+                    .find(|option| option.value == title_agent)
+                    .map(|option| option.label.clone())
+                    .unwrap_or_else(|| title_agent.clone())
+            });
         let options: Vec<SettingOption> = options
             .into_iter()
             .filter(|option| {
                 (option.value == "custom" && flags_shown)
                     || option.value == title_agent
-                    || agents.iter().any(|agent| agent.agent_id == option.value)
+                    || agent_on(&option.value)
+            })
+            .map(|option| match &off_title_agent {
+                Some(name) if option.value == title_agent => SettingOption {
+                    label: format!("Unavailable ({name})"),
+                    value: option.value,
+                },
+                _ => option,
             })
             .collect();
         if should_show_setting(&section, "titleGenerationAgent", None) {
@@ -249,13 +268,19 @@ impl AgentsTab {
             let description = format!(
                 "Choose the headless agent Ghostex uses for first-prompt session title generation.\n\nCommand Ghostex sends:\n{preview}"
             );
+            let mut spec = RowSpec::new("Title Generation Agent")
+                .description(description)
+                .modified(title_agent != default_text(TITLE_AGENT));
+            if let Some(name) = &off_title_agent {
+                spec = spec.hint(format!(
+                    "{name} is switched off. Switch it on in Agents, or pick another agent."
+                ));
+            }
             rows.push(select_field(
                 self,
                 p,
                 TITLE_AGENT,
-                RowSpec::new("Title Generation Agent")
-                    .description(description)
-                    .modified(title_agent != default_text(TITLE_AGENT)),
+                spec,
                 Some(reset_to(TITLE_AGENT)),
                 &options,
                 &title_agent,

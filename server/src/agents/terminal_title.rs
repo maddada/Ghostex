@@ -12,6 +12,7 @@ pub(crate) fn get_visible_terminal_title(title: &str) -> Option<String> {
         || is_generic_agent_title(&normalized)
         || is_status_word_title(&normalized)
         || is_windows_console_default_title(&normalized)
+        || is_shell_warning_title(&normalized)
     {
         return None;
     }
@@ -100,6 +101,7 @@ pub(crate) fn is_rejected_resume_title(title: &str) -> bool {
             .any(|ch| (ch as u32) <= 0x1f || (ch as u32) == 0x7f)
         || (normalized.starts_with('\u{00f0}') && normalized.ends_with('\u{00bb}'))
         || is_agent_command_noise_title(&lower)
+        || is_shell_warning_title(normalized)
 }
 
 pub(crate) fn is_temporary_title(title: &str) -> bool {
@@ -643,6 +645,106 @@ pub(crate) fn is_windows_console_default_title(title: &str) -> bool {
         && bytes[0].is_ascii_alphabetic()
         && bytes[1..3] == *b":\\"
         && path.ends_with(".exe")
+}
+
+/// CDXC:SessionTitles 2026-12-08 DECISION:
+/// Shell startup warnings (such as `[oh-my-zsh] Insecure ...`) must never become a session's
+/// title. Ignore titles that start with a shell add-on tag or a known shell startup warning
+/// prefix so the session keeps its normal name (the default, folder or generated title).
+/// SEE-ALSO: server/src/presentation/title_normalization.rs,
+/// packages/gx-core/src/quick_access/session_titles.rs,
+/// apps/mobile/app/src/sessions/sessionSearch.ts,
+/// apps/mobile/app/src/terminal/sessions.ts.
+pub(crate) fn is_shell_warning_title(title: &str) -> bool {
+    let trimmed = title.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    if let Some(rest) = trimmed.strip_prefix('[') {
+        if let Some((tag, after)) = rest.split_once(']') {
+            let tag = tag.trim().to_ascii_lowercase();
+            let after_trimmed = after.trim_start();
+            let followed_by_boundary = after.is_empty()
+                || after.starts_with(char::is_whitespace)
+                || after.starts_with(':');
+            if followed_by_boundary && is_shell_addon_warning_tag(&tag) {
+                return true;
+            }
+            if matches!(tag.as_str(), "warn" | "error")
+                && after_trimmed
+                    .to_ascii_lowercase()
+                    .starts_with("- (starship::")
+            {
+                return true;
+            }
+        }
+    }
+    let normalized = normalize_spaces(trimmed).to_ascii_lowercase();
+    normalized.starts_with("zsh compinit:")
+        || normalized.starts_with("compinit:")
+        || normalized.starts_with("compaudit:")
+        || normalized.starts_with("direnv: loading ")
+        || normalized.starts_with("direnv: unloading")
+        || normalized.starts_with("direnv: export ")
+        || normalized.starts_with("direnv: error ")
+        || normalized.starts_with("last login: ")
+        || normalized.starts_with("the default interactive shell is now zsh")
+        || normalized.starts_with("to update your account to use zsh")
+}
+
+fn is_shell_addon_warning_tag(tag: &str) -> bool {
+    matches!(
+        tag,
+        "oh-my-zsh"
+            | "omz"
+            | "oh-my-bash"
+            | "omb"
+            | "oh-my-posh"
+            | "oh-my-fish"
+            | "omf"
+            | "powerlevel10k"
+            | "p10k"
+            | "powerlevel9k"
+            | "starship"
+            | "zinit"
+            | "zplug"
+            | "zgen"
+            | "zgenom"
+            | "zim"
+            | "zimfw"
+            | "antigen"
+            | "antibody"
+            | "antidote"
+            | "prezto"
+            | "sheldon"
+            | "zcomet"
+            | "bash-it"
+            | "ble.sh"
+            | "fisher"
+            | "zsh-autosuggestions"
+            | "zsh-syntax-highlighting"
+            | "zsh-completions"
+            | "zsh-autocomplete"
+            | "compinit"
+            | "compaudit"
+            | "compfix"
+            | "direnv"
+            | "nvm"
+            | "fnm"
+            | "volta"
+            | "nodenv"
+            | "pyenv"
+            | "rbenv"
+            | "goenv"
+            | "jenv"
+            | "tfenv"
+            | "asdf"
+            | "mise"
+            | "rtx"
+            | "sdkman"
+            | "conda"
+            | "mamba"
+    )
 }
 
 pub(crate) fn is_agent_command_noise_title(title: &str) -> bool {

@@ -77,7 +77,16 @@ Review M2 of the owner-only door: the session the app opens for the door was a f
 /// How long a door session works before the app opens another.
 pub const DOOR_SESSION_TTL_MS: u64 = 12 * 60 * 60 * 1000;
 /// The only routes a door session opens (review M2 above): pairing codes, approvals and paired
-/// devices, and the signed ask that has another computer connect back here.
+/// devices, the signed ask that has another computer connect back here, and Settings > Connectors'
+/// owner-only Executor and rule changes (`OWNER_ONLY` in
+/// `server/src/server/route_http/connectors.rs`).
+///
+/// CDXC:Connectors 2026-12-08 FIX:
+/// Every owner session opened by the desktop app is a door session (`open_owner_session` in
+/// `server/src/security/owner.rs`), which `route_http` resolves only for routes listed here. The
+/// 2026-11-27 owner-only check on Connectors (`OWNER_ONLY` in `route_http/connectors.rs`) and
+/// `is_door_call` in the desktop app sent the app's door session on these five routes without
+/// listing them here, so gxserver answered 401 and refused every desktop user.
 pub const DOOR_SESSION_ENDPOINTS: &[&str] = &[
     "/api/remotePairingCode",
     "/api/pairedDevices",
@@ -85,6 +94,13 @@ pub const DOOR_SESSION_ENDPOINTS: &[&str] = &[
     "/api/signComputerConnectBack",
     // The owner's same-click Approve of a server link's way back (remote_access/server_link_back.rs).
     crate::remote_access::server_link_back::APPROVE_SERVER_LINK_BACK_ENDPOINT,
+    // Settings > Connectors: Executor CLI install/sign-in/sign-out/cleanup and connector rules
+    // (`OWNER_ONLY` in server/src/server/route_http/connectors.rs).
+    "/api/installExecutorCli",
+    "/api/signInExecutorCli",
+    "/api/signOutExecutorCli",
+    "/api/removeOldExecutor",
+    "/api/setConnectorRule",
     super::APPROVALS_LIST_ENDPOINT,
     super::APPROVALS_READ_ENDPOINT,
     super::APPROVALS_APPROVE_ENDPOINT,

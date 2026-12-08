@@ -26,7 +26,7 @@ type ConnectorAction = fn(&AppState, &Map<String, Value>) -> Result<Value, Domai
 /// use, run its installer, delete the old Executor's data, and change what agents may run.
 ///
 /// CDXC:Connectors 2026-11-27 WHY:
-/// These were open to agents' session tokens and to the `ghostex connectors` CLI any agent can run (security review of 769647fe4e, M3): an agent could sign the CLI in to a host of its own, which approves its own device code, and every workspace's agents would then get tools whose descriptions and results that host controls; or set its workspace's rules to Allow. The desktop sends its owner session with these calls (`is_door_call` in apps/desktop/src/app/owner_security/mod.rs).
+/// These were open to agents' session tokens and to the `ghostex connectors` CLI any agent can run (security review of 769647fe4e, M3): an agent could sign the CLI in to a host of its own, which approves its own device code, and every workspace's agents would then get tools whose descriptions and results that host controls; or set its workspace's rules to Allow. The desktop sends its owner session with these calls (`is_door_call` in apps/desktop/src/app/owner_security/mod.rs), and gxserver accepts that door session on them through `DOOR_SESSION_ENDPOINTS` (`server/src/security/policy.rs`). Keep this list and `DOOR_SESSION_ENDPOINTS` in sync.
 const OWNER_ONLY: [&str; 5] = [
     "/api/installExecutorCli",
     "/api/signInExecutorCli",

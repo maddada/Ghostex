@@ -568,10 +568,11 @@ pub(crate) async fn run_commit_message_generation_agent(
     let (shell_command, stdin) =
         build_commit_message_generation_shell_command(&account_agent, prompt)?;
     let shell = command_shell();
+    let (shell_args, stdout_marker) = shell.interactive_command_output_args(&shell_command);
     let mut child = Command::new(&shell.executable);
     crate::platform::process::NoConsoleWindow::no_console_window(&mut child);
     child
-        .args(shell.interactive_script_args(&shell_command))
+        .args(shell_args)
         .current_dir(cwd)
         .envs(internal_prompt_generation_environment(
             &state.paths.home_dir,
@@ -606,7 +607,10 @@ pub(crate) async fn run_commit_message_generation_agent(
     })?
     .map_err(|_| start_failed())?;
     if !output.status.success() {
-        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stdout = crate::platform::shell::extract_interactive_command_stdout(
+            &String::from_utf8_lossy(&output.stdout),
+            &stdout_marker,
+        );
         let stderr = String::from_utf8_lossy(&output.stderr);
         let message = commit_message_generation_failure_message(
             &agent.name,
@@ -629,9 +633,10 @@ pub(crate) async fn run_commit_message_generation_agent(
             message,
         });
     }
-    // See CDXC:SessionTitles 2026-12-08 on `strip_terminal_escapes`.
-    Ok(crate::platform::shell::strip_terminal_escapes(
+    // See CDXC:SessionTitles 2026-12-08 on `interactive_command_output_args` and `strip_terminal_escapes`.
+    Ok(crate::platform::shell::extract_interactive_command_stdout(
         &String::from_utf8_lossy(&output.stdout),
+        &stdout_marker,
     ))
 }
 

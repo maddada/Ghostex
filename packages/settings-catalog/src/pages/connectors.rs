@@ -17,12 +17,12 @@ pub(crate) fn composio() -> Section {
             row(
                 "composioSignIn",
                 "Composio sign-in",
-                "Sign a workspace in to Composio once in your browser, or sign it out.",
+                "Lets agents use apps like Discord, Gmail and Slack for you. Sign in once in your browser, then pick the apps.",
             ),
             row(
                 "composioApps",
                 "Composio apps",
-                "Connect Gmail, Google Calendar, Slack, Notion, GitHub, Linear and more apps for a workspace's agents.",
+                "Connect Discord, Gmail, Google Calendar, Slack, Notion, GitHub, Linear and more apps for a workspace's agents.",
             ),
         ],
     )
@@ -36,7 +36,7 @@ pub(crate) fn executor() -> Section {
             row(
                 "executorCli",
                 "Executor CLI",
-                "The Executor CLI installed on this computer and its one sign-in, which every workspace's agents share: install it, sign in to executor.sh or a self-hosted Executor, or sign out.",
+                "Set up your tools once and every agent can use them, so switching between Claude, Codex and others keeps your tools. Install the CLI, sign in to executor.sh or a self-hosted Executor, or sign out.",
             ),
             row(
                 "executorApps",

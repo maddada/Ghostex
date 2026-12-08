@@ -1,5 +1,7 @@
 use super::*;
 
+/// Opens the page's DevTools beside it in its pane (`docked_devtools.rs`), or as a window of its
+/// own when the page has no pane to dock in or CEF could not make the docked view.
 pub(crate) fn show_browser_dev_tools(
     browser: Option<&mut cef::Browser>,
     inspect_element_at: Option<&cef::Point>,
@@ -7,6 +9,24 @@ pub(crate) fn show_browser_dev_tools(
     let Some(browser) = browser else {
         return false;
     };
+    if let Some(docked) = docked_devtools_for_page(browser) {
+        if DockedDevTools::open(&docked, browser, inspect_element_at) {
+            return true;
+        }
+        crate::support_logs::append(
+            crate::support_logs::GpuiSupportLog::TerminalFocus,
+            "gpui.cef.dockedDevToolsFallbackWindow",
+            serde_json::json!({ "pageBrowserId": browser.identifier() }),
+        );
+    }
+    show_browser_dev_tools_window(browser, inspect_element_at)
+}
+
+/// DevTools as a window of its own, as it always opened before it docked beside the page.
+fn show_browser_dev_tools_window(
+    browser: &cef::Browser,
+    inspect_element_at: Option<&cef::Point>,
+) -> bool {
     let Some(host) = browser.host() else {
         return false;
     };

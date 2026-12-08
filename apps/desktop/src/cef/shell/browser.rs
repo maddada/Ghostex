@@ -46,6 +46,8 @@ pub struct CefBrowser {
     /// in native/macos/GpuiCefAppKitHooks.m). `Drop` takes it out and gives it back once.
     #[cfg(target_os = "macos")]
     retained_native_view: Cell<*mut c_void>,
+    /// DevTools, docked beside the page while open (`docked_devtools.rs`).
+    docked_dev_tools: StdRc<DockedDevTools>,
 }
 
 /// The Files embed page (`manage.html?embed=1&path=…`) showing an Excalidraw drawing.
@@ -403,6 +405,7 @@ impl CefBrowser {
             }
         }
 
+        let docked_dev_tools = DockedDevTools::new(browser.identifier(), parent_native_view);
         let created = Self {
             browser: RefCell::new(browser),
             _client: client,
@@ -421,6 +424,7 @@ impl CefBrowser {
             app_initiated_close,
             #[cfg(target_os = "macos")]
             retained_native_view: Cell::new(retained_native_view),
+            docked_dev_tools,
         };
         if let Some((bounds, scale_factor)) = initial_frame {
             created.set_bounds(bounds, scale_factor);
@@ -468,6 +472,7 @@ impl CefBrowser {
         let width = bounds.size.width.as_f32().max(0.0);
         let height = bounds.size.height.as_f32().max(0.0);
         let raw_bounds = (x, y, width, height, scale_factor);
+        self.docked_dev_tools.note_page_frame(bounds, scale_factor);
         {
             let mut last_bounds = self.last_bounds.borrow_mut();
             if last_bounds.as_ref() == Some(&raw_bounds) {
@@ -579,6 +584,10 @@ impl CefBrowser {
     /// would hand the window's keyboard focus elsewhere. Coming back, the page fades in over
     /// `fade_in` (macOS), so it arrives the way the panel's other content does.
     pub fn set_motion_hidden(&self, hidden: bool, fade_in: std::time::Duration) {
+        // DevTools beside the page slides with it; a covered page keeps it off screen anyway.
+        if cfg!(target_os = "macos") || hidden || !self.covered.get() {
+            self.docked_dev_tools.set_motion_hidden(hidden, fade_in);
+        }
         if self.motion_hidden.get() == hidden {
             return;
         }
@@ -617,6 +626,7 @@ impl CefBrowser {
             return;
         }
         self.covered.set(covered);
+        self.sync_dev_tools_shown();
         // Off screen anyway: `set_visible(true)` shows it unless it is still covered.
         if self.last_visible.get() != Some(true) {
             return;
@@ -667,9 +677,58 @@ impl CefBrowser {
         if visible {
             release_held_download(native_view);
         }
+        drop(browser);
+        self.sync_dev_tools_shown();
+    }
+
+    /// DevTools beside the page is on screen exactly while the page is, and not covered.
+    pub(crate) fn sync_dev_tools_shown(&self) {
+        self.docked_dev_tools
+            .set_shown(self.last_visible.get() == Some(true) && !self.covered.get());
+    }
+
+    /// Whether DevTools is open beside the page.
+    pub fn dev_tools_docked(&self) -> bool {
+        self.docked_dev_tools.is_open()
+    }
+
+    /// Where GPUI last placed DevTools beside the page, while it is open.
+    pub fn dev_tools_bounds(&self) -> Option<Bounds<Pixels>> {
+        self.docked_dev_tools.bounds()
+    }
+
+    /// Places DevTools beside the page, in window coordinates (`set_bounds`'s).
+    pub fn place_dev_tools(&self, bounds: Bounds<Pixels>, scale_factor: f32) {
+        self.docked_dev_tools.place(bounds, scale_factor);
+        self.sync_dev_tools_shown();
+    }
+
+    pub fn dev_tools_bounds_differ(&self, bounds: Bounds<Pixels>, scale_factor: f32) -> bool {
+        self.docked_dev_tools.bounds_differ(bounds, scale_factor)
+    }
+
+    pub fn set_dev_tools_motion_hidden(&self, hidden: bool, fade_in: std::time::Duration) {
+        self.docked_dev_tools.set_motion_hidden(hidden, fade_in);
+    }
+
+    /// DevTools' own view, while it is open beside the page.
+    pub fn dev_tools_native_view(&self) -> Option<*mut c_void> {
+        self.docked_dev_tools.native_view()
+    }
+
+    /// See `set_corner_radii`, for DevTools beside the page.
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    pub fn set_dev_tools_corner_radii(&self, radii: [f32; 4], scale_factor: f32) {
+        self.docked_dev_tools.set_corner_radii(radii, scale_factor);
+    }
+
+    /// Runs `handler` when DevTools opens or closes beside the page, on the main thread.
+    pub fn on_dev_tools_change(&self, handler: StdRc<dyn Fn()>) {
+        self.docked_dev_tools.on_change(handler);
     }
 
     pub(crate) fn reparent_native_view(&self, parent: *mut c_void, from: *mut c_void) {
+        self.docked_dev_tools.set_parent(parent, from);
         if self
             .native_view()
             .is_some_and(|view| platform::reparent_pane_native_view(view, parent, from))
@@ -693,6 +752,7 @@ impl CefBrowser {
             return;
         };
         platform::order_native_view_front(platform::native_view_ptr(host.window_handle()));
+        self.docked_dev_tools.order_front();
     }
 
     /// What the page's view shows right now, as an identity that changes when its compositor hands
@@ -875,25 +935,36 @@ impl CefBrowser {
     }
 
     pub fn toggle_dev_tools(&self) {
-        let mut browser = self.browser.borrow_mut();
-        let Some(host) = browser.host() else {
-            return;
-        };
         /*
         CDXC:Browser 2026-06-22-11:50:
         Browser toolbar DevTools is a real CEF host action in GPUI. Toggle the browser's associated DevTools surface through CEF itself so the toolbar action is not a silent placeholder and no GPUI overlay, hidden hit region, or synthetic coordinate routing is introduced.
+
+        CDXC:Browser 2026-12-08: DevTools opens beside the page in its pane (docked_devtools.rs);
+        the same toggle closes it, or the window it fell back to.
         */
-        if host.has_dev_tools() != 0 {
-            host.close_dev_tools();
+        if self.docked_dev_tools.is_open() {
+            self.docked_dev_tools.close();
             return;
         }
-        show_browser_dev_tools(Some(&mut browser), None);
+        {
+            let mut browser = self.browser.borrow_mut();
+            let Some(host) = browser.host() else {
+                return;
+            };
+            if host.has_dev_tools() != 0 {
+                host.close_dev_tools();
+                return;
+            }
+            show_browser_dev_tools(Some(&mut browser), None);
+        }
+        self.sync_dev_tools_shown();
     }
 }
 
 impl Drop for CefBrowser {
     fn drop(&mut self) {
         self.app_initiated_close.set(true);
+        self.docked_dev_tools.page_closing();
         forget_page_keep_awake_probe(self.identifier());
         forget_claude_cloud_page_probe(self.identifier());
         forget_first_paint_hold(self.identifier());
