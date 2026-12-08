@@ -531,13 +531,15 @@ fn settle_catalog(state: &mut ChatState, request_id: u64, outcome: &RpcOutcome) 
         // A refused listing answers an EMPTY list, not "not read yet" (`files.ts:27`): the `@`
         // popup then draws "Listing project files…" without a spinner rather than staying open on
         // a list that will never arrive.
-        sources.files = Some(match outcome {
+        let files: Vec<String> = match outcome {
             RpcOutcome::Ok { result } => result
                 .get("files")
                 .and_then(|files| serde_json::from_value(files.clone()).ok())
                 .unwrap_or_default(),
             RpcOutcome::Err { .. } => Vec::new(),
-        });
+        };
+        sources.folders = crate::composer::trigger::project_folders(&files);
+        sources.files = Some(files);
     }
 }
 
