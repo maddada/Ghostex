@@ -849,12 +849,22 @@ pub fn phantom_question_tags(
 
 /// Human-readable `<ghostex-system>` correction note naming phantom Q tags claimed in a reply.
 pub fn phantom_tags_note(missing: &[String]) -> Option<String> {
+    phantom_tags_note_for(missing, false)
+}
+
+/// Same as [`phantom_tags_note`], without telling v2 coordinators to paste a ```` ```visual ```` block.
+pub fn phantom_tags_note_for(missing: &[String], is_v2: bool) -> Option<String> {
     if missing.is_empty() {
         return None;
     }
     let range = ghostex_gx_chat_core::transcript::open_questions::tag_range(missing);
+    let page_hint = if is_v2 {
+        "or publish a page with `ghostex show`"
+    } else {
+        "or paste the `ghostex show` ```visual block"
+    };
     Some(format!(
-        "Reminder: your last reply listed {range} under Needs you/Blocked, but no open ask, to-do, form, or Live page in the user's Needs you holds {verb} {noun}. Create real pings (`ghostex coordinator item ask`, `ghostex needs-you add`, or paste the `ghostex show` ```visual block), or correct your reply.",
+        "Reminder: your last reply listed {range} under Needs you/Blocked, but no open ask, to-do, form, or Live page in the user's Needs you holds {verb} {noun}. Create real pings (`ghostex coordinator item ask`, `ghostex needs-you add`, {page_hint}), or correct your reply.",
         verb = if missing.len() == 1 { "that" } else { "those" },
         noun = if missing.len() == 1 { "tag" } else { "tags" },
     ))
@@ -863,6 +873,7 @@ pub fn phantom_tags_note(missing: &[String]) -> Option<String> {
 fn unpinged_needs_you(
     reply: &str,
     written_at: Option<i64>,
+    root_dir: &std::path::Path,
     db: &Connection,
     key: &SessionKey,
     session: &Value,
@@ -874,7 +885,7 @@ fn unpinged_needs_you(
         || plain_waits_on_reader(reply))
         && !reply.contains("```questions")
         && !reply.contains("```visual")
-        && !had_ping_since(db, key, session, written_at)
+        && !had_ping_since(root_dir, db, key, session, written_at)
 }
 
 /// Whether anything the coordinator `key` asked waited on the user at `since_ms`: an ask on one of
@@ -883,7 +894,13 @@ fn unpinged_needs_you(
 /// question open in its chat, or a question the user dismissed that the coordinator has not been
 /// told of yet. An unreadable work list counts as a ping, so a read error never sends a false
 /// reminder.
-fn had_ping_since(db: &Connection, key: &SessionKey, session: &Value, since_ms: i64) -> bool {
+fn had_ping_since(
+    root_dir: &std::path::Path,
+    db: &Connection,
+    key: &SessionKey,
+    session: &Value,
+    since_ms: i64,
+) -> bool {
     let settled_since = |at: &str| {
         chrono::DateTime::parse_from_rfc3339(at)
             .map_or(true, |at| at.timestamp_millis() >= since_ms)
@@ -895,7 +912,12 @@ fn had_ping_since(db: &Connection, key: &SessionKey, session: &Value, since_ms: 
             .flat_map(|item| item.asks.iter())
             .any(|ask| ask.settled_at.as_deref().map_or(true, settled_since))
     });
-    asks || crate::session_needs_you::had_open_todo_since(session, since_ms)
+    let open_published_page =
+        crate::session_chat_open_questions::published_page_tags(root_dir, db, key)
+            .values()
+            .any(|(answered, _, _)| !*answered);
+    asks || open_published_page
+        || crate::session_needs_you::had_open_todo_since(session, since_ms)
         || crate::session_chat_open_questions::open_question_count(session) > 0
         || !crate::session_chat_dismissed::untold(db, &key.0, &key.1).is_empty()
 }
@@ -967,7 +989,7 @@ pub fn coordinator_drift_delivery(
             // Only the paced slips wait their turns; the unpinged one goes every time it happens
             // (CDXC:Coordinators 2026-11-28 at `unpinged_needs_you`).
             let paced = !slips.is_empty();
-            if unpinged_needs_you(&reply, written_at, db, key, session) {
+            if unpinged_needs_you(&reply, written_at, &paths.root_dir, db, key, session) {
                 slips.push(DriftSlip::Unpinged);
             }
             if let Some(reminder) = drift_reminder(&slips) {
@@ -979,9 +1001,10 @@ pub fn coordinator_drift_delivery(
             // Q675: also catch replies naming specific phantom Q tags even when another unrelated
             // ask is open (where `unpinged_needs_you` stays silent).
             if !slips.contains(&DriftSlip::Unpinged) {
+                let is_v2 = super::v2_rollout::is_coordinator_v2(db, key);
                 let missing =
                     phantom_question_tags(&reply, written_at, &paths.root_dir, db, key, session);
-                if let Some(note) = phantom_tags_note(&missing) {
+                if let Some(note) = phantom_tags_note_for(&missing, is_v2) {
                     notes.push(note);
                 }
             }

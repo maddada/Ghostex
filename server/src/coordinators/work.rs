@@ -4182,6 +4182,7 @@ pub fn handle_work_request(
                     &now,
                 );
                 write_work_item(db, key, &item)?;
+                super::coming_pages::settle_coming_pages_for_threads(db, key, &item.threads);
                 prune(db, key)?;
                 let mut out = answer(&item, threads, db, key);
                 out["rearmedUntil"] = json!(next_due);
@@ -4195,6 +4196,7 @@ pub fn handle_work_request(
             // Its open asks stay the user's (`withdraw_open_asks`).
             let words = item.now.clone();
             item.record("done", words, &now);
+            super::coming_pages::settle_coming_pages_for_threads(db, key, &item.threads);
         }
         "drop" => {
             item.dropped_at = Some(now.clone());
@@ -4205,6 +4207,7 @@ pub fn handle_work_request(
             }
             withdraw_open_asks(&mut item, &now);
             item.record("drop", "", &now);
+            super::coming_pages::settle_coming_pages_for_threads(db, key, &item.threads);
         }
         "restore" => {
             if item.dropped_at.is_some() {

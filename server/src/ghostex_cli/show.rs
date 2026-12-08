@@ -244,6 +244,7 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
         awaits_seen,
     );
     let forwarded_to_coordinator = result.get("forwardedToCoordinator") == Some(&Value::Bool(true));
+    let auto_surfaced_in_inbox = result.get("autoSurfacedInInbox") == Some(&Value::Bool(true));
     let hint = old_layout_hint(page.current_layout);
     if parsed.flags.truthy("json") {
         let hint = hint
@@ -310,6 +311,11 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
             let bucket = if awaits_seen { "Statuses" } else { "Pings" };
             eprintln!(
                 "Published \"{title}\" directly to your coordinator's Inbox under {bucket}.\n{hint}No need to ask your coordinator to publish or paste it; user answers route straight back to you."
+            );
+        } else if auto_surfaced_in_inbox {
+            let bucket = if awaits_seen { "Statuses" } else { "Pings" };
+            eprintln!(
+                "Published \"{title}\" directly to your Inbox under {bucket}.\n{hint}No need to paste the ```visual block in chat."
             );
         } else {
             eprintln!(

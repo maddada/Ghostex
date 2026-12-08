@@ -1084,9 +1084,14 @@ fn unpasted_published_pages(
         if pasted.contains(id.as_str()) {
             continue;
         }
-        let direct_from_thread = summary.immediate_surface || summary.from_thread.is_some();
+        let direct_surface = summary.immediate_surface
+            || summary.from_thread.is_some()
+            || crate::coordinators::is_coordinator_v2(
+                db,
+                &(project_id.to_string(), session_id.to_string()),
+            );
         if !summary.answered
-            && !direct_from_thread
+            && !direct_surface
             && !unpasted_past_grace(summary.created_ms, working, on_turn_end, now)
         {
             continue;
@@ -1193,6 +1198,9 @@ pub(crate) fn list_unpasted_pages(
     db: &rusqlite::Connection,
     key: &(String, String),
 ) -> Vec<UnpastedPage> {
+    if crate::coordinators::is_coordinator_v2(db, key) {
+        return Vec::new();
+    }
     let ids = read_published_page_ids(db, &key.0, &key.1);
     if ids.is_empty() {
         return Vec::new();
