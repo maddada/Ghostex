@@ -4,7 +4,7 @@
 //! group folds open in place on the desktop, a sheet on the phone) the list with
 //! each page's title, where it stands and its short age, the user's words,
 //! and Restart and Drop on a stopped one. "Read message" opens the user's whole message the page
-//! was asked in (gxserver's `request`), drawn as the chat draws a sent message.
+//! was asked in (gxserver's `request`) in the Inbox's floating panel (being_built_reading.rs).
 //!
 //! CDXC:Coordinators 2026-12-06 SEE-ALSO: the user's decision lives in
 //! server/src/coordinators/coming_pages.rs. Drawn by apps/desktop/src/app/native_chat/being_built.rs
@@ -20,7 +20,7 @@ use crate::state::{ChatContext, ChatState};
 pub struct BeingBuiltState {
     /// The list is open: folded open under its row (a sheet on the phone).
     pub open: bool,
-    /// The page whose request the list shows in place of its rows ("Read message").
+    /// The page whose request the floating panel shows ("Read message"; a sheet on the phone).
     pub reading: Option<String>,
     /// Pages dropped here: gone at once.
     pub dropped: std::collections::BTreeSet<String>,
@@ -28,6 +28,8 @@ pub struct BeingBuiltState {
     pub restarted: std::collections::BTreeSet<String>,
     /// Restart messages in flight, by RPC id, with their page.
     pub restart_sends: std::collections::BTreeMap<u64, String>,
+    /// Mention messages in flight, by RPC id.
+    pub mention_sends: std::collections::BTreeSet<u64>,
 }
 
 fn text<'a>(value: &'a Value, key: &str) -> &'a str {
@@ -175,39 +177,6 @@ fn entry(state: &ChatState, page: &Value, now_ms: i64) -> Value {
     })
 }
 
-/// The page's request as the chat draws a message the user sent (`project_message`), whole: no
-/// "Show more" fold.
-fn request_message(state: &ChatState, context: &ChatContext, page: &Value) -> Option<Value> {
-    let request = &page["request"];
-    let mut message: ghostex_gx_protocol::ChatMessage = serde_json::from_value(json!({
-        "id": format!("being-built:{}", text(page, "id")),
-        "role": "user",
-        "blocks": request["blocks"],
-        "timestamp": request["timestamp"],
-        "source": "transcript",
-    }))
-    .ok()?;
-    if let Some(shown) = crate::session::appended_notes::shown_message(&message) {
-        message = shown;
-    }
-    let mut projected = crate::transcript::presentation::project_message(
-        &message,
-        &std::cell::OnceCell::new(),
-        &[],
-        "",
-        None,
-        crate::transcript::presentation::line_breaks(state),
-        context,
-        &std::collections::HashMap::new(),
-        &[],
-        false,
-        false,
-        false,
-    );
-    projected["collapsedText"] = Value::Null;
-    Some(projected)
-}
-
 /// The dock's Being built row and the list it opens: `{label, count, countLabel, open, toggle,
 /// panel: {title, subtitle, close, entries}}`, `Null` when nothing is being built (or the server
 /// is older and sends no list).
@@ -233,12 +202,10 @@ pub fn dock_value(state: &ChatState, context: &ChatContext) -> Value {
         .as_deref()
         .and_then(|id| pages.iter().find(|page| text(page, "id") == id))
         .and_then(|page| {
-            Some(json!({
-                "title": text(page, "title"),
-                "back": { "type": "beingBuilt", "op": "back" },
-                "backLabel": "Back to the list",
-                "message": request_message(state, context, page)?,
-            }))
+            let asked = crate::extras::work_cards::at_ms(text(page, "askedAt"))
+                .map(|at| age_words("asked", now_ms, at))
+                .unwrap_or_default();
+            crate::extras::being_built_reading::reading_value(state, context, page, asked)
         });
     json!({
         "label": "Being built",
@@ -257,16 +224,19 @@ pub fn dock_value(state: &ChatState, context: &ChatContext) -> Value {
             },
             "close": { "type": "beingBuilt", "op": "close" },
             "entries": entries,
-            // The request "Read message" opened, drawn in place of the entries; null on the list.
+            // The request "Read message" opened, for the floating panel (a sheet on the phone);
+            // null while none is open.
             "reading": reading.unwrap_or(Value::Null),
         },
     })
 }
 
 /// `beingBuilt {op, id?}`: open or close the list, Drop a page, or Restart a stopped one (a
-/// message to the coordinator asking it to start the page again on the same brief).
+/// message to the coordinator asking it to start the page again on the same brief); `read`,
+/// `back`, `mention {text}` and `jump` for the message one page was asked in.
 pub fn handle(
     state: &mut ChatState,
+    context: &ChatContext,
     params: &serde_json::Map<String, Value>,
     mut next_request_id: impl FnMut() -> u64,
 ) -> Vec<crate::effect::Effect> {
@@ -302,6 +272,54 @@ pub fn handle(
             state.extras.panels.being_built.reading = None;
             state.core.request_publish();
             Vec::new()
+        }
+        // Mention's send from the Reply box: the message's reference and the words, to this chat.
+        "mention" if !id.is_empty() => {
+            let Some(page) = pages(state)
+                .into_iter()
+                .find(|page| text(page, "id") == id)
+                .cloned()
+            else {
+                return Vec::new();
+            };
+            let words = field("text");
+            let Some(message) =
+                crate::extras::being_built_reading::mention(state, context, &page, &words)
+            else {
+                return Vec::new();
+            };
+            state.extras.panels.being_built.reading = None;
+            let request_id = next_request_id();
+            state
+                .extras
+                .panels
+                .being_built
+                .mention_sends
+                .insert(request_id);
+            state.core.request_publish();
+            vec![crate::effect::Effect::SendRpc {
+                request_id,
+                method: crate::wire::ChatRpcMethod::SendSessionChatMessage,
+                params: Box::new(json!({
+                    "text": message,
+                    "sendRequestId": format!(
+                        "being-built-mention:{}:{id}:{request_id}",
+                        state.identity.session_id
+                    ),
+                })),
+            }]
+        }
+        "jump" if !id.is_empty() => {
+            let Some(page) = pages(state)
+                .into_iter()
+                .find(|page| text(page, "id") == id)
+                .cloned()
+            else {
+                return Vec::new();
+            };
+            state.extras.panels.being_built.reading = None;
+            state.core.request_publish();
+            crate::extras::being_built_reading::jump(state, context, &page)
         }
         "drop" if !id.is_empty() => {
             let request_id = next_request_id();
@@ -363,12 +381,28 @@ pub fn handle(
 }
 
 /// Takes the answer to a Restart message: nothing when it went, its row back to Stopped with a
-/// toast when it did not. `None` when `request_id` is not one.
+/// toast when it did not; a Mention that did not go says so too. `None` when `request_id` is not
+/// one.
 pub fn settle(
     state: &mut ChatState,
     request_id: u64,
     answer: Result<&Value, String>,
 ) -> Option<Vec<crate::effect::Effect>> {
+    if state
+        .extras
+        .panels
+        .being_built
+        .mention_sends
+        .remove(&request_id)
+    {
+        return Some(match answer {
+            Ok(_) => Vec::new(),
+            Err(_) => vec![crate::effect::Effect::Toast {
+                level: "error".to_string(),
+                message: "Couldn't send your message. Try again.".to_string(),
+            }],
+        });
+    }
     let id = state
         .extras
         .panels

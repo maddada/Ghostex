@@ -5660,9 +5660,13 @@ version of the Projects features in Cursor and Claude Code.
   in your own words, which thread (or the coordinator itself) is making it, when
   you asked and how far along it is (Almost ready once its thread handed it in,
   or Stopped when its thread ended first, with **Restart**, which asks the
-  coordinator to start it again on the same brief, and **Drop**). On the computer
-  and the web, **Read message** shows the whole message you asked for the page in,
-  with the pictures you sent, as the chat shows it. A page
+  coordinator to start it again on the same brief, and **Drop**). **Read message**
+  opens the whole message you asked for the page in, with the pictures you sent at
+  a size that reads, in the Inbox's floating panel (a sheet on the phone). At its
+  bottom right, **Mention** opens the Reply box with that message mentioned before
+  your words, **Jump to message** scrolls the chat to it, and the ⋯ holds the same
+  rows as a History card (Copy reference, Reference in chat, Put back in the chat
+  box, Rewind to here, Fork from here). A page
   leaves the list when it is shown and then waits in the Inbox like any Live page
   (under Statuses when it asks nothing).
   A coordinator adds a thread's page with `ghostex coordinator start-thread

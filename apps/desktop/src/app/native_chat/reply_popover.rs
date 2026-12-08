@@ -246,6 +246,9 @@ pub(super) struct QuestionReply {
     /// A command the words go through as its `text`, for a Reply that is none of the above (a
     /// coordinator suggestion's, gx-chat-core extras/inbox_statuses.rs `suggestion_actions`).
     send: Option<Value>,
+    /// What Add to prompt puts before the words for a `send` Reply: Read message's Mention gives
+    /// the message's pill (gx-chat-core extras/being_built_reading.rs).
+    pill: Option<String>,
     /// What its box calls it: a page's or form's title, a question's words (gx-chat-core
     /// `reply_name`), never its tags; empty when the opener has no name for it.
     ///
@@ -884,6 +887,18 @@ impl NativeChatView {
                     self.append_prompt(&format!("{pill}{reply}"), cx);
                     return;
                 }
+                // Read message's Mention: the message's reference, then the words; its panel
+                // closes so the chat box shows (being_built_panel.rs).
+                if let (Some(send), Some(pill)) = (&question.send, &question.pill) {
+                    self.append_prompt(&format!("{pill}{reply}"), cx);
+                    if send["type"] == "beingBuilt" {
+                        self.invoke(
+                            serde_json::json!({ "type": "beingBuilt", "op": "back" }),
+                            cx,
+                        );
+                    }
+                    return;
+                }
             }
             if reply.is_empty() {
                 return;
@@ -994,6 +1009,10 @@ pub(super) fn question_reply_of(command: &Value) -> Option<QuestionReply> {
         .filter(|tag| !tag.is_empty() || !item.is_empty() || questions.is_some() || send.is_some())
         .map(|tag| QuestionReply {
             send: send.clone(),
+            pill: command["question"]["pill"]
+                .as_str()
+                .filter(|pill| !pill.is_empty())
+                .map(str::to_owned),
             name: command["question"]["name"]
                 .as_str()
                 .unwrap_or_default()
@@ -2158,7 +2177,12 @@ impl Render for ReplyPopover {
                     ))
                     .child(self.action_button(
                         "chat-reply-send",
-                        action_labels(self.question.is_some()).1,
+                        // Read message's Mention answers nothing: its words just go.
+                        if self.question.as_ref().is_some_and(|q| q.pill.is_some()) {
+                            "Send"
+                        } else {
+                            action_labels(self.question.is_some()).1
+                        },
                         ReplyAction::Send,
                         cx,
                     )),
