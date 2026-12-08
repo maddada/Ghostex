@@ -4,6 +4,7 @@
 
 - **Use VS Code settings says a problem once:** when VS Code isn't found, the message shows only in the yellow i's tooltip, not again under the setting's name.
 
+- **Agents rows put Skills first:** in Settings > Agents, the Skills button now sits before the row's Install button, and Install CLI is just called Install.
 - **Cua Driver no longer pops up on its own:** Install Fast Computer & Browser Use no longer adds Cua Driver to Claude Code, Codex and Cursor as a tool server, so a new chat doesn't start it and open its setup window. On a Mac, the Install row says that setup window comes next.
 - **Use VS Code settings flags a problem:** when VS Code isn't found on this computer, a yellow i beside the switch says so when you point at it.
 

@@ -823,7 +823,8 @@ impl AgentsTab {
                 if error.is_some() {
                     "Retry install"
                 } else {
-                    "Install CLI"
+                    // User: "call install just install not install cli" (the row's button).
+                    "Install"
                 },
                 icons::DOWNLOAD,
                 title,
