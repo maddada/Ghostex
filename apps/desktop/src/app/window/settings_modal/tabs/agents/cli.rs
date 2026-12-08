@@ -1220,9 +1220,10 @@ impl AgentsTab {
                     _ => "Installing…",
                 }
             } else if installed {
-                "Update CLI"
+                // User: "call it just Install" (and Update beside it), as on the row.
+                "Update"
             } else {
-                "Install CLI"
+                "Install"
             };
             let start_disabled = running
                 || loading
