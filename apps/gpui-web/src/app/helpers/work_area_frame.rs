@@ -1,0 +1,1 @@
+../../../../desktop/src/app/helpers/work_area_frame.rs

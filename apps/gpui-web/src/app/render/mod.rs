@@ -1,8 +1,12 @@
 pub(crate) mod terminal_content_layout;
 pub(crate) mod window_drag_region;
-/// The header Commit pill's summary (the desktop's render/workarea_header/git_summary.rs); the rest of the desktop's header is native-only.
+/// The header Commit pill's summary and where the header's bottom edge is (the desktop's
+/// render/workarea_header/git_summary.rs and anchor.rs); the rest of the desktop's header is
+/// native-only.
 pub(crate) mod workarea_header {
+    pub(crate) mod anchor;
     pub(crate) mod git_summary;
+    pub(crate) use anchor::*;
 }
 /// The measurements and the icon of the desktop's terminal action bar; the bar itself is drawn here until the desktop's file can be compiled here.
 #[allow(dead_code)]

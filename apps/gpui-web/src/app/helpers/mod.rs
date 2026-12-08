@@ -43,6 +43,10 @@ pub(crate) mod ids {
 pub(crate) mod web;
 pub(crate) mod window_art;
 pub(crate) mod window_art_style;
+/// The work area frame's sizes and colours (the desktop's file): the page draws the same card.
+/// The macOS lights' positions in it have no caller in a page.
+#[allow(dead_code)]
+pub(crate) mod work_area_frame;
 
 /// The data URL decoders the desktop's `helpers/browser.rs` re-exports (data_url_image.rs).
 #[allow(unused_imports)]
@@ -64,3 +68,4 @@ pub(crate) use theme_roles::*;
 pub(crate) use titlebar::*;
 pub(crate) use web::*;
 pub(crate) use window_art::*;
+pub(crate) use work_area_frame::*;

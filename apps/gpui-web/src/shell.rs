@@ -1,12 +1,14 @@
-//! The page's root view: the shared native sidebar beside the work area, under a work area header that keeps the desktop's measurements, palette and icons. Chat and terminal switch through the surfaces' own buttons, as on the desktop (the composer's Terminal View, the terminal bar's Chat View); the header carries no toggle.
+//! The page's root view, laid out as the desktop's window (render/root.rs): the rail, the docked sidebar and the work area card in the frame's gutter, or the Floating sidebar layout's card beside a flat work area, and the hidden sidebar floating out over the work area (app/floating_reveal/). The card's header keeps the desktop's measurements, palette and icons. Chat and terminal switch through the surfaces' own buttons, as on the desktop (the composer's Terminal View, the terminal bar's Chat View); the header carries no toggle.
+//!
+//! CDXC:WebGpui 2026-12-08 DECISION: User: "make the web build draw just like the dekstop app in terms of the layout of stuff please so we can use it for testing later". The page draws the desktop's frame with the desktop's own pieces (helpers/work_area_frame.rs, element/work_area_frame.rs, native_sidebar/host.rs, app/sidebar_rail/), so a change to the card, the gutter or the sidebar's forms shows here the same way; what still differs is listed in apps/gpui-web/README.md (Known gaps).
 //!
 //! CDXC:WebGpui 2026-09-22 DECISION: User: "just disable some buttons that don't apply for the web version (show them in ui but disabled)", and earlier "you can hide the stuff like Code/Docs/Automate in the web version". So Start, Open, Commit, the more menu and the panel toggles are drawn where the desktop draws them and do nothing, and the view tabs other than Agents are not drawn at all.
 use gpui::{
     AnyElement, Context, Hsla, IntoElement, Render, SharedString, Window, div, prelude::*, px, rgb,
 };
 use gpui_component::ElementExt as _;
-use gpui_component::h_flex;
 use gpui_component::tooltip::Tooltip;
+use gpui_component::{h_flex, v_flex};
 
 use crate::GhostexGpuiApp;
 use crate::app::consts::*;
@@ -81,13 +83,20 @@ impl GhostexGpuiApp {
             .px(px(WORKAREA_HEADER_EDGE_PADDING))
             .gap(px(8.0))
             .items_center()
-            // The selected Space's colour over the page's fill, as the desktop header takes it
-            // (helpers/space_tint.rs).
-            .bg(crate::app::helpers::space_tint_wash(
+            // The colour of the surface beneath it, with no line under it, as the desktop header
+            // (`workarea_header_surface_color` in render/workarea_header/overlap.rs): the chat's
+            // background over a chat, the work area's otherwise, clear over an artwork; then the
+            // selected Space's colour (helpers/space_tint.rs).
+            .bg(crate::app::helpers::space_tinted(
+                self.web_workarea_header_surface(),
                 crate::app::helpers::SpaceTintPart::Header,
             ))
-            .border_b_1()
-            .border_color(titlebar_popup_menu_border_color())
+            // Where the header ends, for what opens below it (the floating sidebar).
+            .on_prepaint(|bounds, _, _| {
+                crate::app::render::workarea_header::record_workarea_header_bottom_y(
+                    bounds.bottom().as_f32(),
+                );
+            })
             // Toggle sidebar is the rail's top button (app/sidebar_rail/render.rs).
             .when_some(titles, |header, (project, session)| {
                 header.child(
@@ -148,6 +157,25 @@ impl GhostexGpuiApp {
             .child(self.render_web_changes_button(cx))
             .child(self.render_web_privacy_button(cx))
             .into_any_element()
+    }
+
+    /// The header's fill before the Space's tint (the desktop's `workarea_header_surface_color`).
+    fn web_workarea_header_surface(&self) -> Hsla {
+        if window_glass_active() {
+            return gpui::transparent_black();
+        }
+        let chat_shown = self
+            .open_session
+            .as_ref()
+            .is_some_and(|session| !self.web_shows_terminal(session));
+        if chat_shown {
+            rgb(gpui_session_chat_background_rgb(
+                crate::shared_settings::shared_sidebar_settings_snapshot().object(),
+            ))
+            .into()
+        } else {
+            workspace_background_color()
+        }
     }
 
     /// The Work button, as the desktop header draws it (`render/workarea_header/work_button.rs`):
@@ -477,7 +505,9 @@ impl Render for GhostexGpuiApp {
         self.web_report_chat_grid_claims(cx);
         // An entry waiting in a sidebar that was just hidden ends at once (native_sidebar/keyboard.rs).
         self.check_native_sidebar_keyboard_entry(cx);
-        let sidebar = (!self.sidebar_collapsed).then(|| self.render_native_sidebar(window, cx));
+        // The docked sidebar as the desktop's body row draws it: its cached view, and in the Floating
+        // sidebar layout the card's right half (native_sidebar/host.rs).
+        let sidebar = (!self.sidebar_collapsed).then(|| self.render_sidebar_card(cx));
         // The rail, left of the sidebar; it stays when the sidebar hides (app/sidebar_rail/).
         let rail = self.render_sidebar_rail(window, cx);
         let status = self.gx_store.status.clone();
@@ -574,13 +604,83 @@ impl Render for GhostexGpuiApp {
             (shows_terminal && surface.is_some()).then(|| self.render_terminal_action_bar(cx));
         // An art theme's artwork, under everything else on the page (helpers/window_art.rs).
         let art_backdrop = crate::app::helpers::window_art_backdrop(cx);
-        let art = art_backdrop.is_some();
+        let floating = crate::app::helpers::floating_sidebar_layout();
+        let sidebar_shown = sidebar.is_some();
+        let rail = if floating {
+            self.render_rail_card(rail, sidebar_shown)
+        } else {
+            rail
+        };
+        let card_left_gutter = self.work_area_frame_left_gutter(sidebar_shown);
+        let floating_sidebar = self.render_web_floating_reveal(window, cx);
+        let edge_strip = self.render_web_floating_reveal_edge_strip(cx);
+        // The work area column: the desktop's card (render/root.rs), its header in the card's top.
+        let column = v_flex()
+            .id("ghostex-gpui-workspace-column")
+            .relative()
+            .flex_1()
+            .h_full()
+            .min_w_0()
+            .min_h_0()
+            .overflow_hidden()
+            .bg(crate::app::helpers::workspace_column_background())
+            .border_t_1()
+            .border_color(if let Some(border_rgb) = border_rgb.filter(|_| attention) {
+                rgb(border_rgb).into()
+            } else {
+                gpui::transparent_black()
+            })
+            .child(header)
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .child(match surface {
+                        Some(surface) => div()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .overflow_hidden()
+                            .child(surface),
+                        None => div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_color(rgb(0x8a8a8a))
+                            .child(status.unwrap_or_else(|| "Select a session".to_string())),
+                    })
+                    .children(beads)
+                    .children(changes)
+                    .children(side_chat),
+            )
+            .children(terminal_bar);
+        // The gutter between the card and the page's edges; the Floating sidebar layout draws the
+        // work area flat to the right and bottom edges (CDXC:Workarea 2026-11-25 in
+        // helpers/work_area_frame.rs).
+        let margin = px(if floating {
+            0.0
+        } else {
+            WORK_AREA_FRAME_MARGIN
+        });
+        let card = if floating {
+            column
+        } else {
+            column
+                .rounded(px(WORK_AREA_FRAME_RADIUS))
+                .border(px(WORK_AREA_FRAME_BORDER))
+                .border_color(work_area_frame_border_color())
+        };
+        let glass = window_glass_active();
         div()
             .id("ghostex-web-shell")
             .size_full()
             .relative()
             .flex()
-            .bg(titlebar_background())
+            .flex_col()
+            .bg(window_shell_background())
             .children(art_backdrop)
             // Zero-size and never hovered, so a click on it can't take focus from a field (the
             // desktop's handle, render/root.rs).
@@ -618,69 +718,75 @@ impl Render for GhostexGpuiApp {
                     crate::app::gx_store::client_presence::note_user_interaction(cx);
                 }
             }))
-            .child(rail)
-            .when_some(sidebar, |shell, sidebar| {
-                shell
-                    .child(
-                        div()
-                            .h_full()
-                            .w(px(self.sidebar_width))
-                            .flex_none()
-                            .child(sidebar),
-                    )
-                    .child(div().h_full().w(px(1.0)).flex_none().bg(if art {
-                        crate::app::helpers::sidebar_glass_tint()
-                    } else {
-                        titlebar_popup_menu_border_color()
-                    }))
-            })
             .child(
-                div()
+                // The desktop's body row (render/root.rs): the frame's gutter above everything,
+                // the rail, the docked sidebar and its divider, then the work area card.
+                h_flex()
+                    .id("ghostex-web-body-row")
                     .flex_1()
-                    .h_full()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    // Over an art theme's artwork the work area takes its tint, as the desktop's
-                    // workspace column does; otherwise each surface paints its own fill.
-                    .when(art, |column| {
-                        column.bg(crate::app::helpers::workspace_column_background())
+                    .w_full()
+                    .min_h_0()
+                    .items_start()
+                    .relative()
+                    .overflow_hidden()
+                    .map(|row| {
+                        if glass {
+                            row.bg(gpui::transparent_black())
+                        } else if floating {
+                            // The work area's colour behind the floating sidebar card.
+                            row.bg(crate::app::helpers::workspace_column_background())
+                        } else {
+                            row.bg(work_area_frame_gutter_fill())
+                        }
                     })
-                    .border_t_1()
-                    .border_color(if let Some(border_rgb) = border_rgb.filter(|_| attention) {
-                        rgb(border_rgb).into()
-                    } else {
-                        gpui::transparent_black()
+                    .pt(px(WORK_AREA_FRAME_MARGIN))
+                    .child(rail)
+                    .when_some(sidebar, |row, sidebar| {
+                        row.child(
+                            div()
+                                .id("ghostex-gpui-docked-sidebar")
+                                .h_full()
+                                .w(px(self.sidebar_width))
+                                .flex_none()
+                                .child(sidebar),
+                        )
+                        // The divider draws nothing of its own: the body row (or, over an
+                        // artwork, the gutter ring) paints there and the card's border is the
+                        // edge (the desktop's `render_sidebar_resize_divider`).
+                        .child(
+                            div()
+                                .relative()
+                                .h_full()
+                                .w(px(SIDEBAR_DIVIDER_WIDTH))
+                                .flex_none()
+                                .child(crate::app::element::work_area_frame_sidebar_edge_marker()),
+                        )
                     })
-                    .child(header)
+                    // Over an artwork the frame's gutter is a ring the card sits in, painted
+                    // before it.
+                    .when(glass, |row| {
+                        row.child(crate::app::element::work_area_frame_glass_gutter(
+                            card_left_gutter == 0.0,
+                            None,
+                        ))
+                    })
                     .child(
-                        div()
+                        h_flex()
+                            .id("ghostex-gpui-work-area-frame-gutter")
                             .flex_1()
+                            .h_full()
+                            .min_w_0()
                             .min_h_0()
-                            .flex()
-                            .child(match surface {
-                                Some(surface) => div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .h_full()
-                                    .overflow_hidden()
-                                    .child(surface),
-                                None => div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .text_color(rgb(0x8a8a8a))
-                                    .child(
-                                        status.unwrap_or_else(|| "Select a session".to_string()),
-                                    ),
-                            })
-                            .children(beads)
-                            .children(changes)
-                            .children(side_chat),
+                            .items_stretch()
+                            .pr(margin)
+                            .pb(margin)
+                            .pl(px(card_left_gutter))
+                            .child(crate::app::element::work_area_frame_card(card)),
                     )
-                    .children(terminal_bar),
+                    // The hidden sidebar's hot zone over the card's left edge, then the floating
+                    // sidebar itself over the work area (app/floating_reveal/).
+                    .children(edge_strip)
+                    .children(floating_sidebar),
             )
             .children(self.render_web_git_menu(cx))
             .children(self.render_web_privacy_dialog(cx))

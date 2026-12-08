@@ -79,12 +79,9 @@ fn rail_item_face(key: &'static str) -> RailButtonFace {
 }
 
 /// Where the divider beside the docked sidebar starts, from the rail's top: the window's top edge.
-/// The desktop's body row starts the rail one work area frame gutter down
-/// (`WORK_AREA_FRAME_MARGIN` in helpers/work_area_frame.rs); the web page's rail starts at the top.
-#[cfg(not(ghostex_web))]
+/// The body row starts the rail one work area frame gutter down (`WORK_AREA_FRAME_MARGIN` in
+/// helpers/work_area_frame.rs), in the web page too.
 const RAIL_DIVIDER_TOP: f32 = -crate::app::helpers::WORK_AREA_FRAME_MARGIN;
-#[cfg(ghostex_web)]
-const RAIL_DIVIDER_TOP: f32 = 0.0;
 
 /// The rail-coloured tab under the macOS lights, for a surface whose top-left corner is at window
 /// (`left`, `top`) and steps around them: the work area card with the sidebar hidden
@@ -201,7 +198,6 @@ impl GhostexGpuiApp {
     /// The work area frame's gutter left of the card: none beside the rail while the sidebar is
     /// hidden (the card starts at the rail's right edge), the frame's gutter otherwise, less the
     /// divider's 1pt that counts toward it while the sidebar is in the row.
-    #[cfg(not(ghostex_web))]
     pub(crate) fn work_area_frame_left_gutter(&self, sidebar_in_row: bool) -> f32 {
         use crate::app::consts::SIDEBAR_DIVIDER_WIDTH;
         if sidebar_in_row {

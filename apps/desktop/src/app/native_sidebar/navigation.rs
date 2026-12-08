@@ -66,9 +66,9 @@ impl GhostexGpuiApp {
     /// What lies between the sidebar's own right edge and the edge the user sees there: docked
     /// beside the work area card, the divider's 1pt and the frame's gutter (6pt in all, not
     /// zoomed: the window's, not the sidebar's); nothing for the floating sidebar, a card of its
-    /// own, or in the web build, which draws no frame and where the divider is the edge.
+    /// own. The web build draws the same frame (apps/gpui-web/src/shell.rs).
     pub(crate) fn native_sidebar_right_gutter(&self) -> f32 {
-        if cfg!(not(ghostex_web)) && !self.sidebar_collapsed {
+        if !self.sidebar_collapsed {
             WORK_AREA_FRAME_MARGIN
         } else {
             0.0
