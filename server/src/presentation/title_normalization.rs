@@ -44,6 +44,7 @@ pub(crate) fn session_card_primary_title(title: &str, agent_id: Option<&str>) ->
         || is_path_like_terminal_title(&normalized)
         || is_shell_location_terminal_title(&normalized)
         || is_windows_console_default_title(&normalized)
+        || crate::agents::is_shell_warning_title(&normalized)
     {
         return Some(agent_default_title(agent_id));
     }
@@ -94,6 +95,7 @@ pub(crate) fn visible_terminal_title(title: Option<&str>) -> Option<String> {
         || is_ignored_generic_agent_terminal_title(&normalized)
         || is_agent_status_word_title(&normalized)
         || is_windows_console_default_title(&normalized)
+        || crate::agents::is_shell_warning_title(&normalized)
     {
         return None;
     }
@@ -484,6 +486,7 @@ pub(crate) fn is_rejected_resume_title(title: &str) -> bool {
             .any(|ch| (ch as u32) <= 0x1f || (ch as u32) == 0x7f)
         || (normalized.starts_with('\u{00f0}') && normalized.ends_with('\u{00bb}'))
         || is_agent_command_noise_title(&lower)
+        || crate::agents::is_shell_warning_title(normalized)
 }
 
 pub(crate) fn is_agent_command_noise_title(title: &str) -> bool {
