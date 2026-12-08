@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Linear and Jira home page buttons fit:** choosing where Linear or Jira opens now shows Cancel and Save as two even buttons, instead of Cancel filling the row and pushing Save past the edge.
+
 ## 12.13.0 - 2026-12-08
 
 **Ghostex 12.13.0 is out.** Coordinators v2 arrives with work that tracks itself under In progress, the Inbox gets Snooze all, Mark all read and suggestion cards you can answer, the phone picks its own sound for approvals, questions and waits, the Mac's window buttons move back into the corner, Settings pages get clearer names, and you can now uninstall the built-in browser.
