@@ -64,7 +64,7 @@
       "id": "group-projects-into-spaces",
       "icon": "layout-dashboard",
       "title": "Group projects into Spaces",
-      "body": "Turn on Spaces in Settings > Sidebar & Sessions, then swipe sideways on the sidebar to switch."
+      "body": "Turn on Spaces in Settings > Sidebar, then swipe sideways on the sidebar to switch."
     },
     {
       "id": "unified-sidebar",

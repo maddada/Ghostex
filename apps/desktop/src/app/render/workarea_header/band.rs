@@ -97,6 +97,29 @@ impl GhostexGpuiApp {
                     )),
             )
         });
+        /*
+        CDXC:Titlebar 2026-12-08 DECISION:
+        User, on the window top page (Q796, "Looks right, build it"): with the sidebar hidden and a view open, the divider at the top sat about 22px right of the one below it and the panel's top line started left of it ("the lines shown there and things are not right"). The spacer stood before the header's share of the split, so the header and the tab strip split only what was left of the band while the sessions column and the view panel below split all of it. The spacer now sits inside the header's share, so the band splits the same width as the body and the divider runs in one straight line from the card's top line down.
+        */
+        let header_region = div()
+            .flex()
+            .h_full()
+            .min_h_0()
+            .when(!hosts_tab_strip, |region| region.flex_1().min_w_0())
+            .when(hosts_tab_strip, |region| {
+                // Grows by 1 while the strip slides beside it (render/workarea_split.rs).
+                let grow = if self.panel_motion.view_panel.frame().animating {
+                    1.0
+                } else {
+                    split_ratio
+                };
+                region
+                    .flex_grow(grow)
+                    .flex_shrink(1.0)
+                    .flex_basis(relative(0.0))
+                    .min_w(px(WORKAREA_AGENTS_COLUMN_MIN_WIDTH))
+            })
+            .children(notch_spacer);
         h_flex()
             .absolute()
             .top_0()
@@ -104,40 +127,29 @@ impl GhostexGpuiApp {
             .right_0()
             .h(px(band_height))
             .items_start()
-            .children(notch_spacer)
             .child(
-                div()
-                    .flex()
-                    .h_full()
-                    .min_h_0()
-                    // Inside the work area frame's card the band starts under the card's 1pt top
-                    // border. The row centres its buttons, so a bottom padding of twice the border
-                    // lifts them by it and keeps them level with the sidebar's top row and the
-                    // traffic lights, while nothing opaque in the band paints over the border.
-                    .pb(px(2.0 * WORK_AREA_FRAME_BORDER))
-                    // CDXC:Titlebar 2026-11-24 WHY:
-                    // That padding leaves the opaque header row 2pt short of the band, while the content fade starts at the band's bottom (`render_workarea_header_content_fade`), so a transcript scrolled under the header showed undarkened through a 2pt strip between them (seen as a white line over an image on Linux). The region paints the row's colour, so the band is opaque to its bottom edge.
-                    .bg(self.workarea_header_surface_color())
-                    .when(!hosts_tab_strip, |region| region.flex_1().min_w_0())
-                    .when(hosts_tab_strip, |region| {
-                        // Grows by 1 while the strip slides beside it (render/workarea_split.rs).
-                        let grow = if self.panel_motion.view_panel.frame().animating {
-                            1.0
+                header_region.child(
+                    div()
+                        .flex()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .min_h_0()
+                        // Inside the work area frame's card the band starts under the card's 1pt top
+                        // border. The row centres its buttons, so a bottom padding of twice the border
+                        // lifts them by it and keeps them level with the sidebar's top row and the
+                        // traffic lights, while nothing opaque in the band paints over the border.
+                        .pb(px(2.0 * WORK_AREA_FRAME_BORDER))
+                        // CDXC:Titlebar 2026-11-24 WHY:
+                        // That padding leaves the opaque header row 2pt short of the band, while the content fade starts at the band's bottom (`render_workarea_header_content_fade`), so a transcript scrolled under the header showed undarkened through a 2pt strip between them (seen as a white line over an image on Linux). The region paints the row's colour, so the band is opaque to its bottom edge.
+                        .bg(self.workarea_header_surface_color())
+                        .child(self.render_workarea_header_row(window, cx))
+                        .children(if !hosts_tab_strip && trailing_reserve == 0.0 {
+                            window_controls.take()
                         } else {
-                            split_ratio
-                        };
-                        region
-                            .flex_grow(grow)
-                            .flex_shrink(1.0)
-                            .flex_basis(relative(0.0))
-                            .min_w(px(WORKAREA_AGENTS_COLUMN_MIN_WIDTH))
-                    })
-                    .child(self.render_workarea_header_row(window, cx))
-                    .children(if !hosts_tab_strip && trailing_reserve == 0.0 {
-                        window_controls.take()
-                    } else {
-                        None
-                    }),
+                            None
+                        }),
+                ),
             )
             .when(hosts_tab_strip, |band| {
                 band.child(
@@ -288,6 +300,10 @@ impl GhostexGpuiApp {
             self.project_editor_shell.workarea_split_ratio,
             split_span,
         );
-        split_span * ratio
+        // The spacer around the macOS lights sits inside the header's share (`render_workarea_header`).
+        let notch_spacer = self
+            .work_area_card_notch()
+            .map_or(0.0, |notch| notch.width - WORK_AREA_FRAME_BORDER);
+        (split_span * ratio - notch_spacer).max(0.0)
     }
 }

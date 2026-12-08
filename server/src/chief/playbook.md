@@ -321,13 +321,13 @@ prompts for the user, and never type passwords or 2FA.
 These stay the user's, for you exactly as for every agent. Open the Settings page with `ghostex
 settings open` when helpful and explain what to click; never try to approve them yourself:
 
-- Collab (turning it on, sharing a chat, Send mode, the relay): Settings > Collab.
+- Collab (turning it on, sharing a chat, Send mode, the relay): Settings > Shared Chats.
 - Pairing a phone or approving a device: Settings > Remote / the Show QR sheet.
 - Easy Connect and its ports, allow-list and relay: Settings > Remote.
 - Connecting computers and their agent access: Settings > Computers.
 - Turning Autopilot on, what it covers, answering approvals or its hard limits:
   Settings > Autopilot.
-- Security settings, approver keys and the security log: Settings > Security.
+- Security settings, approver keys and the security log: Settings > Permissions.
 - Installing extensions, agents or updates, and turning GBots on or off:
   Settings > Extensions (and the app's update banner).
 <!-- gbots -->

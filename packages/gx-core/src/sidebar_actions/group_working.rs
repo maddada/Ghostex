@@ -150,7 +150,7 @@ pub fn plan_group_working_sessions(
             }),
         }));
     }
-    // Pinned order is a choice too, the one Settings > Sidebar & Sessions > Advanced picks.
+    // Pinned order is a choice too, the one Settings > Sessions > Advanced picks.
     if let Some(value) = pinned_order_value(command) {
         return Some(SidebarActionPlan::one(ActionEffect::UpdateSettingsPatch {
             message: json!({
@@ -261,7 +261,7 @@ mod tests {
 
     #[test]
     fn the_pinned_order_rows_pick_their_own_value_whatever_is_saved() {
-        // One setting with Settings > Sidebar & Sessions > Advanced's Pinned order.
+        // One setting with Settings > Sessions > Advanced's Pinned order.
         for saved in [json!({}), json!({"pinnedSessionOrder": "recent"})] {
             assert_eq!(
                 patch(PINNED_ORDER_MANUAL_ACTION, saved.clone()),

@@ -5,7 +5,8 @@
 //! its figures saved 3 hours ago, m7-arch too old to count), `problem` (M7-Desktop didn't answer,
 //! m7-arch too old), `stuck` (no computer could be counted), `all` (every computer counted) or
 //! `limits` (the Limits view with three made-up accounts, from the app's limits.rs) or
-//! `limits-mixed` (seven accounts of mixed heights). `GHOSTEX_NATIVE_MODAL_DEMO_USAGE_LIST` set
+//! `limits-mixed` (seven accounts of mixed heights) or `limits-moved` (those seven in an order the
+//! user dragged them into: the least used first). `GHOSTEX_NATIVE_MODAL_DEMO_USAGE_LIST` set
 //! opens the top bar's list of computers as if the pointer were over its reading status. Clicks
 //! print what the app would run.
 use std::collections::BTreeSet;
@@ -20,6 +21,8 @@ mod data;
 mod limits;
 #[path = "../../app/window/usage_window/limits_accounts.rs"]
 mod limits_accounts;
+#[path = "../../app/window/usage_window/limits_drag.rs"]
+mod limits_drag;
 #[path = "../../app/window/usage_window/limits_resets.rs"]
 mod limits_resets;
 #[path = "../../app/window/usage_window/render.rs"]
@@ -65,6 +68,7 @@ pub(crate) struct UsageWindowRoot {
     pub(crate) prices: Option<PricesEditor>,
     pub(crate) hovered_bucket: Option<usize>,
     pub(crate) accounts: Vec<Value>,
+    pub(crate) limits_order: Option<Vec<String>>,
     pub(crate) retrying: BTreeSet<String>,
     pub(crate) resets: limits_resets::ResetState,
     pub(crate) limits_fit: std::rc::Rc<std::cell::Cell<limits::LimitsFit>>,
@@ -426,9 +430,22 @@ impl UsageWindowRoot {
             hovered_bucket: None,
             accounts: match state {
                 "limits" => limits_accounts_fixture(),
-                "limits-mixed" => mixed_limits_fixture(),
+                "limits-mixed" | "limits-moved" => mixed_limits_fixture(),
                 _ => Vec::new(),
             },
+            // A computer that keeps an order; `limits-moved` has one saved, the reverse of the
+            // closest-to-a-limit order the others open in.
+            limits_order: Some(if state == "limits-moved" {
+                let accounts = mixed_limits_fixture();
+                let rows = limits_accounts::limits_accounts(&accounts, saved::now_ms());
+                ghostex_gx_chat_core::menus::limits_cards::limits_cards(&rows, saved::now_ms())
+                    .into_iter()
+                    .rev()
+                    .map(|card| card.key)
+                    .collect()
+            } else {
+                Vec::new()
+            }),
             retrying: BTreeSet::new(),
             resets: limits_resets::ResetState::default(),
             limits_fit: Default::default(),
@@ -438,6 +455,14 @@ impl UsageWindowRoot {
     }
 
     fn sync_accounts(&mut self, _cx: &App) {}
+
+    /// A card dropped on another: the preview keeps the order and prints what the app would save.
+    pub(crate) fn save_limits_order(&mut self, shown: Vec<String>, cx: &mut Context<Self>) {
+        eprintln!("setLimitsOrder {shown:?}");
+        let saved = self.limits_order.clone().unwrap_or_default();
+        self.limits_order = Some(limits_drag::merged_order(&saved, &shown));
+        cx.notify();
+    }
 
     fn on_key_down(&mut self, _: &KeyDownEvent, _: &mut Window, _: &mut Context<Self>) {}
 

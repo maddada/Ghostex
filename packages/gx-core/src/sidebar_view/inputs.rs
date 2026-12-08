@@ -346,7 +346,7 @@ pub const MERGE_REPOSITORY_COPIES_SETTING_KEY: &str = "sidebarMergeRepositoryCop
 /// (CDXC:RemoteMachines 2026-11-15 in `merged.rs`).
 pub const HIDE_DISCONNECTED_MACHINES_SETTING_KEY: &str = "sidebarHideDisconnectedMachines";
 
-/// The setting behind Settings > Sidebar & Sessions > Advanced's Pinned order.
+/// The setting behind Settings > Sessions > Advanced's Pinned order.
 pub const PINNED_SESSION_ORDER_SETTING_KEY: &str = "pinnedSessionOrder";
 /// CDXC:Sidebar 2026-12-07 DECISION:
 /// User: "add a setting called "Allow subproject session groups" in sidebar settings (with preview) ... only show this setting if this was enabled / make this setting under Power User Flags / please make this disabled by default". While it is off the session menu has no Move to New Group or Move to Group page; a session already in a group keeps its group, can be dragged out, and its menu offers Remove from Group so there is still a way back.
@@ -362,7 +362,7 @@ pub const PROJECT_SESSION_ORDER_SETTING_KEY: &str = "projectSessionOrder";
 /// sidebar's pinned cards.
 ///
 /// CDXC:Sidebar 2026-11-07 DECISION:
-/// User: "im not able to rearrange pinned sessions in the sidebar anymore. pls also add toggle to either allow rearranging them or make the pinned sessions in the sidebar sort by most recently updated one (under advanced)". Settings > Sidebar & Sessions > Advanced has Pinned order (`pinnedSessionOrder`): Manual, the default, keeps the order the user drags pinned sessions into (gxserver's `sidebarOrder`, one order for both sidebars); Most recently updated (`recent`) orders them by when each last came back to the user (`unified_sidebar::came_back_ms`, the Unified list's own clock), newest first, and a pinned session can no longer be dragged among the pinned ones. The phone follows the computer's choice.
+/// User: "im not able to rearrange pinned sessions in the sidebar anymore. pls also add toggle to either allow rearranging them or make the pinned sessions in the sidebar sort by most recently updated one (under advanced)". Settings > Sessions > Advanced has Pinned order (`pinnedSessionOrder`): Manual, the default, keeps the order the user drags pinned sessions into (gxserver's `sidebarOrder`, one order for both sidebars); Most recently updated (`recent`) orders them by when each last came back to the user (`unified_sidebar::came_back_ms`, the Unified list's own clock), newest first, and a pinned session can no longer be dragged among the pinned ones. The phone follows the computer's choice.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PinnedSessionOrder {
     #[default]
@@ -527,11 +527,11 @@ pub struct SidebarSettings {
     /// connected (`sidebarHideDisconnectedMachines`, off by default): the one list leaves out a
     /// computer whose stream is down (`merged.rs`).
     pub hide_disconnected_machines: bool,
-    /// Settings › Sidebar & Sessions › Advanced's Worktree sessions show in their project
+    /// Settings › Sessions › Advanced's Worktree sessions show in their project
     /// (`worktreeSessionsInProject`, on by default): the Project sidebar lists a worktree
     /// project's sessions under its parent project (`worktree_fold.rs`).
     pub worktree_sessions_in_project: bool,
-    /// Settings › Sidebar & Sessions › Advanced's Pinned order (`pinnedSessionOrder`).
+    /// Settings › Sessions › Advanced's Pinned order (`pinnedSessionOrder`).
     pub pinned_session_order: PinnedSessionOrder,
 }
 

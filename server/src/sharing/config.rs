@@ -4,7 +4,7 @@
 //! CDXC:Sharing 2026-11-24 DECISION:
 //! User chose: OpenTunnel default behind a pluggable provider trait (with custom OPENTUNNEL_API
 //! relay URL setting), 24h default expiry (1h / 24h / 7d / untilStopped), passcode off by default
-//! for both Live pages and localhost ports, and an on/off switch in Settings > Sharing.
+//! for both Live pages and localhost ports, and an on/off switch in Settings > Share Links.
 
 use std::{
     fs,

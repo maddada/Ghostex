@@ -292,8 +292,8 @@ fn notch_step(surface: Bounds<Pixels>, notch: WorkAreaCardNotch, inset: f32) -> 
 }
 
 /// Continues `path` from the tab's bottom edge round the tab's rounded corner up to its right edge,
-/// the edge following the tab on the inside, `inset` in. The work area card's outline and the
-/// floating panel's hairline (`floating_panel_lights_tab_edge`) both take the step from here.
+/// the edge following the tab on the inside, `inset` in. The work area card's outline takes the
+/// step from here.
 fn add_notch_corner(
     path: &mut PathBuilder,
     notch: WorkAreaCardNotch,
@@ -386,14 +386,21 @@ pub(crate) fn work_area_card_notch_tint_holes(notch: WorkAreaCardNotch) -> impl 
 /// The tab under the lights and the card's border around the step, painted after the card (and
 /// over what passes under its header). `tab` is the rail's colour there: its extra cover over the
 /// gutter ring under glass, its fill's top colour on an opaque theme.
+///
+/// `panel_corner`: a floating panel joined to the rail is open (`floating_panel_lights_corner_fill`
+/// in app/floating_reveal/model.rs), so `tab` is the panel's own colour and covers the whole corner
+/// under the lights, the rail's top slot and the gutter above it included. Under glass the gutter
+/// ring and the rail leave that corner to it (`work_area_frame_glass_gutter`, the rail's fill in
+/// app/sidebar_rail/render.rs), so it reads as the panel's glass.
 pub(crate) fn work_area_card_notch_overlay(
     notch: WorkAreaCardNotch,
     tab: gpui::Hsla,
     border: gpui::Hsla,
+    panel_corner: bool,
 ) -> impl IntoElement {
     canvas(
         |_, _, _| {},
-        move |_, _, window, _cx| {
+        move |bounds, _, window, _cx| {
             let Some(card) = work_area_frame_card_bounds(window) else {
                 return;
             };
@@ -408,40 +415,20 @@ pub(crate) fn work_area_card_notch_overlay(
                     point(card.left() + px(notch.width), card.top()),
                 ),
             );
+            if panel_corner && bounds.left() < card.left() {
+                add_rect(
+                    &mut fill,
+                    Bounds::from_corners(
+                        point(bounds.left(), card.top() - px(WORK_AREA_FRAME_MARGIN)),
+                        point(card.left(), card.top() + px(notch.height)),
+                    ),
+                );
+            }
             if let Ok(path) = fill.build() {
                 window.paint_path(path, tab);
             }
             let mut line = PathBuilder::stroke(px(WORK_AREA_FRAME_BORDER));
             add_notched_card(&mut line, card, notch, WORK_AREA_FRAME_BORDER / 2.0);
-            if let Ok(path) = line.build() {
-                window.paint_path(path, border);
-            }
-        },
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full()
-}
-
-/// The hairline of a floating panel that steps around the lights from its top-left corner
-/// (`floating_reveal_lights_tab` in app/floating_reveal/model.rs): the work area card's border along
-/// the same step, from the panel's left edge round the tab's corner up to the panel's top. The panel
-/// leaves the tab out of its shape (native/macos/GpuiSidebarReveal.m), so the window's own tab under
-/// the lights shows there. `notch` is from the top-left of this element's bounds.
-pub(crate) fn floating_panel_lights_tab_edge(
-    notch: WorkAreaCardNotch,
-    border: gpui::Hsla,
-) -> impl IntoElement {
-    canvas(
-        |_, _, _| {},
-        move |bounds, _, window, _cx| {
-            let inset = WORK_AREA_FRAME_BORDER / 2.0;
-            let (step_x, step_y) = notch_step(bounds, notch, inset);
-            let mut line = PathBuilder::stroke(px(WORK_AREA_FRAME_BORDER));
-            line.move_to(point(bounds.left(), step_y));
-            add_notch_corner(&mut line, notch, inset, step_x, step_y);
-            line.line_to(point(step_x, bounds.top()));
             if let Ok(path) = line.build() {
                 window.paint_path(path, border);
             }
@@ -487,10 +474,13 @@ pub(crate) fn work_area_card_notch_band_spacer(
 /// The user on Windows: "i see a 2nd line between the native ... please remove this line here no need for it. on linux and mac i dont see this extra line". The ring's left edge was worked out as the card's left less the 6pt gutter, but layout snaps the divider (1pt) and the card's padding (5pt) to device pixels one by one. At 175% that is 2 + 9 = 11 device pixels, not the 10.5 the 6pt gutter comes to, so the ring started half a device pixel right of the sidebar and left a column that was barely tinted, where the blurred desktop showed through as a second line beside the card's border. At 200% every one of those is a whole pixel, which is why macOS never showed it. The ring now starts at the divider's own snapped edge, where the sidebar's tint ends (`work_area_frame_sidebar_edge_marker`).
 ///
 /// With the card stepping around the lights (`notch`), the ring leaves the stepped shape out, so it
-/// tints the tab too.
+/// tints the tab too. While a floating panel joined to the rail is open (`panel_corner`), the corner
+/// under the lights is the panel's colour, painted whole by `work_area_card_notch_overlay`, so the
+/// ring leaves out the tab and the strip above it as well.
 pub(crate) fn work_area_frame_glass_gutter(
     card_beside_rail: bool,
     notch: Option<WorkAreaCardNotch>,
+    panel_corner: bool,
 ) -> impl IntoElement {
     canvas(
         |_, _, _| {},
@@ -551,6 +541,28 @@ pub(crate) fn work_area_frame_glass_gutter(
             ring.line_to(point(bounds.left(), strip));
             ring.close();
             match notch {
+                Some(notch) if panel_corner => {
+                    // The card's rectangle with the tab in it, square under the tab, and the strip
+                    // above the tab from the window's left edge.
+                    let radius = px(WORK_AREA_FRAME_RADIUS);
+                    add_rounded_rect_corners(
+                        &mut ring,
+                        card,
+                        gpui::Corners {
+                            top_left: px(0.0),
+                            top_right: radius,
+                            bottom_right: radius,
+                            bottom_left: radius,
+                        },
+                    );
+                    add_rect(
+                        &mut ring,
+                        Bounds::from_corners(
+                            point(bounds.left(), bounds.top()),
+                            point(card.left() + px(notch.width), card.top()),
+                        ),
+                    );
+                }
                 Some(notch) => add_notched_card(&mut ring, card, notch, 0.0),
                 None => add_rounded_rect(&mut ring, card, px(WORK_AREA_FRAME_RADIUS)),
             }

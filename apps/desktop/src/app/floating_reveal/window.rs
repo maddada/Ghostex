@@ -50,7 +50,6 @@ impl Render for FloatingRevealWindow {
             let offset = window.viewport_size().width.as_f32() - width;
             let card = app.floating_reveal_card_inset(content) > 0.0;
             let joins_rail = app.floating_panel_joins_rail(content);
-            let lights_tab = app.floating_reveal_lights_tab(content);
             let sidebar_width = app.sidebar_width;
             sync_overlay_window_glass(
                 window,
@@ -152,32 +151,19 @@ impl Render for FloatingRevealWindow {
                 // Joined to the rail (`floating_panel_joins_rail`) its glass runs on from the
                 // rail's on the left, so only its right edge takes the card's hairline, where it
                 // meets the work area; it casts no shadow while the lights show through it.
+                /*
+                CDXC:Titlebar 2026-12-08 DECISION:
+                User, on the window top page (Q797, "Looks right, build it"): the floating sidebar's right edge line ran from the window's top edge, so above the work area it crossed the frame's gutter into the window's edge. It starts at the work area card's top line, one gutter down, where the card's own border meets it; the gutter above stays clear.
+                */
                 .when(joins_rail, |this| {
                     this.child(
                         div()
                             .absolute()
-                            .top_0()
+                            .top(px(WORK_AREA_FRAME_MARGIN))
                             .bottom_0()
                             .right_0()
                             .w(px(WORK_AREA_FRAME_BORDER))
                             .bg(work_area_frame_border_color()),
-                    )
-                })
-                // Its top-left corner steps around the window's lights, leaving out the tab the work
-                // area card steps around (`floating_reveal_lights_tab`), and the hairline follows the
-                // step there too, laid out with the panel's content.
-                .when_some(lights_tab, |this, tab| {
-                    this.child(
-                        div()
-                            .absolute()
-                            .top_0()
-                            .bottom_0()
-                            .left(px(offset))
-                            .w(px(width))
-                            .child(crate::app::element::floating_panel_lights_tab_edge(
-                                tab,
-                                work_area_frame_border_color(),
-                            )),
                     )
                 })
                 .into_any_element()

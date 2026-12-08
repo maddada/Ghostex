@@ -27,7 +27,7 @@ const STATUS_FRESH: Duration = Duration::from_secs(30);
 pub(crate) struct ServerApprovals {
     /// One click approves; no signature (`plainApprovals`).
     pub(crate) plain: bool,
-    /// Settings > Security there: ask for Touch ID or the password first (`requirePresence`).
+    /// Settings > Permissions there: ask for Touch ID or the password first (`requirePresence`).
     pub(crate) require_presence: bool,
     /// What this app sent may make codes and approve devices there (`mayApproveDevices`; a
     /// gxserver from before the owner-only door doesn't say, and lets it).
@@ -89,7 +89,7 @@ pub(crate) fn asks_presence_first(transport: &Transport) -> bool {
     }
 }
 
-/// This computer's own Settings > Security switch: Touch ID, Windows Hello or the password before
+/// This computer's own Settings > Permissions switch: Touch ID, Windows Hello or the password before
 /// an Approve here, and before this app uses its own keys (`approvalsRequirePresence`).
 pub(crate) fn this_computer_requires_presence() -> bool {
     crate::shared_settings::shared_sidebar_settings_snapshot()

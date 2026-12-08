@@ -95,7 +95,7 @@ pub(crate) enum FoldFrame {
     /// Global settings): no border of its own, a hairline under it while open.
     PanelHeader,
     /// The first row of a `settings_section` card, which draws the hairlines between its rows
-    /// (Settings > Security's log).
+    /// (Settings > Permissions' log).
     SectionRow,
 }
 

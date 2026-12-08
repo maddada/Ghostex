@@ -38,7 +38,7 @@ Handled by Ghostex and worker threads without waking you:
 - **Push notes** (`coordinator note`): update `Being built` silently and appear in your next passive digest.
 - **Ticket moves** (`item now/step/wait/done`): workers own and close their own `W<n>`. On `item done`, Ghostex posts a silent status under **Statuses** and auto-resolves the thread cleanly (unless another item waits `--on W<n>`, or there is an unhandled blocker, or `--wake` is passed).
 - **Live pages** (`ghostex show`): workers validate and publish v2 pages directly to the user's Inbox (`Statuses` for reports, `Pings` for questions). Ghostex auto-assigns `Q<n>` tags (`tag="auto"` or on collision), enforces the layout/light-mode/look checks before publishing, and clears `Being built`. Do not re-publish or re-paste a worker page.
-- **Direct asks & answers**: worker pings (`needs-you add [--holds]`) and question pages deliver user answers directly back to the active worker thread without waking you. Dismiss and Seen are silent.
+- **Direct asks & answers**: worker pings (`needs-you add [--holds]`) and question pages deliver user answers directly back to the worker thread that asked without waking you, wherever the user answers (your chat, Resources, the Inbox); a done thread reopens, and you get one line in your passive digest. Dismiss and Seen are silent.
 - **First stall/idle nudge**: round 1 nudges the thread silently; you are woken only if it stays stuck (chapter `heal`).
 
 ## When you wake up

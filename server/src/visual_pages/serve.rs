@@ -1,10 +1,11 @@
+use std::path::PathBuf;
+
 use axum::{
     body::Body,
     http::{header, HeaderValue, Response, StatusCode},
     response::IntoResponse,
 };
 
-use crate::paths::GxserverPaths;
 use crate::server::RoutedResponse;
 
 use super::{
@@ -47,12 +48,13 @@ const PAGE_SCRIPT: &str =
 /// CDXC:SessionChat 2026-10-06 DECISION:
 /// User: no JavaScript engine is added to the desktop. An HTML page runs only in a browser page (Ghostex's browser, the system browser, or the phone's WebView) that opens this URL, never inline in the GPUI chat.
 pub(crate) async fn serve(
-    paths: GxserverPaths,
+    paths: crate::paths::GxserverPaths,
     server_id: String,
     path: String,
     query: Option<String>,
     host: Option<String>,
 ) -> RoutedResponse {
+    let gxserver_state_dir: PathBuf = paths.root_dir.clone();
     let Some(id) = path
         .strip_prefix(VISUAL_PAGE_ROUTE_PREFIX)
         .filter(|id| is_page_id(id))
@@ -70,9 +72,20 @@ pub(crate) async fn serve(
         .as_deref()
         .is_some_and(|query| query.split('&').any(|pair| pair == READ_ONLY_QUERY));
     let page = tokio::task::spawn_blocking(move || {
-        let record = read_record(&paths.root_dir, &id);
-        let note = read_only_note(&paths, &server_id, record.as_ref(), read_only);
-        read_page(&paths.root_dir, &id)
+        let record = read_record(&gxserver_state_dir, &id);
+        // A page opened from its file that no session published has no agent to answer to. A v2
+        // coordinator's thread's page takes answers wherever it is opened (thread_answers.rs).
+        let note = if read_only
+            && !record.as_ref().is_some_and(|record| {
+                super::thread_answers::answers_to_v2_thread(&paths, &server_id, record)
+            }) {
+            Some(WORKER_PAGE_NOTE)
+        } else if record.as_ref().is_some_and(opened_from_file) {
+            Some(FILE_PAGE_NOTE)
+        } else {
+            None
+        };
+        read_page(&gxserver_state_dir, &id)
             .map(|page| with_page_state(page, record, page_script, &policy))
             .map(|page| match note {
                 Some(note) => with_read_only(page, note),
@@ -108,7 +121,7 @@ pub(crate) async fn serve(
     response
 }
 
-/// The read-only note of a page a coordinator's Resources list opened (`?gx-readonly=1`).
+/// The read-only note of a page a v1 coordinator's Resources list opened (`?gx-readonly=1`).
 const WORKER_PAGE_NOTE: &str =
     "Read-only: a Worker posted this page, so answers sent from here go nowhere.";
 /// The read-only note of a page opened from its file that no session published
@@ -121,86 +134,11 @@ const FILE_PAGE_NOTE: &str =
 const FILE_PAGE_REFUSAL: &str =
     "No agent sent this page, so it is read-only here. Nothing was sent.";
 
-/// The read-only note for this served page, or `None` when answers can be sent.
-fn read_only_note(
-    paths: &GxserverPaths,
-    server_id: &str,
-    record: Option<&serde_json::Value>,
-    read_only_query: bool,
-) -> Option<&'static str> {
-    // A page opened from its file that no session published has no agent to answer to.
-    if record.is_some_and(opened_from_file) {
-        return Some(FILE_PAGE_NOTE);
-    }
-    if !read_only_query {
-        return None;
-    }
-    if record.is_some_and(|record| can_answer_read_only_worker_page(paths, server_id, record)) {
-        return None;
-    }
-    Some(WORKER_PAGE_NOTE)
-}
-
-/// Whether a page requested with `?gx-readonly=1` can still take answers under Coordinators v2.
-///
-/// In v2, workers publish Live pages directly to their coordinator's Inbox (`sessionRef` is the
-/// coordinator, with `fromThread` and `replyToSessionRef` naming the worker) and answers route
-/// straight back to the active worker thread (or to the coordinator once resolved). Clients
-/// (including older 11.2.1+ phones) open any resource-index entry carrying `thread` with
-/// `?gx-readonly=1`; serving v2 pages answerable here fixes every client without changing the wire
-/// format, while keeping Coordinator v1 worker copies read-only.
-fn can_answer_read_only_worker_page(
-    paths: &GxserverPaths,
-    server_id: &str,
-    record: &serde_json::Value,
-) -> bool {
-    if record
-        .get("replyToSessionRef")
-        .and_then(serde_json::Value::as_str)
-        .is_some_and(|r| !r.trim().is_empty())
-    {
-        return true;
-    }
-    let Some(session_ref) = record
-        .get("sessionRef")
-        .and_then(serde_json::Value::as_str)
-        .map(str::trim)
-        .filter(|r| !r.is_empty())
-    else {
-        return false;
-    };
-    let prefix = format!("{server_id}:");
-    if !session_ref.starts_with(&prefix) {
-        return false;
-    }
-    let (Some(project_id), Some(session_id)) =
-        crate::agent_hooks::probing::parse_global_session_ref(session_ref)
-    else {
-        return false;
-    };
-    let Ok(db) = crate::storage::open_gxserver_database(paths) else {
-        return false;
-    };
-    let key = (project_id, session_id);
-    if crate::coordinators::is_coordinator_v2(&db, &key) {
-        return true;
-    }
-    crate::coordinators::read_thread(&db, &key.0, &key.1)
-        .ok()
-        .flatten()
-        .is_some_and(|thread| {
-            crate::coordinators::is_coordinator_v2(&db, &thread.coordinator_key())
-        })
-}
-
 /// The page opened read-only: `window.__gxReadOnly` makes the page API's `submit` refuse (so no
 /// answers leave it, whatever the page's own script does), and a note says why.
 ///
-/// CDXC:SessionChat 2026-10-30 DECISION:
-/// User: a coordinator's Resources lists "any of the inline html files that were posted in a thread". A thread's questions are answered by its coordinator bringing them over, and a page answers to the session that published it, so a page opened from the coordinator's list must not send answers on its own. It opens read-only; pressing Send says nothing was sent and why. The thread's own chat opens the same page normally, and it still takes answers there.
-///
 /// CDXC:SessionChat 2026-12-08 DECISION:
-/// User, after opening Live pages posted by Coordinator v2 workers and seeing the read-only note: "i see the live pages i get back i can't reply to. pls fix" (and picked "Send straight to the thread" on Q4). Supersedes the 2026-10-30 read-only rule for Coordinators v2: every Live page a v2 worker posts reaches the user answerable from the coordinator's Inbox, Resources list or chat (even when a client, including older 11.2.1+ phones, requests `?gx-readonly=1`), and answers go straight to the active worker thread with a passive digest note on the coordinator (falling back to the coordinator once the worker is resolved). The read-only note stays for Coordinator v1 worker copies opened from the coordinator's Resources list, file pages with no publisher session, and guest copies that cannot send anywhere.
+/// User (Q4, picked "Send straight to the thread"): a page a v2 coordinator's thread posted takes answers wherever it is opened, and they go straight to that thread (thread_answers.rs), so `serve` no longer opens it read-only. This supersedes the 2026-10-30 rule ("a page opened from the coordinator's list must not send answers on its own") for v2 coordinators only: a v1 coordinator's list still opens its threads' pages read-only, and pressing Send there says nothing was sent and why. A page opened from its file that no session published stays read-only everywhere.
 pub(super) fn with_read_only(page: Vec<u8>, note: &str) -> Vec<u8> {
     let why = if note == FILE_PAGE_NOTE {
         format!(

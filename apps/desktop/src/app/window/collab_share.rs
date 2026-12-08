@@ -21,7 +21,7 @@
 //!
 //! CDXC:Collab 2026-11-08 DECISION:
 //! User (#495): sharing, Send mode and approving a guest's message need the owner's signed approval. The app's own call shows Touch ID at once (`approve_own_call` in gx_rpc's transport); if that is declined the request can still be approved on the phone, which the popover waits for. No read returns a link or a code: they come only with an approved Create link (or Show), and the app keeps them in memory for this run, never on disk.
-//! SEE-ALSO: apps/desktop/src/app/render/workarea_header/share_button.rs (the button), apps/desktop/src/app/window/settings_modal/tabs/collab.rs (Settings > Collab).
+//! SEE-ALSO: apps/desktop/src/app/render/workarea_header/share_button.rs (the button), apps/desktop/src/app/window/settings_modal/tabs/collab.rs (Settings > Shared Chats).
 
 use std::rc::Rc;
 

@@ -209,6 +209,10 @@ pub(crate) struct Registry {
     /// Cleared if the user registers or signs in to that account again (`register`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub removed_accounts: Vec<String>,
+    /// The order the user arranged Usage > Limits' cards in (limits_order.rs). An older gxserver
+    /// ignores it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub limits_order: Vec<String>,
 }
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", tag = "rule")]

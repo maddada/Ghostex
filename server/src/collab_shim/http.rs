@@ -1,6 +1,6 @@
 //! Collab's calls on gxserver, all thin:
 //!
-//! - `/api/collab` (the owner's: Settings › Collab, the Share popover, the phone): forwarded to
+//! - `/api/collab` (the owner's: Settings › Shared Chats, the Share popover, the phone): forwarded to
 //!   the component (server/collab/src/owner.rs lists the ops). Without the component, `read`
 //!   answers `{installed: false}` and everything else `collabNotInstalled`. When the component
 //!   answers that a change needs the owner's approval, the gate runs here

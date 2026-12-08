@@ -1322,9 +1322,11 @@ pub fn open_resource(state: &mut ChatState, context: &ChatContext, id: &str) -> 
     show(state, context, id)
 }
 
-/// The query that opens a published page read-only (server/src/visual_pages/serve.rs): its
-/// answers are not sent, because they would go to the thread that posted it and not to the
-/// coordinator the reader is talking to.
+/// The query a coordinator's chat opens its threads' pages with (server/src/visual_pages/serve.rs).
+/// gxserver decides what it means: a v1 coordinator's thread page opens read-only, because its
+/// answers would go to the thread and not to the coordinator the reader is talking to; a v2
+/// coordinator's thread page takes answers and sends them straight to that thread
+/// (CDXC:Coordinators 2026-12-08 in server/src/visual_pages/thread_answers.rs).
 pub const READ_ONLY_QUERY: &str = "gx-readonly=1";
 
 fn read_only_url(url: &str) -> String {

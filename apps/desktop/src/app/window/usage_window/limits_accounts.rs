@@ -11,7 +11,7 @@
 //! names no computer when the account is on more than one.
 //! SEE-ALSO: apps/desktop/src/app/titlebar/account_usage.rs (`distinct_account_copies`).
 
-use ghostex_gx_chat_core::menus::limits_cards::limits_cards;
+use ghostex_gx_chat_core::menus::limits_cards::{limits_card_key, limits_cards};
 use serde_json::{Value, json};
 
 use crate::app::titlebar::account_usage::{distinct_account_copies, same_login};
@@ -86,6 +86,11 @@ fn one_row(copies: &[&Value], now_ms: i64) -> Value {
         })
         .collect();
     row[ON_COMPUTERS] = json!(computers.len());
+    // The card keeps its place in the saved order whichever copy's reading it shows.
+    let key = limits_card_key(shown);
+    if !key.is_empty() {
+        row["limitsKey"] = json!(key);
+    }
     row
 }
 
