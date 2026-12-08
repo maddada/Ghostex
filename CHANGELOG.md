@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Linear and Jira home page buttons fit:** choosing where Linear or Jira opens now shows Cancel and Save as two even buttons, instead of Cancel filling the row and pushing Save past the edge.
 - **Failed installs say why:** when a setup step or a Settings install fails (Fast Computer & Browser Use, the Cua Driver skill, SpaceO, the Ghostex skill), the message gives the reason in plain words, with **Retry** and **Copy details** to paste to support, instead of "Current integration status was refreshed". The same card shows inside first-run setup.
 - **Executor Install and clearer Connectors descriptions:** Settings > Connectors now accepts the app's owner session for Executor Install, sign-in, sign-out and connector rules, and the Executor and Composio sections each say plainly what they are for.
 - **Shell startup warnings stay out of session titles:** lines a shell or shell add-on prints at startup (such as `[oh-my-zsh]` warnings) are ignored instead of replacing a session's title, on the computer, the web and the phone.
