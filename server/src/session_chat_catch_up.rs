@@ -28,7 +28,7 @@ use crate::server::{
 };
 use crate::storage::open_gxserver_database;
 
-/// The Settings > Chat switch.
+/// The Catch Me Up switch on Settings > Extensions.
 const SETTING_KEY: &str = "chatCatchMeUp";
 /// The window: everything from the 30th-newest agent message on (CDXC:CatchMeUp 2026-10-12 above).
 const AGENT_MESSAGES: usize = 30;
@@ -111,7 +111,7 @@ async fn catch_up(state: &AppState, body: &Value) -> Result<Value, DomainStateEr
     if !catch_up_enabled(&state.paths) {
         return Err(failure(
             "disabled",
-            "Catch Me Up is off. Turn it on in Settings > Chat.",
+            "Catch Me Up is off. Turn it on in Settings > Extensions.",
         ));
     }
     let (session, project_path) = {

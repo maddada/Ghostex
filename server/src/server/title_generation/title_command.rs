@@ -44,7 +44,40 @@ pub(crate) async fn generate_first_prompt_session_title(
     session: &Value,
 ) -> Result<String, String> {
     let source_text = js_string_slice_prefix(prompt, source_max_length);
-    let generation_prompt = build_first_prompt_title_generation_prompt(&source_text);
+    run_title_generation(
+        state,
+        cwd,
+        build_first_prompt_title_generation_prompt(&source_text),
+        session,
+    )
+    .await
+}
+
+/// Names an untitled board task with the Title Generation Agent, using a prompt for task names
+/// rather than the session-title one.
+pub(crate) async fn generate_task_title(
+    state: &AppState,
+    cwd: Option<&str>,
+    prompt: &str,
+    source_max_length: usize,
+    session: &Value,
+) -> Result<String, String> {
+    let source_text = js_string_slice_prefix(prompt, source_max_length);
+    run_title_generation(
+        state,
+        cwd,
+        build_task_title_generation_prompt(&source_text),
+        session,
+    )
+    .await
+}
+
+async fn run_title_generation(
+    state: &AppState,
+    cwd: Option<&str>,
+    generation_prompt: String,
+    session: &Value,
+) -> Result<String, String> {
     let agent = normalize_title_generation_agent(
         read_runtime_text(session, "firstPromptTitleGenerationAgent").as_deref(),
     );
@@ -319,6 +352,33 @@ pub(crate) fn build_first_prompt_title_generation_prompt(source_text: &str) -> S
         "",
         "Output handling:",
         "- Produce only the final session title.",
+        "- Do not wrap the result in backticks.",
+        "- Print only the final result to stdout.",
+    ]
+    .join("\n")
+}
+
+pub(crate) fn build_task_title_generation_prompt(source_text: &str) -> String {
+    [
+        "Write a short task name for the to-do item described in the text below.",
+        "Return plain text only.",
+        "Rules:",
+        "- start with an imperative verb (Fix, Add, Remove, Update, Investigate)",
+        "- prefer 3 to 6 words",
+        &format!(
+            "- must be fewer than {} characters",
+            GXSERVER_GENERATED_SESSION_TITLE_MAX_LENGTH + 1
+        ),
+        "- name the work to be done, not a conversation or session",
+        "- do not abbreviate with ellipses",
+        "- do not use quotes, markdown, or commentary",
+        "- do not end with punctuation",
+        "",
+        "Task text:",
+        source_text,
+        "",
+        "Output handling:",
+        "- Produce only the final task name.",
         "- Do not wrap the result in backticks.",
         "- Print only the final result to stdout.",
     ]

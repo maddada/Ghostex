@@ -136,7 +136,7 @@ pub(crate) async fn generate_bead_title(
             "firstPromptTitleGenerationCommand": command,
         }
     });
-    crate::server::title_generation::generate_first_prompt_session_title(
+    crate::server::title_generation::generate_task_title(
         state,
         Some(&cwd),
         &prompt,
