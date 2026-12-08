@@ -23,6 +23,9 @@ pub struct FoldNesting {
     reached: Vec<String>,
     /// Every fold seen inside each fold (all depths).
     inside: HashMap<String, BTreeSet<String>>,
+    /// A pass is being drawn. Folds drawn outside one (the live question card, the panels above the
+    /// chat box) are not transcript folds, so they never count as inside one.
+    drawing: bool,
 }
 
 /// A pass that runs away (a client that never starts one) stops growing the log here.
@@ -33,10 +36,20 @@ impl FoldNesting {
     /// do not hold what follows.
     pub fn start_pass(&mut self) {
         self.reached.clear();
+        self.drawing = true;
+    }
+
+    /// The pass ends: folds reached until the next pass are left out.
+    pub fn end_pass(&mut self) {
+        self.reached.clear();
+        self.drawing = false;
     }
 
     /// The drawing reached fold `key` (whether it is open or not).
     pub fn reached(&mut self, key: &str) {
+        if !self.drawing {
+            return;
+        }
         if self.reached.len() >= LOG_LIMIT {
             self.reached.clear();
         }
@@ -46,6 +59,9 @@ impl FoldNesting {
     /// Fold `key`'s body (or, for a body spread over several rows, this row's part of it) is drawn:
     /// every fold reached since `key` sits inside it. Adds to what earlier parts recorded.
     pub fn body_drawn(&mut self, key: &str) {
+        if !self.drawing {
+            return;
+        }
         let Some(at) = self.reached.iter().rposition(|reached| reached == key) else {
             return;
         };

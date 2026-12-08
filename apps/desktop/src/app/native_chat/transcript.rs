@@ -91,6 +91,7 @@ impl NativeChatView {
         // The running tool calls in the row draw their motion over it (row_motion.rs).
         self.row_motion.start_row(index);
         let row = self.transcript_item_row(&items, index, true, window, cx);
+        self.disclosure_motion.borrow_mut().nesting.end_pass();
         self.row_motion.end_row();
         row
     }
