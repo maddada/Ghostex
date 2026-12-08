@@ -71,7 +71,8 @@ pub(crate) struct RowSpec {
     pub(crate) hint: Option<SharedString>,
     /// A problem with the setting on this computer: a yellow info circle just left of the control,
     /// with this text behind it (Use VS Code settings when VS Code isn't found, CDXC:CodeEditor
-    /// 2026-12-08 in tabs/general/chat_tools.rs).
+    /// 2026-12-08 in tabs/general/chat_tools.rs). Show each thing once: a row with an issue doesn't
+    /// repeat it as its `hint`.
     pub(crate) issue: Option<SharedString>,
 }
 
