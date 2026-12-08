@@ -129,7 +129,7 @@ impl NativeChatView {
     /// setup bar while it is still an unsent draft. When the user picked a pending target project
     /// before Send, overlays its prewarmed `/api/draftWorktree` options (or hides stale source
     /// project branches while loading) without moving the session.
-    fn effective_draft_tray(&self) -> Option<Value> {
+    pub(super) fn effective_draft_tray(&self) -> Option<Value> {
         let base = if let Some(tray) = self
             .snapshot
             .get("worktreeTray")
