@@ -2525,10 +2525,14 @@ impl NativeChatView {
             let widths: Vec<f32> = choices
                 .iter()
                 .map(|answer| {
+                    // A picked answer is its check alone (`work_actions::picked_tooltip`).
+                    if super::work_actions::check_only(answer) {
+                        return Self::tone_button_height();
+                    }
                     super::work_cards::dock_button_width(
                         &text(answer, "label"),
                         false,
-                        answer["recommended"] == true || answer["picked"] == true,
+                        answer["recommended"] == true,
                         p,
                         cx,
                     )

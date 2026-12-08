@@ -151,6 +151,30 @@ fn text(value: &Value, key: &str) -> String {
     value[key].as_str().unwrap_or_default().to_string()
 }
 
+/// What a picked answer's check says on hover: the words it stands for.
+///
+/// CDXC:Coordinators 2026-12-08 DECISION:
+/// User, of a ping whose picked answer filled its button over three lines: "show check mark icon
+/// instead of the whole text of my answer inside the actual button which wraps (looks ugly)". An
+/// answer picked here is drawn as a square check button wherever it shows (the dock, the Work
+/// panel and board cards), its words only in the tooltip, so it never wraps; Reply's check
+/// already worked this way.
+/// SEE-ALSO: apps/mobile/app/src/chat/native/cards/workItemParts.tsx (the phone's check-only
+/// answer).
+pub(super) fn picked_tooltip(answer: &Value) -> String {
+    let label = text(answer, "label");
+    if answer["reply"].is_object() {
+        format!("Replied: {label}")
+    } else {
+        format!("Answered: {label}")
+    }
+}
+
+/// Whether an answer button draws as the check alone (`picked_tooltip`): a picked one.
+pub(super) fn check_only(answer: &Value) -> bool {
+    answer["picked"] == true
+}
+
 impl NativeChatView {
     /// The dock's answer button: `tone_button` at the dock's one text size (`PROSE_SIZE`, the row
     /// titles') in regular weight, not the ask cards' 13 medium.
@@ -210,9 +234,21 @@ impl NativeChatView {
                 let command = answer["command"].clone();
                 // Reply (`reply_answer`): the reply box at the press, its words the answer.
                 let reply = answer["reply"].clone();
-                let icon = if picked {
-                    Some("titlebar/check.svg")
-                } else if reply.is_object() {
+                // The answer picked here is a check alone, its words in the tooltip
+                // (`picked_tooltip`).
+                if picked {
+                    return self
+                        .tone_square_icon_button(
+                            gpui::SharedString::from(format!("work-answer:{key}:{index}")),
+                            &picked_tooltip(answer),
+                            "titlebar/check.svg",
+                            false,
+                            p,
+                        )
+                        .on_click(|_, _, cx| cx.stop_propagation())
+                        .into_any_element();
+                }
+                let icon = if reply.is_object() {
                     Some("titlebar/arrow-back-up.svg")
                 } else {
                     None
@@ -777,6 +813,10 @@ impl NativeChatView {
         let widths: Vec<f32> = answers
             .iter()
             .map(|answer| {
+                // A picked answer is its check alone (`picked_tooltip`), at the button's least width.
+                if check_only(answer) {
+                    return 34.0;
+                }
                 let picked = answer["picked"] == true;
                 let reply = answer["reply"].is_object();
                 let mut mark = 0.0;
@@ -885,7 +925,9 @@ impl NativeChatView {
                         "work-answer-compact:{key}:{index}"
                     )))
                     .role(gpui::Role::Button)
-                    .aria_label(if recommended {
+                    .aria_label(if picked {
+                        picked_tooltip(answer)
+                    } else if recommended {
                         format!("{label}, Recommended")
                     } else {
                         label.clone()
@@ -920,8 +962,16 @@ impl NativeChatView {
                                 .text_color(p.foreground),
                         )
                     })
-                    .child(div().min_w_0().truncate().child(label.clone()))
-                    .when(recommended, |this| {
+                    .when(picked, |this| {
+                        let tip = picked_tooltip(answer);
+                        this.justify_center().tooltip(move |window, cx| {
+                            gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+                        })
+                    })
+                    .when(!picked, |this| {
+                        this.child(div().min_w_0().truncate().child(label.clone()))
+                    })
+                    .when(recommended && !picked, |this| {
                         this.child(
                             svg()
                                 .path("titlebar/star-filled.svg")

@@ -910,12 +910,12 @@ pub(crate) fn done_answer_key(item: &Value) -> Option<String> {
 }
 
 /// A Needs you item's Done button (`done_answer_key`), as an ask's answer buttons are built.
-fn done_button(item: &Value, key: &str, picked: bool) -> Value {
+fn done_button(item: &Value, key: &str) -> Value {
     let reference = text(item, "ref");
     json!({
         "label": "Done",
         "recommended": false,
-        "picked": picked,
+        "picked": false,
         "command": {
             "type": "coordinatorBoardAnswer",
             "key": key,
@@ -1585,8 +1585,11 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         let Some(key) = done_answer_key(item) else {
             continue;
         };
-        let picked =
-            item["saidDone"] == true || answers.get(&key).is_some_and(|label| label == "Done");
+        // Done pressed here: it leaves at once, as an answered ask does (CDXC:SessionChat
+        // 2026-12-07 in `needs_you::rows_split`); a refused Done takes the pick back and it returns.
+        if answers.contains_key(&key) {
+            continue;
+        }
         let at = at_ms(text(item, "at")).unwrap_or(now_ms);
         let card = dock_item_card(item, now_ms, None);
         let changed_at = item["history"]
@@ -1609,8 +1612,8 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
             "title": card["title"],
             "age": card["age"],
             "detail": [detail_line],
-            "buttons": [done_button(item, &key, picked)],
-            "busy": picked && item["saidDone"] != true,
+            "buttons": [done_button(item, &key)],
+            "busy": false,
             "reply": { "item": text(item, "ref"), "key": key, "tag": "", "name": reply_name(text(item, "title")) },
             "mention": mention_of(item),
             "reference": mention_of(item),
