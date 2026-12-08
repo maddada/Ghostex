@@ -56,7 +56,7 @@ pub(crate) struct ExtraRow {
 /// Where a control's calls go and what it shows besides the models.
 pub(crate) struct ModelPickerConfig {
     /// Element id prefix, unique in the window.
-    pub(crate) id: &'static str,
+    pub(crate) id: SharedString,
     pub(crate) endpoint: &'static str,
     pub(crate) menu_op: &'static str,
     pub(crate) pick_op: &'static str,

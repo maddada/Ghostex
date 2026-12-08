@@ -12433,7 +12433,7 @@
     {
       "key": "agentDefaultModels",
       "title": "Default model",
-      "subtitle": "Choose the model new chats and threads of this agent start on. Overrides the last model you picked in chat.",
+      "subtitle": "Choose the model and effort new chats and threads of this agent start on, in the same picker as a new chat. Overrides the last model you picked in chat.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
@@ -12445,7 +12445,7 @@
     {
       "key": "agentDefaultEfforts",
       "title": "Default effort",
-      "subtitle": "Choose the effort new OpenCode chats and threads start on with its Default model. Lists only the levels that model has; a level it lacks starts on the model's own. In OpenCode's row, shown once a Default model is chosen.",
+      "subtitle": "The effort new chats and threads of an agent start on with its Default model, picked in the Default model picker's Reasoning list. A level the model lacks starts on the model's own.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",

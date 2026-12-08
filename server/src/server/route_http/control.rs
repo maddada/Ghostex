@@ -223,6 +223,9 @@ pub(super) async fn route_control_http(
             super::handle_autopilot_http(&state, &caller, endpoint.path, request_id, &body_json)
                 .await
         }
+        super::AGENT_DEFAULT_MODEL_MENU_ENDPOINT => {
+            super::handle_agent_default_model_menu_http(endpoint.path, request_id, &body_json).await
+        }
         super::TITLE_AGENT_MENU_ENDPOINT => {
             super::handle_title_agent_menu_http(&state, endpoint.path, request_id, &body_json).await
         }

@@ -406,6 +406,9 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // for a pick the caller sends (server/title_agent_menu.rs); a desktop's Settings for a
         // connected computer reads it too.
         "/api/titleAgentMenu" => remote_allowed(path),
+        // Settings > Agents' Default model pickers, which only project the model picker for the
+        // agent and pick the caller sends (server/agent_default_model_menu.rs).
+        "/api/agentDefaultModelMenu" => remote_allowed(path),
         // The Boost pill's prompt editor and hint on the phone and on a desktop connected to this
         // computer: the prompts this computer adds under its sessions' messages (boosts.rs).
         crate::boosts::BOOSTS_ENDPOINT => remote_allowed(path),

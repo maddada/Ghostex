@@ -2969,7 +2969,7 @@ their reasoning levels; the mode control selects Build or Plan. Left-click a
 model to make it the one new OpenCode chats start on, or right-click to apply it
 only to this session. A pick never changes OpenCode's own settings file, so
 OpenCode started outside Ghostex keeps its own default; Settings > Agents >
-OpenCode's Default model and Default effort win over the last pick.
+OpenCode's Default model (model and effort) wins over the last pick.
 Use `/compact` to summarize the conversation. Forms with conditional fields or
 external sign-in steps offer an Open terminal action. Commands:
 `ghostex send-session-chat-message`, `ghostex answer-session-chat-prompt`.
@@ -4955,11 +4955,10 @@ agent, turn one off and reorder the list. These are yours to do here, from your
 own computer or phone: a command with your own script or wrapper, a path, a
 variable or other flags, changing an agent's icon, and deleting a custom agent.
 An agent asked to do one of these for you is refused and told to ask you. Expand an agent row to edit
-its name, command, permission mode, **Default model** (`agentDefaultModels`,
-which overrides the last model picked in chat for new chats and threads of that
-agent; OpenCode's row also has **Default effort**, `agentDefaultEfforts`, shown
-once a Default model is chosen and listing only that model's levels) and default
-view, duplicate it as a custom
+its name, command, permission mode, **Default model** (the same picker as a new
+chat, showing only that agent: its model and effort, `agentDefaultModels` and
+`agentDefaultEfforts`, override the last model picked in chat for new chats and
+threads of that agent) and default view, duplicate it as a custom
 agent, install or update its CLI, see its installed version (and the newer one
 when available) and command output, or open its Install docs link. For agents
 that support Native mode (Claude Code, Codex, Antigravity, OpenCode, Grok Build,

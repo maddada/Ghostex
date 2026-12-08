@@ -14,7 +14,7 @@ mod chips;
 mod claude_context;
 mod cli;
 mod config;
-mod default_effort;
+mod default_model_picker;
 mod editor;
 mod hooks_card;
 mod idle_compaction;
@@ -168,6 +168,8 @@ pub(crate) struct AgentsTab {
     remote_hooks_loading: bool,
     /// The Title Generation Agent row's model picker (title_picker.rs).
     title_picker: title_picker::TitlePicker,
+    /// Each agent's Default model picker, by agent id (default_model_picker.rs).
+    default_model_pickers: HashMap<String, default_model_picker::DefaultModelPicker>,
 }
 
 impl AgentsTab {
@@ -251,6 +253,7 @@ impl AgentsTab {
             remote_hooks_error: None,
             remote_hooks_loading: false,
             title_picker,
+            default_model_pickers: HashMap::new(),
         };
         page.follow_machine(cx);
         page.sync_active(window, cx);

@@ -133,6 +133,7 @@ mod autopilot_safe_command;
 mod autopilot_terminal_card;
 /// An in-process call of a gxserver endpoint as gxserver itself (no_project/move_chat.rs uses it).
 pub(crate) use autopilot_judge::internal_rpc;
+mod agent_default_model_menu;
 mod autopilot_runtime;
 mod autopilot_supervisor_menu;
 mod autopilot_write_reach;
@@ -203,6 +204,9 @@ mod session_stall_runtime;
 mod sessions_list_stream;
 mod stall_watch;
 pub(crate) use crate::collab_shim::http::{handle_collab_http, COLLAB_ENDPOINTS};
+pub(crate) use agent_default_model_menu::{
+    handle_agent_default_model_menu_http, AGENT_DEFAULT_MODEL_MENU_ENDPOINT,
+};
 pub(crate) use autopilot_http::{handle_autopilot_http, AUTOPILOT_ENDPOINTS};
 pub(crate) use boosts_http::handle_boosts_http;
 pub(crate) use coordinator_runtime::handle_coordinator_http;

@@ -366,6 +366,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                         | "/api/setSettingsSyncPrimary"
                         | "/api/autopilot"
                         | "/api/titleAgentMenu"
+                        | "/api/agentDefaultModelMenu"
                         | "/api/readConnectors"
                 ) && std::env::var_os("GHOSTEX_NATIVE_MODAL_DEMO_LOCAL_ENV").is_some()
                 {

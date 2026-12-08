@@ -36,7 +36,7 @@ pub(super) fn work_pickers(
             ModelPickerField::new(
                 store.clone(),
                 ModelPickerConfig {
-                    id,
+                    id: id.into(),
                     endpoint: ENDPOINT,
                     menu_op: "menu",
                     pick_op: "pick",

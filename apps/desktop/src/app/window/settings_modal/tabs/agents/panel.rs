@@ -201,13 +201,13 @@ impl AgentsTab {
         let mut efforts = self
             .store
             .read(cx)
-            .value(super::default_effort::AGENT_DEFAULT_EFFORTS)
+            .value(super::default_model_picker::AGENT_DEFAULT_EFFORTS)
             .as_object()
             .cloned()
             .unwrap_or_default();
         if efforts.remove(&family).is_some() {
             self.save(
-                super::default_effort::AGENT_DEFAULT_EFFORTS,
+                super::default_model_picker::AGENT_DEFAULT_EFFORTS,
                 Value::Object(efforts),
                 cx,
             );
@@ -269,7 +269,12 @@ impl AgentsTab {
         self.refresh_hooks_after_switch(cx);
     }
 
-    fn set_default_model(&mut self, family: &str, model: String, cx: &mut Context<Self>) {
+    pub(super) fn set_default_model(
+        &mut self,
+        family: &str,
+        model: String,
+        cx: &mut Context<Self>,
+    ) {
         let mut map = self
             .store
             .read(cx)
@@ -583,8 +588,33 @@ impl AgentsTab {
                             )
                             .map(|m| m.value.clone())
                             .unwrap_or_else(|| options[0].value.clone());
-                        let explicit_model = explicit.clone();
                         let current_model = explicit.or(remembered).unwrap_or(fallback);
+                        let picker_icon = agent.icon.as_deref().unwrap_or(&agent.agent_id);
+                        let current = cat_agent
+                            .models
+                            .iter()
+                            .find(|model| model.value == current_model);
+                        // An agent the new session's picker has a tab for picks its model and
+                        // effort there (default_model_picker.rs); any other keeps the list.
+                        if let Some(model) = current.filter(|_| {
+                            ghostex_gx_chat_core::menus::picker::model_picker::model_picker_provider(
+                                Some(picker_icon),
+                            )
+                            .is_some()
+                        }) {
+                            let row = self.default_model_picker_row(
+                                p,
+                                super::default_model_picker::DefaultModelRow {
+                                    agent_id: &agent_id,
+                                    icon: picker_icon,
+                                    family: &model_family,
+                                    model,
+                                    catalog: &catalog,
+                                },
+                                cx,
+                            );
+                            children.push(panel_child(row));
+                        } else {
                         let save_family = model_family.clone();
                         let select = settings_select(
                             self,
@@ -611,22 +641,6 @@ impl AgentsTab {
                             select,
                             cx,
                         )));
-                        // Its `↳ Default effort` row, only while a Default model is chosen
-                        // (default_effort.rs).
-                        if let Some(model) = explicit_model.as_deref().and_then(|value| {
-                            cat_agent.models.iter().find(|model| model.value == value)
-                        }) {
-                            if let Some(row) = self.default_effort_row(
-                                p,
-                                &agent_id,
-                                &model_family,
-                                model,
-                                &catalog,
-                                window,
-                                cx,
-                            ) {
-                                children.push(panel_child(row));
-                            }
                         }
                     }
                 }

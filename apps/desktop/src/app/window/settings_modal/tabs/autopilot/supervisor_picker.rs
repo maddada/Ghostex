@@ -54,7 +54,8 @@ pub(super) fn supervisor_pickers(
                     id: match slot {
                         Slot::Supervisor => "autopilot-supervisor",
                         Slot::Fallback => "autopilot-fallback",
-                    },
+                    }
+                    .into(),
                     endpoint: "/api/autopilot",
                     menu_op: "supervisorMenu",
                     pick_op: "supervisorPick",

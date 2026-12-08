@@ -8,9 +8,10 @@ pub(crate) mod element;
 /// The chat host's computer icons (`app/gx_chat/session_directory.rs`): the preview has no
 /// computers, so every one wears the plain computer.
 pub(crate) mod gx_chat {
+    /// The lineup Ghostex ships, so Settings > Agents' Default model rows draw.
     pub(crate) fn current_model_catalog()
     -> Option<ghostex_gx_chat_core::menus::catalog::AgentModelCatalog> {
-        None
+        ghostex_gx_chat_core::menus::catalog::bundled_agent_model_catalog()
     }
 
     /// Settings > Autopilot's supervisor pickers star models; the preview keeps none.

@@ -60,7 +60,7 @@ pub(super) fn title_picker(
         ModelPickerField::new(
             store.clone(),
             ModelPickerConfig {
-                id: "title-agent",
+                id: "title-agent".into(),
                 endpoint: ENDPOINT,
                 menu_op: "menu",
                 pick_op: "pick",
