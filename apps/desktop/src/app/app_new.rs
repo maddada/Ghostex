@@ -424,6 +424,7 @@ impl GhostexGpuiApp {
                 command_tab_drag_active: false,
                 pending_command_tab_click: None,
                 browser_tab_drop_feedback: None,
+                browser_session_drop_feedback: None,
                 browser_tab_drag_active: false,
                 workspace_leaf_layout_bounds: HashMap::new(),
                 browser_leaf_layout_bounds: HashMap::new(),
