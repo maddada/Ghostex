@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Mention a whole folder with @:** the @ list now offers folders as well as files, each with a folder icon, and the folder your text names comes first when it ends in a slash. Picking one puts the folder in your message. On the computer, the web and the phone.
 - **DevTools opens beside the page:** Toggle DevTools in the browser's ⋯ menu, and Inspect element, now open DevTools on the right of the page in the same pane instead of in a separate window. Drag the line between them to resize, and choose Toggle DevTools again to close it.
 
 ## 12.13.0 - 2026-12-08
