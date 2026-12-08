@@ -147,6 +147,7 @@ impl ChatCore {
                     !crate::session::reads::is_unreachable(code.as_deref())
                 }
             };
+            crate::session::unreachable_grace::note(&mut self.state, &self.context, answered);
             if answered && self.state.messages.unreachable_since_ms.is_some() {
                 crate::session::reads::note_reachable(&mut self.state, &self.context, true);
             }

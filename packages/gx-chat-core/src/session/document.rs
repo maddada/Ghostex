@@ -54,16 +54,19 @@ pub fn document(state: &ChatState, context: &ChatContext, into: &mut Document) {
     // Omitted, not `null`: the TypeScript wrote `operationError` straight from a
     // `string | undefined`, so `JSON.stringify` dropped the key whenever there was no refusal. Its
     // `operationErrorCode` sibling was written as `?? null` and is therefore always present.
-    into.operation_error = match state.core.operation_error.clone() {
+    // An `unreachable` refusal waits out its grace first (session/unreachable_grace.rs).
+    let shown = crate::session::unreachable_grace::shows_operation_error(state, context.now_ms);
+    let operation_error = state.core.operation_error.clone().filter(|_| shown);
+    into.operation_error = match operation_error.clone() {
         Some(message) => Tri::Value(message),
         None => Tri::Absent,
     };
-    into.operation_error_code = state.core.operation_error_code.clone();
-    into.operation_error_card = state.core.operation_error.as_deref().map(|message| {
+    into.operation_error_code = state.core.operation_error_code.clone().filter(|_| shown);
+    into.operation_error_card = operation_error.as_deref().map(|message| {
         crate::session::error_card::error_card(message, state.core.operation_error_code.as_deref())
     });
-    into.operation_error_resend = (state.core.operation_error_code.as_deref()
-        == Some("unreachable"))
+    into.operation_error_resend = (shown
+        && state.core.operation_error_code.as_deref() == Some("unreachable"))
     .then_some(state.composer.failed_send.as_ref())
     .flatten()
     .map(|failed| {

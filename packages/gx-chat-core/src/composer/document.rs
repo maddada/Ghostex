@@ -87,7 +87,11 @@ pub fn document(state: &ChatState, context: &ChatContext, into: &mut Document) {
         maximized: false,
         note_open: composer.note.open,
         suggestions_open: popup.is_some(),
-        has_error: state.core.operation_error.is_some(),
+        has_error: crate::session::unreachable_grace::visible_operation_error(
+            state,
+            context.now_ms,
+        )
+        .is_some(),
         attachment_count: composer.draft_attachment_count,
         pending_attachments: box_pending,
         queued_prompts: into.queue.prompts.len(),

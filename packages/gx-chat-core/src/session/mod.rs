@@ -39,6 +39,7 @@ pub mod terminal_text;
 pub mod text;
 pub mod thread_patch;
 pub mod timers;
+pub mod unreachable_grace;
 pub mod view_state;
 pub mod working;
 

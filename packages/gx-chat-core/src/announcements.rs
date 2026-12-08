@@ -208,7 +208,8 @@ pub fn observe(state: &mut ChatState, context: &ChatContext) {
     let attention = current_attention(state);
     let open_form_ids = open_question_form_ids(state);
     let failed_keys = current_failed_send_keys(state);
-    let operation_error = state.core.operation_error.clone();
+    let operation_error =
+        crate::session::unreachable_grace::visible_operation_error(state, context.now_ms);
     let live = state.messages.position.frame_arrived
         || state.messages.last_frame_at_ms > 0.0
         || state.messages.position.epoch.is_some();

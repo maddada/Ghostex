@@ -53,6 +53,9 @@ pub struct CoreState {
     /// The refusal's own code, so the composer can draw `composerNotReady` instead of an error
     /// line.
     pub operation_error_code: Option<String>,
+    /// The current run of calls nobody answered, which holds back an `unreachable` refusal
+    /// (`session/unreachable_grace.rs`).
+    pub unreachable_run: Option<crate::session::unreachable_grace::UnreachableRun>,
     /// Masks account text everywhere the chat shows it.
     pub hide_account_emails: bool,
     /// Screenshot mode: no account mark on the model pill and no account named
