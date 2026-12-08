@@ -1048,6 +1048,13 @@ impl IntegrationsTab {
         } else {
             String::new()
         };
+        // CDXC:ManagedTools 2026-12-08 DECISION: Q845 "plus wording": before Install, the row says
+        // that Cua Driver's own setup window comes next on a Mac, so it is no surprise.
+        let next_step = if !installed && cfg!(target_os = "macos") {
+            " Installing it opens Cua Driver's own setup window, where you allow Accessibility and Screen Recording."
+        } else {
+            ""
+        };
         rows.push(integration_row_with_notes(
             p,
             "trycua",
@@ -1063,7 +1070,7 @@ impl IntegrationsTab {
                 link: Some(self.trycua_repository_link(p, cx)),
                 label: name.clone(),
                 description: format!(
-                    "{installed_prefix}{name} is Trycua's open-source driver that lets any agent control your machine and browsers: clicking, typing, and seeing what is on screen. Its cua-driver skill teaches agents the driver's commands."
+                    "{installed_prefix}{name} is Trycua's open-source driver that lets any agent control your machine and browsers: clicking, typing, and seeing what is on screen. Its cua-driver skill teaches agents the driver's commands.{next_step}"
                 ),
                 badge: None,
                 pill: None,
