@@ -394,7 +394,7 @@ fn settings_button_bound(
         .gap(px(gap))
         .items_center()
         .justify_center()
-        .rounded(px(if primary { 10.0 } else { MODAL_RADIUS_CONTROL }))
+        .rounded(px(MODAL_RADIUS_CONTROL))
         .when(primary, |this| this.font_weight(gpui::FontWeight::MEDIUM))
         .border_1()
         .border_color(transparent())

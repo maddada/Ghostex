@@ -562,6 +562,8 @@ fn setting_row_bound(
     } else {
         0.0
     };
+    let wash = switch_row_wash(p.foreground);
+    let toggles = toggle.is_some();
     let row = div()
         .id(ElementId::Name(format!("{id}-row").into()))
         .group(group)
@@ -573,8 +575,11 @@ fn setting_row_bound(
         // CDXC:SwitchRows 2026-11-06: a row whose control is a switch toggles from a click anywhere
         // on it (see `SwitchControl`).
         .when_some(toggle, |row, press| {
-            row.switch_row_press(switch_row_wash(p.foreground), false, press)
-        });
+            row.switch_row_press(wash, false, press)
+        })
+        // CDXC:DesignSystem 2026-12-08: rows with a dropdown, a text field or chips show the same
+        // hover wash as switch rows (the UI scale's one hover), so every row lights up alike.
+        .when(!toggles, |row| row.hover(move |this| this.bg(hsla(wash))));
     if spec.wide {
         row.flex_col()
             .items_stretch()

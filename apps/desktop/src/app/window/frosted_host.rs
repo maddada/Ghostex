@@ -59,13 +59,15 @@ pub(crate) enum FrostedHostKind {
 /// How many stacked sidebar menu panels get a window of their own; deeper ones share none.
 pub(crate) const SIDEBAR_MENU_HOST_LEVELS: u8 = 4;
 
-/// The corner radius of a sidebar menu panel's window (the panel's own 8px at 100% zoom).
-pub(crate) const SIDEBAR_MENU_HOST_RADIUS: f32 = 8.0;
+/// The corner radius of a sidebar menu panel's window (the panel's own corner at 100% zoom, the
+/// UI scale's panel corner).
+pub(crate) const SIDEBAR_MENU_HOST_RADIUS: f32 =
+    crate::app::window::native_modal_kit::UI_RADIUS_PANEL;
 
 /// The corner radius of the page window's ⋯ menu and its Snooze lengths, which their windows'
 /// blur takes too: `MENU_RADIUS` in `visual_page_modal/more_menu_panel.rs`, which the GPUI web
 /// build does not compile.
-const PAGE_WINDOW_MENU_HOST_RADIUS: f32 = 12.0;
+const PAGE_WINDOW_MENU_HOST_RADIUS: f32 = crate::app::window::native_modal_kit::UI_RADIUS_PANEL;
 
 /// Whether a sidebar menu panel drawn alone in its host window takes that window's whole height
 /// rather than its own, so nothing of the window shows below it.
@@ -427,7 +429,7 @@ fn open_host(
                     window.set_background_corner_radius(gpui::px(SIDEBAR_USAGE_HOST_RADIUS))
                 }
                 FrostedHostKind::ModalPopover => window.set_background_corner_radius(gpui::px(
-                    super::native_modal_kit::MODAL_RADIUS_CONTROL,
+                    super::native_modal_kit::UI_RADIUS_PANEL,
                 )),
                 FrostedHostKind::TerminalBarMenu | FrostedHostKind::TerminalBarFlyout => {
                     window.set_background_corner_radius(gpui::px(TERMINAL_BAR_FLYOUT_HOST_RADIUS))

@@ -1,0 +1,43 @@
+//! The app's small UI scale: three corner sizes, one hover wash and one focus ring, shared by the
+//! places people look at first (the sidebar, tabs, Settings, menus and the chat).
+//!
+//! CDXC:DesignSystem 2026-12-08 DECISION:
+//! User picked "A small scale, applied to the ten most visible places" on the UI consistency
+//! decision page: three corner sizes (6 px for tabs, rows, menu items and small buttons; 10 px for
+//! menus, popovers, cards and dialogs; 18 px for the chat box and chat bubbles only), the same
+//! light hover wash on every clickable row, and one focus ring. Glows stay only on drop targets.
+//! Less-seen screens keep their own numbers until they move to this scale.
+//! SEE-ALSO: apps/mobile/app/src/theme/palette.ts (`GhostexUiScale`, the phone's copy of the scale).
+use gpui::{BoxShadow, Rgba, point, px};
+
+/// Tabs, rows, menu items and small buttons.
+pub(crate) const UI_RADIUS_SMALL: f32 = 6.0;
+/// Menus, popovers, cards and dialogs.
+pub(crate) const UI_RADIUS_PANEL: f32 = 10.0;
+/// The chat box and chat bubbles only.
+pub(crate) const UI_RADIUS_CHAT: f32 = 18.0;
+
+/// How strong the hover wash is: the foreground at this alpha.
+pub(crate) const UI_HOVER_WASH_ALPHA: f32 = 0.04;
+/// How wide the focus ring is, outside the element's border.
+pub(crate) const UI_FOCUS_RING_WIDTH: f32 = 3.0;
+/// How strong the focus ring is: the ring colour at this alpha.
+pub(crate) const UI_FOCUS_RING_ALPHA: f32 = 0.2;
+
+/// The hover wash every clickable row shows: the foreground at 4%, a light veil on a dark surface
+/// and a dark one on a light surface, so the row's size and border never change.
+pub(crate) fn ui_hover_wash(foreground: Rgba) -> Rgba {
+    super::rgba_of(foreground, UI_HOVER_WASH_ALPHA)
+}
+
+/// The focus ring drawn around a focused field or row: 3 px of the ring colour at 20%, outside
+/// the element. Pair it with a border in the ring colour.
+pub(crate) fn ui_focus_ring(ring: Rgba) -> Vec<BoxShadow> {
+    vec![BoxShadow {
+        color: super::rgba_of(ring, UI_FOCUS_RING_ALPHA).into(),
+        offset: point(px(0.0), px(0.0)),
+        blur_radius: px(0.0),
+        spread_radius: px(UI_FOCUS_RING_WIDTH),
+        inset: false,
+    }]
+}

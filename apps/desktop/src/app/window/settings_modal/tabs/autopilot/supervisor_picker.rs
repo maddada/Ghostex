@@ -30,8 +30,8 @@ use std::rc::Rc;
 
 const CARD_WIDTH: f32 = 304.0;
 const FLYOUT_WIDTH: f32 = 232.0;
-const CARD_RADIUS: f32 = 12.0;
-const ITEM_RADIUS: f32 = 8.0;
+const CARD_RADIUS: f32 = crate::app::window::native_modal_kit::UI_RADIUS_PANEL;
+const ITEM_RADIUS: f32 = crate::app::window::native_modal_kit::UI_RADIUS_SMALL;
 const BAR_HEIGHT: f32 = 40.0;
 const SEARCH_HEIGHT: f32 = 36.0;
 const LIST_HEIGHT: f32 = 216.0;

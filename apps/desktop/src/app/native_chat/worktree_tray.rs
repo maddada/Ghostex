@@ -43,7 +43,7 @@ const FAILED_COLOR: u32 = 0xef4444;
 const STAR_COLOR: u32 = 0xf5b301;
 const MENU_WIDTH: f32 = 280.0;
 /// The message box's corner radius (`composer.rs`), which the tray is inset by.
-const COMPOSER_RADIUS: f32 = 22.0;
+const COMPOSER_RADIUS: f32 = crate::app::window::native_modal_kit::UI_RADIUS_CHAT;
 /// The gap the composer's footer leaves between the tray and the box (`composer.rs`).
 const FOOTER_GAP: f32 = 8.0;
 /// The tray's own padding at its sides.

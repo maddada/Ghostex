@@ -989,7 +989,7 @@ pub(crate) const COMMAND_PANE_TAB_TITLE_FONT_SIZE: f32 = 11.0;
 
 /*
 CDXC:CommandPane 2026-06-25-13:11:
-Native command tabs reveal the inline close affordance only while the owning tab is hovered. Keep the close frame at the native 20px size, 4px from the trailing edge, flat-cornered, and out of tab flex layout so hover does not remeasure the title.
+Native command tabs reveal the inline close affordance only while the owning tab is hovered. Keep the close frame at the native 20px size, 4px from the trailing edge, with the UI scale's small corner (it was flat until the tabs themselves were rounded, CDXC:DesignSystem 2026-12-08), and out of tab flex layout so hover does not remeasure the title.
 */
 pub(crate) const COMMAND_PANE_TAB_CLOSE_SIZE: f32 = 20.0;
 
@@ -998,7 +998,8 @@ pub(crate) const COMMAND_PANE_TAB_CLOSE_TRAILING_PADDING: f32 = 4.0;
 pub(crate) const COMMAND_PANE_TAB_CLOSE_TOP_OFFSET: f32 =
     (COMMAND_PANE_TAB_BAR_HEIGHT - COMMAND_PANE_TAB_CLOSE_SIZE) / 2.0;
 
-pub(crate) const COMMAND_PANE_TAB_CLOSE_CORNER_RADIUS: f32 = 0.0;
+pub(crate) const COMMAND_PANE_TAB_CLOSE_CORNER_RADIUS: f32 =
+    crate::app::window::native_modal_kit::UI_RADIUS_SMALL;
 
 /*
 CDXC:CommandPane 2026-06-25-14:01:

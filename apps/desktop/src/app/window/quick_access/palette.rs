@@ -24,7 +24,8 @@ pub(crate) const QUICK_ACCESS_CONTROL_HEIGHT: f32 = 32.0;
 pub(crate) const QUICK_ACCESS_RADIUS_CONTROL: f32 = 8.0;
 pub(crate) const QUICK_ACCESS_RADIUS_MENU_ITEM: f32 = 6.0;
 /// A row's actions menu and the Actions panel.
-pub(crate) const QUICK_ACCESS_RADIUS_ACTIONS_MENU: f32 = 11.0;
+pub(crate) const QUICK_ACCESS_RADIUS_ACTIONS_MENU: f32 =
+    crate::app::window::native_modal_kit::UI_RADIUS_PANEL;
 pub(crate) const QUICK_ACCESS_SEARCH_BAR_HEIGHT: f32 = 54.0;
 pub(crate) const QUICK_ACCESS_SEARCH_FONT_SIZE: f32 = 17.0;
 pub(crate) const QUICK_ACCESS_FILTER_HEIGHT: f32 = 28.0;

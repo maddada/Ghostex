@@ -307,6 +307,7 @@ fn render_page(
     cx: &mut Context<GpuiSettingsModalWindow>,
 ) -> AnyElement {
     let accent = p.raised_hover;
+    let wash = ui_hover_wash(p.foreground);
     let resting = p.foreground_alpha(0.82);
     let dim = p.rail_dim();
     let tab = page.tab;
@@ -327,8 +328,10 @@ fn render_page(
         .gap(px(2.0))
         .rounded(px(MODAL_RADIUS_CONTROL))
         .when(fill_when_active, |this| this.bg(hsla(accent)))
-        .when(!(has_sections && expanded), |this| {
-            this.hover(move |this| this.bg(hsla(accent)))
+        // CDXC:DesignSystem 2026-12-08: page, section and subsection names all show the UI
+        // scale's one hover wash; the picked page keeps its stronger fill.
+        .when(!(has_sections && expanded) && !fill_when_active, |this| {
+            this.hover(move |this| this.bg(hsla(wash)))
         })
         .child(
             h_flex()
@@ -445,7 +448,7 @@ fn render_page(
                 .text_color(hsla(if section.active { p.foreground } else { dim }))
                 .when(section.active, |this| this.font_weight(FontWeight::MEDIUM))
                 .when(!section.active, |this| {
-                    this.hover(|this| this.text_color(hsla(p.muted)))
+                    this.hover(move |this| this.text_color(hsla(p.muted)).bg(hsla(wash)))
                 })
                 .on_press(cx, move |shell, window, cx| {
                     shell.select_section(tab, &section_id, window, cx);
@@ -539,7 +542,9 @@ fn render_page(
                             .text_color(hsla(if sub_active { p.foreground } else { dim }))
                             .when(sub_active, |this| this.font_weight(FontWeight::MEDIUM))
                             .when(!sub_active, |this| {
-                                this.hover(|this| this.text_color(hsla(p.muted)))
+                                this.hover(move |this| {
+                                    this.text_color(hsla(p.muted)).bg(hsla(wash))
+                                })
                             })
                             .on_press(cx, move |shell, window, cx| {
                                 shell.select_section(tab, &sub_target, window, cx);

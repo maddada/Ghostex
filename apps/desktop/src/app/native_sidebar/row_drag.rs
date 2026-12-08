@@ -59,7 +59,7 @@ impl RowDragPreview {
                     * scale))
                 .pr(px(6.0 * scale))
                 .gap(px(10.0 * scale))
-                .rounded(px(5.0 * scale))
+                .rounded(px(super::appearance::SIDEBAR_ROW_RADIUS * scale))
                 .bg(appearance.hover)
                 .when(*show_icon, |row| {
                     row.child(match image {

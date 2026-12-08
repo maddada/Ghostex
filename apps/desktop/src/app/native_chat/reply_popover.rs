@@ -35,7 +35,7 @@ const ACTION_GAP: f32 = 8.0;
 const HEIGHT: f32 = 132.0;
 /// The line that says why the last send failed (`reopen_failed_reply`).
 const ERROR_LINE: f32 = 22.0;
-const RADIUS: f32 = 12.0;
+const RADIUS: f32 = crate::app::window::native_modal_kit::UI_RADIUS_PANEL;
 /// Compact mention menu metrics inside the Reply popover (unscaled).
 const MENTION_ROW_HEIGHT: f32 = 26.0;
 const MENTION_HEADING_HEIGHT: f32 = 18.0;

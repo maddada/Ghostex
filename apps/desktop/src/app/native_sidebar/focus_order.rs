@@ -390,7 +390,11 @@ pub(crate) fn sidebar_focus_ring(ring: Hsla, scale: f32, inset: bool) -> Vec<Box
         spread_radius: px(spread * scale),
         inset,
     };
-    vec![shadow(ring.opacity(0.2), 3.0), shadow(ring, 1.0)]
+    use crate::app::window::native_modal_kit::{UI_FOCUS_RING_ALPHA, UI_FOCUS_RING_WIDTH};
+    vec![
+        shadow(ring.opacity(UI_FOCUS_RING_ALPHA), UI_FOCUS_RING_WIDTH),
+        shadow(ring, 1.0),
+    ]
 }
 
 impl GhostexGpuiApp {
@@ -497,7 +501,9 @@ impl GhostexGpuiApp {
             .then(|| sidebar_focus_ring(appearance.ring, appearance.scale, true));
         element
             .when_some(ring, |element, ring| {
-                element.rounded(px(5.0 * appearance.scale)).shadow(ring)
+                element
+                    .rounded(px(super::appearance::SIDEBAR_ROW_RADIUS * appearance.scale))
+                    .shadow(ring)
             })
             .on_mouse_down(
                 MouseButton::Left,

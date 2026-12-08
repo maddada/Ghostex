@@ -596,7 +596,7 @@ impl GhostexGpuiApp {
             ))
             .flex()
             .items_center()
-            .rounded(px(5.0 * scale))
+            .rounded(px(super::appearance::SIDEBAR_ROW_RADIUS * scale))
             .text_size(px(11.5 * scale))
             .text_color(appearance.muted)
             .cursor_pointer()

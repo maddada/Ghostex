@@ -4,8 +4,10 @@ pub(crate) const MODAL_WINDOW_PADDING: f32 = 24.0;
 pub(crate) const MODAL_SECTION_GAP: f32 = 20.0;
 pub(crate) const MODAL_CONTROL_HEIGHT: f32 = 32.0;
 pub(crate) const MODAL_FOOTER_BUTTON_HEIGHT: f32 = 32.0;
-pub(crate) const MODAL_RADIUS_CONTROL: f32 = 8.0;
-pub(crate) const MODAL_RADIUS_SECTION: f32 = 12.0;
+/// Controls and buttons follow the small corner of the UI scale (`scale.rs`).
+pub(crate) const MODAL_RADIUS_CONTROL: f32 = super::scale::UI_RADIUS_SMALL;
+/// Section panels and cards follow the panel corner of the UI scale (`scale.rs`).
+pub(crate) const MODAL_RADIUS_SECTION: f32 = super::scale::UI_RADIUS_PANEL;
 /// The React shell falls back to `system-ui`; gpui resolves this name to the platform UI font.
 pub(crate) const MODAL_UI_FONT: &str = ".SystemUIFont";
 pub(crate) const MODAL_MONO_FONT: &str = if cfg!(target_os = "macos") {

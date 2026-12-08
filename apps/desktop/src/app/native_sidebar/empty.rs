@@ -68,7 +68,7 @@ impl GhostexGpuiApp {
             .h(px(28.0 * scale))
             .px(px(6.0 * scale))
             .gap(px(6.0 * scale))
-            .rounded(px(5.0 * scale))
+            .rounded(px(super::appearance::SIDEBAR_ROW_RADIUS * scale))
             .text_size(px(13.0 * scale))
             .text_color(appearance.muted)
             .cursor_pointer()

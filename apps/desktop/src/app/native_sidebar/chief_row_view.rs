@@ -137,7 +137,9 @@ pub(crate) fn chief_header_row(
         .pl(px((5.0 + GUTTER) * scale))
         .pr(px(6.0 * scale))
         .gap(px(10.0 * scale))
-        .rounded(px(5.0 * scale))
+        .rounded(px(
+            crate::app::window::native_modal_kit::UI_RADIUS_SMALL * scale
+        ))
         .cursor_default()
         .hover(|row| row.bg(colors.hover))
         .when(focused, |row| {
@@ -266,7 +268,9 @@ pub(crate) fn chief_other_row(
         .pl(px(8.0 * scale))
         .pr(px(6.0 * scale))
         .gap(px(8.0 * scale))
-        .rounded(px(5.0 * scale))
+        .rounded(px(
+            crate::app::window::native_modal_kit::UI_RADIUS_SMALL * scale
+        ))
         .cursor_default()
         .hover(|row| row.bg(colors.hover))
         .when(focused, |row| {

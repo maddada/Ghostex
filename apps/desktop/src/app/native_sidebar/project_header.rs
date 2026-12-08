@@ -269,7 +269,7 @@ impl GhostexGpuiApp {
             .pl(px((5.0 + PROJECT_HEADER_CHEVRON_GUTTER) * scale))
             .pr(px(6.0 * scale))
             .gap(px(10.0 * scale))
-            .rounded(px(5.0 * scale))
+            .rounded(px(super::appearance::SIDEBAR_ROW_RADIUS * scale))
             .cursor_default()
             .when(group.is_stale, |row| row.opacity(0.55))
             .hover(|row| row.bg(appearance.session_hover))

@@ -260,7 +260,7 @@ pub(crate) fn switch_on_thumb(light: bool) -> Rgba {
 /// The faint wash a switch row shows while the pointer is over it: the foreground at 4%, so it is
 /// a light veil on a dark surface and a dark one on a light surface, never a solid fill.
 pub(crate) fn switch_row_wash(foreground: Rgba) -> Rgba {
-    rgba_of(foreground, 0.04)
+    ui_hover_wash(foreground)
 }
 
 /// Makes a row that holds a switch toggle from a click anywhere on it, not only on the switch.

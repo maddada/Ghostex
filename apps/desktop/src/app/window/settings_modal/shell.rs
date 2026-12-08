@@ -434,7 +434,13 @@ impl GpuiSettingsModalWindow {
                             .items_center()
                             .rounded(px(MODAL_RADIUS_CONTROL))
                             .border_1()
-                            .border_color(hsla(if focused { p.focus_border } else { p.hairline }))
+                            .border_color(hsla(if focused { p.ring } else { p.hairline }))
+                            // The UI scale's one focus ring, the chat box's (CDXC:DesignSystem).
+                            .shadow(if focused {
+                                ui_focus_ring(p.ring)
+                            } else {
+                                Vec::new()
+                            })
                             .bg(hsla(p.raised))
                             .child(
                                 div().flex_1().min_w_0().child(

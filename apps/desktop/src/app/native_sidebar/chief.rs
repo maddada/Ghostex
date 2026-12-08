@@ -415,7 +415,7 @@ impl GhostexGpuiApp {
                 .pl(px(8.0 * scale))
                 .pr(px(8.0 * scale))
                 .gap(px(8.0 * scale))
-                .rounded(px(5.0 * scale))
+                .rounded(px(super::appearance::SIDEBAR_ROW_RADIUS * scale))
                 .cursor_pointer()
                 .hover(|row| row.bg(appearance.session_hover))
                 .child(titlebar_svg_icon(
