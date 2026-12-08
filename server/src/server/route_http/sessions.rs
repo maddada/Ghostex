@@ -1025,6 +1025,14 @@ pub(super) async fn route_sessions_http(
                 },
             )
         }
+        // Settings > Coordinators' Thread models pickers (server/coordinator_work_menu.rs).
+        super::COORDINATOR_WORK_MENU_ENDPOINT => handle_domain_http(
+            &state,
+            endpoint.path,
+            request_id,
+            &body_json,
+            |repository, db, params, _| super::handle_coordinator_work_menu(db, repository, params),
+        ),
         // Settings > Coordinators' Tell it to re-read: the note goes in the coordinator's chat
         // queue, so a busy coordinator reads it after its turn instead of being interrupted.
         "/api/tellCoordinatorReread" => handle_domain_http(

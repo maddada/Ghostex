@@ -1,12 +1,13 @@
 //! Settings > Coordinators in the preview binary: with `GHOSTEX_NATIVE_MODAL_DEMO_COORDINATORS_ENV`
-//! set to a test server's env.sh, the page's calls (the shared setup, Tell it to re-read, the
-//! playbook) go to that test gxserver, so the page shows a real server's coordinators.
+//! set to a test server's env.sh, the page's calls (the shared setup, its Thread models pickers,
+//! Tell it to re-read, the playbook) go to that test gxserver, so the page shows a real server's coordinators.
 use serde_json::Value;
 
 const COORDINATORS_ENV: &str = "GHOSTEX_NATIVE_MODAL_DEMO_COORDINATORS_ENV";
-const PATHS: [&str; 5] = [
+const PATHS: [&str; 6] = [
     "/api/readCoordinatorSettings",
     "/api/setCoordinatorSettings",
+    "/api/coordinatorWorkMenu",
     "/api/tellCoordinatorReread",
     "/api/readCoordinatorPlaybook",
     "/api/readCoordinatorGuide",

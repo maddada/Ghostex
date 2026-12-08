@@ -11,8 +11,7 @@ use super::super::catalog::{SettingOption, module, settings_catalog};
 use super::super::fields::notice::{is_service_unreachable, service_unreachable_state};
 use super::super::fields::{
     ButtonVariant, FieldStates, RowSpec, SettingsPage, reset_key, segmented_field, select_field,
-    setting_row, settings_button, settings_section, settings_select, static_note, switch_control,
-    toggle_field,
+    setting_row, settings_button, settings_section, static_note, switch_control, toggle_field,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
@@ -28,6 +27,8 @@ use gpui::{
     AnyView, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render,
     SharedString, Styled as _, Task, Window, div, px,
 };
+
+mod work_picker;
 use gpui_component::h_flex;
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -35,17 +36,12 @@ use std::time::Duration;
 const CALL_TIMEOUT: Duration = Duration::from_secs(10);
 /// How often the open page reads the coordinator setup again (computers come and go).
 const REFRESH_EVERY: Duration = Duration::from_secs(15);
-/// The agent and model of a Thread models select's value, `<agent>\u{1f}<model>`.
-const PICK_SEPARATOR: char = '\u{1f}';
 /// The kinds of work: the setup's key, what the page sends, the row's title.
 const KINDS: [(&str, &str, &str); 3] = [
     ("large", "large", "Large and complex work"),
     ("hard", "focused", "Hard, focused work"),
     ("simple", "simple", "Simple work"),
 ];
-/// The Thread models selects' widths: every row's model and effort select line up.
-const MODEL_SELECT_WIDTH: f32 = 220.0;
-const EFFORT_SELECT_WIDTH: f32 = 140.0;
 /// Keep every account under: the weekly caps offered, in percent.
 const WEEKLY_CAPS: [u32; 5] = [70, 80, 85, 90, 95];
 
@@ -66,6 +62,8 @@ pub(crate) struct CoordinatorsTab {
     store: Entity<SettingsStore>,
     fields: FieldStates,
     orchestrator_playbook: OrchestratorPlaybookState,
+    /// The Thread models rows' pickers (coordinators/work_picker.rs).
+    work_pickers: work_picker::WorkPickers,
     /// The last `/api/readCoordinatorSettings` answer.
     view: Option<Value>,
     error: Option<String>,
@@ -128,10 +126,12 @@ impl CoordinatorsTab {
                 cx.background_executor().timer(REFRESH_EVERY).await;
             }
         });
+        let work_pickers = work_picker::work_pickers(&store, cx);
         Self {
             store,
             fields: FieldStates::default(),
             orchestrator_playbook: Default::default(),
+            work_pickers,
             view: None,
             error: None,
             saving: 0,
@@ -249,130 +249,20 @@ impl CoordinatorsTab {
             .unwrap_or_default()
     }
 
-    /// The agent · model select's choices: every model of every agent that can start threads.
-    fn model_options(&self) -> Vec<SettingOption> {
-        let mut options = Vec::new();
-        for agent in self.agents() {
-            let name = agent_name(text(&agent, "name"));
-            let id = text(&agent, "agentId");
-            let models = agent["models"].as_array().cloned().unwrap_or_default();
-            if models.is_empty() {
-                options.push(option(name, format!("{id}{PICK_SEPARATOR}")));
-            }
-            for model in models {
-                options.push(option(
-                    format!("{name} · {}", text(&model, "label")),
-                    format!("{id}{PICK_SEPARATOR}{}", text(&model, "value")),
-                ));
-            }
-        }
-        options
-    }
-
-    /// Every effort the picked model has (gxserver's lineup, setup_options.rs `threadEfforts`).
-    fn effort_options(&self, pick: &Value) -> Vec<SettingOption> {
-        let agent = self
-            .agents()
-            .into_iter()
-            .find(|agent| text(agent, "agentId") == text(pick, "agent"));
-        let Some(model) = agent.and_then(|agent| {
-            agent["models"]
-                .as_array()
-                .and_then(|models| {
-                    models
-                        .iter()
-                        .find(|model| text(model, "value") == text(pick, "model"))
-                })
-                .cloned()
-        }) else {
-            return Vec::new();
-        };
-        model["efforts"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|effort| option(text(effort, "label"), text(effort, "value")))
-            .collect()
-    }
-
     fn thread_models_section(
         &mut self,
         p: &SettingsPalette,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<PageBlock> {
         let view = self.view.clone()?;
-        let models = self.model_options();
         let search = self.store.read(cx).tab_search(SettingsTabId::Coordinators);
         let mut rows = Vec::new();
-        for (key, kind, title) in KINDS {
+        for (index, (key, kind, title)) in KINDS.into_iter().enumerate() {
             if !search.row_visible("models", &format!("coordinatorWork-{kind}")) {
                 continue;
             }
             let pick = view["setup"]["work"][key].clone();
-            let value = format!(
-                "{}{PICK_SEPARATOR}{}",
-                text(&pick, "agent"),
-                text(&pick, "model")
-            );
-            let select = settings_select(
-                self,
-                p,
-                SharedString::from(format!("coordinator-work-{kind}-model")),
-                &models,
-                &value,
-                Some(MODEL_SELECT_WIDTH),
-                false,
-                None,
-                move |page: &mut Self, next, _window, cx| {
-                    let (agent, model) = next
-                        .split_once(PICK_SEPARATOR)
-                        .unwrap_or((next.as_str(), ""));
-                    let mut work = json!({ "kind": kind, "agent": agent });
-                    if !model.is_empty() {
-                        work["model"] = json!(model);
-                    }
-                    page.set(json!({ "work": work }), cx);
-                },
-                window,
-                cx,
-            );
-            // CDXC:Coordinators 2026-12-07 DECISION:
-            // User: "pls make all these 3 same alignment ... also please make them dropdowns so i can pick any effort i want". Each row's effort is a select listing every level the model has, and both selects keep one width in every row; an agent whose launch takes no effort keeps the effort select's room empty so its model select still lines up. Supersedes the three-level segmented control.
-            let efforts = self.effort_options(&pick);
-            let effort_control = if efforts.is_empty() {
-                div().w(px(EFFORT_SELECT_WIDTH)).into_any_element()
-            } else {
-                settings_select(
-                    self,
-                    p,
-                    SharedString::from(format!("coordinator-work-{kind}-effort")),
-                    &efforts,
-                    text(&pick, "effort"),
-                    Some(EFFORT_SELECT_WIDTH),
-                    false,
-                    None,
-                    move |page: &mut Self, effort, _window, cx| {
-                        page.set(json!({ "work": { "kind": kind, "effort": effort } }), cx);
-                    },
-                    window,
-                    cx,
-                )
-            };
-            let control = h_flex()
-                .gap(px(10.0))
-                .items_center()
-                .child(select)
-                .child(effort_control)
-                .into_any_element();
-            rows.push(setting_row(
-                p,
-                SharedString::from(format!("coordinatorWork-{kind}")),
-                RowSpec::new(title),
-                None,
-                control,
-                cx,
-            ));
+            rows.push(self.work_pick_row(p, index, kind, title, &pick, cx));
         }
         settings_section(
             p,
@@ -755,7 +645,7 @@ impl Render for CoordinatorsTab {
         }
         if self.view.is_some() {
             if shown("models") {
-                blocks.extend(self.thread_models_section(&p, window, cx));
+                blocks.extend(self.thread_models_section(&p, cx));
             }
             if shown("lowUsage") {
                 blocks.extend(self.low_usage_section(&p, window, cx));

@@ -3,7 +3,8 @@
 //! rows, Legacy models, Reasoning and Context Window, the key reminder). gxserver projects what
 //! it shows (gx-chat-core `menus/picker/standalone.rs`) and answers a pick; the page that owns the
 //! row saves it. Settings > Autopilot's supervisor rows (tabs/autopilot/supervisor_picker.rs) and
-//! Settings > Agents' Title Generation Agent (tabs/agents/title_picker.rs) use it.
+//! Settings > Agents' Title Generation Agent (tabs/agents/title_picker.rs) and Settings >
+//! Coordinators' Thread models rows (tabs/coordinators/work_picker.rs) use it.
 //!
 //! CDXC:Autopilot 2026-11-26 DECISION:
 //! Issue #765, user: "show the model picker we show when user is on new session, he can pick any agent and any model and any effort there". Mockup answers: Q5008 "picker" (the Supervisor model row opens the new session's picker) and Q5009 "fallback row" (a "When it's at its limit" row with the same picker, plus an "Automatic" row at its top). The card keeps the chat picker's sizes (native_chat/option_menu/model_menu/style.rs: 304px card, 12px radius, 40px tab bar, 36px search, 216px list, 30px buttons, 26px key reminder) in Settings' own palette, and, as on the mockup, the open tab's underline is the text colour, not the accent.
