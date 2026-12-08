@@ -1,7 +1,7 @@
 use super::*;
 
-/// CDXC:Browser 2026-12-08 DECISION:
-/// The user picked "Add Match Ghostex and make it the default": the Browser overflow menu's Appearance offers Match Ghostex, System, Light and Dark, and Match Ghostex (pages asked for the look of Ghostex's own light or dark theme) is the default. Someone who already picked System, Light or Dark keeps it, since only a saved choice writes `gpui-browser-appearance.json`. Supersedes the 2026-09-08 System default.
+/// CDXC:Browser 2026-12-09 DECISION:
+/// The user: "call them and order them like this: Match theme <- Default ..., Light, Dark" (no System: Ghostex set to System already gives the system look). The Browser overflow menu's Appearance offers exactly Match theme (the default; pages get the look of Ghostex's own light or dark theme), Light and Dark, and a saved System choice loads as Match theme. `System` stays only for app pages that follow the OS. Supersedes the 2026-12-08 four-option menu.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum BrowserPageAppearance {
     #[default]
@@ -12,11 +12,11 @@ pub(crate) enum BrowserPageAppearance {
 }
 
 impl BrowserPageAppearance {
-    pub(crate) const ALL: [Self; 4] = [Self::MatchGhostex, Self::System, Self::Light, Self::Dark];
+    pub(crate) const ALL: [Self; 3] = [Self::MatchGhostex, Self::Light, Self::Dark];
 
     pub(crate) fn label(self) -> &'static str {
         match self {
-            Self::MatchGhostex => "Match Ghostex",
+            Self::MatchGhostex => "Match theme",
             Self::System => "System",
             Self::Light => "Light",
             Self::Dark => "Dark",
@@ -58,7 +58,7 @@ impl BrowserPageAppearance {
     }
 }
 
-/// Whether Browser pages are in dark mode: the menu's Light or Dark, or what Match Ghostex or
+/// Whether Browser pages are in dark mode: the menu's Light or Dark, or what Match theme or
 /// System resolves to.
 /// Outside macOS Chromium reads the desktop's setting itself on System (see `apply_page_color_scheme`),
 /// so this takes the desktop appearance the app reads for its own System theme.
@@ -87,7 +87,6 @@ fn load_browser_page_appearance() -> BrowserPageAppearance {
         .as_ref()
         .and_then(|value| value["appearance"].as_str())
     {
-        Some("system") => BrowserPageAppearance::System,
         Some("light") => BrowserPageAppearance::Light,
         Some("dark") => BrowserPageAppearance::Dark,
         _ => BrowserPageAppearance::MatchGhostex,
