@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Catch up loads Live pages from the computer that holds them:** opening Catch up for a chat on another computer now loads each Live page through that computer's connection instead of asking this computer for it (fixing the 404 screen), on the computer and the web.
 - **Agents rows put Skills first:** in Settings > Agents, the Skills button now sits before the row's Install button, and Install CLI and Update CLI are just called Install and Update, on the row and in its open panel.
 - **One colour for the window's frame lines:** the line round the work area and chat, the floating sidebar's edge and the line between the rail and the sidebar are now the same solid grey (#1E1E1E in dark mode, #E5E5E5 in light mode) instead of see-through lines that changed with the theme or artwork behind them.
 - **Pick the title agent like a chat model:** Settings > Agents > Title Generation Agent now opens the same picker as a new chat, so you choose the agent, its model and its effort for session names, Generate Name and Catch Me Up. A pick whose agent is switched off still reads "Unavailable".

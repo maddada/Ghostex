@@ -7,11 +7,12 @@
 //! moves on, closes, or the chat's pane is hidden.
 
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    Styled as _, div,
+    AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement as _, ParentElement as _,
+    Styled as _, div, px, svg,
 };
 use wasm_bindgen::JsValue;
 
+use super::appearance::ChatAppearance;
 use super::state::NativeChatView;
 
 /// The page Catch up shows now.
@@ -46,15 +47,57 @@ fn page_url(url: &str, light: bool) -> String {
 }
 
 impl NativeChatView {
-    /// The page at `url` for the card: a slot whose place each paint hands to the frame.
+    /// The page at `url` for the card: a slot whose place each paint hands to the frame. Resolves
+    /// a remote machine's page through `resolve_remote_visual_page_url` (shared with `openLink`),
+    /// never loading another computer's loopback address against this computer's gxserver.
     pub(super) fn catch_up_page_element(
         &mut self,
         url: &str,
         light: bool,
-        _cx: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        self.board.catch_up_page.url = url.to_string();
-        let load = page_url(url, light);
+        if crate::app::collab_guest::guest().is_some() {
+            self.drop_catch_up_page(cx);
+            return None;
+        }
+        let resolved = match crate::app::gx_store::resolve_remote_visual_page_url(
+            &self.config.machine_id,
+            url,
+        ) {
+            Ok(resolved) => resolved,
+            Err(reason) => {
+                self.drop_catch_up_page(cx);
+                let p = ChatAppearance::current(&self.snapshot);
+                let s = p.scale;
+                return Some(
+                    div()
+                        .id("inbox-catch-up-page-disconnected")
+                        .size_full()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .justify_center()
+                        .gap(px(6.0 * s))
+                        .px(px(24.0 * s))
+                        .child(
+                            svg()
+                                .path("titlebar/file.svg")
+                                .size(px(22.0 * s))
+                                .text_color(p.card_muted),
+                        )
+                        .child(
+                            div()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(p.foreground)
+                                .child("This page is on another computer"),
+                        )
+                        .child(div().text_color(p.card_muted).child(reason))
+                        .into_any_element(),
+                );
+            }
+        };
+        self.board.catch_up_page.url = resolved.clone();
+        let load = page_url(&resolved, light);
         Some(
             div()
                 .id("inbox-catch-up-page")

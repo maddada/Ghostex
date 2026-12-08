@@ -9,11 +9,110 @@ use crate::app::window::*;
 use crate::web_bridge_types::AppModalHostBridgeEvent;
 use crate::*;
 
+/// Where a session's Live page address resolves on this computer, shared by every surface that
+/// opens, embeds, exports or pictures one (page cards, Inbox, Pop out, Catch up, background
+/// pictures).
+pub(crate) enum ResolvedVisualPageUrl {
+    /// Ready to load on this computer (for another computer, rewritten onto this computer's tunnel
+    /// to its gxserver).
+    Ready {
+        url: String,
+        remote_project: Option<GpuiRemoteProjectReference>,
+        remote: Option<GpuiRemoteGxserverRequestTarget>,
+    },
+    /// Another loopback port on the remote computer, which only its remote Browser reaches.
+    MachineLoopback {
+        url: String,
+        remote_project: GpuiRemoteProjectReference,
+    },
+    /// The remote computer that holds the page is not connected right now.
+    Disconnected { machine_name: String },
+}
+
+/// Resolves `url` for a chat on `machine_id` (`"local"` for this computer) using `target` when
+/// remote. Never falls back to this computer's 127.0.0.1 for a disconnected remote computer.
+pub(crate) fn resolve_visual_page_url_with_target(
+    machine_id: &str,
+    project_id: &str,
+    target: Option<&GpuiRemoteGxserverRequestTarget>,
+    url: &str,
+) -> ResolvedVisualPageUrl {
+    let url = url.trim().to_string();
+    if machine_id.is_empty() || machine_id == crate::app::gx_chat::LOCAL_MACHINE_ID {
+        return ResolvedVisualPageUrl::Ready {
+            url,
+            remote_project: None,
+            remote: None,
+        };
+    }
+    let remote_project = GpuiRemoteProjectReference {
+        remote_machine_id: machine_id.to_string(),
+        project_id: project_id.to_string(),
+    };
+    let Some(request_target) = target else {
+        let machine_name = gpui_remote_machine_name_from_settings(machine_id)
+            .unwrap_or_else(|| "the remote computer".to_string());
+        return ResolvedVisualPageUrl::Disconnected { machine_name };
+    };
+    match gpui_remote_machine_url(&url, request_target) {
+        GpuiRemoteMachineUrl::Gxserver(rewritten) => ResolvedVisualPageUrl::Ready {
+            url: rewritten,
+            remote_project: Some(remote_project),
+            remote: Some(request_target.clone()),
+        },
+        GpuiRemoteMachineUrl::MachineLoopback => ResolvedVisualPageUrl::MachineLoopback {
+            url,
+            remote_project,
+        },
+        GpuiRemoteMachineUrl::AsWritten => ResolvedVisualPageUrl::Ready {
+            url,
+            remote_project: Some(remote_project),
+            remote: Some(request_target.clone()),
+        },
+    }
+}
+
 impl GhostexGpuiApp {
+    /// Resolves a Live page's address for the computer `machine_id` (using its live tunnel target).
+    pub(crate) fn resolve_machine_visual_page_url(
+        &self,
+        machine_id: &str,
+        project_id: &str,
+        url: &str,
+    ) -> ResolvedVisualPageUrl {
+        let target = (!machine_id.is_empty()
+            && machine_id != crate::app::gx_chat::LOCAL_MACHINE_ID)
+            .then(|| self.gpui_remote_gxserver_request_target(machine_id))
+            .flatten();
+        resolve_visual_page_url_with_target(machine_id, project_id, target.as_ref(), url)
+    }
+
+    /// Resolves a Live page's address for `session_id` through the computer that owns the session.
+    pub(crate) fn resolve_session_visual_page_url(
+        &self,
+        session_id: TerminalSessionId,
+        url: &str,
+    ) -> ResolvedVisualPageUrl {
+        match self
+            .remote_project_for_terminal_target(GpuiEngineTerminalEventTarget::Agents(session_id))
+        {
+            Some(remote_project) => self.resolve_machine_visual_page_url(
+                &remote_project.remote_machine_id,
+                &remote_project.project_id,
+                url,
+            ),
+            None => ResolvedVisualPageUrl::Ready {
+                url: url.trim().to_string(),
+                remote_project: None,
+                remote: None,
+            },
+        }
+    }
+
     /// A chat page card's Open for the session `session_id`, where Settings > Chat > Open chat
     /// pages in says (`ChatPageOpenTarget`). A page a remote machine's session published lives on
     /// that machine's gxserver, so its address is resolved for the machine
-    /// (`gpui_remote_machine_url`) first; the open message then carries the machine
+    /// (`resolve_session_visual_page_url`) first; the open message then carries the machine
     /// (`remoteMachineId`, `remoteProjectId`) for the window's picture and its links.
     pub(crate) fn open_session_chat_visual_page(
         &mut self,
@@ -30,43 +129,34 @@ impl GhostexGpuiApp {
                 message["title"].as_str().unwrap_or_default(),
             );
         }
-        let Some(remote_project) = self
-            .remote_project_for_terminal_target(GpuiEngineTerminalEventTarget::Agents(session_id))
-        else {
-            self.open_resolved_visual_page(target, session_id, message, window, cx);
-            return;
-        };
-        let url = message["url"]
-            .as_str()
-            .unwrap_or_default()
-            .trim()
-            .to_string();
-        let Some(request_target) =
-            self.gpui_remote_gxserver_request_target(&remote_project.remote_machine_id)
-        else {
-            let machine = gpui_remote_machine_name_from_settings(&remote_project.remote_machine_id)
-                .unwrap_or_else(|| "the remote computer".to_string());
-            self.dispatch_gpui_app_modal_toast(
-                "warning",
-                "This page is on another computer",
-                &format!("Connect {machine} to open it."),
-                cx,
-            );
-            return;
-        };
-        match gpui_remote_machine_url(&url, &request_target) {
-            GpuiRemoteMachineUrl::Gxserver(url) => {
+        let url = message["url"].as_str().unwrap_or_default();
+        match self.resolve_session_visual_page_url(session_id, url) {
+            ResolvedVisualPageUrl::Ready {
+                url,
+                remote_project,
+                ..
+            } => {
                 let mut message = message.clone();
                 message["url"] = url.into();
-                message["remoteMachineId"] = remote_project.remote_machine_id.into();
-                message["remoteProjectId"] = remote_project.project_id.into();
+                if let Some(remote_project) = remote_project {
+                    message["remoteMachineId"] = remote_project.remote_machine_id.into();
+                    message["remoteProjectId"] = remote_project.project_id.into();
+                }
                 self.open_resolved_visual_page(target, session_id, &message, window, cx);
             }
-            GpuiRemoteMachineUrl::MachineLoopback => {
+            ResolvedVisualPageUrl::MachineLoopback {
+                url,
+                remote_project,
+            } => {
                 self.open_remote_machine_loopback_link(&url, remote_project, cx);
             }
-            GpuiRemoteMachineUrl::AsWritten => {
-                self.open_resolved_visual_page(target, session_id, message, window, cx)
+            ResolvedVisualPageUrl::Disconnected { machine_name } => {
+                self.dispatch_gpui_app_modal_toast(
+                    "warning",
+                    "This page is on another computer",
+                    &format!("Connect {machine_name} to open it."),
+                    cx,
+                );
             }
         }
     }
@@ -540,19 +630,20 @@ impl GhostexGpuiApp {
         url: &str,
         cx: &mut gpui::Context<Self>,
     ) {
-        let url = url.trim().to_string();
-        let remote_project = self
-            .remote_project_for_terminal_target(GpuiEngineTerminalEventTarget::Agents(session_id));
-        let url = match remote_project.and_then(|remote_project| {
-            self.gpui_remote_gxserver_request_target(&remote_project.remote_machine_id)
-        }) {
-            Some(target) => match gpui_remote_machine_url(&url, &target) {
-                GpuiRemoteMachineUrl::Gxserver(url) => url,
-                _ => url,
-            },
-            None => url,
-        };
-        self.export_visual_page_to_file(url, cx);
+        match self.resolve_session_visual_page_url(session_id, url) {
+            ResolvedVisualPageUrl::Ready { url, .. } => self.export_visual_page_to_file(url, cx),
+            ResolvedVisualPageUrl::MachineLoopback { url, .. } => {
+                self.export_visual_page_to_file(url, cx);
+            }
+            ResolvedVisualPageUrl::Disconnected { machine_name } => {
+                self.dispatch_gpui_app_modal_toast(
+                    "warning",
+                    "This page is on another computer",
+                    &format!("Connect {machine_name} to export it."),
+                    cx,
+                );
+            }
+        }
     }
 
     /// Export page: this computer's gxserver builds the exported file (`/api/exportVisualPage`
