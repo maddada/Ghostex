@@ -1006,8 +1006,9 @@ pub(crate) fn route_board_answer(
             return Ok(Some(json!({ "item": tag, "snoozedUntil": Value::Null })));
         }
         "restore" => {
-            // The Inbox's Undo of Not needed: the agent was going to be told with its next
-            // message; an undone Not needed is never told.
+            // Clear Inbox's Undo and Recent's Mark as unread: the to-do is open again. The agent
+            // was going to be told of a Not needed with its next message; an undone one is never
+            // told.
             let untold = dismissed_name(&record, &tag);
             let restored = record.restore(&tag);
             if restored {

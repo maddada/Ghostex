@@ -61,13 +61,6 @@ pub(crate) fn sidebar_agent_buttons_from_projects(projects: &[Value]) -> Value {
     sidebar_agent_buttons_from_state(&stored_agents, &stored_order)
 }
 
-/// Whether Cursor CLI's switch in Settings > Agents is on (its stored row, else its default),
-/// though it is no longer offered for new chats (agents/retired.rs).
-pub(crate) fn cursor_agent_turned_on(projects: &[Value]) -> bool {
-    let (stored_agents, _) = sidebar_agent_state_from_projects(projects);
-    is_sidebar_agent_enabled(&stored_agents, crate::agents::retired::CURSOR_AGENT_ID)
-}
-
 pub(super) fn sidebar_agent_state_from_projects(
     projects: &[Value],
 ) -> (Vec<StoredSidebarAgent>, Vec<String>) {

@@ -238,8 +238,16 @@ pub fn handle_with_ids(
             Vec::new()
         }
         // Seen on a page, Not needed on a to-do, and Clear Inbox for all of them at once: each
-        // leaves the Inbox as its own Dismiss would (the agent hears of it with its next message),
-        // and the press is kept for its Undo toast (`MarkAllReadUndo`, work_cards.rs `undoToast`).
+        // leaves the Inbox as its own Dismiss would (the agent hears of it with its next message).
+        // Only the bulk presses (Clear Inbox, the Statuses' Mark all read: `undo: true`) are kept
+        // for an Undo toast (`MarkAllReadUndo`, work_cards.rs `undoToast`); one row's Seen or Not
+        // needed shows none and comes back from Recent's Mark as unread (`MarkInboxUnread`).
+        //
+        // CDXC:Coordinators 2026-12-08 DECISION:
+        // User, of the "Marked 1 status seen · Undo" toast: "no need for this one. i want to be
+        // able to mark as unread from "recent" for everything there to bring them back to their
+        // original area tho". A single row's Seen or Not needed shows no toast. Supersedes the
+        // 2026-11-25 Q4918 toast on every press; Q4931's Undo on Clear Inbox stays.
         ActionKind::MarkAllInboxRead => {
             let list = |key: &str| -> Vec<String> {
                 action
@@ -288,7 +296,9 @@ pub fn handle_with_ids(
                     seen_statuses.push(id.clone());
                 }
             }
-            if pages.is_empty() && cleared_tags.is_empty() && seen_statuses.is_empty() {
+            if (pages.is_empty() && cleared_tags.is_empty() && seen_statuses.is_empty())
+                || !flag(action, "undo")
+            {
                 return effects;
             }
             let label = undo_label(pages.len() + seen_statuses.len(), cleared_tags.len());
@@ -301,6 +311,33 @@ pub fn handle_with_ids(
                 expires_at_ms: context.now_millis() + UNDO_TOAST_MS,
             });
             state.core.request_publish();
+            effects
+        }
+        // Recent's Mark as unread (`markUnread` on its row, extras/recent_answers.rs): the row goes
+        // back to the section it came from, unread, on every client.
+        ActionKind::MarkInboxUnread => {
+            let mut effects = Vec::new();
+            let page_id = text(action, "pageId").trim().to_string();
+            if !page_id.is_empty() {
+                effects.extend(crate::questions::later::mark_unread(state, &page_id));
+            }
+            let status_id = text(action, "statusId").trim().to_string();
+            if !status_id.is_empty() {
+                effects.extend(crate::extras::inbox_statuses::mark_note_seen(
+                    state,
+                    &status_id,
+                    false,
+                    next_request_id(),
+                ));
+            }
+            let tag = text(action, "todoTag").trim().to_string();
+            if !tag.is_empty() {
+                effects.push(crate::extras::needs_you::reopen(
+                    state,
+                    &tag,
+                    next_request_id(),
+                ));
+            }
             effects
         }
         // The toast's Undo: everything that press cleared comes back, and gxserver forgets the

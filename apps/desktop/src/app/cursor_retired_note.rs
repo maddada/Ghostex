@@ -2,8 +2,9 @@
 //!
 //! CDXC:AgentLauncher 2026-12-03 DECISION:
 //! The user, on the Cursor CLI page (Q5984 A, as drawn there): after the update a notice opens
-//! once, like the Canvas note, only for someone who used Cursor CLI or had it turned on with its
-//! CLI installed (gxserver decides, server/src/agents/retired.rs): "Cursor CLI is now Grok Build.
+//! once, like the Canvas note, only for someone who started a Cursor chat in Ghostex (gxserver
+//! decides, server/src/agents/retired.rs; narrowed on 2026-12-08 so a fresh install with only
+//! Cursor's CLI on the computer never sees it): "Cursor CLI is now Grok Build.
 //! Cursor's terminal agent is part of Grok Build now, so new chats start with Grok Build. Your open
 //! Cursor sessions keep running until you close them." with Close and Set up Grok Build, which
 //! opens Settings > Agents with Grok Build turned on. Once shown, gxserver keeps it from coming

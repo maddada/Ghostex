@@ -3,6 +3,15 @@
 ## Unreleased
 
 - **Shell startup warnings stay out of session titles:** lines a shell or shell add-on prints at startup (such as `[oh-my-zsh]` warnings) are ignored instead of replacing a session's title, on the computer, the web and the phone.
+- **No Grok Build note on a fresh install:** the note that Cursor CLI is now Grok Build, and Cursor CLI's row in Settings > Agents, show only to people who started a Cursor chat in Ghostex, not to everyone who has Cursor's command-line tool.
+- **Title Generation Agent shows Unavailable:** when the agent picked for titles is switched off, its menu in Settings > Agents now reads "Unavailable (<agent>)" with a hint to switch it on or pick another agent, instead of looking like a working choice.
+- **Mention a whole folder with @:** the @ list now offers folders as well as files, each with a folder icon, and the folder your text names comes first when it ends in a slash. Picking one puts the folder in your message. On the computer, the web and the phone.
+- **DevTools opens beside the page:** Toggle DevTools in the browser's ⋯ menu, and Inspect element, now open DevTools on the right of the page in the same pane instead of in a separate window. Drag the line between them to resize, and choose Toggle DevTools again to close it.
+- **Skills show which agents can see them:** in Settings > Integrations, each installed skill lists every agent on the computer (Claude Code, each Claude profile and account, Codex and the rest) with Installed or Can't see it, and Fix links the skill in for an agent that can't. Also on the phone's Edit machine screen.
+
+### 🍎 On the Mac
+
+- **The floating sidebar and chat's right edge line** now looks the same as the line around the work area, while it slides out and once it is open.
 
 ## 12.13.0 - 2026-12-08
 

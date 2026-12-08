@@ -383,7 +383,9 @@ impl NeedsYouRecord {
         true
     }
 
-    /// Restores a recently dismissed to-do back into `open` (Mark all read Undo, Q4685 A).
+    /// Restores a settled to-do back into `open`: a dismissed one (Clear Inbox's Undo, Q4685 A) and,
+    /// from the Inbox's Recent Mark as unread, an answered or done one too (gx-chat-core
+    /// extras/recent_answers.rs, CDXC:Coordinators 2026-12-08).
     pub(crate) fn restore(&mut self, tag: &str) -> bool {
         if self
             .open
@@ -392,11 +394,10 @@ impl NeedsYouRecord {
         {
             return false;
         }
-        let Some(index) = self
-            .settled
-            .iter()
-            .rposition(|item| item.tag.eq_ignore_ascii_case(tag) && item.outcome == "dismissed")
-        else {
+        let Some(index) = self.settled.iter().rposition(|item| {
+            item.tag.eq_ignore_ascii_case(tag)
+                && matches!(item.outcome.as_str(), "dismissed" | "answered" | "done")
+        }) else {
             return false;
         };
         let settled = self.settled.remove(index);

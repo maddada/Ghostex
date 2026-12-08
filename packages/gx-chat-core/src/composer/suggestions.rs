@@ -14,9 +14,9 @@ use crate::composer::slash_commands::{
 };
 use crate::composer::text::Utf16Text;
 use crate::composer::trigger::{
-    detect_composer_trigger, file_basename, file_directory, file_mention, filter_files,
-    filter_skills, is_command_entry, linked_skill_mention, skill_detail, ComposerTrigger, Skill,
-    TriggerKind,
+    detect_composer_trigger, file_mention, filter_files_and_folders, filter_skills,
+    is_command_entry, is_folder_path, linked_skill_mention, path_entry_directory, path_entry_name,
+    skill_detail, ComposerTrigger, Skill, TriggerKind,
 };
 use crate::transcript::session_mentions::{
     choice_detail, choice_mention, choices_span_computers, filter_session_choices, SessionChoice,
@@ -101,6 +101,10 @@ pub struct SuggestionRow {
     /// A `#` row's state word at the row's end (`Open`, `Merged`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state_label: Option<String>,
+    /// An `@` row that is a folder: the folder icon before its name and the word "Folder" at the
+    /// row's end (CDXC:SessionChat 2026-12-08 on `project_folders`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub folder: bool,
 }
 
 /// The popup as the renderer draws it, or absent when no list is open.
@@ -152,6 +156,9 @@ pub struct SuggestionSources {
     pub skills_error: Option<String>,
     /// `None` until a read has answered.
     pub files: Option<Vec<String>>,
+    /// The folders `files` passes through (`project_folders`), worked out once when the files
+    /// arrive.
+    pub folders: Vec<String>,
     pub files_loading: bool,
     /// The `+` list: every reachable agent session but this chat's, newest first
     /// (`session_choices`).
@@ -195,6 +202,7 @@ impl Default for SuggestionSources {
             skills_loading: true,
             skills_error: None,
             files: None,
+            folders: Vec::new(),
             files_loading: false,
             sessions: Vec::new(),
             messages: Vec::new(),
@@ -348,9 +356,9 @@ pub fn composer_suggestions(
         .as_ref()
         .filter(|trigger| trigger.kind == TriggerKind::Path)
         .map(|trigger| trigger.query.clone());
-    let files = sources.files.clone().unwrap_or_default();
+    let files = sources.files.as_deref().unwrap_or_default();
     let file_matches: Vec<String> = match &file_query {
-        Some(query) if !dismissed.file => filter_files(&files, query)
+        Some(query) if !dismissed.file => filter_files_and_folders(files, &sources.folders, query)
             .into_iter()
             .map(str::to_string)
             .collect(),
@@ -730,8 +738,8 @@ pub fn suggestion_popup(
             .iter()
             .map(|path| {
                 (
-                    file_basename(path).to_string(),
-                    file_directory(path).to_string(),
+                    path_entry_name(path).to_string(),
+                    path_entry_directory(path).to_string(),
                 )
             })
             .chain(
@@ -834,6 +842,11 @@ pub fn suggestion_popup(
                     state_label: pull_request(row_index).map(|choice| {
                         crate::composer::pull_requests::pull_request_state_label(choice).to_string()
                     }),
+                    folder: kind == SuggestionKind::File
+                        && matches
+                            .file_matches
+                            .get(row_index)
+                            .is_some_and(|path| is_folder_path(path)),
                 }
             })
             .collect(),
@@ -1076,6 +1089,7 @@ pub fn reply_mention_popup(
                         number: None,
                         state: None,
                         state_label: None,
+                        folder: false,
                     }
                 })
                 .collect();
@@ -1121,6 +1135,7 @@ pub fn reply_mention_popup(
                         number: None,
                         state: None,
                         state_label: None,
+                        folder: false,
                     }
                 })
                 .collect();
@@ -1178,6 +1193,7 @@ pub fn reply_mention_popup(
                         number: None,
                         state: None,
                         state_label: None,
+                        folder: false,
                     }
                 })
                 .collect();
