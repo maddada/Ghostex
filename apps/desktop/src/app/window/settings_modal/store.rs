@@ -1111,8 +1111,6 @@ impl SettingsStore {
                 .and_then(Value::as_str)
                 .and_then(SettingsTabId::from_id)
         });
-        // A plain open does not return to the hidden Security page (only a link that names it opens it).
-        let remembered = remembered;
         self.resolve_tab(remembered.unwrap_or(requested))
     }
 

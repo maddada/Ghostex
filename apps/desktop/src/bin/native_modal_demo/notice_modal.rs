@@ -1,6 +1,6 @@
 //! Preview host for the notice modal: every toast that used to carry a button, in the words the
 //! app raises it with. States: `approval-remote` (default, a plain Approve), `approval-local`,
-//! `approval-presence` (Settings > Security's switch on), `approval-pairing` (a computer joining,
+//! `approval-presence` (Settings > Permissions' switch on), `approval-pairing` (a computer joining,
 //! "Let m7-arch connect to M7-Desktop?"), `approval-link` (a server link, "Let m7-arch link its
 //! agents with this Mac?", opening with Deny focused; `GHOSTEX_NATIVE_MODAL_DEMO_KEYS=tab` shows
 //! Approve focused), `approval-phone` ("Add iPhone 17 to this Mac?"), `account`,
@@ -43,7 +43,7 @@ fn approval(id: &str, message: &str, asker: &str, computer: &str, hint: &str) ->
             ("Asked by".to_string(), asker.to_string()),
             ("Computer".to_string(), computer.to_string()),
         ],
-        // A plain Approve says nothing more; the hint shows only with Settings > Security's switch on.
+        // A plain Approve says nothing more; the hint shows only with Settings > Permissions' switch on.
         hint: (!hint.is_empty()).then(|| hint.to_string()),
         ..item(
             id,
@@ -71,7 +71,7 @@ fn case(state: &str) -> NoticeModalItem {
             "This computer",
             "",
         ),
-        // Settings > Security's "Require Touch ID or your password to approve" is on.
+        // Settings > Permissions' "Require Touch ID or your password to approve" is on.
         "approval-presence" => approval(
             "approval-presence",
             "Pair an iPhone that calls itself \"Mo's iPhone\". Approve only if the phone shows the same three words: harbor · koala · angle.",

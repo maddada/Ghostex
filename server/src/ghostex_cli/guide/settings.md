@@ -528,6 +528,19 @@ How to use this file:
 - **Hard limits** `autopilotHardLimits` (Settings UI row without a settings key; use `ghostex settings open`): Each off until you turn it on: push a branch, finish a release you asked for, push main, merge pull requests, delete outside the project, change files outside the project, post publicly. They count while Autopilot answers permission cards. Sign-ins, 2FA, identity checks and payments are never done.
 - **Allowed folders** `autopilotAllowedFolders` (Settings UI row without a settings key; use `ghostex settings open`): Folders outside the project where Autopilot may still change and delete files, such as the temporary folders a build tool leaves behind. Shown while Delete outside the project or Change files outside the project is off; Edit folders opens the list to add or remove them. Keys, logins and settings files stay protected inside them, and / or your home folder can't be added. Also ghostex autopilot allowed-folders list|add|remove.
 - **GitHub commands** `autopilotGhCommands` (Settings UI row without a settings key; use `ghostex settings open`): What Autopilot does with GitHub CLI (gh) commands that change something on GitHub: Allow all (the default), Check them with the supervisor, or Hold the risky ones. Also ghostex autopilot gh-commands allow-all|supervisor|hold-risky.
+### Approvals for this computer
+
+- **Approve with** `approvalsRequirePresence` (boolean, default false): One click: Approve on a card (a new phone or computer, a guest's message in Collab, an agent turning on Easy Connect) goes through at once. Touch ID or password: your computer asks for Touch ID, Windows Hello or your password first, and your phone for Face ID or your fingerprint. It applies to every device that approves for this computer.
+### What still asks
+
+- **What still asks** `stillAsks` (Settings UI row without a settings key; use `ghostex settings open`): What asks for an Approve on this computer: a phone or computer asking to pair, a Collab guest's message in Approve mode, and, when an agent asks, turning on Easy Connect, letting a device connect through it, sharing a chat or turning on Send mode. Everything else works without asking, and your own clicks never ask.
+### Ghostex in permission prompts
+
+- **Ghostex Server and Ghostex Sessions** `helperNames` (Settings UI row without a settings key; use `ghostex settings open`): The names macOS and Windows show when Ghostex's helpers ask for a permission. Ghostex Server is Ghostex's background service (your projects, phone and other computers). Ghostex Sessions keeps your terminals and agents running, and anything run in a session asks through it. Rows named zmx or gxserver in Privacy & Security are from Ghostex before 10.46 and can be removed. Keep Awake and Remote Login ask for your password in a dialog that names Ghostex. Only on macOS and Windows.
+### Security log
+
+- **Security log check** `securityLogCheck` (Settings UI row without a settings key; use `ghostex settings open`): Whether the security log is intact. Each entry is chained to the one before it, so an entry that was changed or removed after it was written shows here.
+- **Security log** `securityLog` (Settings UI row without a settings key; use `ghostex settings open`): Every sensitive action on this computer, newest first: pairing a phone, Easy Connect changes, sharing a chat in Collab, letting a connected computer's agents in, Autopilot answering an approval, and attempts to change settings only you can change. Each says who asked, when and how it ended. The important ones also show in the notification bell and on your paired phones: anything that opens this computer to other people or devices (turning on Collab, sharing a chat, pairing a phone, turning on or widening Easy Connect, letting a computer in), a new owner or approver key, a protection turned off, anything an agent, a phone, another computer or a Collab guest did, the same request refused three times, and an edited log. `ghostex security log` reads the same list.
 ## Autopilot (tab `autopilot`)
 
 ### Autopilot
@@ -982,21 +995,6 @@ How to use this file:
 ### Secrets agents ask for
 
 - **Private secret requests** `secretRequests` (Settings UI row without a settings key; use `ghostex settings open`): When an agent needs a password, API key or token, it asks in a private card above the chat box instead of in the chat. What you type goes to a private file only that agent's commands can read; it never appears in the chat or reaches the model. The card's Keep menu sets how long the file is kept: no expiry (the default), 1 week or 1 month. With a 1Password account added, you can answer with an op:// reference instead.
-## Security (tab `security`)
-
-### Approvals
-
-- **Approve with** `approvalsRequirePresence` (boolean, default false): One click: Approve on a card (a new phone or computer, a guest's message in Collab, an agent turning on Easy Connect) goes through at once. Touch ID or password: your computer asks for Touch ID, Windows Hello or your password first, and your phone for Face ID or your fingerprint. It applies to every device that approves for this computer.
-### What still asks
-
-- **What still asks** `stillAsks` (Settings UI row without a settings key; use `ghostex settings open`): What asks for an Approve on this computer: a phone or computer asking to pair, a Collab guest's message in Approve mode, and, when an agent asks, turning on Easy Connect, letting a device connect through it, sharing a chat or turning on Send mode. Everything else works without asking, and your own clicks never ask.
-### Ghostex in permission prompts
-
-- **Ghostex Server and Ghostex Sessions** `helperNames` (Settings UI row without a settings key; use `ghostex settings open`): The names macOS and Windows show when Ghostex's helpers ask for a permission. Ghostex Server is Ghostex's background service (your projects, phone and other computers). Ghostex Sessions keeps your terminals and agents running, and anything run in a session asks through it. Rows named zmx or gxserver in Privacy & Security are from Ghostex before 10.46 and can be removed. Keep Awake and Remote Login ask for your password in a dialog that names Ghostex. Only on macOS and Windows.
-### Log
-
-- **Security log check** `securityLogCheck` (Settings UI row without a settings key; use `ghostex settings open`): Whether the security log is intact. Each entry is chained to the one before it, so an entry that was changed or removed after it was written shows here.
-- **Security log** `securityLog` (Settings UI row without a settings key; use `ghostex settings open`): Every sensitive action on this computer, newest first: pairing a phone, Easy Connect changes, sharing a chat in Collab, letting a connected computer's agents in, Autopilot answering an approval, and attempts to change settings only you can change. Each says who asked, when and how it ended. The important ones also show in the notification bell and on your paired phones: anything that opens this computer to other people or devices (turning on Collab, sharing a chat, pairing a phone, turning on or widening Easy Connect, letting a computer in), a new owner or approver key, a protection turned off, anything an agent, a phone, another computer or a Collab guest did, the same request refused three times, and an edited log. `ghostex security log` reads the same list.
 ## Workspaces (tab `workspaces`)
 
 ### Workspaces

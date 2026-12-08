@@ -93,7 +93,6 @@ pub(crate) fn settings_tab_view(
         SettingsTabId::Collab => collab::collab_tab_view(store, cx),
         SettingsTabId::Sharing => sharing::sharing_tab_view(store, cx),
         SettingsTabId::Secrets => secrets::secrets_tab_view(store, window, cx),
-        SettingsTabId::Security => security::security_tab_view(store, cx),
         SettingsTabId::Workspaces => workspaces::workspaces_tab_view(store, cx),
         SettingsTabId::Connectors => connectors::connectors_tab_view(store, cx),
         SettingsTabId::Dictation => voice_agent::dictation_tab_view(store, window, cx),

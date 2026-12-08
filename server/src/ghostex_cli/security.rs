@@ -13,7 +13,7 @@ Ghostex records every sensitive action in a security log: pairing a phone, Easy 
 sharing a chat in Collab, letting a connected computer's agents in, Autopilot answering an
 approval, and attempts to change settings only you can change. Each entry says who asked, what,
 when and how it ended, and is chained to the one before it, so a changed or removed entry shows.
-Settings > Security shows the same list.
+Settings > Permissions shows the same list.
 
   ghostex security log               The newest 20 entries and whether the log is intact
   ghostex security log --last <n>    The newest <n> entries

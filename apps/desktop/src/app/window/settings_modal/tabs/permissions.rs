@@ -96,6 +96,9 @@ pub(crate) struct PermissionsTab {
     notice: Notice,
     overrides_open: bool,
     guardrails_open: bool,
+    /// Approvals for this computer and the security log, drawn below this page's own sections
+    /// (formerly Settings > Security; CDXC:Permissions 2026-12-08 in security.rs).
+    security: Entity<super::security::SecurityTab>,
     confirm_focus: FocusHandle,
     /// The Allowed folders dialog is open.
     allowed_folders_open: bool,
@@ -174,6 +177,8 @@ impl PermissionsTab {
             cx.notify();
         })
         .detach();
+        let security = super::security::security_sections(&store, cx);
+        cx.observe(&security, |_, _, cx| cx.notify()).detach();
         let mut page = Self {
             store,
             fields: FieldStates::default(),
@@ -184,6 +189,7 @@ impl PermissionsTab {
             notice: Notice::Closed,
             overrides_open: false,
             guardrails_open: false,
+            security,
             confirm_focus: cx.focus_handle(),
             allowed_folders_open: false,
             allowed_folders_note: None,
@@ -1295,6 +1301,10 @@ impl Render for PermissionsTab {
                 blocks.push(PageBlock::section("guardrails", section));
             }
         }
+        blocks.extend(
+            self.security
+                .update(cx, |security, cx| security.blocks(&p, cx)),
+        );
         let dialog = self.render_notice(&p, window, cx);
         let folders_dialog = self.render_allowed_folders(&p, window, cx);
         div()

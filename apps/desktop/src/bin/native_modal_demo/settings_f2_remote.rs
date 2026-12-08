@@ -375,7 +375,7 @@ pub(super) fn rpc(path: &str, params: &Value) -> Result<Value, String> {
                     .retain(|device| device.get("id").and_then(Value::as_str) != Some(id));
                 Ok(json!({ "devices": fixture.devices }))
             }
-            // Settings > Security's log (tabs/security.rs): 2,110 entries, the newest three listed
+            // Settings > Permissions' log (tabs/security.rs): 2,110 entries, the newest three listed
             // once it is unfolded (`limit` above 0). `GHOSTEX_NATIVE_MODAL_DEMO_SECURITY_LOG_BROKEN=1`
             // answers with a broken chain.
             "/api/securityLog" => {

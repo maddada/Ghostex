@@ -15,7 +15,7 @@
 //!
 //! - `Action::new(kind, summary)`: `kind` is a stable dotted id (`collab.share`, `pairing.pair`,
 //!   `easyConnect.allowList`, `computers.grant`, `autopilot.answer`, `settings.relax`); `summary`
-//!   is the plain sentence the user reads in Settings > Security, the bell and the phone's push.
+//!   is the plain sentence the user reads in Settings > Permissions, the bell and the phone's push.
 //!   `.target(..)` names the chat, device or computer it was about. The approvals thread's
 //!   sensitive-action enum converts into `Action` with `From`.
 //! - `Actor::current()` reads who made the HTTP request being served (set once per request in
@@ -25,10 +25,10 @@
 //!   log, and the action's own result stands.
 //!
 //! Reading: `/api/securityLog` (`entries` newest first and `check`, the chain verification),
-//! `ghostex security log`, and Settings > Security on the desktop.
+//! `ghostex security log`, and Settings > Permissions on the desktop.
 //!
 //! CDXC:Security 2026-11-08 DECISION:
-//! User (Q1724, GitHub #495): "Hash-chained log of sensitive actions + a notification for each." Each line carries the SHA-256 of the line before it, so editing, removing or reordering an entry breaks the chain from that line on and Settings > Security says so. gxserver also keeps the newest hash in memory, so a log cut short or rewritten while it runs is caught too.
+//! User (Q1724, GitHub #495): "Hash-chained log of sensitive actions + a notification for each." Each line carries the SHA-256 of the line before it, so editing, removing or reordering an entry breaks the chain from that line on and Settings > Permissions says so. gxserver also keeps the newest hash in memory, so a log cut short or rewritten while it runs is caught too.
 //! CDXC:Security 2026-11-08 WHY: agents run as the same user and can read and rewrite this file; a chain anyone can recompute does not stop a careful rewrite while gxserver is stopped. Sealing the newest hash with the owner key in the OS key store (the approvals thread's key) closes that; until then the log catches edits, deletions and any rewrite made while gxserver runs.
 
 mod caller;

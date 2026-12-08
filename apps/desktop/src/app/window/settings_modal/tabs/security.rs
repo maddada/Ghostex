@@ -1,10 +1,15 @@
-//! Settings > Security: this computer's security log (`/api/securityLog`, server/src/audit/),
-//! read when the page opens and every 10 seconds while it is the open page. The log is a fold whose
+//! The approvals and security log sections at the bottom of Settings > Permissions (formerly the
+//! Security page): Approvals for this computer, What still asks, Ghostex in permission prompts, and
+//! this computer's security log (`/api/securityLog`, server/src/audit/), read when Permissions
+//! opens and every 10 seconds while it is the open page. The log is a fold whose
 //! row says how many entries there are and whether the chain is intact; a broken chain is drawn as
 //! a warning with what broke, folded or not.
 //!
 //! CDXC:Security 2026-11-08 DECISION:
 //! User (Q1724, GitHub #495): an append-only, hash-chained log "in Settings > Security, and a notification for every sensitive action. Who (session, device), what, when; you notice in real time."
+//!
+//! CDXC:Permissions 2026-12-08 DECISION:
+//! User (Q795): merge Security into one Permissions page. These sections moved onto Permissions under their own heading (Approvals for this computer) below what agents may do, and the Security page left the rail; its `security` id opens Permissions (model.rs `from_id`). Supersedes the 2026-12-06 Open Permissions line that kept the two apart (Q711).
 //! SEE-ALSO: server/src/audit/ (the log and its check), packages/settings-catalog/src/pages/security.rs (its search rows), apps/desktop/src/app/gx_store/notifications/commands.rs (a security row in the bell opens this page).
 use super::super::super::native_modal_kit::hsla;
 use super::super::catalog::SettingOption;
@@ -16,13 +21,12 @@ use super::super::fields::{
     settings_segmented, static_note,
 };
 use super::super::model::SettingsTabId;
-use super::super::page::{PageBlock, settings_page};
+use super::super::page::PageBlock;
 use super::super::palette::SettingsPalette;
-use super::super::rail::{rail_pages, render_no_matches};
 use super::super::store::{SettingsStore, store_gxserver_rpc};
 use gpui::{
-    AnyElement, AnyView, App, AppContext as _, Context, Div, Entity, IntoElement,
-    ParentElement as _, Render, Styled as _, Task, Window, div, px,
+    AnyElement, App, AppContext as _, Context, Div, Entity, IntoElement, ParentElement as _,
+    Styled as _, Task, div, px,
 };
 use gpui_component::h_flex;
 use serde_json::{Value, json};
@@ -33,8 +37,12 @@ const REFRESH_EVERY: Duration = Duration::from_secs(10);
 const SHOWN_ENTRIES: u64 = 200;
 const LOG_DESCRIPTION: &str = "The important ones also show in the bell and on your paired phones.";
 
-pub(crate) fn security_tab_view(store: &Entity<SettingsStore>, cx: &mut App) -> AnyView {
-    cx.new(|cx| SecurityTab::new(store.clone(), cx)).into()
+/// The sections Settings > Permissions draws at its bottom (`SecurityTab::blocks`).
+pub(super) fn security_sections(
+    store: &Entity<SettingsStore>,
+    cx: &mut App,
+) -> Entity<SecurityTab> {
+    cx.new(|cx| SecurityTab::new(store.clone(), cx))
 }
 
 pub(crate) struct SecurityTab {
@@ -122,7 +130,7 @@ pub(crate) fn entry_detail(entry: &Value) -> String {
 impl SecurityTab {
     fn new(store: Entity<SettingsStore>, cx: &mut Context<Self>) -> Self {
         cx.observe(&store, |page: &mut Self, store, cx| {
-            let active = store.read(cx).active_tab() == SettingsTabId::Security;
+            let active = store.read(cx).active_tab() == SettingsTabId::Permissions;
             if active && !page.was_active {
                 page.reload(cx);
             }
@@ -133,7 +141,7 @@ impl SecurityTab {
         let refresh = cx.spawn(async move |page, cx| {
             loop {
                 let _ = page.update(cx, |page, cx| {
-                    if page.store.read(cx).active_tab() == SettingsTabId::Security {
+                    if page.store.read(cx).active_tab() == SettingsTabId::Permissions {
                         page.reload(cx);
                     }
                 });
@@ -185,36 +193,6 @@ impl SecurityTab {
             },
             cx,
         );
-    }
-
-    /// One line pointing at Settings > Permissions, where what agents may do without asking is.
-    fn permissions_link(&mut self, p: &SettingsPalette, cx: &mut Context<Self>) -> AnyElement {
-        let open = settings_button(
-            p,
-            "security-open-permissions",
-            "Open Permissions",
-            Some("modals/settings/arrow-up-right.svg"),
-            ButtonVariant::Outline,
-            false,
-            None,
-            |page: &mut Self, _window, cx| {
-                page.store.update(cx, |store, cx| {
-                    store.set_active_tab(SettingsTabId::Permissions, cx)
-                });
-            },
-            cx,
-        );
-        h_flex()
-            .w_full()
-            .gap(px(12.0))
-            .items_center()
-            .child(div().flex_1().min_w_0().child(static_note(
-                p,
-                "This page is about who can reach this computer. What agents may do without asking is on Settings > Permissions.",
-                false,
-            )))
-            .child(open)
-            .into_any_element()
     }
 
     /// "Approve with: One click / Touch ID or password" (`approvalsRequirePresence`, off by
@@ -274,7 +252,13 @@ impl SecurityTab {
             div().child(description).into_any_element(),
             Some(control),
         );
-        settings_section(p, "Approvals", None, None, vec![row])
+        settings_section(
+            p,
+            "Approvals for this computer",
+            Some("Who can reach this computer: phones and computers you pair, Easy Connect and Collab guests. Separate from what agents may do above.".into()),
+            None,
+            vec![row],
+        )
     }
 
     /*
@@ -349,13 +333,13 @@ impl SecurityTab {
             ));
         }
         if !open {
-            return settings_section(p, "Log", Some(LOG_DESCRIPTION.into()), None, rows);
+            return settings_section(p, "Security log", Some(LOG_DESCRIPTION.into()), None, rows);
         }
         let Some(entries) = self.entries.clone() else {
             if self.error.is_none() {
                 rows.push(settings_note_row(p, "Reading the security log\u{2026}"));
             }
-            return settings_section(p, "Log", Some(LOG_DESCRIPTION.into()), None, rows);
+            return settings_section(p, "Security log", Some(LOG_DESCRIPTION.into()), None, rows);
         };
         if entries.is_empty() {
             // In the row inset, as Secrets' notes are, not flush against the card's edges.
@@ -375,12 +359,12 @@ impl SecurityTab {
                 None,
             ));
         }
-        settings_section(p, "Log", Some(LOG_DESCRIPTION.into()), None, rows)
+        settings_section(p, "Security log", Some(LOG_DESCRIPTION.into()), None, rows)
     }
 
     /*
     CDXC:Security 2026-11-10 DECISION:
-    User (Q2173): Settings > Security shows "What still asks": a short read-only list of what asks for an Approve under today's rule, one line each in the app's own words, and one closing line that everything else works without asking. The lines are `ghostex_gx_protocol::approval::STILL_ASKS`, the same list gxserver's rule reads (server/src/security/policy.rs), so the page can't drift from the code.
+    User (Q2173): Settings > Security (since Q795 Settings > Permissions) shows "What still asks": a short read-only list of what asks for an Approve under today's rule, one line each in the app's own words, and one closing line that everything else works without asking. The lines are `ghostex_gx_protocol::approval::STILL_ASKS`, the same list gxserver's rule reads (server/src/security/policy.rs), so the page can't drift from the code.
     */
     /// "What still asks": one row per line of `approval::STILL_ASKS`, then the closing line.
     fn still_asks_section(&self, p: &SettingsPalette) -> Option<Div> {
@@ -397,7 +381,7 @@ impl SecurityTab {
     fn open_log_for_deep_link(&mut self, cx: &mut Context<Self>) {
         let pending = self.store.update(cx, |store, _| {
             store
-                .tracker(SettingsTabId::Security)
+                .tracker(SettingsTabId::Permissions)
                 .borrow()
                 .pending_scroll
                 .clone()
@@ -467,50 +451,39 @@ fn helper_names_section(p: &SettingsPalette) -> Option<Div> {
     settings_section(p, "Ghostex in permission prompts", None, None, rows)
 }
 
-impl Render for SecurityTab {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (p, search, matching) = {
-            let store = self.store.read(cx);
-            let matching: Vec<SettingsTabId> = if store.is_searching() {
-                rail_pages(store).into_iter().map(|page| page.tab).collect()
-            } else {
-                Vec::new()
-            };
-            (
-                store.palette(),
-                store.tab_search(SettingsTabId::Security),
-                matching,
-            )
+impl SecurityTab {
+    /// The sections, for the Permissions page: each shows while a search matches it, or always
+    /// with no search.
+    pub(super) fn blocks(&mut self, p: &SettingsPalette, cx: &mut Context<Self>) -> Vec<PageBlock> {
+        let search = self.store.read(cx).tab_search(SettingsTabId::Permissions);
+        let shown = |section: &str| {
+            let result = search.section(section);
+            !result.is_searching || result.has_visible()
         };
         let mut blocks: Vec<PageBlock> = Vec::new();
-        if search.tab.is_searching && !search.tab.has_visible() {
-            let store = self.store.clone();
-            blocks.push(PageBlock::plain(render_no_matches(
-                &p,
-                SettingsTabId::Security,
-                &matching,
-                move |tab, _window, cx| store.update(cx, |store, cx| store.set_active_tab(tab, cx)),
-            )));
-            return settings_page(&self.store, SettingsTabId::Security, &p, blocks, cx);
-        }
         self.open_log_for_deep_link(cx);
-        // CDXC:Permissions 2026-12-06 WHY: Security is where people look for agent permissions, but it only guards who can reach this computer (the user kept it separate, Q711), so its first line points at Settings > Permissions.
-        if !search.tab.is_searching {
-            blocks.push(PageBlock::plain(self.permissions_link(&p, cx)));
-        }
-        if let Some(section) = self.approvals_section(&p, cx) {
+        if shown("approvals")
+            && let Some(section) = self.approvals_section(p, cx)
+        {
             blocks.push(PageBlock::section("approvals", section));
         }
-        if let Some(section) = self.still_asks_section(&p) {
+        if shown("stillAsks")
+            && let Some(section) = self.still_asks_section(p)
+        {
             blocks.push(PageBlock::section("stillAsks", section));
         }
-        if let Some(section) = helper_names_section(&p) {
+        if shown("helperNames")
+            && let Some(section) = helper_names_section(p)
+        {
             blocks.push(PageBlock::section("helperNames", section));
+        }
+        if !shown("log") {
+            return blocks;
         }
         if self.log_open {
             if self.error.as_deref().is_some_and(is_service_unreachable) {
                 blocks.push(PageBlock::plain(service_unreachable_state(
-                    &p,
+                    p,
                     "security-unreachable",
                     |page: &mut Self, _window, cx| page.reload(cx),
                     cx,
@@ -522,7 +495,7 @@ impl Render for SecurityTab {
                 .filter(|error| !is_service_unreachable(error))
             {
                 let retry = settings_button(
-                    &p,
+                    p,
                     "security-retry",
                     "Try again",
                     Some("modals/settings/refresh.svg"),
@@ -537,14 +510,14 @@ impl Render for SecurityTab {
                         .w_full()
                         .gap(px(12.0))
                         .items_center()
-                        .child(div().flex_1().min_w_0().child(static_note(&p, error, true)))
+                        .child(div().flex_1().min_w_0().child(static_note(p, error, true)))
                         .child(retry),
                 ));
             }
         }
-        if let Some(section) = self.log_section(&p, cx) {
+        if let Some(section) = self.log_section(p, cx) {
             blocks.push(PageBlock::section("log", section));
         }
-        settings_page(&self.store, SettingsTabId::Security, &p, blocks, cx)
+        blocks
     }
 }

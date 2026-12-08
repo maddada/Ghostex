@@ -129,10 +129,10 @@ pub enum AsksWhen {
 
 /*
 CDXC:Security 2026-11-10 DECISION:
-User (Q2140 = B, then Q2173 for Settings > Security's "What still asks"): only what lets someone new in asks for an Approve. This list is the rule: gxserver's `SecurityState::skips_approval` (server/src/security/policy.rs) asks for exactly these actions and nothing else, and Settings > Security shows each line as written here, so the page can't drift from the code. Add or remove an action here and both follow.
+User (Q2140 = B, then Q2173 for Settings > Permissions' "What still asks"): only what lets someone new in asks for an Approve. This list is the rule: gxserver's `SecurityState::skips_approval` (server/src/security/policy.rs) asks for exactly these actions and nothing else, and Settings > Permissions shows each line as written here, so the page can't drift from the code. Add or remove an action here and both follow.
 */
 /// Every action that still asks for an Approve under option B, with when it asks and the line
-/// Settings > Security shows for it.
+/// Settings > Permissions shows for it.
 pub const STILL_ASKS: &[(SensitiveAction, AsksWhen, &str)] = &[
     (
         SensitiveAction::PairingApproveDevice,
@@ -307,7 +307,7 @@ pub fn expired_message(request: &ApprovalRequest) -> String {
     format!("This request expired. {again}")
 }
 
-/// An approver key as Settings > Security lists it.
+/// An approver key as Settings > Permissions lists it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ApproverKey {
