@@ -33,6 +33,15 @@ pub(super) async fn handle_http_request(
         .extensions()
         .get::<axum::extract::ConnectInfo<SocketAddr>>()
         .map(|info| info.0);
+    if let Some(key) = super::request_once::key_of(&request) {
+        let serve = CLIENT_ADDRESS.scope(client_address, async move {
+            match handle_http_request_inner(state, request).await {
+                Ok(response) => response,
+                Err(never) => match never {},
+            }
+        });
+        return Ok(super::request_once::answer_once(key, serve).await);
+    }
     CLIENT_ADDRESS
         .scope(client_address, handle_http_request_inner(state, request))
         .await
