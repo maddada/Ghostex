@@ -752,19 +752,73 @@ pub(super) fn browser_mcp_press_key(args: &Value, state: &mut McpState) -> CliRe
     }))
 }
 
+/// The layout size a screenshot asks for: both or neither of `width` and `height`.
+fn screenshot_layout_size(args: &Value) -> CliResult<Option<(u64, u64)>> {
+    let read = |key: &str| defined(args.get(key)).and_then(Value::as_u64);
+    match (read("width"), read("height")) {
+        (None, None) => Ok(None),
+        (Some(width), Some(height))
+            if (200..=4000).contains(&width) && (200..=4000).contains(&height) =>
+        {
+            Ok(Some((width, height)))
+        }
+        _ => Err(CliError::Other(
+            "Pass both width and height, each from 200 to 4000.".to_string(),
+        )),
+    }
+}
+
+/// CDXC:Browser 2026-12-09 DECISION:
+/// User (Q997 = "Screenshot tool takes a size", W115): agents were told to picture pages at
+/// 1650×962 and forced that size on the page through DevTools themselves, which on a page the user
+/// was looking at drew it past its box and out of the window. The tool now takes `width` and
+/// `height`: the page is laid out at that size (`Emulation.setDeviceMetricsOverride`), pictured,
+/// and given its own size back. The desktop hides a page on screen behind its latest picture while
+/// that happens (apps/desktop/src/cef/shell/agent_page_size.rs). Without a size the page is
+/// pictured as it is, as before.
 pub(super) fn browser_mcp_screenshot(args: &Value, state: &mut McpState) -> CliResult<Value> {
+    let size = screenshot_layout_size(args)?;
     let page = get_ghostex_cdp_client(args, state)?;
     let page_id = page_id_of(&page);
     client_call(state, &page_id, "Page.enable", json!({}))?;
+    if let Some((width, height)) = size {
+        client_call(
+            state,
+            &page_id,
+            "Emulation.setDeviceMetricsOverride",
+            json!({ "width": width, "height": height, "deviceScaleFactor": 0, "mobile": false }),
+        )?;
+        // Lets the page lay itself out at the new size (timers: a hidden page gets no frames).
+        let _ = evaluate_function(
+            state,
+            &page_id,
+            "function ghostexScreenshotSettle() { return new Promise((done) => setTimeout(() => done(true), 250)); }",
+            json!([]),
+        );
+    }
     let result = client_call(
         state,
         &page_id,
         "Page.captureScreenshot",
         json!({ "format": "png", "fromSurface": true }),
-    )?;
+    );
+    if size.is_some() {
+        client_call(
+            state,
+            &page_id,
+            "Emulation.clearDeviceMetricsOverride",
+            json!({}),
+        )?;
+    }
+    let result = result?;
+    let mut size_info = json!({ "encoding": "base64", "mimeType": "image/png" });
+    if let Some((width, height)) = size {
+        size_info["width"] = json!(width);
+        size_info["height"] = json!(height);
+    }
     Ok(json!({
         "data": result.get("data").cloned().unwrap_or(Value::Null),
         "page": cdp_page_summary(&page),
-        "size": { "encoding": "base64", "mimeType": "image/png" },
+        "size": size_info,
     }))
 }

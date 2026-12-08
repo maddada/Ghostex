@@ -235,8 +235,11 @@ pub(super) fn browser_mcp_tools() -> Value {
         },
         {
             "name": "ghostex_screenshot",
-            "description": "Capture the selected embedded browser viewport as a PNG image.",
-            "inputSchema": { "type": "object", "properties": props(json!({})) },
+            "description": "Capture the selected embedded browser page as a PNG image. Without width and height it pictures the page at its own size. With them (for example 1650 and 962) the page is laid out at that size for the picture and put back after; a page the user is looking at is hidden behind a picture of itself meanwhile, so never resize it any other way. Works on pages in the background: never bring a tab forward to picture it.",
+            "inputSchema": { "type": "object", "properties": props(json!({
+                "width": { "type": "integer", "minimum": 200, "maximum": 4000, "description": "Layout width in CSS pixels." },
+                "height": { "type": "integer", "minimum": 200, "maximum": 4000, "description": "Layout height in CSS pixels." },
+            })) },
         },
     ])
 }

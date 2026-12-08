@@ -130,6 +130,7 @@ impl GhostexGpuiApp {
                         session_id: Some(session.key.session_id.clone()),
                         external_url: None,
                         external_browser: None,
+                        background_open: None,
                         created_at: command.created_at.clone(),
                     };
                     self.show_gpui_switch_request_toast(session.key.machine.clone(), request, cx);

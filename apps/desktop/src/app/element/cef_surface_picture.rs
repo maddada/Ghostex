@@ -281,7 +281,10 @@ pub(super) fn paint_page_picture(
         surface.update(cx, |surface, cx| surface.ensure_picture_refresh(cx));
     }
     // `cover_bounds` also holds DevTools beside the page, which goes off screen with it.
-    let covered = page_cover::covered(cover_bounds, window);
+    // An agent resizing the page for a screenshot hides it behind its picture too
+    // (cef/shell/agent_page_size.rs).
+    let covered = page_cover::covered(cover_bounds, window)
+        | crate::cef::agent_holds_page_size(browser.identifier());
     let mut state = picture.borrow_mut();
     for old in state.retired.drain(..) {
         window.drop_image(old).ok();

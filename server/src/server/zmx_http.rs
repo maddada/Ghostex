@@ -882,6 +882,7 @@ pub(crate) async fn handle_renderer_command_http(
             payload.insert("userInitiated".to_string(), Value::Bool(true));
         }
     }
+    let background_toast_action = background_open.then(|| action.clone());
     let answer = if action == "updateSettingsPatch" {
         save_settings_patch(state, payload, timeout_ms).await
     } else {
@@ -901,6 +902,24 @@ pub(crate) async fn handle_renderer_command_http(
             url,
             answer.as_ref().map_err(|error| error.message.as_str()),
         );
+    }
+    // The page opened where the user isn't looking: say so (switch_requests.rs, Q996).
+    if let (Some(toast_action), Ok(result), Some((_, url))) =
+        (&background_toast_action, &answer, &logged_open)
+    {
+        if result.get("ok") == Some(&Value::Bool(true)) {
+            if let Some((caller_project_id, caller_session_id)) =
+                crate::switch_requests::caller_agent_session(state, caller)
+            {
+                crate::switch_requests::emit_background_open_toast(
+                    state,
+                    caller_project_id,
+                    caller_session_id,
+                    toast_action,
+                    url,
+                );
+            }
+        }
     }
     match answer {
         Ok(result) => routed_json(

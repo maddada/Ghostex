@@ -439,13 +439,18 @@ view from the strip.
   token. Chromium's
   remote DevTools port stays closed, so other programs on the computer cannot
   drive Ghostex's pages, unless Settings > Debugging > Show debug UI controls
-  was on when Ghostex started. When an agent opens a page, a toast asks first:
-  **Open** shows it, **Always** shows it and lets agents open pages without
-  asking from then on, and the **External browser** switch at the toast's left
-  (Cmd+Shift+E) sends Open, Always and later agent pages to your default
-  browser instead. The switch is Settings > Browser > Agents open pages in, and
-  Always is Let agents open and switch pages without asking, which only you can
-  turn on. The phone's toast has the same switch and Always.
+  was on when Ghostex started. When an agent opens a page in the Browser, it
+  opens in a tab of the agent's project without switching you to it, and a
+  toast says which site opened in which project, with **Show** to bring it
+  forward. When an agent takes a screenshot of a page you are looking at at a
+  set size, the page is hidden behind a picture of itself meanwhile, so it
+  never changes size in front of you. When Settings > Browser > Agents open
+  pages in is your default browser, an agent's page asks first with a toast:
+  **Open** opens it there, **Always** also lets agents open pages there without
+  asking from then on (Let agents open and switch pages without asking, which
+  only you can turn on), and the **External browser** switch at the toast's
+  left (Cmd+Shift+E) sends it to Ghostex's Browser instead when turned off. The
+  phone's toast has the same switch and Always.
   **Lend to Agent** (the robot button in the Browser toolbar) hands the tab you
   are looking at to one running coordinator or main agent of the tab's project
   (never a coordinator's worker): pick it from the list, and a message in that
@@ -9880,7 +9885,7 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   An agent can open an installed, enabled extension's view in the side panel of its
   project, for example a phone mirror when it starts testing on a device:
   `ghostex extensions open <id>` (or `--session <ref>` for another session's project).
-  It opens the way an agent's Browser page does: unless you let agents open pages
+  It asks first: unless you let agents open pages
   without asking (Settings > Browser, or Always on the toast), you get a toast with
   Open and Always first, and `--background` only adds the view's tab without showing
   it. A view already in front needs nothing, and your own terminal opens it at once.

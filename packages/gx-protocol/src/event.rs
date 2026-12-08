@@ -205,6 +205,11 @@ pub struct SwitchRequest {
     /// from older servers and on other toasts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub external_browser: Option<bool>,
+    /// The toast only tells the user that an agent opened a page in the background (its Show
+    /// brings that tab forward), so it gets no Always and no External browser switch (W115).
+    /// Absent from older servers and on other toasts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background_open: Option<bool>,
     #[serde(default, deserialize_with = "crate::de::null_as_default")]
     pub created_at: String,
 }

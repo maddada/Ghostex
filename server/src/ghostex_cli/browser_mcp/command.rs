@@ -282,7 +282,7 @@ fn browser_usage() -> String {
         ),
         format_help_command(
             "ghostex_screenshot",
-            "Capture a PNG screenshot as base64 MCP image content",
+            "Capture a PNG screenshot as base64 MCP image content (width/height lay the page out at that size for the picture)",
         ),
     ]
     .join("\n");
@@ -317,8 +317,7 @@ Tab reuse:
   When a pane is reused for a different URL on the same origin, Ghostex focuses that pane and navigates it instead of creating another tab.
 
 Opening in the background:
-  An agent's plain browser open waits for the user to click Switch on a toast, because an agent never changes what the user is looking at.
-  Pass --background (or use the ghostex_open_page tool) to open or reuse the page in a tab of your own project without showing it, focusing it or asking: it opens at once and the tools can drive it.
+  An agent's browser open always opens or reuses the page in a tab of your own project without showing it or focusing it, with or without --background (or the ghostex_open_page tool): it opens at once and the tools can drive it, and the user gets a toast naming the site and project, with Show.
   A background open always goes to your own session's project, whatever project flags it names. The user sees the tab in that project's Browser when they look.
   After creating or selecting a page, keep the returned session id and the MCP page id from ghostex_list_pages; pass --target <pageId> to gx browser mcp or call ghostex_select_page before follow-up actions.
 
@@ -339,6 +338,7 @@ Recommended agent workflow:
      ghostex_click clicks like a person, with the mouse at the element's centre, and falls back to a script click when something covers the element; its answer says which ("method": "mouse" or "script").
      For a file upload field use ghostex_set_input_files with absolute paths; clicking it never opens a file chooser.
   5. Use ghostex_screenshot for visual proof and ghostex_evaluate for focused inspection.
+     It pictures background pages as they are: never bring a tab forward to picture it. For a set size pass width and height (e.g. 1650 and 962); never resize the page any other way, since the user may be looking at it.
 
 Connection details:
   The MCP server reaches Ghostex's embedded CEF pages through the local gxserver, with its token.

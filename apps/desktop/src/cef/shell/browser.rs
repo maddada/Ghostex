@@ -626,6 +626,10 @@ impl CefBrowser {
             return;
         }
         self.covered.set(covered);
+        note_page_view_on_screen(
+            self.identifier(),
+            !covered && self.last_visible.get() == Some(true),
+        );
         self.sync_dev_tools_shown();
         // Off screen anyway: `set_visible(true)` shows it unless it is still covered.
         if self.last_visible.get() != Some(true) {
@@ -674,6 +678,7 @@ impl CefBrowser {
         set_cef_native_view_hidden(native_view, !visible);
         platform::set_native_view_visible(native_view, visible && !self.covered.get());
         self.last_visible.set(Some(visible));
+        note_page_view_on_screen(self.identifier(), visible && !self.covered.get());
         if visible {
             release_held_download(native_view);
         }

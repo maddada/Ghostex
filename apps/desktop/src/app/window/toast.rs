@@ -1016,8 +1016,10 @@ impl GpuiAppToastWindow {
             .get("requester")
             .and_then(|value| value.as_str())
             == Some("extension");
+        // A background open's toast only says where the page went (W115, Q996): nothing to allow.
         let always_button = (sr.machine_id.is_none()
             && !extension_asks
+            && sr.request.background_open != Some(true)
             && matches!(
                 sr.request.action.as_str(),
                 "openBrowser" | "openBrowserPane" | "openExtensionView"

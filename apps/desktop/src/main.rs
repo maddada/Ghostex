@@ -426,6 +426,20 @@ fn main() {
         crate::app::helpers::install_tooltip_backdrop(cx);
         // A tooltip with no room beside a web page covers it (element/page_cover.rs).
         crate::app::element::page_cover::install_tooltip_cover(cx);
+        // An agent resizing a page on screen hides it behind its picture (cef/shell/agent_page_size.rs).
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        {
+            let async_cx = cx.to_async();
+            let foreground = cx.foreground_executor().clone();
+            cef::set_agent_page_size_redraw(Box::new(move || {
+                let mut async_cx = async_cx.clone();
+                foreground
+                    .spawn(async move {
+                        let _ = async_cx.update(|cx| cx.refresh_windows());
+                    })
+                    .detach();
+            }));
+        }
         // Every text field's right-click menu is Ghostex's own (window/text_field_menu.rs).
         crate::app::window::text_field_menu::install(cx);
         crate::app::native_docs::grammars::register();

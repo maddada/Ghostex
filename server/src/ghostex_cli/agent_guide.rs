@@ -25,7 +25,7 @@ Show things in the chat (use these names with the user; older words mean the sam
 
 Open a page you built (a site or app preview)
 {browser}
-- Ghostex browser: `ghostex browser open <url>` opens or reuses a project Browser tab; to drive it (snapshot, console, click, fill, screenshot) read `ghostex browser --help`.
+- Ghostex browser: `ghostex browser open <url>` opens or reuses a tab of your project in the background (the user gets a toast and is never switched to it); to drive it (snapshot, console, click, fill, screenshot, which takes a width and height) read `ghostex browser --help`.
 - Their default browser: the system opener (open, xdg-open or start).
 - If the Ghostex browser fails, say why; don't switch browsers unasked.
 

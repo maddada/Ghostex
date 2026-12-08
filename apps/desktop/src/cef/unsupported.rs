@@ -424,3 +424,8 @@ pub(crate) fn move_native_views_between_windows(
     _to: *mut std::ffi::c_void,
 ) {
 }
+
+/// No CEF pages here, so no agent holds a page's size (cef/shell/agent_page_size.rs).
+pub fn agent_holds_page_size(_browser_id: i32) -> bool {
+    false
+}
