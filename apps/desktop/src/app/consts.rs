@@ -84,12 +84,19 @@ pub(crate) const SIDEBAR_DIVIDER_WIDTH: f32 = 1.0;
 /// The window frame's lines in dark mode: #1C1E21 with no saturation.
 ///
 /// CDXC:Workarea 2026-12-08 DECISION:
-/// User, of the line along the window's top, the line beside the sidebar's menu button and the line round the work area and chat, measured at #1C1E21, #16191B and #2B2B2B: "please make them same color. please remove transparency from these lines so they have consistent color. i like this one #1C1E21 but make it 0 saturation." Every frame line Ghostex draws (the work area card's border, the floating sidebar's edge and border, the rail's divider beside the docked sidebar, the Linux window's frame) takes one opaque colour, #1E1E1E in dark mode and #E5E5E5 in light mode (what the light divider showed over the light work area), under glass, art and opaque themes alike, so it looks the same whatever lies behind it. The Dividers theme role (6% ink in every built-in theme) no longer paints these lines; it still paints the lines between panes. Supersedes, for these lines, the faint see-through glass divider (CDXC:Theming 2026-09-23 on `glass_divider`) and the card's 6% ink border (CDXC:Workarea 2026-11-05 on `WORK_AREA_FRAME_MARGIN`). The line along the macOS window's top is macOS's own edge, which Ghostex does not draw.
+/// User, of the line along the window's top, the line beside the sidebar's menu button and the line round the work area and chat, measured at #1C1E21, #16191B and #2B2B2B: "please make them same color. please remove transparency from these lines so they have consistent color. i like this one #1C1E21 but make it 0 saturation." Every frame line Ghostex draws (the work area card's border, the floating sidebar's edge and border, the rail's divider beside the docked sidebar, the Linux window's frame) takes one opaque colour, #1E1E1E in dark mode and #E5E5E5 in light mode (what the light divider showed over the light work area), under glass, art and opaque themes alike, so it looks the same whatever lies behind it. The Dividers theme role (6% ink in every built-in theme) no longer paints these lines; it still paints the lines between panes. Supersedes, for these lines, the faint see-through glass divider (CDXC:Theming 2026-09-23 on `glass_divider`) and the card's 6% ink border (CDXC:Workarea 2026-11-05 on `WORK_AREA_FRAME_MARGIN`). Asked whether the line along the macOS window's top, which macOS draws itself, should stay or be matched (Q972), the user chose "Try to match it": Ghostex paints `FRAME_LINE_MAC_TOP_UNDERLAY_RGB` under it.
 /// SEE-ALSO: `work_area_frame_border_color` in helpers/work_area_frame.rs, and its web stand-in in apps/gpui-web/src/app/helpers/web.rs.
 pub(crate) const FRAME_LINE_DARK_RGB: u32 = 0x1e1e1e;
 
 /// The window frame's lines in light mode (`FRAME_LINE_DARK_RGB`).
 pub(crate) const FRAME_LINE_LIGHT_RGB: u32 = 0xe5e5e5;
+
+/// macOS, dark mode, outside full screen: the colour of the window's top point row, under the
+/// light edge line macOS draws over it, so the two mix to about `FRAME_LINE_DARK_RGB`.
+///
+/// CDXC:Workarea 2026-12-09 WHY:
+/// macOS draws its line over the window's own top row as white at about 8.5% (measured on the user's picture: #1D1F21 over #06080B and #1F2023 over #0B0D10, 8% to 9%), so Ghostex cannot make it opaque, only choose what lies under it. Neutral #090909 under 8.5% white comes out at #1E1E1E (#1D1D1D to #1F1F1F across the measured range) over glass, art and opaque themes alike. Light mode and full screen get no such line from macOS, so they paint nothing there.
+pub(crate) const FRAME_LINE_MAC_TOP_UNDERLAY_RGB: u32 = 0x090909;
 
 /// How far a rail's invisible grab strip reaches into each neighbouring pane.
 pub(crate) const RESIZE_RAIL_GRAB_REACH: f32 = 4.0;
