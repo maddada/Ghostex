@@ -327,7 +327,7 @@ settings open` when helpful and explain what to click; never try to approve them
 - Connecting computers and their agent access: Settings > Computers.
 - Turning Autopilot on, what it covers, answering approvals or its hard limits:
   Settings > Autopilot.
-- Security settings, approver keys and the security log: Settings > Permissions.
+- Approval settings, approver keys and the activity log: Settings > Permissions.
 - Installing extensions, agents or updates, and turning GBots on or off:
   Settings > Extensions (and the app's update banner).
 <!-- gbots -->
