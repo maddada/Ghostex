@@ -12,7 +12,7 @@ use crate::{
 use super::{
     serve::VISUAL_PAGE_ROUTE_PREFIX,
     store::{
-        clip_chars, note_awaits_seen, note_thread_origin, read_page, read_record, write_page,
+        clip_chars, note_awaits_seen, note_thread_origin, read_record, write_page,
         VISUAL_PAGE_MAX_BYTES, VISUAL_PAGE_TITLE_MAX_CHARS,
     },
 };
@@ -29,7 +29,7 @@ pub(crate) const PUBLISH_VISUAL_PAGE_BODY_LIMIT_BYTES: usize =
 /// seen.
 ///
 /// CDXC:SessionChat 2026-11-11 DECISION:
-/// User, of the dock above the chat box that lists what needs him: "and if it's just a page that i can look at (doesn't have questions) then still show it but i need to scroll to bottom and reply with Mark as read and should have area to reply on the document of course". `ghostex show` sends `awaitsSeen: true` for a page with no `<gx-questions>` and no `ghostex.submit` of its own, and prints `"awaitsSeen": true` in its block. The kit then ends the page with a reply box and Mark as read (kit.rs `SEEN_FOOTER`), which posts `{"seen": true, "reply": …}` through the page's answers route, so gxserver stores it and tells the publishing agent as it does a page's answers. Until then the chat counts the page as waiting (packages/gx-chat-core/src/transcript/open_questions.rs) and the page window's hidden tab shows its dot (`page_questions_left`). Only pages published from now on carry the mark: a page published before it has no `awaitsSeen` on its record or its block, so it neither shows the footer nor waits in the dock. Older apps and phones read neither field and treat the page as before.
+/// User, of the dock above the chat box that lists what needs him: "and if it's just a page that i can look at (doesn't have questions) then still show it but i need to scroll to bottom and reply with Mark as read and should have area to reply on the document of course". `ghostex show` sends `awaitsSeen: true` for a page with no `<gx-questions>` and no `ghostex.submit` of its own, and prints `"awaitsSeen": true` in its block. The kit then ends the page with a reply box and Mark as read (kit.rs `SEEN_FOOTER`), which posts `{"seen": true, "reply": …}` through the page's answers route, so gxserver stores it and tells the publishing agent as it does a page's answers. Until then the chat counts the page as waiting (packages/gx-chat-core/src/transcript/open_questions.rs) and the page window's hidden tab shows its dot (questions.rs `questions_left_in`). Only pages published from now on carry the mark: a page published before it has no `awaitsSeen` on its record or its block, so it neither shows the footer nor waits in the dock. Older apps and phones read neither field and treat the page as before.
 pub(crate) fn handle_publish_visual_page_http(
     state: &Arc<AppState>,
     endpoint_path: String,
@@ -628,10 +628,7 @@ pub(crate) fn published_page_summary(
     if project.as_deref() != Some(project_id) || session.as_deref() != Some(session_id) {
         return None;
     }
-    let html = read_page(gxserver_state_dir, id)
-        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-        .unwrap_or_default();
-    let tags = super::questions::page_tags(&html);
+    let tags = super::questions::stored_page_tags(gxserver_state_dir, id);
     let title = record
         .get("title")
         .and_then(Value::as_str)

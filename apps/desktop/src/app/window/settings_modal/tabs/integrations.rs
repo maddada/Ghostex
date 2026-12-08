@@ -288,6 +288,17 @@ fn trycua_repository() -> (String, String) {
     )
 }
 
+/// What the Fast Computer & Browser Use row always shows under its name: how to start it, and
+/// what it costs.
+///
+/// CDXC:Extensions 2026-12-08 DECISION:
+/// User picked "How-to and cost line on the card and the Boost" (Q839): the row says how to start Computer use and that it uses many tokens, and the Computer use Boost's description carries the same cost line. Cua Driver reads the window (its accessibility tree, often with a screenshot) to choose and check its steps, while the two browser Boosts read pages as text, which is why they are named as the cheaper way for websites.
+/// SEE-ALSO: packages/gx-chat-core/src/extras/boosts.rs (`computer-use`), packages/gx-chat-core/tips/new-chat-tips.json (`use-ghostex-computer-use-skill`).
+const TRYCUA_HOW_TO_AND_COST: [&str; 2] = [
+    "To use it, add the Computer use Boost to a chat message (or type * and pick it), then say what to do.",
+    "It reads the screen, often with a screenshot, to choose and check each step, so it uses many more tokens than usual. For a website, Browser use or Embedded Browser use reads the page as text and usually costs less.",
+];
+
 /// `GHOSTEX_TRYCUA_PRODUCT_NAME`.
 fn trycua_name() -> String {
     let name = settings_catalog().text(SKILLS_MODULE, "GHOSTEX_TRYCUA_PRODUCT_NAME");
@@ -510,6 +521,20 @@ fn integration_row(
     title: RowTitle,
     controls: Vec<AnyElement>,
 ) -> AnyElement {
+    integration_row_with_notes(p, id, status, icon, title, &[], controls)
+}
+
+/// [`integration_row`] with quiet lines under the title that stay visible, for what a user must
+/// know before using the tool, which the hover-only description would hide.
+fn integration_row_with_notes(
+    p: &SettingsPalette,
+    id: &str,
+    status: Option<ListItemStatus>,
+    icon: Option<&'static str>,
+    title: RowTitle,
+    notes: &[&'static str],
+    controls: Vec<AnyElement>,
+) -> AnyElement {
     let group: SharedString = format!("integration-row-{id}").into();
     let label_line = h_flex()
         .min_w_0()
@@ -596,7 +621,20 @@ fn integration_row(
                 .justify_center()
                 .child(settings_icon(icon, 18.0, p.muted))
         }))
-        .child(div().flex_1().min_w_0().child(label_line))
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .gap(px(4.0))
+                .child(label_line)
+                .children(notes.iter().map(|note| {
+                    div()
+                        .text_size(px(12.0))
+                        .line_height(px(16.0))
+                        .text_color(hsla(p.muted))
+                        .child(tr_text(*note))
+                })),
+        )
         .when(!controls.is_empty(), |this| {
             this.child(
                 h_flex()
@@ -1010,7 +1048,7 @@ impl IntegrationsTab {
         } else {
             String::new()
         };
-        rows.push(integration_row(
+        rows.push(integration_row_with_notes(
             p,
             "trycua",
             Some(if checking {
@@ -1025,11 +1063,12 @@ impl IntegrationsTab {
                 link: Some(self.trycua_repository_link(p, cx)),
                 label: name.clone(),
                 description: format!(
-                    "{installed_prefix}{name} is Trycua's open-source driver that lets any agent control your machine and browsers: clicking, typing, and seeing what is on screen. Its Cua Driver skill teaches agents the driver's commands, and Ghostex Computer Use and Ghostex Browser Use add Ghostex's own guidance on top."
+                    "{installed_prefix}{name} is Trycua's open-source driver that lets any agent control your machine and browsers: clicking, typing, and seeing what is on screen. Its cua-driver skill teaches agents the driver's commands."
                 ),
                 badge: None,
                 pill: None,
             },
+            &TRYCUA_HOW_TO_AND_COST,
             controls,
         ));
         if let Some(detail) = job.detail.clone() {

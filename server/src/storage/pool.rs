@@ -1,4 +1,5 @@
 use std::{
+    collections::HashSet,
     ops::{Deref, DerefMut},
     path::{Path, PathBuf},
     sync::Mutex,
@@ -15,11 +16,12 @@ pub(super) const DEFAULT_BUSY_TIMEOUT: Duration = Duration::from_millis(5_000);
 
 /// Open connections kept for reuse. Further concurrent borrowers open their own connection, which is closed when they drop it.
 ///
-/// CDXC:ServerDaemon 2026-11-26 WHY: with 6, busy moments (the supervisor's tick, the sweeps and
+/// CDXC:ServerDaemon 2026-12-08 WHY: 16 still overflowed under load (a live Linux gxserver held 103 state.db descriptors, each extra borrower opening and closing its own connection, whose descriptor SQLite keeps until no lock is held on the file), so the pool keeps up to 40. Earlier (2026-11-26):
+/// with 6, busy moments (the supervisor's tick, the sweeps and
 /// HTTP requests at once) borrowed more than were idle, so each extra borrower opened a fresh
 /// connection, ran its PRAGMAs and reparsed the whole schema, then closed it: 8.5% of gxserver's
 /// CPU in one sample on the profiled Mac. 16 keeps those warm for a few MB of page cache.
-const POOLED_CONNECTIONS_MAX_IDLE: usize = 16;
+const POOLED_CONNECTIONS_MAX_IDLE: usize = 40;
 
 /// Room for every hot statement the repositories prepare with `prepare_cached`.
 const POOLED_STATEMENT_CACHE_CAPACITY: usize = 64;
@@ -124,17 +126,37 @@ pub(super) fn borrow_gxserver_database(
     })
 }
 
-/// A plain connection with the state.db PRAGMAs. A busy timeout, when given, is applied before the PRAGMAs so they wait for a concurrent writer as well.
+/// state.db files this process already switched to WAL. WAL mode is stored in the database file, so later connections skip the `journal_mode` PRAGMA, which needs a lock and could fail with SQLITE_BUSY while another connection writes.
+static WAL_CONFIRMED: Mutex<Option<HashSet<PathBuf>>> = Mutex::new(None);
+
+/// A plain connection with the state.db PRAGMAs. The busy wait (the caller's timeout, or the fair default) is installed before the PRAGMAs so they wait for a concurrent writer as well.
 pub(super) fn open_unpooled_gxserver_database(
     path: &Path,
     busy_timeout: Option<Duration>,
 ) -> Result<Connection> {
-    let db = Connection::open(path).with_context(|| format!("open {}", path.display()))?;
-    if let Some(busy_timeout) = busy_timeout {
-        db.busy_timeout(busy_timeout)?;
+    let mut db = Connection::open(path).with_context(|| format!("open {}", path.display()))?;
+    match busy_timeout {
+        Some(busy_timeout) => db.busy_timeout(busy_timeout)?,
+        None => db.busy_handler(Some(super::fair_busy::busy))?,
     }
     db.pragma_update(None, "foreign_keys", "ON")?;
-    db.pragma_update(None, "journal_mode", "WAL")?;
+    let wal_confirmed = WAL_CONFIRMED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .as_ref()
+        .is_some_and(|confirmed| confirmed.contains(path));
+    if !wal_confirmed {
+        let mode: String = db.query_row("PRAGMA journal_mode=WAL", [], |row| row.get(0))?;
+        if mode.eq_ignore_ascii_case("wal") {
+            WAL_CONFIRMED
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .get_or_insert_with(HashSet::new)
+                .insert(path.to_path_buf());
+        }
+    }
     apply_wal_durability(&db)?;
+    // A turn the PRAGMAs took in the busy queue ends here, not when the connection is first used.
+    super::fair_busy::release_current_thread();
     Ok(db)
 }

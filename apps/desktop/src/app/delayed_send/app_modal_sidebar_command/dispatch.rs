@@ -317,6 +317,20 @@ impl GhostexGpuiApp {
                     );
                 }
             }
+            // Settings > Agents' Skills button: the Agents Hub on that agent's Agent Sync card
+            // (window/settings_modal/tabs/agents/skills.rs). Settings stays open beside it.
+            "openAgentSyncAgent" => {
+                if let Some(agent) = command
+                    .get("agentId")
+                    .and_then(serde_json::Value::as_str)
+                    .filter(|agent| !agent.is_empty())
+                {
+                    self.open_gpui_agents_hub_modal(
+                        &serde_json::json!({ "initialTab": "sync", "initialAgent": agent }),
+                        cx,
+                    );
+                }
+            }
             // Settings > Workspaces' "Open file" for per-workspace instructions Markdown files.
             "openWorkspaceInstructionsFile" => {
                 if let Some(raw_path) = command.get("path").and_then(serde_json::Value::as_str) {

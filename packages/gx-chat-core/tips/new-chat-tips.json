@@ -327,7 +327,7 @@
       "id": "use-ghostex-computer-use-skill",
       "icon": "device-desktop",
       "title": "Let agents use your apps",
-      "body": "Install Fast Computer & Browser Use in Settings > Integrations, then ask for /cua-driver."
+      "body": "Install Fast Computer & Browser Use in Settings > Integrations, then add the Computer use Boost (type *). It uses many tokens."
     },
     {
       "id": "use-ghostex-embedded-browser-use-skill",

@@ -9,6 +9,11 @@
 //! CDXC:Autopilot 2026-11-10 DECISION:
 //! User: "just say 'Autopilot is on/off' for this tooltip for the pill above the composer". The pill's tooltip (its `ariaLabel`) is just "Autopilot is on" or "Autopilot is off"; a session's own switch says "Autopilot is on for this session" or "... off for this session", and the offline one "Autopilot is waiting for the network". No summary sentence, no "Opens its menu".
 //!
+//! CDXC:Autopilot 2026-12-08 DECISION:
+//! Q831 "Use the longer lines" supersedes the 2026-11-10 short tooltip: the pill's hover text (its
+//! `hint`) says what Autopilot does and how to turn it off, so a new user learns it from the pill.
+//! The `ariaLabel` stays the short "Autopilot is on/off" for screen readers.
+//!
 //! CDXC:Autopilot 2026-11-07 DECISION:
 //! User: Autopilot lives "in the coordinator chat (a switch/pill there)", and "add the pills for all sessions when this feature is enabled so it can be disabled on a session". The switch flips at once; gxserver saves it (`/api/autopilot`), and a refusal flips it back with a toast. (The click that flipped it is superseded by the next decision.)
 //!
@@ -52,7 +57,7 @@ fn is_coordinator(state: &ChatState) -> bool {
 /// Autopilot is on. `None` before gxserver said anything, or on an older gxserver.
 pub fn pill(state: &ChatState) -> Option<ChatPill> {
     let on = flag(state, "on")?;
-    let (checked, aria_label, toggle_label) = if is_coordinator(state) {
+    let (checked, aria_label, toggle_label, hint) = if is_coordinator(state) {
         (
             on,
             if on {
@@ -64,6 +69,11 @@ pub fn pill(state: &ChatState) -> Option<ChatPill> {
                 "Turn Autopilot off"
             } else {
                 "Turn Autopilot on"
+            },
+            if on {
+                "Autopilot approves your agents' requests and continues them when they stop. Click to turn it off or open its settings."
+            } else {
+                "Autopilot is off. Turn it on to approve requests and continue agents for you."
             },
         )
     } else {
@@ -83,6 +93,11 @@ pub fn pill(state: &ChatState) -> Option<ChatPill> {
             } else {
                 "Turn Autopilot on for this session"
             },
+            if covered {
+                "Autopilot approves this agent's requests and continues it when it stops. Click to leave this chat out."
+            } else {
+                "Autopilot is leaving this chat out. Click to include it again."
+            },
         )
     };
     let waiting = checked && flag(state, "offline").unwrap_or(false);
@@ -96,6 +111,7 @@ pub fn pill(state: &ChatState) -> Option<ChatPill> {
             format!("{LABEL} off")
         },
         aria_label: if waiting { OFFLINE_ARIA } else { aria_label }.to_string(),
+        hint: if waiting { OFFLINE_ARIA } else { hint }.to_string(),
         switch: Some(checked),
         menu: vec![
             json!({

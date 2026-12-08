@@ -224,6 +224,18 @@ impl AgentsTab {
             }
             None => {}
         }
+        // Skills opens the agent's Agent Sync card; the row says so only when it can't see the
+        // Ghostex skill and nothing else is wrong (skills.rs).
+        if let Some(sync_agent) = self.sync_agent(agent) {
+            let spoke = problem.is_some()
+                || (agent.is_default
+                    && super::memory::memory_agent(&agent.agent_id)
+                        .is_some_and(|memory_agent| self.memory_warning(memory_agent)));
+            if !sync_agent.sees_ghostex && !spoke {
+                items.insert(0, problem_label(p, "Missing Ghostex skill"));
+            }
+            items.push(self.render_skills_button(p, agent, &sync_agent, cx));
+        }
         items
     }
 

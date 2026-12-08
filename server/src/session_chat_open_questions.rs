@@ -1705,6 +1705,9 @@ fn read_open(
     let Ok(version) = read_transcript_file_version(&path) else {
         return published_only(notify_turn);
     };
+    // Read before the ledger is taken: none of it needs the ledger.
+    let queued = queued_answers(db, project_id, session_id);
+    let forked_at = read_forked_at(db, project_id, session_id);
     let key = crate::server::session_observer_key(project_id, session_id);
     let entry = ledgers().lock().ok()?.entry(key).or_default().clone();
     let mut ledger = entry.lock().ok()?;
@@ -1715,11 +1718,27 @@ fn read_open(
         agent,
         Some(&saved_ledgers_dir(state)),
     );
-    let queued = queued_answers(db, project_id, session_id);
-    let forked_at = read_forked_at(db, project_id, session_id);
     let mut open = ledger.open(&queued, forked_at, |id| {
         crate::visual_pages::page_answered(&state.paths.root_dir, id)
     });
+    // The resource index: what the whole transcript holds, kept in its own table (survives a
+    // restart, a compaction and a partly loaded chat).
+    let mut read = ledger.index(&queued, forked_at, |id| {
+        crate::visual_pages::page_answered(&state.paths.root_dir, id)
+    });
+    // The rest reads pages, the database and the chat's stream with the ledger let go, and takes it
+    // back only to note what was announced and what was stored.
+    //
+    // CDXC:Coordinators 2026-11-16 WHY:
+    // gxserver hung right after a start, every request unanswered: this sweep held the ledger
+    // while waiting for the emit order; the followers held the emit order while waiting for the
+    // coordinator panels (`insert_coordinator_threads`); the coordinator runtime held the panels
+    // while waiting for this ledger (`work_value` → `asked_question_tags`). No lock is held here
+    // while another is taken now.
+    //
+    // CDXC:Coordinators 2026-12-08 WHY:
+    // Reading every published page's questions (`unpasted_published_pages`, `page_question_counts`) under the ledger made `coordinatorWork` wait 4 to 5 s on it (`asked_question_tags`), so only the transcript catch-up and the ledger's own reading hold it now.
+    drop(ledger);
     // A page counts the questions it still asks, as its Inbox row does ("0/3",
     // `page_question_counts`), not one for a page whose questions carry no tags: the bell said
     // "1 question is waiting" beside an Inbox row of 0/3.
@@ -1746,11 +1765,6 @@ fn read_open(
             })
             .collect()
     };
-    // The resource index: what the whole transcript holds, kept in its own table (survives a
-    // restart, a compaction and a partly loaded chat).
-    let mut read = ledger.index(&queued, forked_at, |id| {
-        crate::visual_pages::page_answered(&state.paths.root_dir, id)
-    });
     // The sections opened through links on this session's cover pages, which no reply holds.
     let (linked_open, linked_entries) = linked_pages(state, db, project_id, session_id, &read);
     let (unpasted_open, unpasted_entries) =
@@ -1761,33 +1775,29 @@ fn read_open(
             open.push(asker);
         }
     }
-    for entry in linked_entries.into_iter().chain(unpasted_entries) {
-        if !read.iter().any(|known| known.id == entry.id) {
-            read.push(entry);
+    for resource in linked_entries.into_iter().chain(unpasted_entries) {
+        if !read.iter().any(|known| known.id == resource.id) {
+            read.push(resource);
         }
     }
-    let newly: Vec<OpenAsker> = if notify_turn {
-        open.iter()
-            .filter(|asker| {
-                !asker.seen_only && asker.latest_turn && ledger.notified.insert(asker.id.clone())
-            })
-            .cloned()
-            .collect()
-    } else {
-        Vec::new()
+    let (newly, mut stored) = {
+        let mut ledger = entry.lock().ok()?;
+        let newly: Vec<OpenAsker> = if notify_turn {
+            open.iter()
+                .filter(|asker| {
+                    !asker.seen_only
+                        && asker.latest_turn
+                        && ledger.notified.insert(asker.id.clone())
+                })
+                .cloned()
+                .collect()
+        } else {
+            Vec::new()
+        };
+        (newly, std::mem::take(&mut ledger.stored))
     };
     // Stored with the ledger let go: storing announces the resources on the chat's stream, which
-    // takes its emit order, and a chat frame being emitted can wait on the coordinator panels,
-    // whose refresh reads this ledger (`asked_question_tags`).
-    //
-    // CDXC:Coordinators 2026-11-16 WHY:
-    // gxserver hung right after a start, every request unanswered: this sweep held the ledger
-    // while waiting for the emit order; the followers held the emit order while waiting for the
-    // coordinator panels (`insert_coordinator_threads`); the coordinator runtime held the panels
-    // while waiting for this ledger (`work_value` → `asked_question_tags`). No lock is held here
-    // while another is taken now.
-    let mut stored = std::mem::take(&mut ledger.stored);
-    drop(ledger);
+    // takes its emit order (see the 2026-11-16 note above).
     crate::session_chat_resources::store(state, db, project_id, session_id, &mut stored, read);
     if let Ok(mut ledger) = entry.lock() {
         ledger.stored = stored;
@@ -2621,8 +2631,11 @@ pub(crate) fn observe_activity(state: &AppState, params: &Map<String, Value>, re
     });
 }
 
-/// Brings every running session's record up to date every few seconds, without notifying: a
-/// session whose transcript did not change costs a file `stat`.
+/// Brings every running session's record up to date every few seconds, without notifying. A
+/// session whose transcript did not change reads no transcript, but its record is still worked out
+/// again: the database's lists, each published page's small `<id>.json` record and a `stat` of its
+/// HTML (whose questions are parsed once per version, visual_pages/questions.rs
+/// `stored_page_questions`), since snoozes end and unpasted pages come due with time alone.
 pub(crate) fn spawn_open_questions_task(state: &Arc<AppState>) -> tokio::task::JoinHandle<()> {
     let state = state.clone();
     let mut shutdown = state.shutdown_tx.subscribe();

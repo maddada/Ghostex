@@ -51,16 +51,15 @@ pub(crate) enum Token<'a> {
 pub(crate) fn tokens(html: &str) -> Tokens<'_> {
     Tokens {
         html,
-        lower: html.to_ascii_lowercase(),
         at: 0,
         raw: None,
     }
 }
 
+/// CDXC:SessionChat 2026-12-08 WHY:
+/// The scanner used to search a lowercased copy of the whole page, made again by every reader (three times per question read), so a page with large inline images cost several full copies each time the 10-second sweep looked at it. Every search it does is either case-free (`<`, `>`, quotes) or for a closing tag, which [`find_ignoring_case`] compares without case in place, so no copy is made.
 pub(crate) struct Tokens<'a> {
     html: &'a str,
-    /// `html` with ASCII lowercased: the same byte offsets, searched without case.
-    lower: String,
     at: usize,
     /// The raw-text element whose content comes next.
     raw: Option<String>,
@@ -72,14 +71,14 @@ impl<'a> Iterator for Tokens<'a> {
     fn next(&mut self) -> Option<Token<'a>> {
         let html: &'a str = self.html;
         if let Some(name) = self.raw.take() {
-            let close = closing_tag(&self.lower, self.at, &name).unwrap_or(self.html.len());
+            let close = closing_tag(html, self.at, &name).unwrap_or(html.len());
             self.at = close;
             return Some(Token::RawText);
         }
-        let bytes = self.lower.as_bytes();
+        let bytes = html.as_bytes();
         loop {
-            let lt = self.at + self.lower[self.at..].find('<')?;
-            let rest = &self.lower[lt..];
+            let lt = self.at + html[self.at..].find('<')?;
+            let rest = &html[lt..];
             if rest.starts_with("<!--") {
                 // `<!-->` and `<!--->` close at once, as the HTML tokenizer reads them.
                 let end = if rest[4..].starts_with('>') {
@@ -89,13 +88,13 @@ impl<'a> Iterator for Tokens<'a> {
                 } else {
                     rest[4..]
                         .find("-->")
-                        .map_or(self.html.len(), |end| lt + 4 + end + 3)
+                        .map_or(html.len(), |end| lt + 4 + end + 3)
                 };
                 self.at = end;
                 return Some(Token::Comment(lt..end));
             }
             if rest.starts_with("<!") || rest.starts_with("<?") {
-                let end = rest.find('>').map_or(self.html.len(), |end| lt + end + 1);
+                let end = rest.find('>').map_or(html.len(), |end| lt + end + 1);
                 self.at = end;
                 return Some(Token::Comment(lt..end));
             }
@@ -106,12 +105,12 @@ impl<'a> Iterator for Tokens<'a> {
                 continue;
             }
             let name_end = name_at
-                + self.lower[name_at..]
+                + html[name_at..]
                     .find(|character: char| {
                         character.is_ascii_whitespace() || character == '/' || character == '>'
                     })
-                    .unwrap_or(self.lower.len() - name_at);
-            let end = tag_end(&self.lower, name_end);
+                    .unwrap_or(html.len() - name_at);
+            let end = tag_end(html, name_end);
             let head_end = if end > name_end && bytes[end - 1] == b'>' {
                 end - 1
             } else {
@@ -120,7 +119,7 @@ impl<'a> Iterator for Tokens<'a> {
             let tag = Tag {
                 start: lt,
                 end,
-                name: self.lower[name_at..name_end].to_string(),
+                name: html[name_at..name_end].to_ascii_lowercase(),
                 head: &html[name_end..head_end],
             };
             self.at = end;
@@ -137,10 +136,10 @@ impl<'a> Iterator for Tokens<'a> {
 
 /// Just past the `>` that ends the tag whose name ends at `from`, skipping a `>` inside a quoted
 /// value; a quote opens a value only right after `=`, as in the HTML tokenizer.
-fn tag_end(lower: &str, from: usize) -> usize {
+fn tag_end(html: &str, from: usize) -> usize {
     let mut quote: Option<u8> = None;
     let mut after_equals = false;
-    for (offset, byte) in lower.as_bytes()[from..].iter().enumerate() {
+    for (offset, byte) in html.as_bytes()[from..].iter().enumerate() {
         match quote {
             Some(open) if *byte == open => quote = None,
             Some(_) => continue,
@@ -152,17 +151,36 @@ fn tag_end(lower: &str, from: usize) -> usize {
             after_equals = *byte == b'=';
         }
     }
-    lower.len()
+    html.len()
+}
+
+/// Where `needle` (lowercase ASCII) first starts at or after `from` in `html`, compared without
+/// case, without copying `html`.
+pub(crate) fn find_ignoring_case(html: &str, from: usize, needle: &str) -> Option<usize> {
+    let needle = needle.as_bytes();
+    let first = *needle.first()?;
+    let bytes = html.as_bytes();
+    let mut search = from;
+    while search + needle.len() <= bytes.len() {
+        let at = search
+            + bytes[search..=bytes.len() - needle.len()]
+                .iter()
+                .position(|byte| byte.to_ascii_lowercase() == first)?;
+        if bytes[at..at + needle.len()].eq_ignore_ascii_case(needle) {
+            return Some(at);
+        }
+        search = at + 1;
+    }
+    None
 }
 
 /// Where the closing tag of raw-text element `name` starts at or after `from`: `</name` followed by
 /// whitespace, `/`, `>` or the end, so `</script-helper>` does not close a `<script>`.
-fn closing_tag(lower: &str, from: usize, name: &str) -> Option<usize> {
+fn closing_tag(html: &str, from: usize, name: &str) -> Option<usize> {
     let needle = format!("</{name}");
     let mut search = from;
-    while let Some(found) = lower[search..].find(&needle) {
-        let at = search + found;
-        let next = lower.as_bytes().get(at + needle.len());
+    while let Some(at) = find_ignoring_case(html, search, &needle) {
+        let next = html.as_bytes().get(at + needle.len());
         if next.is_none_or(|byte| byte.is_ascii_whitespace() || *byte == b'/' || *byte == b'>') {
             return Some(at);
         }

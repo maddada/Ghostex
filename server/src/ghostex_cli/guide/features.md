@@ -446,7 +446,14 @@ view from the strip.
   (Cmd+Shift+E) sends Open, Always and later agent pages to your default
   browser instead. The switch is Settings > Browser > Agents open pages in, and
   Always is Let agents open and switch pages without asking, which only you can
-  turn on. The phone's toast has the same switch and Always. Its tabs sit in the view panel's tab strip, in
+  turn on. The phone's toast has the same switch and Always.
+  **Lend to Agent** (the robot button in the Browser toolbar) hands the tab you
+  are looking at to one running agent on this computer: pick it from the list,
+  and that agent is told the tab and its browser tools drive it, signed in as
+  you. A row under the toolbar says which agent is using the tab, and **Take
+  back** ends it, after which the agent can no longer reach the tab. Each tab is
+  lent to one agent at a time, and each agent holds one lent tab. Without a lent
+  tab, an agent's tools reach only its own project's Browser tabs. Its tabs sit in the view panel's tab strip, in
   the same row as the view tabs, and stay there while you are in another view, so clicking one comes
   back to Browser with that tab in front. Each tab shows its page icon and
   title, closes with its own x or a middle click, and drags anywhere along the
@@ -3134,7 +3141,8 @@ Options, a Live page of real options side by side with a question for each kind 
 Map it, Ask me in a form), Actions (Browser use, where the agent works on
 websites in your own signed-in Chrome with OpenCode Browse, which you install yourself (see
 OpenCode Browse below); Computer use, where it drives your desktop apps itself with Cua
-Driver; Embedded Browser use, where it drives pages in Ghostex's own browser; Fix and prove, where the agent reproduces
+Driver (it reads the screen for each step, often with a screenshot, so it uses many more tokens
+than usual); Embedded Browser use, where it drives pages in Ghostex's own browser; Fix and prove, where the agent reproduces
 the problem first, then shows the same screenshot or test passing after its fix (it took the
 place of Show screenshots, whose pill still works); Second opinion, where an agent on another
 model checks the answer and, when code changed, reviews the diff), Work (Triage,
@@ -5222,7 +5230,10 @@ skills folder, agents that do not read the shared instructions); open a row to
 see which agents it affects and what the fix does. The left list shows each
 agent with "to fix" or a check, profiles nested under their agent, and a To fix /
 In sync / All filter; select an agent to see its Skills, Instructions, and Hook
-scripts cards. Review and fix all, a row's Fix, or an agent's Review and fix
+scripts cards. In Settings > Agents, each agent on this computer that Agent Sync
+knows has a Skills button that opens the Hub on that agent's card with its skill
+list open, and its row says "Missing Ghostex skill" when it can't see the Ghostex
+skill. Review and fix all, a row's Fix, or an agent's Review and fix
 opens a plan first:
 one relative symlink per skill in every agent's skills folder, whole-folder links
 converted to per-skill links, the one-line pointer written into each agent's
@@ -9969,7 +9980,12 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   Installing it also installs Trycua's cua-driver skill (`cua-driver skills
   install`), which agents read for pages in Chrome, Edge or an Electron app
   and for desktop apps (type `/cua-driver`); if that skill is missing, the row
-  shows an Install skill button.
+  shows an Install skill button. No keyword starts it on its own: in a chat,
+  add the Computer use Boost to the message (or type * and pick it), then say
+  what to do; the row says this too. It reads the screen, often with a
+  screenshot, to choose and check each step, so it uses many more tokens than
+  usual. For a website, the Browser use and Embedded Browser use Boosts read
+  the page as text and usually cost less.
   Every update of the driver (this row, the Updates page, Update all or an
   automatic update) also refreshes the cua-driver skill to match the new
   driver while any agent still has it, fetching it again if an earlier

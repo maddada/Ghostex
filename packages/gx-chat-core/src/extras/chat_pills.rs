@@ -76,6 +76,21 @@ pub fn pill_dots(working: u64, approval: u64, question: u64) -> Vec<PillDot> {
     .collect()
 }
 
+/// The pills' hover lines (`ChatPill::hint`, CDXC:ExplainGhostex 2026-12-08 in document/panels.rs).
+const RESOURCES_HINT: &str = "Pages, forms and questions agents made in this chat.";
+const WORKERS_HINT: &str = "Agents this coordinator runs for you.";
+const SUBAGENTS_HINT: &str = "Helpers this agent started for one task.";
+const BACKGROUND_HINT: &str = "Commands this agent left running.";
+
+/// A pill's hover line, then its menu's detail ("2 working") when it has one.
+fn with_meta(hint: &str, meta: &str) -> String {
+    if meta.trim().is_empty() {
+        hint.to_string()
+    } else {
+        format!("{hint} {meta}")
+    }
+}
+
 /// The pills, in the order the row shows them, from the chat's resource list and the four
 /// projected panel values (`null` when the panel is absent). `tasks_in_session_details`: the chat's
 /// Session details panel is on screen and lists the tasks and the background commands itself.
@@ -110,6 +125,7 @@ pub fn chat_pills(
             aria_label: "Resources".to_string(),
             meta: String::new(),
             dots: Vec::new(),
+            hint: RESOURCES_HINT.to_string(),
         });
     }
     if threads.is_object() {
@@ -138,6 +154,7 @@ pub fn chat_pills(
             .to_string(),
             running: count(threads, "working") > 0,
             aria_label: format!("Workers, {meta}"),
+            hint: with_meta(WORKERS_HINT, &meta),
             meta,
             dots: {
                 // Waiting threads are in flight and not working or paused on a usage limit:
@@ -178,6 +195,7 @@ pub fn chat_pills(
             aria_label: format!("Tasks, {meta}"),
             meta,
             dots: Vec::new(),
+            hint: String::new(),
         });
     }
     if fleet.is_object() {
@@ -202,6 +220,7 @@ pub fn chat_pills(
             waiting: String::new(),
             running: working > 0,
             aria_label: format!("Subagents, {meta}"),
+            hint: with_meta(SUBAGENTS_HINT, &meta),
             meta,
             dots: pill_dots(working as u64, 0, 0),
         });
@@ -219,6 +238,7 @@ pub fn chat_pills(
             waiting: String::new(),
             running: false,
             aria_label: format!("Background tasks, {meta}"),
+            hint: with_meta(BACKGROUND_HINT, &meta),
             meta,
             dots: Vec::new(),
         });
@@ -248,6 +268,7 @@ pub fn stashed_pill(stashed: usize) -> Option<ChatPill> {
         ),
         meta: String::new(),
         dots: Vec::new(),
+        hint: String::new(),
     })
 }
 

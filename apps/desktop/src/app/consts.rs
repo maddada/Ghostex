@@ -809,6 +809,9 @@ pub(crate) const BROWSER_ICON_ANNOTATE: &str = "titlebar/pencil.svg";
 
 pub(crate) const BROWSER_ICON_USER_CIRCLE: &str = "titlebar/user-circle.svg";
 
+/// Lend to Agent (app/browser_tab_lend.rs).
+pub(crate) const BROWSER_ICON_LEND: &str = "titlebar/robot.svg";
+
 pub(crate) const BROWSER_ICON_MICROPHONE: &str = "titlebar/microphone.svg";
 
 pub(crate) const BROWSER_ICON_CAMERA: &str = "titlebar/camera.svg";

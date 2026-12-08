@@ -96,7 +96,10 @@ pub(super) async fn route_control_http(
         super::telemetry_http::TELEMETRY_PREVIEW_ENDPOINT => {
             handle_telemetry_preview_http(&state, &caller, endpoint.path, request_id).await
         }
-        "/api/queryLogs" => handle_query_logs_http(&state, endpoint.path, request_id, &body_json),
+        // Reads and filters the support log file: off the async workers.
+        "/api/queryLogs" => crate::server::blocking_section(|| {
+            handle_query_logs_http(&state, endpoint.path, request_id, &body_json)
+        }),
         "/api/draftFeedback" | "/api/sendFeedback" => {
             handle_feedback_http(endpoint.path, request_id, &body_json).await
         }

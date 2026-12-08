@@ -220,6 +220,7 @@ impl GhostexGpuiApp {
                 parked_browser_runtimes_by_project: HashMap::new(),
                 pending_parked_browser_opens: HashMap::new(),
                 browser_agent_pages: HashMap::new(),
+                browser_tab_lends: Vec::new(),
                 waiting_parked_browser_pages: HashSet::new(),
                 browser_tabs_project_epoch: 0,
                 browser_tabs_runtime_key: 0,

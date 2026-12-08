@@ -84,7 +84,8 @@ pub(crate) use publish::{
     PUBLISH_VISUAL_PAGE_ENDPOINT,
 };
 pub(crate) use questions::{
-    page_answered, page_overview, page_question_counts, page_questions, written_questions,
+    page_answered, page_overview, page_question_counts, page_questions, page_title,
+    written_questions,
 };
 pub(crate) use retire::{
     handle_retire_visual_pages_http, is_page_retired, page_id_of, read_retired_page_ids,
