@@ -32,11 +32,11 @@ const TIMEOUT: Duration = Duration::from_secs(60);
 #[derive(Default)]
 pub(super) struct RemoteIntegrations {
     /// The machine's last `status` answer.
-    status: Option<Value>,
-    error: Option<String>,
-    loading: bool,
-    /// The skill whose install or uninstall is in flight.
-    busy_skill: Option<String>,
+    pub(super) status: Option<Value>,
+    pub(super) error: Option<String>,
+    pub(super) loading: bool,
+    /// The skill whose install or uninstall is in flight, or `<skill>:<agent>` for a Fix.
+    pub(super) busy_skill: Option<String>,
 }
 
 /// One skill row's state on the machine.
@@ -81,7 +81,7 @@ impl RemoteIntegrations {
 }
 
 impl IntegrationsTab {
-    fn remote_request(
+    pub(super) fn remote_request(
         &mut self,
         params: Value,
         on_done: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
@@ -118,12 +118,11 @@ impl IntegrationsTab {
         );
     }
 
-    /// A picked machine's integrations; on Windows also this computer's own answer, which only the
-    /// Developer Mode notice reads (`can_create_symlinks`).
+    /// A picked machine's integrations, or this computer's own answer, which the Developer Mode
+    /// notice on Windows (`can_create_symlinks`) and the agent lines under each skill
+    /// (skill_agents.rs) read.
     pub(super) fn load_remote_integrations(&mut self, cx: &mut Context<Self>) {
-        if self.shown_machine.is_some() || cfg!(target_os = "windows") {
-            self.remote_request(json!({ "action": "status" }), |_, _| {}, cx);
-        }
+        self.remote_request(json!({ "action": "status" }), |_, _| {}, cx);
     }
 
     fn remote_skill_action(
@@ -496,7 +495,8 @@ impl IntegrationsTab {
                     .into_any_element(),
             );
         }
-        integration_row(
+        let agent_lines = self.skill_agent_lines(p, skill, installed, cx);
+        let row = integration_row(
             p,
             &format!("remote-skill-{}", skill.id),
             Some(if installed {
@@ -518,7 +518,12 @@ impl IntegrationsTab {
                 }),
             },
             controls,
-        )
+        );
+        v_flex()
+            .w_full()
+            .child(row)
+            .children(agent_lines)
+            .into_any_element()
     }
 
     fn remote_skills_section(
