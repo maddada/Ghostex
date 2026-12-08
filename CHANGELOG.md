@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Clearer GitHub CLI sign-in:** while a workspace's GitHub CLI sign-in starts in Settings > Connectors, its row says what it is waiting for, with Cancel; if GitHub sends no sign-in code within about 20 seconds, the row says so, with Try again, instead of staying on "Opening…".
+
 ## 12.13.0 - 2026-12-08
 
 **Ghostex 12.13.0 is out.** Coordinators v2 arrives with work that tracks itself under In progress, the Inbox gets Snooze all, Mark all read and suggestion cards you can answer, the phone picks its own sound for approvals, questions and waits, the Mac's window buttons move back into the corner, Settings pages get clearer names, and you can now uninstall the built-in browser.

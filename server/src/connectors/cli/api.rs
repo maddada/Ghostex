@@ -42,6 +42,18 @@ pub(crate) fn sign_in_connector_cli(
     }))
 }
 
+/// `/api/cancelConnectorCliSignIn`: stops the workspace's login for `tool`, whether it is still
+/// waiting for its link or already waiting for the browser.
+pub(crate) fn cancel_connector_cli_sign_in(
+    state: &AppState,
+    params: &Map<String, Value>,
+) -> Result<Value, DomainStateError> {
+    let workspace = workspace_param(state, params)?;
+    let tool = tool_param(params)?;
+    signin::cancel_sign_in(&state.paths, &workspace, tool);
+    Ok(json!({ "workspaceId": workspace, "tool": tool.id(), "cancelled": true }))
+}
+
 /// `/api/setConnectorCliClient`: the workspace's own Google OAuth client for gws (`path` to a
 /// client_secret.json), or the usual one again (no `path`). Signs the workspace out of gws.
 pub(crate) fn set_connector_cli_client(

@@ -7,12 +7,12 @@ use serde_json::{Map, Value};
 
 use crate::connectors::{
     bind_connector_agent_caller, broadcast_connectors_changed, call_composio_tool,
-    call_connector_agent_tool, cancel_connector_agent_tool_call, cancel_executor_cli_sign_in,
-    connect_composio_app, connectors_enabled, connectors_off_message, install_executor_cli,
-    list_composio_tools, list_connector_agent_tools, read_connector_rules, read_connectors,
-    refresh_composio, remove_old_executor, set_connector_cli_client, set_connector_rule,
-    sign_in_composio, sign_in_connector_cli, sign_in_executor_cli, sign_out_composio,
-    sign_out_connector_cli, sign_out_executor_cli, wait_connector_agent_tools,
+    call_connector_agent_tool, cancel_connector_agent_tool_call, cancel_connector_cli_sign_in,
+    cancel_executor_cli_sign_in, connect_composio_app, connectors_enabled, connectors_off_message,
+    install_executor_cli, list_composio_tools, list_connector_agent_tools, read_connector_rules,
+    read_connectors, refresh_composio, remove_old_executor, set_connector_cli_client,
+    set_connector_rule, sign_in_composio, sign_in_connector_cli, sign_in_executor_cli,
+    sign_out_composio, sign_out_connector_cli, sign_out_executor_cli, wait_connector_agent_tools,
 };
 use crate::domain::DomainStateError;
 use crate::protocol::rpc_success;
@@ -56,6 +56,7 @@ pub(super) async fn route_connectors_http(
         "/api/readConnectorRules" => Some(read_connector_rules),
         "/api/setConnectorRule" => Some(set_connector_rule),
         "/api/signInConnectorCli" => Some(sign_in_connector_cli),
+        "/api/cancelConnectorCliSignIn" => Some(cancel_connector_cli_sign_in),
         "/api/signOutConnectorCli" => Some(sign_out_connector_cli),
         "/api/setConnectorCliClient" => Some(set_connector_cli_client),
         // Answered on their own below: a call may wait on the user's card for 30 minutes, and a

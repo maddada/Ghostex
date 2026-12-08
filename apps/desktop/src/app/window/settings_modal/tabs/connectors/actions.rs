@@ -344,39 +344,33 @@ impl ConnectorsTab {
 
     // ---- Command-line sign-ins -----------------------------------------------------------------
 
-    pub(super) fn cli_sign_in(&mut self, workspace: &str, tool: &str, cx: &mut Context<Self>) {
-        let tool_id = tool.to_string();
+    /// Opens what a started gh or gws sign-in answered, or notes why there is nothing to open.
+    pub(super) fn cli_started(
+        &mut self,
+        workspace: &str,
+        tool: &str,
+        result: Value,
+        cx: &mut Context<Self>,
+    ) {
         let tool_name = match tool {
             "gh" => "the GitHub CLI",
             "gws" => "the Google Workspace CLI",
             _ => tool,
+        };
+        let url = data::text(&result, "url");
+        if url.is_empty() {
+            self.note(workspace, "cli", data::text(&result, "message"));
+            return;
         }
-        .to_string();
-        self.act(
+        let code = Some(data::text(&result, "code")).filter(|code| !code.is_empty());
+        self.begin_sign_in(
             workspace,
-            &format!("cli-sign-in-{tool}"),
-            "/api/signInConnectorCli",
-            json!({ "tool": tool }),
-            COMPOSIO_TIMEOUT,
-            "Couldn't start the sign-in",
-            move |page, workspace, result, cx| {
-                let url = data::text(&result, "url");
-                if url.is_empty() {
-                    page.note(workspace, "cli", data::text(&result, "message"));
-                    return;
-                }
-                let code = Some(data::text(&result, "code")).filter(|code| !code.is_empty());
-                page.begin_sign_in(
-                    workspace,
-                    &format!("cli-{tool_id}"),
-                    PendingSignIn {
-                        title: format!("Finish signing in to {tool_name}"),
-                        url,
-                        code,
-                        done_when: DoneWhen::Cli(tool_id.clone()),
-                    },
-                    cx,
-                );
+            &format!("cli-{tool}"),
+            PendingSignIn {
+                title: format!("Finish signing in to {tool_name}"),
+                url,
+                code,
+                done_when: DoneWhen::Cli(tool.to_string()),
             },
             cx,
         );

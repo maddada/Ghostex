@@ -9,7 +9,9 @@
 //! applied back to the modal the way the app rehydrates it.
 //! `dictation`, `dictation-hex-missing`, `dictation-openai` and `voice-agent` are Settings › Dictation and
 //! Voice Agent (settings_voice.rs).
-//! `page-<id>` opens the rail page with that id (`page-connectors`, `page-tools`).
+//! `page-<id>` opens the rail page with that id (`page-connectors`, `page-tools`); with
+//! `GHOSTEX_NATIVE_MODAL_DEMO_CONNECTORS_ENV` the Connectors page talks to a test gxserver
+//! (settings_connectors.rs).
 //! `browser-profiles`, `browser-profiles-edit` and `browser-profiles-delete` are Settings ›
 //! Browser Profiles (settings_browser_profiles.rs).
 //! `agents-advanced` is Settings › Agents scrolled to its open Advanced fold.
@@ -31,6 +33,8 @@ use std::rc::Rc;
 mod settings_browser_profiles;
 #[path = "settings_cloud_boxes.rs"]
 mod settings_cloud_boxes;
+#[path = "settings_connectors.rs"]
+mod settings_connectors;
 #[path = "settings_coordinators.rs"]
 mod settings_coordinators;
 #[path = "settings_e.rs"]
@@ -277,6 +281,17 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                     cx.spawn(async move |cx| {
                         let result = background
                             .spawn(async move { settings_machines::forward_memory(false, &params) })
+                            .await;
+                        let _ = cx.update(|cx| reply(result, cx));
+                    })
+                    .detach();
+                    return;
+                }
+                if settings_connectors::forwards(&path) {
+                    let background = cx.background_executor().clone();
+                    cx.spawn(async move |cx| {
+                        let result = background
+                            .spawn(async move { settings_connectors::forward(&path, &params) })
                             .await;
                         let _ = cx.update(|cx| reply(result, cx));
                     })
