@@ -318,6 +318,9 @@ struct Turn {
     tool_calls: usize,
     deferred: usize,
     final_found: bool,
+    /// Since a final reply that is only a short closing line (gx-chat-core `kept_answer.rs`): the
+    /// calls between it and the row being pushed, so the answer before it stays in view.
+    closing_calls: Option<usize>,
     /// The agent worked or replied after the rows pushed so far, before any user row.
     agent_after: bool,
     /// Since the newest delivery pushed: one of the agent's rows is in view, and otherwise the
@@ -427,6 +430,7 @@ impl Turn {
             });
         let final_reply = reply && !self.final_found;
         self.final_found |= reply;
+        let kept_answer = self.kept_answer(&message, reply, final_reply, &mut row);
         let agent = matches!(
             message.role,
             SessionChatRole::Assistant | SessionChatRole::Reasoning | SessionChatRole::Tool
@@ -465,6 +469,7 @@ impl Turn {
         });
         let keep = preserve
             || final_reply
+            || kept_answer
             || question
             || sent_message
             || plan
@@ -519,6 +524,49 @@ impl Turn {
                 agent_folded: std::mem::take(&mut self.agent_folded),
             });
         }
+    }
+
+    /// Whether `message` is the agent's answer that a short closing line followed, which the chat
+    /// draws in view with that line (CDXC:SessionChat 2026-12-08 in gx-chat-core
+    /// `transcript/kept_answer.rs`, the same rule): rows arrive newest first, so the closing line
+    /// opens the watch and the next reply, or anything but the agent's own work, ends it.
+    fn kept_answer(
+        &mut self,
+        message: &SessionChatMessage,
+        reply: bool,
+        final_reply: bool,
+        row: &mut Option<Option<ChatMessage>>,
+    ) -> bool {
+        use ghostex_gx_chat_core::transcript::kept_answer as rule;
+        if final_reply {
+            self.closing_calls = read_once(row, message)
+                .filter(|chat| rule::is_short_closing(chat))
+                .and_then(rule::calls_before_closing);
+            return false;
+        }
+        let Some(calls) = self.closing_calls else {
+            return false;
+        };
+        let chat = read_once(row, message);
+        if chat.is_some_and(is_hidden_message) {
+            return false;
+        }
+        if reply {
+            self.closing_calls = None;
+            return chat.is_some_and(|chat| {
+                rule::is_answer(chat)
+                    && rule::calls_after_answer(chat)
+                        .is_some_and(|after| calls + after <= rule::CALLS_BETWEEN_MOST)
+            });
+        }
+        self.closing_calls = match message.role {
+            SessionChatRole::Assistant | SessionChatRole::Reasoning | SessionChatRole::Tool => chat
+                .and_then(rule::calls_in)
+                .map(|more| calls + more)
+                .filter(|calls| *calls <= rule::CALLS_BETWEEN_MOST),
+            _ => None,
+        };
+        false
     }
 
     /// The step `message` takes in the chat's tool fold, read off the row as gxserver holds it.
@@ -666,6 +714,7 @@ impl Turn {
     /// there, and a group a run closed among the rows looked past is after it too.
     fn woke(&mut self) {
         self.final_found = false;
+        self.closing_calls = None;
         let run = self.close_run();
         let mut pending = std::mem::take(&mut self.pending);
         let newest = pending.remove(0);

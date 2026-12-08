@@ -34,6 +34,9 @@ pub struct CompletedWorkTurn {
     pub section: Option<DeferredWork>,
     /// The row that opens the next turn, where this turn's part of the section ends.
     pub next_opener: Option<String>,
+    /// The row whose answer `final_message` draws before its closing line, and whose words leave
+    /// the work (`kept_answer.rs`).
+    pub answer_id: Option<String>,
 }
 
 /// One compact row in summary mode.
@@ -813,7 +816,17 @@ pub fn completed_work_render_items(
             continue;
         }
 
-        let final_message = final_index.map(|at| turn_messages[at].clone());
+        // A short closing line after the agent's answer keeps the answer in view with it.
+        let answer_at = final_index
+            .and_then(|at| crate::transcript::kept_answer::kept_answer(turn_messages, at));
+        let answer_id = answer_at.map(|at| turn_messages[at].id.clone());
+        let final_message = final_index.map(|at| match answer_at {
+            Some(answer) => crate::transcript::kept_answer::with_answer(
+                &turn_messages[at],
+                &turn_messages[answer],
+            ),
+            None => turn_messages[at].clone(),
+        });
         /*
         CDXC:SessionChat 2026-09-28 WHY:
         A compaction the reader runs between turns (Hermes `/compress`, Codex `/compact`) is
@@ -852,20 +865,24 @@ pub fn completed_work_render_items(
         };
         items.push(RenderItem::CompletedWork(Box::new(CompletedWorkTurn {
             user: message.clone(),
-            work: raw_messages[work_start.min(raw_end)..raw_end]
-                .iter()
-                .filter(|row| {
-                    Some(&row.id) != final_id.as_ref()
-                        && !trailing_compactions.iter().any(|seam| seam.id == row.id)
-                })
-                .cloned()
-                .collect(),
+            work: crate::transcript::kept_answer::fold_without_answer(
+                raw_messages[work_start.min(raw_end)..raw_end]
+                    .iter()
+                    .filter(|row| {
+                        Some(&row.id) != final_id.as_ref()
+                            && !trailing_compactions.iter().any(|seam| seam.id == row.id)
+                    })
+                    .cloned()
+                    .collect(),
+                answer_id.as_deref(),
+            ),
             final_message,
             section: turn_section(section.as_ref(), turn_messages),
             // Only a wake-up's turn takes its rows from the same section.
             next_opener: (next_user_index < messages.len()
                 && opens_omp_turn(messages, next_user_index))
             .then(|| messages[next_user_index].id.clone()),
+            answer_id,
         })));
         items.extend(
             trailing_compactions

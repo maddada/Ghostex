@@ -9,8 +9,8 @@ use crate::transcript::foreign::{merge_messages_with, order_messages};
 use crate::transcript::image_markers::normalize_image_transcript_messages;
 use crate::transcript::local_command::{fold_shell_commands, normalize_local_command_messages};
 use crate::transcript::noise::{
-    classify_suppressed_turn, drop_hidden_messages, fold_compaction_pairs,
-    fold_model_effort_pairs, is_command_turn, is_turn_seam, SuppressedTurn,
+    classify_suppressed_turn, drop_hidden_messages, fold_compaction_pairs, fold_model_effort_pairs,
+    is_command_turn, is_turn_seam, SuppressedTurn,
 };
 use crate::transcript::side_question::fold_side_questions;
 use crate::transcript::tool_fold::fold_tool_messages;
@@ -81,6 +81,11 @@ pub fn completed_chat_work(turn: &CompletedWorkTurn, deferred: Option<&[ChatRow]
                 })
                 .map(|(_, message)| message.clone())
                 .collect();
+            // `turn.work` already left the kept answer's words out; the loaded rows bring them back.
+            let filtered = crate::transcript::kept_answer::fold_without_answer(
+                filtered,
+                turn.answer_id.as_deref(),
+            );
             merge_messages_with(&filtered, &turn.work)
         }
         None => turn.work.clone(),
