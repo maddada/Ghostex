@@ -140,6 +140,69 @@ const ROWS: &[RowAvailability] = &[
         only_on: &[Platform::MacOs, Platform::Windows],
         hidden_while: None,
     },
+    // CDXC:KeepAwake 2026-12-08 DECISION: Keep Awake left Experimental (Q829) so every Mac user
+    // sees Power in Settings > Power & Sleep; caffeinate and the lid-sleep helper exist on macOS
+    // only, so its rows stay hidden on Windows and Linux.
+    RowAvailability {
+        key: "hideKeepAwakeTitlebarControl",
+        only_on: &[Platform::MacOs],
+        hidden_while: None,
+    },
+    RowAvailability {
+        key: "keepAwakeDefaultDurationMinutes",
+        only_on: &[Platform::MacOs],
+        hidden_while: None,
+    },
+    RowAvailability {
+        key: "keepAwakeAllowDisplaySleep",
+        only_on: &[Platform::MacOs],
+        hidden_while: None,
+    },
+    RowAvailability {
+        key: "keepAwakePreventLidSleep",
+        only_on: &[Platform::MacOs],
+        hidden_while: None,
+    },
+    RowAvailability {
+        key: "keepAwakeActivation",
+        only_on: &[Platform::MacOs],
+        hidden_while: None,
+    },
+    RowAvailability {
+        key: "keepAwakeDeactivation",
+        only_on: &[Platform::MacOs],
+        hidden_while: None,
+    },
+    RowAvailability {
+        key: "keepAwakeActivateOnLaunch",
+        only_on: &[Platform::MacOs],
+        hidden_while: None,
+    },
+    RowAvailability {
+        key: "keepAwakeActivateOnExternalDisplay",
+        only_on: &[Platform::MacOs],
+        hidden_while: None,
+    },
+    RowAvailability {
+        key: "keepAwakeWhileWorkingSessions",
+        only_on: &[Platform::MacOs],
+        hidden_while: None,
+    },
+    RowAvailability {
+        key: "keepAwakeBatteryThresholdPercent",
+        only_on: &[Platform::MacOs],
+        hidden_while: None,
+    },
+    RowAvailability {
+        key: "keepAwakeDeactivateOnLowPowerMode",
+        only_on: &[Platform::MacOs],
+        hidden_while: None,
+    },
+    RowAvailability {
+        key: "keepAwakeDeactivateOnUserSwitch",
+        only_on: &[Platform::MacOs],
+        hidden_while: None,
+    },
 ];
 
 const AGENTBOX_PLATFORMS: &[Platform] = &[Platform::MacOs, Platform::Linux];

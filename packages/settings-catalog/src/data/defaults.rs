@@ -229,7 +229,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // Off by default since Experimental features became one switch each (2026-11-09).
     ("connectorsHidden", J::Bool(true)),
     ("osIntegrationHidden", J::Bool(true)),
-    ("keepAwakeEnabled", J::Bool(false)),
+    // CDXC:KeepAwake 2026-12-08 DECISION: Keep Awake left Experimental (Q829) so every Mac user sees it in Settings > Power & Sleep and the sidebar menu; `keepAwakeEnabled` is retired and ignored.
     ("allAutomationsEnabled", J::Bool(false)),
     ("debuggingHidden", J::Bool(false)),
     // CDXC:VoiceMode 2026-10-25 DECISION: the voice agent is a built-in extension, on by default (official_extensions.rs).
@@ -486,10 +486,9 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // the titlebar control completely for users who do not use Mac sleep
     // management from Ghostex.
     //
-    // CDXC:Settings 2026-06-28-07:41:
-    // Keep Awake is an experimental macOS feature. Its own switch (`keepAwakeEnabled`, Settings >
-    // Extensions > Experimental, since 2026-11-09) must be on before the titlebar button or
-    // runtime automation is available; this preference only hides the button again while it is on.
+    // CDXC:KeepAwake 2026-12-08 DECISION:
+    // Keep Awake left Experimental (Q829) and is available on macOS by default; this preference
+    // hides the Keep Awake entry from the sidebar menu (and stops runtime automation).
     ("hideKeepAwakeTitlebarControl", J::Bool(false)),
     // CDXC:AgentLauncher 2026-08-01:
     // Every built-in tab strip button stays visible until the user hides it, so

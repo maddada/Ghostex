@@ -178,6 +178,12 @@ impl GhostexGpuiApp {
                                 .and_then(|worktree| worktree.get("parentProjectPath"))
                                 .and_then(Value::as_str)
                                 .map(str::to_string),
+                            worktree_branch: project
+                                .worktree
+                                .as_ref()
+                                .and_then(|worktree| worktree.get("branch"))
+                                .and_then(Value::as_str)
+                                .map(str::to_string),
                             has_sessions: with_sessions.contains_key(project.project_id.as_str()),
                             last_activity_ms: with_sessions
                                 .get(project.project_id.as_str())
@@ -487,6 +493,7 @@ impl GhostexGpuiApp {
                 label,
                 project_id: home.project_id.clone(),
                 connected,
+                worktrees: Vec::new(),
             });
         }
         if machines.is_empty() {

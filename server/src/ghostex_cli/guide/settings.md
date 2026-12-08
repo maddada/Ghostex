@@ -257,18 +257,18 @@ How to use this file:
 - **Sleep favourite Terminal-based chats too** `autoSleepFavoriteAgentSessions` (boolean, default false) [power user flag]: Allow favorite Terminal-based agent chats to auto-sleep.
 ### Power
 
-- **Hide Keep Awake from the sidebar menu** `hideKeepAwakeTitlebarControl` (boolean, default false) [power user flag]: Hide the Keep Awake entry from the sidebar menu.
-- **Keep Awake lasts** `keepAwakeDefaultDurationMinutes` (number one of 0 | 120 | 300; default 0): Choose the duration Keep Awake uses by default. Option labels: 0 = Until turned off, 120 = 2 hours, 300 = 5 hours.
-- **Let the display sleep while Keep Awake is on** `keepAwakeAllowDisplaySleep` (boolean, default false) [power user flag]: Keep the computer awake but allow the display to turn off.
-- **Prevent lid-close sleep** `keepAwakePreventLidSleep` (boolean, default false) [power user flag]: Optional. When Keep Awake is on, Ghostex can install a small privileged helper once so closing the lid stays awake only for that active keep-awake session.
-- **Turn on automatically** `keepAwakeActivation` (Settings UI row without a settings key; use `ghostex settings open`): When Keep Awake turns itself on: when Ghostex launches, when an external display is connected, or while a session is working.
-- **Turn off automatically** `keepAwakeDeactivation` (Settings UI row without a settings key; use `ghostex settings open`): When Keep Awake turns itself off: in Low Power Mode, when this user session is no longer active, or below a battery level.
-- **Activate on launch** `keepAwakeActivateOnLaunch` (boolean, default false) [power user flag]: Start preventing sleep when Ghostex launches.
-- **Activate on external display** `keepAwakeActivateOnExternalDisplay` (boolean, default false) [power user flag]: Start preventing sleep when an external display is connected.
-- **Keep awake for working sessions** `keepAwakeWhileWorkingSessions` (boolean, default false): Keep the computer awake while sessions are working and for 20 minutes after.
-- **Battery threshold** `keepAwakeBatteryThresholdPercent` (number one of 0 | 10 | 15 | 20 | 25 | 30 | 35 | 40 | 45 | 50 | 55 | 60 | 65 | 70 | 75 | 80 | 85 | 90; default 0) [power user flag]: Stop preventing sleep below this battery level, or turn the rule off. Option labels: 0 = Off, 10 = 10%, 15 = 15%, 20 = 20%, 25 = 25%, 30 = 30%, 35 = 35%, 40 = 40%, 45 = 45%, 50 = 50%, 55 = 55%, 60 = 60%, 65 = 65%, 70 = 70%, 75 = 75%, 80 = 80%, 85 = 85%, 90 = 90%.
-- **Deactivate in Low Power Mode** `keepAwakeDeactivateOnLowPowerMode` (boolean, default false) [power user flag]: Stop preventing sleep when Low Power Mode is enabled.
-- **Deactivate on user switch** `keepAwakeDeactivateOnUserSwitch` (boolean, default false) [power user flag]: Stop preventing sleep when this user session is no longer active.
+- **Keep awake for working sessions** `keepAwakeWhileWorkingSessions` (boolean, default false): Keep the computer awake while sessions are working and for 20 minutes after. Only on macOS.
+- **Let the display sleep while Keep Awake is on** `keepAwakeAllowDisplaySleep` (boolean, default false): Keep the computer awake but allow the display to turn off. Only on macOS.
+- **Keep Awake lasts** `keepAwakeDefaultDurationMinutes` (number one of 0 | 120 | 300; default 0): Choose the duration Keep Awake uses by default. Option labels: 0 = Until turned off, 120 = 2 hours, 300 = 5 hours. Only on macOS.
+- **Hide Keep Awake from the sidebar menu** `hideKeepAwakeTitlebarControl` (boolean, default false) [power user flag]: Hide the Keep Awake entry from the sidebar menu. Only on macOS.
+- **Prevent lid-close sleep** `keepAwakePreventLidSleep` (boolean, default false) [power user flag]: Optional. When Keep Awake is on, Ghostex can install a small privileged helper once so closing the lid stays awake only for that active keep-awake session. Only on macOS.
+- **Turn on automatically** `keepAwakeActivation` (Settings UI row without a settings key; use `ghostex settings open`) [power user flag]: When Keep Awake turns itself on: when Ghostex launches or when an external display is connected. Only on macOS.
+- **Turn off automatically** `keepAwakeDeactivation` (Settings UI row without a settings key; use `ghostex settings open`) [power user flag]: When Keep Awake turns itself off: in Low Power Mode, when this user session is no longer active, or below a battery level. Only on macOS.
+- **Activate on launch** `keepAwakeActivateOnLaunch` (boolean, default false) [power user flag]: Start preventing sleep when Ghostex launches. Only on macOS.
+- **Activate on external display** `keepAwakeActivateOnExternalDisplay` (boolean, default false) [power user flag]: Start preventing sleep when an external display is connected. Only on macOS.
+- **Battery threshold** `keepAwakeBatteryThresholdPercent` (number one of 0 | 10 | 15 | 20 | 25 | 30 | 35 | 40 | 45 | 50 | 55 | 60 | 65 | 70 | 75 | 80 | 85 | 90; default 0) [power user flag]: Stop preventing sleep below this battery level, or turn the rule off. Option labels: 0 = Off, 10 = 10%, 15 = 15%, 20 = 20%, 25 = 25%, 30 = 30%, 35 = 35%, 40 = 40%, 45 = 45%, 50 = 50%, 55 = 55%, 60 = 60%, 65 = 65%, 70 = 70%, 75 = 75%, 80 = 80%, 85 = 85%, 90 = 90%. Only on macOS.
+- **Deactivate in Low Power Mode** `keepAwakeDeactivateOnLowPowerMode` (boolean, default false) [power user flag]: Stop preventing sleep when Low Power Mode is enabled. Only on macOS.
+- **Deactivate on user switch** `keepAwakeDeactivateOnUserSwitch` (boolean, default false) [power user flag]: Stop preventing sleep when this user session is no longer active. Only on macOS.
 ## Themes (tab `theme`)
 
 ### Interface
@@ -797,7 +797,6 @@ How to use this file:
 - **Turn off Connectors** `connectorsHidden` (boolean, default true): Turn off Connectors everywhere: the Connectors page in Settings, the apps your agents get and the ghostex connectors commands. Experimental, off by default; your sign-ins and connected apps are kept.
 - **Turn off Default Apps** `osIntegrationHidden` (boolean, default true): Leave the Default Apps page out of Settings. Experimental, off by default.
 - **Floating Capture** `ghostexCaptureEnabled` (boolean, default false): Turn Floating Capture on or off: the button over every app with agent counts, screenshots of an area, an app or the whole screen, and quick prompts without switching to Ghostex, its capture hotkeys and its section on Settings > Integrations. Experimental, off by default.
-- **Keep Awake** `keepAwakeEnabled` (boolean, default false): Turn Keep Awake on or off: Keep Awake in the sidebar's menu, its button at the top of the window and the Power settings. macOS only. Experimental, off by default. Only on macOS.
 - **All Automations** `allAutomationsEnabled` (boolean, default false): Turn All Automations on or off: automations that belong to no project, in Automate's All Automations board, which shows that it is coming soon while this is off. Experimental, off by default.
 - **Faster rendering** `fasterRendering` (boolean, default false): Redraw only the parts of a window that changed, so Ghostex uses less CPU while agents stream and you scroll; it applies at once. Turn it off if part of a window stops updating. Experimental, off by default.
 - **Tool call lines** `chatToolCallLines` (boolean, default false): Draw each run of an agent's tool calls as one quiet line that says what it is doing or did, with the calls as rows under it. Detailed view opens the lines, Simple keeps them shut. Off keeps the tool rows. Settings > Chat > Agent work set to Reduced or Quiet replaces these lines. Experimental, off by default.

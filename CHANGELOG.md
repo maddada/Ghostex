@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **Setup explains the macOS background notice:** on a Mac, the first setup screen now says macOS will show a notice that Ghostex can run in the background, that this is Ghostex's server keeping agents running when the window is closed, and that it can be turned off in Login Items.
+- **Keep Awake is out of Experimental:** Mac users now see Keep Awake in Settings > Power & Sleep and in the sidebar's menu by default, with Keep awake for working sessions and Let the display sleep ready to switch on without turning on an experimental flag first.
 - **Memory notice:** the Claude memory and Codex memories warning in Settings > Agents now says in one line why Ghostex suggests turning memory off, notes that this also changes the agent outside Ghostex, and has a Turn off button next to Dismiss.
 - **Linear and Jira home page buttons fit:** choosing where Linear or Jira opens now shows Cancel and Save as two even buttons, instead of Cancel filling the row and pushing Save past the edge.
 - **Failed installs say why:** when a setup step or a Settings install fails (Fast Computer & Browser Use, the Cua Driver skill, SpaceO, the Ghostex skill), the message gives the reason in plain words, with **Retry** and **Copy details** to paste to support, instead of "Current integration status was refreshed". The same card shows inside first-run setup.
@@ -14,6 +15,7 @@
 - **DevTools opens beside the page:** Toggle DevTools in the browser's ⋯ menu, and Inspect element, now open DevTools on the right of the page in the same pane instead of in a separate window. Drag the line between them to resize, and choose Toggle DevTools again to close it.
 - **Skills show which agents can see them:** in Settings > Integrations, each installed skill lists every agent on the computer (Claude Code, each Claude profile and account, Codex and the rest) with Installed or Can't see it, and Fix links the skill in for an agent that can't. Also on the phone's Edit machine screen.
 - **Clearer GitHub CLI sign-in:** while a workspace's GitHub CLI sign-in starts in Settings > Connectors, its row says what it is waiting for, with Cancel; if GitHub sends no sign-in code within about 20 seconds, the row says so, with Try again, instead of staying on "Opening…".
+- **Worktrees listed in the project picker:** the project picker above a new chat now lists each project's worktrees under it, with their branch, and its search finds them by name or branch, so one click runs the chat in a worktree. A chat in a worktree keeps the project's name, then names the worktree and its branch, on the computer and the phone.
 
 ### 🍎 On the Mac
 

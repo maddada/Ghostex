@@ -259,7 +259,6 @@ const EXPERIMENTAL_FEATURE_SWITCHES: &[(&str, bool, bool)] = &[
     ("readAloudHidden", false, false),
     ("connectorsHidden", false, true),
     ("osIntegrationHidden", false, true),
-    ("keepAwakeEnabled", true, true),
     ("allAutomationsEnabled", true, true),
 ];
 
