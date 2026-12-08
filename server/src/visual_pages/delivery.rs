@@ -265,36 +265,11 @@ async fn attempt(
         );
         return result;
     }
-    let v2_thread_coord = crate::storage::open_gxserver_database(&state.paths)
-        .ok()
-        .and_then(|db| {
-            let thread = crate::coordinators::read_thread(&db, &project, &session).ok()??;
-            let coord_key = thread.coordinator_key();
-            if !crate::coordinators::is_coordinator_v2(&db, &coord_key) {
-                return None;
-            }
-            let repo = crate::domain::DomainRepository::new(&db, state.metadata.server_id.as_str());
-            let title = repo
-                .get_session(&project, &session)
-                .ok()
-                .flatten()
-                .and_then(|s| s.get("title").and_then(Value::as_str).map(str::to_string))
-                .filter(|t| !t.trim().is_empty())
-                .unwrap_or_else(|| "thread".to_string());
-            Some((coord_key, thread.is_resolved(), title))
-        });
-    let (target_project, target_session, digest_target) = match v2_thread_coord {
-        Some((coord_key, true, _)) => (coord_key.0, coord_key.1, None),
-        Some((coord_key, false, thread_title)) => {
-            (project, session, Some((coord_key, thread_title)))
-        }
-        None => (project, session, None),
-    };
     let started = Instant::now();
     let (error, _) = super::answers::deliver_message(
         state,
-        target_project,
-        target_session,
+        project,
+        session,
         job.message,
         request_id,
         job.as_user,
@@ -307,20 +282,6 @@ async fn attempt(
         started.elapsed(),
         json!({"pageId": id}),
     );
-    if error.is_none() {
-        if let Some((coord_key, thread_title)) = digest_target {
-            let page_title = record["title"].as_str().unwrap_or("Live page");
-            if let Ok(db) = crate::storage::open_gxserver_database(&state.paths) {
-                crate::coordinators::record_coordinator_digest(
-                    &db,
-                    &coord_key,
-                    &format!(
-                        "User answered Live page \"{page_title}\" (routed directly to thread \"{thread_title}\")"
-                    ),
-                );
-            }
-        }
-    }
     error.map_or(Ok(()), |error| Err(plain_reason(&error)))
 }
 
@@ -473,12 +434,6 @@ pub(super) fn refresh(state: &AppState, record: &Value) {
         crate::agent_hooks::probing::parse_global_session_ref(reference)
     {
         crate::session_chat_open_questions::refresh(state, &project, &session, None);
-        if let Ok(db) = crate::storage::open_gxserver_database(&state.paths) {
-            if let Ok(Some(thread)) = crate::coordinators::read_thread(&db, &project, &session) {
-                let (cp, cs) = thread.coordinator_key();
-                crate::session_chat_open_questions::refresh(state, &cp, &cs, None);
-            }
-        }
     }
 }
 

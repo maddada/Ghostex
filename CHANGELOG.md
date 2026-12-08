@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Coordinator v2 worker Live pages and linked sections take answers everywhere:** Live pages a v2 worker publishes directly to its coordinator's Inbox (and section pages opened through links on those pages) no longer open read-only from the Inbox or Resources list, and answers on linked section pages route straight back to the worker thread.
 - **Cleaner lines at the window's top (Mac):** with the sidebar hidden and a view open, the divider beside the view panel now runs in one straight line from the top of the work area down. When you hover the rail, the floating sidebar or chat that slides out now puts the red, yellow and green buttons on its own colour, with no darker box or outline around them. The floating sidebar's edge line no longer runs up into the window's top edge, and the floating chat has no line under the space above its messages.
 - **Arrange your Limits cards:** in Usage > Limits, drag a card onto another to move it (on the phone, hold a card, then drag). The order is kept on the computer, so its app, the phone and other connected computers show the cards in the same order; a new account goes at the end.
 - **Limits opens without a jump:** Usage > Limits now draws its cards with the right column widths and number of columns from the first frame, instead of briefly showing them narrower or in three columns and then snapping into place.
