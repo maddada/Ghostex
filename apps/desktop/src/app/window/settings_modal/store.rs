@@ -820,8 +820,10 @@ impl SettingsStore {
             return;
         }
         if kind == "settingsSyncChanged" {
+            // Deferred: `refresh_followed_settings` reads this store, which is mid-update here
+            // (GitHub #1405, "cannot read SettingsStore while it is already being updated").
             let store = cx.entity();
-            super::fields::primary_line::refresh_followed_settings(&store, cx);
+            cx.defer(move |cx| super::fields::primary_line::refresh_followed_settings(&store, cx));
         }
         self.apply_host_answer(&kind, &payload, cx);
         self.host_payloads.insert(kind.clone(), payload);
