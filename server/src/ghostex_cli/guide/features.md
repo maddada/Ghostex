@@ -1259,8 +1259,8 @@ Shortcuts: `focusNextSession`, `focusPreviousSession`, `focusNextPaneTab`,
 Top chrome holds tag filters, Spaces, and the sidebar's menu (More Options, the
 three-lines button at the top of the sidebar): Sort & Filter and Collapse All;
 then, under a New heading, Terminal, Coordinator and Browser; then Connect a Phone,
-Connect a Computer, Import Chats... (in the desktop app) and Keep Awake (while it is
-switched on); then, between lines, Join Discord and Send Bug / Feedback; then two
+Connect a Computer, Import Chats... (in the desktop app) and Keep Awake (on macOS, unless
+hidden in Power settings); then, between lines, Join Discord and Send Bug / Feedback; then two
 submenus: Tools (Extensions, Dev servers, Resources) and, in the desktop app, Ghostex (New Window, Check
 for Updates, Restart Ghostex and the Quit rows); and Settings as the last row
 (there is no Settings gear at the bottom of the sidebar). Add Project is
@@ -9610,11 +9610,10 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   that; an update always shows the list again, and permissions you removed stay
   removed when it updates.
   Experimental holds features that are still early, each off until you turn it
-  on: GBots (beta), Read aloud, Connectors, Default Apps, Keep Awake
-  (macOS), All Automations, Terminal shaders (macOS), Faster rendering and Tool call
-  lines. They replace the single
-  Enable Experimental Features switch; anyone who had it on keeps each of these
-  as it was.
+  on: GBots (beta), Read aloud, Connectors, Default Apps, All Automations,
+  Terminal shaders (macOS), Faster rendering and Tool call lines. They replace
+  the single Enable Experimental Features switch; anyone who had it on keeps
+  each of these as it was.
   Built-in holds whole parts of Ghostex you can switch off to keep the app
   simple: Actions (off by default), Open In (on by default), Spaces (off by
   default), Cloud Boxes (off by default), Delayed Send (off by default), Close
@@ -9624,7 +9623,7 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   back on restores everything you had set up. Settings: `actionsHidden`,
   `openInTitlebarButtonHidden`, `sidebarSpacesEnabled`, `cloudBoxesEnabled`,
   `delayedSendEnabled`, `closeAfterDoneEnabled`, `workspacesHidden`; Experimental: `gbotsEnabled`, `readAloudHidden`, `connectorsHidden`, `osIntegrationHidden`,
-  `keepAwakeEnabled`, `allAutomationsEnabled`, `terminalShadersEnabled`, `fasterRendering`,
+  `allAutomationsEnabled`, `terminalShadersEnabled`, `fasterRendering`,
   `chatToolCallLines`.
   **Sidebar extensions** (such as Workbench) put their own content in the
   sidebar, drawn by Ghostex with its own rows and menus. One can add a button to
@@ -10835,8 +10834,8 @@ Windows' own rounding.
 Show behind (on macOS, Windows and Linux) is two small tiles: Fully transparent shows everything behind Ghostex; on macOS, in full screen (where nothing sits behind the window) it shows your desktop wallpaper blurred and tinted the same way, and leaving full screen shows everything behind Ghostex again (a solid color wallpaper stays black in full screen). Wallpaper only shows just your desktop wallpaper, so other windows never show through; built-in wallpapers such as Sequoia show as a still picture of that wallpaper, and a solid color wallpaper shows everything behind the window. A picture chosen for the glass before Settings offered Your image keeps showing (Show behind says so; pick a tile to switch). Animated (the default, Ink in dark mode; picked as the last tile of Artwork) shows something moving behind the glass, the same on every platform, chosen for dark mode and for light mode (only dark mode with Transparency set to Dark only): one of eight calm animations drawn in your theme's colours (Aurora, Ink, Drift, Nebula, Silk, Bokeh, Waves, Mesh), so switching themes or Colourfulness recolours it at once, or, on macOS and Linux, Your video, a .mov, .mp4 or .m4v file you choose, which plays muted, looping and blurred (a mode set to Your video with no file shows everything behind the window). On Windows, Animated pauses when Show animations is off in Windows Settings > Accessibility > Visual effects (showing a still frame) and in battery saver. Its controls sit directly under its previews: Strength sets how much of it shows through the sidebar and the work area, Speed sets how fast the animation moves (a quarter of its pace to twice as fast; 1 by default) and Brightness how bright it glows (80% by default; every animation is about as bright as the others at the same setting); your own video plays as it is (with Blur and Video position under it). An animation loops every two minutes without a seam, and changing the animation, theme or brightness, or switching between an animation and your video, fades rather than jumping. Nothing is downloaded. Animated pauses whenever Ghostex is in the background, hidden or minimized, while the display sleeps and in Low Power Mode; Reduce Motion shows a still frame; and Play only when plugged in (on by default) pauses it on battery. For Wallpaper, Picture and Your video, Picture position picks Moves with the window (the default: the picture covers the window and moves with it) or Stays with the desktop (the picture stays put while the window moves over it, and can trail the window while you drag it) (`windowGlassSource`, `windowGlassImagePlacement`, `windowGlassImageDark`, `windowGlassImageLight`, `windowGlassLiveStyleDark`, `windowGlassLiveStyleLight`, `windowGlassVideoDark`, `windowGlassVideoLight`, `windowGlassLiveSpeed`, `windowGlassLiveBrightness`, `windowGlassVideoOnlyOnPower`).
 On Linux, transparency works on Xorg and Wayland desktops (the desktop app currently uses XWayland for its embedded pages). Fully transparent uses your compositor's blur: on Hyprland, keep background blur enabled; on Xorg, run a compositor with transparency and blur support. The compositor controls the blur's strength. Where the desktop does not blur windows (Hyprland with blur off, which is Omarchy's default, and GNOME), Ghostex keeps the window solid instead of showing what is behind it sharp, and the Transparency row's info says so; on Omarchy, turn on Glassy Windows (Omarchy menu > Appearance > Windows > Window Opacity) and the glass comes back at once. Wallpaper and Animated backgrounds work without compositor blur. Wallpaper only reads the picture reported by Hyprpaper, swww/awww, GNOME, Cinnamon, MATE or a single-screen Plasma desktop; when no readable picture is available it shows Fully transparent. Stays with the desktop works on X11 and Hyprland; other native Wayland compositors cannot report the position needed for this mode, so use Moves with the window. Your video requires FFmpeg (included as a Linux package dependency). Animated respects battery power, the power-saver profile, and disabled desktop animations (`windowGlass`, `windowGlassSource`, `windowGlassImagePlacement`, `windowGlassVideoOnlyOnPower`).
 While glass is on, four sliders tune it, each in dark mode and in light mode: Sidebar tint and Work area tint set how much of the desktop each area hides, independently, so either can be the darker one; lower shows more of your desktop.
-Keep Awake (Power, macOS) prevents sleep while agents work; it is experimental:
-switch it on in Settings > Extensions > Experimental (`keepAwakeEnabled`).
+Keep Awake (Settings > Power & Sleep > Power, and the sidebar's menu, macOS)
+prevents sleep while agents work or for a chosen duration.
 Faster rendering (Settings > Extensions > Experimental, off by default) redraws only the
 parts of a window that changed so Ghostex uses less CPU while agents stream and you scroll; it
 applies at once, and turning it off brings back the usual drawing if part of a window ever

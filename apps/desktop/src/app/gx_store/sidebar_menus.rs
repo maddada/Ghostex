@@ -176,6 +176,7 @@ impl GhostexGpuiApp {
                 .unwrap_or_default(),
             // The Keep Awake period this app is running, which the More menu ticks; the lead
             // window holds it for every window (app/workspace_windows/).
+            keep_awake_supported: cfg!(target_os = "macos"),
             keep_awake_minutes: if self.is_lead_window() {
                 self.keep_awake_runtime
                     .as_ref()

@@ -455,8 +455,6 @@ pub struct SidebarSettings {
     pub show_tag_menu_when_parking: bool,
     /// The hover strip's actions are repeated at the top of the row's context menu.
     pub show_session_card_hover_buttons_in_context_menu: bool,
-    /// Keep Awake is on (Settings > Extensions > Experimental): the ⋯ menu offers it.
-    pub keep_awake_enabled: bool,
     pub hide_keep_awake_titlebar_control: bool,
     /// The project header offers New Browser Tab.
     pub browser_view_tab_hidden: bool,
@@ -548,7 +546,6 @@ impl Default for SidebarSettings {
             session_card_hover_buttons: Value::Null,
             show_tag_menu_when_parking: false,
             show_session_card_hover_buttons_in_context_menu: true,
-            keep_awake_enabled: false,
             hide_keep_awake_titlebar_control: false,
             browser_view_tab_hidden: false,
             expand_collapsed_projects_on_jump: true,
@@ -634,7 +631,6 @@ impl SidebarSettings {
                 "showSessionCardHoverButtonsInContextMenu",
                 defaults.show_session_card_hover_buttons_in_context_menu,
             ),
-            keep_awake_enabled: boolean("keepAwakeEnabled", defaults.keep_awake_enabled),
             hide_keep_awake_titlebar_control: boolean(
                 "hideKeepAwakeTitlebarControl",
                 defaults.hide_keep_awake_titlebar_control,

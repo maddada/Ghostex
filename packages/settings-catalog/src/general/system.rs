@@ -111,9 +111,14 @@ pub(crate) fn power() -> Section {
         "Power",
         vec![
             row(
-                "hideKeepAwakeTitlebarControl",
-                "Hide Keep Awake from the sidebar menu",
-                "Hide the Keep Awake entry from the sidebar menu.",
+                "keepAwakeWhileWorkingSessions",
+                "Keep awake for working sessions",
+                "Keep the computer awake while sessions are working and for 20 minutes after.",
+            ),
+            row(
+                "keepAwakeAllowDisplaySleep",
+                "Let the display sleep while Keep Awake is on",
+                "Keep the computer awake but allow the display to turn off.",
             ),
             row(
                 "keepAwakeDefaultDurationMinutes",
@@ -122,18 +127,19 @@ pub(crate) fn power() -> Section {
             )
             .num_options(KEEP_AWAKE_DURATION_OPTIONS),
             row(
-                "keepAwakeAllowDisplaySleep",
-                "Let the display sleep while Keep Awake is on",
-                "Keep the computer awake but allow the display to turn off.",
+                "hideKeepAwakeTitlebarControl",
+                "Hide Keep Awake from the sidebar menu",
+                "Hide the Keep Awake entry from the sidebar menu.",
             ),
             row(
                 "keepAwakePreventLidSleep",
                 "Prevent lid-close sleep",
                 "Optional. When Keep Awake is on, Ghostex can install a small privileged helper once so closing the lid stays awake only for that active keep-awake session.",
             ),
-            // CDXC:Settings 2026-10-29 DECISION (cleanup Q17): the three activate rows are the chips of Turn on
-            // automatically and the three deactivate rows the chips of Turn off automatically.
-            row("keepAwakeActivation", "Turn on automatically", "When Keep Awake turns itself on: when Ghostex launches, when an external display is connected, or while a session is working."),
+            // CDXC:KeepAwake 2026-12-08 DECISION: Keep awake for working sessions is its own
+            // everyday switch above; Turn on automatically holds On launch and External display
+            // under Power User Flags, and Turn off automatically holds the three deactivation chips.
+            row("keepAwakeActivation", "Turn on automatically", "When Keep Awake turns itself on: when Ghostex launches or when an external display is connected."),
             row("keepAwakeDeactivation", "Turn off automatically", "When Keep Awake turns itself off: in Low Power Mode, when this user session is no longer active, or below a battery level."),
             row(
                 "keepAwakeActivateOnLaunch",
@@ -144,11 +150,6 @@ pub(crate) fn power() -> Section {
                 "keepAwakeActivateOnExternalDisplay",
                 "Activate on external display",
                 "Start preventing sleep when an external display is connected.",
-            ),
-            row(
-                "keepAwakeWhileWorkingSessions",
-                "Keep awake for working sessions",
-                "Keep the computer awake while sessions are working and for 20 minutes after.",
             ),
             row(
                 "keepAwakeBatteryThresholdPercent",

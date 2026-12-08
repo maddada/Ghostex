@@ -158,6 +158,7 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
             "needs input",
             "permission sound",
         ],
+        "keepAwakeWhileWorkingSessions" => &["stay awake", "prevent sleep", "caffeinate"],
         _ => &[],
     }
 }

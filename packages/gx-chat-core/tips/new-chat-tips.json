@@ -236,7 +236,6 @@
       "icon": "coffee",
       "title": "Keep your computer awake",
       "body": "The sidebar's menu > Keep Awake stops your computer from sleeping for hours, or until you turn it off.",
-      "requires": "keepAwake",
       "platforms": [
         "macos"
       ]

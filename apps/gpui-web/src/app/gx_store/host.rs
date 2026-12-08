@@ -479,6 +479,7 @@ impl GhostexGpuiApp {
             project_commands: super::menu_host_lifted::header_commands_by_project(
                 &hud["commandsByProject"],
             ),
+            keep_awake_supported: false,
             keep_awake_minutes: None,
             machine_connected: true,
             // A page cannot launch an app, so a bot's menu offers no Open in.

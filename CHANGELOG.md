@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Keep Awake is out of Experimental:** Mac users now see Keep Awake in Settings > Power & Sleep and in the sidebar's menu by default, with Keep awake for working sessions and Let the display sleep ready to switch on without turning on an experimental flag first.
+
 ## 12.13.0 - 2026-12-08
 
 **Ghostex 12.13.0 is out.** Coordinators v2 arrives with work that tracks itself under In progress, the Inbox gets Snooze all, Mark all read and suggestion cards you can answer, the phone picks its own sound for approvals, questions and waits, the Mac's window buttons move back into the corner, Settings pages get clearer names, and you can now uninstall the built-in browser.

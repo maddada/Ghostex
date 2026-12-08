@@ -79,15 +79,6 @@ impl GhostexGpuiApp {
         */
         let settings =
             shared_settings::shared_sidebar_settings_snapshot().keep_awake_titlebar_settings();
-        if !settings.feature_enabled {
-            self.stop_gpui_keep_awake_runtime_with_options(true);
-            window.push_notification(
-                Notification::warning("Enable Show Beta Features before using Keep Awake."),
-                cx,
-            );
-            cx.notify();
-            return;
-        }
         if settings.hide_titlebar_control {
             self.stop_gpui_keep_awake_runtime_with_options(true);
             window.push_notification(

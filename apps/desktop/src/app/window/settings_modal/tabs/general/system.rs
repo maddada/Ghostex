@@ -191,12 +191,24 @@ fn power_section(
     }
     let s = "power";
     let mut rows: Vec<AnyElement> = Vec::new();
+    // CDXC:KeepAwake 2026-12-08 DECISION: Keep Awake left Experimental (Q829). Keep awake for
+    // working sessions, Let the display sleep and Keep Awake lasts show as everyday Power rows on
+    // macOS; the finer-grained triggers and menu toggle stay under Power User Flags.
     rows.extend(page.toggle(
         g,
         s,
-        "hideKeepAwakeTitlebarControl",
-        "Hide Keep Awake from the sidebar menu",
-        "Hide the Keep Awake entry from the sidebar menu.",
+        "keepAwakeWhileWorkingSessions",
+        "Keep awake for working sessions",
+        "Keep the computer awake while sessions are working and for 20 minutes after.",
+        false,
+        cx,
+    ));
+    rows.extend(page.toggle(
+        g,
+        s,
+        "keepAwakeAllowDisplaySleep",
+        "Let the display sleep while Keep Awake is on",
+        "Keep the computer awake but allow the display to turn off.",
         false,
         cx,
     ));
@@ -214,24 +226,17 @@ fn power_section(
     rows.extend(page.toggle(
         g,
         s,
-        "keepAwakeAllowDisplaySleep",
-        "Let the display sleep while Keep Awake is on",
-        "Keep the computer awake but allow the display to turn off.",
+        "hideKeepAwakeTitlebarControl",
+        "Hide Keep Awake from the sidebar menu",
+        "Hide the Keep Awake entry from the sidebar menu.",
         false,
         cx,
     ));
     rows.extend(page.toggle(g, s, "keepAwakePreventLidSleep", "Prevent lid-close sleep", "Optional. When Keep Awake is on, Ghostex can install a small privileged helper once so closing the lid stays awake only for that active keep-awake session. Keep Awake itself remains off until you enable it.", false, cx));
-    // CDXC:Settings 2026-10-29 DECISION (cleanup Q17): the three activate switches are the chips of
-    // Turn on automatically, the two deactivate switches and the battery rule the chips of Turn
-    // off automatically (Low battery keeps its level in a row under it).
-    const ACTIVATION: [(&str, &str); 3] = [
+    const ACTIVATION: [(&str, &str); 2] = [
         ("keepAwakeActivateOnLaunch", "On launch"),
         ("keepAwakeActivateOnExternalDisplay", "External display"),
-        ("keepAwakeWhileWorkingSessions", "While sessions work"),
     ];
-    // CDXC:Settings 2026-11-27: On launch, External display and the three Turn off automatically
-    // chips are Power User Flags (Keep Awake fine-tuning), so they show in the page's Power User
-    // Flags and While sessions work stays here (`GeneralCx::chip_visible`).
     let activation_chips = ACTIVATION
         .iter()
         .filter(|(key, _)| g.chip_visible(s, key))
@@ -254,7 +259,7 @@ fn power_section(
             .spec(
                 "keepAwakeActivation",
                 "Turn on automatically",
-                "When Keep Awake turns itself on: when Ghostex launches, when an external display is connected, or while any session is Working and for 20 minutes after.",
+                "When Keep Awake turns itself on: when Ghostex launches or when an external display is connected.",
             )
             .modified(ACTIVATION.iter().any(|(key, _)| g.values.is_modified(key)));
         let reset: PageAction<GeneralTab> = Rc::new(|page: &mut GeneralTab, _window, cx| {

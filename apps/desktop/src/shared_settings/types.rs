@@ -277,7 +277,6 @@ pub struct SharedTabStripBuiltInButtons {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SharedKeepAwakeTitlebarSettings {
-    pub feature_enabled: bool,
     pub hide_titlebar_control: bool,
     pub activate_on_external_display: bool,
     pub activate_on_launch: bool,
@@ -293,7 +292,7 @@ pub struct SharedKeepAwakeTitlebarSettings {
 
 impl SharedKeepAwakeTitlebarSettings {
     pub fn titlebar_control_visible(self) -> bool {
-        self.feature_enabled && !self.hide_titlebar_control
+        cfg!(target_os = "macos") && !self.hide_titlebar_control
     }
 }
 
