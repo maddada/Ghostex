@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Mention a whole folder with @:** the @ list now offers folders as well as files, each with a folder icon, and the folder your text names comes first when it ends in a slash. Picking one puts the folder in your message. On the computer, the web and the phone.
+
 ### 🍎 On the Mac
 
 - **The floating sidebar and chat's right edge line** now looks the same as the line around the work area, while it slides out and once it is open.
