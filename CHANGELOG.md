@@ -11,6 +11,7 @@
 - **Mention a whole folder with @:** the @ list now offers folders as well as files, each with a folder icon, and the folder your text names comes first when it ends in a slash. Picking one puts the folder in your message. On the computer, the web and the phone.
 - **DevTools opens beside the page:** Toggle DevTools in the browser's ⋯ menu, and Inspect element, now open DevTools on the right of the page in the same pane instead of in a separate window. Drag the line between them to resize, and choose Toggle DevTools again to close it.
 - **Skills show which agents can see them:** in Settings > Integrations, each installed skill lists every agent on the computer (Claude Code, each Claude profile and account, Codex and the rest) with Installed or Can't see it, and Fix links the skill in for an agent that can't. Also on the phone's Edit machine screen.
+- **Clearer GitHub CLI sign-in:** while a workspace's GitHub CLI sign-in starts in Settings > Connectors, its row says what it is waiting for, with Cancel; if GitHub sends no sign-in code within about 20 seconds, the row says so, with Try again, instead of staying on "Opening…".
 
 ### 🍎 On the Mac
 
