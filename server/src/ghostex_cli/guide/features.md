@@ -312,7 +312,9 @@ view from the strip.
   the left, right, top or bottom edge of a pane (terminal or Session Chat); drop
   it in the middle of a pane to show it there instead. Dropped on a chat's
   chat box, the row is typed there as a link to the session instead of
-  splitting. Only sessions of the project on screen can go into its panes: a
+  splitting. Dropped on the browser in the side panel, the session goes into a
+  new pane at the right edge of the sessions, next to the browser, and the
+  browser stays open. Only sessions of the project on screen can go into its panes: a
   pane under a session from another project dims and says it can't split there. You can also press
   Option+Shift+D to move the focused session into a pane on the right. While the screen is split,
   the focused pane has a small bar along its top: click it for Close Pane (the
@@ -467,7 +469,10 @@ view from the strip.
   **Open Externally** in the Browser toolbar (the box with an arrow, right after
   the address) opens the page in your system browser, and the toolbar's ⋯ menu
   has **History**, **Page Size**, **Toggle DevTools** and the page appearance
-  (System, Light or Dark). The appearance is what pages are told you prefer, and
+  (Match Ghostex, System, Light or Dark). Match Ghostex, the default, asks pages
+  for their dark look while Ghostex is dark and their light look while it is
+  light; System follows the computer's setting instead. A site with no dark look
+  of its own stays light. The appearance is what pages are told you prefer, and
   it also colours a page that sets no background of its own: in Dark such a page
   loads dark (#121212) and gets light text (or white under it when its own text is
   dark), in Light it is white with dark text as in any browser. A site that sets
@@ -5671,13 +5676,17 @@ version of the Projects features in Cursor and Claude Code.
   gray number of their own (left out first when the bar is short). Open, the
   header shows only **Inbox**, since each section counts itself. **Catch up**,
   the first row of the open Inbox (and the first item of the header's **⋯** menu
-  while it is folded), goes through everything one at a time: each status as a card with its
-  thread, its picture, its title and when it was sent; press → or **Read** (swipe
-  right on the phone) to read it, ← or **Later** (swipe left) to keep it in the
-  Inbox, **Undo** (Z) takes back the last one, and Enter opens the page. After the
-  statuses a card says how many asks wait, with **Go to the asks** and **Stop
-  here**; each ask then opens full size with a thin Catch up strip (**Later**,
-  **Stop**), and answering it moves on to the next. **All caught up** lists what
+  while it is folded), goes through everything one at a time in a card centered
+  over the window (the whole screen on the phone). Along its top a strip shows the
+  cards still to come, the current one marked; click one to jump to it. Each status
+  shows its Live page itself, to read and scroll right there (on the phone, tap
+  **Open page**); press → or **Read** (swipe right on the phone) to read it, ← or
+  **Later** (swipe left) to keep it in the Inbox, **Undo** (Z) takes back the last
+  one, and Enter (**Pop out**) opens the page in its own window. After the statuses
+  a card says how many asks wait, with **Go to the asks** and **Stop here**; an ask
+  that is a Live page shows inside the same card to answer there, any other ask
+  opens full size with a thin Catch up strip (**Later**, **Stop**), and answering
+  it moves on to the next. Escape or a click outside the card closes Catch up. **All caught up** lists what
   you kept for later and closes itself after two seconds. Under Statuses,
   **In progress** with its count lists the work running now and the Live pages you
   asked for that are not ready yet (a Live page carries a **Page** tag): click it (tap it on the phone) for each page's title, what you asked

@@ -1,5 +1,6 @@
 import { initializeClientStorage, storageScope } from '@/packages/client-storage';
 import { isGuestPage, startGuest } from './collab/guest.js';
+import './catch-up-page.js';
 import wasmUrl from './wasm/ghostex_gpui_web_bg.wasm?url';
 
 // The WebAssembly's SHA-256, written in at build time (vite.config.js) beside the integrity hash
