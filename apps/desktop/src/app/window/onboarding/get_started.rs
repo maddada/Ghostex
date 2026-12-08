@@ -428,8 +428,15 @@ impl GpuiOnboardingWindow {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .child(nm(s, 14.5, 600.0).child(ANALYTICS_TITLE))
-                        .child(ss(s, 12.5).mt(s.px(3.0)).child(ANALYTICS_SUBTITLE)),
+                        .child(
+                            nm(s, crate::app::window::native_modal_kit::UI_TEXT_BODY, 600.0)
+                                .child(ANALYTICS_TITLE),
+                        )
+                        .child(
+                            ss(s, crate::app::window::native_modal_kit::UI_TEXT_SMALL)
+                                .mt(s.px(3.0))
+                                .child(ANALYTICS_SUBTITLE),
+                        ),
                 )
                 .child(analytics_switch),
             "onboarding-analytics-strip",

@@ -27,6 +27,12 @@ pub(crate) const UI_RADIUS_CHAT: f32 = 18.0;
 /// to the 6 and 10 px corners; dialogs use the three text sizes below; every field and focusable
 /// button shows `ui_focus_ring`. Row heights and spacing stay as they are.
 pub(crate) const UI_HOVER_WASH_ALPHA: f32 = 0.04;
+/// A dialog's title.
+pub(crate) const UI_TEXT_TITLE: f32 = 15.0;
+/// A dialog's body copy and a setting's title.
+pub(crate) const UI_TEXT_BODY: f32 = 13.0;
+/// Small copy: a setting's subtitle, a field's label.
+pub(crate) const UI_TEXT_SMALL: f32 = 12.0;
 /// How wide the focus ring is, outside the element's border.
 pub(crate) const UI_FOCUS_RING_WIDTH: f32 = 3.0;
 /// How strong the focus ring is: the ring colour at this alpha.

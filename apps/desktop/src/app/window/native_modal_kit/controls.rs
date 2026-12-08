@@ -12,7 +12,8 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
-/// Dialog title (16px/400, line-height 1.3) and description (13px muted, line-height 1.55), 6px apart.
+/// Dialog title (`UI_TEXT_TITLE`, line-height 1.3) and description (`UI_TEXT_BODY` muted, line-height
+/// 1.55), 6px apart.
 pub(crate) fn modal_header(
     p: &ModalPalette,
     title: impl Into<SharedString>,
@@ -23,13 +24,13 @@ pub(crate) fn modal_header(
         .gap(px(6.0))
         .child(
             div()
-                .text_size(px(16.0))
-                .line_height(px(20.8))
+                .text_size(px(super::UI_TEXT_TITLE))
+                .line_height(px(19.5))
                 .child(tr_text(title)),
         )
         .children(description.map(|description| {
             div()
-                .text_size(px(13.0))
+                .text_size(px(super::UI_TEXT_BODY))
                 .line_height(px(20.15))
                 .text_color(hsla(p.muted))
                 .child(tr_text(description))

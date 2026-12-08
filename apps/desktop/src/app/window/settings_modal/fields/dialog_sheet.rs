@@ -274,7 +274,7 @@ fn dialog_sheet<V: 'static>(
         .gap(px(6.0))
         .child(
             div()
-                .text_size(px(16.0))
+                .text_size(px(crate::app::window::native_modal_kit::UI_TEXT_TITLE))
                 .line_height(px(16.0))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(hsla(p.foreground))
@@ -283,7 +283,7 @@ fn dialog_sheet<V: 'static>(
         .children(description.map(|description| {
             div()
                 .w_full()
-                .text_size(px(14.0))
+                .text_size(px(crate::app::window::native_modal_kit::UI_TEXT_BODY))
                 .line_height(px(20.0))
                 .text_color(hsla(p.muted))
                 .child(description)

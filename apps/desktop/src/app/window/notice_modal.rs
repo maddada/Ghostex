@@ -369,10 +369,15 @@ impl GpuiNoticeModalWindow {
                             .items_start()
                             .gap(px(8.0))
                             .child(
-                                Self::text(16.0, 21.0, p.foreground, item.title.clone())
-                                    .flex_1()
-                                    .min_w_0()
-                                    .font_weight(FontWeight::SEMIBOLD),
+                                Self::text(
+                                    crate::app::window::native_modal_kit::UI_TEXT_TITLE,
+                                    20.0,
+                                    p.foreground,
+                                    item.title.clone(),
+                                )
+                                .flex_1()
+                                .min_w_0()
+                                .font_weight(FontWeight::SEMIBOLD),
                             )
                             .children(count),
                     )

@@ -786,7 +786,7 @@ impl Render for AboutTab {
                         .gap(px(4.0))
                         .child(
                             div()
-                                .text_size(px(14.0))
+                                .text_size(px(crate::app::window::native_modal_kit::UI_TEXT_BODY))
                                 .line_height(px(20.0))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(hsla(p.foreground))
@@ -794,7 +794,7 @@ impl Render for AboutTab {
                         )
                         .child(
                             div()
-                                .text_size(px(13.0))
+                                .text_size(px(crate::app::window::native_modal_kit::UI_TEXT_SMALL))
                                 .line_height(px(18.5))
                                 .text_color(hsla(p.muted))
                                 .child(ANALYTICS_TOGGLE_SUBTITLE),

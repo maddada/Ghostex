@@ -1,7 +1,7 @@
 //! A dialog opened from inside Settings (`DialogContent className='ghostex-settings-shadcn ...'
 //! nested`): the 12px-rounded panel on the theme's dialog surface (`SettingsPalette::dialog_surface`) with a
-//! hairline edge and a 1px foreground/10 ring, 16px padding and 12px between its parts, a 16/16
-//! medium title, a 14/20 muted description, the page's body and a right-aligned footer. A
+//! hairline edge and a 1px foreground/10 ring, 16px padding and 12px between its parts, a 15/16
+//! medium title, a 13/20 muted description (the dialogs' text sizes, CDXC:DesignSystem 2026-12-09), the page's body and a right-aligned footer. A
 //! `nested` dialog also lays its own dark scrim over the whole Settings window (rail, search
 //! and page); clicking the backdrop or pressing Escape dismisses it, as Base UI's `onOpenChange`.
 use super::super::super::native_modal_kit::*;
@@ -166,7 +166,7 @@ pub(crate) fn settings_dialog<V: 'static>(
         .child(
             div()
                 .min_w_0()
-                .text_size(px(16.0))
+                .text_size(px(crate::app::window::native_modal_kit::UI_TEXT_TITLE))
                 .line_height(px(16.0))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(hsla(p.foreground))
@@ -180,7 +180,7 @@ pub(crate) fn settings_dialog<V: 'static>(
         .children(spec.description.map(|description| {
             div()
                 .w_full()
-                .text_size(px(14.0))
+                .text_size(px(crate::app::window::native_modal_kit::UI_TEXT_BODY))
                 .line_height(px(20.0))
                 .text_color(hsla(p.muted))
                 .child(description)

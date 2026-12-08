@@ -429,8 +429,13 @@ impl GpuiSecurityUpgradeModalWindow {
                     .min_w_0()
                     .gap(px(6.0))
                     .child(
-                        self.text(16.0, 21.0, p.foreground, title)
-                            .font_weight(FontWeight::SEMIBOLD),
+                        self.text(
+                            crate::app::window::native_modal_kit::UI_TEXT_TITLE,
+                            20.0,
+                            p.foreground,
+                            title,
+                        )
+                        .font_weight(FontWeight::SEMIBOLD),
                     )
                     .child(self.text(13.0, 20.0, p.muted, line)),
             )

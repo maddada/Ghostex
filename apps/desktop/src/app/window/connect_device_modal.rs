@@ -1506,8 +1506,8 @@ impl Render for GpuiConnectDeviceWindow {
             _ => self.ways_body(window, cx),
         };
         let header = div()
-            .text_size(px(16.0))
-            .line_height(px(20.8))
+            .text_size(px(crate::app::window::native_modal_kit::UI_TEXT_TITLE))
+            .line_height(px(19.5))
             .text_color(hsla(p.foreground))
             .child(self.title())
             .into_any_element();
