@@ -637,6 +637,8 @@ pub(crate) struct CoordinatorBoardView {
     pub(super) catch_up_seq: Option<String>,
     /// Catch up's end card has its close after `closeAfterMs` on the way.
     pub(super) catch_up_closing: bool,
+    /// The Live page Catch up's centered card shows (catch_up_page.rs, one copy per host).
+    pub(super) catch_up_page: super::catch_up_page::CatchUpPage,
     /// Clears the panel when its window is closed from outside (the main window going away).
     pub(super) dock_modal_closed: Option<gpui::Subscription>,
     /// When each page row last asked its gxserver for its counts (work_cards.rs
