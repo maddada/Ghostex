@@ -242,7 +242,7 @@ impl GpuiOnboardingWindow {
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(s.px(8.0))
+                .rounded(s.px(ONBOARDING_RADIUS_SMALL))
                 .border_1()
                 .border_color(white(0.16))
                 .bg(white(0.06))

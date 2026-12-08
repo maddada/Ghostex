@@ -576,7 +576,7 @@ impl GpuiOnboardingWindow {
                     .items_center()
                     .px(s.px(10.0))
                     .mr(s.px(16.0))
-                    .rounded(s.px(12.0))
+                    .rounded(s.px(ONBOARDING_RADIUS_PANEL))
                     .border_1()
                     .border_color(white(0.08))
                     .bg(white(0.03))
@@ -1201,9 +1201,9 @@ fn agent_row(
 
 fn agent_box(s: S, compact: bool) -> Div {
     if compact {
-        abox(s, 40.0, 12.0, 14.0)
+        abox(s, 40.0, ONBOARDING_RADIUS_PANEL, 14.0)
     } else {
-        abox(s, 48.0, 12.0, 16.0)
+        abox(s, 48.0, ONBOARDING_RADIUS_PANEL, 16.0)
     }
 }
 
@@ -1281,7 +1281,7 @@ pub(crate) fn perm_pill(s: S, on: bool) -> Div {
         .items_center()
         .h(s.px(24.0))
         .px(s.px(10.0))
-        .rounded(s.px(7.0))
+        .rounded(s.px(ONBOARDING_RADIUS_SMALL))
         .border_1()
         .font_family(super::fonts::dm_sans())
         .text_size(s.px(11.5))
@@ -1341,7 +1341,7 @@ pub(crate) fn window_tab(
         .gap(s.px(7.0))
         .h(s.px(height))
         .px(s.px(if height >= 34.0 { 13.0 } else { 11.0 }))
-        .rounded(s.px(8.0))
+        .rounded(s.px(ONBOARDING_RADIUS_SMALL))
         .font_family(super::fonts::dm_sans())
         .text_size(s.px(font))
         .whitespace_nowrap()
@@ -1398,7 +1398,7 @@ fn track_chip(s: S, label: &str, phase: Phase, epoch: Instant, now: Instant) -> 
         .items_center()
         .justify_center()
         .gap(s.px(12.0))
-        .rounded(s.px(12.0))
+        .rounded(s.px(ONBOARDING_RADIUS_PANEL))
         .border_1()
         .border_color(border)
         .bg(background)

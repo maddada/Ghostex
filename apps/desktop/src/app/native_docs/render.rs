@@ -468,7 +468,7 @@ impl GhostexGpuiApp {
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(7.0))
+            .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
             .cursor_pointer()
             .hover(move |style| style.bg(hover))
             .child(crate::app::helpers::titlebar_svg_icon(

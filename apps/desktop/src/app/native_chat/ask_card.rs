@@ -199,7 +199,14 @@ pub(super) fn press_head(
     open_body: bool,
     p: &ChatAppearance,
 ) -> gpui::Stateful<Div> {
-    press_head_rounded(head, id, label, open_body, 14.0 * p.scale - 1.0, p)
+    press_head_rounded(
+        head,
+        id,
+        label,
+        open_body,
+        crate::app::window::native_modal_kit::UI_RADIUS_PANEL * p.scale - 1.0,
+        p,
+    )
 }
 
 /// The head of a one-line card (`single_line_ask_head`), rounded to that card's shell.
@@ -378,7 +385,9 @@ impl NativeChatView {
         p: &ChatAppearance,
     ) -> AnyElement {
         let shell = div()
-            .rounded(px(14.0 * p.scale))
+            .rounded(px(
+                crate::app::window::native_modal_kit::UI_RADIUS_PANEL * p.scale
+            ))
             .border_1()
             .border_color(p.input_border)
             .bg(p.card_panel);
@@ -397,7 +406,9 @@ impl NativeChatView {
         p: &ChatAppearance,
     ) -> AnyElement {
         let shell = div()
-            .rounded(px(14.0 * p.scale))
+            .rounded(px(
+                crate::app::window::native_modal_kit::UI_RADIUS_PANEL * p.scale
+            ))
             .border_1()
             .border_color(p.input_border)
             .bg(p.card_panel);
@@ -413,7 +424,9 @@ impl NativeChatView {
         p: &ChatAppearance,
     ) -> AnyElement {
         let shell = div()
-            .rounded(px(14.0 * p.scale))
+            .rounded(px(
+                crate::app::window::native_modal_kit::UI_RADIUS_PANEL * p.scale
+            ))
             .border_1()
             .border_color(p.input_border)
             .bg(p.card_panel);
@@ -516,7 +529,10 @@ impl NativeChatView {
                         .gap(px(8.0 * s))
                         .px(px(14.0 * s))
                         .py(px(10.0 * s))
-                        .rounded_b(px((14.0 * s - 1.0).max(0.0)))
+                        .rounded_b(px((crate::app::window::native_modal_kit::UI_RADIUS_PANEL
+                            * s
+                            - 1.0)
+                            .max(0.0)))
                         .border_t_1()
                         .border_color(p.control_border.opacity(0.65))
                         .bg(p.card_footer)
@@ -703,7 +719,7 @@ impl NativeChatView {
             .items_center()
             .justify_center()
             .gap(px(6.0 * s))
-            .rounded(px(8.0 * s))
+            .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL * s))
             .border_1()
             .border_color(fill)
             .bg(fill)
@@ -762,7 +778,7 @@ impl NativeChatView {
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(8.0 * s))
+            .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL * s))
             .bg(p.foreground.opacity(rest))
             .text_color(p.foreground)
             .text_size(px(13.0 * s))
@@ -811,7 +827,7 @@ impl NativeChatView {
             .items_center()
             .justify_center()
             .gap(px(5.0 * s))
-            .rounded(px(8.0 * s))
+            .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL * s))
             .bg(p.foreground.opacity(rest))
             .text_color(p.foreground)
             .text_size(px(13.0 * s))

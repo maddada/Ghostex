@@ -158,7 +158,7 @@ impl VoicePanelWindow {
             .child(
                 div()
                     .id("voice-panel-text-box")
-                    .rounded(px(8.0))
+                    .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
                     .border_1()
                     .border_color(colors.border)
                     .bg(colors.raised)

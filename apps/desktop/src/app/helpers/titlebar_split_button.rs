@@ -11,7 +11,7 @@ use crate::app::helpers::chrome_uses_light_appearance;
 use crate::app::helpers::titlebar_icon_hover_color;
 
 /// Corner radius of the whole split button.
-const TITLEBAR_SPLIT_BUTTON_RADIUS: f32 = 7.0;
+const TITLEBAR_SPLIT_BUTTON_RADIUS: f32 = crate::app::window::native_modal_kit::UI_RADIUS_SMALL;
 
 /// The outline and the divider between the two halves.
 ///

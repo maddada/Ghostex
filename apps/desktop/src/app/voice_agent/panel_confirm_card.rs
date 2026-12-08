@@ -159,7 +159,7 @@ fn card_button(
         .h(px(28.0))
         .px(px(12.0))
         .items_center()
-        .rounded(px(8.0))
+        .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
         .bg(fill)
         .text_color(foreground)
         .text_size(px(12.5))

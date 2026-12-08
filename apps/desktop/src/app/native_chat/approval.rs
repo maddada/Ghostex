@@ -103,7 +103,7 @@ impl NativeChatView {
                     .gap(px(8.0 * s))
                     .px(px(10.0 * s))
                     .py(px(8.0 * s))
-                    .rounded(px(8.0 * s))
+                    .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL * s))
                     .border_1()
                     .border_color(hue.opacity(0.28))
                     .bg(hue.opacity(0.08))

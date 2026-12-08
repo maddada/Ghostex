@@ -136,7 +136,7 @@ impl GpuiOnboardingWindow {
                         .flex()
                         .items_center()
                         .gap(s.px(20.0))
-                        .child(ibox(s, 44.0, 11.0).child(icon(
+                        .child(ibox(s, 44.0, ONBOARDING_RADIUS_PANEL).child(icon(
                             s,
                             icon_name,
                             20.0,
@@ -443,7 +443,7 @@ fn render_connect_ways(s: S) -> Vec<AnyElement> {
                         .px(s.px(9.0))
                         .flex()
                         .items_center()
-                        .rounded(s.px(7.0))
+                        .rounded(s.px(ONBOARDING_RADIUS_SMALL))
                         .border_1()
                         .border_color(if lit {
                             rgba(110, 150, 255, 0.4)

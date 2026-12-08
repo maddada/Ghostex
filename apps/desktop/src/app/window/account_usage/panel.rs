@@ -350,7 +350,7 @@ impl AccountUsagePanel {
                                 .flex_shrink_0()
                                 .h(px(16.0))
                                 .px(px(5.0))
-                                .rounded(px(RESOURCE_CONTROL_RADIUS - 1.0))
+                                .rounded(px(RESOURCE_CONTROL_RADIUS))
                                 .border_1()
                                 .border_color(chrome_ink().opacity(0.18))
                                 .text_size(px(10.5))
@@ -488,7 +488,7 @@ impl AccountUsagePanel {
             && self.account["status"] != "disabled";
         let reading = if refreshable && !self.refreshing {
             reading
-                .rounded(px(4.0))
+                .rounded(px(RESOURCE_CONTROL_RADIUS))
                 .cursor_pointer()
                 .hover(move |this| this.text_color(p.ink))
                 .tooltip(|window, cx| Tooltip::new("Refresh now").build(window, cx))

@@ -10,8 +10,9 @@ use super::chrome::{
 };
 use super::model::{QuickAccessChatMatch, QuickAccessIcon, QuickAccessPromptChip, QuickAccessRow};
 use super::palette::{
-    QUICK_ACCESS_META_FONT_SIZE, QUICK_ACCESS_ROW_FONT_SIZE, QUICK_ACCESS_ROW_HEIGHT,
-    QUICK_ACCESS_ROW_PADDING_X, QUICK_ACCESS_ROW_RADIUS, QuickAccessPalette, hsla, parse_css_color,
+    QUICK_ACCESS_META_FONT_SIZE, QUICK_ACCESS_RADIUS_MENU_ITEM, QUICK_ACCESS_ROW_FONT_SIZE,
+    QUICK_ACCESS_ROW_HEIGHT, QUICK_ACCESS_ROW_PADDING_X, QUICK_ACCESS_ROW_RADIUS,
+    QuickAccessPalette, hsla, parse_css_color,
 };
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -553,7 +554,7 @@ fn tag_chip(p: &QuickAccessPalette, chip: &QuickAccessPromptChip) -> AnyElement 
         .pr(px(7.0))
         .gap(px(5.0))
         .items_center()
-        .rounded(px(5.0))
+        .rounded(px(QUICK_ACCESS_RADIUS_MENU_ITEM))
         .bg(hsla(p.chip_background(color)))
         .text_size(px(11.5))
         .line_height(px(14.0))
@@ -585,7 +586,7 @@ fn neutral_chip(p: &QuickAccessPalette, label: &str) -> AnyElement {
         .h(px(20.0))
         .px(px(7.0))
         .items_center()
-        .rounded(px(5.0))
+        .rounded(px(QUICK_ACCESS_RADIUS_MENU_ITEM))
         .bg(hsla(p.keycap))
         .text_size(px(11.5))
         .line_height(px(14.0))

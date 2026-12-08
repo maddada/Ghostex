@@ -5,11 +5,12 @@ use crate::*;
 
 /// CDXC:Titlebar 2026-09-22 DECISION:
 /// User: the Tips, Resources, Dev servers and Notifications dropdowns get the Ask Ghostex menu's roundness instead of a hard square look, with the layout unchanged, and they take the background colour the sidebar shows instead of the near-black menu fill.
-/// The panel matches the menu's 8px corners and cards its 6px rows; small buttons, chips and icon tiles take a slightly smaller radius so they stay proportionate.
+/// The panel takes the UI scale's panel corner like the menus, and cards, buttons, chips and icon tiles its small corner (CDXC:DesignSystem 2026-12-09 in native_modal_kit/scale.rs; the panel was 8 px and controls 5).
 /// SEE-ALSO: titlebar/popup_menu_builders.rs `titlebar_popup_menu_with_scroll_behavior`, helpers/titlebar/chrome_colors.rs `titlebar_background`.
-pub(crate) const RESOURCE_PANEL_RADIUS: f32 = 8.0;
+pub(crate) const RESOURCE_PANEL_RADIUS: f32 = crate::app::window::native_modal_kit::UI_RADIUS_PANEL;
 pub(super) const RESOURCE_CARD_RADIUS: f32 = 6.0;
-pub(crate) const RESOURCE_CONTROL_RADIUS: f32 = 5.0;
+pub(crate) const RESOURCE_CONTROL_RADIUS: f32 =
+    crate::app::window::native_modal_kit::UI_RADIUS_SMALL;
 
 /// The frame alone paints the panel fill: a square child fill would cover its rounded corners.
 /// `titlebar_background` is the sidebar's own flat base, the solid counterpart of the gradient the

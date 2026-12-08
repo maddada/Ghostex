@@ -579,7 +579,9 @@ impl NativeChatView {
             } else {
                 super::cards::SINGLE_LINE_CARD.header_height(s)
             }))
-            .when(line, |this| this.rounded(px(8.0 * s)))
+            .when(line, |this| {
+                this.rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_PANEL * s))
+            })
             .min_w_0()
             .chat_cursor_pointer()
             .hover(move |style| style.bg(hover))
@@ -784,7 +786,7 @@ impl NativeChatView {
             .py(px(6.0 * s))
             .min_h(px(34.0 * s))
             .min_w_0()
-            .rounded(px(8.0 * s))
+            .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_PANEL * s))
             .when(has_detail, |this| {
                 this.chat_cursor_pointer()
                     .hover(move |style| style.bg(hover))

@@ -181,7 +181,7 @@ pub(crate) fn render_table_tools(
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(4.0))
+                .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
                 .cursor_pointer()
                 .hover(move |style| style.bg(hover))
                 .when(state.is_none(), |this| this.opacity(0.55))
@@ -316,7 +316,7 @@ pub(crate) fn render_table_actions(
                     .items_center()
                     .gap(px(2.0))
                     .p(px(1.0))
-                    .rounded(px(7.0))
+                    .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
                     .border_1()
                     .border_color(p.border)
                     // CDXC:Theming 2026-11-20 (decision in helpers/chrome_palette.rs): lifted

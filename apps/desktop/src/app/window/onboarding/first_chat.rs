@@ -416,7 +416,7 @@ fn chat_bubble(
             .border_color(rgba(100, 140, 255, 0.3))
             .py(s.px(9.0))
             .px(s.px(13.0))
-            .rounded(s.px(12.0))
+            .rounded(s.px(ONBOARDING_RADIUS_PANEL))
             .child(text.to_string())
             .into_any_element()
     } else {

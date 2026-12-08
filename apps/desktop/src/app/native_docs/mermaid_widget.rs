@@ -509,7 +509,7 @@ impl Render for DocsMermaidWidget {
                 .flex()
                 .flex_col()
                 .overflow_hidden()
-                .rounded(px(8.0))
+                .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_PANEL))
                 .border_1()
                 .border_color(colors.border)
                 .bg(colors.background)

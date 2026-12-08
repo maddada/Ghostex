@@ -8,7 +8,7 @@
     "terminal": { "icon": "terminal-2", "dark": null, "light": null }
   },
   "shell": {
-    "radius": 14,
+    "radius": 10,
     "padX": 14,
     "padY": 12,
     "tileIcon": 15,
@@ -18,7 +18,7 @@
     "detailSize": 12,
     "detailLineHeight": 16,
     "buttonHeight": 28,
-    "buttonRadius": 8,
+    "buttonRadius": 6,
     "buttonTextSize": 13
   }
 }

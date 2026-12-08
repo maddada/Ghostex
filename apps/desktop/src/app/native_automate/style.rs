@@ -23,9 +23,10 @@ pub(crate) const ICON_FOLDER_OPEN: &str = "titlebar/folder-open.svg";
 pub(crate) const ICON_CLOCK: &str = "titlebar/clock.svg";
 pub(crate) const ICON_ALERT: &str = "titlebar/alert-circle.svg";
 
-/// Rounding of cards and list rows, the chat bubbles' radius.
-pub(crate) const CARD_RADIUS: f32 = 12.0;
-pub(crate) const ROW_RADIUS: f32 = 8.0;
+/// Rounding of cards and of list rows and buttons: the UI scale's panel and small corners
+/// (CDXC:DesignSystem 2026-12-09 in native_modal_kit/scale.rs; they were 12 and 8 px).
+pub(crate) const CARD_RADIUS: f32 = crate::app::window::native_modal_kit::UI_RADIUS_PANEL;
+pub(crate) const ROW_RADIUS: f32 = crate::app::window::native_modal_kit::UI_RADIUS_SMALL;
 
 #[derive(Clone)]
 pub(crate) struct AutomatePalette {

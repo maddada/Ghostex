@@ -253,7 +253,7 @@ impl Palette {
         PopupSurface {
             fill: self.surface(),
             border: self.ink(0.12),
-            radius: 8.0,
+            radius: crate::app::window::native_modal_kit::UI_RADIUS_PANEL,
         }
     }
 
@@ -433,7 +433,7 @@ fn band(p: Palette, tile: AnyElement, title: AnyElement, subtitle: String) -> An
             div()
                 .flex_shrink_0()
                 .size(px(34.0))
-                .rounded(px(9.0))
+                .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
                 .bg(p.ink(0.09))
                 .flex()
                 .items_center()
@@ -494,7 +494,7 @@ fn hint(p: Palette, path: &'static str, text: &str, centered: bool) -> AnyElemen
 fn card(p: Palette) -> gpui::Div {
     div()
         .w_full()
-        .rounded(px(8.0))
+        .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
         .bg(p.ink(0.055))
         .border_1()
         .border_color(p.ink(0.09))
@@ -511,7 +511,7 @@ fn fact(p: Palette, path: &'static str, text: &str) -> AnyElement {
             div()
                 .flex_shrink_0()
                 .size(px(26.0))
-                .rounded(px(7.0))
+                .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
                 .bg(p.ink(0.07))
                 .flex()
                 .items_center()
@@ -631,7 +631,7 @@ fn modes<V: 'static>(
             .items_center()
             .justify_center()
             .gap(px(4.0))
-            .rounded(px(5.0))
+            .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
             .text_size(px(12.0))
             .text_color(p.ink(if on_seg { 0.96 } else { 0.68 }))
             .when(on_seg, |this| this.bg(p.ink(0.15)))
@@ -646,7 +646,7 @@ fn modes<V: 'static>(
     h_flex()
         .w_full()
         .p(px(2.0))
-        .rounded(px(7.0))
+        .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
         .bg(p.ink(0.06))
         .border_1()
         .border_color(p.ink(0.08))
@@ -850,7 +850,7 @@ fn invite_card<V: 'static>(
                 div()
                     .w(px(18.0))
                     .h(px(26.0))
-                    .rounded(px(5.0))
+                    .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
                     .bg(p.ink(0.08))
                     .flex()
                     .items_center()
@@ -1481,7 +1481,7 @@ fn lifetime_row<V: 'static>(
             .px(px(8.0))
             .items_center()
             .justify_between()
-            .rounded(px(5.0))
+            .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
             .text_size(px(12.5))
             .text_color(p.ink(0.92))
             .when(on_now, |this| this.bg(p.ink(0.12)))
@@ -1500,7 +1500,7 @@ fn lifetime_row<V: 'static>(
                 v_flex()
                     .w(px(150.0))
                     .p(px(4.0))
-                    .rounded(px(8.0))
+                    .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
                     .bg(p.menu_fill())
                     .border_1()
                     .border_color(p.ink(0.14))

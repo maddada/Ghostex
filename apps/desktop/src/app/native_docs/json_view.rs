@@ -532,7 +532,7 @@ fn row_button(
         .h(px(18.0))
         .flex()
         .items_center()
-        .rounded(px(4.0))
+        .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
         .border_1()
         .border_color(p.border)
         .bg(p.chrome)

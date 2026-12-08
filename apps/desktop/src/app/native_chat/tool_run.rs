@@ -807,7 +807,7 @@ impl NativeChatView {
             None => toggle
                 .px(px(ROW_PAD_X * s))
                 .py(px(2.0 * s))
-                .rounded(px(8.0 * s))
+                .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_PANEL * s))
                 .hover(|style| style.bg(p.foreground.opacity(0.03))),
             Some((first, last)) => {
                 let inset = shape.padding_x - ROW_PAD_X;
@@ -931,7 +931,7 @@ impl NativeChatView {
             .when(!flush, |this| {
                 this.px(px(ROW_PAD_X * s))
                     .py(px(5.0 * s))
-                    .rounded(px(8.0 * s))
+                    .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_PANEL * s))
             })
             // The lone call of a Quiet View card is its header: the card's height and inset, its
             // corners, and the "Message to" card's hover fill.

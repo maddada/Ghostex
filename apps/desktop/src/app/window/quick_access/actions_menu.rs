@@ -307,7 +307,7 @@ impl GpuiQuickAccessWindow {
                     .px(px(8.0))
                     .gap(px(10.0))
                     .items_center()
-                    .rounded(px(QUICK_ACCESS_RADIUS_MENU_ITEM + 1.0))
+                    .rounded(px(QUICK_ACCESS_RADIUS_MENU_ITEM))
                     .text_size(px(QUICK_ACCESS_ITEM_FONT_SIZE))
                     .line_height(px(20.0))
                     .text_color(hsla(color))

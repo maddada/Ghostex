@@ -392,7 +392,7 @@ fn sidebar_tooltip_bubble(
 /// over the theme's blurred artwork when `art` and one shows (helpers/floating_glass.rs).
 pub(crate) fn main_hub_card(scale: f32, glass: bool, art: bool) -> gpui::Div {
     let in_window = in_window_bubble(glass);
-    let radius = px(8.0 * scale);
+    let radius = px(gpui_component::tooltip::TOOLTIP_RADIUS * scale);
     let backdrop = art
         .then(|| {
             crate::app::helpers::floating_glass_backdrop(

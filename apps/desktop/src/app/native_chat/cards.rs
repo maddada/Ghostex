@@ -543,7 +543,7 @@ impl NativeChatView {
             .flex_col()
             .border_1()
             .border_color(p.input_border)
-            .rounded(px(12.0 * s))
+            .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_PANEL * s))
             // CDXC:SessionChat 2026-09-18 WHY:
             // GPUI overflow masks are rectangular, so a square child fill leaked beyond the status card's rounded corners.
             // Paint the outer tone on the rounded shell and round only the inset panel's top corners when a footer supplies the bottom tone.
@@ -562,7 +562,10 @@ impl NativeChatView {
                     .py(px(12.0 * s))
                     .when(has_actions, |panel| {
                         panel
-                            .rounded_t(px((12.0 * s - 1.0).max(0.0)))
+                            .rounded_t(px((crate::app::window::native_modal_kit::UI_RADIUS_PANEL
+                                * s
+                                - 1.0)
+                                .max(0.0)))
                             .bg(panel_color)
                     })
                     .child(header)

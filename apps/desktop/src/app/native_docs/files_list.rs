@@ -452,7 +452,7 @@ impl GhostexGpuiApp {
             .items_center()
             .justify_center()
             .size(px(22.0))
-            .rounded(px(5.0))
+            .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
             .cursor_pointer()
             .hover(move |style| style.bg(hover))
             .child(super::type_filter::filter_anchor())
@@ -527,7 +527,7 @@ impl GhostexGpuiApp {
                         .items_center()
                         .justify_center()
                         .size(px(20.0))
-                        .rounded(px(4.0))
+                        .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
                         .cursor_pointer()
                         .child(titlebar_svg_icon(
                             "titlebar/x.svg",
@@ -631,7 +631,7 @@ impl GhostexGpuiApp {
                             .items_center()
                             .justify_center()
                             .size(px(20.0))
-                            .rounded(px(4.0))
+                            .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
                             .hover(move |style| style.bg(hover_bg))
                             .tooltip(move |window, cx| {
                                 sidebar_style_tooltip(close_label.to_string(), window, cx)
@@ -1179,7 +1179,7 @@ impl GhostexGpuiApp {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .rounded(px(4.0))
+                                .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
                                 // CDXC:Theming 2026-11-20 (decision in helpers/chrome_palette.rs):
                                 // the ink wash under glass, not the near-black #161616.
                                 .bg(p.glass_wash(2.0, p.raised))

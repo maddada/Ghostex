@@ -410,7 +410,7 @@ impl GpuiOnboardingWindow {
                 .w_full()
                 .py(s.px(12.0))
                 .px(s.px(18.0))
-                .rounded(s.px(12.0))
+                .rounded(s.px(ONBOARDING_RADIUS_PANEL))
                 .border_1()
                 .border_color(white(0.10))
                 .bg(rgba(18, 21, 31, 0.85))
@@ -419,7 +419,7 @@ impl GpuiOnboardingWindow {
                 .gap(s.px(14.0))
                 .cursor_pointer()
                 .child(
-                    ibox(s, 34.0, 9.0)
+                    ibox(s, 34.0, ONBOARDING_RADIUS_PANEL)
                         .bg(rgba(28, 34, 51, 0.9))
                         .border_color(white(0.11))
                         .child(icon(s, "shield", 17.0, 1.6, hex(0x9fc0ff))),
@@ -747,7 +747,7 @@ impl GpuiOnboardingWindow {
                     .self_end()
                     .py(s.px(4.0))
                     .px(s.px(8.0))
-                    .rounded(s.px(7.0))
+                    .rounded(s.px(ONBOARDING_RADIUS_SMALL))
                     .bg(accent_wash)
                     .child(ghostex_i18n::tr("Add a dark mode toggle")),
             )
@@ -755,7 +755,7 @@ impl GpuiOnboardingWindow {
                 sans(s, 10.0, 400.0, muted)
                     .py(s.px(4.0))
                     .px(s.px(8.0))
-                    .rounded(s.px(7.0))
+                    .rounded(s.px(ONBOARDING_RADIUS_SMALL))
                     .border_1()
                     .border_color(line)
                     .child(ghostex_i18n::tr(
@@ -990,7 +990,7 @@ impl GpuiOnboardingWindow {
                             .top(s.px(lift))
                             .w_full()
                             .h(s.px(33.0))
-                            .rounded(s.px(8.0))
+                            .rounded(s.px(ONBOARDING_RADIUS_SMALL))
                             .shadow(vec![
                                 inset_shadow(white(0.14), 0.0, 1.0, 0.0, 0.0, s),
                                 inset_shadow(white(0.06), 0.0, 0.0, 0.0, 1.0, s),
@@ -1003,7 +1003,7 @@ impl GpuiOnboardingWindow {
                                         .left_0()
                                         .top_0()
                                         .size_full()
-                                        .rounded(s.px(8.0))
+                                        .rounded(s.px(ONBOARDING_RADIUS_SMALL))
                                         .object_fit(ObjectFit::Fill),
                                 )
                             })
@@ -1013,7 +1013,7 @@ impl GpuiOnboardingWindow {
                                     .left_0()
                                     .top_0()
                                     .size_full()
-                                    .rounded(s.px(8.0))
+                                    .rounded(s.px(ONBOARDING_RADIUS_SMALL))
                                     .shadow(vec![
                                         inset_shadow(white(0.14), 0.0, 1.0, 0.0, 0.0, s),
                                         inset_shadow(white(0.06), 0.0, 0.0, 0.0, 1.0, s),
@@ -1027,7 +1027,7 @@ impl GpuiOnboardingWindow {
                                         .top(s.px(-4.0))
                                         .right(s.px(-4.0))
                                         .bottom(s.px(-4.0))
-                                        .rounded(s.px(12.0))
+                                        .rounded(s.px(ONBOARDING_RADIUS_PANEL))
                                         .border(s.px(2.0))
                                         .border_color(hex(0x5a7deb)),
                                 )
@@ -1162,7 +1162,7 @@ impl GpuiOnboardingWindow {
                         div()
                             .flex()
                             .p(s.px(2.0))
-                            .rounded(s.px(8.0))
+                            .rounded(s.px(ONBOARDING_RADIUS_SMALL))
                             .border_1()
                             .border_color(white(0.07))
                             .bg(white(0.02))
@@ -1237,7 +1237,7 @@ impl GpuiOnboardingWindow {
                     .relative()
                     .w_full()
                     .h(s.px(TILE_HEIGHT))
-                    .rounded(s.px(8.0))
+                    .rounded(s.px(ONBOARDING_RADIUS_SMALL))
                     .overflow_hidden()
                     .bg(white(0.04))
                     .when_some(preview, |this, preview| {
@@ -1269,7 +1269,7 @@ impl GpuiOnboardingWindow {
                             .left_0()
                             .top_0()
                             .size_full()
-                            .rounded(s.px(8.0))
+                            .rounded(s.px(ONBOARDING_RADIUS_SMALL))
                             .shadow(vec![
                                 inset_shadow(white(0.14), 0.0, 1.0, 0.0, 0.0, s),
                                 inset_shadow(white(0.06), 0.0, 0.0, 0.0, 1.0, s),
@@ -1279,7 +1279,7 @@ impl GpuiOnboardingWindow {
                     .relative()
                     .top(s.px(lift))
                     .shadow(vec![shadow(black(0.3), 0.0, 4.0, 10.0, 0.0, s)])
-                    .rounded(s.px(8.0))
+                    .rounded(s.px(ONBOARDING_RADIUS_SMALL))
                     .child(picture)
                     .when(selected, |this| {
                         this.child(
@@ -1289,7 +1289,7 @@ impl GpuiOnboardingWindow {
                                 .top(s.px(-4.0))
                                 .right(s.px(-4.0))
                                 .bottom(s.px(-4.0))
-                                .rounded(s.px(12.0))
+                                .rounded(s.px(ONBOARDING_RADIUS_PANEL))
                                 .border(s.px(2.0))
                                 .border_color(hex(0x5a7deb)),
                         )

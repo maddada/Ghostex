@@ -282,7 +282,7 @@ pub(crate) fn header_more_row(row: HeaderMoreRow) -> impl IntoElement {
                 .size(px(24.0))
                 .items_center()
                 .justify_center()
-                .rounded(px(5.0))
+                .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
                 .opacity(0.0)
                 .group_hover(group, |this| this.opacity(1.0))
                 .hover(|this| this.bg(titlebar_button_hover_color()))

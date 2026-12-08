@@ -156,7 +156,7 @@ impl GhostexGpuiApp {
                     .flex_col()
                     .gap(px(4.0))
                     .p(px(10.0))
-                    .rounded(px(8.0))
+                    .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
                     .bg(p.card)
                     .border_1()
                     .border_color(p.border)
@@ -514,7 +514,7 @@ impl GhostexGpuiApp {
                             .flex_none()
                             .items_center()
                             .justify_center()
-                            .rounded(px(7.0))
+                            .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
                             .cursor_pointer()
                             .hover(move |style| style.bg(hover))
                             .on_click(

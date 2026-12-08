@@ -741,7 +741,7 @@ impl GpuiOnboardingWindow {
                     .gap(s.px(7.0))
                     .h(s.px(32.0))
                     .px(s.px(10.0))
-                    .rounded(s.px(8.0))
+                    .rounded(s.px(ONBOARDING_RADIUS_SMALL))
                     .border_1()
                     .border_dashed()
                     .border_color(rgba(110, 150, 255, 0.6))
@@ -991,7 +991,7 @@ impl GpuiOnboardingWindow {
         };
         out.push(
             abs(s, 972.0, 182.0, Some(650.0), Some(640.0))
-                .rounded(s.px(12.0))
+                .rounded(s.px(ONBOARDING_RADIUS_PANEL))
                 .border_1()
                 .border_color(white(0.07))
                 .bg(rgba(10, 12, 20, 0.82))
@@ -1050,7 +1050,7 @@ impl GpuiOnboardingWindow {
                                 .relative()
                                 .py(s.px(8.0))
                                 .px(s.px(10.0))
-                                .rounded(s.px(7.0))
+                                .rounded(s.px(ONBOARDING_RADIUS_SMALL))
                                 .bg(bg)
                                 .whitespace_nowrap()
                                 .cursor_pointer()

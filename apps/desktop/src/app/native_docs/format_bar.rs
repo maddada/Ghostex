@@ -345,7 +345,7 @@ impl GhostexGpuiApp {
                     .flex_none()
                     .items_center()
                     .justify_center()
-                    .rounded(px(4.0))
+                    .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
                     .cursor_pointer()
                     .when(active, |b| b.bg(surface))
                     .hover(move |b| b.bg(hover))
@@ -495,7 +495,7 @@ impl GhostexGpuiApp {
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(4.0))
+                .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
                 .bg(p.row_surface)
                 .border_1()
                 .border_color(p.border_strong)
@@ -781,7 +781,7 @@ fn popover(p: &DocsPalette) -> gpui::Div {
         .bottom(px(43.0))
         .left(px(0.0))
         .p(px(6.0))
-        .rounded(px(8.0))
+        .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_PANEL))
         // CDXC:Theming 2026-11-20 (decision in helpers/chrome_palette.rs): lifted under glass,
         // not the near-black #161616.
         .bg(p.glass_lifted(p.raised))

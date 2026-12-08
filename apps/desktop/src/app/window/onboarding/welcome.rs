@@ -161,7 +161,7 @@ pub(crate) fn demo_link(
                 sans(s, 12.0, 400.0, hex(0xdfe4ee))
                     .py(s.px(5.0))
                     .px(s.px(10.0))
-                    .rounded(s.px(7.0))
+                    .rounded(s.px(ONBOARDING_RADIUS_SMALL))
                     .bg(rgba(14, 18, 30, 0.95))
                     .border_1()
                     .border_color(rgba(100, 140, 255, 0.35))
@@ -307,7 +307,7 @@ impl GpuiOnboardingWindow {
                         .gap(s.px(20.0))
                         .h(s.px(96.0))
                         .px(s.px(14.0))
-                        .rounded(s.px(11.0))
+                        .rounded(s.px(ONBOARDING_RADIUS_PANEL))
                         .cursor_pointer()
                         .map(|this| {
                             if selected {
@@ -321,8 +321,8 @@ impl GpuiOnboardingWindow {
                             }
                         })
                         .shadow(vec![inset_shadow(ring, 0.0, 0.0, 0.0, 1.0, s)])
-                        .child(
-                            ibox(s, 44.0, 11.0).child(if *icon_name == COORDINATOR_ICON {
+                        .child(ibox(s, 44.0, ONBOARDING_RADIUS_PANEL).child(
+                            if *icon_name == COORDINATOR_ICON {
                                 gpui::svg()
                                     .path(COORDINATOR_CROWN)
                                     .size(s.px(24.0))
@@ -330,8 +330,8 @@ impl GpuiOnboardingWindow {
                                     .into_any_element()
                             } else {
                                 icon(s, icon_name, 20.0, 1.6, hex(0xdfe4ee)).into_any_element()
-                            }),
-                        )
+                            },
+                        ))
                         .child(
                             div()
                                 .flex_1()
@@ -476,7 +476,7 @@ impl GpuiOnboardingWindow {
                                 .text_color(color)
                                 .py(s.px(9.0))
                                 .px(s.px(12.0))
-                                .rounded(s.px(9.0))
+                                .rounded(s.px(ONBOARDING_RADIUS_PANEL))
                                 .bg(background)
                                 .border_1()
                                 .border_color(border)
@@ -762,7 +762,7 @@ impl GpuiOnboardingWindow {
                 .h(s.px(312.0))
                 .flex()
                 .flex_col()
-                .rounded(s.px(12.0))
+                .rounded(s.px(ONBOARDING_RADIUS_PANEL))
                 .bg(linear_gradient(
                     180.0,
                     linear_color_stop(rgba(12, 16, 31, 0.95), 0.0),
@@ -806,7 +806,7 @@ impl GpuiOnboardingWindow {
                                 .gap(s.px(10.0))
                                 .h(s.px(40.0))
                                 .px(s.px(12.0))
-                                .rounded(s.px(9.0))
+                                .rounded(s.px(ONBOARDING_RADIUS_PANEL))
                                 .border_1()
                                 .map(|this| {
                                     if hot {
@@ -939,7 +939,7 @@ impl GpuiOnboardingWindow {
                 .gap(s.px(8.0))
                 .py(s.px(8.0))
                 .px(s.px(10.0))
-                .rounded(s.px(12.0))
+                .rounded(s.px(ONBOARDING_RADIUS_PANEL))
                 .bg(rgba(30, 36, 52, 0.97))
                 .border_1()
                 .border_color(rgba(255, 180, 70, 0.35))
@@ -967,7 +967,7 @@ impl GpuiOnboardingWindow {
                         .gap(s.px(7.0))
                         .h(s.px(34.0))
                         .px(s.px(8.0))
-                        .rounded(s.px(8.0))
+                        .rounded(s.px(ONBOARDING_RADIUS_SMALL))
                         .bg(white(0.035))
                         .child(agent_logo(s, &self.catalog, id, 13.0))
                         .child(
@@ -1022,7 +1022,7 @@ impl GpuiOnboardingWindow {
                 sans(s, 10.0, 400.0, hex(0xc9d6ff))
                     .py(s.px(5.0))
                     .px(s.px(8.0))
-                    .rounded(s.px(8.0))
+                    .rounded(s.px(ONBOARDING_RADIUS_SMALL))
                     .border_1()
                     .border_color(rgba(110, 150, 255, 0.4))
                     .when(class == "tap", |this| this.bg(rgba(60, 90, 200, 0.55)))
@@ -1097,7 +1097,7 @@ impl GpuiOnboardingWindow {
                     .left(s.px((196.0 - 12.0 - 60.0) / 2.0))
                     .w(s.px(60.0))
                     .h(s.px(18.0))
-                    .rounded(s.px(9.0))
+                    .rounded(s.px(ONBOARDING_RADIUS_PANEL))
                     .bg(hex(0x000000)),
             )
             .child(
@@ -1120,7 +1120,7 @@ impl GpuiOnboardingWindow {
 /// `.dcard` surface.
 fn glass_card(s: S) -> Div {
     div()
-        .rounded(s.px(14.0))
+        .rounded(s.px(ONBOARDING_RADIUS_PANEL))
         .bg(linear_gradient(
             180.0,
             linear_color_stop(rgba(13, 19, 38, 0.86), 0.0),

@@ -194,7 +194,7 @@ impl GpuiOnboardingWindow {
                     .mt(s.px(12.0))
                     .mx(s.px(12.0))
                     .h(s.px(32.0))
-                    .rounded(s.px(7.0))
+                    .rounded(s.px(ONBOARDING_RADIUS_SMALL))
                     .border_1()
                     .border_color(white(0.07))
                     .flex()
@@ -281,7 +281,7 @@ impl GpuiOnboardingWindow {
                                 .gap(s.px(8.0))
                                 .h(s.px(36.0))
                                 .px(s.px(16.0))
-                                .rounded(s.px(7.0))
+                                .rounded(s.px(ONBOARDING_RADIUS_SMALL))
                                 .bg(linear_gradient(
                                     180.0,
                                     linear_color_stop(brightness(hex(0x2446b8), bright), 0.0),
@@ -367,7 +367,7 @@ impl GpuiOnboardingWindow {
                 .w(s.px(width))
                 .h(s.px(height))
                 .flex_none()
-                .rounded(s.px(8.0))
+                .rounded(s.px(ONBOARDING_RADIUS_SMALL))
                 .border_1()
                 .border_color(white(0.1))
                 .bg(white(0.025))
@@ -420,7 +420,7 @@ impl GpuiOnboardingWindow {
                                 .gap(s.px(5.0))
                                 .h(s.px(26.0))
                                 .px(s.px(12.0))
-                                .rounded(s.px(7.0))
+                                .rounded(s.px(ONBOARDING_RADIUS_SMALL))
                                 .border_1()
                                 .font_family(super::fonts::dm_sans())
                                 .text_size(s.px(11.5))
@@ -765,7 +765,7 @@ impl GpuiOnboardingWindow {
                                     .items_center()
                                     .gap(s.px(8.0))
                                     .p(s.px(12.0))
-                                    .rounded(s.px(9.0))
+                                    .rounded(s.px(ONBOARDING_RADIUS_PANEL))
                                     .bg(white(0.045))
                                     .border_1()
                                     .map(|this| {
@@ -884,7 +884,7 @@ impl GpuiOnboardingWindow {
                         .gap(s.px(8.0))
                         .h(s.px(34.0))
                         .px(s.px(14.0))
-                        .rounded(s.px(8.0))
+                        .rounded(s.px(ONBOARDING_RADIUS_SMALL))
                         .border_1()
                         .border_dashed()
                         .border_color(white(0.18))
@@ -952,7 +952,7 @@ pub(crate) fn chat_bubble(
             .border_color(rgba(100, 140, 255, 0.3))
             .py(s.px(9.0))
             .px(s.px(13.0))
-            .rounded(s.px(12.0))
+            .rounded(s.px(ONBOARDING_RADIUS_PANEL))
             .child(text.to_string())
             .into_any_element()
     } else {

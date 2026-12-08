@@ -66,7 +66,7 @@ impl AccountUsagePanel {
                     .self_start()
                     .gap(px(6.0))
                     .py(px(3.0))
-                    .rounded(px(4.0))
+                    .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
                     .text_size(px(12.0))
                     .line_height(px(16.0))
                     .text_color(p.muted)

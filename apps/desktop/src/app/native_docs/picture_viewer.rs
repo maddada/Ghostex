@@ -424,7 +424,7 @@ impl Render for DocsPictureViewer {
             .right(px(if close_on_left { 12.0 } else { 56.0 }))
             .flex()
             .items_center()
-            .rounded(px(8.0))
+            .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_PANEL))
             .border_1()
             .border_color(p.control_border)
             .bg(surface)

@@ -515,7 +515,7 @@ pub(crate) fn render_jobs_popover<V: 'static>(
     let surface = model.surface.unwrap_or(PopupSurface {
         fill: p.surface(),
         border: p.ink(0.12),
-        radius: 8.0,
+        radius: crate::app::window::native_modal_kit::UI_RADIUS_PANEL,
     });
     v_flex()
         .id("jobs-popover")

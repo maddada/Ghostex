@@ -435,7 +435,7 @@ impl GhostexGpuiApp {
             .h(px(24.0))
             .items_center()
             .justify_center()
-            .rounded(px(5.0))
+            .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
             .border_1()
             .border_color(chrome_ink().opacity(border))
             .bg(chrome_ink().opacity(background))

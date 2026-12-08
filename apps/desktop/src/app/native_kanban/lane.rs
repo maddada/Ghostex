@@ -225,7 +225,7 @@ impl GhostexGpuiApp {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .rounded(px(7.0))
+                                .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
                                 .cursor_pointer()
                                 .hover(move |style| style.bg(control_hover))
                                 .tooltip({
@@ -306,7 +306,7 @@ impl GhostexGpuiApp {
                         div()
                             .px(px(12.0))
                             .py(px(10.0))
-                            .rounded(px(8.0))
+                            .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
                             .border_1()
                             .border_color(p.border)
                             .text_size(px(12.0))

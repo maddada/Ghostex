@@ -99,7 +99,7 @@ pub(crate) fn hold_button(
         .justify_center()
         // The panel's other buttons' radius (`RESOURCE_CONTROL_RADIUS`, which this file can't name
         // because the preview binary compiles it too).
-        .rounded(px(5.0))
+        .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
         .bg(fill)
         .cursor_default()
         .when(look == HoldLook::Unavailable, |this| {
@@ -200,7 +200,7 @@ pub(crate) fn toggle_button(
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(5.0))
+        .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
         .border_1()
         .border_color(border)
         .bg(fill)
@@ -237,7 +237,7 @@ pub(crate) fn keycap(text: &'static str, lit: bool, colors: ControlColors) -> An
         .px(px(5.0))
         .flex()
         .items_center()
-        .rounded(px(4.0))
+        .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
         .border_1()
         .border_b_2()
         .border_color(if lit {

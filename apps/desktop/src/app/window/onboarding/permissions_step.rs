@@ -205,7 +205,7 @@ impl GpuiOnboardingWindow {
                 .gap(s.px(14.0))
                 .px(s.px(16.0))
                 .py(s.px(14.0))
-                .rounded(s.px(12.0))
+                .rounded(s.px(ONBOARDING_RADIUS_PANEL))
                 .border_1()
                 .border_color(border)
                 .bg(if selected { white(0.06) } else { white(0.02) })

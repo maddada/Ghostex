@@ -605,7 +605,7 @@ impl GhostexGpuiApp {
                 .gap(px(6.0))
                 .h(px(28.0))
                 .px(px(12.0))
-                .rounded(px(7.0))
+                .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
                 .border_1()
                 .border_color(p.border_strong)
                 .cursor_pointer()

@@ -658,7 +658,7 @@ impl NativeChatView {
                     .px(px(8.0 * s))
                     .flex()
                     .items_center()
-                    .rounded(px(11.0 * s))
+                    .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_PANEL * s))
                     .border(px(s))
                     .border_color(p.foreground.opacity(0.12))
                     .bg(p.foreground.opacity(0.05))

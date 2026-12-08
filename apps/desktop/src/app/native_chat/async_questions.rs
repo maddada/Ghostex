@@ -126,7 +126,7 @@ impl NativeChatView {
             .w_full()
             .min_w_0()
             .overflow_hidden()
-            .rounded(px(16.0 * s))
+            .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_PANEL * s))
             .border_1()
             .border_color(p.input_border)
             .bg(p.card_background)
@@ -341,7 +341,7 @@ impl NativeChatView {
                             ])
                         })
                         // CDXC:SessionChat 2026-09-12 DECISION: User: the async question answer textarea must be rounded too.
-                        .rounded(px(12.0 * s))
+                        .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_PANEL * s))
                         .bg(p.background)
                         .px(px(10.0 * s))
                         .py(px(8.0 * s))
@@ -398,7 +398,7 @@ impl NativeChatView {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded(px(8.0 * s))
+                        .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL * s))
                         .when(disabled, |button| button.opacity(0.5))
                         .when(!disabled, |button| {
                             button

@@ -17,8 +17,8 @@ use super::palette::KanbanPalette;
 use crate::app::helpers::titlebar_svg_icon;
 
 pub(crate) const CONTROL_HEIGHT: f32 = 30.0;
-pub(crate) const CONTROL_RADIUS: f32 = 8.0;
-pub(crate) const LANE_RADIUS: f32 = 12.0;
+pub(crate) const CONTROL_RADIUS: f32 = crate::app::window::native_modal_kit::UI_RADIUS_SMALL;
+pub(crate) const LANE_RADIUS: f32 = crate::app::window::native_modal_kit::UI_RADIUS_PANEL;
 pub(crate) const CARD_RADIUS: f32 = 10.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -93,7 +93,7 @@ pub(crate) fn choice_pill(
         .items_center()
         .h(px(26.0))
         .px(px(10.0))
-        .rounded(px(7.0))
+        .rounded(px(CONTROL_RADIUS))
         .border_1()
         .text_size(px(12.0))
         .cursor_pointer()

@@ -556,7 +556,7 @@ pub(crate) fn icon_button(
         .flex()
         .items_center()
         .justify_center()
-        .rounded(s.px(7.0))
+        .rounded(s.px(ONBOARDING_RADIUS_SMALL))
         .text_color(color)
         .bg(bg)
         .cursor_pointer()
@@ -650,6 +650,18 @@ pub(crate) fn sub(s: S, x: f32, y: f32, width: f32, font: f32, center: bool) -> 
 }
 
 /// `.glass`: the frosted card surface.
+/// Onboarding's controls, pills, chips and small tiles: the UI scale's small corner.
+///
+/// CDXC:DesignSystem 2026-12-09 DECISION: User picked "Corners: move these to 6 and 10?" on the UI
+/// consistency page, which listed onboarding's seven corner sizes (7 to 14 px): its controls take
+/// the scale's 6 px corner and its cards, panels and icon boxes the 10 px one. The phone mockup's
+/// 30 px frame and the hairline bits under 6 px keep their own shapes.
+pub(crate) const ONBOARDING_RADIUS_SMALL: f32 =
+    crate::app::window::native_modal_kit::UI_RADIUS_SMALL;
+/// Onboarding's cards, panels and icon boxes: the UI scale's panel corner.
+pub(crate) const ONBOARDING_RADIUS_PANEL: f32 =
+    crate::app::window::native_modal_kit::UI_RADIUS_PANEL;
+
 pub(crate) fn glass(s: S) -> Div {
     div()
         .bg(linear_gradient(
@@ -659,7 +671,7 @@ pub(crate) fn glass(s: S) -> Div {
         ))
         .border_1()
         .border_color(rgba(150, 165, 205, 0.12))
-        .rounded(s.px(14.0))
+        .rounded(s.px(ONBOARDING_RADIUS_PANEL))
         .shadow(vec![inset_shadow(white(0.045), 0.0, 1.0, 0.0, 0.0, s)])
 }
 
@@ -739,7 +751,7 @@ pub(crate) fn status_pill(
         .gap(s.px(gap))
         .h(s.px(height))
         .px(s.px(side))
-        .rounded(s.px(7.0))
+        .rounded(s.px(ONBOARDING_RADIUS_SMALL))
         .border_1()
         .border_color(border)
         .bg(background)
@@ -851,7 +863,7 @@ pub(crate) fn detpill(
         .items_center()
         .h(s.px(height))
         .px(s.px(side))
-        .rounded(s.px(9.0))
+        .rounded(s.px(ONBOARDING_RADIUS_PANEL))
         .border_1()
         .border_color(border)
         .bg(background)
@@ -914,7 +926,7 @@ pub(crate) fn install_button(
         .h(s.px(height))
         .pl(s.px(left))
         .pr(s.px(right))
-        .rounded(s.px(9.0))
+        .rounded(s.px(ONBOARDING_RADIUS_PANEL))
         .border_1()
         .border_color(border)
         .bg(bg)

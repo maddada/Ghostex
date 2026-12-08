@@ -243,7 +243,8 @@ User: every header button carries the same corner rounding the Quick Actions spl
 had, so the sidebar toggle, Back/Forward, the reveal-session dot, the ⋯ menu and the two panel
 toggles round their hover and active fills exactly like Start / Open / Commit.
 */
-pub(crate) const TITLEBAR_BUTTON_RADIUS: f32 = 7.0;
+pub(crate) const TITLEBAR_BUTTON_RADIUS: f32 =
+    crate::app::window::native_modal_kit::UI_RADIUS_SMALL;
 
 /*
 CDXC:Titlebar 2026-09-19 DECISION:

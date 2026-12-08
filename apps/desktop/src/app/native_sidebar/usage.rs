@@ -45,7 +45,8 @@ pub(crate) const HIDE_SIDEBAR_USAGE_MESSAGE_TYPE: &str = "hideSidebarAccountUsag
 /// A meter card's height, before the zoom scale.
 pub(super) const SIDEBAR_USAGE_METER_HEIGHT: f32 = 26.0;
 /// A usage card's corner radius.
-pub(super) const SIDEBAR_USAGE_CARD_RADIUS: f32 = 7.0;
+pub(super) const SIDEBAR_USAGE_CARD_RADIUS: f32 =
+    crate::app::window::native_modal_kit::UI_RADIUS_SMALL;
 
 /// The strip's space above its first row of cards and below its last.
 const SIDEBAR_USAGE_TOP_PADDING: f32 = 10.0;

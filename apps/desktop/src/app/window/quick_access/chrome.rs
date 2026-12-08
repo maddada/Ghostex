@@ -4,9 +4,9 @@
 use super::model::{QuickAccessIcon, QuickAccessOption, QuickAccessSegment, QuickAccessSelect};
 use super::palette::{
     QUICK_ACCESS_CONTROL_HEIGHT, QUICK_ACCESS_FILTER_HEIGHT, QUICK_ACCESS_FILTER_MAX_WIDTH,
-    QUICK_ACCESS_FOOTER_HEIGHT, QUICK_ACCESS_ITEM_FONT_SIZE, QUICK_ACCESS_RADIUS_CONTROL,
-    QUICK_ACCESS_RADIUS_MENU_ITEM, QUICK_ACCESS_SEARCH_BAR_HEIGHT, QUICK_ACCESS_SEARCH_FONT_SIZE,
-    QuickAccessPalette, hsla, parse_css_color,
+    QUICK_ACCESS_FOOTER_HEIGHT, QUICK_ACCESS_ITEM_FONT_SIZE, QUICK_ACCESS_RADIUS_ACTIONS_MENU,
+    QUICK_ACCESS_RADIUS_CONTROL, QUICK_ACCESS_RADIUS_MENU_ITEM, QUICK_ACCESS_SEARCH_BAR_HEIGHT,
+    QUICK_ACCESS_SEARCH_FONT_SIZE, QuickAccessPalette, hsla, parse_css_color,
 };
 use crate::app::window::native_modal_kit::{MODAL_UI_FONT, modal_typed_filter_field};
 use gpui::prelude::FluentBuilder as _;
@@ -105,7 +105,7 @@ pub(crate) fn quick_access_icon(icon: &QuickAccessIcon, size: f32, color: Rgba) 
                 Some(image) => img(image)
                     .size(px(size))
                     .flex_shrink_0()
-                    .rounded(px(3.0))
+                    .rounded(px(QUICK_ACCESS_RADIUS_MENU_ITEM))
                     .into_any_element(),
                 None => div().size(px(size)).flex_shrink_0().into_any_element(),
             }
@@ -215,7 +215,7 @@ pub(crate) fn quick_access_filter_trigger<V: 'static>(
         .pr(px(7.0))
         .gap(px(6.0))
         .items_center()
-        .rounded(px(7.0))
+        .rounded(px(QUICK_ACCESS_RADIUS_MENU_ITEM))
         .border_1()
         .border_color(hsla(if open {
             p.focus_border
@@ -301,7 +301,7 @@ pub(crate) fn quick_access_keycap(p: &QuickAccessPalette, label: &str) -> AnyEle
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(5.0))
+        .rounded(px(QUICK_ACCESS_RADIUS_MENU_ITEM))
         .bg(hsla(p.keycap))
         .text_size(px(FOOTER_KEYCAP_SIZE))
         .line_height(px(14.0))
@@ -473,7 +473,7 @@ pub(crate) fn quick_access_footer<V: 'static>(
                 .px(px(FOOTER_TAB_PAD_X))
                 .gap(px(FOOTER_TAB_GAP))
                 .items_center()
-                .rounded(px(7.0))
+                .rounded(px(QUICK_ACCESS_RADIUS_MENU_ITEM))
                 .text_size(px(FOOTER_TEXT_SIZE))
                 .line_height(px(18.0))
                 .whitespace_nowrap()
@@ -511,7 +511,7 @@ pub(crate) fn quick_access_footer<V: 'static>(
             .pr(px(FOOTER_ACTION_PAD_RIGHT))
             .gap(px(FOOTER_ACTION_GAP))
             .items_center()
-            .rounded(px(7.0))
+            .rounded(px(QUICK_ACCESS_RADIUS_MENU_ITEM))
             .text_size(px(FOOTER_TEXT_SIZE))
             .line_height(px(18.0))
             .whitespace_nowrap()
@@ -900,7 +900,7 @@ pub(crate) fn quick_access_select_menu<V: 'static>(
     let panel = v_flex()
         .id(id)
         .overflow_hidden()
-        .rounded(px(QUICK_ACCESS_RADIUS_CONTROL))
+        .rounded(px(QUICK_ACCESS_RADIUS_ACTIONS_MENU))
         .border_1()
         .border_color(hsla(p.menu_border))
         .children(filter)

@@ -92,7 +92,7 @@ impl AccountUsagePanel {
                         .mb(px(8.0))
                         .py(px(7.0))
                         .px(px(10.0))
-                        .rounded(px(8.0))
+                        .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
                         .bg(color.opacity(0.09))
                         .border_1()
                         .border_color(color.opacity(0.22)),

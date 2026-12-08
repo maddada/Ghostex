@@ -354,7 +354,7 @@ impl GhostexGpuiApp {
             .size(px(WORKAREA_VIEW_TAB_CLOSE_SIZE))
             .items_center()
             .justify_center()
-            .rounded(px(4.0))
+            .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
             .cursor_default()
             .when(!showing && !unsaved, |this| {
                 this.opacity(0.0)

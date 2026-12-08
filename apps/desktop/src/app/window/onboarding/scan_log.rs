@@ -413,7 +413,7 @@ impl GpuiOnboardingWindow {
                             .gap(s.px(8.0))
                             .h(s.px(32.0))
                             .px(s.px(12.0))
-                            .rounded(s.px(8.0))
+                            .rounded(s.px(ONBOARDING_RADIUS_SMALL))
                             .border_1()
                             .border_color(white(0.0))
                             .bg(bg)

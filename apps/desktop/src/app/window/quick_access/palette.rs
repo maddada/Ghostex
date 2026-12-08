@@ -16,12 +16,14 @@ pub(crate) const QUICK_ACCESS_ITEM_FONT_SIZE: f32 = 13.0;
 pub(crate) const QUICK_ACCESS_ROW_FONT_SIZE: f32 = 14.5;
 pub(crate) const QUICK_ACCESS_META_FONT_SIZE: f32 = 12.5;
 pub(crate) const QUICK_ACCESS_ROW_HEIGHT: f32 = 40.0;
-pub(crate) const QUICK_ACCESS_ROW_RADIUS: f32 = 9.0;
+pub(crate) const QUICK_ACCESS_ROW_RADIUS: f32 =
+    crate::app::window::native_modal_kit::UI_RADIUS_SMALL;
 pub(crate) const QUICK_ACCESS_ROW_PADDING_X: f32 = 10.0;
 pub(crate) const QUICK_ACCESS_LIST_PADDING: f32 = 6.0;
 pub(crate) const QUICK_ACCESS_GROUP_HEADING_HEIGHT: f32 = 26.0;
 pub(crate) const QUICK_ACCESS_CONTROL_HEIGHT: f32 = 32.0;
-pub(crate) const QUICK_ACCESS_RADIUS_CONTROL: f32 = 8.0;
+pub(crate) const QUICK_ACCESS_RADIUS_CONTROL: f32 =
+    crate::app::window::native_modal_kit::UI_RADIUS_SMALL;
 pub(crate) const QUICK_ACCESS_RADIUS_MENU_ITEM: f32 = 6.0;
 /// A row's actions menu and the Actions panel.
 pub(crate) const QUICK_ACCESS_RADIUS_ACTIONS_MENU: f32 =

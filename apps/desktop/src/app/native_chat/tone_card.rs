@@ -558,7 +558,7 @@ pub(super) fn command_box(command: String, shell: bool, p: &ChatAppearance) -> A
         .min_w_0()
         .px(px(12.0 * s))
         .py(px(10.0 * s))
-        .rounded(px(9.0 * s))
+        .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL * s))
         .border_1()
         .border_color(p.control_border.opacity(0.65))
         // CDXC:Theming 2026-11-20 (helpers/chrome_palette.rs): under window glass the dark box is
@@ -670,7 +670,7 @@ impl NativeChatView {
                         ))
                         .max_h(px(240.0 * s))
                         .overflow_y_scroll()
-                        .rounded(px(8.0 * s))
+                        .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL * s))
                         .border_1()
                         .border_color(p.control_border)
                         .bg(p.card_row)

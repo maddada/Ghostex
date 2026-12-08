@@ -79,14 +79,16 @@ pub(crate) fn hosted_menu_fills_window() -> bool {
 }
 
 /// The corner radius of the sidebar's peeking usage strip, which its window's blur takes too.
-pub(crate) const SIDEBAR_USAGE_HOST_RADIUS: f32 = 8.0;
+pub(crate) const SIDEBAR_USAGE_HOST_RADIUS: f32 =
+    crate::app::window::native_modal_kit::UI_RADIUS_PANEL;
 
 /// The corner radius of the terminal bar's ⋯ menu and its flyouts, which their windows' blur
 /// takes too.
 pub(crate) const TERMINAL_BAR_FLYOUT_HOST_RADIUS: f32 = 10.0;
 
 /// The corner radius of the Docs selection toolbar, which its window's blur takes too.
-pub(crate) const DOCS_SELECTION_TOOLBAR_RADIUS: f32 = 8.0;
+pub(crate) const DOCS_SELECTION_TOOLBAR_RADIUS: f32 =
+    crate::app::window::native_modal_kit::UI_RADIUS_PANEL;
 
 /// Whether menus and tooltips drawn inside the main window move into frosted host windows now:
 /// never. They draw inside their window on every platform, over the theme's blurred artwork when
@@ -417,7 +419,7 @@ fn open_host(
                 }
                 FrostedHostKind::QuickAccessPicker => {
                     window.set_background_corner_radius(gpui::px(
-                        crate::app::window::quick_access::palette::QUICK_ACCESS_RADIUS_CONTROL,
+                        crate::app::window::quick_access::palette::QUICK_ACCESS_RADIUS_ACTIONS_MENU,
                     ))
                 }
                 FrostedHostKind::QuickAccessActions => {

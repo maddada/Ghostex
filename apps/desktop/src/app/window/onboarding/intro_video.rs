@@ -427,7 +427,7 @@ impl GpuiOnboardingWindow {
                                     div()
                                         .w(s.px(76.0))
                                         .h(s.px(54.0))
-                                        .rounded(s.px(14.0))
+                                        .rounded(s.px(ONBOARDING_RADIUS_PANEL))
                                         .bg(red)
                                         .shadow(vec![shadow(black(0.35), 0.0, 6.0, 18.0, 0.0, s)])
                                         .flex()
@@ -495,7 +495,7 @@ impl GpuiOnboardingWindow {
             .child(
                 div()
                     .size_full()
-                    .rounded(s.px(8.0))
+                    .rounded(s.px(ONBOARDING_RADIUS_SMALL))
                     .overflow_hidden()
                     .bg(hex(0x000000))
                     .child(inner),
