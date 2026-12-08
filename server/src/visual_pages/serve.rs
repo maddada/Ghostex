@@ -48,11 +48,13 @@ const PAGE_SCRIPT: &str =
 /// CDXC:SessionChat 2026-10-06 DECISION:
 /// User: no JavaScript engine is added to the desktop. An HTML page runs only in a browser page (Ghostex's browser, the system browser, or the phone's WebView) that opens this URL, never inline in the GPUI chat.
 pub(crate) async fn serve(
-    gxserver_state_dir: PathBuf,
+    paths: crate::paths::GxserverPaths,
+    server_id: String,
     path: String,
     query: Option<String>,
     host: Option<String>,
 ) -> RoutedResponse {
+    let gxserver_state_dir: PathBuf = paths.root_dir.clone();
     let Some(id) = path
         .strip_prefix(VISUAL_PAGE_ROUTE_PREFIX)
         .filter(|id| is_page_id(id))
@@ -71,8 +73,12 @@ pub(crate) async fn serve(
         .is_some_and(|query| query.split('&').any(|pair| pair == READ_ONLY_QUERY));
     let page = tokio::task::spawn_blocking(move || {
         let record = read_record(&gxserver_state_dir, &id);
-        // A page opened from its file that no session published has no agent to answer to.
-        let note = if read_only {
+        // A page opened from its file that no session published has no agent to answer to. A v2
+        // coordinator's thread's page takes answers wherever it is opened (thread_answers.rs).
+        let note = if read_only
+            && !record.as_ref().is_some_and(|record| {
+                super::thread_answers::answers_to_v2_thread(&paths, &server_id, record)
+            }) {
             Some(WORKER_PAGE_NOTE)
         } else if record.as_ref().is_some_and(opened_from_file) {
             Some(FILE_PAGE_NOTE)
@@ -115,7 +121,7 @@ pub(crate) async fn serve(
     response
 }
 
-/// The read-only note of a page a coordinator's Resources list opened (`?gx-readonly=1`).
+/// The read-only note of a page a v1 coordinator's Resources list opened (`?gx-readonly=1`).
 const WORKER_PAGE_NOTE: &str =
     "Read-only: a Worker posted this page, so answers sent from here go nowhere.";
 /// The read-only note of a page opened from its file that no session published
@@ -131,8 +137,8 @@ const FILE_PAGE_REFUSAL: &str =
 /// The page opened read-only: `window.__gxReadOnly` makes the page API's `submit` refuse (so no
 /// answers leave it, whatever the page's own script does), and a note says why.
 ///
-/// CDXC:SessionChat 2026-10-30 DECISION:
-/// User: a coordinator's Resources lists "any of the inline html files that were posted in a thread". A thread's questions are answered by its coordinator bringing them over, and a page answers to the session that published it, so a page opened from the coordinator's list must not send answers on its own. It opens read-only; pressing Send says nothing was sent and why. The thread's own chat opens the same page normally, and it still takes answers there.
+/// CDXC:SessionChat 2026-12-08 DECISION:
+/// User (Q4, picked "Send straight to the thread"): a page a v2 coordinator's thread posted takes answers wherever it is opened, and they go straight to that thread (thread_answers.rs), so `serve` no longer opens it read-only. This supersedes the 2026-10-30 rule ("a page opened from the coordinator's list must not send answers on its own") for v2 coordinators only: a v1 coordinator's list still opens its threads' pages read-only, and pressing Send there says nothing was sent and why. A page opened from its file that no session published stays read-only everywhere.
 pub(super) fn with_read_only(page: Vec<u8>, note: &str) -> Vec<u8> {
     let why = if note == FILE_PAGE_NOTE {
         format!(

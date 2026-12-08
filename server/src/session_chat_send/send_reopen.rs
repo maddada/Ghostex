@@ -335,6 +335,40 @@ async fn plan_reopen(
     .flatten()
 }
 
+/// The reopen plan for the user's answers on a Live page sent to thread `key`
+/// (visual_pages/delivery.rs): the page's unguessable id is its grant and the answers are the
+/// user's own, so they reopen a done thread as the user's own doors do (`caller_may_reopen`).
+/// CDXC:Coordinators 2026-12-08 in visual_pages/thread_answers.rs.
+pub(crate) async fn plan_page_answer_reopen(
+    state: &AppState,
+    key: &SessionKey,
+    send_ms: i64,
+) -> Option<ReopenPlan> {
+    let (state, key) = (state.clone(), key.clone());
+    tokio::task::spawn_blocking(move || {
+        let db = open_gxserver_database(&state.paths).ok()?;
+        let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+        prepare_reopen(&db, &repository, &key, send_ms, |_| true)
+            .ok()
+            .flatten()
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+/// Reopens the thread [`plan_page_answer_reopen`] planned once the answers were sent, with the
+/// delivery watch on them; true when it reopened.
+pub(crate) async fn apply_page_answer_reopen(
+    state: &AppState,
+    plan: ReopenPlan,
+    message: String,
+    send_request_id: String,
+) -> bool {
+    let send_ms = plan.send_ms;
+    run_reopen(state, plan, Some((message, Some(send_request_id), send_ms))).await
+}
+
 /// Reopens the planned thread and republishes it; true when it reopened.
 async fn run_reopen(
     state: &AppState,
