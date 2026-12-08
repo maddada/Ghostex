@@ -148,10 +148,14 @@ static void GhostexGpuiRevealPanelNeverMain(NSWindow *panel) {
 @property(nonatomic) BOOL cornersOwned;
 /// The step the panel's top-left corner takes around the window's lights (`floating_reveal_lights_tab`
 /// in app/floating_reveal/model.rs): the tab's width and height from the panel's left and top edges
-/// and its rounded bottom-right corner's radius. No step while the width is 0.
+/// and its rounded bottom-right corner's radius, then `windowEdgeLine`. No step while the width is 0.
 @property(nonatomic) CGFloat lightsTabWidth;
 @property(nonatomic) CGFloat lightsTabHeight;
 @property(nonatomic) CGFloat lightsTabRadius;
+/// How much of the panel's top edge, right of the step, the panel leaves out so the window's own
+/// top edge line shows through it (`FLOATING_PANEL_WINDOW_EDGE_LINE` in
+/// app/floating_reveal/host_macos.rs). 0 for none.
+@property(nonatomic) CGFloat windowEdgeLine;
 - (void)layoutReveal;
 - (void)animateIn;
 - (void)animateTo:(double)target;
@@ -271,13 +275,26 @@ static double GhostexGpuiRevealEaseOut(double t) {
     CGFloat stepX = minX + tabWidth;
     CGFloat stepY = content.flipped ? topY + tabHeight : topY - tabHeight;
     CGFloat inner = MIN(MAX(0, self.lightsTabRadius), MIN(tabWidth, tabHeight));
-    CGPathMoveToPoint(path, NULL, stepX, topY);
-    CGPathAddArcToPoint(path, NULL, maxX, topY, maxX, bottomY, topRight);
+    // CDXC:Titlebar 2026-12-08 DECISION:
+    // User, of the floating sidebar and chat open from the rail (the #1440 build, "looks good
+    // now"): "add this line please to the top of the floating chat/sessions list so it doesn't look
+    // cut off here", pointing at the thin line along the window's top over the work area. That line
+    // is the window's own edge, which macOS draws on the main window; the panel, a borderless child
+    // window over the window's top, covered it from the step to its right edge. Right of the step
+    // the panel's top edge now starts `windowEdgeLine` lower, so the window's line shows there and
+    // runs on unbroken across the top: the same line, so the same colour and width under glass, art
+    // and opaque themes, dark and light. It stays on the window's top edge and does not turn down
+    // round the step, which lies inside the window (no outline round the step, Q806); over the tab
+    // the main window shows its own line already.
+    CGFloat edge = MIN(MAX(0, self.windowEdgeLine), MAX(0, tabHeight - inner));
+    CGFloat edgeY = content.flipped ? topY + edge : topY - edge;
+    CGPathMoveToPoint(path, NULL, stepX, edgeY);
+    CGPathAddArcToPoint(path, NULL, maxX, edgeY, maxX, bottomY, topRight);
     CGPathAddArcToPoint(path, NULL, maxX, bottomY, minX, bottomY, bottomRight);
     CGPathAddArcToPoint(path, NULL, minX, bottomY, minX, topY, bottom);
     CGPathAddLineToPoint(path, NULL, minX, stepY);
     CGPathAddArcToPoint(path, NULL, stepX, stepY, stepX, topY, inner);
-    CGPathAddLineToPoint(path, NULL, stepX, topY);
+    CGPathAddLineToPoint(path, NULL, stepX, edgeY);
   } else {
     CGPathMoveToPoint(path, NULL, minX, (topY + bottomY) / 2);
     CGPathAddArcToPoint(path, NULL, minX, topY, maxX, topY, top);
@@ -321,10 +338,11 @@ static double GhostexGpuiRevealEaseOut(double t) {
   CGFloat tabWidth = lightsTab ? lightsTab[0] : 0;
   CGFloat tabHeight = lightsTab ? lightsTab[1] : 0;
   CGFloat tabRadius = lightsTab ? lightsTab[2] : 0;
+  CGFloat edgeLine = lightsTab ? lightsTab[3] : 0;
   if (self.cornersOwned && self.topLeftRadius == radii[0] && self.topRightRadius == radii[1] &&
       self.bottomRightRadius == radii[2] && self.bottomLeftRadius == radii[3] &&
       self.lightsTabWidth == tabWidth && self.lightsTabHeight == tabHeight &&
-      self.lightsTabRadius == tabRadius) {
+      self.lightsTabRadius == tabRadius && self.windowEdgeLine == edgeLine) {
     return;
   }
   if (!self.cornersOwned) {
@@ -339,6 +357,7 @@ static double GhostexGpuiRevealEaseOut(double t) {
   self.lightsTabWidth = tabWidth;
   self.lightsTabHeight = tabHeight;
   self.lightsTabRadius = tabRadius;
+  self.windowEdgeLine = edgeLine;
   [self layoutCornerMask];
   [self.panel invalidateShadow];
 }
