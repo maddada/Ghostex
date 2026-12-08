@@ -24,6 +24,26 @@ const MAX_SESSIONS_PER_PROJECT: usize = 15;
 const UPDATE_READ_EVERY: Duration = Duration::from_secs(60);
 
 static UPDATE_CACHE: Mutex<Option<(Instant, Option<String>)>> = Mutex::new(None);
+/// The longest this computer's sessions are kept for the tray while no event says they changed.
+const HERE_KEPT_FOR: Duration = Duration::from_secs(30);
+
+/// This computer's sessions as the tray last grouped them, with the event count they were read at.
+///
+/// CDXC:Tray 2026-12-08 WHY:
+/// The tray asks every 2.5 s, and grouping read every project and live session and built each one's
+/// sidebar and phone row: about 175 ms of gxserver for 2.4 KB of answer on a machine with 396
+/// projects and 177 live sessions (measured 2026-12-08), all day, mostly while nothing changed.
+/// Every change the sidebar shows is broadcast on the event hub, so the grouping is kept until any
+/// event is broadcast; `HERE_KEPT_FOR` bounds it for a change nothing announces (a time running out).
+static HERE_CACHE: Mutex<Option<HereCache>> = Mutex::new(None);
+
+struct HereCache {
+    /// The gxserver it was read for, so two in one process (tests) never share it.
+    state_dir: std::path::PathBuf,
+    changes: u64,
+    read_at: Instant,
+    here: Grouped,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TrayState {
@@ -76,6 +96,7 @@ fn tray_state(row: &Value) -> Option<TrayState> {
 }
 
 /// Sessions counted and grouped for the menu.
+#[derive(Clone)]
 struct Grouped {
     working: u32,
     needs_you: u32,
@@ -194,17 +215,8 @@ pub(crate) async fn tray_status(state: &AppState) -> Result<Value, String> {
     // workers (`blocking_section`), which it held for about 175 ms each time.
     let (here, (computers, working_elsewhere, needs_you_elsewhere), start_at_login) =
         crate::server::blocking_section(|| -> Result<_, String> {
-            let rows = {
-                let db = open_gxserver_database(&state.paths).map_err(|error| error.to_string())?;
-                let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
-                let projects = repository.list_projects().map_err(|error| error.message)?;
-                let sessions = repository
-                    .list_sessions_excluding_stopped(None)
-                    .map_err(|error| error.message)?;
-                crate::live_activity::runtime::rows_of(&projects, &sessions, now).0
-            };
             Ok((
-                grouped(&rows),
+                here_grouped(state, now)?,
                 connected_computers(now),
                 crate::computer_startup::ComputerStartupSettings::read(&state.paths).start_server,
             ))
@@ -218,6 +230,40 @@ pub(crate) async fn tray_status(state: &AppState) -> Result<Value, String> {
         "startServerAtLogin": start_at_login,
         "update": available_update(state).await,
     }))
+}
+
+/// This computer's sessions grouped for the menu, from `HERE_CACHE` while no event was broadcast.
+fn here_grouped(state: &AppState, now: i64) -> Result<Grouped, String> {
+    // Read before the sessions are, so a change during the read is grouped again next time.
+    let changes = state.event_hub.change_count();
+    if let Ok(cache) = HERE_CACHE.lock() {
+        if let Some(kept) = cache.as_ref().filter(|kept| {
+            kept.changes == changes
+                && kept.read_at.elapsed() < HERE_KEPT_FOR
+                && kept.state_dir == state.paths.app_state_dir
+        }) {
+            return Ok(kept.here.clone());
+        }
+    }
+    let rows = {
+        let db = open_gxserver_database(&state.paths).map_err(|error| error.to_string())?;
+        let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+        let projects = repository.list_projects().map_err(|error| error.message)?;
+        let sessions = repository
+            .list_sessions_excluding_stopped(None)
+            .map_err(|error| error.message)?;
+        crate::live_activity::runtime::rows_of(&projects, &sessions, now).0
+    };
+    let here = grouped(&rows);
+    if let Ok(mut cache) = HERE_CACHE.lock() {
+        *cache = Some(HereCache {
+            state_dir: state.paths.app_state_dir.clone(),
+            changes,
+            read_at: Instant::now(),
+            here: here.clone(),
+        });
+    }
+    Ok(here)
 }
 
 /// The newer version the app reports, read at most once a minute. None while the app is closed:

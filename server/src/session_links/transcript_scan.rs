@@ -10,7 +10,7 @@
 //! CDXC:SessionLinks 2026-10-24 WHY:
 //! A transcript is read once in full and then only from where the last read stopped (rows at or past the length it had), so a long session costs a full read once per gxserver run and a page or two per pass after that.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::SystemTime;
@@ -18,6 +18,7 @@ use std::time::SystemTime;
 use serde_json::Value;
 
 use super::{parse_github_url, parse_linear_url, SessionLinkRef};
+use crate::lru_map::LruMap;
 
 /// Transcript rows per page, the detail pager's own cap.
 const PAGE_ROWS: usize = 200;
@@ -317,9 +318,9 @@ struct CachedScan {
     scanner: Scanner,
 }
 
-fn cache() -> &'static Mutex<HashMap<PathBuf, CachedScan>> {
-    static CACHE: OnceLock<Mutex<HashMap<PathBuf, CachedScan>>> = OnceLock::new();
-    CACHE.get_or_init(Default::default)
+fn cache() -> &'static Mutex<LruMap<PathBuf, CachedScan>> {
+    static CACHE: OnceLock<Mutex<LruMap<PathBuf, CachedScan>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(LruMap::new(CACHE_ENTRIES)))
 }
 
 /// Whether reading this transcript now would read it in full (it was never read, or it shrank),
@@ -331,7 +332,7 @@ pub(crate) fn needs_full_scan(path: &Path) -> bool {
     cache()
         .lock()
         .ok()
-        .and_then(|cache| cache.get(path).map(|cached| metadata.len() < cached.len))
+        .and_then(|mut cache| cache.get(path).map(|cached| metadata.len() < cached.len))
         .unwrap_or(true)
 }
 
@@ -364,9 +365,6 @@ pub(crate) fn scan_transcript(
     }
     let links = scanner.links.clone();
     if let Ok(mut cache) = cache().lock() {
-        if cache.len() >= CACHE_ENTRIES {
-            cache.clear();
-        }
         cache.insert(
             path.to_path_buf(),
             CachedScan {

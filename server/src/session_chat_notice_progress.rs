@@ -5,7 +5,9 @@ use std::{
 
 use serde_json::Value;
 
-use crate::{domain::DomainRepository, session_chat_notice::SessionChatTerminalNotice};
+use crate::{
+    domain::DomainRepository, lru_map::LruMap, session_chat_notice::SessionChatTerminalNotice,
+};
 
 struct ClearedNotice {
     instance: String,
@@ -332,14 +334,15 @@ struct CachedScan {
     scan: TranscriptScan,
 }
 
-/// More transcripts than any machine shows a notice for at once; past it the cache starts over.
-const SCAN_CACHE_LIMIT: usize = 64;
+/// Transcripts the scan is kept for; past it the one read longest ago goes. Above the 176 running
+/// and sleeping sessions measured on one machine (2026-12-08), since the old 64 emptied every pass.
+const SCAN_CACHE_LIMIT: usize = 512;
 
 /// CDXC:AgentScreenDetection 2026-10-23 WHY:
 /// Every detection that finds a retryable notice (a usage limit, an API error) re-read and re-parsed the last 6 MB of the session's transcript, on every probe for as long as the notice stayed on screen. The scan depends only on the file's bytes and the notice's detail text, so its result is kept per transcript until the file's stamp or the detail changes; what is done with it (lifting a switch suppression, clearing the notice) still runs on every call.
-fn scan_cache() -> &'static Mutex<HashMap<std::path::PathBuf, CachedScan>> {
-    static SCANS: OnceLock<Mutex<HashMap<std::path::PathBuf, CachedScan>>> = OnceLock::new();
-    SCANS.get_or_init(|| Mutex::new(HashMap::new()))
+fn scan_cache() -> &'static Mutex<LruMap<std::path::PathBuf, CachedScan>> {
+    static SCANS: OnceLock<Mutex<LruMap<std::path::PathBuf, CachedScan>>> = OnceLock::new();
+    SCANS.get_or_init(|| Mutex::new(LruMap::new(SCAN_CACHE_LIMIT)))
 }
 
 fn cached_scan(
@@ -347,7 +350,7 @@ fn cached_scan(
     stamp: &crate::session_chat_options::TranscriptStamp,
     detail: Option<&str>,
 ) -> Option<TranscriptScan> {
-    let cache = scan_cache().lock().ok()?;
+    let mut cache = scan_cache().lock().ok()?;
     let entry = cache.get(path)?;
     (&entry.stamp == stamp && entry.detail.as_deref() == detail).then_some(entry.scan)
 }
@@ -361,9 +364,6 @@ fn remember_scan(
     let Ok(mut cache) = scan_cache().lock() else {
         return;
     };
-    if cache.len() >= SCAN_CACHE_LIMIT && !cache.contains_key(&path) {
-        cache.clear();
-    }
     cache.insert(
         path,
         CachedScan {

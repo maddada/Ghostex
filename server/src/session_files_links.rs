@@ -6,7 +6,6 @@
 //! gxserver gathers the list because only it can read every session's transcript, an orchestrator's threads included, which a client showing one chat cannot; the rules for what counts are the chat core's own (`packages/gx-chat-core/src/transcript/files_links.rs`), run over each transcript's every row (the detail pager, newest page first, at most `MAX_PAGES` pages). A relative path is made absolute against the folder its own session runs in when that file exists there, so a thread's `src/lib.rs` opens the thread's file from any chat. Each transcript's list is kept until its file changes, so opening the list again, or a coordinator's list after one thread moved, reads only what changed.
 //! SEE-ALSO: packages/gx-chat-core/src/composer/files_links.rs (the card), server/src/coordinators/records.rs (`list_threads_for`).
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::SystemTime;
@@ -16,6 +15,7 @@ use ghostex_gx_chat_core::transcript::files_links::{self as rules, FilesLinksIte
 use serde_json::{json, Value};
 
 use crate::domain::{read_domain_rpc_params, DomainRepository, DomainStateError};
+use crate::lru_map::LruMap;
 use crate::protocol::rpc_success;
 use crate::server::{domain_error_response, routed_json, AppState, RoutedResponse};
 use crate::storage::open_gxserver_database;
@@ -47,9 +47,9 @@ struct CachedList {
     read_images: Vec<String>,
 }
 
-fn cache() -> &'static Mutex<HashMap<(PathBuf, Option<String>), CachedList>> {
-    static CACHE: OnceLock<Mutex<HashMap<(PathBuf, Option<String>), CachedList>>> = OnceLock::new();
-    CACHE.get_or_init(Default::default)
+fn cache() -> &'static Mutex<LruMap<(PathBuf, Option<String>), CachedList>> {
+    static CACHE: OnceLock<Mutex<LruMap<(PathBuf, Option<String>), CachedList>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(LruMap::new(CACHE_ENTRIES)))
 }
 
 fn failure(code: &'static str, message: impl Into<String>) -> DomainStateError {
@@ -124,10 +124,11 @@ const NAMED_FILE_CANONICAL_CHECKS: usize = 2_000;
 /// does not read the transcript again each time: what a chat once linked stays in that chat.
 const NAMED_FILE_CACHE_ENTRIES: usize = 4_096;
 
-fn named_files() -> &'static Mutex<std::collections::HashSet<(String, String, String)>> {
-    static NAMED: OnceLock<Mutex<std::collections::HashSet<(String, String, String)>>> =
-        OnceLock::new();
-    NAMED.get_or_init(Default::default)
+type NamedFiles = Mutex<LruMap<(String, String, String), ()>>;
+
+fn named_files() -> &'static NamedFiles {
+    static NAMED: OnceLock<NamedFiles> = OnceLock::new();
+    NAMED.get_or_init(|| Mutex::new(LruMap::new(NAMED_FILE_CACHE_ENTRIES)))
 }
 
 /// Whether the session's own chat names the file at `path` (absolute, or from the home folder):
@@ -155,16 +156,17 @@ pub(crate) async fn session_names_file(
         session_id.to_string(),
         wanted.clone(),
     );
-    if remembered && named_files().lock().is_ok_and(|named| named.contains(&key)) {
+    if remembered
+        && named_files()
+            .lock()
+            .is_ok_and(|mut named| named.get(&key).is_some())
+    {
         return true;
     }
     let found = chat_names_file(state, project_id, session_id, wanted).await;
     if found {
         if let Ok(mut named) = named_files().lock() {
-            if named.len() >= NAMED_FILE_CACHE_ENTRIES {
-                named.clear();
-            }
-            named.insert(key);
+            named.insert(key, ());
         }
     }
     found
@@ -415,7 +417,7 @@ fn session_lists(
     };
     let (len, modified) = (metadata.len(), metadata.modified().ok());
     let key = (path.to_path_buf(), cwd.map(str::to_string));
-    if let Some(cached) = cache().lock().ok().and_then(|cache| {
+    if let Some(cached) = cache().lock().ok().and_then(|mut cache| {
         cache
             .get(&key)
             .filter(|cached| cached.len == len && cached.modified == modified)
@@ -435,9 +437,6 @@ fn session_lists(
     }
     let read_images = tool_read_images(&messages, cwd);
     if let Ok(mut cache) = cache().lock() {
-        if cache.len() >= CACHE_ENTRIES {
-            cache.clear();
-        }
         cache.insert(
             key,
             CachedList {

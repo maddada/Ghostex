@@ -725,13 +725,14 @@ struct CachedTranscriptSelection {
     selection: Option<SessionChatDetectedSelection>,
 }
 
-/// More transcripts than any machine follows at once; past it the cache simply starts over.
-const TRANSCRIPT_SELECTION_CACHE_LIMIT: usize = 256;
+/// Transcripts whose reading is kept; past it the one read longest ago goes (`LruMap`). Emptying
+/// the whole cache instead made the next probe of every followed session read its 6 MB tail again.
+const TRANSCRIPT_SELECTION_CACHE_LIMIT: usize = 512;
 
 /// CDXC:AgentScreenDetection 2026-10-23 WHY:
 /// Every screen probe (once a second for a followed session that is working) read the last 6 MB of the session's transcript to find the model and effort it records, even when the file had not changed since the previous probe. The reading depends only on the file's bytes and the model catalog, so it is kept per transcript and reused until the file's stamp or the catalog changes. The stamp is taken before the read, so an append that lands during it only causes one more read.
 static TRANSCRIPT_SELECTION_CACHE: std::sync::OnceLock<
-    Mutex<HashMap<std::path::PathBuf, CachedTranscriptSelection>>,
+    Mutex<crate::lru_map::LruMap<std::path::PathBuf, CachedTranscriptSelection>>,
 > = std::sync::OnceLock::new();
 
 fn cached_transcript_selection(
@@ -740,7 +741,7 @@ fn cached_transcript_selection(
     stamp: &TranscriptStamp,
     catalog: &Arc<Value>,
 ) -> Option<Option<SessionChatDetectedSelection>> {
-    let cache = TRANSCRIPT_SELECTION_CACHE.get()?.lock().ok()?;
+    let mut cache = TRANSCRIPT_SELECTION_CACHE.get()?.lock().ok()?;
     let entry = cache.get(path)?;
     (entry.agent == agent && &entry.stamp == stamp && Arc::ptr_eq(&entry.catalog, catalog))
         .then(|| entry.selection.clone())
@@ -754,14 +755,15 @@ fn remember_transcript_selection(
     selection: Option<SessionChatDetectedSelection>,
 ) {
     let Ok(mut cache) = TRANSCRIPT_SELECTION_CACHE
-        .get_or_init(Mutex::default)
+        .get_or_init(|| {
+            Mutex::new(crate::lru_map::LruMap::new(
+                TRANSCRIPT_SELECTION_CACHE_LIMIT,
+            ))
+        })
         .lock()
     else {
         return;
     };
-    if cache.len() >= TRANSCRIPT_SELECTION_CACHE_LIMIT && !cache.contains_key(&path) {
-        cache.clear();
-    }
     cache.insert(
         path,
         CachedTranscriptSelection {

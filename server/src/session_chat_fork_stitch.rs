@@ -6,6 +6,7 @@ use std::sync::{Mutex, OnceLock};
 
 use serde_json::{json, Value};
 
+use crate::lru_map::LruMap;
 use crate::session_chat::{
     parse_json_object, timestamp_ms, SessionChatBlock, SessionChatMessage, SessionChatRole,
     SessionChatSource, SessionChatTranscriptAgent,
@@ -407,15 +408,15 @@ fn codex_history_end_offset(path: &Path, ordinal: u64) -> Option<u64> {
 
 /// Fork metadata and inherited history boundaries never change,
 /// so one resolution per rollout path is enough for the lifetime of the daemon.
-/// The map is cleared wholesale once it grows past the cap rather than carrying
-/// an LRU: entries are tiny and a re-resolution is one head read plus one
-/// directory walk.
+/// Past the cap the rollout resolved longest ago goes (`LruMap`): emptying the whole map made
+/// every open chat resolve again (a head read plus a directory walk each) on its next frame.
 const FORK_LINEAGE_CACHE_LIMIT: usize = 256;
 
-fn fork_lineage_cache() -> &'static Mutex<HashMap<PathBuf, Option<SessionChatForkLineage>>> {
-    static CACHE: OnceLock<Mutex<HashMap<PathBuf, Option<SessionChatForkLineage>>>> =
-        OnceLock::new();
-    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+type LineageCache = Mutex<LruMap<PathBuf, Option<SessionChatForkLineage>>>;
+
+fn fork_lineage_cache() -> &'static LineageCache {
+    static CACHE: OnceLock<LineageCache> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(LruMap::new(FORK_LINEAGE_CACHE_LIMIT)))
 }
 
 /// Fork lineage of a Codex rollout. `None` for any other agent, for a path that
@@ -427,16 +428,13 @@ pub fn codex_fork_lineage(
     if agent != SessionChatTranscriptAgent::Codex || !is_codex_rollout_path(file_path) {
         return None;
     }
-    if let Ok(cache) = fork_lineage_cache().lock() {
+    if let Ok(mut cache) = fork_lineage_cache().lock() {
         if let Some(cached) = cache.get(file_path) {
             return cached.clone();
         }
     }
     let lineage = resolve_codex_fork_lineage(file_path);
     if let Ok(mut cache) = fork_lineage_cache().lock() {
-        if cache.len() >= FORK_LINEAGE_CACHE_LIMIT {
-            cache.clear();
-        }
         cache.insert(file_path.to_path_buf(), lineage.clone());
     }
     lineage
@@ -464,10 +462,9 @@ is looked up again on the next read.
 /// Head budget for finding a transcript's first message.
 const IMPORTED_LINEAGE_HEAD_BYTES: u64 = 64 * 1024;
 
-fn imported_lineage_cache() -> &'static Mutex<HashMap<PathBuf, Option<SessionChatForkLineage>>> {
-    static CACHE: OnceLock<Mutex<HashMap<PathBuf, Option<SessionChatForkLineage>>>> =
-        OnceLock::new();
-    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+fn imported_lineage_cache() -> &'static LineageCache {
+    static CACHE: OnceLock<LineageCache> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(LruMap::new(FORK_LINEAGE_CACHE_LIMIT)))
 }
 
 /// The imported history a Claude Code or Codex transcript continues, as a one-hop lineage.
@@ -484,7 +481,7 @@ fn imported_lineage(
         }
         _ => return None,
     };
-    if let Ok(cache) = imported_lineage_cache().lock() {
+    if let Ok(mut cache) = imported_lineage_cache().lock() {
         if let Some(cached) = cache.get(file_path) {
             return cached.clone();
         }
@@ -516,9 +513,6 @@ fn imported_lineage(
             })
         });
     if let Ok(mut cache) = imported_lineage_cache().lock() {
-        if cache.len() >= FORK_LINEAGE_CACHE_LIMIT {
-            cache.clear();
-        }
         cache.insert(file_path.to_path_buf(), lineage.clone());
     }
     lineage

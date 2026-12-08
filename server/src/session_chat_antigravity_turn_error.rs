@@ -21,7 +21,6 @@
 //! "I've verified, continue" puts the word "Continue" into the chat as the user's own message, so only the user may press it: the delta review of PR #885 sent it with one session's token for another chat, which read a bare "Continue" without the "Message from another agent" block every agent's message gets (session_chat_send/sender_mark.rs). The answer route takes it only from one of the user's own devices (session_chat_send/answer_http.rs), and `answer_continue` sends only while this card is showing on a Native Antigravity chat.
 //! SEE-ALSO: server/src/session_chat_options/detection.rs (`acp_terminal_notice` shows it), server/src/session_chat_antigravity_mirror.rs (`antigravity_app_data_dir`).
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
@@ -29,6 +28,7 @@ use std::time::{Duration, SystemTime};
 use rusqlite::{Connection, OpenFlags};
 use serde_json::Value;
 
+use crate::lru_map::LruMap;
 use crate::session_chat_antigravity_mirror::{
     antigravity_app_data_dir_for, is_safe_antigravity_session_id,
 };
@@ -69,7 +69,7 @@ struct Verification {
     url: Option<String>,
 }
 
-static LAST_READ: Mutex<Option<HashMap<PathBuf, (Stamp, Option<Verification>)>>> = Mutex::new(None);
+static LAST_READ: Mutex<Option<LruMap<PathBuf, (Stamp, Option<Verification>)>>> = Mutex::new(None);
 
 fn file_stamp(path: &Path) -> Option<(u64, Option<SystemTime>)> {
     let meta = std::fs::metadata(path).ok()?;
@@ -197,8 +197,8 @@ fn verification_for(conversation_id: &str) -> Option<Verification> {
         database: file_stamp(&database)?,
         log: file_stamp(&side_file(&database, "-wal")),
     };
-    if let Ok(cache) = LAST_READ.lock() {
-        if let Some((seen, verification)) = cache.as_ref().and_then(|cache| cache.get(&database)) {
+    if let Ok(mut cache) = LAST_READ.lock() {
+        if let Some((seen, verification)) = cache.as_mut().and_then(|cache| cache.get(&database)) {
             if *seen == stamp {
                 return verification.clone();
             }
@@ -206,10 +206,7 @@ fn verification_for(conversation_id: &str) -> Option<Verification> {
     }
     let verification = last_error_text(&database).and_then(|text| verification_in(&text));
     if let Ok(mut cache) = LAST_READ.lock() {
-        let cache = cache.get_or_insert_with(HashMap::new);
-        if cache.len() >= MAX_CACHED {
-            cache.clear();
-        }
+        let cache = cache.get_or_insert_with(|| LruMap::new(MAX_CACHED));
         cache.insert(database, (stamp, verification.clone()));
     }
     verification

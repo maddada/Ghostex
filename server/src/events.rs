@@ -1,6 +1,9 @@
 use std::{
     collections::{HashMap, VecDeque},
-    sync::{Arc, OnceLock},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, OnceLock,
+    },
     time::Duration,
 };
 
@@ -108,6 +111,8 @@ pub struct GxserverEventHub {
 
 struct EventHubInner {
     broadcast_tx: broadcast::Sender<EventPayload>,
+    /// Events broadcast so far (`change_count`).
+    broadcasts: AtomicU64,
     pending_renderer_commands: Mutex<HashMap<String, oneshot::Sender<Value>>>,
     renderer_clients: Mutex<VecDeque<RendererClient>>,
     server_id: String,
@@ -146,6 +151,7 @@ impl GxserverEventHub {
         Self {
             inner: Arc::new(EventHubInner {
                 broadcast_tx,
+                broadcasts: AtomicU64::new(0),
                 pending_renderer_commands: Mutex::new(HashMap::new()),
                 renderer_clients: Mutex::new(VecDeque::new()),
                 server_id: server_id.into(),
@@ -154,7 +160,14 @@ impl GxserverEventHub {
     }
 
     pub fn broadcast(&self, event: Value) {
+        self.inner.broadcasts.fetch_add(1, Ordering::Relaxed);
         let _ = self.inner.broadcast_tx.send(event.into());
+    }
+
+    /// How many events were broadcast so far: an answer built from the sessions while this number
+    /// stays the same was told of no change since (`tray::status` keeps its rows by it).
+    pub(crate) fn change_count(&self) -> u64 {
+        self.inner.broadcasts.load(Ordering::Relaxed)
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<EventPayload> {
