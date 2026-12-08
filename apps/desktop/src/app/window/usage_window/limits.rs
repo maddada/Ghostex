@@ -25,9 +25,18 @@ const GAP: f32 = 12.0;
 /// The shortest a limit's bar may get before Limits drops a column.
 const MIN_BAR: f32 = 44.0;
 
-/// What the Limits view measured when it was last drawn: its width, and the widest limit name,
+/// What the Limits view is drawn with: its width as last laid out, and the widest limit name,
 /// value and reset time on any card (the reset with its icon), so every card's columns fit the
 /// longest text and still line up.
+///
+/// CDXC:AgentProviders 2026-12-08 WHY:
+/// The user asked to fix Limits' flicker: its first frame drew every card with fixed name, value
+/// and reset widths and three cards across, then jumped once a probe measured the text and the
+/// view's width. The texts are now measured while the view is built (`measured_columns`, the same
+/// font the cards draw with, since nothing between the window and the cards sets one), so the
+/// first frame has the right columns; only the width needs layout, and until it has been laid out
+/// once the cards are drawn invisible for that one frame rather than in a guessed number of
+/// columns.
 #[derive(Clone, Copy, Default, PartialEq)]
 pub(crate) struct LimitsFit {
     width: f32,
@@ -37,12 +46,14 @@ pub(crate) struct LimitsFit {
 }
 
 impl LimitsFit {
-    /// The name, value and reset columns, today's fixed widths until the view has been measured.
+    /// The name, value and reset columns.
     fn columns(self) -> (f32, f32, f32) {
-        if self.width <= 0.0 {
-            return (NAME_WIDTH, VALUE_WIDTH, RESET_WIDTH);
-        }
         (self.name, self.value, self.reset)
+    }
+
+    /// The view has been laid out once, so its width (and how many cards across) is known.
+    fn laid_out(self) -> bool {
+        self.width > 0.0
     }
 
     /// How many cards across: as many as fit with a bar at least `MIN_BAR` long, up to
@@ -121,7 +132,12 @@ fn text_width(window: &Window, text: &str, size: f32, weight: FontWeight) -> f32
 impl UsageWindowRoot {
     /// The Limits view: every account the sidebar's usage strip shows, once across every
     /// computer (limits_accounts.rs).
-    pub(super) fn render_limits(&self, p: Ink, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_limits(
+        &self,
+        p: Ink,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let now = chrono::Utc::now().timestamp_millis();
         let accounts = super::limits_accounts::limits_accounts(&self.accounts, now);
         if accounts.is_empty() {
@@ -166,10 +182,17 @@ impl UsageWindowRoot {
                 .filter(|key| !key.is_empty())
                 .collect::<Vec<_>>(),
         );
-        let fit = self.limits_fit.get();
+        let (name, value, reset) = measured_columns(window, &cards);
+        let fit = LimitsFit {
+            width: self.limits_fit.get().width,
+            name,
+            value,
+            reset,
+        };
+        self.limits_fit.set(fit);
         let columns = fit.card_columns();
         let lanes = masonry(&cards, columns);
-        let probe = self.limits_probe(&cards, columns, cx);
+        let probe = self.limits_probe(columns, cx);
         let mut cards: Vec<Option<LimitsCard>> = cards.into_iter().map(Some).collect();
         h_flex()
             .relative()
@@ -177,6 +200,7 @@ impl UsageWindowRoot {
             .w_full()
             .items_start()
             .gap(px(GAP))
+            .when(!fit.laid_out(), |this| this.opacity(0.0))
             .child(probe)
             .children(lanes.into_iter().map(|lane| {
                 v_flex()
@@ -198,55 +222,21 @@ impl UsageWindowRoot {
             .into_any_element()
     }
 
-    /// Draws nothing: while the view is laid out it measures the view's width and the widest
-    /// name, value and reset on any card, and draws Limits again when they changed.
-    fn limits_probe(
-        &self,
-        cards: &[LimitsCard],
-        columns: usize,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let bars: Vec<LimitBar> = cards
-            .iter()
-            .flat_map(|card| card.limits.iter().cloned())
-            .collect();
+    /// Draws nothing: while the view is laid out it measures the view's width, and draws Limits
+    /// again when that changes how many cards go across (or on the first layout, which shows the
+    /// cards).
+    fn limits_probe(&self, columns: usize, cx: &mut Context<Self>) -> AnyElement {
         let cell = self.limits_fit.clone();
         let view = cx.entity().downgrade();
         gpui::canvas(
-            move |bounds, window, cx| {
-                let widest = |texts: &mut dyn Iterator<Item = String>, size, weight| {
-                    texts
-                        .map(|text| text_width(window, &text, size, weight))
-                        .fold(0.0_f32, f32::max)
-                        .ceil()
-                        + 1.0
-                };
+            move |bounds, _window, cx| {
+                let drawn_with = cell.get();
                 let fit = LimitsFit {
                     width: f32::from(bounds.size.width).round(),
-                    name: widest(
-                        &mut bars.iter().map(|bar| bar.name.clone()),
-                        ROW_TEXT,
-                        FontWeight::SEMIBOLD,
-                    ),
-                    value: widest(
-                        &mut bars.iter().map(|bar| bar.value.clone()),
-                        ROW_TEXT,
-                        FontWeight::SEMIBOLD,
-                    )
-                    .max(VALUE_MIN_WIDTH),
-                    reset: widest(
-                        &mut bars
-                            .iter()
-                            .filter_map(|bar| bar.reset_in.as_deref().map(reset_words)),
-                        RESET_TEXT,
-                        FontWeight::NORMAL,
-                    ) + RESET_ICON
-                        + RESET_ICON_GAP,
+                    ..drawn_with
                 };
-                let drawn_with = cell.replace(fit);
-                // Only a change in what the cards are drawn with (their columns, or how many cards
-                // across) draws them again, so this settles on the next frame.
-                if drawn_with.columns() != fit.columns() || fit.card_columns() != columns {
+                cell.set(fit);
+                if !drawn_with.laid_out() || fit.card_columns() != columns {
                     if let Some(view) = view.upgrade() {
                         cx.defer(move |cx| view.update(cx, |_, cx| cx.notify()));
                     }
@@ -391,11 +381,37 @@ impl UsageWindowRoot {
     }
 }
 
-/// Column widths every limit row used before the view is first measured (`LimitsFit`), so the
-/// bars, the numbers and the reset times line up on every card (Q687).
-const NAME_WIDTH: f32 = 84.0;
-const VALUE_WIDTH: f32 = 64.0;
-const RESET_WIDTH: f32 = 78.0;
+/// The widest limit name, value and reset (with its icon) on any card, in the font the cards draw
+/// with, so the bars, the numbers and the reset times line up on every card (Q687).
+fn measured_columns(window: &Window, cards: &[LimitsCard]) -> (f32, f32, f32) {
+    let bars = || cards.iter().flat_map(|card| card.limits.iter());
+    let widest = |texts: &mut dyn Iterator<Item = String>, size, weight| {
+        texts
+            .map(|text| text_width(window, &text, size, weight))
+            .fold(0.0_f32, f32::max)
+            .ceil()
+            + 1.0
+    };
+    let name = widest(
+        &mut bars().map(|bar| bar.name.clone()),
+        ROW_TEXT,
+        FontWeight::SEMIBOLD,
+    );
+    let value = widest(
+        &mut bars().map(|bar| bar.value.clone()),
+        ROW_TEXT,
+        FontWeight::SEMIBOLD,
+    )
+    .max(VALUE_MIN_WIDTH);
+    let reset = widest(
+        &mut bars().filter_map(|bar| bar.reset_in.as_deref().map(reset_words)),
+        RESET_TEXT,
+        FontWeight::NORMAL,
+    ) + RESET_ICON
+        + RESET_ICON_GAP;
+    (name, value, reset)
+}
+
 /// The value column is never narrower than this, so "8%" and "100%" cards keep one bar length.
 const VALUE_MIN_WIDTH: f32 = 36.0;
 const ROW_TEXT: f32 = 12.5;
