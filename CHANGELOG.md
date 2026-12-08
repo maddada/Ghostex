@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Skills show which agents can see them:** in Settings > Integrations, each installed skill lists every agent on the computer (Claude Code, each Claude profile and account, Codex and the rest) with Installed or Can't see it, and Fix links the skill in for an agent that can't. Also on the phone's Edit machine screen.
+
 ## 12.13.0 - 2026-12-08
 
 **Ghostex 12.13.0 is out.** Coordinators v2 arrives with work that tracks itself under In progress, the Inbox gets Snooze all, Mark all read and suggestion cards you can answer, the phone picks its own sound for approvals, questions and waits, the Mac's window buttons move back into the corner, Settings pages get clearer names, and you can now uninstall the built-in browser.

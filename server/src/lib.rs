@@ -13,6 +13,7 @@ pub mod agent_model_pins;
 pub mod agent_prompt_search;
 pub(crate) mod agent_sign_in;
 pub mod agent_skills;
+pub(crate) mod agent_skills_readers;
 pub mod agent_skills_remote;
 pub mod agent_skills_renamed;
 pub mod agent_skills_session;
