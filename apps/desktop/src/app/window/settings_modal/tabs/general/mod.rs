@@ -113,7 +113,7 @@ pub(super) struct GeneralCx {
     pub(super) p: SettingsPalette,
     pub(super) values: SettingsValues,
     pub(super) search: GeneralSearch,
-    /// Power shows only while Keep Awake is on (Settings > Extensions > Experimental).
+    /// Power shows on macOS (Settings > Power & Sleep).
     pub(super) power_visible: bool,
     /// The Sidebar Tags deep link asked for the New tag form.
     pub(super) create_tag: bool,

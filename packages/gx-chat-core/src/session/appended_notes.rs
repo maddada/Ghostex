@@ -345,6 +345,19 @@ fn is_real_reply(message: &ChatMessage) -> bool {
     !ACKNOWLEDGEMENTS.contains(&words.as_str())
 }
 
+/// Whether an assistant reply carries a user-facing card (a Live page / chart ` ```visual ` block,
+/// a ` ```questions ` form, or an inline one-click question). Kept visible even when a
+/// `<ghostex-system>` note opened the turn (for example, an agent pasting a Live page card after a
+/// system reminder), so the card never vanishes from chat or `transcript_view.askers`.
+fn carries_user_card(message: &ChatMessage) -> bool {
+    if message.role != ChatRole::Assistant {
+        return false;
+    }
+    let markdown = crate::transcript::prose::prose_markdown(&message.blocks);
+    !crate::transcript::question_forms::content_fences(&markdown).is_empty()
+        || crate::transcript::open_questions::asks_questions(message)
+}
+
 /// Whether `message` is another agent's message delivered as a user row: a thread's report, drawn
 /// as a report card (`transcript/turns.rs` `is_agent_conversation`).
 fn is_report(message: &ChatMessage) -> bool {
@@ -466,7 +479,7 @@ pub fn without_note_turns_after(
         turns.previous = Some(row.role.clone());
         turns.previous_at = row.timestamp;
         let acknowledges = is_acknowledgement(&row);
-        if turns.in_note_turn
+        if (turns.in_note_turn && !carries_user_card(&row))
             || (acknowledges && (turns.in_report_turn || (turns.note_joined && turns.replied)))
         {
             continue;

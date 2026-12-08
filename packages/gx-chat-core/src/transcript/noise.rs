@@ -949,6 +949,7 @@ pub fn is_turn_seam(message: &ChatMessage) -> bool {
         || is_setting_status(message)
         || crate::transcript::forked_from::is_forked_from_row(message)
         || crate::transcript::autopilot_runs::is_autopilot_run_row(message)
+        || crate::transcript::published_pages::is_published_page_row(message)
         || is_imported_continuation_row(message)
         || crate::transcript::worktree_ready::is_worktree_ready_row(message)
 }

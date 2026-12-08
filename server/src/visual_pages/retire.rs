@@ -32,7 +32,9 @@ use crate::{
     server::{routed_json, AppState, RoutedResponse},
 };
 
-use super::store::{earlier_pages_from, is_page_id, note_retired, read_record};
+use super::store::{
+    earlier_pages_among, earlier_pages_from, is_page_id, note_retired, read_record,
+};
 
 pub(crate) const RETIRE_VISUAL_PAGES_ENDPOINT: &str = "/api/retireVisualPages";
 /// How many pages one call retires at most.
@@ -111,14 +113,27 @@ pub(super) fn retire(state: &AppState, given: &[String]) -> Value {
             no_session.push(json!(id));
             continue;
         }
-        let mut taken_back = 0;
+        let mut noted_chats = Vec::new();
         for (project_id, session_id) in &chats {
-            // The retired list first: `set_removed` then tells every client, its frame carrying
-            // both.
-            let result = note_retired_in_session(&db, project_id, session_id, &id).and_then(|()| {
+            match note_retired_in_session(&db, project_id, session_id, &id) {
+                Ok(()) => noted_chats.push((project_id.clone(), session_id.clone())),
+                Err(error) => log_failure(state, Some(&id), &error),
+            }
+        }
+        if noted_chats.is_empty() {
+            no_session.push(json!(id));
+            continue;
+        }
+        // Record `retiredAt` on disk and in the memo before `set_removed` runs `refresh`, so the
+        // refresh sees the page as retired immediately and flips `session_chat_resources` status
+        // from `waiting` to `withdrawn` on the first pass instead of leaving stale `waiting` rows.
+        note_retired(dir, &id);
+        remember_retired(&id);
+        let mut taken_back = 0;
+        for (project_id, session_id) in &noted_chats {
+            if let Err(error) =
                 crate::session_chat_open_questions::set_removed(state, project_id, session_id, &id)
-            });
-            if let Err(error) = result {
+            {
                 log_failure(state, Some(&id), &error);
                 continue;
             }
@@ -131,8 +146,6 @@ pub(super) fn retire(state: &AppState, given: &[String]) -> Value {
             no_session.push(json!(id));
             continue;
         }
-        note_retired(dir, &id);
-        remember_retired(&id);
         sections.extend(super::file_page::sections_of(dir, &id));
         retired.push(json!({
             "id": id,
@@ -218,6 +231,10 @@ fn remember_retired(id: &str) {
     }
 }
 
+pub(crate) fn is_page_retired(dir: &std::path::Path, id: &str) -> bool {
+    page_retired(dir, id)
+}
+
 fn page_retired(dir: &std::path::Path, id: &str) -> bool {
     if let Some(known) = retired_memo()
         .lock()
@@ -260,6 +277,21 @@ pub(crate) fn take_back_retired_pages<'a>(
         }
     }
     taken
+}
+
+/// Synchronously retires earlier unretired copies from `source` already listed in `candidates`
+/// (the publishing session's own `sessionChatPublishedPages` list) before the immediate open
+/// questions refresh announces `newest`, avoiding any duplicate flash on a republish.
+pub(crate) fn retire_earlier_in_candidates(
+    state: &AppState,
+    candidates: &[String],
+    newest: &str,
+    source: &str,
+) {
+    let earlier = earlier_pages_among(&state.paths.root_dir, candidates, source, newest);
+    if !earlier.is_empty() {
+        retire(state, &earlier);
+    }
 }
 
 /// After `ghostex show` published `newest` from the file at `source`: the pages published from that

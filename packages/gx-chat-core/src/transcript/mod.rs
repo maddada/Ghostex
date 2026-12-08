@@ -60,6 +60,7 @@ pub mod plan_card;
 pub mod pr_watch;
 pub mod presentation;
 pub mod prose;
+pub mod published_pages;
 pub mod question_exchange;
 pub mod question_forms;
 pub mod quiet_inner;

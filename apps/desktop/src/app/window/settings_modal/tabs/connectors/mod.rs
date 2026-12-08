@@ -7,6 +7,7 @@
 //! switch this page follows, `SettingsStore::connectors_visible`).
 mod actions;
 mod cli;
+mod cli_start;
 mod composio;
 mod data;
 mod executor;
@@ -49,6 +50,12 @@ pub(crate) struct ConnectorsTab {
     notes: HashMap<String, String>,
     /// A browser sign-in waiting to be finished, keyed `<workspace>:<section>` (signin_panel.rs).
     pending: HashMap<String, signin_panel::PendingSignIn>,
+    /// gh and gws sign-ins waiting for their link, keyed `<workspace>:cli-<tool>` (cli_start.rs).
+    cli_starts: HashMap<String, cli_start::CliStart>,
+    /// Why a gh or gws sign-in didn't start, shown in its row until it is tried again.
+    cli_failures: HashMap<String, String>,
+    /// Numbers each gh or gws sign-in start.
+    cli_generation: u64,
     /// The self-hosted Executor address row is open.
     executor_host_open: bool,
     /// The page was the active one at the last store change, to read again when it comes back.
@@ -101,6 +108,9 @@ impl ConnectorsTab {
             busy: HashSet::new(),
             notes: HashMap::new(),
             pending: HashMap::new(),
+            cli_starts: HashMap::new(),
+            cli_failures: HashMap::new(),
+            cli_generation: 0,
             executor_host_open: false,
             was_active: true,
             pending_reread: None,

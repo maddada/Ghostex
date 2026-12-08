@@ -4,7 +4,7 @@
 //! "Let m7-arch connect to M7-Desktop?"), `approval-link` (a server link, "Let m7-arch link its
 //! agents with this Mac?", opening with Deny focused; `GHOSTEX_NATIVE_MODAL_DEMO_KEYS=tab` shows
 //! Approve focused), `approval-phone` ("Add iPhone 17 to this Mac?"), `account`,
-//! `views-off`, `files-off`, `sync-undo`, `chief-undo`, `homebrew`, `remote-copy-path`,
+//! `setup-failed` (a failed install: Retry and Copy details), `views-off`, `files-off`, `sync-undo`, `chief-undo`, `homebrew`, `remote-copy-path`,
 //! `file-too-big`, `display-scale`, `linux-update`, `terminal-error`, `terminal-folder-missing`, `terminal-gone`,
 //! `terminal-unreachable`, `git-error`, `gxserver-failed`, `queue`
 //! (three waiting: "1 of 3"), `copied` (Copy details just pressed). Every click is printed and the
@@ -284,6 +284,17 @@ fn case(state: &str) -> NoticeModalItem {
             "Its background service didn't answer. Wait a moment and open the terminal again, or restart Ghostex.",
             None,
             Some("gxserver is not reachable on 127.0.0.1:58744."),
+        ),
+        // A failed setup step (CDXC:Onboarding 2026-12-08 in helpers/os_cli/setup_failure.rs).
+        "setup-failed" => item(
+            "setup-failed",
+            Warning,
+            "Cua Driver skill install failed",
+            "Couldn't reach the download server. Check your internet connection, then try again.",
+            Some("Retry"),
+            Some(
+                "Step: Cua Driver skill install\nResult: exit code 6\nCommand: cua-driver skills install\n\nOutput:\ncurl: (6) Could not resolve host: github.com",
+            ),
         ),
         "git-error" => item(
             "git-error",

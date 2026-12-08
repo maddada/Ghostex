@@ -62,6 +62,18 @@ impl GpuiGhostexCliSettingsAction {
         }
     }
 
+    /// The Settings command that runs this step again, for a failure's Retry: every install and
+    /// update sends its own button's command; uninstalls offer no Retry.
+    pub(crate) fn retry_command(self) -> Option<&'static str> {
+        match self {
+            Self::FinishTrycuaUninstall { .. }
+            | Self::FinishSpaceoUninstall { .. }
+            | Self::UninstallBundledAgentSkill(_)
+            | Self::UninstallBundledAgentSkills => None,
+            _ => Some(self.action_id()),
+        }
+    }
+
     pub(crate) fn success_toast_title(self) -> &'static str {
         match self {
             Self::InstallGhostexCli => "Ghostex CLI linked",
@@ -114,7 +126,7 @@ impl GpuiGhostexCliSettingsAction {
             Self::FinishDesktopControlSetup {
                 was_update: true, ..
             } => "Fast Computer & Browser Use update failed",
-            Self::FinishDesktopControlSetup { .. } => "Desktop Control setup incomplete",
+            Self::FinishDesktopControlSetup { .. } => "Computer Use install failed",
             Self::FinishTrycuaUninstall { .. } => "Fast Computer & Browser Use uninstall failed",
             Self::FinishSpaceoSetup {
                 was_update: true, ..
@@ -134,6 +146,10 @@ pub(crate) struct GpuiGhostexCliActionResult {
     pub(crate) message: String,
     pub(crate) toast_level: &'static str,
     pub(crate) toast_title: &'static str,
+    /// A failure's raw output, behind Copy details.
+    pub(crate) details: Option<String>,
+    /// The Settings command a failure's Retry sends again (`None` on success and for uninstalls).
+    pub(crate) retry: Option<&'static str>,
 }
 
 impl GpuiGhostexCliActionResult {
@@ -144,16 +160,24 @@ impl GpuiGhostexCliActionResult {
             message,
             toast_level: "success",
             toast_title: action.success_toast_title(),
+            details: None,
+            retry: None,
         }
     }
 
-    pub(crate) fn failure(action: GpuiGhostexCliSettingsAction, message: String) -> Self {
+    pub(crate) fn failure(
+        action: GpuiGhostexCliSettingsAction,
+        failure: impl Into<GpuiSetupFailure>,
+    ) -> Self {
+        let failure = failure.into();
         Self {
             action_id: action.action_id(),
             available: false,
-            message,
+            message: failure.reason,
             toast_level: "warning",
             toast_title: action.failure_toast_title(),
+            details: failure.details,
+            retry: action.retry_command(),
         }
     }
 }

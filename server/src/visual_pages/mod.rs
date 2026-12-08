@@ -87,8 +87,8 @@ pub(crate) use questions::{
     page_answered, page_overview, page_question_counts, page_questions, written_questions,
 };
 pub(crate) use retire::{
-    handle_retire_visual_pages_http, page_id_of, read_retired_page_ids, take_back_retired_pages,
-    RETIRE_VISUAL_PAGES_ENDPOINT,
+    handle_retire_visual_pages_http, is_page_retired, page_id_of, read_retired_page_ids,
+    take_back_retired_pages, RETIRE_VISUAL_PAGES_ENDPOINT,
 };
 pub(crate) use scroll::{handle as page_scroll, is_scroll_route};
 pub(crate) use serve::{serve, PAGE_SCRIPT_QUERY, VISUAL_PAGE_ROUTE_PREFIX};
@@ -101,7 +101,7 @@ pub(crate) use source::{
 pub(crate) use status_page::{inline_markdown, render_status_page, StatusPage};
 pub(crate) use store::{
     page_exists as page_is_stored, page_from_thread, page_source_path, prune_old_pages,
-    VISUAL_PAGE_MAX_BYTES,
+    source_key_of, VISUAL_PAGE_MAX_BYTES,
 };
 pub(crate) use thumbnail::{
     handle_read_http as handle_read_visual_page_thumbnail_http,

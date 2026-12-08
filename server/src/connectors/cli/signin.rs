@@ -159,6 +159,26 @@ fn tool_link(
     }
 }
 
+/// What the row says when the login printed no link (and code) in time: `gh` asks GitHub for its
+/// code, so a connection problem is the likely cause.
+fn no_link_message(tool: CliTool) -> String {
+    match tool {
+        CliTool::Gh => {
+            "GitHub didn't send a sign-in code. Check your connection, then try again.".to_string()
+        }
+        CliTool::Gws => format!(
+            "{} didn't show a sign-in link. Check your connection, then try again.",
+            tool.name()
+        ),
+    }
+}
+
+/// Stops the workspace's login for the tool, waiting for its link or for the browser.
+pub(crate) fn cancel_sign_in(paths: &GxserverPaths, workspace: &str, tool: CliTool) {
+    stop_login(&config_dir(paths, workspace, tool));
+    notify_changed(workspace);
+}
+
 /// Starts the tool's login for the workspace and returns the link to open (and `gh`'s code). A
 /// login already waiting is replaced, so the newest link is the one that works.
 pub(crate) fn sign_in(
@@ -197,6 +217,7 @@ pub(crate) fn sign_in(
     let workspace = workspace.to_string();
     run_login(
         tool.name(),
+        &no_link_message(tool),
         command,
         dir,
         move |lines| read_link(lines, |line, url, code| tool_link(tool, line, url, code)),
@@ -252,6 +273,7 @@ pub(crate) fn sign_in_machine_gh(
     command.env("GH_NO_UPDATE_NOTIFIER", "1");
     let started = run_login(
         CliTool::Gh.name(),
+        &no_link_message(CliTool::Gh),
         command,
         machine_gh_key(),
         |lines| {
@@ -297,9 +319,11 @@ pub(crate) fn cancel_machine_gh_login() {
 /// Runs a login that prints its link and waits for the browser: reads the link (and code) with
 /// `read`, leaves the login waiting under `key` and calls `finished` with whether it succeeded once
 /// it ends or is stopped (`None` when a newer login under `key` replaced it). A login already
-/// waiting under `key` is replaced. `name` is the tool's name in messages.
+/// waiting under `key` is replaced, and the login can be stopped under `key` while its link is read.
+/// `name` is the tool's name in messages; `no_link` is the error when no link comes in time.
 pub(crate) fn run_login(
     name: &str,
+    no_link: &str,
     mut command: std::process::Command,
     key: PathBuf,
     read: impl FnOnce(&mpsc::Receiver<String>) -> Option<CliSignIn>,
@@ -343,14 +367,18 @@ pub(crate) fn run_login(
         });
     }
     drop(sender);
-    let Some(started) = read(&lines) else {
-        stop_child(&mut child);
-        return Err(format!(
-            "{name} didn't show a sign-in link. Try again, or sign in from a terminal."
-        ));
-    };
+    // Waiting under `key` already, so Cancel (`stop_login`) ends it while the link is read.
     let pid = child.id();
     with_active(|active| active.insert(key.clone(), child));
+    let started = read(&lines);
+    if !with_active(|active| active.get(&key).is_some_and(|child| child.id() == pid)) {
+        // Cancelled, or replaced by a newer login, while the link was read.
+        return Err("The sign-in was cancelled.".to_string());
+    }
+    let Some(started) = started else {
+        stop_login(&key);
+        return Err(no_link.to_string());
+    };
     std::thread::spawn(move || {
         let deadline = std::time::Instant::now() + LOGIN_WITHIN;
         loop {

@@ -56,9 +56,16 @@ pub struct ResourceEntry {
     /// Absent on a page block printed before 2026-11-16 and on a record stored before then.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
-    /// Set on a page a thread posted, in its coordinator's index.
+    /// Set on a page copied from a worker thread's own transcript into its coordinator's index
+    /// (`session_chat_resources::thread_pages`). Kept `None` on coordinator-owned entries so
+    /// `open_questions` never drops a coordinator's own page from Pings or Unanswered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread: Option<ThreadRef>,
+    /// Worker thread that published this page directly into its coordinator's Inbox (Coordinators
+    /// v2 `fromThread`). Separate from `thread` because the page belongs to the coordinator's own
+    /// Inbox, even on older clients that only check `thread.is_none()`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_thread: Option<ThreadRef>,
     /// Where the reply that holds it starts in the transcript file (bytes), so gxserver can read
     /// that one reply back without reading the file (`readSessionChatResource`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -300,7 +307,24 @@ pub fn settle_loaded_by(askers: &mut [Asker], view: &IndexView) {
 /// marked as read. gxserver lists it in the session's index from the first click (its session
 /// learns of it no other way: no reply holds its card).
 pub fn add_linked_pages(askers: &mut Vec<Asker>, view: &IndexView) {
-    for entry in view.records.iter() {
+    // When multiple waiting unpasted `published` entries share a `source` (same file republished
+    // before retirement settles), lift only the newest one into `askers`.
+    let mut newest_published_by_source: HashMap<&str, (i64, usize)> = HashMap::new();
+    for (idx, entry) in view.records.iter().enumerate() {
+        if entry.kind == "page"
+            && entry.status == "waiting"
+            && entry.linked_from.as_deref() == Some("published")
+        {
+            if let Some(src) = entry.source.as_deref().filter(|s| !s.is_empty()) {
+                let rank = (entry.at_ms.unwrap_or(i64::MIN), idx);
+                let slot = newest_published_by_source.entry(src).or_insert(rank);
+                if rank > *slot {
+                    *slot = rank;
+                }
+            }
+        }
+    }
+    for (idx, entry) in view.records.iter().enumerate() {
         let Some(cover) = entry.linked_from.as_deref() else {
             continue;
         };
@@ -309,6 +333,17 @@ pub fn add_linked_pages(askers: &mut Vec<Asker>, view: &IndexView) {
             || askers.iter().any(|asker| asker.id == entry.id)
         {
             continue;
+        }
+        if cover == "published" {
+            if let Some(src) = entry.source.as_deref().filter(|s| !s.is_empty()) {
+                let rank = (entry.at_ms.unwrap_or(i64::MIN), idx);
+                if newest_published_by_source
+                    .get(src)
+                    .is_some_and(|&best| best != rank)
+                {
+                    continue;
+                }
+            }
         }
         let message_id = askers
             .iter()

@@ -527,23 +527,13 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
     // User, on the Extensions tabs page (Q2043): "remove the 'Experimental features' toggle itself
     // and move toggling each of those individually here instead". Enable Experimental Features
     // (`showBetaFeatures`) is gone; everything it turned on is its own switch in the Experimental
-    // tab, off by default. Keep Awake (the ⋯ menu entry, the top bar control and Settings >
-    // General > Power), All Automations (projectless automations, a coming-soon overlay while
+    // tab, off by default. All Automations (projectless automations, a coming-soon overlay while
     // off) and Terminal shaders (macOS) are new entries; Read aloud, Connectors and OS
     // Integration lost their gate. Someone who had the old switch on keeps what it showed:
     // `migrate_experimental_features_switch` in lib.rs.
-    J::Obj(&[
-        ("description", J::Str("Keep this computer awake for a while from the sidebar's menu or the button at the top of the window, with its own settings under Settings > General > Power.")),
-        ("category", J::Str("experimental")),
-        ("id", J::Str("keepAwake")),
-        ("placement", J::Str("feature")),
-        ("settingsKey", J::Str("keepAwakeEnabled")),
-        ("settingsKeyEnables", J::Bool(true)),
-        ("appWide", J::Bool(true)),
-        ("title", J::Str("Keep Awake")),
-        ("platforms", J::Arr(&[J::Str("macos")])),
-        ("settingKeys", J::Arr(&[J::Str("hideKeepAwakeTitlebarControl"), J::Str("keepAwakeDefaultDurationMinutes"), J::Str("keepAwakeActivation"), J::Str("keepAwakeDeactivation"), J::Str("keepAwakeAllowDisplaySleep"), J::Str("keepAwakePreventLidSleep"), J::Str("keepAwakeActivateOnLaunch"), J::Str("keepAwakeActivateOnExternalDisplay"), J::Str("keepAwakeWhileWorkingSessions"), J::Str("keepAwakeBatteryThresholdPercent"), J::Str("keepAwakeDeactivateOnLowPowerMode")])),
-    ]),
+    // CDXC:KeepAwake 2026-12-08 DECISION: Keep Awake (Q829) left Experimental so every Mac user
+    // sees Power in Settings > Power & Sleep and Keep Awake in the sidebar menu; `keepAwakeEnabled`
+    // is retired and ignored, and its rows are macOS-only in `availability.rs`.
     // CDXC:GhostexCapture 2026-11-18 DECISION: User, on Settings > Integrations > Floating
     // Capture: "move this to experimental extension". A whole-feature entry in the Experimental
     // tab whose switch is the setting the floating button always had (`ghostexCaptureEnabled`,

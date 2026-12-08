@@ -362,7 +362,7 @@ impl ConnectorsTab {
         settings_section(
             p,
             "Executor".to_string(),
-            Some("Your Executor CLI sign-in, shared with every agent on this computer. Add apps and their accounts in Executor.".into()),
+            Some("Set up your tools once and every agent can use them, so switching between Claude, Codex and others keeps your tools.".into()),
             None,
             rows,
         )

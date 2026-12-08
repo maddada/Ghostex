@@ -495,6 +495,7 @@ fn expected_of(case: &Value) -> Value {
                     worktree_parent_path: project["worktreeParentPath"]
                         .as_str()
                         .map(str::to_string),
+                    worktree_branch: None,
                     has_sessions: machine["sessions"]
                         .as_array()
                         .map(Vec::as_slice)

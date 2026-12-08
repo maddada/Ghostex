@@ -190,6 +190,7 @@ pub struct ComposeKey {
     pub async_questions_since: Option<i64>,
     pub agent_restarted_at: Vec<i64>,
     pub autopilot: AutopilotRunsKey,
+    pub published_pages: crate::transcript::published_pages::PublishedPagesKey,
     pub forked_from: Option<crate::transcript::forked_from::ForkedFromMark>,
     pub worktree_ready: Option<crate::transcript::worktree_ready::WorktreeReadyMark>,
     pub preview_text: Option<String>,
@@ -278,6 +279,7 @@ pub fn compose_cached(state: &mut ChatState, preview_text: Option<&str>, working
         async_questions_since: state.session.async_questions_since,
         agent_restarted_at: state.session.agent_restarted_at.clone(),
         autopilot: AutopilotRunsKey::of(state),
+        published_pages: crate::transcript::published_pages::PublishedPagesKey::of(state),
         forked_from: crate::transcript::forked_from::forked_from_mark(state),
         worktree_ready: crate::transcript::worktree_ready::worktree_ready_mark(state),
         preview_text: preview_text.map(str::to_string),
@@ -332,6 +334,7 @@ pub struct TranscriptPartKey {
     pub async_questions_since: Option<i64>,
     pub agent_restarted_at: Vec<i64>,
     pub autopilot: AutopilotRunsKey,
+    pub published_pages: crate::transcript::published_pages::PublishedPagesKey,
     pub forked_from: Option<crate::transcript::forked_from::ForkedFromMark>,
     pub worktree_ready: Option<crate::transcript::worktree_ready::WorktreeReadyMark>,
 }
@@ -437,6 +440,7 @@ fn compose_after(
         async_questions_since: state.session.async_questions_since,
         agent_restarted_at: state.session.agent_restarted_at.clone(),
         autopilot: AutopilotRunsKey::of(state),
+        published_pages: crate::transcript::published_pages::PublishedPagesKey::of(state),
         forked_from: crate::transcript::forked_from::forked_from_mark(state),
         worktree_ready: crate::transcript::worktree_ready::worktree_ready_mark(state),
     };
@@ -461,6 +465,7 @@ fn compose_after(
             && part.key.async_questions_since == key.async_questions_since
             && part.key.agent_restarted_at == key.agent_restarted_at
             && part.key.autopilot == key.autopilot
+            && part.key.published_pages == key.published_pages
             && part.key.forked_from == key.forked_from
             && part.key.worktree_ready == key.worktree_ready
             // The ready line also waits for the first rows.
@@ -488,6 +493,9 @@ fn compose_after(
                     .iter()
                     .all(|message| message.timestamp.is_none_or(|at| at > last.at_ms))
             })
+            // So do synthetic direct worker-published Live page cards (and a new row might paste
+            // a card that replaces the synthetic one, so rebuild when any card is active).
+            && key.published_pages.marks.is_empty()
             && !boundaried[*from..]
                 .iter()
                 .any(|message| message.id.starts_with("local-command:"));
@@ -530,19 +538,22 @@ fn compose_after(
         (None, None) => {
             let mut transcript = crate::transcript::worktree_ready::with_worktree_ready_row(
                 crate::transcript::forked_from::with_forked_from_row(
-                    crate::transcript::autopilot_runs::with_autopilot_rows(
-                        crate::transcript::agent_restarts::with_agent_restart_rows(
-                            crate::transcript::local_command::without_shell_echo_queue_rows(
-                                reconcile_local_command_output(
-                                    boundaried,
-                                    &state.session.app_commands,
+                    crate::transcript::published_pages::with_published_page_rows(
+                        crate::transcript::autopilot_runs::with_autopilot_rows(
+                            crate::transcript::agent_restarts::with_agent_restart_rows(
+                                crate::transcript::local_command::without_shell_echo_queue_rows(
+                                    reconcile_local_command_output(
+                                        boundaried,
+                                        &state.session.app_commands,
+                                    ),
+                                    &pending_messages,
                                 ),
-                                &pending_messages,
+                                &state.session.agent_restarted_at,
                             ),
-                            &state.session.agent_restarted_at,
+                            &key.autopilot.actions,
+                            key.autopilot.turn_off,
                         ),
-                        &key.autopilot.actions,
-                        key.autopilot.turn_off,
+                        &key.published_pages,
                     ),
                     key.forked_from.as_ref(),
                 ),

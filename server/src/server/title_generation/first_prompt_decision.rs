@@ -210,7 +210,7 @@ pub(crate) fn is_generic_agent_session_title(
                 .to_ascii_lowercase()
         })
         .unwrap_or_default();
-    if normalized_title.is_empty() {
+    if normalized_title.is_empty() || crate::agents::is_shell_warning_title(&normalized_title) {
         return true;
     }
     let normalized_agent = normalize_agent_name(agent_name);

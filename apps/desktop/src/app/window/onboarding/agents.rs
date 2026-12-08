@@ -718,8 +718,32 @@ impl GpuiOnboardingWindow {
             format!("Connect {} agents & continue", needs_helper.len())
         };
         out.extend(self.render_sign_in_line(s, now, window, cx));
+        out.extend(self.render_background_notice(s, connect_failed));
         out.push(
             foot_actions(s, 1)
+                // What failed, for support (CDXC:Onboarding 2026-12-08 in
+                // helpers/os_cli/setup_failure.rs).
+                .when(connect_failed && !scanning, |row| {
+                    let details = self.agents_panel.connect_errors.join("\n");
+                    row.child(self.control(
+                        s,
+                        ghost(
+                            s,
+                            "agents-copy-connect-details",
+                            "Copy details",
+                            15.5,
+                            false,
+                        ),
+                        "agents-copy-connect-details",
+                        interact::Ring::new(8.0, 1.0),
+                        interact::Keys::EnterSpace,
+                        cx,
+                        move |this, _, cx| {
+                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(details.clone()));
+                            this.show_toast("Copied what went wrong", cx);
+                        },
+                    ))
+                })
                 .when(connect_failed && !scanning, |row| {
                     row.child(self.control(
                         s,

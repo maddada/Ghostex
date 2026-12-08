@@ -407,6 +407,7 @@ fn choice_machines() -> Vec<UnifiedChoiceMachineInput> {
         path: format!("/{id}"),
         git_remote_origin_url: Some(origin.to_string()),
         worktree_parent_path: parent.map(str::to_string),
+        worktree_branch: None,
         has_sessions: id == "acme",
         last_activity_ms: (id == "acme").then_some(500),
     };
@@ -538,6 +539,7 @@ fn recent_holds_the_newest_active_projects_up_to_its_cap() {
         path: format!("/{id}"),
         git_remote_origin_url: Some(format!("https://github.com/o/{id}")),
         worktree_parent_path: None,
+        worktree_branch: None,
         has_sessions: at.is_some(),
         last_activity_ms: at,
     };

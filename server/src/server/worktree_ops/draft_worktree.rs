@@ -566,17 +566,33 @@ pub(super) async fn read_tray(
     let project_id = value_text(project, "projectId")?;
     let session_id = value_text(session, "sessionId")?;
     let memory = DraftWorktreeMemory::read(project);
-    let project_name = project
+    let own_name = project
         .get("title")
         .or_else(|| project.get("name"))
         .and_then(Value::as_str)
         .unwrap_or_default();
+    // CDXC:Worktrees 2026-12-08 DECISION:
+    // User (decision page "Worktrees: hard to find", picked "List worktrees under each project in
+    // the picker"): the project picker lists each project's worktrees under it, and a chat in a
+    // worktree keeps the project's name on its project part, with the worktree's own name in the
+    // part after it. So a worktree project answers with its parent's name as `projectName` and
+    // its own as `worktreeName` (gx-chat-core `where_part` draws it). Older clients ignore
+    // `worktreeName` and still name a project they can find in the picker.
+    let worktree_parent_name = project
+        .get("worktree")
+        .and_then(|worktree| worktree.get("parentProjectName"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|name| !name.is_empty());
+    let project_name = worktree_parent_name.unwrap_or(own_name);
+    let worktree_name = worktree_parent_name.map(|_| own_name);
     // CDXC:Worktrees 2026-10-31 DECISION: User (Q847): the tray also picks the project and machine. A draft in a folder that is not a git checkout has no worktree choices but can still move, so the answer says `movable` apart from `available`, and the tray shows the project chip alone there.
     let unavailable = |movable: bool| {
         json!({
             "available": false,
             "movable": movable,
             "projectName": project_name,
+            "worktreeName": worktree_name,
             "remembered": memory.to_value(),
             "move": move_value(&project_id, &session_id),
         })
@@ -602,6 +618,7 @@ pub(super) async fn read_tray(
     {
         let mut base = Map::new();
         base.insert("projectName".to_string(), json!(project_name));
+        base.insert("worktreeName".to_string(), json!(worktree_name));
         base.insert("remembered".to_string(), memory.to_value());
         base.insert("move".to_string(), move_value(&project_id, &session_id));
         base.insert("cloudBox".to_string(), cloud_box);
@@ -658,6 +675,7 @@ pub(super) async fn read_tray(
         "available": true,
         "movable": true,
         "projectName": project_name,
+        "worktreeName": worktree_name,
         "currentBranch": current_branch,
         "defaultBranch": default_branch,
         "branches": branches,

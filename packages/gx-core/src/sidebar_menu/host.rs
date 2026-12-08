@@ -63,6 +63,9 @@ pub struct MenuHost {
     pub global_commands: Vec<HeaderCommand>,
     /// Saved Actions by project id.
     pub project_commands: BTreeMap<String, Vec<HeaderCommand>>,
+    /// The host can keep this computer awake (desktop app on macOS). False on other platforms
+    /// and in a browser.
+    pub keep_awake_supported: bool,
     /// The armed keep-awake duration, when one is running.
     pub keep_awake_minutes: Option<i64>,
     /// The selected machine tab is reachable: always true for the local daemon.

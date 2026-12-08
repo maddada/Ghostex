@@ -16,6 +16,7 @@
 mod agent_cli;
 mod agents;
 mod backdrop;
+mod background_notice;
 mod extension;
 mod first_chat;
 pub(crate) mod fonts;
@@ -29,6 +30,7 @@ pub(crate) mod model;
 mod permissions_step;
 mod primitives;
 mod scan_log;
+mod setup_failure_card;
 mod sign_in;
 mod stage;
 mod text;
@@ -95,6 +97,9 @@ pub(crate) struct OnboardingConfig {
     pub(crate) initial_panel: InitialPanel,
     /// Open on the intro video page before Welcome (the automatic first run, once per install).
     pub(crate) intro_video: bool,
+    /// Say on the Agents step that macOS will show a background activity notice for Ghostex's
+    /// server (the automatic first run on macOS).
+    pub(crate) background_notice: bool,
     /// Why this computer cannot show agent alerts, if it is known (Linux without notify-send,
     /// Windows with Ghostex's notifications off).
     pub(crate) notification_problem: Option<String>,
@@ -187,6 +192,8 @@ pub(crate) enum OnboardingCommand {
     /// Run in terminal beside a failed agent install: a Main Hub terminal with its command typed in
     /// (server/src/shown_commands/installs.rs).
     OpenShownCommandTerminal(String),
+    /// Retry on a failed setup step's card: the Settings command that runs it again.
+    RetrySetupStep(&'static str),
     /// `/api/agentCliMaintenance` for one agent.
     AgentCli {
         request_id: u64,
@@ -264,6 +271,8 @@ struct Toast {
     shown_at: Instant,
     /// A failure or warning: drawn with a warning mark instead of the check.
     warning: bool,
+    /// A failed setup step's card: it stays until the user closes it or presses Retry.
+    failure: Option<setup_failure_card::SetupFailureCard>,
 }
 
 /// The browser skill while the install Fast Computer & Browser use started runs.
@@ -278,6 +287,7 @@ pub(crate) struct GpuiOnboardingWindow {
     host: OnboardingHost,
     focus_handle: FocusHandle,
     first_run: bool,
+    background_notice: bool,
     has_projects: bool,
     catalog: Vec<CatalogAgent>,
     theme: model::ThemeTable,
@@ -368,6 +378,7 @@ impl GpuiOnboardingWindow {
             host,
             focus_handle,
             first_run: config.first_run,
+            background_notice: config.background_notice,
             has_projects: config.has_projects,
             catalog: config.catalog,
             theme: config.theme,
@@ -563,6 +574,7 @@ impl GpuiOnboardingWindow {
             message: message.into(),
             shown_at: Instant::now(),
             warning: false,
+            failure: None,
         });
         cx.notify();
     }
@@ -572,6 +584,7 @@ impl GpuiOnboardingWindow {
             message: message.into(),
             shown_at: Instant::now(),
             warning: true,
+            failure: None,
         });
         cx.notify();
     }
@@ -778,12 +791,20 @@ impl GpuiOnboardingWindow {
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|message| !message.is_empty());
-        // The browser skill and Computer Use run quietly (no app toast): a failure is said here.
+        let details = payload
+            .get("details")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        // The browser skill and Computer Use run quietly (no app toast): a failure is said here,
+        // with why, Retry and Copy details (CDXC:Onboarding 2026-12-08 in setup_failure.rs).
         if action == Some("installBrowserUseSkill") && self.browser_skill_pending.is_some() {
             if !available {
                 self.browser_skill_pending = None;
-                self.show_warning_toast(
+                self.receive_setup_failure(
+                    "Browser skill install failed",
                     message.unwrap_or("The browser skill could not be added."),
+                    details,
+                    Some("installBrowserUseSkill"),
                     cx,
                 );
             }
@@ -794,8 +815,11 @@ impl GpuiOnboardingWindow {
             return;
         }
         if action == Some("installComputerUseSkill") && !available {
-            self.show_warning_toast(
+            self.receive_setup_failure(
+                "Cua Driver skill install failed",
                 message.unwrap_or("Computer Use could not be installed."),
+                details,
+                Some("installComputerUseSkill"),
                 cx,
             );
         }
@@ -845,6 +869,7 @@ impl GpuiOnboardingWindow {
     /// agent CLI polls and the toast.
     fn tick(&mut self, now: Instant, cx: &mut Context<Self>) {
         if let Some(toast) = &self.toast
+            && toast.failure.is_none()
             && now.saturating_duration_since(toast.shown_at)
                 >= Duration::from_millis(if toast.warning {
                     TOAST_MS * 3
@@ -1299,8 +1324,11 @@ impl GpuiOnboardingWindow {
             .into_any_element()
     }
 
-    fn render_toast(&self, s: S, now: Instant) -> Option<AnyElement> {
+    fn render_toast(&self, s: S, now: Instant, cx: &mut Context<Self>) -> Option<AnyElement> {
         let toast = self.toast.as_ref()?;
+        if let Some(failure) = &toast.failure {
+            return Some(self.render_setup_failure_card(s, now, toast, failure, cx));
+        }
         let divider = self.divider_x();
         let center = if divider >= STAGE_WIDTH {
             STAGE_WIDTH / 2.0
@@ -1442,7 +1470,7 @@ impl Render for GpuiOnboardingWindow {
         let scene = self.render_scene(s, now, window, cx);
         self.focus.set_group(interact::TabGroup::Dots);
         let dots = (!self.intro_video_active()).then(|| self.render_dots(s, now, cx));
-        let toast = self.render_toast(s, now);
+        let toast = self.render_toast(s, now, cx);
         let overlays = self.render_overlays(s);
         self.end_focus_frame(window, cx);
         div()

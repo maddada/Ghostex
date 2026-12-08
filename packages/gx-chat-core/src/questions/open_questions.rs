@@ -625,8 +625,9 @@ fn indexed_row(
         at_ms: entry.at_ms,
         time_title,
         thread: entry
-            .thread
+            .from_thread
             .as_ref()
+            .or(entry.thread.as_ref())
             .map(|thread| thread.title.clone())
             .unwrap_or_default(),
         starred: false,

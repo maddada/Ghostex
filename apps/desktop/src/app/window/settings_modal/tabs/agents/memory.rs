@@ -258,7 +258,14 @@ impl AgentsTab {
         rows
     }
 
-    /// The amber line under the switch: where memory is on and why, with Dismiss.
+    /// The amber notice under the switch: where memory is on, why Ghostex suggests turning it off,
+    /// and Dismiss and Turn off.
+    ///
+    /// CDXC:AgentProviders 2026-12-08 DECISION: on the memory warning's decision page the user picked
+    /// "Explain and add Turn off": the notice says in one line what memory does and why it is worth
+    /// turning off, says that turning it off also changes the agent outside Ghostex on that computer,
+    /// and has a Turn off button next to Dismiss that flips the same switch. Turn off shows only when
+    /// an account's own setting turns memory on, since it cannot undo an env entry or a project file.
     fn memory_notice(
         &self,
         p: &SettingsPalette,
@@ -335,7 +342,36 @@ impl AgentsTab {
                 detail.push(sentence);
             }
         }
+        let name = if agent == "claude" { "Claude" } else { "Codex" };
+        let why = format!(
+            "{name} saves notes from past chats and reads them back in new ones. Old or wrong notes can steer agents off course and make runs hard to repeat. Turning it off also applies to {name} outside Ghostex."
+        );
+        let can_turn_off = on
+            .iter()
+            .any(|folder| folder.get("why").and_then(Value::as_str) != Some("env"));
         let (text_color, icon_color) = amber(p);
+        let turn_off = can_turn_off.then(|| {
+            settings_button_sized(
+                p,
+                SharedString::from(format!("agent-memory-turn-off-{agent}")),
+                "Turn off",
+                None,
+                ButtonVariant::Outline,
+                ButtonSize::Sm,
+                self.memory.asking,
+                None,
+                move |page: &mut Self, _window, cx| {
+                    if !page.memory.asking {
+                        page.memory.pending = Some((agent, false));
+                        page.ask_memory(
+                            json!({ "action": "set", "agent": agent, "on": false }),
+                            cx,
+                        );
+                    }
+                },
+                cx,
+            )
+        });
         let dismiss = settings_button_sized(
             p,
             SharedString::from(format!("agent-memory-dismiss-{agent}")),
@@ -370,10 +406,22 @@ impl AgentsTab {
                     .text_size(px(12.5))
                     .line_height(px(17.0))
                     .text_color(hsla(p.muted))
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.0))
                     .child(div().text_color(hsla(text_color)).child(headline))
-                    .children((!detail.is_empty()).then(|| div().child(detail.join(" ")))),
+                    .child(div().child(why))
+                    .children((!detail.is_empty()).then(|| div().child(detail.join(" "))))
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .justify_end()
+                            .gap(px(8.0))
+                            .pt(px(2.0))
+                            .child(dismiss)
+                            .children(turn_off),
+                    ),
             )
-            .child(dismiss)
             .into_any_element()
     }
 }

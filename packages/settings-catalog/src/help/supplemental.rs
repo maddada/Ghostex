@@ -614,17 +614,6 @@ pub(crate) const SUPPLEMENTAL_ROWS: &[Supplemental] = &[
         user_only: false,
     },
     Supplemental {
-        key: "keepAwakeEnabled",
-        tab: EXTENSIONS,
-        group: None,
-        section: "official",
-        section_title: "Experimental",
-        title: "Keep Awake",
-        subtitle: "Turn Keep Awake on or off: Keep Awake in the sidebar's menu, its button at the top of the window and the Power settings. macOS only. Experimental, off by default.",
-        options: &[],
-        user_only: false,
-    },
-    Supplemental {
         key: "allAutomationsEnabled",
         tab: EXTENSIONS,
         group: None,
