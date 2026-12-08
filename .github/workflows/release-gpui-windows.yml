@@ -862,7 +862,8 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           GH_TOKEN: ${{ github.token }}
-          GHOSTEX_WINDOWS_BUILD_SILENCE_SECONDS: '900'
+          # CDXC:Release 2026-12-08 WHY: gxserver's own crate compiles as one silent rustc run that grew past 15 minutes on a slow x64 runner (12.12.0: 11 minutes silent; 12.13.0 run 47987973115: killed at 15 minutes twice, then the job failed), so this phase gets 30 minutes. A real wedge was silent for 100+ minutes, so 30 still tells the two apart.
+          GHOSTEX_WINDOWS_BUILD_SILENCE_SECONDS: '1800'
           GHOSTEX_CARGO_TIMINGS: '1'
         run: |
           & (Join-Path $env:GITHUB_WORKSPACE 'tooling/release-gpui/windows-build-watchdog.ps1') -Phase compile-runtime -Version '${{ inputs.version }}' -Arch '${{ inputs.arch }}'
