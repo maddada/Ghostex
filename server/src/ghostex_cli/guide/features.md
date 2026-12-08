@@ -9980,7 +9980,10 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   Installing it also installs Trycua's cua-driver skill (`cua-driver skills
   install`), which agents read for pages in Chrome, Edge or an Electron app
   and for desktop apps (type `/cua-driver`); if that skill is missing, the row
-  shows an Install skill button. No keyword starts it on its own: in a chat,
+  shows an Install skill button. Ghostex installs it without adding it to
+  Claude Code's, Codex's or Cursor's own settings as a tool server, so a new
+  chat never starts it by itself. On a Mac, Install opens Cua Driver's own
+  setup window next, where you allow Accessibility and Screen Recording. No keyword starts it on its own: in a chat,
   add the Computer use Boost to the message (or type * and pick it), then say
   what to do; the row says this too. It reads the screen, often with a
   screenshot, to choose and check each step, so it uses many more tokens than

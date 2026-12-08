@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Cua Driver no longer pops up on its own:** Install Fast Computer & Browser Use no longer adds Cua Driver to Claude Code, Codex and Cursor as a tool server, so a new chat doesn't start it and open its setup window. On a Mac, the Install row says that setup window comes next.
 - **One look for corners, hover and focus:** the sidebar, tabs, Settings, menus and the chat now share three corner sizes (small for tabs, rows and menu items, medium for menus, cards and dialogs, large for the chat box and bubbles), every Settings row lights up the same way when you point at it, and the Settings search field shows the same focus ring as the chat box. On the computer, the web and the phone.
 - **Skills button per agent:** each agent in Settings > Agents has a Skills button that opens its Agent Sync card in the Agents Hub, with every skill it has and Fix for what's missing. An agent that can't see the Ghostex skill says "Missing Ghostex skill" on its row.
 - **Computer use says how to start it and what it costs:** Fast Computer & Browser Use in Settings > Integrations now says to add the Computer use Boost to a message (or type *), and that it uses many more tokens than usual, with the browser Boosts as the cheaper way for websites. The Computer use Boost and the new-chat tip say it uses many tokens, and out-of-date mentions of the retired Computer Use skill are gone.

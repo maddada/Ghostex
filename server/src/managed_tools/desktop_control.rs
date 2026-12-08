@@ -30,8 +30,10 @@ pub(crate) const TRYCUA_INSTALL: &str =
 /// does not answer.
 ///
 /// CDXC:ManagedTools 2026-11-07 FIX: Gregg Housh (Discord, 2026-11-06): "On multiple networks and with multiple DNS providers i've found cua.ai wont resolve to an IP ... the normal install command just fails", and "It also happens on one of my digitalocean droplets, and not on another one." The user: "Will switch it to make node first". Node cannot be that first step: Cua publishes `@trycua/cua-driver` on npm only as a Node SDK (no `cua-driver` command, no CuaDriver.app, no `bin` in any of its versions), so an npm install gives agents nothing to run. What `cua.ai` serves is only the two installer scripts; the driver itself downloads from github.com/trycua/cua releases, and the same scripts are in that repository. So when `cua.ai` fails to answer, the job runs `_install-rust.sh` (and its optional `_install-common.sh`, which stops a running daemon before an upgrade) straight from raw.githubusercontent.com, side by side in a temporary folder so the installer finds the sibling on disk. Reporter reply and the open question about a true Node route: ~/.local/share/agent-work/Ghostex/discord-fixes/cua-node.md.
+/// CDXC:ManagedTools 2026-12-08 DECISION: the user picked "install with --no-connect, plus wording" (Q845): `CUA_DRIVER_NO_CONNECT=1` keeps Cua's installer from adding Cua Driver as an MCP server to Claude Code, Codex and Cursor, which made every new agent chat start CuaDriver.app and pop its setup window while its permissions were off. Agents use the cua-driver skill installed after the job.
 /// SEE-ALSO: apps/desktop/src/app/helpers/os_cli/cli_settings_actions.rs (`GPUI_TRYCUA_INSTALL_JOB_COMMAND`, the same script; change both together).
 const TRYCUA_INSTALL_JOB: &str = r#"{
+export CUA_DRIVER_NO_CONNECT=1
 if cua_installer="$(curl -fsSL --connect-timeout 10 https://cua.ai/driver/install.sh)"; then
   /bin/bash -c "$cua_installer"
 else
@@ -211,7 +213,7 @@ pub(crate) fn status(tool: ToolId, home: &Path) -> (Status, Option<Grants>) {
         return (Status::unsupported(reason), None);
     }
     let plan = if trycua {
-        format!("Runs Trycua's official installer ({TRYCUA_INSTALL}) in the background (from GitHub instead when cua.ai does not answer), starts CuaDriver, then installs its cua-driver skill and Ghostex Computer Use. Someone at that Mac then allows Accessibility and Screen Recording.")
+        format!("Runs Trycua's official installer ({TRYCUA_INSTALL}) in the background (from GitHub instead when cua.ai does not answer), without adding it to the agents' own settings, starts CuaDriver, then installs its cua-driver skill. CuaDriver then opens its own setup window on that Mac, where someone there allows Accessibility and Screen Recording.")
     } else {
         format!("Runs SpaceO's official installer from GitHub ({SPACEO_INSTALL}) in the background, keeps SpaceO running as its own background service, then installs Ghostex SpaceO. Someone at that Mac then allows Accessibility and Screen Recording.")
     };
