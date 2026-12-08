@@ -667,8 +667,9 @@ top (the header and the first lines), then in the window. Aim for the look of
   `.gx-chip` facts. The first options start right under it, so the card
   shows them too.
 - **Compare side by side.** Two to four options in one `.gx-options` row
-  inside `<gx-wide>`, each a tied section: a title (`A. Name`, the kit adds
-  its Pick button), one line on how it works, a small but real picture (a
+  inside `<gx-wide>`, at most two to a line (the row puts a third and fourth
+  under the first two; never squeeze four into one line), each a tied
+  section: a title (`A. Name`, the kit adds its Pick button), one line on how it works, a small but real picture (a
   mini UI, lanes on a timeline, a chart, a before and after), and the two or
   three `.gx-stat` numbers it is judged by. Draw every option on the same
   scale (the same axis, the same units), so the differences show without
