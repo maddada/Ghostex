@@ -528,7 +528,19 @@ impl NativeChatView {
             None
         };
         let tone = alert.unwrap_or(p.card_muted);
-        let tooltip = if row_menu || (collapsed && !name.is_empty()) {
+        // CDXC:ExplainGhostex 2026-12-08: a pill that says what it is for (gx-chat-core
+        // `ChatPill::hint`: Autopilot, Workers, Resources, Subagents, Background) shows that on
+        // hover, named when the row folded its label away.
+        let hint = text(pill, "hint");
+        let tooltip = if !hint.is_empty() {
+            Some(
+                if collapsed && !name.is_empty() && !hint.starts_with(&name) {
+                    format!("{name}: {hint}")
+                } else {
+                    hint
+                },
+            )
+        } else if row_menu || (collapsed && !name.is_empty()) {
             Some(text(pill, "ariaLabel"))
         } else {
             Some(text(pill, "meta")).filter(|meta| label.is_empty() && !meta.is_empty())

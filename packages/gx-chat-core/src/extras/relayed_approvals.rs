@@ -958,6 +958,7 @@ pub fn pill(projected: &Value) -> Option<crate::document::ChatPill> {
     (open > 0).then(|| crate::document::ChatPill {
         supervisor_row: None,
         collapsed: None,
+        hint: String::new(),
         switch: None,
         menu: Vec::new(),
         id: APPROVALS_PILL.to_string(),
