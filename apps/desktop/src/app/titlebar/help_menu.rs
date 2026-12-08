@@ -77,6 +77,10 @@ pub(crate) const GPUI_TITLEBAR_HELP_QUESTIONS: &[GpuiTitlebarHelpQuestion] = &[
 pub(crate) const GPUI_TITLEBAR_HELP_ASK_ANYTHING_INDEX: usize = 0;
 
 const GPUI_TITLEBAR_HELP_ASK_ANYTHING_LABEL: &str = "Ask anything about Ghostex";
+/// CDXC:ExplainGhostex 2026-12-08 DECISION:
+/// The tour shown once after setup ("Ghostex in one minute", app/ghostex_tour.rs) is kept here, as
+/// the first row above "Ask anything about Ghostex", so a user can find it again.
+const GPUI_TITLEBAR_HELP_TOUR_ICON: &str = "titlebar/book.svg";
 const GPUI_TITLEBAR_HELP_ASK_ANYTHING_ICON: &str = "titlebar/sparkles.svg";
 const GPUI_TITLEBAR_HELP_HEADER_SUMMARY: &str = "Explain Ghostex or change a setting for you.";
 
@@ -99,6 +103,8 @@ pub(crate) fn titlebar_help_popup_content_height() -> f32 {
         TITLEBAR_POPUP_GIT_SECTION_LABEL_HEIGHT.max(TITLEBAR_POPUP_MENU_MIN_ITEM_HEIGHT);
     let mut rows = vec![
         TITLEBAR_POPUP_HELP_HEADER_HEIGHT,
+        // Ghostex in one minute, then Ask anything.
+        TITLEBAR_POPUP_MENU_ROW_HEIGHT,
         TITLEBAR_POPUP_MENU_ROW_HEIGHT,
         TITLEBAR_POPUP_MENU_SEPARATOR_HEIGHT,
         section_label_height,
@@ -174,6 +180,14 @@ pub(crate) fn build_gpui_titlebar_help_popup_menu(
     // use for rows that only carry a label.
     menu = menu.menu_element_with_disabled(Box::new(CopyGpuiTitlebarGitBranch), true, |_, _| {
         titlebar_help_popup_header()
+    });
+    menu = menu.menu_element(Box::new(OpenGpuiGhostexTour), |_, _| {
+        titlebar_popup_standard_menu_row(
+            GPUI_TITLEBAR_HELP_TOUR_ICON,
+            TITLEBAR_POPUP_MENU_ROW_ICON_SIZE,
+            crate::app::window::GHOSTEX_TOUR_TITLE.to_string(),
+            false,
+        )
     });
     menu = menu.menu_element(
         Box::new(RunGpuiTitlebarHelpQuestion {

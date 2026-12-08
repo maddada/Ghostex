@@ -16,6 +16,7 @@ pub(crate) mod gxserver_exit;
 pub(crate) mod gxserver_health_and_daemon;
 #[cfg(not(target_os = "windows"))]
 pub(crate) mod gxserver_start_failure;
+pub(crate) mod keep_alive;
 #[cfg(target_os = "macos")]
 pub(crate) mod launchd_job;
 pub(crate) mod managed_tools_client;
@@ -36,6 +37,7 @@ pub(crate) use gxserver_exit::*;
 pub(crate) use gxserver_health_and_daemon::*;
 #[cfg(not(target_os = "windows"))]
 pub(crate) use gxserver_start_failure::*;
+pub(crate) use keep_alive::*;
 #[cfg(target_os = "macos")]
 pub(crate) use launchd_job::*;
 pub(crate) use managed_tools_client::*;

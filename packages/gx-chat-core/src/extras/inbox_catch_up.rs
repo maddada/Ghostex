@@ -21,6 +21,13 @@
 //! move the catch up button, it is taking lots of space", picking Q776 C: `catchUpButton` is drawn
 //! as the first row of the open Inbox and the first item of the header's ⋯ menu, no longer in the
 //! bar. Supersedes Q649 B's placement; the run itself is unchanged.
+//! CDXC:Coordinators 2026-12-08 DECISION: User, of the Catch up card docked above the Inbox: "please
+//! show this catch up in the center of the screen instead of what you're showing also we need to
+//! show the cards for next previews top of the bar of live pages", and of "Open page" sending the
+//! page to a new tab: "this is not good". The run draws centered over the window, a Live page (a
+//! status, or an ask that is a page) shows as itself inside it, large, to read and answer there, and
+//! a strip of the next cards (`queue`) runs along its top, the current one marked; clicking one
+//! jumps to it (`jump`). Popping the page out into its own window stays as a secondary button.
 //! SEE-ALSO: apps/desktop/src/app/native_chat/inbox_catch_up.rs (desktop and web),
 //! apps/mobile/app/src/chat/native/cards/InboxCatchUp.tsx (the phone).
 
@@ -31,6 +38,9 @@ use crate::state::{ChatContext, ChatState};
 
 /// How long the end card shows before Catch up closes by itself (the user's note on Q654).
 pub const END_CLOSES_AFTER_MS: u64 = 2_000;
+
+/// The most next cards the strip along the run's top lists; `queueMore` counts the rest.
+pub const QUEUE_SHOWN: usize = 12;
 
 /// One Catch up run in this chat, while it is open.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -177,7 +187,12 @@ pub fn value(
         "undo": undo,
         "statusesSplit": run.statuses.len(),
     });
-    if !run.asks_started {
+    out["queue"] = json!(queue(run, &now, statuses));
+    out["queueMore"] =
+        json!((now.statuses_left.len() + now.asks_left.len()).saturating_sub(QUEUE_SHOWN));
+    // Statuses first, unless the reader went to the asks (Go to the asks, or a jump to an ask):
+    // then the statuses still unread come back once the asks are through.
+    if !run.asks_started || now.asks_left.is_empty() {
         if let Some((id, thread)) = now.statuses_left.first() {
             let row = statuses
                 .iter()
@@ -216,12 +231,12 @@ pub fn value(
                 "later": { "type": "inboxCatchUp", "op": "later" },
                 "readLabel": "Read",
                 "laterLabel": "Later",
-                "openLabel": "Open page",
+                "openLabel": "Pop out",
                 "hint": "Swipe right to read, left for later",
             });
             return out;
         }
-        if !run.statuses.is_empty() && !now.asks_left.is_empty() {
+        if !run.asks_started && !run.statuses.is_empty() && !now.asks_left.is_empty() {
             out["phase"] = json!("pause");
             out["counts"] = json!(plural(now.asks_left.len(), "ask", "asks"));
             out["pause"] = json!({
@@ -240,7 +255,8 @@ pub fn value(
     }
     if let Some(row) = now.asks_left.first() {
         let key = text(row, "key");
-        let place = run.asks.iter().position(|ask| ask == key).unwrap_or(0) + 1;
+        // Counted by how many are through, so an ask jumped to reads as the next one.
+        let place = asks_done + 1;
         out["phase"] = json!("ask");
         out["counts"] = json!(format!("Ask {place} of {}", run.asks.len()));
         out["ask"] = json!({
@@ -252,6 +268,7 @@ pub fn value(
             "open": row["open"],
             "panel": if row["open"]["page"]["url"].is_string() { Value::Null } else { json!(key) },
             "seq": format!("{place}:{key}"),
+            "openLabel": "Pop out",
             "later": { "label": "Later", "command": { "type": "inboxCatchUp", "op": "askLater", "key": key } },
             "stop": { "label": "Stop", "command": close },
         });
@@ -291,6 +308,55 @@ pub fn value(
     out
 }
 
+/// The strip of cards along the run's top: what is left, in the order it comes, the current one
+/// marked, each jumping there when clicked. Statuses come first while they are the phase.
+fn queue(run: &CatchUpState, now: &Now, statuses: &[Value]) -> Vec<Value> {
+    let status_items = now.statuses_left.iter().map(|(id, thread)| {
+        let row = statuses
+            .iter()
+            .find(|row| text(row, "pageId") == id.as_str())
+            .cloned()
+            .unwrap_or(Value::Null);
+        json!({
+            "id": id,
+            "kind": "status",
+            "label": "Status",
+            "title": row["title"],
+            "thread": thread,
+            "page": true,
+            "command": { "type": "inboxCatchUp", "op": "jump", "id": id },
+        })
+    });
+    let ask_items = now.asks_left.iter().map(|row| {
+        let key = text(row, "key");
+        json!({
+            "id": key,
+            "kind": "ask",
+            "label": "Ask",
+            "title": row["title"],
+            "thread": row["thread"],
+            "page": row["open"]["page"]["url"].is_string(),
+            "command": { "type": "inboxCatchUp", "op": "jump", "id": key },
+        })
+    });
+    let statuses_first = !run.asks_started || now.asks_left.is_empty();
+    let pause = !run.asks_started && now.statuses_left.is_empty();
+    let items: Vec<Value> = if statuses_first {
+        status_items.chain(ask_items).collect()
+    } else {
+        ask_items.chain(status_items).collect()
+    };
+    items
+        .into_iter()
+        .take(QUEUE_SHOWN)
+        .enumerate()
+        .map(|(index, mut item)| {
+            item["current"] = json!(index == 0 && !pause);
+            item
+        })
+        .collect()
+}
+
 fn chips(counts: &[(usize, &str)]) -> Value {
     json!(counts
         .iter()
@@ -300,7 +366,8 @@ fn chips(counts: &[(usize, &str)]) -> Value {
 }
 
 /// `inboxCatchUp {op}`: `start`, `read`, `later`, `undo`, `asks` (Go to the asks), `askLater {key}`,
-/// `opened {key}` (a renderer opened that ask) and `close`.
+/// `opened {key}` (a renderer opened that ask), `jump {id}` (a card in the strip: a status's page
+/// id or an ask's key comes next) and `close`.
 pub fn handle(
     state: &mut ChatState,
     context: &ChatContext,
@@ -434,6 +501,21 @@ pub fn handle(
             if !run.kept.contains(&key) {
                 run.kept.push(key);
                 run.kept_rows.extend(kept);
+            }
+        }
+        "jump" => {
+            let id = field("id");
+            let run = &mut state.extras.panels.inbox_catch_up;
+            if let Some(at) = run.statuses.iter().position(|(status, _)| *status == id) {
+                let entry = run.statuses.remove(at);
+                run.statuses.insert(0, entry);
+                run.asks_started = false;
+            } else if let Some(at) = run.asks.iter().position(|ask| *ask == id) {
+                let key = run.asks.remove(at);
+                run.asks.insert(0, key);
+                run.asks_started = true;
+            } else {
+                return Vec::new();
             }
         }
         "opened" => {

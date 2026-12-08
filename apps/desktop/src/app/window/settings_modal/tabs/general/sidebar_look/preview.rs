@@ -1075,7 +1075,8 @@ fn session_row(
                 label(row.time, 12.0, ink.dim),
             )
         });
-    if row.question && (question.glow > 0.0 || question.leaving || question.lit) {
+    // A question row keeps its frame at rest (clear) so lighting it never changes its size.
+    if row.question {
         marked(question, ink, body).into_any_element()
     } else {
         body.into_any_element()

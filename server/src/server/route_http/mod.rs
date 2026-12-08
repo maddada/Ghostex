@@ -3,6 +3,7 @@
 use super::*;
 
 mod agents;
+mod browser_tabs;
 mod chat;
 mod claude_cloud;
 mod connectors;
@@ -30,6 +31,7 @@ mod work_tracker;
 mod workspaces;
 
 use agents::route_agents_http;
+use browser_tabs::route_browser_tabs_http;
 use chat::route_chat_http;
 use claude_cloud::route_claude_cloud_http;
 use connectors::route_connectors_http;

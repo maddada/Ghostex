@@ -1500,6 +1500,10 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // `ghostex extensions open`: opens an extension's view in this computer's app
         // (extensions/open_view.rs); an extension's own server uses `/api/ext/v1/openView`.
         crate::extensions::open_view::OPEN_EXTENSION_VIEW_ENDPOINT => full_local(path),
+        // Lend to Agent: the app on this computer lends one of its Browser tabs to a session here
+        // and takes it back (server/src/browser_tab_lends.rs); never from another computer.
+        crate::browser_tab_lends::LEND_BROWSER_TAB_ENDPOINT
+        | crate::browser_tab_lends::TAKE_BACK_BROWSER_TAB_ENDPOINT => full_local(path),
         "/api/updateAuth"
         | "/api/updateListenerConfig"
         | "/api/installTool"
