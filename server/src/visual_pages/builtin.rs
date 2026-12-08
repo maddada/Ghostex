@@ -31,31 +31,43 @@ pub(super) fn current_block() -> String {
 /// Today's built-in block with `policy` in its policy tag: the published one, or the one `serve`
 /// names the page's own address in (serve.rs `served_policy`).
 fn block_with_policy(policy: &str) -> String {
-    let mut block = String::with_capacity(
-        THEME_STYLE.len()
-            + PAGE_API.len()
-            + KIT_STYLE.len()
-            + KIT_SCRIPT.len()
-            + FIT_STYLE.len()
-            + FIT_SCRIPT.len()
-            + MEDIA_SCRIPT.len()
-            + 4096,
-    );
-    block.push_str(BUILTIN_START);
-    block.push_str(POLICY_META_START);
-    block.push_str(policy);
-    block.push_str("\">");
-    block.push_str(THEME_STYLE);
-    block.push_str(PAGE_BOOTSTRAP);
-    block.push_str(MEDIA_SCRIPT);
-    block.push_str(PAGE_API);
-    block.push_str(PAGE_STATE_MARKER);
-    block.push_str(KIT_STYLE);
-    block.push_str(KIT_SCRIPT);
-    block.push_str(FIT_STYLE);
-    block.push_str(FIT_SCRIPT);
-    block.push_str(BUILTIN_END);
+    let mut block = String::with_capacity(block_len_hint(policy));
+    push_block(&mut block, policy, PAGE_STATE_MARKER);
     block
+}
+
+/// About how long today's block is with `policy` in it, to size a buffer it goes into.
+pub(super) fn block_len_hint(policy: &str) -> usize {
+    THEME_STYLE.len()
+        + PAGE_BOOTSTRAP.len()
+        + PAGE_API.len()
+        + KIT_STYLE.len()
+        + KIT_SCRIPT.len()
+        + FIT_STYLE.len()
+        + FIT_SCRIPT.len()
+        + MEDIA_SCRIPT.len()
+        + policy.len()
+        + 4096
+}
+
+/// Writes today's block with `policy` into `out`, with `at_state` where the page API's state
+/// marker goes: the marker itself for a stored copy, or the served page's state script (serve.rs
+/// `render`), which takes the marker's place in one pass.
+pub(super) fn push_block(out: &mut String, policy: &str, at_state: &str) {
+    out.push_str(BUILTIN_START);
+    out.push_str(POLICY_META_START);
+    out.push_str(policy);
+    out.push_str("\">");
+    out.push_str(THEME_STYLE);
+    out.push_str(PAGE_BOOTSTRAP);
+    out.push_str(MEDIA_SCRIPT);
+    out.push_str(PAGE_API);
+    out.push_str(at_state);
+    out.push_str(KIT_STYLE);
+    out.push_str(KIT_SCRIPT);
+    out.push_str(FIT_STYLE);
+    out.push_str(FIT_SCRIPT);
+    out.push_str(BUILTIN_END);
 }
 
 /// The stored page with today's built-in block in place of the one it was published with.
@@ -110,7 +122,7 @@ pub(crate) fn with_app_block(html: String, policy: &str, app_api: &str) -> Strin
 }
 
 /// Where the block the page was published with lies, when it can be told apart exactly.
-fn published_block(html: &str) -> Option<std::ops::Range<usize>> {
+pub(super) fn published_block(html: &str) -> Option<std::ops::Range<usize>> {
     let mut at = read_prologue(html).insert_at;
     for optional in [CHARSET_META, VIEWPORT_META] {
         if html[at..].starts_with(optional) {

@@ -29,21 +29,26 @@ pub(crate) fn page_id(url: &str) -> Option<String> {
 
 /// `url` (no fragment) asking gxserver's page for no Dark / Light switch of its own, because the
 /// viewer's ⋯ menu holds it (`?gx-theme-menu=1`, server/src/visual_pages/serve.rs
-/// `THEME_MENU_QUERY`, CDXC:SessionChat 2026-12-06 in server/src/visual_pages/kit.rs).
+/// `THEME_MENU_QUERY`, CDXC:SessionChat 2026-12-06 in server/src/visual_pages/kit.rs), and for its
+/// large pictures as their own cached files, which `page_script.js`'s viewer takes
+/// (`?gx-assets=1`, server/src/visual_pages/assets.rs). A gxserver older than either ignores it.
 pub(crate) fn with_theme_menu_query(url: &str) -> String {
     let base = url.split('#').next().unwrap_or(url);
     let (path, query) = base.split_once('?').unwrap_or((base, ""));
-    if query.split('&').any(|pair| pair == THEME_MENU_QUERY) {
-        return base.to_string();
+    let mut query = query.to_string();
+    for wanted in [THEME_MENU_QUERY, ASSETS_QUERY] {
+        if !query.split('&').any(|pair| pair == wanted) {
+            if !query.is_empty() {
+                query.push('&');
+            }
+            query.push_str(wanted);
+        }
     }
-    if query.is_empty() {
-        format!("{path}?{THEME_MENU_QUERY}")
-    } else {
-        format!("{path}?{query}&{THEME_MENU_QUERY}")
-    }
+    format!("{path}?{query}")
 }
 
 const THEME_MENU_QUERY: &str = "gx-theme-menu=1";
+const ASSETS_QUERY: &str = "gx-assets=1";
 
 /// Reads the page's theme for the ⋯ menu: `{"theme":"dark"|"light","switchable":bool}`, or `null`
 /// when the page's kit is older than the menu's theme rows or not loaded.

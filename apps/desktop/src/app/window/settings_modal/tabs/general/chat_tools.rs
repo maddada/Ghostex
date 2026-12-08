@@ -480,7 +480,8 @@ fn dev_servers_section(
 }
 
 /// The line under Use VS Code settings: what the code view links from this computer's VS Code,
-/// or that VS Code isn't here. None in a browser, which can't look at this computer's files.
+/// or that VS Code isn't here, and whether that is a problem (the row's yellow issue icon). None
+/// in a browser, which can't look at this computer's files.
 ///
 /// CDXC:CodeEditor 2026-12-08 DECISION: the user picked "Show what was linked under the switch":
 /// one line under Use VS Code settings says what came over from VS Code, or "VS Code not found on
@@ -488,7 +489,7 @@ fn dev_servers_section(
 /// computer's own VS Code files, and the code view has VS Code Settings Sync turned off, so
 /// signing in inside it changes nothing.
 #[cfg(not(ghostex_web))]
-fn vscode_link_hint(insiders: bool) -> Option<String> {
+fn vscode_link_hint(insiders: bool) -> Option<(String, bool)> {
     use ghostex_paths::vscode_user_config::{
         linked_vscode_user_config_entries, vscode_user_config_dir,
     };
@@ -501,15 +502,21 @@ fn vscode_link_hint(insiders: bool) -> Option<String> {
     if std::env::var_os("GHOSTEX_HOME")
         .is_some_and(|home| !home.is_empty() && std::path::Path::new(&home).is_absolute())
     {
-        return Some("Not linked: this copy of Ghostex keeps its own editor settings.".to_string());
+        return Some((
+            "Not linked: this copy of Ghostex keeps its own editor settings.".to_string(),
+            false,
+        ));
     }
     let words = linked_vscode_user_config_entries(&vscode_user_config_dir(insiders));
     let list = match words.as_slice() {
-        [] => return Some(format!("{app} not found on this computer.")),
+        [] => return Some((format!("{app} not found on this computer."), true)),
         [only] => (*only).to_string(),
         [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
     };
-    Some(format!("Linked: {list} from {app}. No sign-in needed."))
+    Some((
+        format!("Linked: {list} from {app}. No sign-in needed."),
+        false,
+    ))
 }
 
 fn editor_section(
@@ -530,9 +537,14 @@ fn editor_section(
             #[cfg(not(ghostex_web))]
             let hint = vscode_link_hint(g.values.bool("codeServerUseVscodeInsidersUserConfig"));
             #[cfg(ghostex_web)]
-            let hint: Option<String> = None;
-            if let Some(hint) = hint {
-                spec = spec.hint(hint);
+            let hint: Option<(String, bool)> = None;
+            // CDXC:Settings 2026-12-08 DECISION: User: "why same message shown in the tooltip and
+            // shown below the title of the setting". A problem shows only in the yellow i's
+            // tooltip; the line under the title is for what was linked.
+            match hint {
+                Some((text, true)) => spec = spec.issue(text),
+                Some((text, false)) => spec = spec.hint(text),
+                None => {}
             }
         }
         rows.push(super::super::super::fields::toggle_field_with(
