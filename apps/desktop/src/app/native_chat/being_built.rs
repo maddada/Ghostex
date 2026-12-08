@@ -22,21 +22,22 @@ const BEING_BUILT_MOTION: &str = "work-dock:being-built";
 /// A row's icon and the gap after it: where titles start, so a page's lines sit under its title.
 const ICON: f32 = 13.0;
 
-/// The amber of a row whose thread waits on the user (its dot and its progress line): the Warning
-/// theme role, else the phone's `alert.warning` pair.
-fn waiting_amber(p: &ChatAppearance) -> gpui::Hsla {
-    crate::app::helpers::theme_role_or(
-        "warning",
-        p.light,
-        gpui::rgb(if p.light { 0xe17100 } else { 0xfe9a00 }).into(),
-    )
+/// The pink of a row whose thread waits on the user (its dot and its progress line): the pink every
+/// question waiting on the user takes (ask_card.rs), #f472b6 on a dark chat, #be185d on a light one.
+fn waiting_pink(p: &ChatAppearance) -> gpui::Hsla {
+    gpui::rgb(if p.light {
+        super::marked_look::NEED_LIGHT
+    } else {
+        super::marked_look::NEED_DARK
+    })
+    .into()
 }
 
-/// The dot that starts a row (core `dot`): green while the work runs, amber while it waits on the
+/// The dot that starts a row (core `dot`): green while the work runs, pink while it waits on the
 /// user, grey once it stopped.
 fn state_dot(dot: &str, p: &ChatAppearance) -> gpui::Hsla {
     match dot {
-        "waiting" => waiting_amber(p),
+        "waiting" => waiting_pink(p),
         "stopped" => p.card_muted,
         _ => p.success(),
     }
@@ -239,7 +240,7 @@ impl NativeChatView {
                         .pl(indent)
                         .text_size(px(13.0 * s))
                         .text_color(if waiting {
-                            waiting_amber(p)
+                            waiting_pink(p)
                         } else {
                             p.card_muted
                         })

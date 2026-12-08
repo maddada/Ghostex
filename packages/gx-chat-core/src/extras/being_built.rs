@@ -179,7 +179,7 @@ fn entry(state: &ChatState, page: &Value, now_ms: i64) -> Value {
         "stateLabel": label,
         "stateIcon": icon,
         "stateShown": label != "Being built",
-        // CDXC:Coordinators 2026-12-08 DECISION: User picked A "Light touch" + C "State dot" on "Better Being built cards" and "Being built row icon" (Q5, Q6): "A small dot: green while it works, amber when it waits on you (grey when stopped)", knowing it shows a state on rows that are simply being built. Supersedes the 2026-12-07 "remove this please" for the dot only: a row still shows no "Being built" words. The dot starts the row in place of its icon, the second line is the worker's progress line (amber while it waits on the user), and the row itself opens the message ("Read message" is no longer a button).
+        // CDXC:Coordinators 2026-12-08 DECISION: User picked A "Light touch" + C "State dot" on "Better Being built cards" and "Being built row icon" (Q5, Q6): "A small dot: green while it works, amber when it waits on you (grey when stopped)", knowing it shows a state on rows that are simply being built; then, for the waiting colour, "Pink like other questions": the #f472b6 (#be185d on light) every question waiting on the user takes, not amber. Supersedes the 2026-12-07 "remove this please" for the dot only: a row still shows no "Being built" words. The dot starts the row in place of its icon, the second line is the worker's progress line (pink while it waits on the user), and the row itself opens the message ("Read message" is no longer a button).
         "dot": dot,
         "dotLabel": dot_label,
         // A click anywhere on the row: the user's message the page was asked in (null when not found).
