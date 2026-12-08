@@ -272,6 +272,7 @@ pub(super) fn paint_page_picture(
     surface: &gpui::Entity<CefSurface>,
     browser: &Rc<CefBrowser>,
     bounds: Bounds<Pixels>,
+    cover_bounds: Bounds<Pixels>,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -279,7 +280,8 @@ pub(super) fn paint_page_picture(
     if picture.borrow().refresh.is_none() {
         surface.update(cx, |surface, cx| surface.ensure_picture_refresh(cx));
     }
-    let covered = page_cover::covered(bounds, window);
+    // `cover_bounds` also holds DevTools beside the page, which goes off screen with it.
+    let covered = page_cover::covered(cover_bounds, window);
     let mut state = picture.borrow_mut();
     for old in state.retired.drain(..) {
         window.drop_image(old).ok();

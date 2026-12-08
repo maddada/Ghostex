@@ -1945,6 +1945,9 @@ you can still edit before pressing Rename. It uses the Title Generation Agent
 Antigravity is not offered as the Title Generation Agent (titles and Catch Me Up),
 since `agy -p` would run outside a chat on your Google account; a saved
 Antigravity pick uses Claude.
+If the agent picked as Title Generation Agent is switched off in Settings >
+Agents, its menu reads "Unavailable (<agent>)" with a hint; switch the agent
+back on or pick another one.
 In a Hermes chat, `/rename <name>` is sent as Hermes' own `/title <name>`.
 A renamed agent session shows its new name right away, on the computer and the
 phone, while the agent saves it. If the agent has not taken the name within 8
@@ -9924,7 +9927,11 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   Droid, Hermes and others) get a link to it in their own skills folder, so
   every agent uses the same copy. Only agents you have get the link (their
   folder, such as `~/.kiro`, already exists); Ghostex never makes a folder for
-  an agent you don't use. No agent picks the Ghostex skill up on its
+  an agent you don't use. Under an installed skill, one line per agent on the
+  computer (Claude Code, each Claude profile and Claude Swap account, Codex and
+  the rest) says Installed or Can't see it; Fix links the skill into that
+  agent's skills folder (on the phone, the same lines are on Edit machine). No
+  agent picks the Ghostex skill up on its
   own: it works only when you type `/ghostex`. An extension's skill that
   agents may pick up by themselves, such as Thread brief, is kept at
   `user-invocable-only` under `skillOverrides` in Claude's settings and turned

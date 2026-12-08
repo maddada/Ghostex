@@ -8,10 +8,16 @@
 /// Added to every document the page window loads.
 pub(super) const PAGE_SCRIPT: &str = include_str!("page_script.js");
 
-/// CDXC:SessionChat 2026-12-05 DECISION:
-/// User: "i really hate the scroll bar showing this kind of background behind it and showing the arrows up at the top and bottom please don't show these when i hover over the scorllbar (im seeing them on windows inside the live page pop up basically) ... i want the scrollbar to just show the bar i can drag itself". On Windows and Linux the page window's scrollers show only the app's rounded thumb (`page_scrollbars.js`), at rest and on hover, instead of Chromium's overlay scrollbar (cef/windows.rs, cef/linux_x11.rs), which grows into a track with arrow buttons under the pointer. No track or arrows anywhere in the page: the page's own scroller, whether the window or a `<body>` that scrolls itself, gets a thumb drawn over the page: a scrollbar that takes room showed a strip of the page's background colour beside the glass picture. Only this window's pages get it; Files, browser tabs and other CEF pages keep the overlay scrollbar. macOS keeps its system overlay scrollbar, which never shows a track or arrows. A page that styles its own scrollbars keeps them.
-#[cfg(not(target_os = "macos"))]
-pub(super) const PAGE_SCROLLBARS_SCRIPT: &str = include_str!("page_scrollbars.js");
+/// CDXC:SessionChat 2026-12-08 DECISION:
+/// User: "please we should never show this kind of rail for the scrollbar. only show the scroll thumb itself nothing else there. please make the live page's scroll bar work like the one in the chat transcript". On every desktop, macOS included (whose "Show scroll bars: Always" drew a grey rail behind the thumb), the page window's scrollers show only the chat transcript's hairline thumb (`page_scrollbars.js`: its size, colours, widening near the pointer, fade in and out, and the Scrollbars setting), never a track, rail or arrow buttons. Supersedes 2026-12-05, which kept macOS's system scrollbar and gave Windows and Linux a 6px thumb shown while the pointer was over the page. Only this window's pages get it; Files, browser tabs and other CEF pages keep Chromium's scrollbar. A page that styles its own scrollbars keeps them.
+const PAGE_SCROLLBARS_SCRIPT: &str = include_str!("page_scrollbars.js");
+
+/// `page_scrollbars.js` for the app's Scrollbars setting as it is now (always shown, or only
+/// while scrolling and under the pointer); a page loaded later in the window keeps this value.
+pub(super) fn page_scrollbars_script() -> String {
+    let always = crate::app::window::native_modal_kit::app_scrollbars_always_shown().to_string();
+    PAGE_SCROLLBARS_SCRIPT.replace("/*GX_SCROLLBARS_ALWAYS*/ false", &always)
+}
 
 /// The page's id when `url` is a page gxserver serves (`…/visual/<32 hex>`).
 pub(crate) fn page_id(url: &str) -> Option<String> {
