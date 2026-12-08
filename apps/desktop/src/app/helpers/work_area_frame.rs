@@ -160,8 +160,8 @@ pub(crate) fn mac_lights_tab_right() -> f32 {
 
 /// macOS: the window x where a row's first button starts past the tab under the lights, a little air
 /// from the tab's edge: the header's bell with the sidebar hidden (render/workarea_header/breadcrumb.rs),
-/// in the Framed work area and the Floating sidebar layout alike, and the floating sidebar's top row
-/// (`floating_sidebar_lights_row`).
+/// in the Framed work area and the Floating sidebar layout alike, the floating sidebar's top row
+/// (`floating_sidebar_lights_row`) and the pinned sidebar's (native_sidebar/navigation.rs).
 pub(crate) fn mac_lights_tab_button_x() -> f32 {
     mac_lights_tab_right() + 4.0
 }

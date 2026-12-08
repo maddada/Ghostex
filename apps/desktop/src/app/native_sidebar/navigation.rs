@@ -326,11 +326,25 @@ impl GhostexGpuiApp {
         // past the lights and right-aligns its buttons after the spacer; with no lights to clear
         // (full screen, Windows, Linux) it starts at the row's own padding. Supersedes the
         // 2026-11-21 decision that moved the lights the rail's width right.
+        //
+        // CDXC:Titlebar 2026-12-08 DECISION:
+        // User (corner buttons page, Q788 "Yes, same gap"): the pinned sidebar's top row started 7pt
+        // after the green light on macOS 27, tighter than the 17pt the tab under the lights keeps
+        // with the sidebar hidden and floating. With the lights in the rail's top slot the row now
+        // starts where the header's and the floating sidebar's do (`mac_lights_tab_button_x`), so
+        // its buttons keep the same room from the lights and stay put as the sidebar hides or
+        // floats.
         let reserved = self.window_controls_reserved();
-        let corner_toggle_x = owns_window_corner.then(|| {
-            (crate::app::helpers::sidebar_toggle_leading_x(reserved) - self.sidebar_rail_width())
-                .max(5.0 * scale)
-        });
+        #[cfg(not(ghostex_web))]
+        let corner_leading_x = if self.window_lights_in_rail() {
+            crate::app::helpers::mac_lights_tab_button_x()
+        } else {
+            crate::app::helpers::sidebar_toggle_leading_x(reserved)
+        };
+        #[cfg(ghostex_web)]
+        let corner_leading_x = crate::app::helpers::sidebar_toggle_leading_x(reserved);
+        let corner_toggle_x = owns_window_corner
+            .then(|| (corner_leading_x - self.sidebar_rail_width()).max(5.0 * scale));
         // The floating sidebar's top row while the panel carries the traffic lights at its start
         // (`floating_sidebar_lights_row`). It holds the lights' centre line
         // (`lights_row_top_padding`).
