@@ -192,26 +192,25 @@ fn record_attention_row(
     }
     // CDXC:Notifications 2026-11-14 (server/src/worker_alerts.rs): a coordinator's thread's own
     // news (its finished turn, Q3241; its question card, Q3244) is the coordinator's: no row while
-    // Workers is Off, and its push follows the phone's Workers choice. What only the user can do
-    // in it (an approval, a permission, a bell) is the user's, and opens the coordinator (Q3243).
+    // Workers is Off, and its push follows the phone's Workers choice (with worker questions also
+    // following Questions when the phone turns on Include worker questions). What only the user
+    // can do in it (an approval, a permission, a bell) is the user's, and opens the coordinator
+    // (Q3243).
     // CDXC:Notifications 2026-12-06 DECISION (server/src/worker_alerts.rs `is_worker_session`):
     // Finished rows are suppressed for every worker thread (local open, local resolved, and
     // threads started by a coordinator on another computer via `remoteCoordinatorThreadOf` /
     // `coordinatorThread`).
+    let needs_input_alert_kind = (kind == NOTIFICATION_FEED_KIND_NEEDS_INPUT)
+        .then(|| crate::push::classify_needs_input(session));
     let coordinator = crate::worker_alerts::worker_coordinator(&db, project_id, session_id);
     let is_thread = coordinator.is_some() || crate::worker_alerts::is_worker_session(&db, session);
     let worker_news = (is_thread && kind == NOTIFICATION_FEED_KIND_FINISHED)
         || (coordinator.is_some()
-            && kind == NOTIFICATION_FEED_KIND_NEEDS_INPUT
-            && crate::session_approval::session_has_question(session)
-            && !crate::session_approval::session_awaits_reported_approval(
-                session,
-                &crate::presentation::now_iso(),
-            ));
+            && needs_input_alert_kind == Some(crate::push::message::AlertKind::Question));
     let worker_alert_kind = if kind == NOTIFICATION_FEED_KIND_FINISHED {
         crate::push::message::AlertKind::ThreadReport
     } else {
-        crate::push::message::AlertKind::NeedsInput
+        crate::push::message::AlertKind::Question
     };
     let workers = crate::worker_alerts::worker_alerts();
     if worker_news && !workers.rows() {
@@ -274,6 +273,8 @@ fn record_attention_row(
                         NOTIFICATION_FEED_KIND_FINISHED => {
                             crate::push::message::AlertKind::Finished
                         }
+                        NOTIFICATION_FEED_KIND_NEEDS_INPUT => needs_input_alert_kind
+                            .unwrap_or(crate::push::message::AlertKind::NeedsInput),
                         _ => crate::push::message::AlertKind::NeedsInput,
                     };
                     if kind != NOTIFICATION_FEED_KIND_BELL {
@@ -287,7 +288,17 @@ fn record_attention_row(
                         );
                     }
                 }
-                None => crate::push::announce_feed_row(state, &repository, session, &row),
+                None => match needs_input_alert_kind {
+                    Some(alert_kind) => crate::push::announce_feed_row_as(
+                        state,
+                        &repository,
+                        session,
+                        &row,
+                        alert_kind,
+                        crate::push::PushRoute::default(),
+                    ),
+                    None => crate::push::announce_feed_row(state, &repository, session, &row),
+                },
             }
         }
     }

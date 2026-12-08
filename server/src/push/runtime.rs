@@ -17,6 +17,7 @@ use crate::{
 };
 
 use super::{
+    events::classify_needs_input,
     expo::{ExpoClient, Failure, ReceiptState, ReceiptsOutcome, SendOutcome},
     limiter::prune_budgets,
     message::{
@@ -424,6 +425,9 @@ fn fan_out(shared: &Shared, events: VecDeque<AlertEvent>, start: Option<AgentSta
             return;
         }
     };
+    if data.registrations.is_empty() {
+        return;
+    }
     let computer_quiet_on = quiet_phone_while_active_enabled(&shared.paths);
     let active_presence = computer_quiet_on
         .then(|| shared.presence.active_source())
@@ -434,9 +438,10 @@ fn fan_out(shared: &Shared, events: VecDeque<AlertEvent>, start: Option<AgentSta
         if expires_at <= now {
             continue;
         }
+        let effective_kind = alert_kind_at_send(shared, &event, false);
         let event = Arc::new(event);
         for registration in &data.registrations {
-            if event.delivery(registration) == AlertChoice::Off {
+            if event.delivery_at_send(effective_kind, registration) == AlertChoice::Off {
                 continue;
             }
             // CDXC:Notifications 2026-12-06 DECISION (W281, Q713-Q716): drop alert pushes (no
@@ -540,6 +545,7 @@ fn send_alert(shared: &Shared, mut job: AlertJob, next_receipt_due: &mut Option<
     if now >= job.expires_at {
         return;
     }
+    let effective_kind = alert_kind_at_send(shared, &job.event, true);
     let active_presence = (!job.event.kind.bypasses_quiet_while_active()
         && quiet_phone_while_active_enabled(&shared.paths))
     .then(|| shared.presence.active_source())
@@ -547,7 +553,7 @@ fn send_alert(shared: &Shared, mut job: AlertJob, next_receipt_due: &mut Option<
     let mut skipped_active = false;
     let admission = charge_budget(shared, &job.machine_id, &job.token_hash, |data| {
         let registration = data.registration(&job.machine_id)?;
-        let delivery = job.event.delivery(registration);
+        let delivery = job.event.delivery_at_send(effective_kind, registration);
         if delivery == AlertChoice::Off {
             return None;
         }
@@ -579,7 +585,7 @@ fn send_alert(shared: &Shared, mut job: AlertJob, next_receipt_due: &mut Option<
         let sound = plays.then(|| {
             data.sounds
                 .get(&job.machine_id)
-                .map_or(DEFAULT_SOUND, |sounds| sounds.for_kind(job.event.kind))
+                .map_or(DEFAULT_SOUND, |sounds| sounds.for_kind(effective_kind))
                 .to_string()
         });
         Some(Admission::Send {
@@ -611,7 +617,6 @@ fn send_alert(shared: &Shared, mut job: AlertJob, next_receipt_due: &mut Option<
         }
     };
     let ttl_secs = remaining_secs(job.expires_at, now);
-    let has_question = alert_has_question(shared, &job.event);
     let Some(message) = alert_message(
         &token,
         &job.machine_id,
@@ -619,7 +624,7 @@ fn send_alert(shared: &Shared, mut job: AlertJob, next_receipt_due: &mut Option<
         session_names,
         hide_project_names,
         sound.as_deref(),
-        has_question,
+        effective_kind,
         ttl_secs,
     ) else {
         shared.warn("pushMessageTooLarge", "alert");
@@ -652,21 +657,41 @@ fn send_alert(shared: &Shared, mut job: AlertJob, next_receipt_due: &mut Option<
     }
 }
 
-fn alert_has_question(shared: &Shared, event: &AlertEvent) -> bool {
-    if event.kind != AlertKind::NeedsInput {
-        return false;
+/// The kind an approval, question or waiting event is sent as: what its session waits on when the
+/// push goes out (approval, then question, then plain wait, as `classify_needs_input` ranks them),
+/// since an approval or a question can come, or be answered, after the row was written; any other
+/// kind as it came. A worker's question (`worker`) is never sent as an approval: a worker's
+/// approval has its own route, to the coordinator (Q3243). Without its session (gone, or the
+/// database unreadable) the event keeps its kind; `report` logs an unreadable database (the send
+/// does, the fan-out does not).
+fn alert_kind_at_send(shared: &Shared, event: &AlertEvent, report: bool) -> AlertKind {
+    if !matches!(
+        event.kind,
+        AlertKind::Approval | AlertKind::Question | AlertKind::NeedsInput
+    ) {
+        return event.kind;
     }
     let session = open_gxserver_database(&shared.paths).ok().and_then(|db| {
         DomainRepository::new(&db, "")
             .get_session(&event.project_id, &event.session_id)
             .ok()
     });
-    match session {
-        Some(session) => session.is_some_and(|session| session_has_question(&session)),
-        None => {
+    let session = session.unwrap_or_else(|| {
+        if report {
             shared.warn("pushSessionUnreadable", "alert");
-            false
         }
+        None
+    });
+    match session {
+        None => event.kind,
+        Some(session) if event.worker => {
+            if session_has_question(&session) {
+                AlertKind::Question
+            } else {
+                AlertKind::NeedsInput
+            }
+        }
+        Some(session) => classify_needs_input(&session),
     }
 }
 
@@ -724,7 +749,8 @@ fn send_silent(shared: &Shared, mut job: SilentJob, next_receipt_due: &mut Optio
 }
 
 /// Checks the phone's registration against the job under the store lock and lets `decide`
-/// charge its budget. The lock is released before any request.
+/// charge its budget. The lock is released before any request. `decide` changes only the budgets,
+/// so only `push-registrations.json` is replaced (`write_main_only`).
 fn charge_budget(
     shared: &Shared,
     machine_id: &str,
@@ -748,7 +774,7 @@ fn charge_budget(
     }
     prune_budgets(&mut data.budgets, now);
     let admission = decide(&mut data).unwrap_or(Admission::Drop);
-    if matches!(admission, Admission::Send { .. }) && store.write(&data).is_err() {
+    if matches!(admission, Admission::Send { .. }) && store.write_main_only(&data).is_err() {
         shared.warn("pushStoreUnwritable", "send");
         return Admission::Drop;
     }
@@ -894,14 +920,27 @@ fn settle_receipts(
     }
 }
 
-/// Reads, changes and (when `change` says so) writes the store; false when it could not.
+/// Reads, changes and (when `change` says so) writes the store; false when it could not. A change
+/// that keeps every registration (a receipt stored, settled or expired) replaces only
+/// `push-registrations.json` (`write_main_only`), so separate choices that cannot be saved never
+/// hold up receipts; one that removes a registration (a dead token) writes everything, which also
+/// clears the removed phone's sound and separate choices.
 fn update_store(shared: &Shared, change: impl FnOnce(&mut PushStoreData) -> bool) -> bool {
     let store = PushRegistrationStore::open(&shared.paths);
     let Ok(mut data) = store.read() else {
         shared.warn("pushStoreUnreadable", "update");
         return false;
     };
-    if change(&mut data) && store.write(&data).is_err() {
+    let registrations = data.registrations.clone();
+    if !change(&mut data) {
+        return true;
+    }
+    let written = if data.registrations == registrations {
+        store.write_main_only(&data)
+    } else {
+        store.write(&data)
+    };
+    if written.is_err() {
         shared.warn("pushStoreUnwritable", "update");
         return false;
     }
