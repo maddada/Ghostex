@@ -3932,9 +3932,12 @@ profile, writing through a linked file) or `[features] memories` into every Code
 touching no other line, so it applies to the agent run outside Ghostex too. While memory is on for
 any account there, or a project in Ghostex turns it back on with its own `.claude/settings.json`,
 `.claude/settings.local.json` or `.codex/config.toml`, the agent's row says Memory is on with a
-yellow triangle and the Memory group names the accounts and projects. A Claude settings file whose
-`env` sets `CLAUDE_CODE_DISABLE_AUTO_MEMORY` wins over the switch; the notice says so. Dismiss
-hides the notice and the triangle on that computer for good, even if memory stays on.
+yellow triangle and the Memory group names the accounts and projects. The notice says why
+Ghostex suggests turning memory off (old or wrong notes can steer agents off course and make runs
+hard to repeat) and that it also applies to the agent outside Ghostex; its Turn off button flips the
+switch off. A Claude settings file whose `env` sets `CLAUDE_CODE_DISABLE_AUTO_MEMORY` wins over the
+switch; the notice says so and shows no Turn off. Dismiss hides the notice and the triangle on that
+computer for good, even if memory stays on.
 
 Idle compaction and compact before sending: Claude Code compacts a long chat that has
 sat idle for about 54 minutes, just before its 1-hour prompt cache expires, so your next message
