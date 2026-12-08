@@ -1481,11 +1481,8 @@ pub fn refresh_coordinator_panels(
                     builder[field] = val.clone();
                 }
             }
-            let activity = row["activity"]
-                .as_str()
-                .or_else(|| row["lastNote"].as_str())
-                .unwrap_or_default()
-                .trim();
+            // A working row's `detail` is what its turn is doing now (`build_row`).
+            let activity = row["detail"].as_str().unwrap_or_default().trim();
             being_built_entries.push(json!({
                 "id": format!("thread:{pid}:{sid}"),
                 "kind": "work",
@@ -1499,6 +1496,14 @@ pub fn refresh_coordinator_panels(
             }));
         }
         if !being_built_entries.is_empty() {
+            super::coming_pages::decorate_being_built(
+                &mut being_built_entries,
+                &panel_rows,
+                work["items"]
+                    .as_array()
+                    .map(Vec::as_slice)
+                    .unwrap_or_default(),
+            );
             work["beingBuilt"] = Value::Array(being_built_entries);
         }
         let panel = cached_panel(

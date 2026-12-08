@@ -2,9 +2,9 @@
 //! yet, from gxserver's `work.beingBuilt` (server/src/coordinators/coming_pages.rs). The dock gets
 //! one row with its count beside Snoozed and Recent (`dock_value`); a click opens (`open`: the
 //! group folds open in place on the desktop, a sheet on the phone) the list with
-//! each page's title, where it stands and its short age, the user's words,
-//! and Restart and Drop on a stopped one. "Read message" opens the user's whole message the page
-//! was asked in (gxserver's `request`) in the Inbox's floating panel (being_built_reading.rs).
+//! each page's state dot, title and short age, the worker's latest progress line, and Restart and
+//! Drop on a stopped one. A click on a row opens the user's whole message the page was asked in
+//! (gxserver's `request`) in the Inbox's floating panel (being_built_reading.rs).
 //!
 //! CDXC:Coordinators 2026-12-06 SEE-ALSO: the user's decision lives in
 //! server/src/coordinators/coming_pages.rs. Drawn by apps/desktop/src/app/native_chat/being_built.rs
@@ -117,7 +117,22 @@ fn entry(state: &ChatState, page: &Value, now_ms: i64) -> Value {
         .map(|at| age_words(if is_work { "started" } else { "asked" }, now_ms, at))
         .unwrap_or_default();
     let age = asked_at.map(|at| short_age(now_ms, at)).unwrap_or_default();
-    let why = if stopped { text(page, "why") } else { "" };
+    let ask = text(page, "ask").trim();
+    // gxserver's `now` (absent from an older one, which gets the quoted words as before); on a
+    // stopped page it is why it stopped, which a page whose Restart went no longer says.
+    let line = match page.get("now").and_then(Value::as_str) {
+        Some(now) if restarted && now.trim() == text(page, "why").trim() => String::new(),
+        Some(now) => now.trim().to_string(),
+        None if ask.is_empty() => String::new(),
+        None if is_work => ask.to_string(),
+        None => format!("\u{201c}{ask}\u{201d}"),
+    };
+    // Why a page stopped, in the age's tooltip unless the row's line already says it.
+    let why = if stopped && line != text(page, "why").trim() {
+        text(page, "why")
+    } else {
+        ""
+    };
     // Your coordinator's own work says nothing extra: no name, only when.
     let named = if by_coordinator { "" } else { who.as_str() };
     let age_tooltip = [
@@ -132,12 +147,18 @@ fn entry(state: &ChatState, page: &Value, now_ms: i64) -> Value {
     .filter(|line| !line.is_empty())
     .collect::<Vec<_>>()
     .join("\n");
-    let ask = text(page, "ask").trim();
     // The user's whole message, when gxserver found it (`request`; absent from an older one).
     let read = page["request"]["blocks"]
         .as_array()
         .is_some_and(|blocks| !blocks.is_empty())
         .then(|| json!({ "label": "Read message", "command": command("read", id) }));
+    let (dot, dot_label) = if stopped {
+        ("stopped", "Stopped")
+    } else if page["waitsOnYou"] == true {
+        ("waiting", "Waiting on your answer")
+    } else {
+        ("running", "Running")
+    };
     let buttons = if stopped {
         json!([
             { "label": "Restart", "command": command("restart", id) },
@@ -151,19 +172,18 @@ fn entry(state: &ChatState, page: &Value, now_ms: i64) -> Value {
         "kind": if is_work { "work" } else { "page" },
         "itemRef": text(page, "itemRef"),
         "title": text(page, "title"),
-        // The user's own words in curly quotes for pages, or the live `now` line for work items.
-        "ask": if ask.is_empty() {
-            String::new()
-        } else if is_work {
-            ask.to_string()
-        } else {
-            format!("\u{201c}{ask}\u{201d}")
-        },
+        // The row's second line: the worker's latest progress line (gxserver's `now`), or, from a
+        // gxserver before `now`, the brief's quoted words for pages.
+        "ask": line,
         "state": if restarted && page_state == "stopped" { "building" } else { page_state },
         "stateLabel": label,
         "stateIcon": icon,
-        // CDXC:Coordinators 2026-12-07 DECISION: User, on a row's spinner and "Being built": "remove this please". The list's own header already says it, so a page that is simply being built shows no state; Almost ready, Stopped and Restart sent still show.
         "stateShown": label != "Being built",
+        // CDXC:Coordinators 2026-12-08 DECISION: User picked A "Light touch" + C "State dot" on "Better Being built cards" and "Being built row icon" (Q5, Q6): "A small dot: green while it works, amber when it waits on you (grey when stopped)", knowing it shows a state on rows that are simply being built. Supersedes the 2026-12-07 "remove this please" for the dot only: a row still shows no "Being built" words. The dot starts the row in place of its icon, the second line is the worker's progress line (amber while it waits on the user), and the row itself opens the message ("Read message" is no longer a button).
+        "dot": dot,
+        "dotLabel": dot_label,
+        // A click anywhere on the row: the user's message the page was asked in (null when not found).
+        "open": read.as_ref().map(|read| read["command"].clone()).unwrap_or(Value::Null),
         "who": who,
         "agent": if by_coordinator { Value::Null } else { builder.get("agent").cloned().unwrap_or(Value::Null) },
         "byCoordinator": by_coordinator,

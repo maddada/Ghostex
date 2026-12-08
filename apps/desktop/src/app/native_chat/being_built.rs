@@ -1,6 +1,6 @@
 //! The Inbox's Being built group (gx-chat-core `extras::being_built`, the dock's `beingBuilt`):
 //! a header with its count beside Snoozed and Recent that folds open in place, its pages under it.
-//! A page's "Read message" opens the user's whole message in the Inbox's floating panel
+//! A click on a page's row opens the user's whole message in the Inbox's floating panel
 //! (being_built_panel.rs).
 //!
 //! CDXC:Coordinators 2026-12-07 DECISION:
@@ -22,11 +22,23 @@ const BEING_BUILT_MOTION: &str = "work-dock:being-built";
 /// A row's icon and the gap after it: where titles start, so a page's lines sit under its title.
 const ICON: f32 = 13.0;
 
-fn state_icon(icon: &str) -> &'static str {
-    match icon {
-        "half" => "titlebar/circle-half.svg",
-        "stop" => "titlebar/player-stop.svg",
-        _ => "modals/kit/loader-2.svg",
+/// The amber of a row whose thread waits on the user (its dot and its progress line): the Warning
+/// theme role, else the phone's `alert.warning` pair.
+fn waiting_amber(p: &ChatAppearance) -> gpui::Hsla {
+    crate::app::helpers::theme_role_or(
+        "warning",
+        p.light,
+        gpui::rgb(if p.light { 0xe17100 } else { 0xfe9a00 }).into(),
+    )
+}
+
+/// The dot that starts a row (core `dot`): green while the work runs, amber while it waits on the
+/// user, grey once it stopped.
+fn state_dot(dot: &str, p: &ChatAppearance) -> gpui::Hsla {
+    match dot {
+        "waiting" => waiting_amber(p),
+        "stopped" => p.card_muted,
+        _ => p.success(),
     }
 }
 
@@ -114,8 +126,9 @@ impl NativeChatView {
         out
     }
 
-    /// One page under the open group: its title, where it stands and its short age, the user's
-    /// words, then Read message, and Restart and Drop on a stopped one.
+    /// One row under the open group: its state dot, title and short age, the worker's progress
+    /// line, and Restart and Drop on a stopped one. A click on the row opens the message in the
+    /// floating panel.
     fn being_built_entry(
         &self,
         entry: &Value,
@@ -132,15 +145,18 @@ impl NativeChatView {
             .items_center()
             .gap(px(DOCK_GAP * s))
             .child(
-                svg()
-                    .path(if text(entry, "kind") == "work" {
-                        "titlebar/tool.svg"
-                    } else {
-                        "titlebar/file.svg"
-                    })
+                div()
                     .flex_shrink_0()
                     .size(px(ICON * s))
-                    .text_color(p.card_muted),
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        div()
+                            .size(px(7.0 * s))
+                            .rounded_full()
+                            .bg(state_dot(&text(entry, "dot"), p)),
+                    ),
             )
             .child(
                 div()
@@ -161,12 +177,6 @@ impl NativeChatView {
                         .gap(px(6.0 * s))
                         .text_size(px(13.0 * s))
                         .text_color(p.card_muted)
-                        .child(
-                            svg()
-                                .path(state_icon(&text(entry, "stateIcon")))
-                                .size(px(13.0 * s))
-                                .text_color(p.card_muted),
-                        )
                         .child(text(entry, "stateLabel").to_string()),
                 )
             });
@@ -202,15 +212,18 @@ impl NativeChatView {
             )
         });
         let ask = text(entry, "ask");
-        // "Read message" first, then Restart and Drop on a stopped page.
-        let buttons: Vec<Value> = entry["read"]
-            .is_object()
-            .then(|| entry["read"].clone())
-            .into_iter()
-            .chain(entry["buttons"].as_array().cloned().unwrap_or_default())
-            .collect();
+        let waiting = text(entry, "dot") == "waiting";
+        // Restart and Drop on a stopped page; the row itself opens the message (core `open`).
+        let buttons: Vec<Value> = entry["buttons"].as_array().cloned().unwrap_or_default();
+        let open = entry["open"].clone();
         let fills = p.neutral_button_fills();
         div()
+            .id(("being-built-row", index))
+            .aria_label(format!(
+                "{}, {}",
+                text(entry, "title"),
+                text(entry, "dotLabel")
+            ))
             .w_full()
             .min_w_0()
             .flex()
@@ -218,9 +231,30 @@ impl NativeChatView {
             .gap(px(2.0 * s))
             .px(px(DOCK_ROW_PAD_X * s))
             .py(px(6.0 * s))
+            .rounded(px(8.0 * s))
             .child(top)
             .when(!ask.is_empty(), |column| {
-                column.child(div().pl(indent).text_color(p.prose).child(ask.to_string()))
+                column.child(
+                    div()
+                        .pl(indent)
+                        .text_size(px(13.0 * s))
+                        .text_color(if waiting {
+                            waiting_amber(p)
+                        } else {
+                            p.card_muted
+                        })
+                        .child(ask.to_string()),
+                )
+            })
+            .when(open.is_object(), |row| {
+                row.role(gpui::Role::Button)
+                    .chat_cursor_pointer()
+                    .hover(|style| style.bg(p.foreground.opacity(0.04)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        // The message opens in the floating panel (being_built_panel.rs).
+                        let id = text(&open, "id").to_string();
+                        this.open_being_built_panel(open.clone(), &id, cx);
+                    }))
             })
             .when(!buttons.is_empty(), |column| {
                 column.child(
@@ -232,8 +266,6 @@ impl NativeChatView {
                         .children(buttons.into_iter().enumerate().map(|(at, button)| {
                             use super::appearance::ChatFilledButton as _;
                             let command = button["command"].clone();
-                            // Read message opens the message in the floating panel.
-                            let reads = (command["op"] == "read").then(|| text(&command, "id"));
                             div()
                                 .id(("being-built-button", index * 4 + at))
                                 .aria_label(text(&button, "label").to_string())
@@ -249,11 +281,9 @@ impl NativeChatView {
                                 .chat_filled(fills, true)
                                 .chat_cursor_pointer()
                                 .child(text(&button, "label").to_string())
-                                .on_click(cx.listener(move |this, _, _, cx| match &reads {
-                                    Some(id) => {
-                                        this.open_being_built_panel(command.clone(), id, cx)
-                                    }
-                                    None => this.invoke(command.clone(), cx),
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.invoke(command.clone(), cx);
                                 }))
                         })),
                 )

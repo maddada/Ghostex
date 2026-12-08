@@ -1143,6 +1143,122 @@ pub fn coming_pages_value(
     Value::Array(entries.into_iter().map(|(_, entry)| entry).collect())
 }
 
+/// Whether a thread row is held on something only the user can answer: an approval or sign-in in
+/// its terminal, or a question it sent the user. A usage-limit pause or an exited agent is not.
+fn row_waits_on_user(row: &Value) -> bool {
+    row["state"] == "waiting"
+        && !matches!(row["waitKind"].as_str(), Some("usageLimit" | "agentExited"))
+        && (super::work::thread_wait_needs_user(row) || row["waitKind"] == "question")
+}
+
+/// Adds two optional fields to each Being built entry: `now`, the worker's latest progress line
+/// (its work item's `item now`, else what its thread row says it is doing, or "Asked you: ..."
+/// while one of its questions is open, or why a stopped one stopped), and `waitsOnYou`, set while it waits on the user's answer
+/// (a prompt in its thread's terminal, an open question on its work item or on another item of the
+/// same thread, or such an item in Needs you or Blocked). Phones from before these fields keep
+/// drawing `ask` and `state`.
+///
+/// CDXC:Coordinators 2026-12-08 SEE-ALSO: packages/gx-chat-core/src/extras/being_built.rs turns
+/// these into each row's state dot and second line.
+pub fn decorate_being_built(entries: &mut [Value], rows: &[Value], items: &[Value]) {
+    type Key = (String, String);
+    let key_of = |value: &Value| -> Key {
+        (
+            value["projectId"].as_str().unwrap_or_default().to_string(),
+            value["sessionId"].as_str().unwrap_or_default().to_string(),
+        )
+    };
+    // What an item waits on the user for: its open question's text, or "" when it only sits in
+    // Needs you or Blocked.
+    let waiting_for = |item: &Value| -> Option<String> {
+        let open_ask = item["asks"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|ask| ask["open"] == true)
+            .map(|ask| ask["text"].as_str().unwrap_or_default().trim().to_string());
+        open_ask.or_else(|| {
+            matches!(item["status"].as_str(), Some("needs" | "blocked")).then(String::new)
+        })
+    };
+    let mut item_now: HashMap<Key, String> = HashMap::new();
+    let mut thread_waits: HashMap<Key, String> = HashMap::new();
+    let mut item_waits: HashMap<String, String> = HashMap::new();
+    for item in items {
+        let waits = waiting_for(item);
+        if let (Some(reference), Some(waits)) = (item["ref"].as_str(), &waits) {
+            item_waits.insert(reference.to_string(), waits.clone());
+        }
+        for thread in item["threads"].as_array().into_iter().flatten() {
+            let key = key_of(thread);
+            if key.0.is_empty() || key.1.is_empty() {
+                continue;
+            }
+            if let Some(waits) = &waits {
+                let known = thread_waits.entry(key.clone()).or_default();
+                if known.is_empty() {
+                    *known = waits.clone();
+                }
+            }
+            let now = item["now"].as_str().unwrap_or_default().trim();
+            // A moving item's line beats any other item of the same thread.
+            if !now.is_empty() && (item["status"] == "moving" || !item_now.contains_key(&key)) {
+                item_now.insert(key, now.to_string());
+            }
+        }
+    }
+    for entry in entries {
+        // A stopped one says why it stopped, in place of the brief's words.
+        if entry["state"] == "stopped" {
+            entry["now"] = entry["why"].clone();
+            continue;
+        }
+        let builder = entry["builder"].clone();
+        let by_thread = builder["kind"] == "thread";
+        let key = key_of(&builder);
+        let row = rows.iter().find(|row| {
+            by_thread
+                && key_of(row) == key
+                && match builder["serverId"].as_str() {
+                    Some(server) => row["serverId"] == server,
+                    None => row.get("serverId").is_none(),
+                }
+        });
+        let live =
+            row.is_some_and(|row| matches!(row["state"].as_str(), Some("working" | "waiting")));
+        let asked = entry["itemRef"]
+            .as_str()
+            .and_then(|reference| item_waits.get(reference))
+            .or_else(|| by_thread.then(|| thread_waits.get(&key)).flatten())
+            .cloned();
+        let terminal_wait = row.is_some_and(row_waits_on_user);
+        let now = asked
+            .as_deref()
+            .filter(|question| !question.is_empty())
+            .map(|question| format!("Asked you: {question}"))
+            .or_else(|| {
+                entry["now"]
+                    .as_str()
+                    .filter(|now| !now.trim().is_empty())
+                    .map(str::to_string)
+            })
+            .or_else(|| by_thread.then(|| item_now.get(&key).cloned()).flatten())
+            .or_else(|| {
+                row.filter(|_| live)
+                    .and_then(|row| row["detail"].as_str())
+                    .map(str::trim)
+                    .filter(|detail| !detail.is_empty())
+                    .map(str::to_string)
+            });
+        if let Some(now) = now {
+            entry["now"] = json!(now);
+        }
+        if asked.is_some() || terminal_wait {
+            entry["waitsOnYou"] = json!(true);
+        }
+    }
+}
+
 /// `ghostex coordinator page list` and the board ops: a coordinator's open pages as plain rows.
 pub fn coming_pages_list(db: &Connection, coordinator: &SessionKey) -> Value {
     let rows = super::panel::cached_thread_rows(coordinator);
