@@ -10,9 +10,9 @@
 use super::super::super::super::super::native_modal_kit::*;
 use super::super::super::super::catalog::{SettingOption, module, settings_catalog};
 use super::super::super::super::fields::{
-    ButtonVariant, ROW_GAP, ROW_PADDING_X, RowSpec, custom_note, reset_key, select_field,
-    settings_button, settings_section, settings_section_heading, settings_segmented_repress,
-    toggle_field_with,
+    ButtonVariant, ROW_GAP, ROW_PADDING_X, RowCardTone, RowSpec, custom_note, reset_key, row_card,
+    select_field, settings_button, settings_section, settings_section_heading,
+    settings_segmented_repress, toggle_field_with, with_row_card,
 };
 use super::super::super::super::page::PageBlock;
 use super::super::super::super::palette::SettingsPalette;
@@ -169,13 +169,17 @@ fn language_section(
     }
     let options = settings_catalog().options(module::SETTINGS, "LANGUAGE_OPTIONS");
     let allowed: Vec<String> = options.iter().map(|option| option.value.clone()).collect();
-    let spec = g
+    let (hint, card) = language_file_status(&g.p, cx);
+    let mut spec = g
         .spec(
             KEY,
             "Language",
             "The language of Ghostex's own menus and settings. Chats and what agents write stay as they are.",
         )
         .icon("modals/settings/world.svg");
+    if let Some(hint) = hint {
+        spec = spec.hint(hint);
+    }
     let row = select_field(
         page,
         &g.p,
@@ -189,60 +193,49 @@ fn language_section(
         window,
         cx,
     );
-    let mut rows = vec![row];
-    rows.extend(language_file_status_line(&g.p, cx));
-    settings_section(&g.p, "", None, None, rows)
+    settings_section(&g.p, "", None, None, vec![with_row_card(row, card)])
         .map(|section| PageBlock::section("experienceLanguage", section))
 }
 
-/// Under the Language row while its file downloads or after it failed (gx_store/language_files.rs).
+/// The Language row's file status (gx_store/language_files.rs): the row's hint while the file
+/// downloads, an error card inside the row with Try again after it failed.
 ///
 /// CDXC:Languages 2026-12-03 DECISION:
 /// The user picked "Language row while downloading: status line": "Downloading Deutsch (220 KB)…"
 /// while it downloads, and "Couldn't download Deutsch, so Ghostex stays in English." with a "Try
-/// again" button when it failed (offline, or the file did not check out).
-fn language_file_status_line(
+/// again" button when it failed (offline, or the file did not check out). Since 2026-12-09 the
+/// failure is the row's error card, as every error about one setting is (CDXC:Settings 2026-12-09
+/// in fields/row_card.rs), with the same words and button.
+fn language_file_status(
     p: &SettingsPalette,
     cx: &mut Context<GeneralTab>,
-) -> Option<AnyElement> {
+) -> (Option<String>, Option<AnyElement>) {
     use crate::app::gx_store::language_files::{self, LanguageFileStatus};
-    let status = language_files::status()?;
-    let failed = matches!(status, LanguageFileStatus::Failed { .. });
+    let Some(status) = language_files::status() else {
+        return (None, None);
+    };
     let text = language_files::status_text(&status);
-    Some(
-        h_flex()
-            .id("experience-language-file-status")
-            .w_full()
-            .px(px(ROW_PADDING_X))
-            .py(px(10.0))
-            .gap(px(12.0))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_size(px(13.0))
-                    .line_height(px(18.0))
-                    .text_color(hsla(if failed { p.destructive } else { p.muted }))
-                    .child(text),
+    match &status {
+        LanguageFileStatus::Downloading { .. } => (Some(text), None),
+        LanguageFileStatus::Failed { error, .. } => {
+            let card = row_card(
+                "experience-language-file-error",
+                RowCardTone::Error,
+                "Language download failed",
             )
-            .when(failed, |this| {
-                this.child(settings_button(
-                    p,
-                    "experience-language-file-try-again",
-                    "Try again",
-                    None,
-                    ButtonVariant::Default,
-                    false,
-                    None,
-                    |_page: &mut GeneralTab, _window, cx| {
-                        language_files::try_again();
-                        cx.notify();
-                    },
-                    cx,
-                ))
-            })
-            .into_any_element(),
-    )
+            .body(text)
+            .detail((!error.is_empty()).then(|| error.clone()))
+            .action(NoticeAction::primary(
+                "Try again",
+                bind_press(cx, |_page: &mut GeneralTab, _window, cx| {
+                    language_files::try_again();
+                    cx.notify();
+                }),
+            ))
+            .render(p);
+            (None, Some(card))
+        }
+    }
 }
 
 /// The preview, what it is trying, and Cancel and Apply.

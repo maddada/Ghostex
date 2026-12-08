@@ -16,9 +16,9 @@
 use super::super::super::native_modal_kit::*;
 use super::super::catalog::{module, settings_catalog};
 use super::super::fields::{
-    ButtonVariant, FieldStates, ListItemStatus, RowSpec, SettingsPage, card_inset, reset_key,
-    segmented_field, setting_row, settings_button, settings_list_item, settings_note_row,
-    settings_section, settings_text_input, switch_control,
+    ButtonVariant, FieldStates, ListItemStatus, RowCardTone, RowSpec, SettingsPage, card_inset,
+    reset_key, row_card, segmented_field, setting_row, settings_button, settings_list_item,
+    settings_note_row, settings_section, settings_text_input, switch_control, with_row_card,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
@@ -27,7 +27,6 @@ use super::super::rail::{rail_pages, render_no_matches};
 use super::super::store::{
     SettingsStore, post_store_message, store_copy_to_clipboard, store_gxserver_rpc,
 };
-use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, AnyView, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _,
     Render, SharedString, Styled as _, Task, Window, div, px,
@@ -877,44 +876,87 @@ impl GrokBotTab {
             .as_ref()
             .is_some_and(|setup| setup.test_arrived == Some(false));
         let failed = self.test_note.as_ref().is_some_and(|(bad, _)| *bad);
-        let (status, detail) = if failed {
-            (ListItemStatus::Warning, "The test note didn't go through")
-        } else if said_no {
-            (ListItemStatus::Warning, "It didn't show up")
-        } else {
-            (
-                ListItemStatus::Neutral,
-                "Did \"Ghostex is connected\" show up in the Ghostex bot's chat?",
-            )
-        };
-        rows.push(settings_list_item(
-            p,
-            Some(status),
-            None,
-            "4. Check the test note",
-            Self::detail(detail),
-            None,
-        ));
-        let mut body = v_flex().w_full().gap(px(8.0));
-        if said_no && !failed {
-            body = body.child(div().text_size(px(13.0)).child(ghostex_i18n::tr("Check that Ghostex reports isn't paused in Grok Bot and that you're looking at the Ghostex bot's chat, then send it again.")));
-        }
-        body = body.children(Self::note_line(p, &self.test_note));
-        let buttons = h_flex()
-            .gap(px(8.0))
-            .child(settings_button(
+        if said_no || failed {
+            // The fix is a warning card inside step 4's row, with its buttons.
+            let row = settings_list_item(
                 p,
-                "grok-bot-test-yes",
-                "Yes, it's there",
+                Some(ListItemStatus::Warning),
                 None,
-                ButtonVariant::Default,
-                busy,
+                "4. Check the test note",
+                Self::detail("Ghostex sends the bot a test note when it connects."),
                 None,
-                |page: &mut Self, _window, cx| page.answer_test(true, cx),
-                cx,
-            ))
-            .when(!said_no && !failed, |row| {
-                row.child(settings_button(
+            );
+            let (title, body) = if failed {
+                (
+                    "Test note didn't go through",
+                    self.test_note
+                        .as_ref()
+                        .map(|(_, words)| words.clone())
+                        .unwrap_or_default(),
+                )
+            } else {
+                (
+                    "Test note didn't show up",
+                    "Check that Ghostex reports isn't paused in Grok Bot and that you're looking at the Ghostex bot's chat, then send it again.".to_string(),
+                )
+            };
+            // A resend's progress ("Sending the test note…", "Grok Bot took it…").
+            let progress = self
+                .test_note
+                .as_ref()
+                .filter(|(bad, _)| !*bad)
+                .map(|(_, words)| words.clone());
+            let card = row_card("grok-bot-test-note", RowCardTone::Warning, title)
+                .body(body)
+                .detail(progress)
+                .action(NoticeAction::primary(
+                    "Yes, it's there",
+                    bind_press(cx, |page: &mut Self, _window, cx| {
+                        if !page.busy {
+                            page.answer_test(true, cx);
+                        }
+                    }),
+                ))
+                .action(
+                    NoticeAction::secondary(
+                        "Send it again",
+                        bind_press(cx, |page: &mut Self, _window, cx| {
+                            if !page.busy {
+                                page.send_test(cx);
+                            }
+                        }),
+                    )
+                    .busy(busy),
+                )
+                .render(p);
+            rows.push(with_row_card(row, Some(card)));
+        } else {
+            rows.push(settings_list_item(
+                p,
+                Some(ListItemStatus::Neutral),
+                None,
+                "4. Check the test note",
+                Self::detail("Did \"Ghostex is connected\" show up in the Ghostex bot's chat?"),
+                None,
+            ));
+            let body = v_flex()
+                .w_full()
+                .gap(px(8.0))
+                .children(Self::note_line(p, &self.test_note));
+            let buttons = h_flex()
+                .gap(px(8.0))
+                .child(settings_button(
+                    p,
+                    "grok-bot-test-yes",
+                    "Yes, it's there",
+                    None,
+                    ButtonVariant::Default,
+                    busy,
+                    None,
+                    |page: &mut Self, _window, cx| page.answer_test(true, cx),
+                    cx,
+                ))
+                .child(settings_button(
                     p,
                     "grok-bot-test-no",
                     "No",
@@ -924,22 +966,9 @@ impl GrokBotTab {
                     None,
                     |page: &mut Self, _window, cx| page.answer_test(false, cx),
                     cx,
-                ))
-            })
-            .when(said_no || failed, |row| {
-                row.child(settings_button(
-                    p,
-                    "grok-bot-test-again",
-                    "Send it again",
-                    None,
-                    ButtonVariant::Outline,
-                    busy,
-                    None,
-                    |page: &mut Self, _window, cx| page.send_test(cx),
-                    cx,
-                ))
-            });
-        rows.push(card_inset(body.child(buttons)));
+                ));
+            rows.push(card_inset(body.child(buttons)));
+        }
         // Never a dead end: a wrong address or key is fixed here too, or the connection dropped.
         rows.push(settings_list_item(
             p,
@@ -1113,7 +1142,31 @@ impl Render for GrokBotTab {
         let mut blocks = Vec::new();
         // Off, the switch is the whole page, so it shows even when a search doesn't match it.
         if !on || search.row_visible("switch", SWITCH_KEY) {
-            let mut rows = vec![self.switch_row(&p, on, cx)];
+            let switch = self.switch_row(&p, on, cx);
+            // A failed call to gxserver is an error card inside the switch row until a read works.
+            let error = self.read_error.clone().filter(|_| on).map(|error| {
+                row_card(
+                    "grok-bot-read-error",
+                    RowCardTone::Error,
+                    "Couldn't read Grok Bot setup",
+                )
+                .body("Ghostex couldn't get it from this computer.")
+                .detail(Some(error))
+                .action(
+                    NoticeAction::primary(
+                        "Try again",
+                        bind_press(cx, |page: &mut Self, _window, cx| {
+                            if !page.reading {
+                                page.read(cx);
+                                cx.notify();
+                            }
+                        }),
+                    )
+                    .busy(self.reading),
+                )
+                .render(&p)
+            });
+            let mut rows = vec![with_row_card(switch, error)];
             if !on {
                 rows.push(settings_note_row(&p, "Off: Ghostex sends nothing to Grok Bot and doesn't tell agents about it. This pauses notes only: the bot can still run ghostex commands on this computer through the Grok Bot desktop app until you set Execution on this computer to Never allow in Grok Bot (Settings > Computer)."));
             }
@@ -1159,14 +1212,6 @@ impl Render for GrokBotTab {
                     description = Some(format!("Control your agents from Grok Bot on your phone, and get their notes there. Step {step} of 4.").into());
                     rows = self.checklist(&p, setup, window, cx);
                 }
-            }
-            if let Some(error) = &self.read_error {
-                rows.push(card_inset(
-                    div()
-                        .text_size(px(12.5))
-                        .text_color(hsla(p.destructive))
-                        .child(error.clone()),
-                ));
             }
             let section_id = if title == "Connection" {
                 "connection"

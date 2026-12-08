@@ -10,9 +10,10 @@ use super::super::super::native_modal_kit::*;
 use super::super::catalog::settings_catalog;
 use super::super::fields::toggle_from_row;
 use super::super::fields::{
-    ButtonVariant, FieldStates, ListItemStatus, SettingsPage, local_tool_install_id,
+    ButtonVariant, FieldStates, ListItemStatus, RowCardTone, SettingsPage, local_tool_install_id,
+    row_card, row_card_dismiss, row_card_folded, row_card_reopen, row_issue_icon,
     run_in_terminal_button, settings_button, settings_icon, settings_section, switch_control,
-    tooltip_text,
+    tooltip_text, with_row_card,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
@@ -746,6 +747,20 @@ impl IntegrationsTab {
             .then(|| text(status, "cliProblem"))
             .flatten()
             .map(str::to_string);
+        const CARD_KEY: &str = "integrations-cli-problem";
+        let folded = problem.is_some() && row_card_folded(&self.store, CARD_KEY, cx);
+        let mut controls = controls;
+        if folded && let Some(problem) = &problem {
+            controls.insert(
+                0,
+                row_issue_icon(
+                    p,
+                    "ghostex-cli",
+                    problem.clone().into(),
+                    Some(row_card_reopen(&self.store, CARD_KEY)),
+                ),
+            );
+        }
         let row = integration_row(
             p,
             "ghostex-cli",
@@ -754,46 +769,60 @@ impl IntegrationsTab {
             RowTitle {
                 link: None,
                 label: "Command line tool".to_string(),
-                description: match &problem {
-                    Some(problem) => format!("{label}. {problem}"),
-                    None => format!(
-                        "{label}. Ghostex keeps the app-bundled ghostex command linked automatically for mobile apps and CLI-backed integration setup. gx is linked when that alias is available and not taken by another command."
-                    ),
-                },
+                description: format!(
+                    "{label}. Ghostex keeps the app-bundled ghostex command linked automatically for mobile apps and CLI-backed integration setup. gx is linked when that alias is available and not taken by another command."
+                ),
                 badge: None,
                 pill: None,
             },
             controls,
         );
-        let mut rows = vec![row];
-        if let Some(problem) = problem {
-            rows.push(self.cli_problem_row(
+        let card = match problem {
+            Some(problem) if !folded => Some(self.cli_problem_card(
                 p,
                 problem,
                 text(status, "cliFixCommand").map(str::to_string),
+                CARD_KEY,
                 cx,
-            ));
-        }
+            )),
+            _ => None,
+        };
+        let rows = vec![with_row_card(row, card)];
         settings_section(p, "Ghostex CLI", None, None, rows).map(IntoElement::into_any_element)
     }
 
     /// CDXC:Cli 2026-10-28 WHY:
     /// The Command line tool row only turned amber when `ghostex` could not be found, and its
-    /// tooltip kept the fixed description, so nothing said why or what to do. This row says it in
-    /// plain words and, when the fix is a PATH line, shows it with a copy button.
-    fn cli_problem_row(
+    /// tooltip kept the fixed description, so nothing said why or what to do. This card says it in
+    /// plain words and, when the fix is a PATH line, shows it under the card with a copy button.
+    fn cli_problem_card(
         &mut self,
         p: &SettingsPalette,
         problem: String,
         fix_command: Option<String>,
+        key: &'static str,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         const COPY_BUTTON: &str = "integrations-cli-copy-path-fix";
-        let mut controls = Vec::new();
-        if let Some(command) = fix_command {
-            let copied = self.copied == Some(COPY_BUTTON);
-            let command_for_copy = command.clone();
-            controls.push(
+        let card = row_card(
+            "ghostex-cli-problem",
+            RowCardTone::Warning,
+            "Command line tool needs a fix",
+        )
+        .body(problem)
+        .action(row_card_dismiss(&self.store, key, cx))
+        .render(p);
+        let Some(command) = fix_command else {
+            return card;
+        };
+        let copied = self.copied == Some(COPY_BUTTON);
+        let command_for_copy = command.clone();
+        let fix = h_flex()
+            .w_full()
+            .min_w_0()
+            .items_center()
+            .gap(px(8.0))
+            .child(
                 div()
                     .flex_shrink_1()
                     .min_w_0()
@@ -811,10 +840,9 @@ impl IntegrationsTab {
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_ellipsis()
-                    .child(command)
-                    .into_any_element(),
-            );
-            controls.push(ghost_icon_button(
+                    .child(command),
+            )
+            .child(ghost_icon_button(
                 p,
                 COPY_BUTTON,
                 if copied {
@@ -831,21 +859,12 @@ impl IntegrationsTab {
                 },
                 cx,
             ));
-        }
-        integration_row(
-            p,
-            "ghostex-cli-problem",
-            None,
-            None,
-            RowTitle {
-                link: None,
-                label: problem.clone(),
-                description: problem,
-                badge: None,
-                pill: None,
-            },
-            controls,
-        )
+        v_flex()
+            .w_full()
+            .gap(px(8.0))
+            .child(card)
+            .child(fix)
+            .into_any_element()
     }
 
     /// `TrycuaInstalledActions`.

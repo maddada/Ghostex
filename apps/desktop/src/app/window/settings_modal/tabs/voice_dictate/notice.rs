@@ -1,20 +1,19 @@
 //! Settings › Dictation's rows about the key a cloud engine needs: the OpenAI or xAI key right
-//! under the engine picker, and where a remote computer's missing key is added.
+//! under the engine picker, and the Engine row's warning card that says where a remote computer's
+//! missing key is added.
 //! SEE-ALSO: the Voice Agent page's key row in voice_agent.rs.
 
+use super::super::super::fields::row_card_dismiss;
 use super::super::voice_agent::Provider;
 use super::*;
 
 impl VoiceAgentTab {
-    /// A remote computer's OpenAI or xAI engine without its key: the keys are that computer's own,
-    /// so this computer can't take one; the row says where to add it (it used to be a tooltip on
-    /// the engine row, so nothing showed).
-    pub(super) fn remote_key_missing_row(
-        &mut self,
-        p: &SettingsPalette,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        self.dictate.machine.as_ref()?;
+    /// A remote computer's OpenAI or xAI engine without a key it can read: the card's title and
+    /// its fold key (that machine and the problem, so a new problem on it shows again). The keys
+    /// are that computer's own, so this computer can't take one; the Engine row's warning card
+    /// says where to add it (it used to be a tooltip on the engine row, so nothing showed).
+    pub(super) fn remote_key_problem(&self) -> Option<(String, String)> {
+        let machine = self.dictate.machine.as_ref()?;
         let answer = self.dictate.answer.as_ref()?;
         let name = match answer["settings"]["engine"].as_str()? {
             "openai" => "OpenAI",
@@ -30,18 +29,16 @@ impl VoiceAgentTab {
         } else {
             format!("{name}'s saved key can't be read")
         };
-        Some(setting_row(
-            p,
-            "dictateRemoteKey",
-            RowSpec::new(title).wide(),
-            None,
-            note_with_controls(
-                p,
+        Some((title, format!("dictate-remote-key-{machine}-{code}")))
+    }
+
+    /// The warning card inside the Engine row for [`Self::remote_key_problem`], with Dismiss.
+    pub(super) fn remote_key_card(&self, title: String, key: &str, cx: &Context<Self>) -> RowCard {
+        row_card("dictateRemoteKey", RowCardTone::Warning, title)
+            .body(
                 "API keys stay on the computer that uses them. Add it in Settings › Dictation on that computer.",
-                Vec::new(),
-            ),
-            cx,
-        ))
+            )
+            .action(row_card_dismiss(&self.store, key.to_string(), cx))
     }
 
     /// The key the picked cloud engine needs, right under the picker (Q1711). Keys are this
@@ -75,27 +72,4 @@ impl VoiceAgentTab {
         };
         self.key_row(p, provider, row_key, description, window, cx)
     }
-}
-
-/// A wide row's body: a muted sentence (rows show no description text, CDXC:Settings 2026-09-09
-/// in fields/row.rs, so what the user must read sits here) over its buttons.
-pub(super) fn note_with_controls(
-    p: &SettingsPalette,
-    note: impl Into<SharedString>,
-    controls: Vec<AnyElement>,
-) -> AnyElement {
-    v_flex()
-        .w_full()
-        .gap(px(8.0))
-        .child(
-            div()
-                .text_size(px(13.0))
-                .line_height(px(18.5))
-                .text_color(hsla(p.muted))
-                .child(note.into()),
-        )
-        .when(!controls.is_empty(), |this| {
-            this.child(h_flex().gap(px(8.0)).items_center().children(controls))
-        })
-        .into_any_element()
 }

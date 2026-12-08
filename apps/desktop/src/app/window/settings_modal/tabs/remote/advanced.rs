@@ -7,11 +7,13 @@
 //! One collapsible for the controls a regular user never needs: the ports Easy Connect serves, the raw allowed client key list (Paired devices above is its friendly face), the bare pairing address for pasting by hand, the binary, the local gxserver endpoint, and the raw sidecar status for bug reports.
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::fields::{
-    FieldStates, full_value_tooltip, settings_textarea, short_id, short_path, short_version,
+    FieldStates, RowCardTone, full_value_tooltip, row_card, settings_textarea, short_id,
+    short_path, short_version,
 };
 use super::RemoteTab;
 use super::model::*;
 use super::paired_devices::{remote_row, rows_frame};
+use super::remote_screen::remote_row_with_card;
 use super::style::*;
 use super::tailscale::copy_icon_button;
 use gpui::prelude::FluentBuilder as _;
@@ -214,7 +216,7 @@ fn advanced_rows(
     let fields_disabled = !rpc || status.is_none();
     let input = ports_input(tab, &ports_value, &api_port.to_string(), window, cx);
     let mut rows: Vec<AnyElement> = Vec::new();
-    rows.push(remote_row(
+    let ports_row = remote_row(
         row_main(
             t,
             "Easy Connect served ports",
@@ -231,21 +233,17 @@ fn advanced_rows(
             window,
             cx,
         )),
-    ));
-    if let Some(error) = tab.advanced.ports_error.clone() {
-        rows.push(
-            div()
-                .w_full()
-                .px(px(12.0))
-                .pt(px(4.0))
-                .pb(px(8.0))
-                .text_size(px(13.0))
-                .line_height(px(18.85))
-                .text_color(hsla(t.failed))
-                .child(error)
-                .into_any_element(),
-        );
-    }
+    );
+    let ports_card = tab.advanced.ports_error.clone().map(|error| {
+        row_card(
+            "remote-advanced-ports-error",
+            RowCardTone::Error,
+            "Ports aren't valid",
+        )
+        .body(error)
+        .render(&t.p)
+    });
+    rows.push(remote_row_with_card(ports_row, ports_card));
     let keys_open = tab.advanced.keys_open;
     rows.push(remote_row(
         row_main(

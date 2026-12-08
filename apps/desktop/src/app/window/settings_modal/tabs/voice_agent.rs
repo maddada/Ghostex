@@ -15,10 +15,10 @@
 //! SEE-ALSO: server/src/voice_agent/http.rs, server/src/voice_agent/keys.rs, server/src/voice_agent/memory.rs.
 use super::super::super::native_modal_kit::*;
 use super::super::catalog::{SettingOption, settings_catalog};
-use super::super::fields::notice::settings_notice_colors;
 use super::super::fields::{
-    ButtonVariant, FieldStates, RowSpec, SettingsPage, bool_segmented_key, card_inset, reset_key,
-    select_field, setting_row, settings_button, settings_section, settings_text_input,
+    ButtonVariant, FieldStates, RowCardTone, RowSpec, SettingsPage, bool_segmented_key, reset_key,
+    row_card, select_field, setting_row, settings_button, settings_section, settings_text_input,
+    with_row_card,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
@@ -848,18 +848,17 @@ impl VoiceAgentTab {
                 && search.row_visible("provider", LANGUAGE)
                 && let Some(row) = self.call_language_row(p, window, cx)
             {
-                provider_rows.push(row);
-                if let Some(error) = &self.language_note {
-                    provider_rows.push(
-                        div()
-                            .px(px(16.0))
-                            .py(px(10.0))
-                            .text_size(px(12.5))
-                            .text_color(hsla(p.destructive))
-                            .child(error.clone())
-                            .into_any_element(),
-                    );
-                }
+                let card = self.language_note.clone().map(|error| {
+                    row_card(
+                        "voice-agent-language-error",
+                        RowCardTone::Error,
+                        "Couldn't save the language",
+                    )
+                    .body("Pick the language again to try once more.")
+                    .detail(Some(error))
+                    .render(p)
+                });
+                provider_rows.push(with_row_card(row, card));
             }
             // CDXC:VoiceMode 2026-11-12 DECISION: User (Q2747, Q2748): "Answer when I say "reply""
             // sits right under Call mode as its dependent row, shown only while the mode is Regular,
@@ -916,21 +915,20 @@ impl VoiceAgentTab {
                     window,
                     cx,
                 ) {
-                    provider_rows.push(row);
-                }
-                if let Some(error) = self.read_error.clone() {
-                    let card = NoticeCard::new(
-                        "voice-agent-keys-error",
-                        "titlebar/key.svg",
-                        "Couldn't read your saved keys",
-                    )
-                    .detail(Some(error))
-                    .action(NoticeAction::primary(
-                        "Try again",
-                        bind_press(cx, |page: &mut Self, _window, cx| page.read_status(cx)),
-                    ))
-                    .render(&settings_notice_colors(p));
-                    provider_rows.push(card_inset(card));
+                    let card = self.read_error.clone().map(|error| {
+                        row_card(
+                            "voice-agent-keys-error",
+                            RowCardTone::Error,
+                            "Couldn't read your saved keys",
+                        )
+                        .detail(Some(error))
+                        .action(NoticeAction::primary(
+                            "Try again",
+                            bind_press(cx, |page: &mut Self, _window, cx| page.read_status(cx)),
+                        ))
+                        .render(p)
+                    });
+                    provider_rows.push(with_row_card(row, card));
                 }
             }
         }

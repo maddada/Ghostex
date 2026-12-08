@@ -5,9 +5,10 @@
 use super::super::super::native_modal_kit::*;
 use super::super::catalog::settings_catalog;
 use super::super::fields::{
-    ButtonVariant, CONTROL_LANE_WIDTH, FieldStates, HotkeyRecorder, HotkeyRecorderHost, RowSpec,
-    SettingsPage, hotkey_recorder_field, is_reserved_hotkey, normalize_hotkey_text, setting_row,
-    settings_button, settings_section, toggle_field,
+    ButtonVariant, CONTROL_LANE_WIDTH, FieldStates, HotkeyRecorder, HotkeyRecorderHost,
+    RowCardTone, RowSpec, SettingsPage, hotkey_recorder_field, is_reserved_hotkey,
+    normalize_hotkey_text, row_card, row_card_dismiss, row_card_folded, row_card_reopen,
+    setting_row, settings_button, settings_section, toggle_field, with_row_card,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
@@ -23,6 +24,9 @@ use serde_json::{Map, Value};
 use std::collections::HashMap;
 
 const HOTKEYS_MODULE: &str = super::super::catalog::module::HOTKEYS;
+/// The fold key and title of Dictate's warning card when macOS takes its hotkey.
+const INPUT_SOURCE_CARD: &str = "hotkeys-dictate-input-source";
+const INPUT_SOURCE_TITLE: &str = "macOS takes this hotkey";
 
 /// One `GHOSTEX_HOTKEY_DEFINITIONS` entry.
 struct HotkeyDefinition {
@@ -529,65 +533,45 @@ impl Render for HotkeysTab {
                     .max_w_full()
                     .child(recorder)
                     .into_any_element();
-                rows.push(setting_row(
-                    &p,
-                    format!("hotkey-row-{row_id}"),
-                    RowSpec::new(title).description(description),
-                    None,
-                    control,
-                    cx,
-                ));
                 // CDXC:VoiceMode 2026-11-05 DECISION: User (Q1271): when macOS already uses
                 // Ctrl+Option+Space to switch input sources, Hotkeys says so under Dictate and
-                // offers Option+Ctrl+D.
-                if id == "toggleDictation"
+                // offers Option+Ctrl+D. Since 2026-12-09 that is a warning card inside Dictate's
+                // row (fields/row_card.rs), folded into the row's yellow i once dismissed.
+                let input_source_conflict = id == "toggleDictation"
                     && !terminal_section
                     && value.trim().eq_ignore_ascii_case("ctrl+alt+space")
-                    && super::voice_dictate::input_source_conflict(&self.store, cx)
-                {
-                    let note = format!(
-                        "macOS uses {} to switch input sources, so Dictate never gets it. Use {} instead, or turn off the input source shortcut in System Settings > Keyboard > Keyboard Shortcuts > Input Sources.",
-                        super::super::fields::format_hotkey_label("ctrl+alt+space"),
-                        super::super::fields::format_hotkey_label("ctrl+alt+d"),
-                    );
-                    rows.push(
-                        h_flex()
-                            .w_full()
-                            .gap(px(10.0))
-                            .px(px(16.0))
-                            .pb(px(12.0))
-                            .items_center()
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .text_size(px(12.5))
-                                    .text_color(hsla(p.muted))
-                                    .child(note),
-                            )
-                            .child(settings_button(
-                                &p,
-                                "hotkeys-dictate-use-fallback",
-                                format!(
-                                    "Use {}",
-                                    super::super::fields::format_hotkey_label("ctrl+alt+d")
-                                ),
-                                None,
-                                ButtonVariant::Outline,
-                                false,
-                                None,
-                                |page: &mut Self, _window, cx| {
-                                    page.hotkey_recorded(
-                                        "toggleDictation",
-                                        "ctrl+alt+d".to_string(),
-                                        cx,
-                                    );
-                                },
-                                cx,
-                            ))
-                            .into_any_element(),
+                    && super::voice_dictate::input_source_conflict(&self.store, cx);
+                let folded =
+                    input_source_conflict && row_card_folded(&self.store, INPUT_SOURCE_CARD, cx);
+                let mut spec = RowSpec::new(title).description(description);
+                if folded {
+                    spec = spec.issue_opens(
+                        INPUT_SOURCE_TITLE,
+                        row_card_reopen(&self.store, INPUT_SOURCE_CARD),
                     );
                 }
+                let row = setting_row(&p, format!("hotkey-row-{row_id}"), spec, None, control, cx);
+                let card = (input_source_conflict && !folded).then(|| {
+                    let fallback = super::super::fields::format_hotkey_label("ctrl+alt+d");
+                    row_card(
+                        "hotkeys-dictate-input-source",
+                        RowCardTone::Warning,
+                        INPUT_SOURCE_TITLE,
+                    )
+                    .body(format!(
+                        "macOS uses {} to switch input sources, so Dictate never gets it. Use {fallback} instead, or turn off the input source shortcut in System Settings > Keyboard > Keyboard Shortcuts > Input Sources.",
+                        super::super::fields::format_hotkey_label("ctrl+alt+space"),
+                    ))
+                    .action(NoticeAction::primary(
+                        format!("Use {fallback}"),
+                        bind_press(cx, |page: &mut Self, _window, cx| {
+                            page.hotkey_recorded("toggleDictation", "ctrl+alt+d".to_string(), cx);
+                        }),
+                    ))
+                    .action(row_card_dismiss(&self.store, INPUT_SOURCE_CARD, cx))
+                    .render(&p)
+                });
+                rows.push(with_row_card(row, card));
                 if id == "focusNextSession"
                     && searching
                     && !terminal_section

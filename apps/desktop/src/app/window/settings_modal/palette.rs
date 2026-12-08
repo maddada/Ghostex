@@ -198,6 +198,11 @@ impl SettingsPalette {
         css_mix(self.foreground, 0.12, self.raised)
     }
 
+    /// The fill of a setting's warning card (fields/row_card.rs): one step off the card it sits in.
+    pub(crate) fn row_card_fill(&self) -> Rgba {
+        css_mix(self.foreground, 0.035, self.raised)
+    }
+
     /// `color-mix(in srgb, var(--muted-foreground) 72%, var(--background))`: resting rail subsections.
     pub(crate) fn rail_dim(&self) -> Rgba {
         css_mix(self.muted, 0.72, self.surface)

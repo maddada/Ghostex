@@ -345,6 +345,11 @@ pub(crate) struct SettingsStore {
     /// its X (`windowsLinkNoticeHiddenMachines` in `settingsModalNavigation`, keys from
     /// tabs/windows_link_notice.rs `machine_key`).
     windows_link_notice_hidden: Vec<String>,
+    /// The setting warnings whose card was dismissed into the row's yellow i
+    /// (`dismissedRowCards` in `settingsModalNavigation`; keys from fields/row_card.rs).
+    dismissed_row_cards: Vec<String>,
+    /// Row cards reopened from their yellow i during this visit (not saved).
+    reopened_row_cards: Vec<String>,
     /// The Extensions page's open tab (`extensionsTab` in `settingsModalNavigation`; ids from
     /// tabs/extensions/page_tabs.rs), reopened next time (User, Q2044).
     extensions_tab: String,
@@ -399,6 +404,8 @@ impl SettingsStore {
             open_forms,
             picked_machine: None,
             windows_link_notice_hidden: Vec::new(),
+            dismissed_row_cards: Vec::new(),
+            reopened_row_cards: Vec::new(),
             extensions_tab: String::new(),
         };
         store.picked_machine = store.request.initial_machine_id.clone();
@@ -407,6 +414,15 @@ impl SettingsStore {
         store.windows_link_notice_hidden = store
             .value("settingsModalNavigation")
             .get("windowsLinkNoticeHiddenMachines")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .collect();
+        store.dismissed_row_cards = store
+            .value("settingsModalNavigation")
+            .get("dismissedRowCards")
             .and_then(Value::as_array)
             .into_iter()
             .flatten()
@@ -1417,6 +1433,9 @@ impl SettingsStore {
         if !self.windows_link_notice_hidden.is_empty() {
             state["windowsLinkNoticeHiddenMachines"] = json!(self.windows_link_notice_hidden);
         }
+        if !self.dismissed_row_cards.is_empty() {
+            state["dismissedRowCards"] = json!(self.dismissed_row_cards);
+        }
         state
     }
 
@@ -1481,6 +1500,51 @@ impl SettingsStore {
         }
         self.windows_link_notice_hidden.push(key.to_string());
         self.persist_navigation(cx);
+        cx.notify();
+    }
+
+    /// Whether the warning card `key` shows folded into its row's yellow i: dismissed, and not
+    /// reopened from the i during this visit (fields/row_card.rs).
+    pub(crate) fn row_card_folded(&self, key: &str) -> bool {
+        self.dismissed_row_cards
+            .iter()
+            .any(|dismissed| dismissed == key)
+            && !self
+                .reopened_row_cards
+                .iter()
+                .any(|reopened| reopened == key)
+    }
+
+    /// Whether the card `key` was reopened from its yellow i during this visit.
+    pub(crate) fn row_card_reopened(&self, key: &str) -> bool {
+        self.reopened_row_cards
+            .iter()
+            .any(|reopened| reopened == key)
+    }
+
+    /// Folds the warning card `key` into its row's yellow i, and saves it.
+    pub(crate) fn dismiss_row_card(&mut self, key: &str, cx: &mut Context<Self>) {
+        self.reopened_row_cards.retain(|reopened| reopened != key);
+        if !self
+            .dismissed_row_cards
+            .iter()
+            .any(|dismissed| dismissed == key)
+        {
+            self.dismissed_row_cards.push(key.to_string());
+            self.persist_navigation(cx);
+        }
+        cx.notify();
+    }
+
+    /// Shows the dismissed warning card `key` again until it is dismissed again (its yellow i).
+    pub(crate) fn reopen_row_card(&mut self, key: &str, cx: &mut Context<Self>) {
+        if !self
+            .reopened_row_cards
+            .iter()
+            .any(|reopened| reopened == key)
+        {
+            self.reopened_row_cards.push(key.to_string());
+        }
         cx.notify();
     }
 

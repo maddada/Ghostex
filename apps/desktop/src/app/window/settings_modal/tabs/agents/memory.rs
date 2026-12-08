@@ -9,21 +9,14 @@
 //! rows' words for Settings search and the Help files).
 
 use super::super::super::super::native_modal_kit::*;
-use super::super::super::fields::notice::settings_notice_colors;
 use super::super::super::fields::{
-    ButtonSize, ButtonVariant, ROW_PADDING_X, RowSpec, card_inset, settings_button_sized,
-    settings_icon, settings_note_row, toggle_field_with,
+    RowCard, RowCardTone, RowSpec, row_card, row_card_reopen, toggle_field_with, with_row_card,
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::search::TabSearch;
 use super::super::super::store::store_machine_gxserver_rpc;
 use super::AgentsTab;
-use super::icons;
-use super::status::amber;
-use gpui::{
-    AnyElement, Context, IntoElement, ParentElement as _, SharedString, Styled as _, div, px,
-};
-use gpui_component::h_flex;
+use gpui::{AnyElement, Context};
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -198,7 +191,20 @@ impl AgentsTab {
         {
             spec = spec.readout("Not set up here");
         }
-        let mut rows = vec![toggle_field_with(
+        let key = format!("agent-memory-{agent}");
+        // CDXC:Settings 2026-12-09: the warning folds into the row's yellow i while gxserver says it
+        // was dismissed on that computer, until the i reopens it for this visit.
+        let warning = self
+            .memory_status(agent)
+            .is_some_and(|status| status.get("warning").and_then(Value::as_bool) == Some(true));
+        let dismissed = self
+            .memory_status(agent)
+            .is_some_and(|status| status.get("dismissed").and_then(Value::as_bool) == Some(true));
+        let folded = warning && dismissed && !self.store.read(cx).row_card_reopened(&key);
+        if folded {
+            spec = spec.issue_opens("Memory is on", row_card_reopen(&self.store, key.clone()));
+        }
+        let row = toggle_field_with(
             p,
             id,
             spec,
@@ -212,53 +218,60 @@ impl AgentsTab {
                 page.ask_memory(json!({ "action": "set", "agent": agent, "on": next }), cx);
             },
             cx,
-        )];
-        if let Some(error) = self.memory.error.clone() {
-            let card = NoticeCard::new(
-                format!("agents-memory-error-{agent}"),
-                "titlebar/alert-circle.svg",
-                "Couldn't read memory settings",
-            )
-            .body(format!("Ghostex couldn't read them on {machine}."))
-            .detail(Some(error))
-            .action(
-                NoticeAction::primary(
-                    "Try again",
-                    bind_press(cx, |page: &mut Self, _window, cx| {
-                        page.memory.error = None;
-                        page.ask_memory(json!({ "action": "status" }), cx);
-                    }),
+        );
+        let card = if let Some(error) = self.memory.error.clone() {
+            Some(
+                row_card(
+                    format!("agents-memory-error-{agent}"),
+                    RowCardTone::Error,
+                    "Couldn't read memory settings",
                 )
-                .busy(self.memory.asking),
+                .body(format!("Ghostex couldn't read them on {machine}."))
+                .detail(Some(error))
+                .action(
+                    NoticeAction::primary(
+                        "Try again",
+                        bind_press(cx, |page: &mut Self, _window, cx| {
+                            page.memory.error = None;
+                            page.ask_memory(json!({ "action": "status" }), cx);
+                        }),
+                    )
+                    .busy(self.memory.asking),
+                ),
             )
-            .render(&settings_notice_colors(p));
-            rows.push(card_inset(card));
-            return rows;
-        }
-        let Some(status) = status else {
-            return rows;
-        };
-        let errors: Vec<String> = status
-            .get("errors")
-            .and_then(Value::as_array)
-            .map(|errors| {
-                errors
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .map(str::to_string)
-                    .collect()
+        } else {
+            status.as_ref().and_then(|status| {
+                let errors: Vec<String> = status
+                    .get("errors")
+                    .and_then(Value::as_array)
+                    .map(|errors| {
+                        errors
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .map(str::to_string)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if warning && !folded {
+                    Some(self.memory_notice(agent, status, &key, &errors, cx))
+                } else if !errors.is_empty() {
+                    Some(
+                        row_card(
+                            format!("agents-memory-errors-{agent}"),
+                            RowCardTone::Error,
+                            "Some settings couldn't be read",
+                        )
+                        .detail(Some(errors.join(" "))),
+                    )
+                } else {
+                    None
+                }
             })
-            .unwrap_or_default();
-        if !errors.is_empty() {
-            rows.push(settings_note_row(p, errors.join(" ")));
-        }
-        if self.memory_warning(agent) {
-            rows.push(self.memory_notice(p, agent, &status, &machine, cx));
-        }
-        rows
+        };
+        vec![with_row_card(row, card.map(|card| card.render(p)))]
     }
 
-    /// The amber notice under the switch: where memory is on, why Ghostex suggests turning it off,
+    /// The warning card under the switch: where memory is on, why Ghostex suggests turning it off,
     /// and Dismiss and Turn off.
     ///
     /// CDXC:AgentProviders 2026-12-08 DECISION: on the memory warning's decision page the user picked
@@ -268,12 +281,12 @@ impl AgentsTab {
     /// an account's own setting turns memory on, since it cannot undo an env entry or a project file.
     fn memory_notice(
         &self,
-        p: &SettingsPalette,
         agent: &'static str,
         status: &Value,
-        machine: &str,
+        key: &str,
+        errors: &[String],
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> RowCard {
         let folders: Vec<&Value> = status
             .get("folders")
             .and_then(Value::as_array)
@@ -291,15 +304,13 @@ impl AgentsTab {
                 .map(str::to_string)
                 .collect()
         };
-        let mut headline = String::new();
+        let mut title = String::new();
         let mut detail: Vec<String> = Vec::new();
         if !on.is_empty() {
-            headline = if folders.len() == 1 {
-                format!("Memory is on for {} on {machine}.", list(&labels(&on)))
-            } else if on.len() == folders.len() {
-                format!("Memory is on for every account on {machine}.")
+            title = if folders.len() > 1 && on.len() == folders.len() {
+                "Memory is on for every account".to_string()
             } else {
-                format!("Memory is on for {} on {machine}.", list(&labels(&on)))
+                format!("Memory is on for {}", list(&labels(&on)))
             };
             let forced: Vec<&Value> = on
                 .iter()
@@ -330,98 +341,58 @@ impl AgentsTab {
             } else {
                 ".codex/config.toml"
             };
-            let sentence = format!(
+            if title.is_empty() {
+                title = "A project turns memory on".to_string();
+            }
+            detail.push(format!(
                 "{} turn{} it back on with {} own {file}.",
                 list(&projects),
                 if projects.len() == 1 { "s" } else { "" },
                 if projects.len() == 1 { "its" } else { "their" },
-            );
-            if headline.is_empty() {
-                headline = sentence;
-            } else {
-                detail.push(sentence);
-            }
+            ));
         }
+        detail.extend(errors.iter().cloned());
         let name = if agent == "claude" { "Claude" } else { "Codex" };
         let why = format!(
-            "{name} saves notes from past chats and reads them back in new ones. Old or wrong notes can steer agents off course and make runs hard to repeat. Turning it off also applies to {name} outside Ghostex."
+            "{name} saves notes from past chats and reads them back in new ones, and old or wrong notes can steer agents off course. Turning it off also applies to {name} outside Ghostex."
         );
         let can_turn_off = on
             .iter()
             .any(|folder| folder.get("why").and_then(Value::as_str) != Some("env"));
-        let (text_color, icon_color) = amber(p);
-        let turn_off = can_turn_off.then(|| {
-            settings_button_sized(
-                p,
-                SharedString::from(format!("agent-memory-turn-off-{agent}")),
-                "Turn off",
-                None,
-                ButtonVariant::Outline,
-                ButtonSize::Sm,
-                self.memory.asking,
-                None,
-                move |page: &mut Self, _window, cx| {
-                    if !page.memory.asking {
-                        page.memory.pending = Some((agent, false));
-                        page.ask_memory(
-                            json!({ "action": "set", "agent": agent, "on": false }),
-                            cx,
-                        );
-                    }
-                },
-                cx,
-            )
-        });
-        let dismiss = settings_button_sized(
-            p,
-            SharedString::from(format!("agent-memory-dismiss-{agent}")),
+        let store = self.store.clone();
+        let dismiss_key = key.to_string();
+        let mut card = row_card(
+            format!("agent-memory-{agent}-card"),
+            RowCardTone::Warning,
+            title,
+        )
+        .body(why)
+        .detail((!detail.is_empty()).then(|| detail.join(" ")));
+        if can_turn_off {
+            card = card.action(
+                NoticeAction::primary(
+                    "Turn off",
+                    bind_press(cx, move |page: &mut Self, _window, cx| {
+                        if !page.memory.asking {
+                            page.memory.pending = Some((agent, false));
+                            page.ask_memory(
+                                json!({ "action": "set", "agent": agent, "on": false }),
+                                cx,
+                            );
+                        }
+                    }),
+                )
+                .busy(self.memory.asking),
+            );
+        }
+        card.action(NoticeAction::secondary(
             "Dismiss",
-            None,
-            ButtonVariant::Outline,
-            ButtonSize::Sm,
-            self.memory.asking,
-            None,
-            move |page: &mut Self, _window, cx| {
+            bind_press(cx, move |page: &mut Self, _window, cx| {
                 if !page.memory.asking {
+                    store.update(cx, |store, cx| store.dismiss_row_card(&dismiss_key, cx));
                     page.ask_memory(json!({ "action": "dismiss", "agent": agent }), cx);
                 }
-            },
-            cx,
-        );
-        h_flex()
-            .w_full()
-            .px(px(ROW_PADDING_X))
-            .py(px(10.0))
-            .gap(px(10.0))
-            .items_start()
-            .child(
-                settings_icon(icons::ALERT_TRIANGLE, 14.0, icon_color)
-                    .flex_shrink_0()
-                    .mt(px(2.0)),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_size(px(12.5))
-                    .line_height(px(17.0))
-                    .text_color(hsla(p.muted))
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.0))
-                    .child(div().text_color(hsla(text_color)).child(headline))
-                    .child(div().child(why))
-                    .children((!detail.is_empty()).then(|| div().child(detail.join(" "))))
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .justify_end()
-                            .gap(px(8.0))
-                            .pt(px(2.0))
-                            .child(dismiss)
-                            .children(turn_off),
-                    ),
-            )
-            .into_any_element()
+            }),
+        ))
     }
 }

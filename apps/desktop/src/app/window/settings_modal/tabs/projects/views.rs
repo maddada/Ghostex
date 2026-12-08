@@ -6,8 +6,8 @@
 //! settings.
 use super::super::super::fields::toggle_from_row;
 use super::super::super::fields::{
-    ButtonVariant, CONTROL_LANE_WIDTH, FieldStates, card_inset, settings_button, settings_section,
-    settings_text_input, switch_control,
+    ButtonVariant, CONTROL_LANE_WIDTH, FieldStates, RowCardTone, card_inset, row_card,
+    settings_button, settings_section, settings_text_input, switch_control, with_row_card,
 };
 use super::super::super::palette::SettingsPalette;
 use super::{ProjectsTab, plain_row};
@@ -213,6 +213,19 @@ fn binding_switch(
     )
 }
 
+/// The save's error under the URL field it is about (the only thing the save checks).
+fn url_error_card(p: &SettingsPalette, view_id: &str, error: &str) -> Option<AnyElement> {
+    (!error.is_empty()).then(|| {
+        row_card(
+            format!("project-view-{view_id}-url-error"),
+            RowCardTone::Error,
+            "URL isn't complete",
+        )
+        .body(error.to_string())
+        .render(p)
+    })
+}
+
 /// One `ProjectViewBindingEditor` section.
 pub(super) fn view_section(
     tab: &mut ProjectsTab,
@@ -247,7 +260,7 @@ pub(super) fn view_section(
                 .into_iter()
                 .find(|text| !text.is_empty())
                 .unwrap_or_else(|| "https://example.com".to_string());
-            rows.push(binding_field(
+            let row = binding_field(
                 tab,
                 p,
                 &view_id,
@@ -261,12 +274,16 @@ pub(super) fn view_section(
                 &placeholder,
                 window,
                 cx,
+            );
+            rows.push(with_row_card(
+                row,
+                url_error_card(p, &view_id, &draft.error),
             ));
         } else {
             let placeholder = Some(inherited_text(inherited, "repositoryUrl"))
                 .filter(|text| !text.is_empty())
                 .unwrap_or_else(|| "Use the detected GitHub repository".to_string());
-            rows.push(binding_field(
+            let row = binding_field(
                 tab,
                 p,
                 &view_id,
@@ -276,6 +293,10 @@ pub(super) fn view_section(
                 &placeholder,
                 window,
                 cx,
+            );
+            rows.push(with_row_card(
+                row,
+                url_error_card(p, &view_id, &draft.error),
             ));
         }
     } else {
@@ -288,7 +309,9 @@ pub(super) fn view_section(
                     view.command.clone()
                 }
             });
-        rows.push(binding_field(
+        // A saved URL this kind of view doesn't show can still block the save: its card sits
+        // under the first field here, so the save never fails without a word.
+        let row = binding_field(
             tab,
             p,
             &view_id,
@@ -298,6 +321,10 @@ pub(super) fn view_section(
             &command_placeholder,
             window,
             cx,
+        );
+        rows.push(with_row_card(
+            row,
+            url_error_card(p, &view_id, &draft.error),
         ));
         let cwd_placeholder = Some(inherited_text(inherited, "cwd"))
             .filter(|text| !text.is_empty())
@@ -370,17 +397,6 @@ pub(super) fn view_section(
         },
         cx,
     ));
-    if !draft.error.is_empty() {
-        rows.push(card_inset(
-            div()
-                .text_size(px(14.0))
-                .line_height(px(20.0))
-                .text_color(super::super::super::super::native_modal_kit::hsla(
-                    p.destructive,
-                ))
-                .child(draft.error.clone()),
-        ));
-    }
     let clear_view = view_id.clone();
     let save_view = view_id.clone();
     let save_project = project_id.to_string();

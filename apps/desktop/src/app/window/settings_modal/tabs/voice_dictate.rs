@@ -20,8 +20,9 @@
 use super::super::super::native_modal_kit::*;
 use super::super::catalog::SettingOption;
 use super::super::fields::{
-    ButtonVariant, RowSpec, format_hotkey_label, setting_row, settings_button, settings_segmented,
-    settings_select, toggle_field_with,
+    ButtonVariant, RowCard, RowCardTone, RowSpec, card_inset, format_hotkey_label, row_card,
+    row_card_folded, row_card_reopen, setting_row, settings_button, settings_segmented,
+    settings_select, toggle_field_with, with_row_card,
 };
 use super::super::model::SettingsTabId;
 use super::super::palette::SettingsPalette;
@@ -232,6 +233,12 @@ impl VoiceAgentTab {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let mut rows = Vec::new();
+        // The last change's failure, inside the Engine row (or the line that stands in for it).
+        let mut action_card = self
+            .dictate
+            .action_error
+            .as_deref()
+            .map(|error| dictate_action_card(error).render(p));
         let ready = self.dictate.answer.is_some();
         if !ready {
             let (text, failed) = match &self.dictate.read_error {
@@ -239,29 +246,52 @@ impl VoiceAgentTab {
                 None => ("Reading Dictate's settings…".to_string(), false),
             };
             if visible(ENGINE) {
-                rows.push(
-                    div()
-                        .px(px(16.0))
-                        .py(px(12.0))
-                        .text_size(px(12.5))
-                        .text_color(hsla(if failed { p.destructive } else { p.muted }))
-                        .child(text)
-                        .into_any_element(),
-                );
+                let line = div()
+                    .px(px(16.0))
+                    .py(px(12.0))
+                    .text_size(px(12.5))
+                    .text_color(hsla(if failed { p.destructive } else { p.muted }))
+                    .child(text)
+                    .into_any_element();
+                rows.push(with_row_card(line, action_card.take()));
             }
         } else {
             if visible(ENGINE) {
-                rows.push(self.engine_row(p, cx));
+                // A remote computer's engine without its key: a warning card inside the Engine
+                // row, folded into the row's yellow i once dismissed.
+                let problem = self.remote_key_problem();
+                let folded = problem
+                    .as_ref()
+                    .is_some_and(|(_, key)| row_card_folded(&self.store, key, cx));
+                let issue = problem.as_ref().filter(|_| folded).map(|(title, key)| {
+                    (
+                        SharedString::from(title.clone()),
+                        row_card_reopen(&self.store, key.clone()),
+                    )
+                });
+                let row = self.engine_row(p, issue, cx);
+                let warning = problem
+                    .filter(|_| !folded)
+                    .map(|(title, key)| self.remote_key_card(title, &key, cx).render(p));
+                let cards: Vec<AnyElement> =
+                    warning.into_iter().chain(action_card.take()).collect();
+                let card = if cards.len() > 1 {
+                    Some(
+                        v_flex()
+                            .w_full()
+                            .gap(px(8.0))
+                            .children(cards)
+                            .into_any_element(),
+                    )
+                } else {
+                    cards.into_iter().next()
+                };
+                rows.push(with_row_card(row, card));
                 if let Some(row) = self.hex_row(p, window, cx) {
                     rows.push(row);
                 }
             }
             if let Some(row) = self.engine_key_row(p, visible, window, cx) {
-                rows.push(row);
-            }
-            if visible(ENGINE)
-                && let Some(row) = self.remote_key_missing_row(p, cx)
-            {
                 rows.push(row);
             }
             if visible(LANGUAGE)
@@ -282,16 +312,9 @@ impl VoiceAgentTab {
         if visible(SPACING) {
             rows.push(self.spacing_row(p, cx));
         }
-        if let Some(error) = &self.dictate.action_error {
-            rows.push(
-                div()
-                    .px(px(16.0))
-                    .py(px(10.0))
-                    .text_size(px(12.5))
-                    .text_color(hsla(p.destructive))
-                    .child(error.clone())
-                    .into_any_element(),
-            );
+        // A search that hides the Engine row still shows the failure, under the rows it found.
+        if let Some(card) = action_card {
+            rows.push(card_inset(card));
         }
         rows
     }
@@ -314,7 +337,14 @@ impl VoiceAgentTab {
         )
     }
 
-    fn engine_row(&mut self, p: &SettingsPalette, cx: &mut Context<Self>) -> AnyElement {
+    /// The engine picker. `issue` is a dismissed warning card's yellow i and the click that brings
+    /// it back.
+    fn engine_row(
+        &mut self,
+        p: &SettingsPalette,
+        issue: Option<(SharedString, BoundPress)>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let (title, subtitle, _) = Self::catalog_row(ENGINE).unwrap_or_default();
         let answer = self.dictate.answer.clone().unwrap_or_default();
         let engine = answer["settings"]["engine"]
@@ -351,11 +381,9 @@ impl VoiceAgentTab {
             // The Hex row under this one says what is missing.
             Some(_) if engine == "hex" => String::new(),
             Some(message) => match answer["engine"]["problem"]["code"].as_str() {
-                // The key row right under this one takes it.
-                Some("noKey" | "keyUnreadable") if self.dictate.machine.is_none() => String::new(),
-                Some("noKey" | "keyUnreadable") => {
-                    format!("{message} Add it in Settings › Dictation on that computer.")
-                }
+                // The key row right under this one takes it, or, for a remote computer, this
+                // row's warning card (`remote_key_card`).
+                Some("noKey" | "keyUnreadable") => String::new(),
                 _ => message.to_string(),
             },
             None if engine == "superwhisper" => {
@@ -371,14 +399,11 @@ impl VoiceAgentTab {
         } else {
             format!("{subtitle}\n{status}")
         };
-        setting_row(
-            p,
-            ENGINE,
-            RowSpec::new(title).description(description),
-            None,
-            control,
-            cx,
-        )
+        let mut spec = RowSpec::new(title).description(description);
+        if let Some((issue, press)) = issue {
+            spec = spec.issue_opens(issue, press);
+        }
+        setting_row(p, ENGINE, spec, None, control, cx)
     }
 
     fn language_row(
@@ -601,6 +626,32 @@ impl VoiceAgentTab {
             control,
             cx,
         )
+    }
+}
+
+/// The error card of the last change that failed (`DictateState::action_error`): a refused Install
+/// Hex or a failed one (hex.rs words them "Hex wasn't installed: …"), Hex that didn't open (the
+/// app's own sentence, voice_agent/hex_install.rs `open_hex`), or a save gxserver refused.
+fn dictate_action_card(error: &str) -> RowCard {
+    let card = |title: &'static str| row_card("dictate-action-error", RowCardTone::Error, title);
+    if let Some(reason) = error.strip_prefix("Hex wasn't installed: ") {
+        if reason == "it wasn't approved." {
+            card("Hex wasn't installed").body("The install wasn't approved.")
+        } else {
+            card("Hex wasn't installed")
+                .body("Try installing it again.")
+                .detail(Some(reason.to_string()))
+        }
+    } else if let Some(reason) = error.strip_prefix("Hex couldn't be opened: ") {
+        card("Hex didn't open")
+            .body("Open it from Applications.")
+            .detail(Some(reason.to_string()))
+    } else if error.starts_with("Hex couldn't be opened") || error.contains("can't open Hex") {
+        card("Hex didn't open").body(error.to_string())
+    } else {
+        card("Couldn't change Dictate")
+            .body("Ghostex couldn't save the change. Try it again.")
+            .detail(Some(error.to_string()))
     }
 }
 

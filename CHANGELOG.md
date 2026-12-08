@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Settings warnings:** a warning or error about one setting now shows as a card inside that setting's row, right under it, instead of as a separate row that looked like another setting, on the computer and the phone. Dismiss folds a warning into a yellow i beside the setting; click the i to see it again.
 - **Computer use's how-to moves into a popup:** in Settings > Integrations, Fast Computer & Browser Use is one line again; click the info icon beside its name to read what it does, how to start it with the Computer use Boost, and that it uses many tokens.
 - **Catch up loads Live pages from the computer that holds them:** opening Catch up for a chat on another computer now loads each Live page through that computer's connection instead of asking this computer for it (fixing the 404 screen), on the computer and the web.
 - **An agent's Skills button is inside the agent:** in Settings > Agents, the Skills button and the "Missing the Ghostex skill" note moved off the agent's row into its open panel, under Skills. Install CLI and Update CLI are just called Install and Update, on the row and in its open panel.

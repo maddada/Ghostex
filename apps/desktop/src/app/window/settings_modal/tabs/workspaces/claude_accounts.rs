@@ -8,10 +8,11 @@
 //! account's isolated Ghostex Browser profile.
 
 use super::super::super::super::native_modal_kit::{
-    NoticeAction, NoticeCard, PressExt as _, a11y_toggled, bind_press, hsla,
+    NoticeAction, PressExt as _, a11y_toggled, bind_press, hsla,
 };
-use super::super::super::fields::notice::settings_notice_colors;
-use super::super::super::fields::{card_inset, settings_checkbox, settings_icon, tooltip_text};
+use super::super::super::fields::{
+    RowCardTone, row_card, settings_checkbox, settings_icon, tooltip_text, with_row_card,
+};
 use super::*;
 use gpui::{FontWeight, rgba};
 use gpui_component::v_flex;
@@ -215,11 +216,7 @@ impl WorkspacesTab {
             .collect();
 
         if active_accounts.is_empty() {
-            return vec![card_inset(self.no_claude_accounts_notice(
-                p,
-                &workspace_id,
-                cx,
-            ))];
+            return vec![self.no_claude_accounts_row(p, &workspace_id, cx)];
         }
         let mut rows = Vec::new();
         rows.push(self.claude_accounts_picker_row(
@@ -241,18 +238,27 @@ impl WorkspacesTab {
         rows
     }
 
-    /// No active Claude account saved: the picker and the connectors row give way to this card.
-    /// Check again reads the accounts again (the page reads them only when it opens), so one
-    /// added in Accounts meanwhile shows up.
-    fn no_claude_accounts_notice(
+    /// No active Claude account saved: the Claude accounts row keeps its title with this warning
+    /// card under it in place of the picker, and the connectors row gives way. Check again reads
+    /// the accounts again (the page reads them only when it opens), so one added in Accounts
+    /// meanwhile shows up. It has no Dismiss: it goes once an account is added.
+    fn no_claude_accounts_row(
         &mut self,
         p: &SettingsPalette,
         workspace_id: &str,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        NoticeCard::new(
+        let row = setting_row(
+            p,
+            format!("workspace-claude-{workspace_id}"),
+            RowSpec::new("Claude accounts"),
+            None,
+            div().into_any_element(),
+            cx,
+        );
+        let card = row_card(
             format!("workspace-claude-none-{workspace_id}"),
-            "titlebar/user-circle.svg",
+            RowCardTone::Warning,
             "No Claude accounts yet",
         )
         .body("Add a Claude account in Accounts to use it in this workspace.")
@@ -273,7 +279,8 @@ impl WorkspacesTab {
             )
             .busy(self.reloading_accounts),
         )
-        .render(&settings_notice_colors(p))
+        .render(p);
+        with_row_card(row, Some(card))
     }
 
     fn claude_accounts_picker_row(

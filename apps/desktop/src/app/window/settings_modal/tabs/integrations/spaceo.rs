@@ -111,6 +111,20 @@ impl IntegrationsTab {
                 None => button,
             }]
         };
+        const HEALTH_CARD_KEY: &str = "integrations-spaceo-health";
+        let health_folded = needs_repair && row_card_folded(&self.store, HEALTH_CARD_KEY, cx);
+        let mut controls = controls;
+        if health_folded && let Some(health) = &health {
+            controls.insert(
+                0,
+                row_issue_icon(
+                    p,
+                    "spaceo",
+                    health.title.clone().into(),
+                    Some(row_card_reopen(&self.store, HEALTH_CARD_KEY)),
+                ),
+            );
+        }
         let installed_prefix = if installed {
             match text(status, "spaceoVersion") {
                 Some(version) => format!("Version {version} installed. "),
@@ -119,7 +133,7 @@ impl IntegrationsTab {
         } else {
             String::new()
         };
-        rows.push(integration_row(
+        let row = integration_row(
             p,
             "spaceo",
             Some(if checking {
@@ -142,26 +156,24 @@ impl IntegrationsTab {
                 pill: None,
             },
             controls,
-        ));
-        if let Some(health) = health.as_ref().filter(|_| needs_repair) {
-            rows.push(integration_row(
-                p,
-                "spaceo-health",
-                Some(ListItemStatus::Warning),
-                None,
-                RowTitle {
-                    link: None,
-                    label: health.title.clone(),
-                    description: match &health.spaceo_reason {
-                        Some(reason) => format!("{} SpaceO's reason: {reason}.", health.detail),
-                        None => health.detail.clone(),
-                    },
-                    badge: None,
-                    pill: None,
-                },
-                Vec::new(),
-            ));
-        }
+        );
+        // Why SpaceO is stuck, as a card inside its row; Repair stays on the row.
+        let card = health
+            .as_ref()
+            .filter(|_| needs_repair && !health_folded)
+            .map(|health| {
+                row_card("spaceo-health", RowCardTone::Warning, health.title.clone())
+                    .body(health.detail.clone())
+                    .detail(
+                        health
+                            .spaceo_reason
+                            .as_ref()
+                            .map(|reason| format!("SpaceO's reason: {reason}.")),
+                    )
+                    .action(row_card_dismiss(&self.store, HEALTH_CARD_KEY, cx))
+                    .render(p)
+            });
+        rows.push(with_row_card(row, card));
         if let Some(detail) = job.detail.clone() {
             let output = job.output.trim();
             rows.push(integration_row(

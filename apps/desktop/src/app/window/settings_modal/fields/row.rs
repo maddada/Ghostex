@@ -74,6 +74,9 @@ pub(crate) struct RowSpec {
     /// 2026-12-08 in tabs/general/chat_tools.rs). Show each thing once: a row with an issue doesn't
     /// repeat it as its `hint`.
     pub(crate) issue: Option<SharedString>,
+    /// A click on the issue's yellow i: reopens the warning card it was dismissed from
+    /// (fields/row_card.rs).
+    pub(crate) issue_press: Option<BoundPress>,
 }
 
 impl RowSpec {
@@ -101,6 +104,14 @@ impl RowSpec {
 
     pub(crate) fn issue(mut self, issue: impl Into<SharedString>) -> Self {
         self.issue = Some(issue.into());
+        self
+    }
+
+    /// The yellow i of a warning card that was dismissed into it: `issue` behind it, and a click
+    /// that brings the card back (fields/row_card.rs `RowCardSlot`).
+    pub(crate) fn issue_opens(mut self, issue: impl Into<SharedString>, press: BoundPress) -> Self {
+        self.issue = Some(issue.into());
+        self.issue_press = Some(press);
         self
     }
 
@@ -572,31 +583,10 @@ fn setting_row_bound(
     } else {
         0.0
     };
-    // CDXC:Settings 2026-12-08 DECISION: User: "please show a yellow i circle icon next to the
-    // toggle on the left when there's an issue". Always shown (not only on hover), in Settings'
-    // warning yellow; hovering it shows the issue, and a click on it never flips the switch.
-    let issue = spec.issue.clone().map(|issue| {
-        let icon = div()
-            .id(ElementId::Name(format!("{id}-issue").into()))
-            .flex_shrink_0()
-            .size(px(18.0))
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(settings_icon(
-                icon::INFO_CIRCLE,
-                15.0,
-                p.agent_flag_warning_yellow(),
-            ));
-        click_shield(placed_tooltip(
-            icon,
-            SharedString::from(ghostex_i18n::tr(&issue).to_string()),
-            ManagedTooltipPlacement::Left,
-            8.0,
-            Some(350.0),
-            false,
-        ))
-    });
+    let issue = spec
+        .issue
+        .clone()
+        .map(|issue| row_issue_icon(p, &id, issue, spec.issue_press.clone()));
     let wash = switch_row_wash(p.foreground);
     let toggles = toggle.is_some();
     let row = div()
@@ -648,6 +638,45 @@ fn setting_row_bound(
             )
             .into_any_element()
     }
+}
+
+/// The yellow i a row shows for a problem with its setting, just left of its control: the issue
+/// in its tooltip, and with `press`, a click that reopens the warning card it was dismissed from.
+/// A click never reaches the row (a switch row doesn't flip).
+///
+/// CDXC:Settings 2026-12-08 DECISION: User: "please show a yellow i circle icon next to the toggle
+/// on the left when there's an issue". Always shown (not only on hover), in Settings' warning
+/// yellow; hovering it shows the issue, and a click on it never flips the switch.
+pub(crate) fn row_issue_icon(
+    p: &SettingsPalette,
+    id: &str,
+    issue: SharedString,
+    press: Option<BoundPress>,
+) -> AnyElement {
+    let icon = div()
+        .id(ElementId::Name(format!("{id}-issue").into()))
+        .flex_shrink_0()
+        .size(px(18.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .when_some(press, |icon, press| {
+            icon.cursor_pointer()
+                .on_click(move |_, window, cx| press(window, cx))
+        })
+        .child(settings_icon(
+            icon::INFO_CIRCLE,
+            15.0,
+            p.agent_flag_warning_yellow(),
+        ));
+    click_shield(placed_tooltip(
+        icon,
+        SharedString::from(ghostex_i18n::tr(&issue).to_string()),
+        ManagedTooltipPlacement::Left,
+        8.0,
+        Some(350.0),
+        false,
+    ))
 }
 
 /// The icon tile in front of a row's label: 34px, a 9px radius, a hairline and a faint wash.

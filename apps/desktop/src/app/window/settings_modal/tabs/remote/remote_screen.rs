@@ -13,7 +13,7 @@
 //! packages/settings-catalog/src/pages/remote.rs (`remote_screen`).
 
 use super::super::super::super::native_modal_kit::*;
-use super::super::super::fields::settings_icon;
+use super::super::super::fields::{RowCardTone, row_card, settings_icon};
 use super::RemoteTab;
 use super::paired_devices::remote_row;
 use super::style::*;
@@ -41,7 +41,10 @@ pub(crate) struct RemoteScreenView {
     /// The always allowed device whose Remove is on its way.
     pub(super) removing: Option<String>,
     pub(super) resetting: bool,
+    /// Why the last Remove did not work.
     pub(super) error: Option<String>,
+    /// Why the last Reset permission did not work.
+    pub(super) reset_error: Option<String>,
 }
 
 impl RemoteTab {
@@ -114,7 +117,7 @@ impl RemoteTab {
 
     fn reset_remote_screen_permission(&mut self, cx: &mut Context<Self>) {
         self.remote_screen.resetting = true;
-        self.remote_screen.error = None;
+        self.remote_screen.reset_error = None;
         cx.notify();
         self.rpc(
             "/api/remoteScreenResetPortalToken",
@@ -124,7 +127,7 @@ impl RemoteTab {
             |this, answer, cx| {
                 this.remote_screen.resetting = false;
                 if let Err(error) = answer {
-                    this.remote_screen.error = Some(error);
+                    this.remote_screen.reset_error = Some(error);
                 }
                 this.refresh_remote_screen(cx);
                 cx.notify();
@@ -172,7 +175,17 @@ pub(super) fn remote_screen_rows(
     if !enabled {
         return rows;
     }
-    rows.push(capture_row(tab, t, cx));
+    let reset_card = tab.remote_screen.reset_error.clone().map(|error| {
+        row_card(
+            "remote-screen-reset-error",
+            RowCardTone::Error,
+            "Couldn't reset the permission",
+        )
+        .body("Ghostex couldn't reset the screen sharing permission. Try again.")
+        .detail(Some(error))
+        .render(&t.p)
+    });
+    rows.push(remote_row_with_card(capture_row(tab, t, cx), reset_card));
     rows.push(switch_row(
         t,
         "remote-screen-file-transfer",
@@ -191,11 +204,43 @@ pub(super) fn remote_screen_rows(
         AGENT_ACCESS,
         cx,
     ));
-    rows.push(approved_devices_row(tab, t, cx));
-    if let Some(error) = tab.remote_screen.error.clone() {
-        rows.push(remote_row(detail(t, error, true).into_any_element(), None));
-    }
+    let remove_card = tab.remote_screen.error.clone().map(|error| {
+        row_card(
+            "remote-screen-remove-error",
+            RowCardTone::Error,
+            "Couldn't remove the device",
+        )
+        .body("Ghostex couldn't remove it from the always allowed devices. Try again.")
+        .detail(Some(error))
+        .render(&t.p)
+    });
+    rows.push(remote_row_with_card(
+        approved_devices_row(tab, t, cx),
+        remove_card,
+    ));
     rows
+}
+
+/// A Remote row with its warning or error card under it, as one child of its frame, lined up with
+/// the row's 12px inset (the Remote page's own rows; fields/row_card.rs `with_row_card` is the
+/// same for the 20px setting rows).
+pub(super) fn remote_row_with_card(row: AnyElement, card: Option<AnyElement>) -> AnyElement {
+    let Some(card) = card else {
+        return row;
+    };
+    v_flex()
+        .w_full()
+        .min_w_0()
+        .child(row)
+        .child(
+            div()
+                .w_full()
+                .px(px(12.0))
+                .pt(px(2.0))
+                .pb(px(12.0))
+                .child(card),
+        )
+        .into_any_element()
 }
 
 /// A title, its line and a switch, pressed anywhere on the row (AGENTS.md, switch rows).

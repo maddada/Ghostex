@@ -4,16 +4,17 @@
 //! with an `osIntegrationStatus` payload).
 use super::super::super::native_modal_kit::*;
 use super::super::fields::{
-    ButtonVariant, FieldStates, SettingsPage, card_inset, settings_button, settings_icon,
-    settings_list_item, settings_section,
+    ButtonVariant, FieldStates, RowCardTone, SettingsPage, card_inset, row_card, row_card_dismiss,
+    row_card_folded, row_card_reopen, row_issue_icon, settings_button, settings_list_item,
+    settings_section, with_row_card,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
 use super::super::rail::{rail_pages, render_no_matches};
 use super::super::store::{SettingsStore, SettingsStoreEvent, post_store_message};
 use gpui::{
-    AnyElement, AnyView, App, AppContext as _, Context, Entity, FontWeight, IntoElement,
-    ParentElement as _, Render, Styled as _, Window, div, px,
+    AnyElement, AnyView, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _,
+    Render, Styled as _, Window, div, px,
 };
 use gpui_component::{h_flex, v_flex};
 use serde_json::{Value, json};
@@ -23,7 +24,6 @@ const ICON_LINK: &str = "modals/agents-hub/link.svg";
 const ICON_PLAYER_PLAY: &str = "modals/settings/player-play.svg";
 const ICON_CIRCLE_CHECK_FILLED: &str = "modals/settings/circle-check-filled.svg";
 const ICON_REFRESH: &str = "modals/settings/refresh.svg";
-const ICON_ALERT_TRIANGLE: &str = "modals/settings/alert-triangle.svg";
 
 pub(crate) fn os_integration_tab_view(store: &Entity<SettingsStore>, cx: &mut App) -> AnyView {
     cx.new(|cx| OsIntegrationTab::new(store.clone(), cx)).into()
@@ -85,15 +85,15 @@ impl SettingsPage for OsIntegrationTab {
     }
 }
 
-/// `getOSIntegrationStatusNoticeTitle`.
+/// `getOSIntegrationStatusNoticeTitle`, shortened to a card title.
 fn notice_title(items: &[Value]) -> &'static str {
     if items
         .iter()
         .any(|item| reason(item) == "unsupportedPlatform")
     {
-        "System app registration is unavailable in this build."
+        "App registration unavailable"
     } else {
-        "Some file and link handler updates need attention."
+        "Handler updates need attention"
     }
 }
 
@@ -346,24 +346,34 @@ impl Render for OsIntegrationTab {
             } else {
                 "File and link handler status"
             };
-            let mut rows = vec![settings_list_item(
-                &p,
-                None,
-                None,
-                title,
-                None,
-                Some(refresh),
-            )];
+            let items: Vec<Value> = status
+                .as_ref()
+                .and_then(|status| status.get("statusItems"))
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            let folded = !items.is_empty() && row_card_folded(&self.store, NOTICE_KEY, cx);
+            let controls = if folded {
+                h_flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(row_issue_icon(
+                        &p,
+                        NOTICE_KEY,
+                        notice_title(&items).into(),
+                        Some(row_card_reopen(&self.store, NOTICE_KEY)),
+                    ))
+                    .child(refresh)
+                    .into_any_element()
+            } else {
+                refresh
+            };
+            let row = settings_list_item(&p, None, None, title, None, Some(controls));
+            let card =
+                (!items.is_empty() && !folded).then(|| status_notice(&p, &self.store, &items, cx));
+            let mut rows = vec![with_row_card(row, card)];
             match &status {
                 Some(status) => {
-                    let items: Vec<Value> = status
-                        .get("statusItems")
-                        .and_then(Value::as_array)
-                        .cloned()
-                        .unwrap_or_default();
-                    if !items.is_empty() {
-                        rows.push(status_notice(&p, &self.store, &items));
-                    }
                     let bundle_id = status.get("bundleIdentifier").and_then(Value::as_str);
                     let flag = |key: &str| status.get(key).and_then(Value::as_bool) == Some(true);
                     let registered =
@@ -425,8 +435,11 @@ impl Render for OsIntegrationTab {
     }
 }
 
-/// The notice over the diagnostics when handler updates need attention: a card child, so it takes
-/// the card's 14/20 inset as its own padding (`.settings-list-card > :not(.settings-list-row)`).
+/// The store key of the handler notice's Dismiss.
+const NOTICE_KEY: &str = "os-integration-handler-status";
+
+/// The warning card inside the File and link handler status row when handler updates need
+/// attention, with the per-handler rows under Details with Copy right under it.
 ///
 /// CDXC:OsIntegration 2026-11-08 WHY: the notice was a red-tinted block listing "Editor default
 /// .ts  Default change rejected" rows (the remote tile audit, finding 11). It is a neutral card
@@ -436,51 +449,30 @@ fn status_notice(
     p: &super::super::palette::SettingsPalette,
     store: &Entity<SettingsStore>,
     items: &[Value],
+    cx: &Context<OsIntegrationTab>,
 ) -> AnyElement {
     let rows = items
         .iter()
         .map(|item| format!("{}: {}", item_subject(item), item_reason(item)))
         .collect::<Vec<_>>()
         .join("\n");
+    let card = row_card(
+        "os-integration-handler-status-card",
+        RowCardTone::Warning,
+        notice_title(items),
+    )
+    .body(notice_description(items))
+    .action(row_card_dismiss(store, NOTICE_KEY, cx))
+    .render(p);
     v_flex()
         .w_full()
         .gap(px(8.0))
-        .px(px(20.0))
-        .py(px(14.0))
-        .rounded(px(MODAL_RADIUS_CONTROL))
-        .border_1()
-        .border_color(hsla(p.hairline))
-        .text_size(px(13.0))
-        .line_height(px(18.0))
-        .text_color(hsla(p.muted))
-        .child(
-            h_flex()
-                .items_start()
-                .gap(px(8.0))
-                .child(div().mt(px(2.0)).flex_shrink_0().child(settings_icon(
-                    ICON_ALERT_TRIANGLE,
-                    16.0,
-                    p.muted,
-                )))
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .gap(px(4.0))
-                        .child(
-                            div()
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(hsla(p.foreground))
-                                .child(notice_title(items)),
-                        )
-                        .child(div().child(notice_description(items)))
-                        .child(super::super::fields::notice::raw_details(
-                            p,
-                            "os-integration-handler-status",
-                            rows,
-                            store,
-                        )),
-                ),
-        )
+        .child(card)
+        .child(super::super::fields::notice::raw_details(
+            p,
+            "os-integration-handler-status",
+            rows,
+            store,
+        ))
         .into_any_element()
 }

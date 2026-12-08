@@ -15,10 +15,9 @@ use super::super::super::native_modal_kit::hsla;
 use super::super::catalog::SettingOption;
 use super::super::fields::notice::{is_service_unreachable, service_unreachable_state};
 use super::super::fields::{
-    ButtonVariant, FieldStates, FoldFrame, FoldRow, ListItemStatus, SettingsPage, settings_button,
-    settings_fold_row, settings_list_item, settings_list_item_wrapped,
-    settings_list_item_wrapped_with_status, settings_note_row, settings_section,
-    settings_segmented, static_note,
+    ButtonVariant, FieldStates, FoldFrame, FoldRow, ListItemStatus, RowCardTone, SettingsPage,
+    row_card, settings_button, settings_fold_row, settings_list_item, settings_list_item_wrapped,
+    settings_note_row, settings_section, settings_segmented, static_note, with_row_card,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::PageBlock;
@@ -288,7 +287,7 @@ impl SecurityTab {
             }
         };
         let open = self.log_open;
-        let mut rows = vec![settings_fold_row(
+        let fold = settings_fold_row(
             p,
             FoldRow {
                 id: "security-log-fold",
@@ -313,25 +312,22 @@ impl SecurityTab {
                 cx.notify();
             },
             cx,
-        )];
-        if let Some(check) = check.filter(|_| !intact) {
-            // Wrapped: what broke and what to do must be read whole.
-            rows.push(settings_list_item_wrapped_with_status(
-                p,
-                ListItemStatus::Warning,
-                "The activity log was changed",
-                div()
-                    .child(format!(
-                        "{} Something on this computer edited the log after Ghostex wrote it: check what happened before trusting the entries.",
-                        check
-                            .pointer("/problem/message")
-                            .and_then(Value::as_str)
-                            .unwrap_or("The chain is broken.")
-                    ))
-                    .into_any_element(),
-                None,
-            ));
-        }
+        );
+        // A broken chain is a card inside the fold row, folded or not, with no Dismiss: it is a
+        // security warning.
+        let card = check.filter(|_| !intact).map(|check| {
+            row_card("security-log-changed", RowCardTone::Warning, "The activity log was changed")
+                .body("Something on this computer edited the log after Ghostex wrote it. Check what happened before trusting the entries.")
+                .detail(Some(
+                    check
+                        .pointer("/problem/message")
+                        .and_then(Value::as_str)
+                        .unwrap_or("The chain is broken.")
+                        .to_string(),
+                ))
+                .render(p)
+        });
+        let mut rows = vec![with_row_card(fold, card)];
         if !open {
             return settings_section(p, "Activity log", Some(LOG_DESCRIPTION.into()), None, rows);
         }

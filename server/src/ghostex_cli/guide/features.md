@@ -3988,8 +3988,15 @@ yellow triangle and the Memory group names the accounts and projects. The notice
 Ghostex suggests turning memory off (old or wrong notes can steer agents off course and make runs
 hard to repeat) and that it also applies to the agent outside Ghostex; its Turn off button flips the
 switch off. A Claude settings file whose `env` sets `CLAUDE_CODE_DISABLE_AUTO_MEMORY` wins over the
-switch; the notice says so and shows no Turn off. Dismiss hides the notice and the triangle on that
-computer for good, even if memory stays on.
+switch; the notice says so and shows no Turn off. Dismiss folds the notice into a yellow i beside
+the switch and hides the agent row's triangle on that computer, even if memory stays on; click the i
+to see the notice again.
+
+Settings warnings: a warning or error about one setting shows as a card inside that setting's row,
+right under it, on the computer and the phone. A warning (something to fix, such as Memory is on or
+a missing API key) has Dismiss, which folds the card into a yellow i beside the setting's control;
+click (or tap) the i to see the card again. An error (a change that didn't save, a value that isn't
+valid) has no Dismiss and goes away when the next try works.
 
 Idle compaction and compact before sending: Claude Code compacts a long chat that has
 sat idle for about 54 minutes, just before its 1-hour prompt cache expires, so your next message
