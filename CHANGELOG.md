@@ -5,6 +5,10 @@
 - **Mention a whole folder with @:** the @ list now offers folders as well as files, each with a folder icon, and the folder your text names comes first when it ends in a slash. Picking one puts the folder in your message. On the computer, the web and the phone.
 - **DevTools opens beside the page:** Toggle DevTools in the browser's ⋯ menu, and Inspect element, now open DevTools on the right of the page in the same pane instead of in a separate window. Drag the line between them to resize, and choose Toggle DevTools again to close it.
 
+### 🍎 On the Mac
+
+- **The floating sidebar and chat's right edge line** now looks the same as the line around the work area, while it slides out and once it is open.
+
 ## 12.13.0 - 2026-12-08
 
 **Ghostex 12.13.0 is out.** Coordinators v2 arrives with work that tracks itself under In progress, the Inbox gets Snooze all, Mark all read and suggestion cards you can answer, the phone picks its own sound for approvals, questions and waits, the Mac's window buttons move back into the corner, Settings pages get clearer names, and you can now uninstall the built-in browser.
