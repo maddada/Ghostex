@@ -1,8 +1,17 @@
 //! Coordinators v2 rollout state, v1/v2 version pinning, one-time notice tracking, queued
-//! idle conversion, and blank v1 -> v2 coordinator creation.
+//! idle conversion, and one-step v1 -> v2 coordinator upgrade.
+//!
+//! CDXC:Coordinators 2026-12-09 DECISION:
+//! User moved from a v1 coordinator to v2 by starting v2, importing v1's open work (data only,
+//! never v1 instructions/playbook), telling v1 to stop taking new work and forward anything new to
+//! v2, and telling v2 to read only data from v1. `Upgrade to v2` and `ghostex coordinator upgrade`
+//! now run that full handover by default via `import::run_coordinator_import` (pass `--no-import`
+//! / `importWork: false` for a blank v2, or `--now` / `now: true` to convert immediately while
+//! busy). Goal, standing instructions, memory rules, and playbook overrides are never copied.
 //!
 //! CDXC:Coordinators 2026-12-07 DECISION:
-//! User: "no need for this: 'What would you like me to import from the v1 coordinator?' we just say a line in the short intro ... that tells the user he can ask for any aspect of the old session to be brought back", and "i don't know about importing the standing instructions, that seems excessive and might bring workarounds implemented for v1 to the v2 thread". A converted v2 coordinator starts fully blank (no goal, memory or standing instructions), there is no import page or import card, and its first reply line (`bring_back_line`, added by settings.rs `take_first_reply_line`) says it can bring back anything from the old one on request. Supersedes the import Live page and copied standing instructions of the 2026-12 v2 rollout. An `importPageId` saved by an older gxserver still loads and is ignored.
+//! Supersedes the earlier copied standing instructions of the 2026-12 v2 rollout; an
+//! `importPageId` saved by an older gxserver still loads and is ignored.
 //!
 //! All rollout state lives in SQLite `metadata` under `coordinatorV2Rollout` so existing v1
 //! coordinators stay on v1 without schema downgrade hazards. A new or promoted coordinator is
@@ -18,11 +27,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 use super::endpoint::session_title_of;
+use super::import::{run_coordinator_import, ImportOptions, OldCoordinatorNote};
 use super::main_coordinator::{main_coordinator_of, set_main_coordinator};
 use super::records::{
     list_coordinators, list_threads_for, now_iso, read_coordinator, sql_error, SessionKey,
 };
-use super::remote_threads::list_remote_threads_for;
+use super::remote_threads::{list_remote_threads_for, MovedRemoteThread};
 use super::state::{classify_thread_session, ThreadProgress, ThreadState};
 use super::versions::{first_release, latest_release, Release};
 use crate::agents::launch_plan::create_agent_session_params_for_project;
@@ -34,12 +44,81 @@ use crate::server::AppState;
 
 const ROLLOUT_METADATA_KEY: &str = "coordinatorV2Rollout";
 
+pub const CONVERT_COORDINATOR_TO_V2_ENDPOINT: &str = "/api/convertCoordinatorToV2";
+
 pub const COORDINATOR_V2_ROLLOUT_ENDPOINTS: &[&str] = &[
     "/api/readCoordinatorsV2Notice",
     "/api/dismissCoordinatorsV2Notice",
     "/api/openCoordinatorsV2NumbersPage",
-    "/api/convertCoordinatorToV2",
+    CONVERT_COORDINATOR_TO_V2_ENDPOINT,
 ];
+
+fn default_true() -> bool {
+    true
+}
+
+/// Options for upgrading a v1 coordinator to v2 via `/api/convertCoordinatorToV2`.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct UpgradeOptions {
+    /// Convert immediately even while the coordinator or an active helper thread is busy.
+    pub now: bool,
+    /// Import open work, threads, asks, Live pages, suggestions, and reminder memory notes from v1.
+    /// Goal, standing instructions, memory rules, and playbook overrides are never copied.
+    #[serde(default = "default_true")]
+    pub import_work: bool,
+    /// Also move unattached sleeping and reported-finished unresolved threads when importing.
+    pub include_sleeping: bool,
+    /// Leave sleeping threads behind when importing.
+    pub skip_sleeping: bool,
+    /// Skip publishing the import summary Live page on the new v2 coordinator.
+    pub no_page: bool,
+    /// Skip sending the stop-and-forward handover message to the old v1 coordinator.
+    pub no_note: bool,
+    /// Hold the new v2 coordinator's opening message in its input box instead of auto-sending.
+    pub hold_first_message: bool,
+}
+
+impl Default for UpgradeOptions {
+    fn default() -> Self {
+        Self {
+            now: false,
+            import_work: true,
+            include_sleeping: false,
+            skip_sleeping: false,
+            no_page: false,
+            no_note: false,
+            hold_first_message: false,
+        }
+    }
+}
+
+impl UpgradeOptions {
+    pub fn validate(&self) -> Result<(), DomainStateError> {
+        if self.include_sleeping && self.skip_sleeping {
+            return Err(DomainStateError::bad_request(
+                "Pass either includeSleeping or skipSleeping, not both.",
+            ));
+        }
+        Ok(())
+    }
+
+    fn is_default_queued(&self) -> bool {
+        self.import_work
+            && !self.include_sleeping
+            && !self.skip_sleeping
+            && !self.no_page
+            && !self.no_note
+            && !self.hold_first_message
+    }
+}
+
+/// Async side effects emitted once a v1 -> v2 upgrade writes its database changes.
+pub(crate) struct ConversionFollowup {
+    pub old_note: Option<OldCoordinatorNote>,
+    pub moved_remote_threads: Vec<MovedRemoteThread>,
+    pub old_global_ref: String,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CoordinatorVersion {
@@ -87,6 +166,12 @@ pub struct ConvertedOrigin {
     pub import_page_url: String,
     pub import_completed: bool,
     pub converted_at: String,
+    #[serde(default)]
+    pub imported_work: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub imported_summary: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub summary_page_url: String,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -97,6 +182,8 @@ struct RolloutStore {
     versions: BTreeMap<String, String>,
     #[serde(default)]
     queued: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    queued_options: BTreeMap<String, UpgradeOptions>,
     #[serde(default)]
     silenced: BTreeMap<String, String>,
     #[serde(default)]
@@ -189,6 +276,7 @@ pub(super) fn carry_rollout_records(
     changed |= move_map_entry(&mut store.versions, &from_key, &to_key);
     changed |= move_map_entry(&mut store.releases, &from_key, &to_key);
     changed |= move_map_entry(&mut store.queued, &from_key, &to_key);
+    changed |= move_map_entry(&mut store.queued_options, &from_key, &to_key);
     changed |= move_map_entry(&mut store.silenced, &from_key, &to_key);
     changed |= move_map_entry(&mut store.converted_to, &from_key, &to_key);
     changed |= move_map_entry(&mut store.converted_from, &from_key, &to_key);
@@ -542,8 +630,10 @@ pub fn queued_v2_upgrades(db: &Connection) -> Vec<SessionKey> {
 
 pub fn cancel_v2_upgrade(db: &Connection, key: &SessionKey) -> Result<bool, DomainStateError> {
     let mut store = read_store(db);
-    let removed = store.queued.remove(&map_key(key)).is_some();
-    if removed {
+    let key_str = map_key(key);
+    let removed = store.queued.remove(&key_str).is_some();
+    let removed_opts = store.queued_options.remove(&key_str).is_some();
+    if removed || removed_opts {
         write_store(db, &store)?;
     }
     Ok(removed)
@@ -564,9 +654,54 @@ fn clean_coordinator_title(raw: &str) -> String {
     }
 }
 
-/// The one line a converted v2 coordinator's first reply adds after the hello line: it can bring
-/// back anything from the old coordinator when asked, which is still open as a backup while it is.
-/// `None` for a coordinator that was not converted from v1.
+fn plural_count(count: u64, singular: &str, plural: &str) -> String {
+    if count == 1 {
+        format!("1 {singular}")
+    } else {
+        format!("{count} {plural}")
+    }
+}
+
+fn format_import_counts_summary(counts: &Value) -> String {
+    let mut parts = Vec::new();
+    let work_items = counts["workItems"].as_u64().unwrap_or(0);
+    if work_items > 0 {
+        parts.push(plural_count(work_items, "work item", "work items"));
+    }
+    let threads = counts["threads"].as_u64().unwrap_or(0);
+    if threads > 0 {
+        parts.push(plural_count(threads, "thread", "threads"));
+    }
+    let pings = counts["todos"].as_u64().unwrap_or(0) + counts["forms"].as_u64().unwrap_or(0);
+    if pings > 0 {
+        parts.push(plural_count(pings, "open ping", "open pings"));
+    }
+    let pages = counts["pages"].as_u64().unwrap_or(0);
+    if pages > 0 {
+        parts.push(plural_count(pages, "Live page", "Live pages"));
+    }
+    let coming = counts["comingPages"].as_u64().unwrap_or(0);
+    if coming > 0 {
+        parts.push(plural_count(coming, "coming page", "coming pages"));
+    }
+    let suggestions = counts["suggestions"].as_u64().unwrap_or(0);
+    if suggestions > 0 {
+        parts.push(plural_count(suggestions, "suggestion", "suggestions"));
+    }
+    let reminders = counts["reminders"].as_u64().unwrap_or(0);
+    if reminders > 0 {
+        parts.push(plural_count(reminders, "reminder", "reminders"));
+    }
+    let statuses = counts["statuses"].as_u64().unwrap_or(0);
+    if statuses > 0 {
+        parts.push(plural_count(statuses, "unread status", "unread statuses"));
+    }
+    parts.join(", ")
+}
+
+/// The one line a converted v2 coordinator's first reply adds after the hello line: summarizes
+/// whether open work already moved over without v1 instructions, and says it can pull facts or
+/// past chat from the old coordinator when asked. `None` for a coordinator not converted from v1.
 pub fn bring_back_line(
     db: &Connection,
     repository: &DomainRepository<'_>,
@@ -579,47 +714,170 @@ pub fn bring_back_line(
         .ok()
         .flatten()
         .is_some_and(|session| effective_lifecycle_state(&session) != "stopped");
-    Some(if backup_open {
-        format!(
-            "Ask me any time to bring back anything from your old coordinator (its goal, memory, standing instructions, open work or chat); it is still open as \"{}\".",
+    Some(
+        if origin.imported_work && !origin.imported_summary.is_empty() {
+            if backup_open {
+                format!(
+                "Your open work ({}) moved over without v1 instructions or playbook rules; ask me any time to pull facts or past chat from \"{}\".",
+                origin.imported_summary, origin.title
+            )
+            } else {
+                format!(
+                "Your open work ({}) moved over without v1 instructions or playbook rules; ask me any time to pull facts or past chat from your old coordinator.",
+                origin.imported_summary
+            )
+            }
+        } else if backup_open {
+            format!(
+            "I did not copy your old coordinator's v1 instructions or playbook rules; ask me any time to pull open work, threads, pages, or past chat facts from \"{}\".",
             origin.title
         )
-    } else {
-        "Ask me any time to bring back anything from your old coordinator (its goal, memory, standing instructions, open work or chat).".to_string()
-    })
-}
-
-fn build_blank_v2_first_request(old_title: &str, old_ref: &str) -> String {
-    format!(
-        "You replace the v1 coordinator \"{old_title}\" ({old_ref}), which stays open as a silenced backup. \
-         You start blank: nothing was copied from it, standing instructions included. \
-         Read your guide, run `ghostex coordinator status` and start your first reply with its First reply lines, then wait for the user. \
-         Bring something back from the old coordinator only when the user asks, and only what they name: \
-         its goal, memory and standing instructions are in `ghostex coordinator status memory --coordinator {old_ref}`, \
-         its open work in `ghostex work list --session {old_ref}`, and its chat in `ghostex read-session-chat {old_ref} --all --format text`."
+        } else {
+            "I did not copy your old coordinator's v1 instructions or playbook rules; ask me any time to pull open work, threads, pages, or past chat facts from your old coordinator.".to_string()
+        },
     )
 }
 
-/// Queues or immediately executes conversion of a v1 coordinator to a fresh blank v2 coordinator.
+fn build_v1_stop_and_forward_note(
+    clean_title: &str,
+    old_ref: &str,
+    new_ref: &str,
+    import_work: bool,
+    summary_bits: &str,
+    skipped_sleeping: u64,
+    import_error: Option<&str>,
+) -> String {
+    let sleeping_tail = if skipped_sleeping > 0 {
+        format!(
+            " {} left behind unless imported later with --include-sleeping.",
+            plural_count(
+                skipped_sleeping,
+                "unattached sleeping thread was",
+                "unattached sleeping threads were",
+            )
+        )
+    } else {
+        String::new()
+    };
+    let moved_sentence = if !import_work {
+        "Open work was not imported automatically (--no-import).".to_string()
+    } else if import_error.is_some() {
+        format!(
+            "Automatic import could not finish; the new v2 coordinator can pull open work with `ghostex coordinator import {old_ref}`."
+        )
+    } else if summary_bits.is_empty() {
+        format!("No open work needed moving.{sleeping_tail}")
+    } else {
+        format!("Your open work ({summary_bits}) moved there.{sleeping_tail}")
+    };
+    format!(
+        "Ghostex coordinator upgrade: you have been upgraded to v2 coordinator \"{clean_title}\" ({new_ref}). \
+         {moved_sentence} \
+         Stop taking new work here and do not start new threads. \
+         If any new request, message, or thread report arrives in this chat, forward it to {new_ref} with `ghostex agents send {new_ref} \"<message>\"` \
+         (pass task facts and data only; never forward your v1 playbook, standing instructions, memory rules, or how-to-work text). \
+         Your v1 goal, standing instructions, memory rules, and playbook overrides were intentionally not copied."
+    )
+}
+
+fn build_v2_upgrade_first_request(
+    backup_title: &str,
+    old_ref: &str,
+    import_work: bool,
+    summary_bits: &str,
+    skipped_sleeping: u64,
+    summary_page: Option<(&str, &str)>,
+    import_error: Option<&str>,
+    old_notified: bool,
+) -> String {
+    let backup_note = if old_notified {
+        format!(
+            "You replace the v1 coordinator \"{backup_title}\" ({old_ref}), which stays open as a silenced backup and has been told to stop taking new work and forward anything new to you."
+        )
+    } else {
+        format!(
+            "You replace the v1 coordinator \"{backup_title}\" ({old_ref}), which stays open as a silenced backup."
+        )
+    };
+    let import_note = if !import_work {
+        format!(
+            " You start without auto-import (--no-import): nothing was moved yet. Bring open work over any time with `ghostex coordinator import {old_ref}` (`--dry-run` to preview, `--include-sleeping` for sleeping threads)."
+        )
+    } else if let Some(err) = import_error {
+        format!(
+            " Automatic import from {old_ref} did not finish ({err}); run `ghostex coordinator import {old_ref}` to bring open work over."
+        )
+    } else if summary_bits.is_empty() {
+        let sleeping = if skipped_sleeping > 0 {
+            format!(
+                " {} stayed behind; import them with `ghostex coordinator import {old_ref} --include-sleeping` if asked.",
+                plural_count(
+                    skipped_sleeping,
+                    "unattached sleeping thread",
+                    "unattached sleeping threads",
+                )
+            )
+        } else {
+            String::new()
+        };
+        format!(" No open work needed moving from {old_ref}.{sleeping}")
+    } else {
+        let page_bit = match summary_page {
+            Some((title, url)) if !url.is_empty() => format!(
+                " Summary Live page: [{title}]({url}) (include this link in your first reply so the user can review everything that moved)."
+            ),
+            _ => String::new(),
+        };
+        let sleeping_bit = if skipped_sleeping > 0 {
+            format!(
+                " {} stayed behind; bring them with `ghostex coordinator import {old_ref} --include-sleeping` if asked.",
+                plural_count(
+                    skipped_sleeping,
+                    "unattached sleeping thread",
+                    "unattached sleeping threads",
+                )
+            )
+        } else {
+            String::new()
+        };
+        format!(" Open work already moved over: {summary_bits}.{page_bit}{sleeping_bit}")
+    };
+    format!(
+        "{backup_note}{import_note} \
+         Goal, standing instructions, memory rules, and playbook overrides from {old_ref} were NOT copied. \
+         Take ONLY data from v1 (open work, threads, Live pages, asks, suggestions, reminders, and factual history via `ghostex work list --session {old_ref}` or `ghostex read-session-chat {old_ref} --all --format text`). \
+         NEVER copy or adopt {old_ref}'s v1 playbook, standing instructions, memory rules, or any \"how to work\" text; follow only your v2 guide (`ghostex coordinator guide`). \
+         Read your guide, run `ghostex coordinator status` and start your first reply with its First reply lines, then wait for the user."
+    )
+}
+
+/// Queues or immediately executes upgrading a v1 coordinator to v2 (importing open work by default
+/// without copying v1 instructions, memory rules, or playbook overrides).
 pub(crate) fn request_v1_to_v2_conversion(
     state: &Arc<AppState>,
     db: &Connection,
     repository: &DomainRepository<'_>,
     key: &SessionKey,
     cancel: bool,
-) -> Result<Value, DomainStateError> {
+    options: &UpgradeOptions,
+) -> Result<(Value, Option<ConversionFollowup>), DomainStateError> {
     if cancel {
         let was_queued = cancel_v2_upgrade(db, key)?;
         for (pid, sid) in super::panel::refresh_coordinator_panels(db, repository) {
             crate::server::republish_session_chat(state, &pid, &sid);
         }
-        return Ok(json!({
-            "status": "cancelled",
-            "wasQueued": was_queued,
-            "projectId": key.0,
-            "sessionId": key.1,
-        }));
+        return Ok((
+            json!({
+                "status": "cancelled",
+                "wasQueued": was_queued,
+                "projectId": key.0,
+                "sessionId": key.1,
+            }),
+            None,
+        ));
     }
+
+    options.validate()?;
 
     let Some(_record) = read_coordinator(db, &key.0, &key.1)? else {
         return Err(DomainStateError::not_found(
@@ -636,48 +894,70 @@ pub(crate) fn request_v1_to_v2_conversion(
     let store = read_store(db);
     let key_str = map_key(key);
     if let Some(target) = store.converted_to.get(&key_str) {
-        return Ok(json!({
-            "status": "alreadyConverted",
-            "newProjectId": target.project_id,
-            "newSessionId": target.session_id,
-            "newSessionRef": target.global_ref,
-            "newTitle": target.title,
-        }));
+        return Ok((
+            json!({
+                "status": "alreadyConverted",
+                "newProjectId": target.project_id,
+                "newSessionId": target.session_id,
+                "newSessionRef": target.global_ref,
+                "newTitle": target.title,
+            }),
+            None,
+        ));
     }
     if store.versions.get(&key_str).map(String::as_str) == Some("v2") {
-        return Ok(json!({
-            "status": "alreadyV2",
-            "projectId": key.0,
-            "sessionId": key.1,
-        }));
+        return Ok((
+            json!({
+                "status": "alreadyV2",
+                "projectId": key.0,
+                "sessionId": key.1,
+            }),
+            None,
+        ));
     }
 
     let idle_info = coordinator_idle_state(db, repository, key);
-    if !idle_info.idle {
+    if !idle_info.idle && !options.now {
         let mut next = store;
-        let queued_at = next.queued.entry(key_str).or_insert_with(now_iso).clone();
+        let queued_at = next
+            .queued
+            .entry(key_str.clone())
+            .or_insert_with(now_iso)
+            .clone();
+        if options.is_default_queued() {
+            next.queued_options.remove(&key_str);
+        } else {
+            let mut saved = options.clone();
+            saved.now = false;
+            next.queued_options.insert(key_str, saved);
+        }
         write_store(db, &next)?;
         for (pid, sid) in super::panel::refresh_coordinator_panels(db, repository) {
             crate::server::republish_session_chat(state, &pid, &sid);
         }
-        return Ok(json!({
-            "status": "queued",
-            "queuedAt": queued_at,
-            "busyCoordinator": idle_info.busy_coordinator,
-            "busyThreadCount": idle_info.busy_threads.len(),
-            "busyThreads": idle_info
-                .busy_threads
-                .iter()
-                .map(|(pid, sid, title)| json!({
-                    "projectId": pid,
-                    "sessionId": sid,
-                    "title": title,
-                }))
-                .collect::<Vec<_>>(),
-        }));
+        return Ok((
+            json!({
+                "status": "queued",
+                "queuedAt": queued_at,
+                "busyCoordinator": idle_info.busy_coordinator,
+                "busyThreadCount": idle_info.busy_threads.len(),
+                "busyThreads": idle_info
+                    .busy_threads
+                    .iter()
+                    .map(|(pid, sid, title)| json!({
+                        "projectId": pid,
+                        "sessionId": sid,
+                        "title": title,
+                    }))
+                    .collect::<Vec<_>>(),
+            }),
+            None,
+        ));
     }
 
-    execute_v1_to_v2_conversion(state, db, repository, key)
+    let (result, followup) =
+        execute_v1_to_v2_conversion(state, db, repository, key, options, !idle_info.idle)?;
+    Ok((result, Some(followup)))
 }
 
 /// Runs all queued v1 -> v2 conversions whose coordinator and active awake helper threads are now
@@ -686,7 +966,7 @@ pub(crate) fn run_ready_queued_conversions(
     state: &Arc<AppState>,
     db: &Connection,
     repository: &DomainRepository<'_>,
-) -> Vec<Value> {
+) -> Vec<(Value, ConversionFollowup)> {
     let mut converted = Vec::new();
     for key in queued_v2_upgrades(db) {
         let store = read_store(db);
@@ -705,25 +985,39 @@ pub(crate) fn run_ready_queued_conversions(
         if !coordinator_idle_state(db, repository, &key).idle {
             continue;
         }
-        if let Ok(result) = execute_v1_to_v2_conversion(state, db, repository, &key) {
-            converted.push(result);
+        let options = store
+            .queued_options
+            .get(&key_str)
+            .cloned()
+            .unwrap_or_default();
+        if let Ok(outcome) =
+            execute_v1_to_v2_conversion(state, db, repository, &key, &options, false)
+        {
+            converted.push(outcome);
         }
     }
     converted
 }
 
-/// Executes an idle v1 -> v2 conversion:
-/// 1. Keeps the old v1 coordinator open as a backup, renames it with ` (v1 backup)`, silences it.
-/// 2. Creates a brand-new blank v2 coordinator (no chat handover, empty goal, memory and standing
-///    instructions), transferring the project's main coordinator label if needed.
-/// 3. Stages the new v2 coordinator's opening prompt, whose first reply offers to bring back
-///    anything from the old one (`bring_back_line`).
+/// Executes a v1 -> v2 coordinator upgrade:
+/// 1. Creates a fresh v2 coordinator (empty goal, memory, and standing instructions), transferring
+///    the project's main coordinator label if needed.
+/// 2. Persists rollout links, stamps v2 release, and silences the old v1 backup.
+/// 3. When `options.import_work` is true (default), moves open work, threads, asks, Live pages,
+///    coming pages, suggestions, and reminder memory notes via `run_coordinator_import` (data
+///    only; never v1 instructions, memory rules, or playbook overrides).
+/// 4. Keeps the old v1 coordinator open renamed `<title> (v1 backup)` and returns a stop-and-forward
+///    `OldCoordinatorNote` for async delivery (plus moved remote thread peer sync items).
+/// 5. Stages the new v2 coordinator's opening prompt with the data-only rule and summary page link.
 pub(crate) fn execute_v1_to_v2_conversion(
     state: &Arc<AppState>,
     db: &Connection,
     repository: &DomainRepository<'_>,
     old_key: &SessionKey,
-) -> Result<Value, DomainStateError> {
+    options: &UpgradeOptions,
+    forced_now: bool,
+) -> Result<(Value, ConversionFollowup), DomainStateError> {
+    options.validate()?;
     read_coordinator(db, &old_key.0, &old_key.1)?
         .ok_or_else(|| DomainStateError::not_found("That session is not a coordinator."))?;
     let old_session = repository
@@ -733,6 +1027,7 @@ pub(crate) fn execute_v1_to_v2_conversion(
         .get_project(&old_key.0)?
         .ok_or_else(|| DomainStateError::not_found("The coordinator's project does not exist."))?;
 
+    let old_was_running = effective_lifecycle_state(&old_session) == "running";
     let raw_old_title = session_title_of(&old_session);
     let clean_title = clean_coordinator_title(&raw_old_title);
     let backup_title = format!("{clean_title} (v1 backup)");
@@ -814,15 +1109,6 @@ pub(crate) fn execute_v1_to_v2_conversion(
     // Register the blank coordinator row (empty goal, memory and standing instructions).
     super::create::register_created_coordinator(db, &prepared_req, &created_session)?;
 
-    // Keep old v1 coordinator OPEN as backup (never close, archive, or put to sleep).
-    if raw_old_title != backup_title {
-        let mut old_update = Map::new();
-        old_update.insert("projectId".to_string(), json!(old_key.0));
-        old_update.insert("sessionId".to_string(), json!(old_key.1));
-        old_update.insert("title".to_string(), json!(backup_title));
-        let _ = repository.update_session(&old_update);
-    }
-
     // Transfer main coordinator status if old v1 held it.
     let mut changed_main: Vec<SessionKey> = Vec::new();
     if was_main {
@@ -835,7 +1121,7 @@ pub(crate) fn execute_v1_to_v2_conversion(
     let old_global_ref = crate::ids::create_global_session_ref(server_id, &old_key.0, &old_key.1);
     let new_global_ref = crate::ids::create_global_session_ref(server_id, &new_key.0, &new_key.1);
 
-    // Persist rollout links, silence old v1, clear queue.
+    // Persist rollout links, stamp v2 before import, silence old v1, clear queue.
     let converted_at = now_iso();
     let mut store = read_store(db);
     let old_map_key = map_key(old_key);
@@ -847,6 +1133,7 @@ pub(crate) fn execute_v1_to_v2_conversion(
         .releases
         .insert(new_map_key.clone(), new_release.to_string());
     store.queued.remove(&old_map_key);
+    store.queued_options.remove(&old_map_key);
     store
         .silenced
         .insert(old_map_key.clone(), converted_at.clone());
@@ -861,7 +1148,7 @@ pub(crate) fn execute_v1_to_v2_conversion(
         },
     );
     store.converted_from.insert(
-        new_map_key,
+        new_map_key.clone(),
         ConvertedOrigin {
             project_id: old_key.0.clone(),
             session_id: old_key.1.clone(),
@@ -874,14 +1161,113 @@ pub(crate) fn execute_v1_to_v2_conversion(
     write_store(db, &store)?;
     super::versions::report_upgraded(&created_session, old_release, new_release);
 
-    // Stage the new v2 coordinator's first role prompt (zero chat handover).
+    // Import open work from v1 before renaming the old session so the summary page shows its
+    // original title. Never copies goal, standing instructions, memory rules, or overrides.
+    let mut import_result: Option<Value> = None;
+    let mut import_error: Option<String> = None;
+    let mut summary_bits = String::new();
+    let mut skipped_sleeping = 0u64;
+    let mut summary_page_title = String::new();
+    let mut summary_page_url = String::new();
+    let mut moved_remote_threads: Vec<MovedRemoteThread> = Vec::new();
+    if options.import_work {
+        let import_opts = ImportOptions {
+            dry_run: false,
+            include_sleeping: options.include_sleeping,
+            skip_sleeping: options.skip_sleeping,
+            no_page: options.no_page,
+            no_note: true,
+        };
+        match run_coordinator_import(state, db, repository, old_key, &new_key, &import_opts) {
+            Ok((mut imp_value, _, remote_threads)) => {
+                summary_bits = format_import_counts_summary(&imp_value["counts"]);
+                skipped_sleeping = imp_value["counts"]["skippedSleepingThreads"]
+                    .as_u64()
+                    .unwrap_or(0);
+                if let Some(page) = imp_value["summaryPage"].as_object() {
+                    summary_page_title = page
+                        .get("title")
+                        .and_then(Value::as_str)
+                        .unwrap_or("Import summary")
+                        .to_string();
+                    summary_page_url = page
+                        .get("url")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_string();
+                }
+                if !options.no_note {
+                    imp_value["oldCoordinatorNotified"] = json!("pending");
+                }
+                let mut updated = read_store(db);
+                if let Some(origin) = updated.converted_from.get_mut(&new_map_key) {
+                    origin.imported_work = true;
+                    origin.imported_summary = summary_bits.clone();
+                    origin.summary_page_url = summary_page_url.clone();
+                    let _ = write_store(db, &updated);
+                }
+                import_result = Some(imp_value);
+                moved_remote_threads = remote_threads;
+            }
+            Err(err) => {
+                import_error = Some(err.message);
+            }
+        }
+    }
+
+    // Keep old v1 coordinator OPEN as backup (never close, archive, or put to sleep).
+    if raw_old_title != backup_title {
+        let mut old_update = Map::new();
+        old_update.insert("projectId".to_string(), json!(old_key.0));
+        old_update.insert("sessionId".to_string(), json!(old_key.1));
+        old_update.insert("title".to_string(), json!(backup_title));
+        let _ = repository.update_session(&old_update);
+    }
+
+    // Build one unified stop-and-forward handover message for the old v1 coordinator.
+    let old_note = if options.no_note {
+        None
+    } else {
+        Some(OldCoordinatorNote {
+            source_key: old_key.clone(),
+            source_running: old_was_running,
+            text: build_v1_stop_and_forward_note(
+                &clean_title,
+                &old_global_ref,
+                &new_global_ref,
+                options.import_work,
+                &summary_bits,
+                skipped_sleeping,
+                import_error.as_deref(),
+            ),
+            send_request_id: format!(
+                "coordinator-upgrade-{}-{}-{}",
+                old_key.1, new_key.1, converted_at
+            ),
+        })
+    };
+
+    // Stage the new v2 coordinator's opening prompt (data-only rule, never v1 instructions).
+    let summary_page_pair = (!summary_page_url.is_empty())
+        .then_some((summary_page_title.as_str(), summary_page_url.as_str()));
+    let first_request = build_v2_upgrade_first_request(
+        &backup_title,
+        &old_global_ref,
+        options.import_work,
+        &summary_bits,
+        skipped_sleeping,
+        summary_page_pair,
+        import_error.as_deref(),
+        old_note.is_some(),
+    );
     let mut role_params = prepared_req.clone();
     role_params.insert(
         "coordinator".to_string(),
         json!({
             "goal": "",
             "instructions": "",
-            "firstRequest": build_blank_v2_first_request(&backup_title, &old_global_ref),
+            "firstRequest": first_request,
+            "holdFirstMessage": options.hold_first_message,
         }),
     );
     let family =
@@ -910,7 +1296,7 @@ pub(crate) fn execute_v1_to_v2_conversion(
         );
     }
 
-    Ok(json!({
+    let mut result = json!({
         "status": "converted",
         "oldProjectId": old_key.0,
         "oldSessionId": old_key.1,
@@ -923,6 +1309,24 @@ pub(crate) fn execute_v1_to_v2_conversion(
         "newSessionRef": new_global_ref,
         "newTitle": clean_title,
         "version": "v2",
+        "release": new_release.to_string(),
         "wasMainTransferred": was_main,
-    }))
+        "forcedNow": forced_now,
+        "importWork": options.import_work,
+        "oldCoordinatorNotified": if options.no_note { "skipped" } else { "pending" },
+        "firstMessage": if options.hold_first_message { "waiting" } else { "queued" },
+    });
+    if let Some(imp) = import_result {
+        result["import"] = imp;
+    }
+    if let Some(err) = import_error {
+        result["importError"] = json!(err);
+    }
+
+    let followup = ConversionFollowup {
+        old_note,
+        moved_remote_threads,
+        old_global_ref,
+    };
+    Ok((result, followup))
 }

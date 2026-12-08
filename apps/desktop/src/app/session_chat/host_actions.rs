@@ -403,8 +403,8 @@ impl GhostexGpuiApp {
                                 .unwrap_or_default();
                             app.dispatch_gpui_workspace_action_toast(
                                 "info",
-                                "Coordinators v2 ready",
-                                "Your old v1 coordinator stays open as a silenced backup. Send all new work to v2 once open v1 items are done.",
+                                "Coordinator v2 ready",
+                                "Open work moved without v1 instructions. Your old v1 stays open as a silenced backup and forwards new work here.",
                                 cx,
                             );
                             if !new_pid.is_empty() && !new_sid.is_empty() {

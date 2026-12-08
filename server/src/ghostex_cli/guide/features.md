@@ -6102,9 +6102,17 @@ version of the Projects features in Cursor and Claude Code.
   v2, with work items, an Inbox for what needs you and Live pages for status;
   off, new coordinators start on v1. Coordinators you already have keep their
   version either way; while the switch is on, a v1 coordinator shows **Upgrade
-  to v2**, which starts a blank v2 coordinator and keeps the old one open as a
-  silenced backup; ask the new one to bring back anything from the old one
-  (its goal, memory, standing instructions, open work or chat). When an update brings a newer version of the same generation (2.1
+  to v2** (and from a terminal, `ghostex coordinator upgrade [<v1-ref>] [--now]`
+  works even when the switch is off). Upgrading starts a fresh v2 coordinator in
+  the same project, imports v1's open work (work items, active threads, asks,
+  pending/unread Live pages, coming pages, suggestions and reminder notes as
+  Later items) without copying v1's goal, standing instructions, memory rules or
+  playbook overrides, keeps the old v1 open as a silenced backup (`(v1 backup)`)
+  and sends it a note to stop taking new work and forward anything new to v2,
+  and instructs v2 to read only data from v1, never its v1 playbook. If v1 or an
+  active thread is working, the upgrade queues until idle (pass `--now` in the
+  CLI to run immediately, `--no-import` to start blank, or `--cancel` to drop a
+  queued upgrade). When an update brings a newer version of the same generation (2.1
   to 2.2), each coordinator gets a short "What changed" message the next time
   it is idle and moves to it by itself; a new generation (3.0) waits for you to
   press Upgrade. `ghostex coordinator status` shows the version each one is
@@ -6112,8 +6120,9 @@ version of the Projects features in Cursor and Claude Code.
   coordinatorUseV2 true`.
 - **A new coordinator's first message**: one line naming the models its threads
   use and where to change them, then it gets on with what you asked. There
-  are no setup steps. One moved to v2 with **Upgrade to v2** adds a line saying
-  it can bring back anything from your old coordinator.
+  are no setup steps. One moved to v2 with **Upgrade to v2** adds a line
+  confirming what moved (without v1 instructions or playbook rules) and offering
+  to look up facts or past chat from the old coordinator.
 - **Rules that change**: when Ghostex's playbook, your overrides or a
   coordinator's standing instructions change, a coordinator is reminded at
   the end of each turn until it reads them again, and the coordinator's next

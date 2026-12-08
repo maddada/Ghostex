@@ -1144,62 +1144,14 @@ pub(super) async fn route_sessions_http(
             )
         }
         "/api/convertCoordinatorToV2" => {
-            let state_clone = state.clone();
-            let caller_session: Option<(String, String)> = match &caller {
-                crate::security::Principal::Session {
-                    project_id,
-                    session_id,
-                    ..
-                } => Some((project_id.clone(), session_id.clone())),
-                _ => None,
-            };
-            handle_domain_http(
+            coordinator_runtime::handle_convert_coordinator_to_v2_http(
                 &state,
+                &caller,
                 endpoint.path,
                 request_id,
                 &body_json,
-                |repository, db, params, _| {
-                    if let Some((ref pid, ref sid)) = caller_session {
-                        if crate::coordinators::read_thread(db, pid, sid)?.is_some() {
-                            return Err(crate::domain::DomainStateError {
-                                code: "forbidden",
-                                message: "Worker threads cannot convert a coordinator to v2."
-                                    .to_string(),
-                            });
-                        }
-                    }
-                    let project_id = params
-                        .get("projectId")
-                        .and_then(Value::as_str)
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .ok_or_else(|| {
-                            crate::domain::DomainStateError::bad_request(
-                                "Converting a coordinator needs projectId and sessionId.",
-                            )
-                        })?
-                        .to_string();
-                    let session_id = params
-                        .get("sessionId")
-                        .and_then(Value::as_str)
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .ok_or_else(|| {
-                            crate::domain::DomainStateError::bad_request(
-                                "Converting a coordinator needs projectId and sessionId.",
-                            )
-                        })?
-                        .to_string();
-                    let cancel = params.get("cancel").and_then(Value::as_bool) == Some(true);
-                    crate::coordinators::request_v1_to_v2_conversion(
-                        &state_clone,
-                        db,
-                        repository,
-                        &(project_id, session_id),
-                        cancel,
-                    )
-                },
             )
+            .await
         }
         "/api/readCoordinatorPlaybook"
         | "/api/setCoordinatorPlaybook"

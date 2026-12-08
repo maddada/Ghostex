@@ -466,7 +466,7 @@ pub fn numbers_page_html() -> &'static str {
     <section class="cv2-section">
       <h2>Moving an existing coordinator to v2</h2>
       <p class="cv2-lead">
-        Existing coordinators stay on v1 until you decide to upgrade them. Click "Upgrade to v2" inside any v1 coordinator's chat toolbar whenever you are ready. If it or any active helper is busy, the upgrade queues automatically and runs the moment they go idle. Your old v1 coordinator stays open as a silenced backup, and your new v2 coordinator starts blank. Ask it any time to bring back anything from the old one.
+        Existing coordinators stay on v1 until you decide to upgrade them. Click "Upgrade to v2" inside any v1 coordinator's chat toolbar (or run <code>ghostex coordinator upgrade &lt;ref&gt; [--now]</code>) whenever you are ready. If it or any active helper is busy, the upgrade queues automatically and runs the moment they go idle. Ghostex starts a fresh v2 coordinator, moves v1's open work over without copying v1 standing instructions, memory rules, or playbook overrides, keeps your old v1 open as a silenced backup, and tells v1 to stop taking new work and forward anything new to v2.
       </p>
     </section>
   </gx-page>
