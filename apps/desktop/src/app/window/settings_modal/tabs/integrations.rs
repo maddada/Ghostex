@@ -35,6 +35,7 @@ use std::time::Duration;
 mod gemini_api;
 mod permissions;
 mod remote_machine;
+mod skill_agents;
 mod spaceo;
 mod tool_sections;
 mod tools;
@@ -375,6 +376,10 @@ impl IntegrationsTab {
                 let SettingsStoreEvent::HostPayload(kind) = event;
                 if kind == "ghostexCliStatus" {
                     page.loading = false;
+                    // An install, uninstall or Refresh here changes which agents see each skill.
+                    if page.shown_machine.is_none() && !page.remote.loading {
+                        page.load_remote_integrations(cx);
+                    }
                     cx.notify();
                 }
             },
@@ -1318,7 +1323,8 @@ impl IntegrationsTab {
             ));
         }
         controls.push(install);
-        integration_row(
+        let agent_lines = self.skill_agent_lines(p, skill, installed, cx);
+        let row = integration_row(
             p,
             &format!("skill-{}", skill.id),
             Some(if installed {
@@ -1342,7 +1348,12 @@ impl IntegrationsTab {
                 },
             },
             controls,
-        )
+        );
+        v_flex()
+            .w_full()
+            .child(row)
+            .children(agent_lines)
+            .into_any_element()
     }
 }
 
