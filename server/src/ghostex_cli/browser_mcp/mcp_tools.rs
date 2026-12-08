@@ -40,6 +40,7 @@ pub(super) fn browser_mcp_list_pages(state: &mut McpState) -> CliResult<Value> {
                     entry.insert("type".to_string(), defaulted(page, "type"));
                     entry.insert("url".to_string(), defaulted(page, "url"));
                     entry.insert("agentPage".to_string(), json!(own.agent_page));
+                    entry.insert("lent".to_string(), json!(own.lent));
                     entry.insert("front".to_string(), json!(own.front));
                     let selected =
                         state.selected_page_id.as_deref() == page.get("id").and_then(Value::as_str);

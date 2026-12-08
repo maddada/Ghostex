@@ -32,6 +32,7 @@ pub(crate) mod boosts;
 pub(crate) mod bot_feed;
 pub(crate) mod bot_projects;
 pub(crate) mod browser_agent_limits;
+pub(crate) mod browser_tab_lends;
 pub(crate) mod carry_on_compaction;
 pub(crate) mod chat_import;
 pub(crate) mod chat_item_quotes;

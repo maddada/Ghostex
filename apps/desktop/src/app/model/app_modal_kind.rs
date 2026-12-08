@@ -61,6 +61,8 @@ pub(crate) enum GpuiAppModalKind {
     NativeModeIntro,
     /// The one-time Coordinators v2 announcement modal (app/coordinators_v2_intro.rs).
     CoordinatorsV2Intro,
+    /// "Ghostex in one minute": the tour shown once after setup and from Help (app/ghostex_tour.rs).
+    GhostexTour,
     /// A GBot's Profile, Instructions and Memory, from its row (gbot_settings_modal_lifecycle.rs).
     GbotSettings,
     /// Import Team… and Export Team… from Main Hub's GBots heading (gbot_team_modal_lifecycle.rs).
@@ -149,6 +151,7 @@ impl GpuiAppModalKind {
             "newBot" => Some(Self::NewBot),
             "nativeModeIntro" => Some(Self::NativeModeIntro),
             "coordinatorsV2Intro" => Some(Self::CoordinatorsV2Intro),
+            "ghostexTour" => Some(Self::GhostexTour),
             "gbotSettings" => Some(Self::GbotSettings),
             "gbotTeam" => Some(Self::GbotTeam),
             "makeCoordinator" => Some(Self::MakeCoordinator),
@@ -211,6 +214,7 @@ impl GpuiAppModalKind {
             Self::NewBot => "newBot",
             Self::NativeModeIntro => "nativeModeIntro",
             Self::CoordinatorsV2Intro => "coordinatorsV2Intro",
+            Self::GhostexTour => "ghostexTour",
             Self::GbotSettings => "gbotSettings",
             Self::GbotTeam => "gbotTeam",
             Self::MakeCoordinator => "makeCoordinator",
@@ -270,6 +274,7 @@ impl GpuiAppModalKind {
             Self::NewBot => "Ghostex New Bot",
             Self::NativeModeIntro => "Ghostex Native Mode",
             Self::CoordinatorsV2Intro => "Meet Coordinators v2",
+            Self::GhostexTour => crate::app::window::GHOSTEX_TOUR_TITLE,
             Self::GbotSettings => "Ghostex GBot Settings",
             Self::GbotTeam => "Ghostex GBots Team",
             Self::MakeCoordinator => "Ghostex Make Coordinator",
@@ -473,6 +478,10 @@ impl GpuiAppModalKind {
                 px(crate::app::window::COORDINATORS_V2_INTRO_MODAL_WIDTH),
                 px(crate::app::window::COORDINATORS_V2_INTRO_MODAL_INITIAL_HEIGHT),
             ),
+            Self::GhostexTour => size(
+                px(crate::app::window::GHOSTEX_TOUR_MODAL_WIDTH),
+                px(crate::app::window::GHOSTEX_TOUR_MODAL_INITIAL_HEIGHT),
+            ),
             Self::GbotSettings => size(
                 px(crate::app::window::GBOT_SETTINGS_MODAL_WIDTH),
                 px(crate::app::window::GBOT_SETTINGS_MODAL_INITIAL_HEIGHT),
@@ -639,6 +648,7 @@ impl GpuiAppModalKind {
             | Self::NewBot
             | Self::NativeModeIntro
             | Self::CoordinatorsV2Intro
+            | Self::GhostexTour
             | Self::TerminalPasteConfirm
             | Self::CloseSessionsConfirm
             | Self::ChiefNewChat

@@ -123,11 +123,24 @@ impl SidebarUiWrite {
     }
 }
 
-/// The two connections, opened once and kept. A connection that errors is dropped, so the next
-/// call opens a fresh one rather than reusing a handle whose file was replaced.
+/// The read-only connection, opened once and kept. A connection that errors is dropped, so the
+/// next call opens a fresh one rather than reusing a handle whose file was replaced.
+///
+/// CDXC:Sidebar 2026-12-08 WHY:
+/// The read and write connections sit behind separate locks. They shared one `Mutex`, so a
+/// background write of a large blob (a 1.1 MB presentation or chat snapshot) held the lock the
+/// GPUI thread's one-second menu read and every other read waited on, and the window froze for
+/// 3.4 to 6.8 seconds (8 of 22 logged freezes). The file is in WAL mode, where a reader never waits
+/// for a writer, so only the lock was serialising them.
+fn read_connection() -> &'static Mutex<Option<Connection>> {
+    static READ: OnceLock<Mutex<Option<Connection>>> = OnceLock::new();
+    READ.get_or_init(|| Mutex::new(None))
+}
+
+/// The read-write connection and what is measured on it, behind their own lock
+/// ([`read_connection`] says why it is separate).
 #[derive(Default)]
-struct Connections {
-    read: Option<Connection>,
+struct WriteSide {
     write: Option<Connection>,
     /// The sizes the bounds were last measured against, and when.
     totals: Option<(Instant, Totals)>,
@@ -137,9 +150,9 @@ struct Connections {
     records: RecordUsage,
 }
 
-fn connections() -> &'static Mutex<Connections> {
-    static CONNECTIONS: OnceLock<Mutex<Connections>> = OnceLock::new();
-    CONNECTIONS.get_or_init(|| Mutex::new(Connections::default()))
+fn write_side() -> &'static Mutex<WriteSide> {
+    static WRITE: OnceLock<Mutex<WriteSide>> = OnceLock::new();
+    WRITE.get_or_init(|| Mutex::new(WriteSide::default()))
 }
 
 pub(super) fn client_storage_path() -> PathBuf {
@@ -166,16 +179,16 @@ fn machine_tab_key() -> String {
 /// read fresh (behind a short cache) rather than restored once, because either can change while
 /// the app runs (the keep-awake duration is written by the titlebar page).
 pub(super) fn read_menu_host_state() -> Result<(Option<String>, Option<i64>), &'static str> {
-    let mut held = connections()
+    let mut held = read_connection()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if held.read.is_none() {
-        held.read = Some(open(OpenFlags::SQLITE_OPEN_READ_ONLY)?);
+    if held.is_none() {
+        *held = Some(open(OpenFlags::SQLITE_OPEN_READ_ONLY)?);
     }
-    let connection = held.read.as_ref().expect("opened above");
+    let connection = held.as_ref().expect("opened above");
     let result = read_menu_host(connection);
     if result.is_err() {
-        held.read = None;
+        *held = None;
     }
     result
 }
@@ -204,16 +217,16 @@ fn read_menu_host(connection: &Connection) -> Result<(Option<String>, Option<i64
 /// Reads everything the sidebar state is seeded from. `Err` is a fixed word saying which step
 /// failed, never the database's own message, which can carry the file's path.
 pub(super) fn read_sidebar_ui_state() -> Result<StoredSidebarUi, &'static str> {
-    let mut held = connections()
+    let mut held = read_connection()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if held.read.is_none() {
-        held.read = Some(open(OpenFlags::SQLITE_OPEN_READ_ONLY)?);
+    if held.is_none() {
+        *held = Some(open(OpenFlags::SQLITE_OPEN_READ_ONLY)?);
     }
-    let connection = held.read.as_ref().expect("opened above");
+    let connection = held.as_ref().expect("opened above");
     let result = read_all(connection);
     if result.is_err() {
-        held.read = None;
+        *held = None;
     }
     result
 }
@@ -260,7 +273,7 @@ pub(super) fn write_sidebar_ui_state(
         return Ok(SidebarWriteReport::default());
     }
     let mut report = SidebarWriteReport::default();
-    let mut held = connections()
+    let mut held = write_side()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let held = &mut *held;
@@ -535,15 +548,15 @@ fn open(flags: OpenFlags) -> Result<Connection, &'static str> {
 pub(crate) fn with_read_connection<T>(
     read: impl FnOnce(&Connection) -> Result<T, &'static str>,
 ) -> Result<T, &'static str> {
-    let mut held = connections()
+    let mut held = read_connection()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if held.read.is_none() {
-        held.read = Some(open(OpenFlags::SQLITE_OPEN_READ_ONLY)?);
+    if held.is_none() {
+        *held = Some(open(OpenFlags::SQLITE_OPEN_READ_ONLY)?);
     }
-    let result = read(held.read.as_ref().expect("opened above"));
+    let result = read(held.as_ref().expect("opened above"));
     if result.is_err() {
-        held.read = None;
+        *held = None;
     }
     result
 }
@@ -568,7 +581,7 @@ pub(crate) fn with_write_connection<T>(
 pub(crate) fn with_records_write_connection<T>(
     write: impl FnOnce(&Connection, &mut RecordUsage) -> Result<T, &'static str>,
 ) -> Result<T, &'static str> {
-    let mut held = connections()
+    let mut held = write_side()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let held = &mut *held;
@@ -594,16 +607,16 @@ pub(crate) fn with_records_write_connection<T>(
 /// workspace session groups document (K4) is read and written through here so the connection pool,
 /// the busy timeout and the error vocabulary are the ones every other key already uses.
 pub(crate) fn read_preference_value(key: &str) -> Result<Option<String>, &'static str> {
-    let mut held = connections()
+    let mut held = read_connection()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if held.read.is_none() {
-        held.read = Some(open(OpenFlags::SQLITE_OPEN_READ_ONLY)?);
+    if held.is_none() {
+        *held = Some(open(OpenFlags::SQLITE_OPEN_READ_ONLY)?);
     }
-    let connection = held.read.as_ref().expect("opened above");
+    let connection = held.as_ref().expect("opened above");
     let result = read_preference(connection, key);
     if result.is_err() {
-        held.read = None;
+        *held = None;
     }
     result
 }
@@ -623,7 +636,7 @@ pub(crate) fn write_client_document_value(
     key: &str,
     raw: Option<&str>,
 ) -> Result<Option<&'static str>, &'static str> {
-    let mut held = connections()
+    let mut held = write_side()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let held = &mut *held;

@@ -151,6 +151,9 @@ pub struct GhostexGpuiApp {
     /// Per agent session, the Browser tab its last `ghostex browser open` opened, with the tab's
     /// project (browser_agent_pages.rs). Runtime only, like the pages it names.
     pub(crate) browser_agent_pages: HashMap<String, (String, BrowserTabId)>,
+    /// The Browser tabs the user lent to agent sessions (browser_tab_lend.rs). Runtime only, like
+    /// the pages they name.
+    pub(crate) browser_tab_lends: Vec<crate::app::browser_tab_lend::BrowserTabLend>,
     /// The tabs (by project) opened while their project was not on screen whose page CEF could not
     /// make at the time (CEF or the workspace profile still starting), made by
     /// `start_waiting_parked_browser_pages` once it can, whichever tab is in front by then. Kept
@@ -790,6 +793,9 @@ pub struct GhostexGpuiApp {
     pub(crate) command_tab_drag_active: bool,
     pub(crate) pending_command_tab_click: Option<CommandPanePendingTabClick>,
     pub(crate) browser_tab_drop_feedback: Option<BrowserDropFeedback>,
+    /// A sidebar session dragged over the browser (`session_pane_placement.rs`).
+    pub(crate) browser_session_drop_feedback:
+        Option<crate::app::session_pane_placement::BrowserSessionDropFeedback>,
     pub(crate) browser_tab_drag_active: bool,
     pub(crate) workspace_leaf_layout_bounds: HashMap<WorkspacePaneId, Bounds<Pixels>>,
     pub(crate) browser_leaf_layout_bounds: HashMap<BrowserPaneId, Bounds<Pixels>>,

@@ -312,7 +312,9 @@ view from the strip.
   the left, right, top or bottom edge of a pane (terminal or Session Chat); drop
   it in the middle of a pane to show it there instead. Dropped on a chat's
   chat box, the row is typed there as a link to the session instead of
-  splitting. Only sessions of the project on screen can go into its panes: a
+  splitting. Dropped on the browser in the side panel, the session goes into a
+  new pane at the right edge of the sessions, next to the browser, and the
+  browser stays open. Only sessions of the project on screen can go into its panes: a
   pane under a session from another project dims and says it can't split there. You can also press
   Option+Shift+D to move the focused session into a pane on the right. While the screen is split,
   the focused pane has a small bar along its top: click it for Close Pane (the
@@ -444,7 +446,14 @@ view from the strip.
   (Cmd+Shift+E) sends Open, Always and later agent pages to your default
   browser instead. The switch is Settings > Browser > Agents open pages in, and
   Always is Let agents open and switch pages without asking, which only you can
-  turn on. The phone's toast has the same switch and Always. Its tabs sit in the view panel's tab strip, in
+  turn on. The phone's toast has the same switch and Always.
+  **Lend to Agent** (the robot button in the Browser toolbar) hands the tab you
+  are looking at to one running agent on this computer: pick it from the list,
+  and that agent is told the tab and its browser tools drive it, signed in as
+  you. A row under the toolbar says which agent is using the tab, and **Take
+  back** ends it, after which the agent can no longer reach the tab. Each tab is
+  lent to one agent at a time, and each agent holds one lent tab. Without a lent
+  tab, an agent's tools reach only its own project's Browser tabs. Its tabs sit in the view panel's tab strip, in
   the same row as the view tabs, and stay there while you are in another view, so clicking one comes
   back to Browser with that tab in front. Each tab shows its page icon and
   title, closes with its own x or a middle click, and drags anywhere along the
@@ -467,7 +476,10 @@ view from the strip.
   **Open Externally** in the Browser toolbar (the box with an arrow, right after
   the address) opens the page in your system browser, and the toolbar's ⋯ menu
   has **History**, **Page Size**, **Toggle DevTools** and the page appearance
-  (System, Light or Dark). The appearance is what pages are told you prefer, and
+  (Match Ghostex, System, Light or Dark). Match Ghostex, the default, asks pages
+  for their dark look while Ghostex is dark and their light look while it is
+  light; System follows the computer's setting instead. A site with no dark look
+  of its own stays light. The appearance is what pages are told you prefer, and
   it also colours a page that sets no background of its own: in Dark such a page
   loads dark (#121212) and gets light text (or white under it when its own text is
   dark), in Light it is white with dark text as in any browser. A site that sets
@@ -3129,7 +3141,8 @@ Options, a Live page of real options side by side with a question for each kind 
 Map it, Ask me in a form), Actions (Browser use, where the agent works on
 websites in your own signed-in Chrome with OpenCode Browse, which you install yourself (see
 OpenCode Browse below); Computer use, where it drives your desktop apps itself with Cua
-Driver; Embedded Browser use, where it drives pages in Ghostex's own browser; Fix and prove, where the agent reproduces
+Driver (it reads the screen for each step, often with a screenshot, so it uses many more tokens
+than usual); Embedded Browser use, where it drives pages in Ghostex's own browser; Fix and prove, where the agent reproduces
 the problem first, then shows the same screenshot or test passing after its fix (it took the
 place of Show screenshots, whose pill still works); Second opinion, where an agent on another
 model checks the answer and, when code changed, reviews the diff), Work (Triage,
@@ -5674,13 +5687,17 @@ version of the Projects features in Cursor and Claude Code.
   gray number of their own (left out first when the bar is short). Open, the
   header shows only **Inbox**, since each section counts itself. **Catch up**,
   the first row of the open Inbox (and the first item of the header's **⋯** menu
-  while it is folded), goes through everything one at a time: each status as a card with its
-  thread, its picture, its title and when it was sent; press → or **Read** (swipe
-  right on the phone) to read it, ← or **Later** (swipe left) to keep it in the
-  Inbox, **Undo** (Z) takes back the last one, and Enter opens the page. After the
-  statuses a card says how many asks wait, with **Go to the asks** and **Stop
-  here**; each ask then opens full size with a thin Catch up strip (**Later**,
-  **Stop**), and answering it moves on to the next. **All caught up** lists what
+  while it is folded), goes through everything one at a time in a card centered
+  over the window (the whole screen on the phone). Along its top a strip shows the
+  cards still to come, the current one marked; click one to jump to it. Each status
+  shows its Live page itself, to read and scroll right there (on the phone, tap
+  **Open page**); press → or **Read** (swipe right on the phone) to read it, ← or
+  **Later** (swipe left) to keep it in the Inbox, **Undo** (Z) takes back the last
+  one, and Enter (**Pop out**) opens the page in its own window. After the statuses
+  a card says how many asks wait, with **Go to the asks** and **Stop here**; an ask
+  that is a Live page shows inside the same card to answer there, any other ask
+  opens full size with a thin Catch up strip (**Later**, **Stop**), and answering
+  it moves on to the next. Escape or a click outside the card closes Catch up. **All caught up** lists what
   you kept for later and closes itself after two seconds. Under Statuses,
   **In progress** with its count lists the work running now and the Live pages you
   asked for that are not ready yet (a Live page carries a **Page** tag): click it (tap it on the phone) for each page's title, what you asked
@@ -9963,7 +9980,12 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   Installing it also installs Trycua's cua-driver skill (`cua-driver skills
   install`), which agents read for pages in Chrome, Edge or an Electron app
   and for desktop apps (type `/cua-driver`); if that skill is missing, the row
-  shows an Install skill button.
+  shows an Install skill button. No keyword starts it on its own: in a chat,
+  add the Computer use Boost to the message (or type * and pick it), then say
+  what to do; the row says this too. It reads the screen, often with a
+  screenshot, to choose and check each step, so it uses many more tokens than
+  usual. For a website, the Browser use and Embedded Browser use Boosts read
+  the page as text and usually cost less.
   Every update of the driver (this row, the Updates page, Update all or an
   automatic update) also refreshes the cua-driver skill to match the new
   driver while any agent still has it, fetching it again if an earlier

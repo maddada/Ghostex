@@ -113,6 +113,10 @@ mod gbot_settings_modal;
 mod gbot_team_demo;
 #[path = "../app/window/gbot_team_modal/mod.rs"]
 mod gbot_team_modal;
+#[path = "native_modal_demo/ghostex_tour.rs"]
+mod ghostex_tour_demo;
+#[path = "../app/window/ghostex_tour_modal.rs"]
+mod ghostex_tour_modal;
 #[path = "native_modal_demo/header_more.rs"]
 mod header_more_demo;
 #[path = "native_modal_demo/missing_project_folder.rs"]
@@ -1014,6 +1018,7 @@ fn open_demo(demo: &DemoEnv, cx: &mut App) -> bool {
         "new-gbot" => new_gbot_demo::open(&demo, cx),
         "new-bot" => new_bot_demo::open(&demo, cx),
         "native-mode-intro" => native_mode_intro_demo::open(&demo, cx),
+        "ghostex-tour" => ghostex_tour_demo::open(&demo, cx),
         "close-buttons" => close_buttons_demo::open(&demo, cx),
         "browser-route-icon" => browser_route_icon_demo::open(&demo, cx),
         "page-window-band" => page_window_band_demo::open(&demo, cx),

@@ -105,6 +105,17 @@ pub struct ChatPill {
     /// the same with `false`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub collapsed: Option<bool>,
+    /// What the pill is for, in a plain sentence: the desktop's hover text and the line at the top
+    /// of the phone's sheet for it. Empty for a pill with nothing to explain; a renderer that does
+    /// not know the field keeps its old tooltip.
+    ///
+    /// CDXC:ExplainGhostex 2026-12-08 DECISION:
+    /// The user picked "Hover text and a one-page tour" on the explain-the-app page: new users met
+    /// Autopilot, Boost and the other chat-box pills with no word on what they do. Each of them
+    /// (Autopilot, Workers, Resources, Subagents, Background; Boost's is in `extras::boosts`)
+    /// says what it does on hover, and the phone shows the same line at the top of its sheet.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub hint: String,
 }
 
 /// One status dot inside a pill: its tone and the count after it.

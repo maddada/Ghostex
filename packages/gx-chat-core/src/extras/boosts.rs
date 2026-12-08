@@ -188,7 +188,7 @@ pub const BOOSTS: [Boost; 22] = [
         label: "Computer use",
         icon: "titlebar/device-desktop.svg",
         category: "do",
-        description: "The agent drives your desktop apps with Cua Driver, and shows what it did.",
+        description: "The agent drives your desktop apps with Cua Driver and shows what it did. It uses many tokens.",
         preview: "app",
         prompt: "Do this by driving the desktop apps on my computer yourself with Cua Driver. Read the cua-driver skill first and follow it (if it isn't installed, `ghostex computer-use install-skill` adds it), then show me what you did with a screenshot.",
     },
@@ -754,6 +754,10 @@ pub fn read_for_picker(state: &mut ChatState) -> Option<Effect> {
     Some(read(state, request_id, json!({ "op": "list" })))
 }
 
+/// What the Boost pill is for: its hover text on the desktop and the line at the top of the
+/// phone's Boosts sheet.
+pub const MENU_PILL_HINT: &str = "Boosts add a one-click extra to your next message: a Live page, a chart, a browser run and more. Type * to pick one.";
+
 /// Takes gxserver's `{boosts: [{id, prompt, edited}], custom: [...], on, hintSeen}`.
 fn apply_answer(state: &mut ChatState, result: &Value) {
     let boosts = &mut state.extras.boosts;
@@ -1010,7 +1014,8 @@ pub const BOOST_PILL: &str = "boost";
 
 /// The `boosts` document key: `null` while there are no Boosts here (an older gxserver, no answer
 /// yet, or Boosts switched off), else `{pill, tabs, tab, list, hint}`:
-/// - `pill`: the strip's Boost pill (`label`, `ariaLabel`, `active` while the draft has a Boost).
+/// - `pill`: the strip's Boost pill (`label`, `ariaLabel`, `hint`, `active` while the draft has a
+///   Boost).
 /// - `tabs`: `[{id, label, count}]`, Custom only once the user has a Boost of their own; `tab`
 ///   the open one.
 /// - `list`: every Boost with `id`, `label`, `iconPath`, `category`, `description`, `preview`,
@@ -1066,6 +1071,9 @@ pub fn document(state: &ChatState, allow_hint: bool) -> Value {
             "id": BOOST_PILL,
             "label": "Boost",
             "ariaLabel": "Boosts: add one to your message",
+            // The hover text and the line atop the phone's Boosts sheet (CDXC:ExplainGhostex
+            // 2026-12-08 in document/panels.rs).
+            "hint": MENU_PILL_HINT,
             "active": !in_draft.is_empty(),
         },
         "tabs": tabs,
