@@ -304,8 +304,8 @@ impl Render for GhostexGpuiApp {
         } else {
             None
         };
-        // A floating panel joined to the rail is open: the corner under the lights takes its colour
-        // (`floating_panel_lights_corner_fill`).
+        // A floating panel joined to the rail is open: the card's tab under the lights takes its
+        // colour (`floating_panel_lights_corner_fill`); the rail's column keeps the rail's.
         let panel_corner_fill = card_notch.and(self.floating_panel_lights_corner_fill());
         // Read before the header and the floating sidebar lay out from `window_controls_shown`.
         self.main_window_fullscreen = window.is_fullscreen();
@@ -762,7 +762,6 @@ impl Render for GhostexGpuiApp {
                                 notch,
                                 panel_corner_fill.unwrap_or_else(work_area_card_notch_tab_color),
                                 work_area_frame_border_color(),
-                                panel_corner_fill.is_some(),
                             ))
                         })
                     })
