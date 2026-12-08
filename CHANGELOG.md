@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Executor Install and clearer Connectors descriptions:** Settings > Connectors now accepts the app's owner session for Executor Install, sign-in, sign-out and connector rules, and the Executor and Composio sections each say plainly what they are for.
+
 ## 12.13.0 - 2026-12-08
 
 **Ghostex 12.13.0 is out.** Coordinators v2 arrives with work that tracks itself under In progress, the Inbox gets Snooze all, Mark all read and suggestion cards you can answer, the phone picks its own sound for approvals, questions and waits, the Mac's window buttons move back into the corner, Settings pages get clearer names, and you can now uninstall the built-in browser.

@@ -334,7 +334,10 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                 }
                 if matches!(
                     path.as_str(),
-                    "/api/readSettingsSync" | "/api/setSettingsSyncPrimary" | "/api/autopilot"
+                    "/api/readSettingsSync"
+                        | "/api/setSettingsSyncPrimary"
+                        | "/api/autopilot"
+                        | "/api/readConnectors"
                 ) && std::env::var_os("GHOSTEX_NATIVE_MODAL_DEMO_LOCAL_ENV").is_some()
                 {
                     let background = cx.background_executor().clone();
