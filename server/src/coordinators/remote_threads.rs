@@ -187,6 +187,14 @@ pub fn link_remote_thread(
             WHEN coordinator_remote_threads.coordinatorProjectId = excluded.coordinatorProjectId
              AND coordinator_remote_threads.coordinatorSessionId = excluded.coordinatorSessionId
             THEN coordinator_remote_threads.resolvedAt ELSE NULL END,
+          closedWithCoordinatorAt = CASE
+            WHEN coordinator_remote_threads.coordinatorProjectId = excluded.coordinatorProjectId
+             AND coordinator_remote_threads.coordinatorSessionId = excluded.coordinatorSessionId
+            THEN coordinator_remote_threads.closedWithCoordinatorAt ELSE NULL END,
+          reportedPromptKey = CASE
+            WHEN coordinator_remote_threads.coordinatorProjectId = excluded.coordinatorProjectId
+             AND coordinator_remote_threads.coordinatorSessionId = excluded.coordinatorSessionId
+            THEN coordinator_remote_threads.reportedPromptKey ELSE NULL END,
           coordinatorProjectId = excluded.coordinatorProjectId,
           coordinatorSessionId = excluded.coordinatorSessionId,
           updatedAt = excluded.updatedAt

@@ -990,6 +990,7 @@ fn coordinator_refusal(
         | "/api/setCoordinatorPlaybook"
         | "/api/promoteCoordinator"
         | "/api/convertCoordinatorToV2"
+        | "/api/importCoordinatorWork"
         | "/api/tellCoordinatorReread"
         | "/api/coordinatorWork"
         | "/api/coordinatorBoard" => ("projectId", "sessionId"),

@@ -157,6 +157,7 @@ pub(crate) fn handle_publish_visual_page_http(
 }
 
 /// Why [`publish_page`] did not store the page.
+#[derive(Debug)]
 pub(crate) enum PublishError {
     /// One of its question tags already belongs to another question in that chat.
     Refused(String),
@@ -521,6 +522,86 @@ fn rewrite_question_tags_if_needed(
             );
     }
     (out, assigned)
+}
+
+/// Rewrites colliding `<gx-question tag="Q<old>">` attributes (and matching `data-question`) on a
+/// stored page using `remap` (`UPPER_OLD -> UPPER_NEW`), saving atomically via `replace_page_html`
+/// so the question parser's `(len, mtime)` cache invalidates immediately.
+pub(crate) fn rewrite_stored_page_tags(
+    gxserver_state_dir: &std::path::Path,
+    id: &str,
+    remap: &std::collections::HashMap<String, String>,
+) -> Result<bool, String> {
+    if remap.is_empty() {
+        return Ok(false);
+    }
+    let Some(bytes) = super::store::read_page(gxserver_state_dir, id) else {
+        return Ok(false);
+    };
+    let html = String::from_utf8(bytes).map_err(|err| err.to_string())?;
+    let mut out = String::with_capacity(html.len() + 32);
+    let mut cursor = 0;
+    let mut applied: Vec<(String, String)> = Vec::new();
+    while let Some(rel) = html[cursor..].find("<gx-question") {
+        let start = cursor + rel;
+        let after = html.as_bytes().get(start + "<gx-question".len()).copied();
+        if !matches!(after, Some(b' ' | b'\t' | b'\n' | b'\r' | b'>')) {
+            out.push_str(&html[cursor..start + "<gx-question".len()]);
+            cursor = start + "<gx-question".len();
+            continue;
+        }
+        let Some(gt_rel) = html[start..].find('>') else {
+            break;
+        };
+        let end = start + gt_rel + 1;
+        out.push_str(&html[cursor..start]);
+        let tag_str = &html[start..end];
+        let mut replaced = tag_str.to_string();
+        if let Some((old_val, val_start, val_end)) = find_tag_attr_value(tag_str) {
+            let trimmed = old_val.trim();
+            let upper = trimmed.to_ascii_uppercase();
+            if let Some(new_tag) = remap.get(&upper) {
+                if !new_tag.eq_ignore_ascii_case(trimmed) {
+                    replaced = format!(
+                        "{}{}{}",
+                        &tag_str[..val_start],
+                        new_tag,
+                        &tag_str[val_end..]
+                    );
+                    applied.push((trimmed.to_string(), new_tag.clone()));
+                }
+            }
+        }
+        out.push_str(&replaced);
+        cursor = end;
+    }
+    if applied.is_empty() {
+        return Ok(false);
+    }
+    out.push_str(&html[cursor..]);
+    for (old_tag, new_tag) in applied {
+        out = out
+            .replace(
+                &format!("data-question=\"{old_tag}\""),
+                &format!("data-question=\"{new_tag}\""),
+            )
+            .replace(
+                &format!("data-question='{old_tag}'"),
+                &format!("data-question='{new_tag}'"),
+            );
+    }
+    let mtime = super::store::read_record(gxserver_state_dir, id)
+        .and_then(|rec| rec.get("sourceModifiedMs").and_then(Value::as_u64));
+    super::store::replace_page_html(gxserver_state_dir, id, &out, mtime).map_err(
+        |err| match err {
+            super::store::StoreAnswersError::NotFound => "page not found".to_string(),
+            super::store::StoreAnswersError::AlreadyAnswered(at) => {
+                format!("already answered at {at}")
+            }
+            super::store::StoreAnswersError::Io(io) => io.to_string(),
+        },
+    )?;
+    Ok(true)
 }
 
 fn has_question_without_tag(html: &str) -> bool {

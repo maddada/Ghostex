@@ -83,8 +83,8 @@ pub(crate) use prepare::PAGE_CONTENT_SECURITY_POLICY;
 pub(crate) use prepare::{page_too_large, prepare_page};
 pub(crate) use publish::{
     handle_publish_visual_page_http, publish_page, publish_system_page, published_page_summary,
-    visual_block_for_published_page, PUBLISH_VISUAL_PAGE_BODY_LIMIT_BYTES,
-    PUBLISH_VISUAL_PAGE_ENDPOINT,
+    rewrite_stored_page_tags, visual_block_for_published_page,
+    PUBLISH_VISUAL_PAGE_BODY_LIMIT_BYTES, PUBLISH_VISUAL_PAGE_ENDPOINT,
 };
 pub(crate) use questions::{
     page_answered, page_overview, page_question_counts, page_questions, page_title,
@@ -104,8 +104,9 @@ pub(crate) use source::{
 };
 pub(crate) use status_page::{inline_markdown, render_status_page, StatusPage};
 pub(crate) use store::{
-    page_exists as page_is_stored, page_from_thread, page_source_path, prune_old_pages,
-    source_key_of, VISUAL_PAGE_MAX_BYTES,
+    page_exists as page_is_stored, page_from_thread, page_session_ref, page_source_path,
+    prune_old_pages, read_import_page_record, repoint_page_session, source_key_of,
+    ImportPageRecord, VISUAL_PAGE_MAX_BYTES,
 };
 pub(crate) use thumbnail::{
     handle_read_http as handle_read_visual_page_thumbnail_http,

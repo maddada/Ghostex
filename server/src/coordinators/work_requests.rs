@@ -11,7 +11,8 @@ use serde_json::{json, Value};
 
 use super::records::{now_iso, read_coordinator, sql_error, SessionKey};
 use super::work::{
-    item_number_of, list_work_items, next_item_number, write_work_item, WorkEvent, WorkItem,
+    item_number_of, list_work_items, next_item_number, withdraw_open_asks, write_work_item,
+    WorkEvent, WorkItem, HISTORY_KEEP,
 };
 use crate::domain::DomainStateError;
 
@@ -933,9 +934,80 @@ pub fn search_items_and_archive(
     })
 }
 
+/// Shared Q-tag conflict tracker passed across work-item, to-do, and Live page moves so a tag
+/// stays unchanged when free on the destination and remaps consistently everywhere when colliding.
+/// Tags already accepted in the same batch (`assigned`) return their accepted name on repeat
+/// lookups (for example when a mirrored chat ask and its Live page share `Q10`).
+#[derive(Debug, Default)]
+pub struct TransferTagState {
+    pub taken: HashSet<String>,
+    pub floor: u64,
+    pub remap: HashMap<String, String>,
+    assigned: HashMap<String, String>,
+}
+
+impl TransferTagState {
+    /// Parses `Q12` / `q12` into `12`.
+    pub fn parse_q_number(tag: &str) -> Option<u64> {
+        tag.trim()
+            .strip_prefix(['Q', 'q'])
+            .filter(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()))
+            .and_then(|d| d.parse().ok())
+    }
+
+    /// Reserves `tag` on the destination: keeps it verbatim when free (or already accepted in this
+    /// batch), or assigns a single fresh `Q<n>` above `floor` when it collides with a pre-existing
+    /// destination tag.
+    pub fn assign(&mut self, raw: &str) -> String {
+        let trimmed = raw.trim();
+        let Some(num) = Self::parse_q_number(trimmed) else {
+            return trimmed.to_string();
+        };
+        let upper = format!("Q{num}");
+        if let Some(existing) = self.assigned.get(&upper) {
+            return existing.clone();
+        }
+        if !self.taken.contains(&upper) {
+            self.taken.insert(upper.clone());
+            self.assigned.insert(upper.clone(), upper.clone());
+            self.floor = self.floor.max(num);
+            return upper;
+        }
+        loop {
+            self.floor = self.floor.saturating_add(1);
+            let candidate = format!("Q{}", self.floor);
+            if !self.taken.contains(&candidate) {
+                self.taken.insert(candidate.clone());
+                self.assigned.insert(upper.clone(), candidate.clone());
+                self.remap.insert(upper, candidate.clone());
+                return candidate;
+            }
+        }
+    }
+}
+
+/// Summary returned by [`transfer_items_with_options`], including number mapping for callers such
+/// as `coordinator import` that also remap thread references and status cards.
+#[derive(Debug, Default)]
+pub struct TransferOutcome {
+    pub transferred: Vec<Value>,
+    pub num_map: HashMap<i64, i64>,
+    pub request_map: HashMap<i64, i64>,
+    pub attached_threads: HashSet<(String, String, String)>,
+}
+
+fn push_bounded_history(history: &mut Vec<WorkEvent>, event: WorkEvent) {
+    history.push(event);
+    if history.len() > HISTORY_KEEP {
+        let drop_count = history.len() - HISTORY_KEEP;
+        history.drain(..drop_count);
+    }
+}
+
 /// Transfers real `WorkItem` rows (with waits, steps, links, requests, asks, and threads) from
 /// `source_key` to `dest_key` during a coordinator handover. Source items are marked dropped with
-/// waits cleared and a transfer audit event so they never duplicate or resurface as delivered.
+/// waits cleared, open asks withdrawn, threads detached, and a transfer audit event so they never
+/// duplicate or resurface as delivered.
 pub fn transfer_items(
     db: &Connection,
     source_key: &SessionKey,
@@ -944,21 +1016,79 @@ pub fn transfer_items(
     all_open: bool,
     now: &str,
 ) -> Result<Value, DomainStateError> {
+    let mut tag_state = TransferTagState::default();
+    for item in list_work_items(db, dest_key)? {
+        for ask in &item.asks {
+            if let Some(num) = TransferTagState::parse_q_number(&ask.tag) {
+                tag_state.taken.insert(format!("Q{num}"));
+                tag_state.floor = tag_state.floor.max(num);
+            }
+        }
+    }
+    for todo_tag in crate::session_needs_you::todo_tags(db, dest_key) {
+        if let Some(num) = TransferTagState::parse_q_number(&todo_tag) {
+            tag_state.taken.insert(format!("Q{num}"));
+            tag_state.floor = tag_state.floor.max(num);
+        }
+    }
+    tag_state.floor = tag_state
+        .floor
+        .max(crate::session_needs_you::highest_tag(db, dest_key));
+    let outcome = transfer_items_with_options(
+        db,
+        source_key,
+        dest_key,
+        refs,
+        all_open,
+        false,
+        &mut tag_state,
+        now,
+    )?;
+    if !outcome.transferred.is_empty() && tag_state.floor > 0 {
+        let _ = crate::session_needs_you::hold_tags(db, dest_key, tag_state.floor);
+    }
+    Ok(json!({
+        "from": source_key.1,
+        "to": dest_key.1,
+        "transferred": outcome.transferred,
+    }))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn transfer_items_with_options(
+    db: &Connection,
+    source_key: &SessionKey,
+    dest_key: &SessionKey,
+    refs: &[String],
+    all_open: bool,
+    dry_run: bool,
+    tag_state: &mut TransferTagState,
+    now: &str,
+) -> Result<TransferOutcome, DomainStateError> {
     if source_key == dest_key {
         return Err(bad(
             "Source and destination coordinators are the same session.",
         ));
     }
     let source_items = list_work_items(db, source_key)?;
+    let source_by_num: HashMap<i64, &WorkItem> = source_items
+        .iter()
+        .map(|item| (item.number, item))
+        .collect();
     let selected: Vec<WorkItem> = if all_open {
         source_items
-            .into_iter()
+            .iter()
             .filter(|item| {
-                item.dropped_at.is_none()
-                    && item.finished_at.is_none()
-                    && item.status != "finished"
-                    && !item.for_thread
+                if item.dropped_at.is_some() {
+                    return false;
+                }
+                let has_open_ask = item.asks.iter().any(|ask| ask.is_open());
+                if item.for_thread && !has_open_ask {
+                    return false;
+                }
+                (item.finished_at.is_none() && item.status != "finished") || has_open_ask
             })
+            .cloned()
             .collect()
     } else {
         if refs.is_empty() {
@@ -970,16 +1100,12 @@ pub fn transfer_items(
         for raw in refs {
             let num = item_number_of(raw)
                 .ok_or_else(|| bad(format!("{raw} is not a work item reference (W<n>).")))?;
-            let found = source_items
-                .iter()
-                .find(|item| item.number == num)
-                .cloned()
-                .ok_or_else(|| {
-                    bad(format!(
-                        "Source coordinator {} has no item W{num}.",
-                        source_key.1
-                    ))
-                })?;
+            let found = source_by_num.get(&num).copied().cloned().ok_or_else(|| {
+                bad(format!(
+                    "Source coordinator {} has no item W{num}.",
+                    source_key.1
+                ))
+            })?;
             if found.dropped_at.is_some() {
                 return Err(bad(format!("W{num} on {} was dropped.", source_key.1)));
             }
@@ -993,70 +1119,232 @@ pub fn transfer_items(
         wanted
     };
     if selected.is_empty() {
-        return Ok(json!({
-            "from": source_key.1,
-            "to": dest_key.1,
-            "transferred": [],
-        }));
+        return Ok(TransferOutcome::default());
     }
+
+    let source_requests: HashMap<i64, UserRequest> = list_user_requests(db, source_key)?
+        .into_iter()
+        .map(|req| (req.number, req))
+        .collect();
+    let mut next_req_num: i64 = db
+        .query_row(
+            "SELECT COALESCE(MAX(requestNumber), 0) + 1 FROM coordinator_user_requests \
+             WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2",
+            params![dest_key.0, dest_key.1],
+            |row| row.get(0),
+        )
+        .map_err(sql_error)?;
     let mut next_num = next_item_number(db, dest_key)?;
     let mut num_map: HashMap<i64, i64> = HashMap::new();
     for item in &selected {
         num_map.insert(item.number, next_num);
         next_num += 1;
     }
+
+    // Reserve/remap open ask Q-tags up front so `wait --on Q<n>` on sibling items remaps too.
+    for item in &selected {
+        for ask in &item.asks {
+            if ask.is_open() && !ask.tag.trim().is_empty() {
+                let _ = tag_state.assign(&ask.tag);
+            }
+        }
+    }
+
+    let mut request_map: HashMap<i64, i64> = HashMap::new();
+    let mut attached_threads: HashSet<(String, String, String)> = HashSet::new();
     let mut transferred = Vec::new();
+    let mut to_write: Vec<(WorkItem, WorkItem)> = Vec::with_capacity(selected.len());
+    let mut new_requests: Vec<(i64, String, String)> = Vec::new();
+
     for mut src in selected {
         let old_ref = src.reference();
         let new_num = num_map[&src.number];
         let new_ref = format!("W{new_num}");
         let mut dest = src.clone();
         dest.number = new_num;
-        // Remap any intra-batch W<old> waits to their new numbers on the destination coordinator.
-        for wait in &mut dest.waits {
-            if let Some(target_old) = item_number_of(&wait.on) {
-                if wait.on.trim().starts_with(['W', 'w', 'B', 'b']) {
-                    if let Some(target_new) = num_map.get(&target_old) {
-                        wait.on = format!("W{target_new}");
-                    }
-                }
+        // Remap parent link within the transferred batch; clear external/dangling parents so they
+        // never attach to an unrelated item or create a cycle on the destination coordinator.
+        dest.parent_number = dest
+            .parent_number
+            .and_then(|old_parent| num_map.get(&old_parent).copied())
+            .filter(|&parent_new| parent_new != new_num);
+
+        // Copy & remap linked user request ids (`R<old>` -> `R<new>`) so destination's own `R<n>`
+        // requests are never falsely marked as linked.
+        for linked_req in &mut dest.requests {
+            if let Some(old_r) = request_number_of(&linked_req.id) {
+                let new_r = *request_map.entry(old_r).or_insert_with(|| {
+                    let assigned = next_req_num;
+                    next_req_num += 1;
+                    let (text, created_at) = source_requests
+                        .get(&old_r)
+                        .map(|r| (r.text.clone(), r.created_at.clone()))
+                        .unwrap_or_else(|| (linked_req.text.clone(), now.to_string()));
+                    new_requests.push((assigned, text, created_at));
+                    assigned
+                });
+                linked_req.id = format!("R{new_r}");
             }
         }
-        dest.history.push(WorkEvent {
-            at: now.to_string(),
-            kind: "transfer".to_string(),
-            text: format!("Transferred from {} ({old_ref})", source_key.1),
-            status: dest.status.clone(),
-        });
-        dest.updated_at = now.to_string();
-        write_work_item(db, dest_key, &dest)?;
 
-        src.dropped_at = Some(now.to_string());
-        src.waits.clear();
-        if src.status == "waiting" {
-            src.status = "later".to_string();
+        // Apply Q-tag preservation / collision remap to open asks.
+        let mut ask_rows = Vec::new();
+        for ask in &mut dest.asks {
+            if ask.is_open() && !ask.tag.trim().is_empty() {
+                let old_tag = ask.tag.trim().to_ascii_uppercase();
+                let new_tag = tag_state
+                    .remap
+                    .get(&old_tag)
+                    .cloned()
+                    .unwrap_or_else(|| old_tag.clone());
+                let remapped_from = (new_tag != old_tag).then_some(old_tag);
+                ask.tag = new_tag.clone();
+                ask_rows.push(json!({
+                    "tag": new_tag,
+                    "fromTag": remapped_from,
+                    "text": ask.text,
+                    "holds": ask.holds,
+                }));
+            }
         }
-        src.history.push(WorkEvent {
-            at: now.to_string(),
-            kind: "transfer".to_string(),
-            text: format!("Transferred to {} as {new_ref}", dest_key.1),
-            status: "dropped".to_string(),
-        });
-        src.updated_at = now.to_string();
-        write_work_item(db, source_key, &src)?;
 
+        // Remap W<old> and Q<old> waits; drop cross-batch waits whose source target already ended,
+        // and namespace remaining external waits so they cannot match unrelated dest items.
+        let mut kept_waits = Vec::with_capacity(dest.waits.len());
+        for mut wait in dest.waits {
+            let trimmed = wait.on.trim().to_string();
+            if trimmed.starts_with(['W', 'w', 'B', 'b']) {
+                if let Some(target_old) = item_number_of(&trimmed) {
+                    if let Some(target_new) = num_map.get(&target_old) {
+                        wait.on = format!("W{target_new}");
+                        kept_waits.push(wait);
+                    } else if source_by_num.get(&target_old).is_some_and(|t| {
+                        t.dropped_at.is_some() || t.finished_at.is_some() || t.status == "finished"
+                    }) {
+                        continue;
+                    } else {
+                        wait.on = format!("{} (W{target_old})", source_key.1);
+                        kept_waits.push(wait);
+                    }
+                    continue;
+                }
+            }
+            if let Some(q_num) = TransferTagState::parse_q_number(&trimmed) {
+                let upper = format!("Q{q_num}");
+                if let Some(mapped) = tag_state.remap.get(&upper) {
+                    wait.on = mapped.clone();
+                }
+            }
+            kept_waits.push(wait);
+        }
+        dest.waits = kept_waits;
+
+        for thread in &dest.threads {
+            attached_threads.insert((
+                thread.server_id.clone(),
+                thread.project_id.clone(),
+                thread.session_id.clone(),
+            ));
+        }
+
+        let links_list = normalized_links(&dest);
         transferred.push(json!({
             "from": old_ref,
             "to": new_ref,
             "title": dest.title,
             "status": dest.status,
             "requests": dest.requests.len(),
-            "links": normalized_links(&dest).len(),
+            "steps": dest.steps.len(),
+            "links": links_list.len(),
+            "linkUrls": links_list,
+            "asks": ask_rows,
+            "threads": dest.threads.iter().map(|t| t.session_id.clone()).collect::<Vec<_>>(),
         }));
+
+        if !dry_run {
+            push_bounded_history(
+                &mut dest.history,
+                WorkEvent {
+                    at: now.to_string(),
+                    kind: "transfer".to_string(),
+                    text: format!("Transferred from {} ({old_ref})", source_key.1),
+                    status: dest.status.clone(),
+                },
+            );
+            dest.updated_at = now.to_string();
+
+            withdraw_open_asks(&mut src, now);
+            src.dropped_at = Some(now.to_string());
+            src.waits.clear();
+            src.threads.clear();
+            if src.status == "waiting" {
+                src.status = "later".to_string();
+            }
+            push_bounded_history(
+                &mut src.history,
+                WorkEvent {
+                    at: now.to_string(),
+                    kind: "transfer".to_string(),
+                    text: format!("Transferred to {} as {new_ref}", dest_key.1),
+                    status: "dropped".to_string(),
+                },
+            );
+            src.updated_at = now.to_string();
+            to_write.push((dest, src));
+        }
     }
-    Ok(json!({
-        "from": source_key.1,
-        "to": dest_key.1,
-        "transferred": transferred,
-    }))
+
+    if !dry_run {
+        db.execute_batch("SAVEPOINT coordinator_transfer_items")
+            .map_err(sql_error)?;
+        let write_result = (|| -> Result<(), DomainStateError> {
+            for (req_num, text, created_at) in &new_requests {
+                db.execute(
+                    "INSERT INTO coordinator_user_requests \
+                     (coordinatorProjectId, coordinatorSessionId, requestNumber, text, createdAt, skippedReason, skippedAt) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, '', NULL)",
+                    params![dest_key.0, dest_key.1, req_num, text, created_at],
+                )
+                .map_err(sql_error)?;
+            }
+            for &old_r in request_map.keys() {
+                db.execute(
+                    "UPDATE coordinator_user_requests SET skippedReason = ?4, skippedAt = ?5 \
+                     WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2 AND requestNumber = ?3 AND skippedAt IS NULL",
+                    params![
+                        source_key.0,
+                        source_key.1,
+                        old_r,
+                        format!("Transferred to {}", dest_key.1),
+                        now
+                    ],
+                )
+                .map_err(sql_error)?;
+            }
+            for (dest, src) in &to_write {
+                write_work_item(db, dest_key, dest)?;
+                write_work_item(db, source_key, src)?;
+            }
+            Ok(())
+        })();
+        match write_result {
+            Ok(()) => {
+                db.execute_batch("RELEASE SAVEPOINT coordinator_transfer_items")
+                    .map_err(sql_error)?;
+            }
+            Err(err) => {
+                let _ = db.execute_batch(
+                    "ROLLBACK TO SAVEPOINT coordinator_transfer_items; RELEASE SAVEPOINT coordinator_transfer_items",
+                );
+                return Err(err);
+            }
+        }
+    }
+
+    Ok(TransferOutcome {
+        transferred,
+        num_map,
+        request_map,
+        attached_threads,
+    })
 }

@@ -3,6 +3,7 @@ mod board;
 mod coming_pages;
 mod command;
 mod delivery;
+mod import;
 mod item;
 mod item_page;
 mod playbook;

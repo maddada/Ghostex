@@ -364,6 +364,30 @@ pub fn link_thread(
             WHEN coordinator_threads.coordinatorProjectId = excluded.coordinatorProjectId
              AND coordinator_threads.coordinatorSessionId = excluded.coordinatorSessionId
             THEN coordinator_threads.resolvedAt ELSE NULL END,
+          closedWithCoordinatorAt = CASE
+            WHEN coordinator_threads.coordinatorProjectId = excluded.coordinatorProjectId
+             AND coordinator_threads.coordinatorSessionId = excluded.coordinatorSessionId
+            THEN coordinator_threads.closedWithCoordinatorAt ELSE NULL END,
+          reportedPromptKey = CASE
+            WHEN coordinator_threads.coordinatorProjectId = excluded.coordinatorProjectId
+             AND coordinator_threads.coordinatorSessionId = excluded.coordinatorSessionId
+            THEN coordinator_threads.reportedPromptKey ELSE NULL END,
+          pendingMessage = CASE
+            WHEN coordinator_threads.coordinatorProjectId = excluded.coordinatorProjectId
+             AND coordinator_threads.coordinatorSessionId = excluded.coordinatorSessionId
+            THEN coordinator_threads.pendingMessage ELSE NULL END,
+          pendingMessageAt = CASE
+            WHEN coordinator_threads.coordinatorProjectId = excluded.coordinatorProjectId
+             AND coordinator_threads.coordinatorSessionId = excluded.coordinatorSessionId
+            THEN coordinator_threads.pendingMessageAt ELSE NULL END,
+          pendingMessageSendId = CASE
+            WHEN coordinator_threads.coordinatorProjectId = excluded.coordinatorProjectId
+             AND coordinator_threads.coordinatorSessionId = excluded.coordinatorSessionId
+            THEN coordinator_threads.pendingMessageSendId ELSE NULL END,
+          idleReportedRounds = CASE
+            WHEN coordinator_threads.coordinatorProjectId = excluded.coordinatorProjectId
+             AND coordinator_threads.coordinatorSessionId = excluded.coordinatorSessionId
+            THEN coordinator_threads.idleReportedRounds ELSE 0 END,
           coordinatorProjectId = excluded.coordinatorProjectId,
           coordinatorSessionId = excluded.coordinatorSessionId,
           updatedAt = excluded.updatedAt

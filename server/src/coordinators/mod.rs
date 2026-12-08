@@ -18,6 +18,7 @@ mod held_reports;
 mod idle_compaction;
 mod idle_progress;
 mod idle_wait;
+mod import;
 mod launch_env;
 mod live;
 mod main_coordinator;
@@ -85,6 +86,10 @@ pub use held_reports::*;
 pub use idle_compaction::*;
 pub use idle_progress::*;
 pub use idle_wait::*;
+pub(crate) use import::{deliver_old_coordinator_note, run_coordinator_import};
+pub use import::{
+    is_reminder_memory_note, ImportOptions, OldCoordinatorNote, IMPORT_COORDINATOR_WORK_ENDPOINT,
+};
 pub use launch_env::*;
 pub use live::*;
 pub use main_coordinator::*;

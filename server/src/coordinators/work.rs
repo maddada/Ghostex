@@ -43,7 +43,7 @@ pub const WORK_STATUSES: [&str; 7] = [
 ];
 
 /// How many history events an item keeps.
-const HISTORY_KEEP: usize = 40;
+pub(super) const HISTORY_KEEP: usize = 40;
 /// How many of them the chat's copy carries.
 const PANEL_HISTORY: usize = 8;
 /// Finished items older than this are deleted.
@@ -3145,7 +3145,7 @@ fn highest_ask_tag(items: &[WorkItem]) -> u64 {
 /// thank-you note on PR #537?" showed as Withdrawn after its item was done, and "a question that
 /// still waits for the user must outlive its item just like a task does". Only dropping the work
 /// withdraws its asks.
-fn withdraw_open_asks(item: &mut WorkItem, at: &str) {
+pub(super) fn withdraw_open_asks(item: &mut WorkItem, at: &str) {
     for ask in item.asks.iter_mut().filter(|ask| ask.is_open()) {
         ask.settled_at = Some(at.to_string());
         ask.withdrawn = true;

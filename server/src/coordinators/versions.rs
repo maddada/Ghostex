@@ -109,6 +109,11 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         instructions: "bac0de9dccc6b43a",
         changes: "- Fixed direct worker-published Live pages vanishing from Pings/Statuses when pasted inside a system-note turn or scrolled past the loaded window (and kept cards posted in system turns visible). For a thread's question page, Ghostex also places the Live page card right inside your chat without waking you, and same-file republishes replace the old card and Ping cleanly.\n- Your passive digest now carries the full Live page URL (with a compact question-tag range). In your very next reply after a thread finishes a Live page, surface a one-line `[Title](url)` link to it without re-publishing the file.",
     },
+    CoordinatorRelease {
+        version: "2.10",
+        instructions: "311d11b0a66282e3",
+        changes: "- Added `ghostex coordinator import <from-ref> [--dry-run] [--include-sleeping | --skip-sleeping] [--json]` so a v2 coordinator can take over a v1 (or other) coordinator's open work without copying its goal, standing instructions, memory rules, or playbook overrides. Preview with `--dry-run`; a real import moves open items (remapping requests, parents, waits, and colliding Q tags), active threads, asks/to-dos, inline forms, pending/unread Live pages (repointed in place), coming pages, and open suggestions + reminder memory notes as **Later** items, notifies the old coordinator, and publishes one summary Live page.\n- Fixed thread adoption (`coordinator link`) to clear stale closed/prompt/pending/idle fields, refresh `startedByCoordinator` when already set, clear old read grants, re-check ownership before delivering in-flight reports, and route worker-page passive digests to the thread's current coordinator.",
+    },
 ];
 
 /// A `major.minor` coordinator version.

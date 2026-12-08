@@ -2424,6 +2424,26 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                     _ => (false, false, None),
                 }
             };
+        // Re-check ownership right before sending or suppressing: if the thread was adopted by
+        // another coordinator while this delivery was in flight, skip sending and leave it
+        // unsettled so the next tick delivers the report to its new coordinator.
+        let still_owned = {
+            let check_state = state.clone();
+            let th_key = report.thread.key();
+            let expected = coordinator.clone();
+            tokio::task::spawn_blocking(move || {
+                open_gxserver_database(&check_state.paths)
+                    .ok()
+                    .and_then(|db| coordinators::read_thread(&db, &th_key.0, &th_key.1).ok())
+                    .flatten()
+                    .is_some_and(|row| row.coordinator_key() == expected)
+            })
+            .await
+            .unwrap_or(true)
+        };
+        if !still_owned {
+            continue;
+        }
         let send_outcome = if suppress_wake {
             if let Some(line) = suppress_digest {
                 let d_state = state.clone();
@@ -3554,6 +3574,109 @@ pub(crate) fn handle_coordinator_http(
         }
     }
     Ok(output.result)
+}
+
+/// `/api/importCoordinatorWork`: imports a source coordinator's open work (items, active threads,
+/// open asks/to-dos, pending/unread Live pages, coming pages, open suggestions, and reminder memory
+/// notes) into a v2 coordinator without copying instructions, memory rules, or playbook overrides.
+pub(crate) async fn handle_import_coordinator_work_http(
+    state: &Arc<AppState>,
+    caller: &crate::security::Principal,
+    endpoint_path: String,
+    request_id: String,
+    body: &Value,
+) -> RoutedResponse {
+    let fail = |error: DomainStateError| {
+        domain_error_response(endpoint_path.clone(), request_id.clone(), error)
+    };
+    let params = body
+        .get("params")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let req_str = |key: &str| {
+        params
+            .get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+    };
+    let (Some(project_id), Some(session_id)) = (req_str("projectId"), req_str("sessionId")) else {
+        return fail(DomainStateError::bad_request(
+            "Coordinator import needs destination projectId and sessionId.",
+        ));
+    };
+    let (Some(from_project_id), Some(from_session_id)) =
+        (req_str("fromProjectId"), req_str("fromSessionId"))
+    else {
+        return fail(DomainStateError::bad_request(
+            "Coordinator import needs source fromProjectId and fromSessionId.",
+        ));
+    };
+    let options = coordinators::ImportOptions {
+        dry_run: params.get("dryRun").and_then(Value::as_bool) == Some(true),
+        include_sleeping: params.get("includeSleeping").and_then(Value::as_bool) == Some(true),
+        skip_sleeping: params.get("skipSleeping").and_then(Value::as_bool) == Some(true),
+        no_page: params.get("noPage").and_then(Value::as_bool) == Some(true),
+        no_note: params.get("noNote").and_then(Value::as_bool) == Some(true),
+    };
+    if options.include_sleeping && options.skip_sleeping {
+        return fail(DomainStateError::bad_request(
+            "Pass either includeSleeping or skipSleeping, not both.",
+        ));
+    }
+    let caller_session: Option<(String, String)> = match caller {
+        crate::security::Principal::Session {
+            project_id,
+            session_id,
+            ..
+        } => Some((project_id.clone(), session_id.clone())),
+        _ => None,
+    };
+    let run_state = state.clone();
+    let run_result = tokio::task::spawn_blocking(move || {
+        let db = open_gxserver_database(&run_state.paths)
+            .map_err(|err| DomainStateError::corrupt_state(err.to_string()))?;
+        if let Some((ref cpid, ref csid)) = caller_session {
+            if coordinators::read_thread(&db, cpid, csid)?.is_some() {
+                return Err(DomainStateError {
+                    code: "forbidden",
+                    message: "Worker threads cannot run coordinator import.".to_string(),
+                });
+            }
+        }
+        let repository = DomainRepository::new(&db, run_state.metadata.server_id.as_str());
+        coordinators::run_coordinator_import(
+            &run_state,
+            &db,
+            &repository,
+            &(from_project_id, from_session_id),
+            &(project_id, session_id),
+            &options,
+        )
+    })
+    .await;
+
+    let (mut result, old_note) = match run_result {
+        Ok(Ok(outcome)) => outcome,
+        Ok(Err(error)) => return fail(error),
+        Err(error) => {
+            return fail(DomainStateError {
+                code: "internalError",
+                message: format!("Coordinator import task failed: {error}"),
+            })
+        }
+    };
+    if let Some(note) = old_note {
+        let status = coordinators::deliver_old_coordinator_note(state, note).await;
+        result["oldCoordinatorNotified"] = json!(status);
+    }
+    routed_json(
+        Some(endpoint_path),
+        StatusCode::OK,
+        rpc_success(request_id, result),
+    )
 }
 
 /// `/api/sendCoordinatorThreadNote`: a thread sends its coordinator a short one-line note right
