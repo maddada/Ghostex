@@ -1962,9 +1962,17 @@ you can still edit before pressing Rename. It uses the Title Generation Agent
 Antigravity is not offered as the Title Generation Agent (titles and Catch Me Up),
 since `agy -p` would run outside a chat on your Google account; a saved
 Antigravity pick uses Claude.
-If the agent picked as Title Generation Agent is switched off in Settings >
-Agents, its menu reads "Unavailable (<agent>)" with a hint; switch the agent
-back on or pick another one.
+In Settings > Agents, the Title Generation Agent row opens the same model picker
+as a new chat: pick any agent that can name sessions (Claude, Codex, Cursor CLI,
+Grok Build, Pi, Empryo), any of its models and any effort, or Custom command
+while Power User Flags show. Titles, Generate Name, Catch Me Up and untitled
+board items then run on that model and effort; with no model picked each agent
+uses a quick default (Haiku 5.5 low, GPT 6 Luna low). Cursor takes the model
+only, Empryo always uses its own default model. If the agent picked is switched
+off in Settings > Agents, the row reads "Unavailable (<agent>)" with a hint;
+switch the agent back on or pick another one. Settings:
+`sessionTitleGenerationAgent`, `sessionTitleGenerationModel`,
+`sessionTitleGenerationEffort`.
 In a Hermes chat, `/rename <name>` is sent as Hermes' own `/title <name>`.
 A renamed agent session shows its new name right away, on the computer and the
 phone, while the agent saves it. If the agent has not taken the name within 8
