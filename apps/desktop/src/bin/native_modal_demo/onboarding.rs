@@ -301,7 +301,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                 false,
             ),
             "agents" | "agents-guide" | "agents-integration" | "agents-signed-out"
-            | "agents-signing-in" => (
+            | "agents-signing-in" | "agents-background-notice" => (
                 InitialPanel::Panel(1),
                 three,
                 false,
@@ -826,6 +826,8 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
         cli_available: cli != "none",
         initial_panel,
         intro_video: state.starts_with("intro-video"),
+        // The app shows it on macOS only; this state draws it anywhere.
+        background_notice: state == "agents-background-notice",
         notification_problem: (state == "mobile-no-notify-send").then(|| {
             "This computer can't show alerts yet: install libnotify (the notify-send command)."
                 .to_string()

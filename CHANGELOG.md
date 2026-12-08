@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Setup explains the macOS background notice:** on a Mac, the first setup screen now says macOS will show a notice that Ghostex can run in the background, that this is Ghostex's server keeping agents running when the window is closed, and that it can be turned off in Login Items.
 - **Keep Awake is out of Experimental:** Mac users now see Keep Awake in Settings > Power & Sleep and in the sidebar's menu by default, with Keep awake for working sessions and Let the display sleep ready to switch on without turning on an experimental flag first.
 - **Memory notice:** the Claude memory and Codex memories warning in Settings > Agents now says in one line why Ghostex suggests turning memory off, notes that this also changes the agent outside Ghostex, and has a Turn off button next to Dismiss.
 - **Linear and Jira home page buttons fit:** choosing where Linear or Jira opens now shows Cancel and Save as two even buttons, instead of Cancel filling the row and pushing Save past the edge.
