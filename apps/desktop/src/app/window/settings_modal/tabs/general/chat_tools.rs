@@ -538,11 +538,13 @@ fn editor_section(
             let hint = vscode_link_hint(g.values.bool("codeServerUseVscodeInsidersUserConfig"));
             #[cfg(ghostex_web)]
             let hint: Option<(String, bool)> = None;
-            if let Some((hint, issue)) = hint {
-                if issue {
-                    spec = spec.issue(hint.clone());
-                }
-                spec = spec.hint(hint);
+            // CDXC:Settings 2026-12-08 DECISION: User: "why same message shown in the tooltip and
+            // shown below the title of the setting". A problem shows only in the yellow i's
+            // tooltip; the line under the title is for what was linked.
+            match hint {
+                Some((text, true)) => spec = spec.issue(text),
+                Some((text, false)) => spec = spec.hint(text),
+                None => {}
             }
         }
         rows.push(super::super::super::fields::toggle_field_with(
