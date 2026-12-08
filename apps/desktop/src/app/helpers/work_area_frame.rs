@@ -4,7 +4,7 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use gpui::{BoxShadow, Hsla, Pixels, Point, point, px};
+use gpui::{BoxShadow, Hsla, Pixels, Point, point, px, rgb};
 
 use crate::app::helpers::*;
 
@@ -32,7 +32,7 @@ pub(crate) fn work_area_card_notch_tab_color() -> Hsla {
 /// User: "let's remove the mode where we don't frame the main area of the product please. make it framed for everyone and remove the code where it's not framed". The work area is always a card inside the frame, on macOS, Linux and Windows, with the sidebar shown or hidden, windowed and in full screen. The Frame the work area setting (`workAreaFrame`) is gone with its edge-to-edge look; a `workAreaFrame` left in a settings file is ignored. Supersedes the 2026-11-05 opt-in (GitHub issue #407), the 2026-11-08 default for new installs that kept existing files unframed, and the 2026-11-15 per-platform switch.
 ///
 /// CDXC:Workarea 2026-11-05 WHY:
-/// The gutter is 6pt on every side, enough to read the card as its own surface without taking room from the work area. The card's radius is the window's corner radius less the gutter (10.5pt), so the two corners run at the same distance, and it stays 10.5pt in full screen, where the window has no corner; what sits inside the card's 1pt border rounds at 9.5pt. The border is the chrome ink at 6% in dark mode and under dark glass and the theme's divider line in light mode, and the shadow is light. The card keeps its background and the glass keeps its tints, and the frame stays with the sidebar hidden and in full screen. Linux keeps the same 10.5pt card radius although its windows are usually square (Omarchy's Hyprland rounds them 0) or rounded by the compositor: the card is its own surface inside the window, and one radius keeps the panes and pages that round to it identical on every platform. The work area's web pages are clipped to the card's corners on every platform: a layer mask on macOS, an XShape on each page's X11 window on Linux, a rounded window region on each page's HWND on Windows.
+/// The gutter is 6pt on every side, enough to read the card as its own surface without taking room from the work area. The card's radius is the window's corner radius less the gutter (10.5pt), so the two corners run at the same distance, and it stays 10.5pt in full screen, where the window has no corner; what sits inside the card's 1pt border rounds at 9.5pt. The border is the frame's opaque line colour (CDXC:Workarea 2026-12-08 on `work_area_frame_border_color`), and the shadow is light. The card keeps its background and the glass keeps its tints, and the frame stays with the sidebar hidden and in full screen. Linux keeps the same 10.5pt card radius although its windows are usually square (Omarchy's Hyprland rounds them 0) or rounded by the compositor: the card is its own surface inside the window, and one radius keeps the panes and pages that round to it identical on every platform. The work area's web pages are clipped to the card's corners on every platform: a layer mask on macOS, an XShape on each page's X11 window on Linux, a rounded window region on each page's HWND on Windows.
 /// SEE-ALSO: app/element/work_area_frame.rs (the card and its glass gutter), app/element/window_corner_pane.rs (panes round to the card), native/macos/GpuiWindowCorners.h, cef/linux_x11.rs and cef/windows.rs (web pages clip to the card).
 pub(crate) const WORK_AREA_FRAME_MARGIN: f32 = 6.0;
 
@@ -77,16 +77,17 @@ pub(crate) fn floating_sidebar_layout() -> bool {
 pub(crate) const WORK_AREA_FRAME_GUTTER_WIDTH: f32 =
     2.0 * WORK_AREA_FRAME_MARGIN - crate::app::consts::SIDEBAR_DIVIDER_WIDTH;
 
-/// The card's 1pt border: the theme's divider line in light mode (its glass variant under glass),
-/// the chrome ink at 6% in dark mode and under dark glass.
-/// The Dividers theme role replaces it when set (helpers/theme_roles.rs).
+/// The window frame's one line colour (`FRAME_LINE_DARK_RGB` in app/consts.rs, where the decision
+/// is): the work area card's 1pt border, the floating sidebar's edge and border, the rail's divider
+/// beside the docked sidebar, and the Linux window's frame.
 pub(crate) fn work_area_frame_border_color() -> Hsla {
-    let light = chrome_uses_light_appearance();
-    if light {
-        sidebar_divider_line_color()
+    use crate::app::consts::{FRAME_LINE_DARK_RGB, FRAME_LINE_LIGHT_RGB};
+    rgb(if chrome_uses_light_appearance() {
+        FRAME_LINE_LIGHT_RGB
     } else {
-        theme_role_or("divider", light, Hsla::from(chrome_ink()).opacity(0.06))
-    }
+        FRAME_LINE_DARK_RGB
+    })
+    .into()
 }
 
 /// The card's shadow: none, so its 1pt border alone draws its edge.
