@@ -128,7 +128,7 @@ async fn listing(state: &Arc<AppState>, computer: &ConnectedComputer) -> Result<
             state,
             Some(&owner),
             "/api/listSessions",
-            json!({"includeStopped": false}),
+            json!({"includeStopped": false, "slim": true}),
             LIST_TIMEOUT,
         ),
         call(

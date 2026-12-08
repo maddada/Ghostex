@@ -367,6 +367,13 @@ pub(super) fn to_mobile_session_list(result: &Value, settings: &Map<String, Valu
                             "discoveredIconDataUrl",
                             project.get("discoveredIconDataUrl"),
                         );
+                        // The same icon as a content ref, when gxserver sent refs for an
+                        // `--icon-refs` summary (inventory.rs).
+                        insert_present(
+                            &mut project_map,
+                            "discoveredIconRef",
+                            project.get("discoveredIconRef"),
+                        );
                         insert_present(
                             &mut project_map,
                             "worktree",

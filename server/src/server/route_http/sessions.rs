@@ -379,11 +379,15 @@ pub(super) async fn route_sessions_http(
                 // caller that changes a session and then lists sees its change at once.
                 let sessions_changed =
                     run_due_repair_passes(&state, db, repository, &sessions, "list-sessions")?;
-                let sessions = if sessions_changed {
+                let mut sessions = if sessions_changed {
                     list_sessions(project_id.as_deref())?
                 } else {
                     sessions
                 };
+                // Opt-in: rows without the bulky texts no list caller reads (slim_payloads.rs).
+                if slim_payloads::wants(params, "slim") {
+                    slim_payloads::slim_listed_sessions(&mut sessions);
+                }
                 let mut result = moved_result("sessions", Value::Array(sessions));
                 // CDXC:SessionIdentity 2026-12-07 WHY (GitHub #1356):
                 // When a request authenticates with a session's own `gxs_` token, report the
@@ -704,8 +708,16 @@ pub(super) async fn route_sessions_http(
                     "read-presentation-snapshot",
                 )?;
                 let sessions = if sessions_changed { list()? } else { sessions };
-                read_presentation_snapshot_in_sequence(&state, db, server_id, sessions)
-                    .map(|snapshot| json!({ "snapshot": snapshot }))
+                let slim = slim_payloads::wants(params, "slim");
+                let icon_refs = slim_payloads::wants(params, "iconRefs");
+                read_presentation_snapshot_in_sequence(&state, db, server_id, sessions).map(
+                    |snapshot| {
+                        let mut result = json!({ "snapshot": snapshot });
+                        // Opt-in trims for the CLI inventory (slim_payloads.rs).
+                        slim_payloads::slim_presentation_snapshot(&mut result, slim, icon_refs);
+                        result
+                    },
+                )
             },
         ),
         // A board card's Mark done on a thread here resolves it as Mark Thread Done does (the chat's

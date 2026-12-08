@@ -84,6 +84,7 @@ pub(crate) fn gpui_close_command_terminal_gxserver_session(
         &serde_json::json!({
             "includeStopped": false,
             "projectId": key.project_id.as_str(),
+            "slim": true,
         }),
         Duration::from_secs(10),
     )

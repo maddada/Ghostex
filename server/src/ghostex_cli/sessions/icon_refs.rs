@@ -3,7 +3,6 @@
 //! `discoveredIconDataUrl`; `ghostex sessions --json --project-icons <ref,…>` answers the data URLs.
 
 use serde_json::{json, Map, Value};
-use sha2::{Digest, Sha256};
 
 use crate::ghostex_cli::args::{FlagValue, Flags};
 use crate::ghostex_cli::output::print_json;
@@ -14,9 +13,7 @@ const PROJECT_ICONS_MAX: usize = 32;
 
 /// The ref of a discovered icon: the first 16 hex characters of the SHA-256 of its data URL.
 fn icon_ref(data_url: &str) -> String {
-    let mut hex = hex::encode(Sha256::digest(data_url.as_bytes()));
-    hex.truncate(16);
-    hex
+    crate::project_icon::icon_content_ref(data_url)
 }
 
 /// CDXC:StateSync 2026-11-13 WHY: the phone polls the mobile summary every 5 s over SSH, and the projects' discovered icons (base64 data URLs) were about 80% of its bytes (322 of 411 KB on a real computer), so a phone that asks gets each icon as a content ref and fetches the ones it has not cached with `--project-icons`. The ref is a hash of the data URL, so it holds across CLI runs and gxserver restarts and changes when the icon does. Without `--icon-refs` (or `iconRefs=1` on the stream) the payload is unchanged, so phones at 11.2.1 and later keep working, and a gxserver without this ignores the flag and sends the data URLs.

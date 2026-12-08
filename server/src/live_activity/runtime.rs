@@ -559,7 +559,7 @@ fn read_remote(
     let sessions = peer_rpc(
         computer,
         "/api/listSessions",
-        json!({ "includeStopped": false }),
+        json!({ "includeStopped": false, "slim": true }),
     )?
     .get("sessions")?
     .as_array()?

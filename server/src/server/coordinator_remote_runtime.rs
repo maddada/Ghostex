@@ -897,7 +897,7 @@ fn confirm_missing_session(
     let listed = remote_rpc(
         computer,
         "/api/listSessions",
-        json!({ "projectId": thread.project_id, "includeStopped": true }),
+        json!({ "projectId": thread.project_id, "includeStopped": true, "slim": true }),
     )?;
     let row = listed
         .get("sessions")

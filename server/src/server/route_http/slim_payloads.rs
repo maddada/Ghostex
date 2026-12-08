@@ -1,0 +1,84 @@
+//! The opt-in `slim` shapes of `/api/listSessions` and `/api/readPresentationSnapshot`.
+
+use serde_json::{Map, Value};
+
+/// `runtimeSettings` keys a slim `listSessions` row leaves out.
+const SLIM_RUNTIME_KEYS: &[&str] = &[
+    "firstUserMessage",
+    "sessionLinks",
+    "agentCommand",
+    "accountCommand",
+    "accountBaseCommand",
+];
+
+/// `launchSettings` keys a slim `listSessions` row leaves out.
+const SLIM_LAUNCH_KEYS: &[&str] = &["agentLaunchPlan"];
+
+/// Presentation session keys a slim snapshot leaves out.
+const SLIM_SNAPSHOT_SESSION_KEYS: &[&str] = &["tooltip", "subtitle"];
+
+/// Whether the request set the boolean `key` (`"slim": true`, `"iconRefs": true`).
+pub(super) fn wants(params: &Map<String, Value>, key: &str) -> bool {
+    params.get(key).and_then(Value::as_bool) == Some(true)
+}
+
+/**
+CDXC:StateSync 2026-12-08 WHY:
+`listSessions` was 4.4 MB for 1,180 rows on a working machine, and more than half of it was five `runtimeSettings` texts and the stored launch plan: the first prompt (1.0 MB), the launch plan (0.7 MB), the account and agent command lines (0.4 MB) and the session's link list (0.2 MB). No caller of the list reads them (the CLI inventory and selectors, the tray, voice, Live Activity, the coordinator's remote check, the desktop's terminal list, the phone's run-in-terminal); the session's own routes still return them. A caller that sends `"slim": true` gets rows without those keys; every other row field, and the rows themselves, are the same. Without `slim` the reply is unchanged, so phones from 11.2.1 and older CLIs see the old shape, and an older gxserver ignores the flag and sends full rows, which a slim caller reads the same way.
+*/
+pub(super) fn slim_listed_sessions(sessions: &mut [Value]) {
+    for session in sessions {
+        let Some(row) = session.as_object_mut() else {
+            continue;
+        };
+        if let Some(runtime) = row
+            .get_mut("runtimeSettings")
+            .and_then(Value::as_object_mut)
+        {
+            for key in SLIM_RUNTIME_KEYS {
+                runtime.remove(*key);
+            }
+        }
+        if let Some(launch) = row.get_mut("launchSettings").and_then(Value::as_object_mut) {
+            for key in SLIM_LAUNCH_KEYS {
+                launch.remove(*key);
+            }
+        }
+    }
+}
+
+/**
+CDXC:StateSync 2026-12-08 WHY:
+The `ghostex sessions` inventory (which the phone's session list runs through, over SSH and on the `sessionsList` stream) reads the presentation snapshot only for its session fields, project fields and side state, and the snapshot was 2.2 MB on a working machine, three quarters of it the projects' icons. Two opt-ins trim what it never uses. `slim` drops the top-level `groups` (the CLI orders by the session rows) and each session's `tooltip` and `subtitle` (hover text the CLI never reads). `iconRefs` sends each project's discovered icon as `discoveredIconRef`, the same content ref `ghostex sessions --icon-refs` already gives the phone (ghostex_cli/sessions/icon_refs.rs), so the icons' base64 no longer crosses gxserver's loopback on every poll just to be hashed away. Space logos stay data URLs: the phone summary rebuilds each Space row and hashes its logo itself. Without the flags the snapshot is unchanged; an older gxserver ignores them and sends the full snapshot, which the CLI swaps itself as before.
+*/
+pub(super) fn slim_presentation_snapshot(response: &mut Value, slim: bool, icon_refs: bool) {
+    let Some(snapshot) = response.get_mut("snapshot").and_then(Value::as_object_mut) else {
+        return;
+    };
+    if slim {
+        snapshot.remove("groups");
+        if let Some(sessions) = snapshot.get_mut("sessions").and_then(Value::as_array_mut) {
+            for session in sessions.iter_mut().filter_map(Value::as_object_mut) {
+                for key in SLIM_SNAPSHOT_SESSION_KEYS {
+                    session.remove(*key);
+                }
+            }
+        }
+    }
+    if icon_refs {
+        if let Some(projects) = snapshot.get_mut("projects").and_then(Value::as_array_mut) {
+            for project in projects.iter_mut().filter_map(Value::as_object_mut) {
+                let Some(icon) = project.remove("discoveredIconDataUrl") else {
+                    continue;
+                };
+                // An empty or non-text value is dropped, as the CLI's own swap does.
+                if let Some(data_url) = icon.as_str().filter(|text| !text.is_empty()) {
+                    project.insert(
+                        "discoveredIconRef".to_string(),
+                        Value::String(crate::project_icon::icon_content_ref(data_url)),
+                    );
+                }
+            }
+        }
+    }
+}

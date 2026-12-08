@@ -19,6 +19,7 @@ mod secrets;
 mod session_links;
 mod sessions;
 mod sidebar;
+mod slim_payloads;
 mod team_slack;
 mod team_sync;
 mod theme;

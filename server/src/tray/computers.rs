@@ -113,7 +113,7 @@ fn read(computer: &ConnectedComputer) -> Read {
         crate::server::remote_rpc(
             computer,
             "/api/listSessions",
-            json!({ "includeStopped": false }),
+            json!({ "includeStopped": false, "slim": true }),
         ),
     );
     match (projects, sessions) {

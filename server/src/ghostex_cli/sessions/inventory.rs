@@ -76,9 +76,11 @@ pub fn fetch_live_gxserver_session_list_with_caller(
      * still request the full history.
      */
     let include_stopped = should_include_stopped_gxserver_sessions(flags);
+    // `slim`: rows without the texts this list never reads (CDXC:StateSync 2026-12-08 in
+    // server/route_http/slim_payloads.rs); an older gxserver ignores it.
     let sessions_response = call_gxserver_rpc(
         "/api/listSessions",
-        &json!({ "includeStopped": include_stopped }),
+        &json!({ "includeStopped": include_stopped, "slim": true }),
         flags,
     )?;
     let caller_session = sessions_response.get("callerSession").and_then(|caller| {
@@ -197,9 +199,16 @@ fn cli_session_list_from(
             }))
         })
         .collect();
+    // `slim` and, for a summary that sends icons by ref anyway, `iconRefs` (CDXC:StateSync
+    // 2026-12-08 in server/route_http/slim_payloads.rs); an older gxserver ignores both and the
+    // summary swaps the icons itself (icon_refs.rs).
     let presentation_response = call_gxserver_rpc(
         "/api/readPresentationSnapshot",
-        &json!({ "onlySessions": only_sessions }),
+        &json!({
+            "onlySessions": only_sessions,
+            "slim": true,
+            "iconRefs": flags.truthy("iconRefs"),
+        }),
         flags,
     )?;
     let snapshot = presentation_response.get("snapshot");
@@ -251,6 +260,8 @@ fn cli_session_list_from(
     // CDXC:WorkMode 2026-10-24 WHY: whether Issues Workflow is on for a project, its Linear and GitHub parts and its primary tracker are worked out from what gxserver's background passes keep in memory (its Linear key, `gh auth status`), which this separate process does not have, so they are folded in from the snapshot; the phone picks its Link to rows from them.
     // CDXC:GBots 2026-11-09 WHY: a GBot's look (`gbotsBot`) and the mark that its project is a GBot's folder (`gbotsProject`) come from gxserver's copy of the bots and its GBots switch state, which this process does not hold, so they are folded in the same way; the phone draws GBots under Chief of Staff and keeps their projects out of its projects list from them.
     let project_work_fields: Vec<(&str, HashMap<String, &Value>)> = [
+        // The icon's content ref when gxserver sent refs (`iconRefs` above).
+        "discoveredIconRef",
         "workMode",
         "workLinear",
         "workGithubOff",
