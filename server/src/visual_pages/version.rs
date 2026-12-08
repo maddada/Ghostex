@@ -20,25 +20,33 @@ pub(crate) const PAGE_VERSION_META_TAG: &str = "<meta name=\"ghostex-page\" cont
 /// Whether the page carries `<meta name="ghostex-page" content="v2">` (any letter case, any
 /// attribute order, single, double or no quotes).
 pub(crate) fn is_current_layout(html: &str) -> bool {
-    let lower = html.to_ascii_lowercase();
-    let mut from = 0;
-    while let Some(at) = lower[from..].find("<meta") {
-        let start = from + at + "<meta".len();
-        from = start;
-        if !lower[start..].starts_with(|c: char| c.is_ascii_whitespace() || c == '/') {
+    for start in tag_ends(html, "<meta") {
+        if !html[start..].starts_with(|c: char| c.is_ascii_whitespace() || c == '/') {
             continue;
         }
-        let end = lower[start..]
+        let end = html[start..]
             .find('>')
-            .map_or(lower.len(), |end| start + end);
-        let tag = &lower[start..end];
-        if attribute(tag, "name").as_deref() == Some(PAGE_VERSION_META_NAME)
-            && attribute(tag, "content").as_deref() == Some(PAGE_VERSION_CURRENT)
+            .map_or(html.len(), |end| start + end);
+        let tag = html[start..end].to_ascii_lowercase();
+        if attribute(&tag, "name").as_deref() == Some(PAGE_VERSION_META_NAME)
+            && attribute(&tag, "content").as_deref() == Some(PAGE_VERSION_CURRENT)
         {
             return true;
         }
     }
     false
+}
+
+/// Where each `opening` (lowercase ASCII, starting with `<`) in `html` ends, in any letter case.
+/// Only the `<` are visited, so a page of inline pictures (base64, which has none) is not copied
+/// or lowercased whole: that took 75 ms a check on an 8 MB page, twice per open.
+fn tag_ends<'a>(html: &'a str, opening: &'a str) -> impl Iterator<Item = usize> + 'a {
+    html.match_indices('<').filter_map(move |(at, _)| {
+        html.as_bytes()
+            .get(at..at + opening.len())
+            .filter(|bytes| bytes.eq_ignore_ascii_case(opening.as_bytes()))
+            .map(|_| at + opening.len())
+    })
 }
 
 /// `html` with any injected `<!--gx-builtin-->...<!--/gx-builtin-->` block removed so layout
@@ -70,10 +78,10 @@ fn without_builtin_block(html: &str) -> std::borrow::Cow<'_, str> {
 /// `<gx-questions>` start tag (any letter case) in the author's own HTML. Escaped markup in the
 /// text (`&lt;gx-page&gt;`) and Ghostex's injected built-in block are ignored.
 pub(crate) fn uses_standard_layout(html: &str) -> bool {
-    let lower = without_builtin_block(html).to_ascii_lowercase();
+    let html = without_builtin_block(html);
     ["<gx-page", "<gx-questions"].iter().any(|tag| {
-        lower.match_indices(tag).any(|(at, _)| {
-            lower[at + tag.len()..]
+        tag_ends(&html, tag).any(|end| {
+            html[end..]
                 .chars()
                 .next()
                 .is_some_and(|next| next == '>' || next == '/' || next.is_ascii_whitespace())

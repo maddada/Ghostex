@@ -6,15 +6,18 @@ use axum::{
     response::IntoResponse,
 };
 
+use bytes::Bytes;
+
 use crate::server::RoutedResponse;
 
 use super::{
-    builtin::with_current_block,
+    builtin::{block_len_hint, published_block, push_block, with_current_block},
     file_page::opened_from_file,
     prepare::PAGE_CONTENT_SECURITY_POLICY,
-    store::{is_page_id, read_page, read_record},
+    serve_lane,
+    store::{is_page_id, read_page, read_record, visual_pages_dir},
     theme::PAGE_STATE_MARKER,
-    version::is_modern_page,
+    version::{is_current_layout, is_modern_page, uses_standard_layout, PAGE_VERSION_META_TAG},
 };
 
 pub(crate) const VISUAL_PAGE_ROUTE_PREFIX: &str = "/visual/";
@@ -71,29 +74,49 @@ pub(crate) async fn serve(
     let read_only = query
         .as_deref()
         .is_some_and(|query| query.split('&').any(|pair| pair == READ_ONLY_QUERY));
-    let page = tokio::task::spawn_blocking(move || {
-        let record = read_record(&gxserver_state_dir, &id);
-        // A page opened from its file that no session published has no agent to answer to. A v2
-        // coordinator's thread's page takes answers wherever it is opened (thread_answers.rs).
-        let note = if read_only
-            && !record.as_ref().is_some_and(|record| {
-                super::thread_answers::answers_to_v2_thread(&paths, &server_id, record)
-            }) {
+    // A v2 coordinator's thread's page takes answers wherever it is opened (thread_answers.rs).
+    // That reads the database, which can wait on a lock, so it is asked here and not on the lane.
+    let answers_to_thread = read_only
+        && crate::server::blocking_section(|| {
+            read_record(&gxserver_state_dir, &id).is_some_and(|record| {
+                super::thread_answers::answers_to_v2_thread(&paths, &server_id, &record)
+            })
+        });
+    let page = serve_lane::run(move || {
+        let pages_dir = visual_pages_dir(&gxserver_state_dir);
+        // Stamped before it is read, so a page rewritten meanwhile is read again next time.
+        let stamp = serve_lane::FileStamp::of(&pages_dir.join(format!("{id}.html")))?;
+        let record_bytes = std::fs::read(pages_dir.join(format!("{id}.json"))).ok();
+        let key = serve_lane::ServedKey {
+            id: id.clone(),
+            page: stamp,
+            record: record_bytes,
+            page_script,
+            read_only,
+            answers_to_thread,
+            policy: policy.clone(),
+        };
+        if let Some(body) = serve_lane::cached(&key) {
+            return Some(body);
+        }
+        let record: Option<serde_json::Value> = key
+            .record
+            .as_deref()
+            .and_then(|bytes| serde_json::from_slice(bytes).ok());
+        // A page opened from its file that no session published has no agent to answer to.
+        let note = if read_only && !answers_to_thread {
             Some(WORKER_PAGE_NOTE)
         } else if record.as_ref().is_some_and(opened_from_file) {
             Some(FILE_PAGE_NOTE)
         } else {
             None
         };
-        read_page(&gxserver_state_dir, &id)
-            .map(|page| with_page_state(page, record, page_script, &policy))
-            .map(|page| match note {
-                Some(note) => with_read_only(page, note),
-                None => page,
-            })
+        let page = read_page(&gxserver_state_dir, &id)?;
+        let body = Bytes::from(render(page, record.as_ref(), page_script, &policy, note));
+        serve_lane::keep(key, body.clone());
+        Some(body)
     })
     .await
-    .ok()
     .flatten();
     let Some(page) = page else {
         return status(StatusCode::NOT_FOUND);
@@ -140,6 +163,15 @@ const FILE_PAGE_REFUSAL: &str =
 /// CDXC:SessionChat 2026-12-08 DECISION:
 /// User (Q4, picked "Send straight to the thread"): a page a v2 coordinator's thread posted takes answers wherever it is opened, and they go straight to that thread (thread_answers.rs), so `serve` no longer opens it read-only. This supersedes the 2026-10-30 rule ("a page opened from the coordinator's list must not send answers on its own") for v2 coordinators only: a v1 coordinator's list still opens its threads' pages read-only, and pressing Send there says nothing was sent and why. A page opened from its file that no session published stays read-only everywhere.
 pub(super) fn with_read_only(page: Vec<u8>, note: &str) -> Vec<u8> {
+    let script = read_only_script(note);
+    let Ok(html) = String::from_utf8(page) else {
+        return Vec::new();
+    };
+    in_head(html, &script).into_bytes()
+}
+
+/// The script [`with_read_only`] puts after `<head>`.
+fn read_only_script(note: &str) -> String {
     let why = if note == FILE_PAGE_NOTE {
         format!(
             "window.__gxReadOnlyWhy={};",
@@ -150,14 +182,10 @@ pub(super) fn with_read_only(page: Vec<u8>, note: &str) -> Vec<u8> {
     } else {
         String::new()
     };
-    let script = format!(
+    format!(
         "<script>window.__gxReadOnly=true;{why}document.addEventListener('DOMContentLoaded',function(){{var n=document.createElement('div');n.textContent={};n.style.cssText='position:fixed;top:8px;right:8px;z-index:2147483647;max-width:280px;padding:6px 10px;border-radius:8px;font:12px/1.35 system-ui,sans-serif;background:rgba(236,236,240,.86);color:#1c1c1e;-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);box-shadow:0 1px 6px rgba(0,0,0,.18);pointer-events:none';document.body.appendChild(n);}});</script>",
         serde_json::Value::from(note).to_string().replace('<', "\\u003c")
-    );
-    let Ok(html) = String::from_utf8(page) else {
-        return Vec::new();
-    };
-    in_head(html, &script).into_bytes()
+    )
 }
 
 /// `html` with `script` just after its `<head>` tag (never before the doctype, which would put the
@@ -226,26 +254,163 @@ pub(super) fn with_page_state(
     page_script: bool,
     policy: &str,
 ) -> Vec<u8> {
+    render(page, record.as_ref(), page_script, policy, None)
+}
+
+/// The page as it is served: [`with_page_state`], then [`with_read_only`] when `note` is given,
+/// built in one pass over the stored page where its built-in block is found.
+///
+/// CDXC:SessionChat 2026-12-08 WHY:
+/// Opening an 8.36 MB page (inline pictures) took 477 ms at the median on the user's computer: the
+/// block swap, the state splice and the read-only note each copied the whole page, and the layout
+/// checks lowercased all of it twice more (version.rs, 75 ms each in a local build). The stored
+/// page is now copied once, into the response, and the layout checks only look at its tags (149 ms
+/// to 10 ms for that page on a test server). Pages whose start this cannot place exactly (no block,
+/// a `<head>` after it) take the old passes; all 781 pages on the user's computer were served byte
+/// for byte as before.
+pub(super) fn render(
+    page: Vec<u8>,
+    record: Option<&serde_json::Value>,
+    page_script: bool,
+    policy: &str,
+    note: Option<&str>,
+) -> Vec<u8> {
     let html = match String::from_utf8(page) {
-        Ok(html) => with_current_block(html, policy),
+        Ok(html) => html,
+        // The passes below send such a page as stored, and nothing when it is read-only.
+        Err(_) if note.is_some() => return Vec::new(),
         Err(error) => return error.into_bytes(),
     };
-    let script = if page_script {
+    if let Some(out) = render_in_one_pass(&html, record, page_script, policy, note) {
+        return out.into_bytes();
+    }
+    let page = with_page_state_in_passes(html, record, page_script, policy);
+    match note {
+        Some(note) => with_read_only(page, note),
+        None => page,
+    }
+}
+
+/// [`render`] for a page whose built-in block `published_block` finds and whose `<head>` tag
+/// comes before it: the prefix (with the read-only script after `<head>`), today's block with the
+/// state where its marker was, the v2 marker when the page only forgot it, then the rest, in one
+/// buffer. The layout checks give what they give on the page with today's block in place: they
+/// read the author's own parts, and today's block counts for nothing in them (`uses_standard_layout`
+/// skips any built-in block, and [`new_block_is_current`] checks the other).
+fn render_in_one_pass(
+    html: &str,
+    record: Option<&serde_json::Value>,
+    page_script: bool,
+    policy: &str,
+    note: Option<&str>,
+) -> Option<String> {
+    let block = published_block(html)?;
+    let (prefix, old, suffix) = (
+        &html[..block.start],
+        &html[block.clone()],
+        &html[block.end..],
+    );
+    if prefix.contains(PAGE_STATE_MARKER) {
+        return None;
+    }
+    let read_only = match note {
+        Some(note) => {
+            let head = prefix.find("<head")?;
+            let at = head + prefix[head..].find('>')? + 1;
+            Some((at, read_only_script(note)))
+        }
+        None => None,
+    };
+    // `add_version_meta` as builtin.rs `with_current_block` decides it on the stored page, and
+    // `modern` as `is_modern_page` answers on the page with today's block in place.
+    let (add_version_meta, modern) = if is_current_layout(prefix) || is_current_layout(suffix) {
+        (false, true)
+    } else {
+        let standard = uses_standard_layout(prefix) || uses_standard_layout(suffix);
+        let add = !is_current_layout(old) && (standard || uses_standard_layout(old));
+        (add, add || standard || new_block_is_current())
+    };
+    let mut state = String::new();
+    push_state_script(&mut state, record, modern, page_script);
+    let read_only_len = read_only.as_ref().map_or(0, |(_, script)| script.len());
+    let mut out = String::with_capacity(
+        prefix.len()
+            + read_only_len
+            + block_len_hint(policy)
+            + state.len()
+            + PAGE_VERSION_META_TAG.len()
+            + suffix.len(),
+    );
+    match &read_only {
+        Some((at, script)) => {
+            out.push_str(&prefix[..*at]);
+            out.push_str(script);
+            out.push_str(&prefix[*at..]);
+        }
+        None => out.push_str(prefix),
+    }
+    push_block(&mut out, policy, &state);
+    if add_version_meta {
+        out.push_str(PAGE_VERSION_META_TAG);
+    }
+    out.push_str(suffix);
+    Some(out)
+}
+
+/// Whether today's built-in block itself reads as carrying the v2 marker (it does not; checked
+/// once, so [`render_in_one_pass`] answers as a check of the whole served page would).
+fn new_block_is_current() -> bool {
+    static CURRENT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *CURRENT.get_or_init(|| is_current_layout(&super::builtin::current_block()))
+}
+
+/// [`PAGE_SCRIPT`] as a script element, or nothing.
+fn page_script_element(page_script: bool) -> String {
+    if page_script {
         // `</` never appears raw inside the script, so nothing in it can close the element.
         format!("<script>{}</script>", PAGE_SCRIPT.replace("</", "<\\/"))
     } else {
         String::new()
-    };
+    }
+}
+
+/// [`with_page_state`] as separate passes over the page, for a page [`render_in_one_pass`] cannot
+/// place exactly.
+fn with_page_state_in_passes(
+    html: String,
+    record: Option<&serde_json::Value>,
+    page_script: bool,
+    policy: &str,
+) -> Vec<u8> {
+    let html = with_current_block(html, policy);
     let Some(at) = html.find(PAGE_STATE_MARKER) else {
         return match html.find("</head>").filter(|_| page_script) {
             Some(head_end) => {
                 let mut out = html;
-                out.insert_str(head_end, &script);
+                out.insert_str(head_end, &page_script_element(true));
                 out.into_bytes()
             }
             None => html.into_bytes(),
         };
     };
+    let mut state = String::new();
+    push_state_script(&mut state, record, is_modern_page(&html), page_script);
+    let mut out = String::with_capacity(html.len() + state.len());
+    out.push_str(&html[..at]);
+    out.push_str(&state);
+    out.push_str(&html[at + PAGE_STATE_MARKER.len()..]);
+    out.into_bytes()
+}
+
+/// The script that hands the page API its state (whether the reader already sent answers, what
+/// they were, and when, or else the draft they left; the delivery state; `oldLayout` for a page
+/// that is not `modern`), then [`PAGE_SCRIPT`] when `page_script` asks for it.
+fn push_state_script(
+    out: &mut String,
+    record: Option<&serde_json::Value>,
+    modern: bool,
+    page_script: bool,
+) {
     let answered_at = record
         .as_ref()
         .and_then(|record| record.get("answeredAt"))
@@ -307,7 +472,7 @@ pub(super) fn with_page_state(
     }
     // A page written without the v2 marker shows the page API's old-layout notice until the
     // reader closes it (version.rs, notice.rs).
-    if !is_modern_page(&html) {
+    if !modern {
         state["oldLayout"] = serde_json::Value::Bool(true);
         state["noticeDismissed"] = serde_json::Value::Bool(
             record
@@ -317,14 +482,10 @@ pub(super) fn with_page_state(
     }
     // `<` never appears raw inside the script, so no value can close it.
     let state = state.to_string().replace('<', "\\u003c");
-    let mut out = String::with_capacity(html.len() + state.len() + script.len() + 64);
-    out.push_str(&html[..at]);
     out.push_str("<script>window.ghostex&&ghostex.__state(");
     out.push_str(&state);
     out.push_str(");</script>");
-    out.push_str(&script);
-    out.push_str(&html[at + PAGE_STATE_MARKER.len()..]);
-    out.into_bytes()
+    out.push_str(&page_script_element(page_script));
 }
 
 #[cfg(test)]
