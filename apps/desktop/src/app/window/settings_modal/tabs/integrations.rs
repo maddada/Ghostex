@@ -28,8 +28,11 @@ use gpui::{
     InteractiveElement as _, IntoElement, ParentElement as _, Render, Rgba, SharedString,
     StatefulInteractiveElement as _, Styled as _, Task, Window, div, px, rgb,
 };
+use gpui::{Bounds, Pixels};
 use gpui_component::{h_flex, v_flex};
 use serde_json::{Value, json};
+use std::cell::Cell;
+use std::rc::Rc;
 use std::time::Duration;
 
 mod gemini_api;
@@ -39,6 +42,7 @@ mod skill_agents;
 mod spaceo;
 mod tool_sections;
 mod tools;
+mod trycua_info;
 mod updates;
 
 const SKILLS_MODULE: &str = super::super::catalog::module::AGENT_SKILLS;
@@ -288,17 +292,6 @@ fn trycua_repository() -> (String, String) {
     )
 }
 
-/// What the Fast Computer & Browser Use row always shows under its name: how to start it, and
-/// what it costs.
-///
-/// CDXC:Extensions 2026-12-08 DECISION:
-/// User picked "How-to and cost line on the card and the Boost" (Q839): the row says how to start Computer use and that it uses many tokens, and the Computer use Boost's description carries the same cost line. Cua Driver reads the window (its accessibility tree, often with a screenshot) to choose and check its steps, while the two browser Boosts read pages as text, which is why they are named as the cheaper way for websites.
-/// SEE-ALSO: packages/gx-chat-core/src/extras/boosts.rs (`computer-use`), packages/gx-chat-core/tips/new-chat-tips.json (`use-ghostex-computer-use-skill`).
-const TRYCUA_HOW_TO_AND_COST: [&str; 2] = [
-    "To use it, add the Computer use Boost to a chat message (or type * and pick it), then say what to do.",
-    "It reads the screen, often with a screenshot, to choose and check each step, so it uses many more tokens than usual. For a website, Browser use or Embedded Browser use reads the page as text and usually costs less.",
-];
-
 /// `GHOSTEX_TRYCUA_PRODUCT_NAME`.
 fn trycua_name() -> String {
     let name = settings_catalog().text(SKILLS_MODULE, "GHOSTEX_TRYCUA_PRODUCT_NAME");
@@ -372,6 +365,9 @@ pub(crate) struct IntegrationsTab {
     shown_machine_name: Option<String>,
     /// That machine's integrations (integrations/remote_machine.rs).
     remote: remote_machine::RemoteIntegrations,
+    /// Fast Computer & Browser Use's how-to popup (trycua_info.rs) and where its info icon sits.
+    trycua_info_open: bool,
+    trycua_info_trigger: Rc<Cell<Option<Bounds<Pixels>>>>,
 }
 
 impl IntegrationsTab {
@@ -427,6 +423,8 @@ impl IntegrationsTab {
             shown_machine: None,
             shown_machine_name: None,
             remote: remote_machine::RemoteIntegrations::default(),
+            trycua_info_open: false,
+            trycua_info_trigger: Rc::new(Cell::new(None)),
         };
         page.start_permission_polling(cx);
         page
@@ -521,18 +519,18 @@ fn integration_row(
     title: RowTitle,
     controls: Vec<AnyElement>,
 ) -> AnyElement {
-    integration_row_with_notes(p, id, status, icon, title, &[], controls)
+    integration_row_with_info(p, id, status, icon, title, None, controls)
 }
 
-/// [`integration_row`] with quiet lines under the title that stay visible, for what a user must
-/// know before using the tool, which the hover-only description would hide.
-fn integration_row_with_notes(
+/// [`integration_row`] whose title ends in `info` (an always-visible info button that opens a
+/// popup) instead of the hover-only info icon with the description's tooltip.
+fn integration_row_with_info(
     p: &SettingsPalette,
     id: &str,
     status: Option<ListItemStatus>,
     icon: Option<&'static str>,
     title: RowTitle,
-    notes: &[&'static str],
+    info: Option<AnyElement>,
     controls: Vec<AnyElement>,
 ) -> AnyElement {
     let group: SharedString = format!("integration-row-{id}").into();
@@ -576,7 +574,7 @@ fn integration_row_with_notes(
                 &pill,
             ))
         }))
-        .child(
+        .child(info.unwrap_or_else(|| {
             div()
                 .id(ElementId::Name(format!("integration-row-{id}-info").into()))
                 .flex_shrink_0()
@@ -588,8 +586,9 @@ fn integration_row_with_notes(
                 .opacity(0.0)
                 .group_hover(group.clone(), |this| this.opacity(1.0))
                 .tooltip(tooltip_text(title.description))
-                .child(settings_icon(ICON_INFO_CIRCLE, 15.0, p.muted)),
-        );
+                .child(settings_icon(ICON_INFO_CIRCLE, 15.0, p.muted))
+                .into_any_element()
+        }));
     h_flex()
         .id(ElementId::Name(group.clone()))
         .group(group)
@@ -621,20 +620,7 @@ fn integration_row_with_notes(
                 .justify_center()
                 .child(settings_icon(icon, 18.0, p.muted))
         }))
-        .child(
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .gap(px(4.0))
-                .child(label_line)
-                .children(notes.iter().map(|note| {
-                    div()
-                        .text_size(px(12.0))
-                        .line_height(px(16.0))
-                        .text_color(hsla(p.muted))
-                        .child(tr_text(*note))
-                })),
-        )
+        .child(v_flex().flex_1().min_w_0().gap(px(4.0)).child(label_line))
         .when(!controls.is_empty(), |this| {
             this.child(
                 h_flex()
@@ -1055,7 +1041,8 @@ impl IntegrationsTab {
         } else {
             ""
         };
-        rows.push(integration_row_with_notes(
+        let info = self.trycua_info_button(p, next_step.trim(), cx);
+        rows.push(integration_row_with_info(
             p,
             "trycua",
             Some(if checking {
@@ -1075,7 +1062,7 @@ impl IntegrationsTab {
                 badge: None,
                 pill: None,
             },
-            &TRYCUA_HOW_TO_AND_COST,
+            Some(info),
             controls,
         ));
         if let Some(detail) = job.detail.clone() {

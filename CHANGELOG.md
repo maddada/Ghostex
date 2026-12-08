@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Computer use's how-to moves into a popup:** in Settings > Integrations, Fast Computer & Browser Use is one line again; click the info icon beside its name to read what it does, how to start it with the Computer use Boost, and that it uses many tokens.
 - **Catch up loads Live pages from the computer that holds them:** opening Catch up for a chat on another computer now loads each Live page through that computer's connection instead of asking this computer for it (fixing the 404 screen), on the computer and the web.
 - **Agents rows put Skills first:** in Settings > Agents, the Skills button now sits before the row's Install button, and Install CLI and Update CLI are just called Install and Update, on the row and in its open panel.
 - **One colour for the window's frame lines:** the line round the work area and chat, the floating sidebar's edge and the line between the rail and the sidebar are now the same solid grey (#1E1E1E in dark mode, #E5E5E5 in light mode) instead of see-through lines that changed with the theme or artwork behind them. On a Mac in dark mode, the line macOS draws along the window's top now comes out the same grey.
