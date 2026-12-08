@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **No Grok Build note on a fresh install:** the note that Cursor CLI is now Grok Build, and Cursor CLI's row in Settings > Agents, show only to people who started a Cursor chat in Ghostex, not to everyone who has Cursor's command-line tool.
 - **Title Generation Agent shows Unavailable:** when the agent picked for titles is switched off, its menu in Settings > Agents now reads "Unavailable (<agent>)" with a hint to switch it on or pick another agent, instead of looking like a working choice.
 - **Mention a whole folder with @:** the @ list now offers folders as well as files, each with a folder icon, and the folder your text names comes first when it ends in a slash. Picking one puts the folder in your message. On the computer, the web and the phone.
 - **DevTools opens beside the page:** Toggle DevTools in the browser's ⋯ menu, and Inspect element, now open DevTools on the right of the page in the same pane instead of in a separate window. Drag the line between them to resize, and choose Toggle DevTools again to close it.
