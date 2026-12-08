@@ -24,6 +24,7 @@ mod attachments;
 mod autopilot_cards;
 mod background_tasks;
 mod being_built;
+mod being_built_panel;
 mod binding;
 mod boosts;
 mod box_notes;

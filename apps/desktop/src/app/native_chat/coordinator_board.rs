@@ -635,6 +635,9 @@ pub(crate) struct CoordinatorBoardView {
     /// The panel's window once open, and while it opens.
     pub(super) dock_modal_window: Option<gpui::AnyWindowHandle>,
     pub(super) dock_modal_opening: bool,
+    /// Read message was pressed on this Being built page, at this time: its panel opens once the
+    /// core says the message is open (being_built_panel.rs), since on the web the core answers later.
+    pub(super) being_built_asked: Option<(String, web_time::Instant)>,
     /// Pending open of the first open ask's details panel after clicking a notification for this
     /// session (dock_ask_modal.rs `request_open_first_ask_details`).
     pub(super) pending_open_ask_details: Option<web_time::Instant>,

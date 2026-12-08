@@ -13,6 +13,7 @@ pub mod autopilot;
 pub mod autopilot_card;
 pub mod background_tasks;
 pub mod being_built;
+pub mod being_built_reading;
 pub mod boosts;
 pub mod branch_picker;
 pub mod chat_pills;

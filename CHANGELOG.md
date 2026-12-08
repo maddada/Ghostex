@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Read message opens in a floating panel:** Read message on a page under Being built now opens the whole message you asked in, with its pictures at a size you can see, in the Inbox's floating panel (a sheet on the phone) instead of a squeezed bubble. At its bottom right, **Mention** opens the Reply box with the message mentioned before your words, **Jump to message** takes the chat to it, and the ⋯ has the same rows as a History card.
 - **Cleaner lines at the window's top (Mac):** with the sidebar hidden and a view open, the divider beside the view panel now runs in one straight line from the top of the work area down. When you hover the rail, the floating sidebar or chat that slides out now puts the red, yellow and green buttons on its own colour, with no darker box or outline around them. The floating sidebar's edge line no longer runs up into the window's top edge, and the floating chat has no line under the space above its messages.
 - **Arrange your Limits cards:** in Usage > Limits, drag a card onto another to move it (on the phone, hold a card, then drag). The order is kept on the computer, so its app, the phone and other connected computers show the cards in the same order; a new account goes at the end.
 - **Limits opens without a jump:** Usage > Limits now draws its cards with the right column widths and number of columns from the first frame, instead of briefly showing them narrower or in three columns and then snapping into place.

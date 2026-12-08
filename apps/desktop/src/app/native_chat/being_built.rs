@@ -1,7 +1,7 @@
 //! The Inbox's Being built group (gx-chat-core `extras::being_built`, the dock's `beingBuilt`):
 //! a header with its count beside Snoozed and Recent that folds open in place, its pages under it.
-//! A page's "Read message" shows the user's whole message inside the same fold, drawn by the
-//! transcript's own prompt and picture code, with a line back to the pages.
+//! A page's "Read message" opens the user's whole message in the Inbox's floating panel
+//! (being_built_panel.rs).
 //!
 //! CDXC:Coordinators 2026-12-07 DECISION:
 //! User, of the Being built row: "when i click here please expand this area don't open the pop up for me like this". The row folds open in place like Statuses, Snoozed and Recent (chevron turns, the pages show under it, a click again folds it) instead of opening a list over the chat; the floating list is gone. The fold follows the core's `open`, which the phone reads as its sheet.
@@ -32,8 +32,7 @@ fn state_icon(icon: &str) -> &'static str {
 
 impl NativeChatView {
     /// The dock's Being built group: the tool icon, "Being built" and its count, and a chevron
-    /// that turns as it folds open; open, its pages follow (or the message one page was asked
-    /// in). With rows `above` it, the groups' hairline runs along its top while it is open or
+    /// that turns as it folds open; open, its pages follow. With rows `above` it, the groups' hairline runs along its top while it is open or
     /// moving, as Snoozed's and Recent's do.
     pub(super) fn work_dock_being_built(
         &mut self,
@@ -101,83 +100,18 @@ impl NativeChatView {
             }));
         let mut out = vec![header.into_any_element()];
         if open || motion.is_some() {
-            let panel = &value["panel"];
-            let reading = &panel["reading"];
-            let body = if reading.is_object() {
-                self.being_built_reading(reading, p, cx)
-            } else {
-                let entries: Vec<Value> = panel["entries"].as_array().cloned().unwrap_or_default();
-                let mut body = div().w_full().min_w_0().flex().flex_col();
-                for (index, entry) in entries.iter().enumerate() {
-                    body = body.child(self.being_built_entry(entry, index, p, cx));
-                }
-                body.into_any_element()
-            };
+            let entries: Vec<Value> = value["panel"]["entries"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default();
+            let mut body = div().w_full().min_w_0().flex().flex_col();
+            for (index, entry) in entries.iter().enumerate() {
+                body = body.child(self.being_built_entry(entry, index, p, cx));
+            }
+            let body = body.into_any_element();
             out.push(self.disclosure_body_motion(BEING_BUILT_MOTION, motion, 0.0, body));
         }
         out
-    }
-
-    /// "Read message" inside the fold: a line with a back arrow and the page's title that returns
-    /// to the pages, then the message as the chat draws it.
-    fn being_built_reading(
-        &mut self,
-        reading: &Value,
-        p: &ChatAppearance,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let s = p.scale;
-        let back = reading["back"].clone();
-        let back_line = div()
-            .id("being-built-back")
-            .role(gpui::Role::Button)
-            .aria_label(text(reading, "backLabel").to_string())
-            .w_full()
-            .min_w_0()
-            .flex()
-            .items_center()
-            .gap(px(DOCK_GAP * s))
-            .px(px(DOCK_ROW_PAD_X * s))
-            .py(px(6.0 * s))
-            .rounded(px(8.0 * s))
-            .chat_cursor_pointer()
-            .hover(|style| style.bg(p.foreground.opacity(0.04)))
-            .child(
-                svg()
-                    .path("titlebar/chevron-left.svg")
-                    .flex_shrink_0()
-                    .size(px(ICON * s))
-                    .text_color(p.card_muted),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(p.foreground)
-                    .child(text(reading, "title").to_string()),
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.invoke(back.clone(), cx);
-            }));
-        div()
-            .w_full()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .child(back_line)
-            .child(
-                div()
-                    .w_full()
-                    .min_w_0()
-                    .pl(px((DOCK_ROW_PAD_X + ICON + DOCK_GAP) * s))
-                    .pr(px(DOCK_ROW_PAD_X * s))
-                    .pt(px(2.0 * s))
-                    .pb(px(8.0 * s))
-                    .child(self.being_built_request(&reading["message"], p, cx)),
-            )
-            .into_any_element()
     }
 
     /// One page under the open group: its title and where it stands, the user's words, who is
@@ -293,6 +227,8 @@ impl NativeChatView {
                         .children(buttons.into_iter().enumerate().map(|(at, button)| {
                             use super::appearance::ChatFilledButton as _;
                             let command = button["command"].clone();
+                            // Read message opens the message in the floating panel.
+                            let reads = (command["op"] == "read").then(|| text(&command, "id"));
                             div()
                                 .id(("being-built-button", index * 4 + at))
                                 .aria_label(text(&button, "label").to_string())
@@ -308,49 +244,15 @@ impl NativeChatView {
                                 .chat_filled(fills, true)
                                 .chat_cursor_pointer()
                                 .child(text(&button, "label").to_string())
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.invoke(command.clone(), cx);
+                                .on_click(cx.listener(move |this, _, _, cx| match &reads {
+                                    Some(id) => {
+                                        this.open_being_built_panel(command.clone(), id, cx)
+                                    }
+                                    None => this.invoke(command.clone(), cx),
                                 }))
                         })),
                 )
             })
-            .into_any_element()
-    }
-
-    /// The user's message a page was asked in, as the transcript draws a sent message: its
-    /// pictures above, then the bubble with the whole text (`prompt_body`, which renders the
-    /// Markdown and the pictures it names).
-    fn being_built_request(
-        &mut self,
-        message: &Value,
-        p: &ChatAppearance,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let s = p.scale;
-        let id = text(message, "id").to_string();
-        let body = text(message, "text").to_string();
-        let mut bubble_appearance = p.clone();
-        bubble_appearance.prose = p.strengthened(p.primary);
-        bubble_appearance.code_text = p.primary;
-        let thumbnails = self.user_image_thumbnails(message, p, cx);
-        let bubble = (!body.trim().is_empty()).then(|| {
-            div()
-                .max_w(gpui::relative(0.9))
-                .min_w_0()
-                .rounded(px(16.0 * s))
-                .p(px(12.0 * s))
-                .bg(p.user_message)
-                .child(self.prompt_body(&id, message, body.clone(), &bubble_appearance, p, cx))
-        });
-        div()
-            .w_full()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .gap(px(4.0 * s))
-            .when(!p.left_aligned(), |column| column.items_end())
-            .children(thumbnails)
-            .children(bubble)
             .into_any_element()
     }
 }

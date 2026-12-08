@@ -555,12 +555,16 @@ impl GhostexGpuiApp {
         // Under glass, while a floating panel joined to the rail is open, the corner under the
         // lights is the panel's colour, painted over the rail's top slot by the work area card's
         // overlay (`floating_panel_lights_corner_fill`), so the rail tints only what lies below it.
+        // A page has no window buttons, so the web build draws no band.
+        #[cfg(not(ghostex_web))]
         let lights_band = (appearance.glass
             && !crate::app::helpers::floating_sidebar_layout()
             && self.floating_panel_lights_corner_fill().is_some())
         .then(|| self.work_area_card_notch())
         .flatten()
         .map(|notch| notch.height);
+        #[cfg(ghostex_web)]
+        let lights_band: Option<f32> = None;
         v_flex()
             .id("ghostex-gpui-sidebar-rail")
             .on_prepaint(move |rect, _, _| frame.set(Some(rect)))
