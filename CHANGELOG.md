@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Failed installs say why:** when a setup step or a Settings install fails (Fast Computer & Browser Use, the Cua Driver skill, SpaceO, the Ghostex skill), the message gives the reason in plain words, with **Retry** and **Copy details** to paste to support, instead of "Current integration status was refreshed". The same card shows inside first-run setup.
+
 ## 12.13.0 - 2026-12-08
 
 **Ghostex 12.13.0 is out.** Coordinators v2 arrives with work that tracks itself under In progress, the Inbox gets Snooze all, Mark all read and suggestion cards you can answer, the phone picks its own sound for approvals, questions and waits, the Mac's window buttons move back into the corner, Settings pages get clearer names, and you can now uninstall the built-in browser.

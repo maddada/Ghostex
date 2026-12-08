@@ -207,6 +207,9 @@ impl GhostexGpuiApp {
             // Raised only by the Mac app's SpaceO watch (os_integration/spaceo_heal.rs); Repair
             // runs SpaceO's operator recovery on that Mac, which a page must not start.
             GpuiAppToastAction::RepairSpaceo => {}
+            // Raised only by the app's own installs (os_integration/toast_and_status_dispatch.rs
+            // `dispatch_gpui_setup_failure`), which a page does not run.
+            GpuiAppToastAction::RetrySetupStep { .. } => {}
             // Raised only by the app's approval cards (app/owner_security/ui.rs); approving needs
             // the computer's own key store and presence prompt, which a page has not.
             GpuiAppToastAction::SecurityApproval { .. } => {}
