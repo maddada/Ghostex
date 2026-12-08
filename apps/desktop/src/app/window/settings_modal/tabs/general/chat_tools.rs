@@ -484,7 +484,9 @@ fn dev_servers_section(
 ///
 /// CDXC:CodeEditor 2026-12-08 DECISION: the user picked "Show what was linked under the switch":
 /// one line under Use VS Code settings says what came over from VS Code, or "VS Code not found on
-/// this computer".
+/// this computer". The linked line ends with "No sign-in needed.": the switch reads this
+/// computer's own VS Code files, and the code view has VS Code Settings Sync turned off, so
+/// signing in inside it changes nothing.
 #[cfg(not(ghostex_web))]
 fn vscode_link_hint(insiders: bool) -> Option<String> {
     use ghostex_paths::vscode_user_config::{
@@ -507,7 +509,7 @@ fn vscode_link_hint(insiders: bool) -> Option<String> {
         [only] => (*only).to_string(),
         [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
     };
-    Some(format!("Linked: {list} from {app}."))
+    Some(format!("Linked: {list} from {app}. No sign-in needed."))
 }
 
 fn editor_section(
