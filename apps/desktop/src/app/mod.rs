@@ -175,6 +175,7 @@ pub(crate) mod terminal_input;
 pub(crate) mod terminal_open_failure;
 pub(crate) mod terminal_sync;
 mod terminal_view;
+pub(crate) mod text_replacements;
 pub(crate) mod titlebar;
 pub(crate) mod update_available_modal_lifecycle;
 pub(crate) mod updates;

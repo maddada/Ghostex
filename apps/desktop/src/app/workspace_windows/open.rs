@@ -358,6 +358,8 @@ pub(crate) fn open_workspace_window(
                     crate::app::gx_store::client_presence::note_user_interaction(cx);
                     // Scrollbars' System choice follows a system setting changed while away.
                     crate::app::scrollbar_system::refresh_system_scrollbars(cx);
+                    // Text replacements added in System Settings apply once the user is back.
+                    crate::app::text_replacements::refresh_text_replacements(cx);
                 }
                 if !window.is_window_active() {
                     app.voice_agent_window_deactivated(cx);

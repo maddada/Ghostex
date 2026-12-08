@@ -1357,6 +1357,16 @@ fn main() {
         .file(gpui_read_aloud)
         .compile("ghostex_gpui_read_aloud");
 
+    // The system's text replacements for every text field (app/text_replacements.rs).
+    let gpui_text_replacements = manifest_dir.join("native/macos/GpuiTextReplacements.m");
+    println!(
+        "cargo:rerun-if-changed={}",
+        gpui_text_replacements.display()
+    );
+    gpui_macos_objc_build()
+        .file(gpui_text_replacements)
+        .compile("ghostex_gpui_text_replacements");
+
     // The first-run intro video's WKWebView (window/onboarding/intro_web_view.rs).
     let gpui_intro_video_web_view = manifest_dir.join("native/macos/GpuiIntroVideoWebView.m");
     println!(
