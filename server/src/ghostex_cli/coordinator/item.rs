@@ -62,6 +62,55 @@ fn repeated(args: &[String], name: &str) -> Vec<String> {
     values
 }
 
+/// Whether `--<name>` appeared with no value after it (end of args or followed by another `--`
+/// flag), stopping at `--`.
+fn has_bare_flag(args: &[String], name: &str) -> bool {
+    let flag = format!("--{name}");
+    for (index, arg) in args.iter().enumerate() {
+        if arg == "--" {
+            break;
+        }
+        if *arg == flag
+            && args
+                .get(index + 1)
+                .is_none_or(|next| next.starts_with("--"))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Normalizes a `--detach <ref>` argument without failing on closed/deleted threads: bare session
+/// IDs (`G9j3q`) and colon refs (`P2alb:G9j3q`, `S1u:P2alb:G9j3q`) go straight to gxserver; titles
+/// try `thread_ids` and fall back to the raw string.
+fn resolve_detach_ref(raw: &str, flags: &Flags) -> String {
+    let trimmed = raw.trim();
+    let looks_like_session_id = trimmed.starts_with(['G', 'g'])
+        && trimmed.len() >= 2
+        && trimmed
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+    if trimmed.is_empty() || trimmed.contains(':') || looks_like_session_id {
+        return trimmed.to_string();
+    }
+    if let Ok(resolved) = thread_ids(trimmed, flags) {
+        let server = agents::text(&resolved, "serverId");
+        let project = agents::text(&resolved, "projectId");
+        let session = agents::text(&resolved, "sessionId");
+        if !session.is_empty() {
+            if !server.is_empty() && !project.is_empty() {
+                return format!("{server}:{project}:{session}");
+            }
+            if !project.is_empty() {
+                return format!("{project}:{session}");
+            }
+            return session.to_string();
+        }
+    }
+    trimmed.to_string()
+}
+
 /// A switch such as `--done` or `--holds` that swallowed the text after it (`step W3 --done
 /// "Rebuild"`): the switch is on and its text goes back to the positional words.
 fn switch(parsed: &ParsedArgs, name: &str, words: &mut Vec<String>) -> bool {
@@ -589,7 +638,13 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
                     }
                     let detach = repeated(args, "detach");
                     if !detach.is_empty() {
-                        params.insert("detach".into(), json!(detach));
+                        let resolved: Vec<String> = detach
+                            .into_iter()
+                            .map(|raw| resolve_detach_ref(&raw, &parsed.flags))
+                            .collect();
+                        params.insert("detach".into(), json!(resolved));
+                    } else if has_bare_flag(args, "detach") {
+                        params.insert("detachAll".into(), json!(true));
                     }
                 }
                 _ => {}
