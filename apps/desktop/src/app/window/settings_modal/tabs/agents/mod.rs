@@ -30,6 +30,7 @@ mod retired_row;
 mod roster;
 mod roster_data;
 mod select;
+mod skills;
 mod status;
 mod turn_on;
 
@@ -144,6 +145,8 @@ pub(crate) struct AgentsTab {
     antigravity_profile: antigravity_profile::ProfileAccount,
     /// Claude's and Codex's memory on the picked computer (memory.rs).
     memory: memory::MemoryState,
+    /// Which Agent Sync agent each row is and whether it sees the Ghostex skill (skills.rs).
+    skills: skills::SkillsState,
     /// The Uninstall hooks for all agents? confirmation is open (shares `confirm_focus`).
     confirming_uninstall_hooks: bool,
     confirm_focus: FocusHandle,
@@ -195,6 +198,14 @@ impl AgentsTab {
             },
         )
         .detach();
+        // Back in Settings from the Agents Hub, the rows check the Ghostex skill again (skills.rs).
+        cx.observe_window_activation(window, |page: &mut Self, window, cx| {
+            if window.is_window_active() {
+                page.recheck_skill_agents();
+                cx.notify();
+            }
+        })
+        .detach();
         let mut page = Self {
             store,
             fields: FieldStates::default(),
@@ -222,6 +233,7 @@ impl AgentsTab {
             hooks_menu_trigger: Rc::new(Cell::new(None)),
             antigravity_profile: Default::default(),
             memory: Default::default(),
+            skills: Default::default(),
             confirming_uninstall_hooks: false,
             confirm_focus: cx.focus_handle(),
             cli: cli::CliModel::default(),
@@ -272,6 +284,7 @@ impl AgentsTab {
             self.hooks_menu_open = false;
             // Read again on the next visit: a file may have changed meanwhile.
             self.reset_memory();
+            self.reset_skill_agents();
             self.cli_reset();
             self.dropdowns.clear();
             self.last_targeted_section = None;
@@ -318,6 +331,7 @@ impl AgentsTab {
         self.shown_machine = machine;
         self.expanded.clear();
         self.reset_memory();
+        self.reset_skill_agents();
         self.cli_reset();
         self.cli_list_refresh(cx);
         self.remote_hooks = None;

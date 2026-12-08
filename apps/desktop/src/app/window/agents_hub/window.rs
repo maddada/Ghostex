@@ -78,6 +78,9 @@ pub(crate) struct AgentsHubModalConfig {
     /// That skill's SKILL.md, which finds its row even when the row's name is the folder's and
     /// the skill calls itself something else.
     pub(crate) initial_skill_path: Option<String>,
+    /// An Agent Sync agent (`claude-code`, `codex`…) whose card to show once the scan arrives
+    /// (Settings > Agents' Skills button).
+    pub(crate) initial_agent: Option<String>,
     /// The remembered wrap choice the Files view shares (`ghostex.manage.wordWrap`).
     pub(crate) word_wrap: bool,
     /// Drawn inside the main window by the rail's Agents Hub takeover rather than in a window of
@@ -233,6 +236,8 @@ pub(crate) struct GpuiAgentsHubModalWindow {
     /// The skill to select when the next catalog arrives (`AgentsHubModalConfig::initial_skill`)
     /// and its SKILL.md (`initial_skill_path`).
     pending_skill: Option<(String, Option<String>)>,
+    /// The Agent Sync agent to select when the next scan arrives (`AgentsHubModalConfig::initial_agent`).
+    pending_agent: Option<String>,
     pub(crate) expanded_ids: HashSet<String>,
     pub(crate) search: gpui::Entity<InputState>,
     pub(crate) query: String,
@@ -334,6 +339,7 @@ impl GpuiAgentsHubModalWindow {
             pending_skill: config
                 .initial_skill
                 .map(|skill| (skill, config.initial_skill_path)),
+            pending_agent: config.initial_agent,
             expanded_ids: HashSet::new(),
             search,
             query: String::new(),
@@ -424,8 +430,31 @@ impl GpuiAgentsHubModalWindow {
     pub(crate) fn receive_sync_report(&mut self, report: SyncReport, cx: &mut Context<Self>) {
         self.sync.report = Some(report);
         self.sync.plan = None;
+        self.select_pending_sync_agent();
         self.ensure_sync_filter();
         cx.notify();
+    }
+
+    /// Opened from an agent's Skills button: its card shows with its skill list open, and the
+    /// list shows every agent so its row is there to see. An agent the scan doesn't have leaves
+    /// the Overview.
+    fn select_pending_sync_agent(&mut self) {
+        let Some(id) = self.pending_agent.take() else {
+            return;
+        };
+        let Some(report) = self.sync.report.as_ref() else {
+            self.pending_agent = Some(id);
+            return;
+        };
+        if report.agent(&id).is_none() {
+            return;
+        }
+        if let Some((parent, _)) = id.split_once(':') {
+            self.sync.open_profiles.insert(parent.to_string());
+        }
+        self.sync.filter = Some(SyncFilter::All);
+        self.sync.show_skills = true;
+        self.sync.selected_id = id;
     }
 
     /// The agent list starts on "To fix" when anything needs fixing and on "All" otherwise, decided

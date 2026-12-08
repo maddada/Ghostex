@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Skills button per agent:** each agent in Settings > Agents has a Skills button that opens its Agent Sync card in the Agents Hub, with every skill it has and Fix for what's missing. An agent that can't see the Ghostex skill says "Missing Ghostex skill" on its row.
 - **Computer use says how to start it and what it costs:** Fast Computer & Browser Use in Settings > Integrations now says to add the Computer use Boost to a message (or type *), and that it uses many more tokens than usual, with the browser Boosts as the cheaper way for websites. The Computer use Boost and the new-chat tip say it uses many tokens, and out-of-date mentions of the retired Computer Use skill are gone.
 - **Lend a Browser tab to an agent:** the robot button in the Browser toolbar hands the tab you're looking at to a running agent, which then works in that tab with your logins. A row under the toolbar says which agent is using it, and Take back ends it.
 - **Ghostex explains itself:** hovering Autopilot, Boost, Workers, Resources, Subagents or Background above the chat box now says what it does, and a new one-page tour, "Ghostex in one minute", shows once after setup and stays in Help (on the phone, once after the first computer is added and in Settings).

@@ -127,6 +127,7 @@ impl AgentsTab {
         cx: &mut Context<Self>,
     ) -> Option<Div> {
         self.roster_follow_hud(cx);
+        self.ensure_skill_agents(cx);
         let status = self.local_hook_status(cx);
         let loading = self.hook_status_loading;
         let all = self.all_agents(cx);
