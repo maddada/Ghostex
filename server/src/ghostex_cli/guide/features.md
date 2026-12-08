@@ -10006,7 +10006,8 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   chat never starts it by itself. On a Mac, Install opens Cua Driver's own
   setup window next, where you allow Accessibility and Screen Recording. No keyword starts it on its own: in a chat,
   add the Computer use Boost to the message (or type * and pick it), then say
-  what to do; the row says this too. It reads the screen, often with a
+  what to do; the info icon beside the row's name opens a popup that says
+  this too. It reads the screen, often with a
   screenshot, to choose and check each step, so it uses many more tokens than
   usual. For a website, the Browser use and Embedded Browser use Boosts read
   the page as text and usually cost less.

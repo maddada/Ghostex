@@ -11807,7 +11807,18 @@
     {
       "key": "autopilotAnswerQuestions",
       "title": "When it asks a question",
-      "subtitle": "Wait for me, Right away, or after 5, 10 (the default) or 15 minutes without your answer pick each question's recommended choice (a question with none goes to the supervisor).",
+      "subtitle": "Wait for me, Right away, or after 5, 10 (the default) or 15 minutes without your answer pick each normal question or Ghostex form's recommended choice (a question with none goes to the supervisor). Separate from Live pages.",
+      "tab": "autopilot",
+      "tabTitle": "Autopilot",
+      "section": "allowed",
+      "sectionTitle": "While you are away",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "autopilotAnswerLivePages",
+      "title": "When it shows a Live page",
+      "subtitle": "Wait for me (the default), Right away, or after 5, 10 or 15 minutes without your answer pick each Live page question's recommended choice and badge the answer as Autopilot. Separate from normal questions and Ghostex forms.",
       "tab": "autopilot",
       "tabTitle": "Autopilot",
       "section": "allowed",
