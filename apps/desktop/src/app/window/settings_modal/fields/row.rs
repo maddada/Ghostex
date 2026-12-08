@@ -64,6 +64,10 @@ pub(crate) struct RowSpec {
     /// The modified asterisk sits right after the label instead of hanging in the gutter to its
     /// left, where an icon tile would crowd it (the Theme page's rows and their sub-rows).
     pub(crate) marker_after_label: bool,
+    /// A short muted line under the label that says why the saved choice can't be used (the
+    /// Title Generation Agent's switched-off agent, CDXC:SessionTitles 2026-12-08 in
+    /// tabs/agents/config.rs). Unlike `subtitle`, it shows on the row, not in the tooltip.
+    pub(crate) hint: Option<SharedString>,
 }
 
 impl RowSpec {
@@ -81,6 +85,11 @@ impl RowSpec {
 
     pub(crate) fn subtitle(mut self, subtitle: impl Into<SharedString>) -> Self {
         self.subtitle = Some(subtitle.into());
+        self
+    }
+
+    pub(crate) fn hint(mut self, hint: impl Into<SharedString>) -> Self {
+        self.hint = Some(hint.into());
         self
     }
 
@@ -518,12 +527,24 @@ fn setting_row_bound(
                     .child(from),
             )
     });
+    // CDXC:SessionTitles 2026-12-08 DECISION: the user picked the mockup that shows a switched-off
+    // title agent's hint on the row itself, a second exception to the 2026-09-09 rule of no
+    // subtitle text.
+    let hint = spec.hint.clone().map(|hint| {
+        div()
+            .min_w_0()
+            .text_size(px(12.0))
+            .line_height(px(16.0))
+            .text_color(hsla(p.muted))
+            .child(SharedString::from(ghostex_i18n::tr(&hint).to_string()))
+    });
     let text = v_flex()
         .flex_1()
         .min_w_0()
         .gap(px(4.0))
         .child(label_line)
-        .children(from_primary);
+        .children(from_primary)
+        .children(hint);
     let text = match spec.icon {
         Some(icon) => h_flex()
             .flex_1()
