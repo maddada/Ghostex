@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Coordinator v2 worker Live pages are answerable everywhere:** Live pages posted by a Coordinator v2 worker no longer open read-only from the coordinator's Inbox or Resources list (including on installed phones); answers go straight to the active worker thread with a quiet note on the coordinator, or to the coordinator once the worker is resolved, while Coordinator v1 worker copies in Resources stay read-only.
 - **One suggestion card per idea, not per bullet:** a coordinator idea with several steps now shows as one Suggestion card in the Inbox with the steps listed inside, and Do it, Reply and Not now answer the whole card; coordinators also answer your own questions in their reply instead of as suggestions.
 - **A warning for pictures pasted as paths:** `ghostex needs-you add` and `needs-you status` now warn "Show pictures on a Live page (ghostex show), not as a path." when their text names a png, jpg, gif or webp file by its path, which you could not open from a ping.
 - **Coordinators show pictures on a Live page:** coordinators and their threads no longer paste screenshot file paths into replies or pings, which you could not open; pictures go on a Live page you can see, including screenshots taken on another computer.
