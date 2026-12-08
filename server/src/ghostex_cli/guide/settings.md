@@ -498,10 +498,6 @@ How to use this file:
 - **Every effort level in coordinator pickers** `orchestratorAllEfforts` (boolean, default false): Also lists the levels above XHigh (Max, Ultra and the like) in the coordinator effort pickers, where the agent has them. Coordinators work best on High or XHigh.
 - **Coordinator board opens as** `coordinatorBoardView` (one of list | columns; default list): What the Work items button above a coordinator's chat box opens: its lines of work as a list beside the chat, or as columns over the chat, one per group. The switch at the top of either view changes this too. Option labels: list = Side list, columns = Columns.
 - **Coordinators open in Quiet View** `chatQuietViewCoordinators` (boolean, default true): A coordinator's chat shows your messages, its replies, pages and questions, and folds everything between two replies (reports from threads, messages it sent, tool calls) into one line you can click open. A chat's own choice in More actions > View comes first.
-- **Answers as Live pages** `coordinatorAnswersAsLivePages` (boolean, default false): Remind coordinators to put long replies and status reports on a Live page instead of writing walls of text in chat.
-### Your coordinators
-
-- **Your coordinators** `coordinatorRules` (Settings UI row without a settings key; use `ghostex settings open`): Each coordinator with its project and whether it follows the newest rules. Tell it to re-read sends one that is behind a message to read them again.
 ## Permissions (tab `permissions`)
 
 ### Default level

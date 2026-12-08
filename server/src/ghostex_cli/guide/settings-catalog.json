@@ -11554,29 +11554,6 @@
       "agentWritable": true
     },
     {
-      "key": "coordinatorAnswersAsLivePages",
-      "title": "Answers as Live pages",
-      "subtitle": "Remind coordinators to put long replies and status reports on a Live page instead of writing walls of text in chat.",
-      "tab": "coordinators",
-      "tabTitle": "Coordinators",
-      "section": "playbook",
-      "sectionTitle": "Playbook",
-      "type": "boolean",
-      "default": false,
-      "agentWritable": true
-    },
-    {
-      "key": "coordinatorRules",
-      "title": "Your coordinators",
-      "subtitle": "Each coordinator with its project and whether it follows the newest rules. Tell it to re-read sends one that is behind a message to read them again.",
-      "tab": "coordinators",
-      "tabTitle": "Coordinators",
-      "section": "coordinators",
-      "sectionTitle": "Your coordinators",
-      "type": "ui",
-      "agentWritable": false
-    },
-    {
       "key": "agentPermissionLevel",
       "title": "Permission level",
       "subtitle": "How every agent on this computer asks before acting. Ask for everything: agents ask before edits, commands and leaving plan mode. Ask for risky things (the default): agents edit, build and test in the project and trust its folders; risky commands still ask. Skip permissions: agents do everything without asking, delete commands are checked by the supervisor model first, and turning it on shows a notice and asks for Touch ID, Windows Hello or your password once. Changing a switch below shows Custom. Pairing, Easy Connect, Collab and private secret cards always ask. Agents can lower the level but never raise it.",
