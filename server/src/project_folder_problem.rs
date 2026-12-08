@@ -41,6 +41,8 @@ use ghostex_paths::missing_folder::{diagnose_missing_folder, MissingFolderDiagno
 
 /// The kind of the card a session of such a project shows in its chat.
 pub(crate) const NOTICE_KIND: &str = "projectFolderMissing";
+/// The card's Retry button (`answerSessionChatPrompt`'s `restartAgent` lane, told apart by id).
+pub(crate) const ACTION_RETRY: &str = "retryProjectFolder";
 const CHECK_EVERY: Duration = Duration::from_secs(15);
 /// How long a diagnosis is reused by publishing; the watch refreshes it every pass.
 const DIAGNOSIS_TTL: Duration = Duration::from_secs(15);
@@ -349,6 +351,72 @@ fn session_notice(project_title: &str) -> SessionChatTerminalNotice {
     )
     .with_detail(&detail)
     .with_input_blocking(false)
+    .with_actions(vec![
+        crate::session_chat_notice::SessionChatTerminalNoticeAction {
+            id: ACTION_RETRY.to_string(),
+            label: "Retry".to_string(),
+            kind: crate::session_chat_notice::SessionChatTerminalNoticeActionKind::RestartAgent,
+            send: None,
+        },
+    ])
+}
+
+/// Retry on the card: reads the project's folder again; when it is back, the pass takes the card
+/// off every session of the project and this session starts as opening it would (`wakeSession`);
+/// while it is still missing the card stays and the answer says so.
+///
+/// CDXC:Projects 2026-12-09 WHY: the card rides the `restartAgent` action kind every client
+/// already draws and answers, so phones and desktops released before Retry show the button and
+/// send it with no client change.
+pub(crate) async fn answer_retry(
+    state: &AppState,
+    params: &Map<String, Value>,
+) -> Result<(), crate::domain::DomainStateError> {
+    let state = state.clone();
+    let params = params.clone();
+    tokio::task::spawn_blocking(move || {
+        let invalid = |message: String| crate::domain::DomainStateError {
+            code: "invalidState",
+            message,
+        };
+        let target = crate::session_chat_send::resolve_session_chat_send_target(
+            &state,
+            &params,
+            "retryProjectFolder",
+        )?;
+        let db =
+            open_gxserver_database(&state.paths).map_err(|error| invalid(error.to_string()))?;
+        let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+        let project = repository
+            .get_project(&target.project_id)?
+            .ok_or_else(|| invalid("This project no longer exists.".to_string()))?;
+        let title = project
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .unwrap_or("This project")
+            .to_string();
+        if matches!(
+            project_path_state(&project),
+            ProjectPathState::Missing | ProjectPathState::NotDirectory
+        ) {
+            return Err(invalid(format!("{title}'s folder is still missing.")));
+        }
+        if let Ok(mut asked) = rechecks().lock() {
+            asked.insert(target.project_id.clone());
+        }
+        check(&state);
+        let session = repository
+            .get_session(&target.project_id, &target.session_id)?
+            .ok_or_else(|| invalid("This session no longer exists.".to_string()))?;
+        crate::accounts::endpoint::cycle(&state, &repository, &session, "/api/wakeSession")
+    })
+    .await
+    .map_err(|error| crate::domain::DomainStateError {
+        code: "invalidState",
+        message: error.to_string(),
+    })?
 }
 
 /// The sessions this gxserver put the card on, as (project, session).
