@@ -411,7 +411,8 @@ view from the strip.
   view of the project on screen, without adding a project. Use VS Code settings
   (on by default) links this computer's VS Code settings, keyboard shortcuts,
   snippets, MCP servers and tasks into it; the line under the switch says which
-  were found, or that VS Code isn't on this computer. No sign-in is needed: it reads
+  were found, or that VS Code isn't on this computer (then a yellow i beside
+  the switch marks the problem). No sign-in is needed: it reads
   this computer's VS Code files, and the code view has Settings Sync off.
   Extensions don't come over.
   VS Code shows one window per project;
