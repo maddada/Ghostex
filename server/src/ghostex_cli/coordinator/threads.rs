@@ -1119,7 +1119,7 @@ pub(super) fn send_note(parsed: &ParsedArgs) -> CliResult<()> {
     let note = note.trim();
     if note.is_empty() {
         return Err(CliError::Other(
-            "Usage: ghostex coordinator note \"<commit> <one line>\" [--json]".into(),
+            "Usage: ghostex coordinator note \"<commit> <one line>\" [--wake] [--json]".into(),
         ));
     }
     let caller = agents::caller()?;

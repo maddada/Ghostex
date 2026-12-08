@@ -27,7 +27,7 @@ USAGE
   ghostex coordinator link <session-ref> [--task <text>] [--coordinator <ref>]
   ghostex coordinator unlink <thread-ref> [--coordinator <ref>] [--json]
   ghostex coordinator rename-self "<title>" [--json]
-  ghostex coordinator note "<commit> <one line>" [--json]
+  ghostex coordinator note "<commit> <one line>" [--wake] [--json]
   ghostex coordinator next-tag [--json] [--coordinator <ref>]
   ghostex coordinator rename <thread-ref> "<title>" [--coordinator <ref>] [--json]
   ghostex coordinator resolve <thread-ref> [--keep-open] [--json]
@@ -55,7 +55,7 @@ USAGE
   ghostex coordinator item wait <W7> [--on <W8|Q12|release|ota|rebuild>]... [--until <YYYY-MM-DD>] [--every <7d>] ["<line>"] [--json]
   ghostex coordinator item delivered <release|ota|rebuild> [<name>] [--json]
   ghostex coordinator item done <W7> "<what changed>" [--landed main|app|release|phone|none]
-                              [--release <name>] [--link <url|path>] [--final] [--force] [--json]
+                              [--release <name>] [--link <url|path>] [--final] [--force] [--wake] [--json]
   ghostex coordinator item drop <W7> [--json]
   ghostex coordinator item restore <W7> [--json]
   ghostex coordinator item edit <W7> [--title "<name>"] [--status <status>] [--link <url|path>]...
@@ -306,6 +306,10 @@ THREADS
   replaces it. Both refuse a thread the user renamed themselves; rename also
   refuses a session that is not this coordinator's thread. Put flags after
   the title.
+  note, run inside a thread after a push, records a one-line progress note
+  silently on v2 coordinators (updating its attached item's In progress line
+  and queuing into the coordinator's passive digest); pass --wake to wake the
+  coordinator right away (v1 coordinators always receive it right away).
   `ghostex agents send <thread-ref> "<text>"` sends a thread a follow-up;
   `ghostex read-session-chat <thread-ref> --last 2 --format text` reads it.
   `ghostex agents create` run by a coordinator also links the new session;
@@ -465,6 +469,9 @@ WORK ITEMS
   "in your app", "in release v12.9", "on the phone", or "no code change"); it refuses
   while an attached thread is still working/waiting or a linked PR is open/draft
   (pass --force to override), and `item edit --status finished` directs to `item done`.
+  From a v2 coordinator's thread, done finishes silently (posting to Statuses
+  without waking the coordinator); pass --wake to wake the coordinator with the
+  turn-end report instead (for example on a merge or blocker).
   Items finished on `main` show as "in your app after the next rebuild" until rebuilt.
   Re-running done on an already-finished item is idempotent, and a follow-up thread
   that becomes active after done resurfaces the item as In progress (flagged in
