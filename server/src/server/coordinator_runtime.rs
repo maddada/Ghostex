@@ -3728,7 +3728,7 @@ pub(crate) async fn handle_send_coordinator_thread_note_http(
     };
 
     // Coordinators v2: push/progress notes are SILENT by default (recorded on the thread, synced
-    // to its attached work item's `now` line so Being built reflects it live, and queued into the
+    // to its attached work item's `now` line so In progress reflects it live, and queued into the
     // coordinator's passive `<ghostex-system>` digest). Pass `wake: true` (`--wake`) only when an
     // urgent wake-up is genuinely needed.
     let coord_is_v2 = open_gxserver_database(&state.paths)

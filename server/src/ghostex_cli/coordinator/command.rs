@@ -21,34 +21,40 @@ use crate::ghostex_cli::{
 /// CDXC:Coordinators 2026-09-30 WHY:
 /// One verb family for everything a coordinator (or a user steering one) does, so the coordinator's playbook can name exact commands and `ghostex coordinator --help` is the one page to read. Messaging and reading threads stay on the existing `ghostex agents send` and `read-session-chat`, which already carry the sender header and reply reference.
 pub(crate) fn run(args: &[String]) -> CliResult<()> {
-    let wants_help = args.is_empty()
-        || args
-            .iter()
-            .any(|arg| arg == "-h" || arg == "--help" || arg == "help");
+    let wants_all_help = args.iter().any(|arg| arg == "--all");
+    // Let `item page --help` / `-h` / `help` reach `item_page::run_item_page`'s dedicated `PAGE_HELP`.
+    let is_item_page_help = !wants_all_help
+        && matches!(args.first().map(String::as_str), Some("item" | "items"))
+        && args.get(1).map(String::as_str) == Some("page")
+        && (args.iter().any(|arg| arg == "-h" || arg == "--help")
+            || args.get(2).map(String::as_str) == Some("help"));
+    let wants_help = !is_item_page_help
+        && (args.is_empty()
+            || args
+                .iter()
+                .any(|arg| arg == "-h" || arg == "--help" || arg == "help"));
     if wants_help {
         let full = include_str!("help.txt");
-        if args.iter().any(|arg| arg == "--all") {
+        if wants_all_help {
             print!("{full}");
-        } else if let Some(command) = args
-            .first()
-            .filter(|arg| !matches!(arg.as_str(), "help" | "-h" | "--help"))
-        {
-            let prefix = format!("  ghostex coordinator {command}");
-            let mut copying = false;
-            for line in full.lines().skip_while(|line| *line != "USAGE").skip(1) {
-                if !line.starts_with(' ') && !line.is_empty() {
-                    break;
-                }
-                if line.starts_with("  ghostex ") {
-                    copying = line.starts_with(&prefix)
-                        && line[prefix.len()..]
-                            .chars()
-                            .next()
-                            .is_none_or(|c| c.is_whitespace());
-                }
-                if copying {
-                    println!("{line}");
-                }
+        } else if let Some((idx, raw_command)) = args.iter().enumerate().find(|(_, arg)| {
+            !matches!(arg.as_str(), "help" | "-h" | "--help") && !arg.starts_with('-')
+        }) {
+            let command = match raw_command.as_str() {
+                "items" => "item",
+                "pages" => "page",
+                other => other,
+            };
+            let sub = args
+                .get(idx + 1)
+                .map(String::as_str)
+                .filter(|arg| !matches!(*arg, "help" | "-h" | "--help") && !arg.starts_with('-'));
+            let lines = sub
+                .map(|sub| usage_lines(full, &format!("  ghostex coordinator {command} {sub}")))
+                .filter(|lines| !lines.is_empty())
+                .unwrap_or_else(|| usage_lines(full, &format!("  ghostex coordinator {command}")));
+            for line in lines {
+                println!("{line}");
             }
             if command == "remember" {
                 println!(
@@ -96,6 +102,27 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
             "Unknown coordinator command: {other}. See ghostex coordinator --help."
         ))),
     }
+}
+
+fn usage_lines<'a>(full: &'a str, prefix: &str) -> Vec<&'a str> {
+    let mut out = Vec::new();
+    let mut copying = false;
+    for line in full.lines().skip_while(|line| *line != "USAGE").skip(1) {
+        if !line.starts_with(' ') && !line.is_empty() {
+            break;
+        }
+        if line.starts_with("  ghostex ") {
+            copying = line.starts_with(prefix)
+                && line[prefix.len()..]
+                    .chars()
+                    .next()
+                    .is_none_or(|c| c.is_whitespace());
+        }
+        if copying && !line.is_empty() {
+            out.push(line);
+        }
+    }
+    out
 }
 
 pub(super) fn flag_text(flags: &Flags, key: &str) -> Option<String> {
