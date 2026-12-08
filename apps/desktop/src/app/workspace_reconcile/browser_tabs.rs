@@ -483,7 +483,8 @@ impl GhostexGpuiApp {
                 | BrowserToolbarAction::ResetZoom
                 | BrowserToolbarAction::ResetMediaPermissions
                 | BrowserToolbarAction::ProfileMenu
-                | BrowserToolbarAction::OpenExternally => {}
+                | BrowserToolbarAction::OpenExternally
+                | BrowserToolbarAction::LendToAgent => {}
             });
         }
 

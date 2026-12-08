@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Lend a Browser tab to an agent:** the robot button in the Browser toolbar hands the tab you're looking at to a running agent, which then works in that tab with your logins. A row under the toolbar says which agent is using it, and Take back ends it.
 - **Use VS Code settings says what it linked:** a line under the switch lists what came over from VS Code (settings, keyboard shortcuts, snippets, MCP servers, tasks), or says VS Code isn't on this computer. On Linux the switch now finds VS Code's settings in `~/.config`.
 
 - **Setup explains the macOS background notice:** on a Mac, the first setup screen now says macOS will show a notice that Ghostex can run in the background, that this is Ghostex's server keeping agents running when the window is closed, and that it can be turned off in Login Items.

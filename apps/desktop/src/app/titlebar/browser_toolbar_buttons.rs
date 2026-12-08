@@ -263,6 +263,16 @@ impl GhostexGpuiApp {
                             BrowserToolbarAction::OpenExternally => {
                                 this.open_browser_pane_in_external_browser(pane_id, cx);
                             }
+                            BrowserToolbarAction::LendToAgent => {
+                                if let Some(trigger_bounds) = trigger_bounds.get() {
+                                    this.show_browser_lend_menu(
+                                        pane_id,
+                                        trigger_bounds,
+                                        window,
+                                        cx,
+                                    );
+                                }
+                            }
                         }
                         window.prevent_default();
                         cx.stop_propagation();

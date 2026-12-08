@@ -151,6 +151,9 @@ pub struct GhostexGpuiApp {
     /// Per agent session, the Browser tab its last `ghostex browser open` opened, with the tab's
     /// project (browser_agent_pages.rs). Runtime only, like the pages it names.
     pub(crate) browser_agent_pages: HashMap<String, (String, BrowserTabId)>,
+    /// The Browser tabs the user lent to agent sessions (browser_tab_lend.rs). Runtime only, like
+    /// the pages they name.
+    pub(crate) browser_tab_lends: Vec<crate::app::browser_tab_lend::BrowserTabLend>,
     /// The tabs (by project) opened while their project was not on screen whose page CEF could not
     /// make at the time (CEF or the workspace profile still starting), made by
     /// `start_waiting_parked_browser_pages` once it can, whichever tab is in front by then. Kept
