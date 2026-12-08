@@ -1,6 +1,7 @@
 use std::{
     env, fs,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -295,6 +296,24 @@ impl PlatformShell {
         vec![self.command_flag(true).to_string(), script.to_string()]
     }
 
+    /// CDXC:SessionTitles 2026-12-08 WHY:
+    /// Interactive one-shot jobs load the user's shell startup files (`.zshrc`, `.bashrc`, PowerShell profile) so user PATH and aliases work, but those startup files can print multi-line warnings to stdout (for example oh-my-zsh's insecure-directories notice and its directory listing) before the job's command runs. Wrapping the script with a unique marker printed right before `script` runs lets `extract_interactive_command_stdout` discard everything the shell printed during startup while keeping stdin and the command's exit status intact.
+    /// SEE-ALSO: `strip_terminal_escapes`, `generate_first_prompt_session_title` (server/title_generation/title_command.rs), `run_commit_message_generation_agent` (server/commit_message_generation.rs) and `run_agent` (session_chat_catch_up.rs).
+    pub fn interactive_command_output_args(&self, script: &str) -> (Vec<String>, String) {
+        static NEXT_MARKER: AtomicU64 = AtomicU64::new(1);
+        let seq = NEXT_MARKER.fetch_add(1, Ordering::Relaxed);
+        let marker = format!("__GHOSTEX_CMD_STDOUT_{}_{}__", std::process::id(), seq);
+        #[cfg(windows)]
+        let wrapped = if matches!(self.kind, PlatformShellKind::PowerShell) {
+            format!("[Console]::Out.WriteLine(\"`n{marker}\")\n{script}")
+        } else {
+            format!("printf '\\n%s\\n' '{marker}'\n{script}")
+        };
+        #[cfg(not(windows))]
+        let wrapped = format!("printf '\\n%s\\n' '{marker}'\n{script}");
+        (self.interactive_script_args(&wrapped), marker)
+    }
+
     /*
     CDXC:Zmx 2026-09-01:
     Probe and snapshot pipelines only invoke the bundled zmx binary, `ps`, and
@@ -507,4 +526,30 @@ pub fn strip_terminal_escapes(output: &str) -> String {
         }
     }
     text
+}
+
+/// Strips terminal escapes and discards any shell-startup lines printed before the marker from
+/// [`PlatformShell::interactive_command_output_args`].
+pub fn extract_interactive_command_stdout(output: &str, marker: &str) -> String {
+    let cleaned = strip_terminal_escapes(output);
+    if marker.is_empty() {
+        return cleaned;
+    }
+    let mut search_from = 0usize;
+    while let Some(offset) = cleaned[search_from..].find(marker) {
+        let start = search_from + offset;
+        let end = start + marker.len();
+        let at_line_start = start == 0 || cleaned.as_bytes()[start - 1] == b'\n';
+        let after = &cleaned[end..];
+        if at_line_start {
+            if let Some(rest) = after.strip_prefix('\n') {
+                return rest.to_string();
+            }
+            if after.is_empty() {
+                return String::new();
+            }
+        }
+        search_from = end;
+    }
+    cleaned
 }

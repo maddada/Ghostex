@@ -84,16 +84,14 @@ pub(crate) fn gpui_spaceo_uninstall_command_action() -> GpuiInstallJobAction {
 pub(crate) fn gpui_finish_spaceo_setup(
     installed: bool,
     was_update: bool,
-) -> Result<String, String> {
+) -> Result<String, GpuiSetupFailure> {
     if !installed {
-        return Err(
-            if was_update {
-                "The SpaceO update did not finish successfully. Settings shows its last output; plugin status was refreshed."
-            } else {
-                "The SpaceO installer did not finish successfully. Settings shows its last output; plugin status was refreshed."
-            }
-            .to_string(),
-        );
+        // The job's own last error and output say why (CDXC:Onboarding 2026-12-08 in setup_failure.rs).
+        return Err(SPACEO_JOB.setup_failure(if was_update {
+            "SpaceO update"
+        } else {
+            "SpaceO install"
+        }));
     }
     // CDXC:AgentSkills 2026-11-20: the Ghostex SpaceO skill is retired (Q4262); agents read `ghostex spaceo guide`, so nothing is installed after SpaceO.
     Ok(if was_update {

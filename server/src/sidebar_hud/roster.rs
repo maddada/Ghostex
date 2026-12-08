@@ -10,11 +10,11 @@ use super::*;
 pub fn read_sidebar_agent_roster(projects: &[Value], last_used: &HashMap<String, String>) -> Value {
     let (stored_agents, stored_order) = sidebar_agent_state_from_projects(projects);
     let order = full_sidebar_agent_order(&stored_agents, &stored_order);
-    let cursor_note = crate::agents::retired::cursor_notice_applies(projects, last_used);
+    let cursor_note = crate::agents::retired::cursor_notice_applies(last_used);
     let entries = order
         .iter()
-        // CDXC:AgentLauncher 2026-12-03: Cursor CLI's row stays only for someone it was on for
-        // or who used it, switched off and marked `retiredFor`, where Settings > Agents draws
+        // CDXC:AgentLauncher 2026-12-08: Cursor CLI's row stays only for someone who started a
+        // Cursor chat in Ghostex, switched off and marked `retiredFor`, where Settings > Agents draws
         // "Now part of Grok Build" and Use Grok Build instead of its switch (agents/retired.rs).
         .filter(|agent_id| !crate::agents::retired::retired_for_new_chats(agent_id) || cursor_note)
         .filter_map(|agent_id| sidebar_agent_roster_entry(&stored_agents, agent_id, last_used))

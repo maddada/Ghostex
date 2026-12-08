@@ -537,6 +537,11 @@ impl GhostexGpuiApp {
                         opened_at: web_time::Instant::now(),
                     });
                     app.fit_native_sidebar_menu_tiles();
+                    // The page never floats the sidebar, so it has nothing to hold.
+                    #[cfg(not(ghostex_web))]
+                    if rail {
+                        app.hold_sidebar_rail_reveal_for_menu(cx);
+                    }
                     if let Some(command) = on_open {
                         app.dispatch_native_sidebar_ui(command, cx);
                     }

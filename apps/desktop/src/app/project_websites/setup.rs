@@ -400,26 +400,36 @@ impl GhostexGpuiApp {
         if let Some(error) = error {
             body = body.child(div().text_size(px(12.)).text_color(p.danger).child(error));
         }
-        let mut actions = h_flex().gap(px(8.));
+        // CDXC:Workarea 2026-12-08 DECISION: the user picked "Equal halves" for this page's footer:
+        // Cancel and Save share the row half each and may shrink. Both were full width and
+        // unshrinkable, so Cancel filled the row and pushed Save past the card's right edge.
+        let footer_button = |button: gpui::Stateful<gpui::Div>| {
+            button
+                .flex_1()
+                .min_w_0()
+                .overflow_hidden()
+                .whitespace_nowrap()
+        };
+        let mut actions = h_flex().w_full().gap(px(8.));
         if can_cancel {
             actions = actions.child(
-                control("website-cancel".into(), "Cancel".into(), cx).on_click(cx.listener(
-                    |this, _, _, cx| {
+                footer_button(control("website-cancel".into(), "Cancel".into(), cx)).on_click(
+                    cx.listener(|this, _, _, cx| {
                         this.project_views.website_editor = None;
                         this.ensure_project_workarea_runtime_cef_surfaces_for_current_context(cx);
                         this.update_project_workarea_runtime_cef_surface_visibility(cx);
                         cx.notify();
-                    },
-                )),
+                    }),
+                ),
             );
         }
         body = body.child(
             actions.child(
-                control(
+                footer_button(control(
                     "website-save".into(),
                     format!("Save and open {}", provider.title),
                     cx,
-                )
+                ))
                 .bg(p.selected)
                 .on_click(cx.listener(|this, _, window, cx| this.save_website_home(window, cx))),
             ),

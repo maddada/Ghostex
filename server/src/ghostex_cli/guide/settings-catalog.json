@@ -12226,7 +12226,7 @@
     {
       "key": "claudeMemory",
       "title": "Claude memory",
-      "subtitle": "Claude Code saves notes about you and your projects and reads them back at the start of every new chat. In Claude Code's row, for the computer picked at the top: Ghostex sets autoMemoryEnabled in every Claude account's settings there, so it applies to Claude run outside Ghostex too. While memory is on for any account, or a project's own .claude/settings.json turns it back on, Claude Code's row says Memory is on with a yellow triangle; Dismiss hides it on that computer.",
+      "subtitle": "Claude Code saves notes about you and your projects and reads them back at the start of every new chat. In Claude Code's row, for the computer picked at the top: Ghostex sets autoMemoryEnabled in every Claude account's settings there, so it applies to Claude run outside Ghostex too. While memory is on for any account, or a project's own .claude/settings.json turns it back on, Claude Code's row says Memory is on with a yellow triangle, and the notice says why old notes can steer agents off course; Turn off switches memory off there, and Dismiss hides the notice on that computer.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
@@ -12237,7 +12237,7 @@
     {
       "key": "codexMemory",
       "title": "Codex memories",
-      "subtitle": "Codex saves notes about you and your projects and reads them back in new chats. In Codex's row, for the computer picked at the top: Ghostex sets [features] memories in every Codex config there, so it applies to Codex run outside Ghostex too. While memories are on for any account, or a project's own .codex/config.toml turns them back on, Codex's row says Memory is on with a yellow triangle; Dismiss hides it on that computer.",
+      "subtitle": "Codex saves notes about you and your projects and reads them back in new chats. In Codex's row, for the computer picked at the top: Ghostex sets [features] memories in every Codex config there, so it applies to Codex run outside Ghostex too. While memories are on for any account, or a project's own .codex/config.toml turns them back on, Codex's row says Memory is on with a yellow triangle, and the notice says why old notes can steer agents off course; Turn off switches memories off there, and Dismiss hides the notice on that computer.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentList",
@@ -16113,7 +16113,7 @@
     {
       "key": "composioSignIn",
       "title": "Composio sign-in",
-      "subtitle": "Sign a workspace in to Composio once in your browser, or sign it out.",
+      "subtitle": "Lets agents use apps like Discord, Gmail and Slack for you. Sign in once in your browser, then pick the apps.",
       "tab": "connectors",
       "tabTitle": "Connectors",
       "section": "composio",
@@ -16124,7 +16124,7 @@
     {
       "key": "composioApps",
       "title": "Composio apps",
-      "subtitle": "Connect Gmail, Google Calendar, Slack, Notion, GitHub, Linear and more apps for a workspace's agents.",
+      "subtitle": "Connect Discord, Gmail, Google Calendar, Slack, Notion, GitHub, Linear and more apps for a workspace's agents.",
       "tab": "connectors",
       "tabTitle": "Connectors",
       "section": "composio",
@@ -16135,7 +16135,7 @@
     {
       "key": "executorCli",
       "title": "Executor CLI",
-      "subtitle": "The Executor CLI installed on this computer and its one sign-in, which every workspace's agents share: install it, sign in to executor.sh or a self-hosted Executor, or sign out.",
+      "subtitle": "Set up your tools once and every agent can use them, so switching between Claude, Codex and others keeps your tools. Install the CLI, sign in to executor.sh or a self-hosted Executor, or sign out.",
       "tab": "connectors",
       "tabTitle": "Connectors",
       "section": "executor",

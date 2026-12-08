@@ -11,7 +11,7 @@
 //! `workspace`, `workspace-no-browser-skill`, `workspace-agents`, `workspace-docs`,
 //! `workspace-code`, `workspace-kanban`, `workspace-automate`, the Workspace panel's Fast Computer &
 //! Browser use preview `computer-use` (off), `computer-use-installing`, `computer-use-permissions`,
-//! `computer-use-on`, `mobile`, `mobile-no-notify-send`, `mobile-after-setup` (both after-setup
+//! `computer-use-on`, `setup-failed` (a failed setup step's card with Retry and Copy details), `mobile`, `mobile-no-notify-send`, `mobile-after-setup` (both after-setup
 //! switches on), `get-started`, `get-started-with-projects`, `get-started-light` (Light with Teal,
 //! for the live preview), `get-started-terminal-glass` (Terminal, Indigo, transparency on),
 //! `get-started-ascii`, `get-started-dither`, `get-started-light-ascii`, `get-started-light-dither`
@@ -640,6 +640,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
             OnboardingCommand::OpenShownCommandTerminal(command_id) => {
                 eprintln!("openShownCommandTerminal {command_id}")
             }
+            OnboardingCommand::RetrySetupStep(command) => eprintln!("retrySetupStep {command}"),
             OnboardingCommand::Finish(target, after) => {
                 eprintln!("finish -> {target:?}, after setup {after:?}");
                 cx.quit();
@@ -867,6 +868,19 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
     // States that start partway through an interaction.
     let host = host_for_window;
     match state {
+        // A failed setup step's card (CDXC:Onboarding 2026-12-08 in helpers/os_cli/setup_failure.rs).
+        "setup-failed" => with_view(&host, cx, |view, cx| {
+            view.receive_setup_failure(
+                "Cua Driver skill install failed",
+                "Couldn't reach the download server. Check your internet connection, then try again.",
+                Some(
+                    "Step: Cua Driver skill install\nResult: exit code 6\nCommand: cua-driver skills install\n\nOutput:\ncurl: (6) Could not resolve host: github.com"
+                        .to_string(),
+                ),
+                Some("installComputerUseSkill"),
+                cx,
+            )
+        }),
         "agents-guide" => with_view(&host, cx, |view, cx| view.preview_open_install_guide(cx)),
         "permissions-notice" => with_view(&host, cx, |view, cx| view.preview_open_skip_notice(cx)),
         "get-started-light" => with_view(&host, cx, |view, cx| {

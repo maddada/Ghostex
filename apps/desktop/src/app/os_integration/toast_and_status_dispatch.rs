@@ -28,6 +28,7 @@ use gpui::px;
 use gpui::size;
 
 use crate::app::helpers::*;
+use crate::app::model::GpuiAppModalKind;
 use crate::app::window::*;
 use crate::*;
 
@@ -251,6 +252,41 @@ impl GhostexGpuiApp {
         );
     }
 
+    /// A setup step that failed: its plain reason, with Retry and Copy details (CDXC:Onboarding
+    /// 2026-12-08 in helpers/os_cli/setup_failure.rs). While the onboarding is open it shows the
+    /// card itself; otherwise it waits in the notice modal until the user answers it.
+    pub(crate) fn dispatch_gpui_setup_failure(
+        &mut self,
+        title: &str,
+        reason: &str,
+        details: Option<String>,
+        retry: Option<&'static str>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if self.native_app_modal_kind() == Some(GpuiAppModalKind::Onboarding) {
+            self.show_gpui_onboarding_setup_failure(title, reason, details, retry, cx);
+            return;
+        }
+        self.upsert_gpui_app_toast(
+            GpuiAppToast {
+                // One card per step: a second failure of the same step replaces the first.
+                id: format!("setup-failure:{}", retry.unwrap_or(title)),
+                level: GpuiAppToastLevel::Warning,
+                title: title.to_string(),
+                description: Some(reason.to_string()),
+                copy_text: details,
+                action: retry.map(|command| GpuiAppToastAction::RetrySetupStep {
+                    command: command.to_string(),
+                }),
+                loading: false,
+                persistent: true,
+                duration_ms: GPUI_APP_TOAST_DEFAULT_DURATION_MS,
+                epoch: 0,
+            },
+            cx,
+        );
+    }
+
     pub(crate) fn run_gpui_app_modal_sidebar_status_task<F>(
         &mut self,
         task: F,
@@ -419,13 +455,24 @@ impl GhostexGpuiApp {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.dispatch_open_gpui_app_modal_sidebar_state_payload(status_message, cx);
-                this.dispatch_gpui_settings_action_status(
+                // The onboarding reads `details` and `retry` for its own failure card.
+                let mut status = gpui_settings_action_status_message(
                     result.action_id,
                     result.available,
                     result.message.as_str(),
-                    cx,
                 );
-                if toast {
+                status["details"] = serde_json::json!(result.details);
+                status["retry"] = serde_json::json!(result.retry);
+                this.dispatch_open_gpui_app_modal_sidebar_state_payload(status, cx);
+                if toast && !result.available {
+                    this.dispatch_gpui_setup_failure(
+                        result.toast_title,
+                        &result.message,
+                        result.details.clone(),
+                        result.retry,
+                        cx,
+                    );
+                } else if toast {
                     this.dispatch_gpui_app_modal_toast(
                         result.toast_level,
                         result.toast_title,

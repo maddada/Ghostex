@@ -865,6 +865,28 @@ pub(crate) fn set_opened(
     Ok(())
 }
 
+/// `answerSessionChatPrompt` with `kind: "pageUnopened"`: the Inbox's Recent Mark as unread on a
+/// page that waits only to be seen, which the reader had opened: it counts as unseen again and is
+/// back under Statuses on every client (gx-chat-core extras/recent_answers.rs, CDXC:Coordinators
+/// 2026-12-08). Nothing reaches the agent. Blocking.
+pub(crate) fn unset_opened(
+    state: &AppState,
+    project_id: &str,
+    session_id: &str,
+    page_id: &str,
+) -> anyhow::Result<()> {
+    let db = open_gxserver_database(&state.paths)?;
+    let mut ids = read_opened_page_ids(&db, project_id, session_id);
+    let before = ids.len();
+    ids.retain(|known| !known.eq_ignore_ascii_case(page_id));
+    if ids.len() == before {
+        return Ok(());
+    }
+    write_id_list(state, &db, project_id, session_id, OPENED_KEY, &ids)?;
+    refresh(state, project_id, session_id, None);
+    Ok(())
+}
+
 /// A reader opened `page_id` through a link on a cover page `session_ref` published, and the page
 /// answers to that session (visual_pages/file_page.rs `page_for_cover_link`, where the decision
 /// lives): the session lists it from now on, as opened (a page that asks nothing leaves the count

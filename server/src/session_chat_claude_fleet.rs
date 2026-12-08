@@ -5,7 +5,7 @@ use std::collections::{HashMap, VecDeque};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use serde_json::Value;
 
@@ -49,7 +49,6 @@ struct Parent {
     starts: crate::hookless_activity::ProcessStartCursor,
 }
 
-#[derive(Clone)]
 struct ParentCacheEntry {
     version: TranscriptFileVersion,
     consumed_to: u64,
@@ -448,18 +447,23 @@ fn read_parent_record(parent: &mut Parent, record: &Value) {
 ///
 /// CDXC:SessionStatus 2026-11-04 WHY:
 /// A transcript can hold a line that is not JSON: after an interrupted write Windows left a 275 MB Claude transcript with two lines of nothing but NUL bytes (1.5 MB and 0.3 MB, measured 2026-11-04). Failing the whole read on such a line kept nothing of it, so every follower tick, fleet refresh and workflow-card read parsed the 200 MB before it again, about one CPU core of gxserver continuously. A complete line that does not parse is passed over and the read goes on.
+///
+/// CDXC:SessionStatus 2026-12-08 WHY:
+/// The read state is kept per transcript, one reader at a time, and only the least recently read transcript is dropped when the cache is full. The cache used to empty itself completely at 128 transcripts and let every caller start its own read: with 139 Claude sessions the option detector's sweep emptied it every pass, so 598 MB and 357 MB coordinator transcripts were parsed again from the first byte by several readers at once (about 48 MB/s read for hours, 4 GB of memory, and requests stalled 16 to 160 s behind the CPU and memory pressure). Measured on a test server with the 598 MB transcript and 150 sessions: 34.7 GB read by this function in 3 minutes.
 fn read_parent(path: &Path) -> anyhow::Result<Parent> {
-    static CACHE: OnceLock<Mutex<HashMap<PathBuf, ParentCacheEntry>>> = OnceLock::new();
-    let cache = CACHE.get_or_init(Mutex::default);
+    let slot = parent_slot(path);
+    let mut guard = slot
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let version = read_transcript_file_version(path)?;
-    let previous = cache.lock().ok().and_then(|cache| cache.get(path).cloned());
     // Read even when the file is unchanged: a process may have started on it since.
     let starts = path
         .file_stem()
         .and_then(|stem| stem.to_str())
         .map(crate::hookless_activity::read_claude_process_starts)
         .unwrap_or_default();
-    let mut entry = previous
+    let entry = guard
+        .take()
         .filter(|entry| {
             entry.version == version
                 || (entry.version.identity == version.identity && entry.version.size < version.size)
@@ -469,9 +473,25 @@ fn read_parent(path: &Path) -> anyhow::Result<Parent> {
             consumed_to: 0,
             parent: Parent::default(),
         });
+    // What was read before an error is kept, so the next read goes on from there.
+    let entry = guard.insert(entry);
+    let size = version.size;
+    entry.version = version;
+    read_parent_records(path, entry, size, &starts)?;
+    // Starts after the newest record: the process has written nothing since.
+    apply_process_starts(&mut entry.parent, &starts, i64::MAX);
+    Ok(entry.parent.clone())
+}
+
+fn read_parent_records(
+    path: &Path,
+    entry: &mut ParentCacheEntry,
+    size: u64,
+    starts: &[crate::hookless_activity::ClaudeProcessStart],
+) -> anyhow::Result<()> {
     let mut file = File::open(path)?;
     file.seek(SeekFrom::Start(entry.consumed_to))?;
-    let mut reader = BufReader::new(file.take(version.size.saturating_sub(entry.consumed_to)));
+    let mut reader = BufReader::new(file.take(size.saturating_sub(entry.consumed_to)));
     let mut bytes = Vec::new();
     loop {
         bytes.clear();
@@ -492,23 +512,55 @@ fn read_parent(path: &Path) -> anyhow::Result<Parent> {
         // A complete line that is not JSON never becomes JSON, so it is passed over like a blank one.
         if let Ok(record) = serde_json::from_slice::<Value>(&bytes) {
             if let Some(at) = timestamp(&record) {
-                apply_process_starts(&mut entry.parent, &starts, at);
+                apply_process_starts(&mut entry.parent, starts, at);
             }
             read_parent_record(&mut entry.parent, &record);
         }
         entry.consumed_to += read as u64;
     }
-    // Starts after the newest record: the process has written nothing since.
-    apply_process_starts(&mut entry.parent, &starts, i64::MAX);
-    entry.version = version;
-    let parent = entry.parent.clone();
-    if let Ok(mut cache) = cache.lock() {
-        if cache.len() >= 128 {
-            cache.clear();
-        }
-        cache.insert(path.to_path_buf(), entry);
+    Ok(())
+}
+
+type ParentSlot = Arc<Mutex<Option<ParentCacheEntry>>>;
+
+const PARENT_CACHE_CAPACITY: usize = 1024;
+
+/// The transcript's read state; callers of one transcript take turns on it.
+fn parent_slot(path: &Path) -> ParentSlot {
+    static SLOTS: OnceLock<Mutex<ParentSlots>> = OnceLock::new();
+    let mut slots = SLOTS
+        .get_or_init(Mutex::default)
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    slots.clock += 1;
+    let clock = slots.clock;
+    if let Some((slot, used)) = slots.entries.get_mut(path) {
+        *used = clock;
+        return slot.clone();
     }
-    Ok(parent)
+    if slots.entries.len() >= PARENT_CACHE_CAPACITY {
+        // Least recently read first; a transcript someone is reading right now stays.
+        let oldest = slots
+            .entries
+            .iter()
+            .filter(|(_, (slot, _))| Arc::strong_count(slot) == 1)
+            .min_by_key(|(_, (_, used))| *used)
+            .map(|(path, _)| path.clone());
+        if let Some(oldest) = oldest {
+            slots.entries.remove(&oldest);
+        }
+    }
+    let slot = ParentSlot::default();
+    slots
+        .entries
+        .insert(path.to_path_buf(), (slot.clone(), clock));
+    slot
+}
+
+#[derive(Default)]
+struct ParentSlots {
+    clock: u64,
+    entries: HashMap<PathBuf, (ParentSlot, u64)>,
 }
 
 /// The Workflow launches the parent transcript recorded, for the chat's workflow cards.

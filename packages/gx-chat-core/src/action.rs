@@ -235,6 +235,7 @@ action_kinds! {
     MarkPagesSeen => "markPagesSeen",
     MarkAllInboxRead => "markAllInboxRead",
     UndoMarkAllInboxRead => "undoMarkAllInboxRead",
+    MarkInboxUnread => "markInboxUnread",
     QuestionRestore => "questionRestore",
     PageOpened => "pageOpened",
     QuestionsReply => "questionsReply",

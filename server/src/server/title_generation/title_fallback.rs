@@ -124,6 +124,9 @@ fn title_fallback_eligible(session: &Value) -> bool {
     title_source.as_deref() == Some("placeholder")
         || is_terminal_auto_working_directory_title(session)
         || is_generic_agent_session_title(Some(agent), read_session_text(session, "title").as_deref())
+        || read_session_text(session, "title")
+            .as_deref()
+            .is_some_and(crate::agents::is_shell_warning_title)
         // Claude names a session only through `custom-title`, so a title the terminal alone set
         // (a relaunch's shell title, #664) is not a name Claude gave it.
         || (agent == "claude"
