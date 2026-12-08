@@ -402,6 +402,10 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/setSettingsSyncPrimary" => remote_allowed(path),
         // The phone and a desktop connected to this computer turn Autopilot on and off and read its log too.
         "/api/autopilot" => remote_allowed(path),
+        // Settings > Agents' Title Generation Agent picker, which only projects the model picker
+        // for a pick the caller sends (server/title_agent_menu.rs); a desktop's Settings for a
+        // connected computer reads it too.
+        "/api/titleAgentMenu" => remote_allowed(path),
         // The Boost pill's prompt editor and hint on the phone and on a desktop connected to this
         // computer: the prompts this computer adds under its sessions' messages (boosts.rs).
         crate::boosts::BOOSTS_ENDPOINT => remote_allowed(path),

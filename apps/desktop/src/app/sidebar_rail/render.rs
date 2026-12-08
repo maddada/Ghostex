@@ -631,8 +631,8 @@ impl GhostexGpuiApp {
             // on the rail's right edge so the rail is separated from the sidebar. It must start at
             // the top of the rail's icon column (below the traffic lights / top bar row) and never
             // overlap the traffic lights; it runs down to the bottom." So the docked sidebar gets
-            // the 1px line every other divider draws (`sidebar_divider_line_color`: the faint
-            // glass line under glass, the Dividers theme role when set), from under the top row to
+            // the frame's 1px line (`work_area_frame_border_color`, one opaque colour since
+            // CDXC:Workarea 2026-12-08), from under the top row to
             // the rail's foot. With the sidebar hidden or floating the rail still has no line of
             // its own (the decision above).
             //
@@ -680,7 +680,7 @@ impl GhostexGpuiApp {
                             .bottom_0()
                             .right_0()
                             .w(px(1.0))
-                            .bg(sidebar_divider_line_color()),
+                            .bg(crate::app::helpers::work_area_frame_border_color()),
                     )
                 },
             )

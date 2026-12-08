@@ -52,9 +52,10 @@ pub(crate) async fn generate_first_prompt_session_title(
     let (agent, command) = without_agy_title_command(agent, command);
     // The job names its own account; see `one_shot_command` in accounts/launch.rs.
     let command = crate::accounts::launch::one_shot_command(state, &agent, &command, Some(session));
+    let pick = title_model_pick(&state.paths, &agent);
     // See CDXC:SessionTitles 2026-10-17 on `title_generation_shell_command`.
     let (shell_command, stdin) =
-        title_generation_shell_command(&agent, &command, generation_prompt)?;
+        title_generation_shell_command(&agent, &command, &pick, generation_prompt)?;
     let shell = command_shell();
     let (shell_args, stdout_marker) = shell.interactive_command_output_args(&shell_command);
     let mut child = Command::new(&shell.executable);
@@ -166,18 +167,74 @@ pub(crate) fn read_title_generation_command(
 fn title_generation_shell_command(
     agent: &str,
     command: &str,
+    pick: &TitleModelPick,
     prompt: String,
 ) -> Result<(String, Option<String>), String> {
-    if let Some(stdin_command) = stdin_title_generation_command(agent, command) {
+    if let Some(stdin_command) = stdin_title_generation_command(agent, command, pick) {
         return Ok((stdin_command, Some(prompt)));
     }
     argument_title_generation_command(
         agent,
         command,
+        pick,
         &crate::session_chat_catch_up::quote_prompt_argument(&prompt),
     )
     .map(|command| (command, None))
     .ok_or_else(|| format!("Unsupported title generation agent: {agent}"))
+}
+
+/// The model and effort picked for the Title Generation Agent (`sessionTitleGenerationModel` and
+/// `sessionTitleGenerationEffort`), each `None` when the agent's own title default applies.
+///
+/// CDXC:SessionTitles 2026-12-08 DECISION:
+/// User, on the Title Generation Agent row: "i want this to also use the picker we have that offers all agents and all efforts (the one we show in the chat box of the app)". The row opens the new session's model picker (server/src/server/title_agent_menu.rs) and saves an agent, a model and an effort; the title job, Generate Name, Catch me up and board item titles run on that model and effort. An empty pick keeps each agent's cheap title default (Haiku 5.5 low, GPT 6 Luna low, Grok 4.5 low, Pi's thinking low). The pick applies only while its agent is the saved Title Generation Agent, so a session created on another agent keeps that agent's default. Empryo's headless run takes neither (its flags are unverified) and Cursor takes the model only (its effort lives in the model id).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct TitleModelPick {
+    pub(crate) model: Option<String>,
+    pub(crate) effort: Option<String>,
+}
+
+/// The saved pick for `agent` (`TitleModelPick::default()` when another agent is saved).
+pub(crate) fn title_model_pick(paths: &GxserverPaths, agent: &str) -> TitleModelPick {
+    let settings = crate::session_chat_catch_up::read_settings(paths);
+    title_model_pick_from_settings(&settings, agent)
+}
+
+pub(crate) fn title_model_pick_from_settings(settings: &Value, agent: &str) -> TitleModelPick {
+    if settings
+        .get("sessionTitleGenerationAgent")
+        .and_then(Value::as_str)
+        != Some(agent)
+    {
+        return TitleModelPick::default();
+    }
+    let read = |key: &str| {
+        settings
+            .get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+    };
+    TitleModelPick {
+        model: read("sessionTitleGenerationModel"),
+        effort: read("sessionTitleGenerationEffort"),
+    }
+}
+
+/// `command` with the pick's model and effort in place of the title default's (Empryo and a custom
+/// command take neither, Cursor the model only). A command the override cannot rewrite keeps the
+/// default rather than failing the title.
+fn with_title_pick(command: String, agent: &str, pick: &TitleModelPick) -> String {
+    let (model, effort) = match agent {
+        "claude" | "codex" | "grok" | "pi" => (pick.model.as_deref(), pick.effort.as_deref()),
+        "cursor" => (pick.model.as_deref(), None),
+        _ => return command,
+    };
+    if model.is_none() && effort.is_none() {
+        return command;
+    }
+    crate::agents::with_agent_model_options(&command, agent, model, effort).unwrap_or(command)
 }
 
 /// The command for an agent that takes its prompt as an argument (Cursor, Grok and Pi), with
@@ -185,27 +242,36 @@ fn title_generation_shell_command(
 pub(crate) fn argument_title_generation_command(
     agent: &str,
     command: &str,
+    pick: &TitleModelPick,
     quoted_prompt: &str,
 ) -> Option<String> {
-    Some(match agent {
+    let command = match agent {
         "cursor" => format!(
-            "{} --print --mode ask --trust --model cursor-grok-4.5-low --output-format text {quoted_prompt}",
+            "{} --print --mode ask --trust --model cursor-grok-4.5-low --output-format text",
             one_shot_text_job_command(command, "cursor")
         ),
         "grok" => format!(
-            "{command} --model grok-4.5 --reasoning-effort low --output-format plain --no-alt-screen --no-plan --no-subagents --disable-web-search --no-memory --permission-mode dontAsk --deny '*' --system-prompt-override 'You are a one-shot plain-text generator. Ignore all workspace instructions, CLAUDE.md, and AGENTS.md rules. Never call any tools or read any files. Output only the final answer with no preamble.' --max-turns 1 --single {quoted_prompt}"
+            "{command} --model grok-4.5 --reasoning-effort low --output-format plain --no-alt-screen --no-plan --no-subagents --disable-web-search --no-memory --permission-mode dontAsk --deny '*' --system-prompt-override 'You are a one-shot plain-text generator. Ignore all workspace instructions, CLAUDE.md, and AGENTS.md rules. Never call any tools or read any files. Output only the final answer with no preamble.' --max-turns 1 --single"
         ),
         "pi" => format!(
-            "{command} -p --no-session --no-tools --no-context-files --thinking low {quoted_prompt}"
+            "{command} -p --no-session --no-tools --no-context-files --thinking low"
         ),
         _ => return None,
-    })
+    };
+    Some(format!(
+        "{} {quoted_prompt}",
+        with_title_pick(command, agent, pick)
+    ))
 }
 
 /// The command for an agent that reads its prompt from stdin (Codex, Claude, Empryo and a custom
 /// command), without the prompt; `None` for the agents that take it as an argument.
-pub(crate) fn stdin_title_generation_command(agent: &str, command: &str) -> Option<String> {
-    Some(match agent {
+pub(crate) fn stdin_title_generation_command(
+    agent: &str,
+    command: &str,
+    pick: &TitleModelPick,
+) -> Option<String> {
+    let command = match agent {
         "codex" => {
             let command = one_shot_text_job_command(command, "codex");
             // Without the tools a title never needs (CDXC:AgentProviders 2026-11-20 in
@@ -228,7 +294,8 @@ pub(crate) fn stdin_title_generation_command(agent: &str, command: &str) -> Opti
         }
         "custom" => command.to_string(),
         _ => return None,
-    })
+    };
+    Some(with_title_pick(command, agent, pick))
 }
 
 pub(crate) fn build_first_prompt_title_generation_prompt(source_text: &str) -> String {

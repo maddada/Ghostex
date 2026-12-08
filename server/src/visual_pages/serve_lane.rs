@@ -86,6 +86,8 @@ pub(super) struct ServedKey {
     pub(super) page_script: bool,
     pub(super) read_only: bool,
     pub(super) answers_to_thread: bool,
+    /// Whether the page's pictures were split out (assets.rs).
+    pub(super) assets: bool,
     pub(super) policy: String,
 }
 
@@ -143,6 +145,7 @@ pub(super) fn keep(key: ServedKey, body: Bytes) {
         !(entry.key.id == key.id
             && entry.key.page_script == key.page_script
             && entry.key.read_only == key.read_only
+            && entry.key.assets == key.assets
             && entry.key.policy == key.policy)
     });
     cache.push_back(Entry { key, body });

@@ -32,6 +32,7 @@ mod roster_data;
 mod select;
 mod skills;
 mod status;
+mod title_picker;
 mod turn_on;
 
 use super::super::fields::{FieldStates, SettingsPage, push_power_user_flags};
@@ -165,6 +166,8 @@ pub(crate) struct AgentsTab {
     remote_hooks: Option<serde_json::Value>,
     remote_hooks_error: Option<String>,
     remote_hooks_loading: bool,
+    /// The Title Generation Agent row's model picker (title_picker.rs).
+    title_picker: title_picker::TitlePicker,
 }
 
 impl AgentsTab {
@@ -206,6 +209,7 @@ impl AgentsTab {
             }
         })
         .detach();
+        let title_picker = title_picker::title_picker(&store, cx);
         let mut page = Self {
             store,
             fields: FieldStates::default(),
@@ -246,6 +250,7 @@ impl AgentsTab {
             remote_hooks: None,
             remote_hooks_error: None,
             remote_hooks_loading: false,
+            title_picker,
         };
         page.follow_machine(cx);
         page.sync_active(window, cx);

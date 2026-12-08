@@ -152,16 +152,6 @@ pub(crate) fn sidebar_chrome_fill(glass: bool, angle: f32) -> gpui::Background {
     }
 }
 
-/// The line between the rail and the docked sidebar: the desktop's colour with glass off
-/// (helpers/sidebar/env_and_bridge.rs), or the Dividers theme role when it is set.
-pub(crate) fn sidebar_divider_line_color() -> gpui::Hsla {
-    crate::app::helpers::theme_role_or(
-        "divider",
-        crate::app::helpers::chrome_uses_light_appearance(),
-        crate::app::helpers::chrome_color(0x252525, 0xd4d4d4).into(),
-    )
-}
-
 /// A page has no window glass, so an in-window surface keeps its colour (the desktop's
 /// `glass_lifted_surface` in window_glass.rs).
 pub(crate) fn glass_lifted_surface(fallback: gpui::Hsla) -> gpui::Hsla {
@@ -354,9 +344,17 @@ pub(crate) const WORK_AREA_FRAME_INNER_RADIUS: f32 =
 pub(crate) fn floating_sidebar_layout() -> bool {
     false
 }
-/// The desktop card's hairline (helpers/work_area_frame.rs), unused while the browser draws no card.
+/// The frame's one line colour (helpers/work_area_frame.rs; the decision is on
+/// `FRAME_LINE_DARK_RGB` in app/consts.rs): the browser draws no card, but the rail's divider beside
+/// the docked sidebar takes it.
 pub(crate) fn work_area_frame_border_color() -> gpui::Hsla {
-    crate::app::helpers::sidebar_divider_line_color()
+    use crate::app::consts::{FRAME_LINE_DARK_RGB, FRAME_LINE_LIGHT_RGB};
+    gpui::rgb(if crate::app::helpers::chrome_uses_light_appearance() {
+        FRAME_LINE_LIGHT_RGB
+    } else {
+        FRAME_LINE_DARK_RGB
+    })
+    .into()
 }
 
 /// The work area's colour (the desktop's `workspace_background_color` in helpers/project/colors.rs).
