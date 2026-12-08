@@ -51,7 +51,7 @@ fn page_id_param(body: &Value) -> Result<String, DomainStateError> {
 /// `/api/readVisualPageSource` `{pageId}`: `{pageId, refreshable, changed, questionsLeft}`.
 /// `refreshable` says the page knows its file and the file is there; `changed` that the file
 /// changed since the page was published or last refreshed; `questionsLeft` that a question on it
-/// has no answer yet (`page_questions_left`; added 2026-11-11, so an older gxserver leaves it out);
+/// has no answer yet (`questions_left_in`; added 2026-11-11, so an older gxserver leaves it out);
 /// `questionsAnswered` and `questionsTotal` how many of its questions the reader's draft answers
 /// and how many it asks (`page_question_counts`, null for a page with no questions; added
 /// 2026-11-11 for the dock's page rows); `projectId` and `sessionId` the session that published
@@ -78,7 +78,18 @@ pub(crate) fn handle_read_http(
         }
         _ => false,
     };
-    let counts = super::questions::page_question_counts(&state.paths.root_dir, &id);
+    // The record and the page's questions are read once here, not again by each field below.
+    let questions = record
+        .as_ref()
+        .and_then(|_| super::questions::stored_page_questions(&state.paths.root_dir, &id));
+    let counts = match (&record, &questions) {
+        (Some(record), Some(questions)) => super::questions::question_counts_in(record, questions),
+        _ => None,
+    };
+    let questions_left = record.as_ref().is_some_and(|record| {
+        super::questions::questions_left_in(record, questions.as_deref().map(Vec::as_slice))
+    });
+    let answered = record.as_ref().is_some_and(super::questions::answered_in);
     // The session that published the page, for the page window's Snooze (added 2026-11-13).
     let (project_id, session_id) = record
         .as_ref()
@@ -115,10 +126,10 @@ pub(crate) fn handle_read_http(
                 "pageId": id,
                 "refreshable": source.is_some(),
                 "changed": changed,
-                "questionsLeft": super::questions::page_questions_left(&state.paths.root_dir, &id),
+                "questionsLeft": questions_left,
                 // Answered anywhere: a hidden page's pill goes (desktop `note_answered`, the
                 // phone's hiddenPages.ts).
-                "answered": super::questions::page_answered(&state.paths.root_dir, &id),
+                "answered": answered,
                 "questionsAnswered": counts.map(|(answered, _)| answered),
                 "questionsTotal": counts.map(|(_, total)| total),
                 "projectId": project_id,

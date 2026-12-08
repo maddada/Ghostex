@@ -395,8 +395,7 @@ fn open_questions_note(
             }
             (AskerKind::Form, Some(form)) => form.title.clone(),
             (AskerKind::Page, _) => {
-                crate::visual_pages::page_questions(&state.paths.root_dir, &asker.id)
-                    .map(|(title, _)| title)
+                crate::visual_pages::page_title(&state.paths.root_dir, &asker.id)
                     .unwrap_or_default()
             }
             _ => String::new(),
