@@ -104,6 +104,11 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         instructions: "ee4bc03a37c689d2",
         changes: "- Stopped the remaining turn-end, CLI, and drift reminders that still asked v2 coordinators to paste ` ```visual ` blocks (including a race that queued duplicate reminders for the same turn). Your own `ghostex show` pages also surface into the Inbox immediately without pasting.\n- Worker `ghostex show` publishes and finished/dropped work items (`item done` / `item drop`) now clear their coming page from **In progress** automatically instead of leaving stale Stopped rows with Restart/Drop, and coming-page quotes only read explicit user-attributed quotes from the brief.",
     },
+    CoordinatorRelease {
+        version: "2.9",
+        instructions: "bac0de9dccc6b43a",
+        changes: "- Fixed direct worker-published Live pages vanishing from Pings/Statuses when pasted inside a system-note turn or scrolled past the loaded window (and kept cards posted in system turns visible). For a thread's question page, Ghostex also places the Live page card right inside your chat without waking you, and same-file republishes replace the old card and Ping cleanly.\n- Your passive digest now carries the full Live page URL (with a compact question-tag range). In your very next reply after a thread finishes a Live page, surface a one-line `[Title](url)` link to it without re-publishing the file.",
+    },
 ];
 
 /// A `major.minor` coordinator version.

@@ -594,13 +594,7 @@ fn visual_page_block(
 /// card is the page (gx-chat-core transcript/open_questions.rs `settle_askers`). Blocks printed
 /// before carry no source and replace nothing.
 pub(super) fn source_key(path: &Path) -> String {
-    let hash = path
-        .to_string_lossy()
-        .bytes()
-        .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
-            (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
-        });
-    format!("{hash:016x}")
+    crate::visual_pages::source_key_of(&path.to_string_lossy())
 }
 
 pub(super) fn json_string(text: &str) -> String {

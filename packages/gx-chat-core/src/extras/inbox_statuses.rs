@@ -68,7 +68,7 @@ fn thread_title(state: &ChatState, id: &str) -> String {
         .records()
         .iter()
         .find(|entry| entry.kind == "page" && entry.id.eq_ignore_ascii_case(id))
-        .and_then(|entry| entry.thread.as_ref())
+        .and_then(|entry| entry.from_thread.as_ref().or(entry.thread.as_ref()))
         .map(|thread| thread.title.trim().to_string())
         .unwrap_or_default()
 }

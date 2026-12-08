@@ -131,16 +131,29 @@ fn merge_and_write_with(
     let known = stored.get_or_insert_with(|| read_entries(db, project_id, session_id));
     let mut merged = merge(known.clone(), read, ENTRY_LIMIT);
     // Any surviving waiting page entry (carried across compaction or partial reads) that has
-    // already been answered on disk flips to `answered` so clients clear it from Needs you.
+    // already been answered or retired on disk settles so clients clear it from Needs you.
+    // Also keep `entry.thread` strictly `None` on a session's own stored rows (`thread` is only
+    // stamped by `thread_pages` for pages belonging to a worker's own transcript); v2 direct
+    // worker origin rides in `entry.from_thread` so older and current `gx-chat-core` builds never
+    // drop coordinator-owned pages in `open_questions::indexed_waiting_at` / `all_waiting`.
+    for entry in &mut merged {
+        if let Some(legacy_thread) = entry.thread.take() {
+            if entry.from_thread.is_none() {
+                entry.from_thread = Some(legacy_thread);
+            }
+        }
+    }
     if let Some(root_dir) = root_dir {
         for entry in &mut merged {
             if entry.kind == "page" {
-                if entry.status == "waiting"
-                    && crate::visual_pages::page_answered(root_dir, &entry.id)
-                {
-                    entry.status = "answered".to_string();
+                if entry.status == "waiting" {
+                    if crate::visual_pages::page_answered(root_dir, &entry.id) {
+                        entry.status = "answered".to_string();
+                    } else if crate::visual_pages::is_page_retired(root_dir, &entry.id) {
+                        entry.status = "withdrawn".to_string();
+                    }
                 }
-                if entry.thread.is_none() {
+                if entry.from_thread.is_none() {
                     if let Some(from) = crate::visual_pages::page_from_thread(root_dir, &entry.id) {
                         let title = from
                             .get("title")
@@ -159,7 +172,7 @@ fn merge_and_write_with(
                             .unwrap_or_default()
                             .to_string();
                         if !title.is_empty() && !pid.is_empty() && !sid.is_empty() {
-                            entry.thread = Some(ThreadRef {
+                            entry.from_thread = Some(ThreadRef {
                                 title,
                                 project_id: pid,
                                 session_id: sid,
@@ -259,7 +272,17 @@ pub(crate) fn frame_index_with_digest(
         }
     }
     let mut entries: Vec<Value> = read_entries(db, project_id, session_id)
-        .iter()
+        .into_iter()
+        .map(|mut entry| {
+            // Normalize legacy coordinator-owned rows written with `thread` (`c5972a619`) on read,
+            // so even sessions idle since restart never ship poisoned `thread` fields to clients.
+            if let Some(legacy_thread) = entry.thread.take() {
+                if entry.from_thread.is_none() {
+                    entry.from_thread = Some(legacy_thread);
+                }
+            }
+            entry
+        })
         .filter_map(|entry| serde_json::to_value(entry).ok())
         .collect();
     entries.extend(thread_pages(db, project_id, session_id));
