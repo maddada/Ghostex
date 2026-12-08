@@ -55,7 +55,8 @@ fn gpui_linux_resize_region(
     div()
         .flex()
         .flex_shrink_0()
-        .bg(titlebar_button_border_color())
+        // The window's own edge, so it takes the frame's one line colour.
+        .bg(work_area_frame_border_color())
         .cursor(cursor)
         .when(
             matches!(shape, GpuiLinuxResizeRegionShape::Horizontal),
