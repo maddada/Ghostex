@@ -233,7 +233,7 @@ impl AuditLog {
                         kind: "unreadable",
                         line: 0,
                         seq: None,
-                        message: format!("The security log could not be read: {error}"),
+                        message: format!("The activity log could not be read: {error}"),
                     }),
                 };
             }
@@ -267,7 +267,7 @@ impl AuditLog {
         let text = match std::fs::read_to_string(&self.path) {
             Ok(text) => text,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
-            Err(error) => return Err(error).context("read the security log"),
+            Err(error) => return Err(error).context("read the activity log"),
         };
         Ok(last_entry(&text)
             .map(|entry| (entry.seq, entry.hash))
@@ -276,7 +276,7 @@ impl AuditLog {
 
     fn write_line(&self, line: &str) -> Result<()> {
         if let Some(parent) = self.path.parent() {
-            std::fs::create_dir_all(parent).context("create the security log folder")?;
+            std::fs::create_dir_all(parent).context("create the activity log folder")?;
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
@@ -290,7 +290,7 @@ impl AuditLog {
             use std::os::unix::fs::OpenOptionsExt;
             options.mode(FILE_MODE);
         }
-        let mut file = options.open(&self.path).context("open the security log")?;
+        let mut file = options.open(&self.path).context("open the activity log")?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -298,8 +298,8 @@ impl AuditLog {
         }
         crate::platform::owner_only::restrict_file(&self.path);
         file.write_all(format!("{line}\n").as_bytes())
-            .context("write the security log")?;
-        file.sync_data().context("flush the security log")?;
+            .context("write the activity log")?;
+        file.sync_data().context("flush the activity log")?;
         Ok(())
     }
 }
@@ -338,7 +338,7 @@ pub fn check_text(text: &str) -> ChainCheck {
                 return broken(
                     "unreadable",
                     None,
-                    format!("Line {line_number} is not a security log entry."),
+                    format!("Line {line_number} is not an activity log entry."),
                 );
             }
         };

@@ -68,7 +68,7 @@ impl AlertKind {
             Self::NeedsInput if has_question => "Has a question",
             Self::NeedsInput => "Waiting for you",
             Self::Failed => "Ended with an error",
-            Self::Security => "Security: check this was you",
+            Self::Security => "Check this was you",
             Self::ApprovalWaiting => "Waiting for your approval: tap to open Approvals",
             Self::Stuck => "Not moving: it may be stuck",
             Self::Blocked => "Blocked: out of usage on every account",

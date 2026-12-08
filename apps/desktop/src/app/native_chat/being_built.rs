@@ -114,8 +114,8 @@ impl NativeChatView {
         out
     }
 
-    /// One page under the open group: its title and where it stands, the user's words, who is
-    /// making it and when it was asked, then Read message, and Restart and Drop on a stopped one.
+    /// One page under the open group: its title, where it stands and its short age, the user's
+    /// words, then Read message, and Restart and Drop on a stopped one.
     fn being_built_entry(
         &self,
         entry: &Value,
@@ -170,31 +170,37 @@ impl NativeChatView {
                         .child(text(entry, "stateLabel").to_string()),
                 )
             });
-        let mut meta = div()
-            .pl(indent)
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(px(6.0 * s))
-            .text_size(px(12.5 * s))
-            .line_height(px(19.0 * s))
-            .text_color(p.card_muted);
+        // The agent's icon and the short age at the title line's end; the thread's name, the
+        // full "asked 33m ago" and why a page stopped are in its tooltip (core `ageTooltip`).
         let agent = text(entry, "agent");
-        if let Some(asset) = crate::app::helpers::workspace_tab_agent_icon_path(&agent) {
-            meta = meta.child(
-                svg()
-                    .path(asset)
+        let age = text(entry, "age");
+        let agent_icon = crate::app::helpers::workspace_tab_agent_icon_path(&agent);
+        let top = top.when(!age.is_empty() || agent_icon.is_some(), |top| {
+            let tooltip = text(entry, "ageTooltip").to_string();
+            top.child(
+                div()
+                    .id(("being-built-age", index))
                     .flex_shrink_0()
-                    .size(px(12.0 * s))
-                    .text_color(super::new_session_welcome::brand_logo_color(&agent, p)),
-            );
-        }
-        meta = meta.child(text(entry, "who"));
-        for part in [text(entry, "asked"), text(entry, "why")] {
-            if !part.is_empty() {
-                meta = meta.child("\u{b7}").child(part.to_string());
-            }
-        }
+                    .flex()
+                    .items_center()
+                    .gap(px(5.0 * s))
+                    .text_size(px(12.0 * s))
+                    .text_color(p.card_muted)
+                    .children(agent_icon.map(|asset| {
+                        svg()
+                            .path(asset)
+                            .flex_shrink_0()
+                            .size(px(12.0 * s))
+                            .text_color(super::new_session_welcome::brand_logo_color(&agent, p))
+                    }))
+                    .child(age.to_string())
+                    .when(!tooltip.is_empty(), |age| {
+                        age.tooltip(move |window, cx| {
+                            gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
+                        })
+                    }),
+            )
+        });
         let ask = text(entry, "ask");
         // "Read message" first, then Restart and Drop on a stopped page.
         let buttons: Vec<Value> = entry["read"]
@@ -216,7 +222,6 @@ impl NativeChatView {
             .when(!ask.is_empty(), |column| {
                 column.child(div().pl(indent).text_color(p.prose).child(ask.to_string()))
             })
-            .child(meta)
             .when(!buttons.is_empty(), |column| {
                 column.child(
                     div()

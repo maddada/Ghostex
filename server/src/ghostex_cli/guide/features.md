@@ -1964,7 +1964,7 @@ instead of waiting in vain (exit 1 still means it was not cleared). It is refuse
 with nothing typed, while the session works, waits on you (a permission prompt, a
 question, a Needs you to-do), has queued messages or unsent text in its input box.
 You and any agent on this computer can clear any session (an agent not its own),
-and each clear is in the security log (Settings > Permissions) with who did it. A
+and each clear is in the activity log (Settings > Permissions) with who did it. A
 message one agent sends another is still never run as a command.
 Fork (More in a session's right-click menu or its chat box's ⋯ menu) opens the new
 session beside the original and switches to it. It starts as
@@ -5857,18 +5857,15 @@ version of the Projects features in Cursor and Claude Code.
   Pings), a plain subtitle line under finished item titles saying where they
   landed (with merged fixes staying visible as "In your app after the next
   rebuild" until rebuilt), compact ask cards that expand to reveal your quoted
-  request and per-ask checklist rows, a single top "N finished since you looked"
-  bar with Mark seen (`item mark-seen`), optional one-level parent grouping
+  request and per-ask checklist rows, optional one-level parent grouping
   (`--parent W<n>`) nested inside expanded parent cards, one "what can move now"
   queue (`item ready`) listing unblocked items with no open waits, asks or
   running threads, and a Playbook switch
   in Settings > Coordinators (**Answers as Live pages**) that reminds
   coordinators when a reply is long with no Live page. Coordinators can build a
   v2 Live page directly from work items with `item page` (one card per item with
-  your words, what changed, links and questions); items that finish quietly while
-  other threads run pile up and prompt the coordinator once threads settle to
-  deliver one "Finished since you looked" Live page and one ping (`item page
-  --unseen`). `ghostex coordinator remember` supports `--replaces <n>` and lists
+  your words, what changed, links and questions); finished work shows in the
+  Inbox's Done area. `ghostex coordinator remember` supports `--replaces <n>` and lists
   overlapping existing notes so a rule the user states replaces the old one in
   memory in the same turn instead of stacking or landing in side files, and
   after a smoke or test run Ghostex lists any throwaway sessions or test servers
@@ -6253,8 +6250,8 @@ Permissions** (under Agents & accounts):
 
 Pairing a phone or computer, Easy Connect, Collab shares and private secret
 cards always ask, whatever the level; how you approve them (one click, or Touch
-ID or your password first) and the security log are at the bottom of the same
-page, under **Approvals for this computer** (see Security log). Under the level
+ID or your password first) and the activity log are at the bottom of the same
+page, under **Approvals for this computer** (see Activity log). Under the level
 cards are **Delete commands** (the switch and the supervisor model, changed in
 Settings > Autopilot > Advanced), **Everyday auto-approvals** (Trust project and
 worktree folders, Switch from plan mode to edit mode, Open preview pages in the
@@ -6371,7 +6368,7 @@ all of them every 2 minutes (1 to 10 minutes under **Advanced**). It then:
   the soonest-expiring one that clears the limit (a Fable-only reset is never
   spent on the weekly limit), once Anthropic confirms the account is at that
   limit. It waits when the limit lifts on its own within 30 minutes. Each use is
-  in the security log and the bell. Only you turn it on (here, on the phone or in
+  in the activity log and the bell. Only you turn it on (here, on the phone or in
   your own terminal outside Ghostex); an agent that tries is refused.
 
 **Hard limits it may cross** (on the computer in Settings > Permissions >
@@ -6980,7 +6977,7 @@ you turn them back on.
   Ghostex keeps only the key's fingerprint, so copy it then; New key makes
   another and the old one stops working, and turning it off stops the key at
   once. Only you can turn it on, make a key or turn it off (agents, Ghostex
-  AI included, can't), and each change goes into the security log. An app
+  AI included, can't), and each change goes into the activity log. An app
   sends `POST /hooks/gbots/bots/<id>/messages` with `{"message": "…"}` and
   `Authorization: Bearer <key>`, and gets the GBot's reply (`"wait"` up to 300
   seconds; a longer answer comes back as "working" with an address to ask
@@ -8604,11 +8601,11 @@ To share a local server port, open **Dev servers** on desktop (or **Pages & port
 
 Ghostex Apps lets you ask an agent for an app, a dashboard, a tracker or a presentation you will keep: the agent builds it as one HTML file, with an icon it draws, and the chat shows it as a card that opens it like a Live page. Unlike a Live page, an app keeps its address and its saved data when the agent updates it (the agent publishes the same file again and you get its newest version), and it is never deleted on its own. It is a Beta built-in extension, off by default: turn it on in Settings > Extensions (Built-in, Ghostex Apps). Only you can turn it on, and while it is off agents are not told about it, `ghostex app` only says it is off, and apps don't open; your apps and their data are kept. An app starts like a web page: it can show things and keep its own data on your computer, and nothing else. Anything more, such as sending a message to the chat that made it, it has to name in its file, and it can only use it once you allow it. Agents read how to build one with `ghostex app guide`, publish with `ghostex app show <app.html>`, and list them with `ghostex app list`. Settings key: `ghostexAppsEnabled`.
 
-## Security log (Settings > Permissions)
+## Activity log (Settings > Permissions)
 
-Ghostex keeps a security log of every sensitive action on your computer: pairing a phone (and failed pairing attempts), showing a pairing code, Easy Connect changes (on or off, its allow-list, ports and relay), sharing a chat in Collab or changing how a share works, letting a connected computer's agents in, Autopilot answering an approval or being allowed to do more, adding a GBot, turning a GBot's Bot API on or off or giving it a new key, and a playbook, skill or agent command arriving by settings sync. Each entry says what happened, who asked (this computer's app or an agent, naming the session it says it runs in, a paired phone, another computer, Autopilot), when, and how it ended. An approval request also gets a line for how it ended: approved (and whether in the Ghostex app, on a paired phone or with the CLI), expired, replaced by a newer request, or withdrawn because the session that asked was closed; these lines stay in the log and don't ring the bell. Each one also shows in the notification bell and as a notification on your paired phones, so you see it when it happens; clicking it opens Settings > Permissions.
+Ghostex keeps an activity log of every sensitive action on your computer: pairing a phone (and failed pairing attempts), showing a pairing code, Easy Connect changes (on or off, its allow-list, ports and relay), sharing a chat in Collab or changing how a share works, letting a connected computer's agents in, Autopilot answering an approval or being allowed to do more, adding a GBot, turning a GBot's Bot API on or off or giving it a new key, and a playbook, skill or agent command arriving by settings sync. Each entry says what happened, who asked (this computer's app or an agent, naming the session it says it runs in, a paired phone, another computer, Autopilot), when, and how it ended. An approval request also gets a line for how it ended: approved (and whether in the Ghostex app, on a paired phone or with the CLI), expired, replaced by a newer request, or withdrawn because the session that asked was closed; these lines stay in the log and don't ring the bell. Each one also shows in the notification bell and as a notification on your paired phones, so you see it when it happens; clicking it opens Settings > Permissions.
 
-Below what agents may do, Settings > Permissions has the security parts (they were a Security page before; `ghostex settings open --tab security` still opens them). Approvals for this computer: Approve with, One click or Touch ID or password (see Approvals below). What still asks: the short list of what asks for an Approve on this computer, with the line that everything else works without asking and your own clicks never ask. Ghostex in permission prompts (macOS and Windows, see below). Security log: a "Security log" row that says how many entries there are and whether the log is intact; click it to unfold the log, newest first, and again to fold it. It starts folded, and a security row in the bell opens it unfolded. Every entry is chained to the one before it, so if something edits or removes an entry after Ghostex wrote it, the page says "The security log was changed" and where, even while the log is folded. `ghostex security log` shows the same list in a terminal (`--last <n>`, `--json`) and exits with code 2 when the log was changed.
+Below what agents may do, Settings > Permissions has the approval parts (they were a Security page before; `ghostex settings open --tab security` still opens them). Approvals for this computer: Approve with, One click or Touch ID or password (see Approvals below). What still asks: the short list of what asks for an Approve on this computer, with the line that everything else works without asking and your own clicks never ask. Ghostex in permission prompts (macOS and Windows, see below). Activity log: an "Activity log" row that says how many entries there are and whether the log is intact; click it to unfold the log, newest first, and again to fold it. It starts folded, and a Check this was you row in the bell opens it unfolded. Every entry is chained to the one before it, so if something edits or removes an entry after Ghostex wrote it, the page says "The activity log was changed" and where, even while the log is folded. `ghostex security log` shows the same list in a terminal (`--last <n>`, `--json`) and exits with code 2 when the log was changed.
 
 Settings that are account or pairing state, or hold a key or token (the Remote and Accounts pages), aren't written through `ghostex settings` or `ghostex actions`: change them in Settings. Easy Connect serves only SSH and Ghostex itself, never other ports. Private file links never open keys (such as `~/.ssh`), Ghostex's own data, or a project's hidden files like `.env`.
 
@@ -8975,8 +8972,8 @@ or focusing Ghostex (the desktop app or the GPUI web build) counts as active,
 and connected computers share that activity over their peer link so computer B
 stays quiet while you work on computer A. After 2 minutes with no Ghostex
 interaction, new events resume pushing to the phone with no backfill for what
-happened meanwhile. Security alerts and the Lock Screen Live Activity still go
-through, and your computer's own desktop notifications and the phone's Inbox
+happened meanwhile. Approval requests, alerts to check an action was you, and the
+Lock Screen Live Activity still go through, and your computer's own desktop notifications and the phone's Inbox
 are unchanged. Two computers paired to your phone that are not connected to
 each other cannot see each other's activity until they are linked.
 

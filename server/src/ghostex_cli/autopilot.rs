@@ -46,7 +46,7 @@ terminal ended. Every decision is logged. Settings > Autopilot has every choice.
                                            covers waits on its account's limit and no other
                                            account has room (off by default). Only you can
                                            turn it on, outside a Ghostex session: an agent's
-                                           call is refused. Each use is in the security log
+                                           call is refused. Each use is in the activity log
                                            and the bell
   ghostex autopilot checkup off|10|20|30|60
                                            Supervisor check-up: every so many minutes Ghostex

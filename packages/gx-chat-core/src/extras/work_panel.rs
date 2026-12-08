@@ -706,10 +706,5 @@ pub fn work_board_at(work: &Value, now_ms: i64) -> Value {
     if let Some(options) = work.get("tagOptions") {
         board["tagOptions"] = options.clone();
     }
-    if let Some(unseen) = work.get("unseenFinishedCount").and_then(Value::as_u64) {
-        if unseen > 0 {
-            board["unseenFinishedCount"] = json!(unseen);
-        }
-    }
     board
 }

@@ -9,7 +9,7 @@ use super::rpc::{call_gxserver_rpc, CliError, CliResult};
 
 const HELP: &str = "Usage: ghostex security log [--last <n>] [--json]
 
-Ghostex records every sensitive action in a security log: pairing a phone, Easy Connect changes,
+Ghostex records every sensitive action in an activity log: pairing a phone, Easy Connect changes,
 sharing a chat in Collab, letting a connected computer's agents in, Autopilot answering an
 approval, and attempts to change settings only you can change. Each entry says who asked, what,
 when and how it ended, and is chained to the one before it, so a changed or removed entry shows.
@@ -75,7 +75,7 @@ pub(crate) fn render(result: &Value) -> String {
     let count = check["entries"].as_u64().unwrap_or(0);
     if check["intact"].as_bool() == Some(true) {
         out.push_str(&format!(
-            "Security log intact: {}.\n",
+            "Activity log intact: {}.\n",
             ghostex_gx_protocol::plural(count, "entry", "entries")
         ));
     } else {
@@ -84,7 +84,7 @@ pub(crate) fn render(result: &Value) -> String {
             .and_then(Value::as_str)
             .unwrap_or("The log could not be checked.");
         out.push_str(&format!(
-            "WARNING: the security log was changed. {message}\n"
+            "WARNING: the activity log was changed. {message}\n"
         ));
     }
     let entries = result["entries"].as_array().cloned().unwrap_or_default();

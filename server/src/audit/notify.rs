@@ -242,8 +242,8 @@ fn alert_broken_chain(state: &AppState) {
     if notify_feed_and_phones(
         state,
         CHAIN_NOTIFICATION_SESSION_ID.to_string(),
-        "The security log was changed".to_string(),
-        "Security".to_string(),
+        "The activity log was changed".to_string(),
+        "Check this was you".to_string(),
         body,
         chrono::Utc::now().timestamp_millis(),
         AlertShape {
@@ -337,7 +337,7 @@ pub(crate) fn notification_text(entry: &StoredEntry) -> (String, String, String)
     let subtitle = entry
         .target
         .clone()
-        .unwrap_or_else(|| "Security".to_string());
+        .unwrap_or_else(|| "Check this was you".to_string());
     (entry.summary.clone(), subtitle, body)
 }
 
@@ -358,7 +358,7 @@ pub(super) fn announce(entry: &StoredEntry) {
         // Fixed words only, as the push says (CDXC:Security 2026-12-06 at the top).
         Some(request) => (
             door_request_title(request, &here),
-            "Security".to_string(),
+            "Check this was you".to_string(),
             "Waiting for your approval. Compare its three words in Approvals before you approve."
                 .to_string(),
         ),

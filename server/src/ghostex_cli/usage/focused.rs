@@ -964,7 +964,7 @@ question, a Needs you to-do), has queued messages or unsent text in its input bo
 agent other than Claude Code or Codex.
 
 Who can clear: you (from Ghostex, or from your own terminal outside Ghostex) and any agent on this
-computer, any session but the agent's own. Each clear is in the security log with who did it.
+computer, any session but the agent's own. Each clear is in the activity log with who did it.
 
 <session> is an alias, id, ref or title, as for rename-command."#
         .to_string()

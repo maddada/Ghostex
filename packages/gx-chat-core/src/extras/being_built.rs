@@ -2,7 +2,7 @@
 //! yet, from gxserver's `work.beingBuilt` (server/src/coordinators/coming_pages.rs). The dock gets
 //! one row with its count beside Snoozed and Recent (`dock_value`); a click opens (`open`: the
 //! group folds open in place on the desktop, a sheet on the phone) the list with
-//! each page's title, the user's words, who is making it, when it was asked and where it stands,
+//! each page's title, where it stands and its short age, the user's words,
 //! and Restart and Drop on a stopped one. "Read message" opens the user's whole message the page
 //! was asked in (gxserver's `request`) in the Inbox's floating panel (being_built_reading.rs).
 //!
@@ -76,7 +76,17 @@ fn age_words(verb: &str, now_ms: i64, at_ms: i64) -> String {
     }
 }
 
+/// The short age at a row's title line: "now", "33m", "2h", "1d", "3d".
+fn short_age(now_ms: i64, at_ms: i64) -> String {
+    match crate::transcript::message_time::age_label(now_ms, at_ms).as_str() {
+        "yesterday" => "1d".to_string(),
+        age => age.to_string(),
+    }
+}
+
 /// One page of the list as the renderers draw it.
+///
+/// CDXC:Coordinators 2026-12-08 DECISION: User picked A on "Being built row options": "name of the thread doing the work isn't important in most cases so let's hide it" and "the minutes since asked can be moved". A row's grey line (thread name · "asked 33m ago") is gone; a short age ("33m", "2h") sits at the right end of the title line with the agent's icon beside it on task rows. The desktop shows the thread's name, the full "asked 33m ago" and why a stopped page stopped in the age's tooltip (`ageTooltip`); the phone shows neither. `who` and `asked` stay in the JSON for phones from before `age`.
 fn entry(state: &ChatState, page: &Value, now_ms: i64) -> Value {
     let id = text(page, "id");
     let restarted = state.extras.panels.being_built.restarted.contains(id);
@@ -102,9 +112,26 @@ fn entry(state: &ChatState, page: &Value, now_ms: i64) -> Value {
         }
     };
     let is_work = text(page, "kind") == "work";
-    let asked = crate::extras::work_cards::at_ms(text(page, "askedAt"))
+    let asked_at = crate::extras::work_cards::at_ms(text(page, "askedAt"));
+    let asked = asked_at
         .map(|at| age_words(if is_work { "started" } else { "asked" }, now_ms, at))
         .unwrap_or_default();
+    let age = asked_at.map(|at| short_age(now_ms, at)).unwrap_or_default();
+    let why = if stopped { text(page, "why") } else { "" };
+    // Your coordinator's own work says nothing extra: no name, only when.
+    let named = if by_coordinator { "" } else { who.as_str() };
+    let age_tooltip = [
+        [named, asked.as_str()]
+            .into_iter()
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(" \u{b7} "),
+        why.to_string(),
+    ]
+    .into_iter()
+    .filter(|line| !line.is_empty())
+    .collect::<Vec<_>>()
+    .join("\n");
     let ask = text(page, "ask").trim();
     // The user's whole message, when gxserver found it (`request`; absent from an older one).
     let read = page["request"]["blocks"]
@@ -140,8 +167,11 @@ fn entry(state: &ChatState, page: &Value, now_ms: i64) -> Value {
         "who": who,
         "agent": if by_coordinator { Value::Null } else { builder.get("agent").cloned().unwrap_or(Value::Null) },
         "byCoordinator": by_coordinator,
+        // `who` and `asked` are the old grey line; phones from before `age` still draw them.
         "asked": asked,
-        "why": if stopped { text(page, "why") } else { "" },
+        "age": age,
+        "ageTooltip": age_tooltip,
+        "why": why,
         "buttons": buttons,
         "read": read.unwrap_or(Value::Null),
     })

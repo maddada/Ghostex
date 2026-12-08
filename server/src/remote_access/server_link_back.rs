@@ -107,7 +107,7 @@ pub(crate) fn answer(
             return Err((
                 403,
                 format!(
-                    "{here} asks for Touch ID, Windows Hello or your password before an Approve (Settings › Security), and this approval came without it, so the link back was not approved. Approve its card on {here}, or on a phone paired with it."
+                    "{here} asks for Touch ID, Windows Hello or your password before an Approve (Settings › Permissions), and this approval came without it, so the link back was not approved. Approve its card on {here}, or on a phone paired with it."
                 ),
             ));
         }
