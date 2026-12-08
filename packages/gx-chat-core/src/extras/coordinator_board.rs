@@ -1728,6 +1728,7 @@ pub fn pill(board: &Value) -> Option<ChatPill> {
     Some(ChatPill {
         supervisor_row: None,
         collapsed: None,
+        hint: String::new(),
         switch: None,
         menu: Vec::new(),
         id: BOARD_PILL.to_string(),
@@ -1791,6 +1792,7 @@ pub fn blocked_pill(board: &Value) -> Option<ChatPill> {
     Some(ChatPill {
         supervisor_row: None,
         collapsed: None,
+        hint: String::new(),
         switch: None,
         menu: Vec::new(),
         id: BLOCKED_PILL.to_string(),

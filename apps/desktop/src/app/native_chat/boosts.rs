@@ -343,6 +343,9 @@ impl NativeChatView {
         let active = pill["active"] == true;
         let bounds: Rc<Cell<Bounds<Pixels>>> = self.boost_pill_bounds.clone();
         let measured = bounds.clone();
+        // What Boosts are, from the core (CDXC:ExplainGhostex 2026-12-08 in gx-chat-core
+        // document/panels.rs).
+        let hint = text(pill, "hint");
         Some(
             div()
                 .id(BOOST_TRIGGER)
@@ -368,11 +371,8 @@ impl NativeChatView {
                 .when(active || open, |pill| pill.bg(p.foreground.opacity(0.08)))
                 .hover(|style| style.bg(p.foreground.opacity(0.06)))
                 .when(!open, |pill| {
-                    pill.tooltip(|window, cx| {
-                        gpui_component::tooltip::Tooltip::new(
-                            "Boosts (*): ask for a Live page, chart, diagram, or browser run in one click",
-                        )
-                        .build(window, cx)
+                    pill.tooltip(move |window, cx| {
+                        gpui_component::tooltip::Tooltip::new(hint.clone()).build(window, cx)
                     })
                 })
                 .child(

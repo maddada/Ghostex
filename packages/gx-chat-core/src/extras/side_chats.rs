@@ -97,6 +97,7 @@ pub fn pill(panel: &Value) -> Option<ChatPill> {
     Some(ChatPill {
         supervisor_row: None,
         collapsed: None,
+        hint: String::new(),
         switch: None,
         menu: Vec::new(),
         id: SIDE_CHATS_PILL.to_string(),
