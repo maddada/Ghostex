@@ -1039,15 +1039,22 @@ list: this chat's numbered messages with their first line, newest first (20 unle
 pub fn question_usage() -> String {
     r#"Usage:
   ghostex question show <Q12 | G9jt7.Q12> [--json] [--session <alias|id|title>]
+  ghostex question withdraw <Q12 | Q12-Q19>... [--json] [--session <alias|id|title>]
 
-Prints one question whole: its words, its detail, its choices, whether it is open, answered,
+show: prints one question whole: its words, its detail, its choices, whether it is open, answered,
 skipped or withdrawn, the answer, and where it was asked (a work item's question, a Needs you
-to-do, a question form in the chat or a Live page). In a coordinator's thread the coordinator's
-questions are found too. When the user points at a question, a work item or a Live page in a
-message they send (a pill from Copy reference or Reference in chat, or a pasted link), a short
-quote of each of the first 5 is added at the bottom of the prompt; this prints a question whole.
-show: this chat's Q12, or another chat's G9jt7.Q12 (Q12.Q13 prints both).
---session: the chat to read. Without it the calling session is used."#
+to-do, a question form in the chat or a Live page, including imported and unpasted pages). In a
+coordinator's thread the coordinator's questions are found too. When the user points at a question,
+a work item or a Live page in a message they send (a pill from Copy reference or Reference in chat,
+or a pasted link), a short quote of each of the first 5 is added at the bottom of the prompt; this
+prints a question whole. Use Q12 for this chat's, G9jt7.Q12 for another chat's (Q12.Q13 prints both).
+withdraw: withdraws any open question this chat (or coordinator) holds: work-item asks, Needs you
+to-dos (including imported inline forms), chat forms, one-click questions, and published or imported
+Live page questions. Accepts single tags (Q977), dot/comma lists (Q977.Q978), or ranges (Q977-Q984).
+When all open questions on a Live page are withdrawn, the page is retired and leaves the Inbox. An
+active worker thread may withdraw asks on its own attached item or questions on Live pages held by
+its parent coordinator (noted in the coordinator's passive digest).
+--session: the chat to act on. Without it the calling session is used."#
         .to_string()
 }
 

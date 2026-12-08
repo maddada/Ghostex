@@ -276,6 +276,8 @@ pub(crate) fn repoint_page_session(
     if !from_session_ref.is_empty() {
         record["importedFromSessionRef"] = json!(from_session_ref);
     }
+    record["importedAt"] =
+        json!(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
     write_record(gxserver_state_dir, id, &record)?;
     Ok(true)
 }

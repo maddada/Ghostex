@@ -63,7 +63,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
             }
             println!("\nFull reference: ghostex coordinator --help --all.");
         } else {
-            println!("ghostex coordinator: manage a coordinator and its threads.\n  create | promote | make-main | options | list | status | inbox | suggest | start-thread\n  link | unlink | rename | rename-self | note | resolve | reopen | import\n  item | board | page | remember | forget | set-goal | set-instructions\n  guide | playbook | set-playbook | next-tag | setup\n  <verb> --help shows its usage; --help --all shows the full reference.");
+            println!("ghostex coordinator: manage a coordinator and its threads.\n  create | promote | make-main | options | list | status | inbox | suggest | start-thread\n  link | unlink | rename | rename-self | note | resolve | reopen | import | withdraw\n  item | board | page | remember | forget | set-goal | set-instructions\n  guide | playbook | set-playbook | next-tag | setup\n  <verb> --help shows its usage; --help --all shows the full reference.");
         }
         return Ok(());
     }
@@ -89,6 +89,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
         "note" => threads::send_note(&parsed),
         "resolve" | "reopen" => threads::set_resolved(&parsed, command == "resolve"),
         "import" => import::run(&parsed),
+        "withdraw" => withdraw(&parsed),
         "sleep-inactive-threads" => sleep_threads::sleep_inactive_threads(&parsed),
         "acknowledge-threads" => acknowledge_threads::acknowledge_threads(&parsed),
         "item" | "items" => item::item(&args[1..], &parsed),
@@ -1173,6 +1174,106 @@ fn suggest(parsed: &ParsedArgs) -> CliResult<()> {
             agents::text(&answer, "id"),
             agents::text(&answer, "title"),
         );
+    }
+    Ok(())
+}
+
+/// `ghostex coordinator withdraw <Q12 | Q12-Q19 | page-id | url | file.html>... [--coordinator <ref>] [--json]`:
+/// withdraws any open question (work-item ask, Needs you to-do, imported inline form, chat form,
+/// or published/imported Live page question) and/or retires Live pages held by the coordinator.
+fn withdraw(parsed: &ParsedArgs) -> CliResult<()> {
+    if parsed.rest.is_empty() {
+        return Err(CliError::Other(
+            "Usage: ghostex coordinator withdraw <Q12 | Q12-Q19 | page-id | url | file.html>... [--coordinator <ref>] [--json]"
+                .to_string(),
+        ));
+    }
+    let mut page_refs: Vec<String> = Vec::new();
+    let mut tag_refs: Vec<String> = Vec::new();
+    for token in &parsed.rest {
+        if crate::ghostex_cli::page::looks_like_page_ref(token) {
+            page_refs.push(token.clone());
+        } else {
+            tag_refs.push(token.clone());
+        }
+    }
+    if page_refs.is_empty() {
+        let (coordinator, flags) = target_coordinator(parsed)?;
+        let pid = coordinator["projectId"].as_str().unwrap_or_default();
+        let sid = coordinator["sessionId"].as_str().unwrap_or_default();
+        return crate::ghostex_cli::question::run_withdraw_tags(
+            pid,
+            sid,
+            &tag_refs,
+            &flags,
+            parsed.flags.truthy("json"),
+        );
+    }
+    if tag_refs.is_empty() {
+        return crate::ghostex_cli::page::retire_pages_with_flags(&page_refs, &parsed.flags);
+    }
+    let (coordinator, flags) = target_coordinator(parsed)?;
+    let pid = coordinator["projectId"].as_str().unwrap_or_default();
+    let sid = coordinator["sessionId"].as_str().unwrap_or_default();
+    let q_answer = call_gxserver_rpc(
+        crate::chat_item_quotes::CHAT_QUESTIONS_ENDPOINT,
+        &json!({
+            "projectId": pid,
+            "sessionId": sid,
+            "op": "withdraw",
+            "refs": tag_refs,
+        }),
+        &flags,
+    )?;
+    let p_params = json!({ "pageIds": page_refs });
+    let p_target =
+        crate::ghostex_cli::rpc::resolve_gxserver_server_target(&parsed.flags, &p_params)?;
+    let p_answer = crate::ghostex_cli::rpc::request_gxserver_rpc(
+        &p_target,
+        crate::visual_pages::RETIRE_VISUAL_PAGES_ENDPOINT,
+        &p_params,
+        &parsed.flags,
+    )?;
+    if parsed.flags.truthy("json") {
+        print_json(&json!({ "questions": q_answer, "pages": p_answer }));
+        return Ok(());
+    }
+    crate::ghostex_cli::question::print_withdraw_result(&q_answer);
+    for page in p_answer["retired"].as_array().into_iter().flatten() {
+        let title = page["title"].as_str().unwrap_or("Live page");
+        let id = page["id"].as_str().unwrap_or_default();
+        let via = if page["viaCoordinator"] == true {
+            " (via coordinator)"
+        } else {
+            ""
+        };
+        println!("Retired {title} ({id}){via}: it no longer waits on the reader.");
+    }
+    if let Some(forbidden) = p_answer["forbidden"]
+        .as_array()
+        .filter(|arr| !arr.is_empty())
+    {
+        let reasons: Vec<String> = forbidden
+            .iter()
+            .map(|row| {
+                format!(
+                    "{}: {}",
+                    row["id"].as_str().unwrap_or_default(),
+                    row["reason"].as_str().unwrap_or("forbidden")
+                )
+            })
+            .collect();
+        return Err(CliError::Other(reasons.join("\n")));
+    }
+    if let Some(missing) = p_answer["notFound"]
+        .as_array()
+        .filter(|arr| !arr.is_empty())
+    {
+        let names: Vec<&str> = missing.iter().filter_map(Value::as_str).collect();
+        return Err(CliError::Other(format!(
+            "No such page on this computer: {}",
+            names.join(", ")
+        )));
     }
     Ok(())
 }

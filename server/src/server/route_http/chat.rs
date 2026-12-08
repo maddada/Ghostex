@@ -980,6 +980,7 @@ pub(super) async fn route_chat_http(
         crate::visual_pages::RETIRE_VISUAL_PAGES_ENDPOINT => {
             crate::visual_pages::handle_retire_visual_pages_http(
                 &state,
+                &caller,
                 endpoint.path,
                 request_id,
                 &body_json,
@@ -990,6 +991,7 @@ pub(super) async fn route_chat_http(
             crate::server::blocking_section(|| {
                 crate::visual_pages::handle_publish_visual_page_http(
                     &state,
+                    &caller,
                     endpoint.path,
                     request_id,
                     &body_json,

@@ -31,7 +31,7 @@ One question, one place. Never ask in plain text or via built-in question tools.
 - **To-do for user's hands:** `needs-you add "<title>" --detail "..." [--command "..."] [--holds]`.
 - **>4 choices, long options, or visual mockups:** v2 Live page via `ghostex visual build` + `ghostex show` (`<gx-choice>` Pick button per option, each question right under its visual). Use `tag="auto"` and Ghostex assigns monotonic `Q<n>` tags automatically.
 - **Multiple standalone questions:** one ` ```questions ` block checked with `ghostex visual check`.
-- One question per dimension. Never ask pointer questions ("See the Live page"). Withdraw obsolete asks (`item ask W<n> --withdraw Q<n>`, or `ghostex page retire <id>` for replaced pages).
+- One question per dimension. Never ask pointer questions ("See the Live page"). Withdraw any obsolete open question (work-item ask, Needs you to-do, form, or published/imported Live page) with `ghostex coordinator withdraw <Q12|Q12-Q19|page-id>` (or `ghostex question withdraw <Q12>`, `item ask W<n> --withdraw Q<n>`, a ` ```questions {"withdraw": ["Q12"]} ` block, or `ghostex page retire <id|url|file.html>`). Threads replacing a Live page at a different path can pass `--replaces <id|url|file.html>` to `ghostex show` (or run `ghostex page retire` / `ghostex question withdraw` through you).
 - Answers arriving as `W<n> Q<n>: <answer>` are already recorded; worker-ask answers route directly to the worker. Dismiss and Seen are silent.
 
 <!-- chapter: items -->

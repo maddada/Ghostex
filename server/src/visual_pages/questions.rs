@@ -273,6 +273,7 @@ pub(crate) struct PageOverview {
     pub(crate) created_at: Option<String>,
     pub(crate) source_path: Option<String>,
     pub(crate) answered_at: Option<String>,
+    pub(crate) retired_at: Option<String>,
     pub(crate) questions: Vec<PageQuestion>,
     /// The answers sent from the page, by question key (`Null` until sent).
     pub(crate) answers: serde_json::Value,
@@ -299,6 +300,7 @@ pub(crate) fn page_overview(gxserver_state_dir: &Path, id: &str) -> Option<PageO
         created_at: text("createdAt"),
         source_path: text("sourcePath"),
         answered_at: text("answeredAt"),
+        retired_at: text("retiredAt"),
         questions,
         answers: record
             .get("answers")

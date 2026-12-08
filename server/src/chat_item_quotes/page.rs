@@ -11,8 +11,9 @@ use super::quote::{local_time, QUOTED_CHARS};
 const QUESTION_CHARS: usize = 120;
 
 /// `Live page "Settings redesign" (sent 2026-11-25 13:40)`, then `File: …` and an `Open: Q1 …`
-/// line for each question not answered yet (or `All answered`).
-pub(super) fn quote(state_dir: &Path, id: &str) -> QuotedItem {
+/// line for each question not answered or withdrawn yet (or `All answered` / `Retired / replaced`
+/// / `All questions withdrawn`).
+pub(super) fn quote(state_dir: &Path, db: &rusqlite::Connection, id: &str) -> QuotedItem {
     let Some(page) = crate::visual_pages::page_overview(state_dir, id) else {
         return QuotedItem {
             heading: format!("Live page {id}"),
@@ -37,10 +38,51 @@ pub(super) fn quote(state_dir: &Path, id: &str) -> QuotedItem {
             Some(at) => format!("All answered (the answers were sent {at})"),
             None => "All answered".to_string(),
         });
+    } else if let Some(at) = &page.retired_at {
+        lines.push(match local_time(at) {
+            Some(at) => format!("Withdrawn / replaced ({at})"),
+            None => "Withdrawn / replaced".to_string(),
+        });
     } else {
+        let owner_withdrawn = crate::visual_pages::page_session_ref(state_dir, id)
+            .and_then(
+                |sref| match crate::agent_hooks::probing::parse_global_session_ref(&sref) {
+                    (Some(pid), Some(sid)) => Some((pid, sid)),
+                    _ => None,
+                },
+            )
+            .map(|(pid, sid)| {
+                let anchor_ms =
+                    crate::visual_pages::published_page_summary(state_dir, id, &pid, &sid)
+                        .and_then(|s| s.imported_ms.or(s.created_ms))
+                        .or_else(|| {
+                            page.created_at
+                                .as_deref()
+                                .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+                                .map(|dt| dt.timestamp_millis())
+                        });
+                let map =
+                    crate::session_chat_open_questions::effective_withdrawn_tags(db, &pid, &sid);
+                (anchor_ms, map)
+            });
+        let is_withdrawn = |tag: &str| -> bool {
+            let trimmed = tag.trim();
+            if trimmed.is_empty() {
+                return false;
+            }
+            let Some((anchor_ms, map)) = owner_withdrawn.as_ref() else {
+                return false;
+            };
+            map.get(&trimmed.to_ascii_uppercase())
+                .is_some_and(|w| match (*w, *anchor_ms) {
+                    (Some(ev), Some(an)) => ev >= an,
+                    (None, _) | (_, None) => true,
+                })
+        };
         let open: Vec<String> = page
             .questions
             .iter()
+            .filter(|question| !is_withdrawn(&question.tag))
             .map(|question| {
                 let words = cut(question.title.trim(), QUESTION_CHARS);
                 match question.tag.trim() {
@@ -49,6 +91,13 @@ pub(super) fn quote(state_dir: &Path, id: &str) -> QuotedItem {
                 }
             })
             .collect();
+        if open.is_empty() {
+            lines.push("All questions withdrawn.".to_string());
+            return QuotedItem {
+                heading,
+                lines: Some(lines),
+            };
+        }
         // Room for the open questions within the quote's lines and characters, a line kept for
         // naming how many more there are.
         let room = ITEM_QUOTE_MAX_LINES.saturating_sub(lines.len() + 1);

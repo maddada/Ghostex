@@ -32,6 +32,7 @@ pub(crate) const PUBLISH_VISUAL_PAGE_BODY_LIMIT_BYTES: usize =
 /// User, of the dock above the chat box that lists what needs him: "and if it's just a page that i can look at (doesn't have questions) then still show it but i need to scroll to bottom and reply with Mark as read and should have area to reply on the document of course". `ghostex show` sends `awaitsSeen: true` for a page with no `<gx-questions>` and no `ghostex.submit` of its own, and prints `"awaitsSeen": true` in its block. The kit then ends the page with a reply box and Mark as read (kit.rs `SEEN_FOOTER`), which posts `{"seen": true, "reply": …}` through the page's answers route, so gxserver stores it and tells the publishing agent as it does a page's answers. Until then the chat counts the page as waiting (packages/gx-chat-core/src/transcript/open_questions.rs) and the page window's hidden tab shows its dot (questions.rs `questions_left_in`). Only pages published from now on carry the mark: a page published before it has no `awaitsSeen` on its record or its block, so it neither shows the footer nor waits in the dock. Older apps and phones read neither field and treat the page as before.
 pub(crate) fn handle_publish_visual_page_http(
     state: &Arc<AppState>,
+    caller: &crate::security::Principal,
     endpoint_path: String,
     request_id: String,
     body: &Value,
@@ -83,14 +84,30 @@ pub(crate) fn handle_publish_visual_page_http(
     let awaits_seen = params.get("awaitsSeen").and_then(Value::as_bool) == Some(true);
     let session_ref = text("sessionRef");
     let keep_local = params.get("keepLocal").and_then(Value::as_bool) == Some(true);
+    let replaces: Vec<String> = params
+        .get("replaces")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_string)
+                .take(50)
+                .collect()
+        })
+        .unwrap_or_default();
     let outcome = match publish_page_detailed(
         state,
+        Some(caller),
         &title,
         html,
         session_ref,
         source,
         awaits_seen,
         !keep_local,
+        &replaces,
     ) {
         Ok(outcome) => outcome,
         Err(PublishError::Refused(refusal)) => {
@@ -149,6 +166,15 @@ pub(crate) fn handle_publish_visual_page_http(
     if !outcome.assigned_tags.is_empty() {
         payload["assignedTags"] = json!(outcome.assigned_tags);
     }
+    if !outcome.retired.is_empty() {
+        payload["retired"] = Value::Array(outcome.retired);
+    }
+    if !outcome.retire_not_found.is_empty() {
+        payload["retireNotFound"] = Value::Array(outcome.retire_not_found);
+    }
+    if !outcome.retire_forbidden.is_empty() {
+        payload["retireForbidden"] = Value::Array(outcome.retire_forbidden);
+    }
     routed_json(
         Some(endpoint_path),
         StatusCode::OK,
@@ -171,6 +197,9 @@ pub(crate) struct PublishOutcome {
     pub(crate) auto_surfaced_in_inbox: bool,
     pub(crate) coordinator_ref: Option<String>,
     pub(crate) assigned_tags: Vec<String>,
+    pub(crate) retired: Vec<Value>,
+    pub(crate) retire_not_found: Vec<Value>,
+    pub(crate) retire_forbidden: Vec<Value>,
 }
 
 /// Stores an internal gxserver-generated page (e.g. Coordinators v2 "Look at the numbers" or the
@@ -196,18 +225,31 @@ pub(crate) fn publish_page(
     source: Option<&std::path::Path>,
     awaits_seen: bool,
 ) -> Result<String, PublishError> {
-    publish_page_detailed(state, title, html, session_ref, source, awaits_seen, true)
-        .map(|outcome| outcome.id)
+    publish_page_detailed(
+        state,
+        None,
+        title,
+        html,
+        session_ref,
+        source,
+        awaits_seen,
+        true,
+        &[],
+    )
+    .map(|outcome| outcome.id)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn publish_page_detailed(
     state: &Arc<AppState>,
+    caller: Option<&crate::security::Principal>,
     title: &str,
     html: &str,
     session_ref: Option<&str>,
     source: Option<&std::path::Path>,
     awaits_seen: bool,
     route_worker_to_coordinator: bool,
+    replaces: &[String],
 ) -> Result<PublishOutcome, PublishError> {
     let raw_publisher = session_ref
         .map(crate::agent_hooks::probing::parse_global_session_ref)
@@ -361,6 +403,32 @@ fn publish_page_detailed(
                 &source.to_string_lossy(),
             );
         }
+    }
+    let mut retired: Vec<Value> = Vec::new();
+    let mut retire_not_found: Vec<Value> = Vec::new();
+    let mut retire_forbidden: Vec<Value> = Vec::new();
+    if !replaces.is_empty() {
+        let filtered: Vec<String> = replaces
+            .iter()
+            .filter(|text| super::retire::page_id_of(text).as_deref() != Some(id.as_str()))
+            .cloned()
+            .collect();
+        if !filtered.is_empty() {
+            let report = match caller {
+                Some(principal) => super::retire::retire_for_caller(
+                    state,
+                    principal,
+                    &filtered,
+                    Some((&id, title)),
+                ),
+                None => super::retire::retire(state, &filtered),
+            };
+            retired = report["retired"].as_array().cloned().unwrap_or_default();
+            retire_not_found = report["notFound"].as_array().cloned().unwrap_or_default();
+            retire_forbidden = report["forbidden"].as_array().cloned().unwrap_or_default();
+        }
+    }
+    if let Some(key) = &publisher {
         // Trigger an immediate refresh when directly forwarded from a worker or published by a v2
         // coordinator, plus the delayed refresh past idle grace so unpasted pages land promptly.
         if worker_origin.is_some() || auto_surfaced_in_inbox {
@@ -407,6 +475,9 @@ fn publish_page_detailed(
         auto_surfaced_in_inbox,
         coordinator_ref,
         assigned_tags,
+        retired,
+        retire_not_found,
+        retire_forbidden,
     })
 }
 
@@ -682,6 +753,7 @@ pub(crate) struct PublishedPageSummary {
     pub(crate) tags: Vec<String>,
     pub(crate) awaits_seen: bool,
     pub(crate) created_ms: Option<i64>,
+    pub(crate) imported_ms: Option<i64>,
     pub(crate) answered: bool,
     pub(crate) retired: bool,
     pub(crate) source_path: Option<String>,
@@ -721,6 +793,11 @@ pub(crate) fn published_page_summary(
         .and_then(Value::as_str)
         .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
         .map(|at| at.timestamp_millis());
+    let imported_ms = record
+        .get("importedAt")
+        .and_then(Value::as_str)
+        .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+        .map(|at| at.timestamp_millis());
     let source_path = record
         .get("sourcePath")
         .and_then(Value::as_str)
@@ -737,6 +814,7 @@ pub(crate) fn published_page_summary(
         tags,
         awaits_seen: record.get("awaitsSeen") == Some(&Value::Bool(true)),
         created_ms,
+        imported_ms,
         answered: record.get("answeredAt").is_some_and(|at| !at.is_null()),
         retired: record.get("retiredAt").is_some_and(|at| !at.is_null()),
         source_path,

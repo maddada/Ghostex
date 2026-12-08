@@ -51,10 +51,14 @@ const PAGE_HELP: &str = "
 Examples:
   ghostex page retire 0123456789abcdef0123456789abcdef
   ghostex page retire http://127.0.0.1:8899/visual/0123456789abcdef0123456789abcdef --json
+  ghostex page retire /path/to/old-page.html
 
 Use it for a page you replaced with another file, or that is out of date. You do not need it after
 publishing a newer version of the same file with ghostex show: the newest card already replaces
-the older ones. The page's card then reads Replaced; nothing is sent to you.
+the older ones. You can also pass --replaces <page-id|url|file.html> to ghostex show when
+publishing a replacement from a different file. Active worker threads may retire Live pages held
+by their own parent coordinator (noted in the coordinator's passive digest). The page's card then
+reads Replaced; nothing is sent to you.
 ";
 
 const READ_SESSION_CHAT_HELP: &str = "
@@ -334,12 +338,12 @@ pub fn usage() -> String {
             "Get a report folder and the steps Send Bug / Feedback's agent follows to file an issue (read only, private things kept out, the draft shown to the user before feedback send posts it); posts nothing",
         ),
         format_help_command(
-            "show <file.html> [--computer name] [--title text] [--json] [--allow-broken --reason text]",
-            "Publish a Live page (once called a Ghostex page or gx page): repairs safe mechanical slips, then runs the full six-size check (360, 600, 900 and 1280px, plus 360 and 900px at 130% text) along with generic-title and question-placement guards BEFORE publishing, and refuses before printing the ```visual card while overflow, overlap, unpickable cards, repeated lists, generic titles or bunched questions remain (--no-check is refused; for a rare emergency pass --allow-broken --reason \"<why>\"). The same checks run locally for --computer <name> pages too. Once published, prints the ```visual block that shows the page as a card in chat; questions written as <gx-questions> (or ghostex.submit(answers)) send the reader's answers back as a message. Ghostex paints the page's backdrop and glass cards itself; follow `ghostex visual guide pages` and `ghostex visual guide example`",
+            "show <file.html> [--computer name] [--title text] [--replaces page]... [--json] [--allow-broken --reason text]",
+            "Publish a Live page (once called a Ghostex page or gx page): repairs safe mechanical slips, then runs the full six-size check (360, 600, 900 and 1280px, plus 360 and 900px at 130% text) along with generic-title and question-placement guards BEFORE publishing, and refuses before printing the ```visual card while overflow, overlap, unpickable cards, repeated lists, generic titles or bunched questions remain (--no-check is refused; for a rare emergency pass --allow-broken --reason \"<why>\"). Pass --replaces <page-id|url|file.html> (repeatable) to retire an earlier Live page published from a different file (including a worker thread replacing a page held by its parent coordinator). The same checks run locally for --computer <name> pages too. Once published, prints the ```visual block that shows the page as a card in chat; questions written as <gx-questions> (or ghostex.submit(answers)) send the reader's answers back as a message. Ghostex paints the page's backdrop and glass cards itself; follow `ghostex visual guide pages` and `ghostex visual guide example`",
         ),
         format_help_command(
-            "page retire <page>... [--json]",
-            "Retire Live pages you published and then replaced or no longer need: each page (its id or its address, the \"url\" in the block ghostex show printed) and its open questions stop waiting on the reader in every chat that shows it (also one that printed its block after yours), so they leave the dock, the ? pill, the board's Needs you and the sidebar's dot on every computer and phone; the page still opens. A newer ghostex show of the same file already retires its older pages by itself, in every chat that shows them",
+            "page retire <page|url|file.html>... [--json]",
+            "Retire Live pages you published and then replaced or no longer need: each page (its id, its address, or its HTML file path) and its open questions stop waiting on the reader in every chat that shows it (also one that printed its block after yours), so they leave the dock, the ? pill, the board's Needs you and the sidebar's dot on every computer and phone; the page still opens. Active worker threads may retire Live pages held by their own parent coordinator (including imported pages). A newer ghostex show of the same file already retires its older pages by itself, in every chat that shows them",
         ),
         format_help_command(
             "visual check <file.json|-|page.html> [--width N] [--text-scale P] [--light] [--out file.png]",
