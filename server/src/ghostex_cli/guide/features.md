@@ -5665,8 +5665,8 @@ version of the Projects features in Cursor and Claude Code.
   here**; each ask then opens full size with a thin Catch up strip (**Later**,
   **Stop**), and answering it moves on to the next. **All caught up** lists what
   you kept for later and closes itself after two seconds. Under Statuses,
-  **Being built** with its count lists the Live pages you asked for that are not
-  ready yet: click it (tap it on the phone) for each page's title, what you asked
+  **In progress** with its count lists the work running now and the Live pages you
+  asked for that are not ready yet (a Live page carries a **Page** tag): click it (tap it on the phone) for each page's title, what you asked
   in your own words, which thread (or the coordinator itself) is making it, when
   you asked and how far along it is (Almost ready once its thread handed it in,
   or Stopped when its thread ended first, with **Restart**, which asks the

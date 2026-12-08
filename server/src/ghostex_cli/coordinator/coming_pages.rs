@@ -51,18 +51,18 @@ pub(super) fn page(parsed: &ParsedArgs) -> CliResult<()> {
     }
     match verb {
         "add" => println!(
-            "Page {} is on the user's Being built list. Give the page's <title> exactly \"{}\": the ghostex show of a page with that title takes it off.",
+            "Page {} is on the user's In progress list. Give the page's <title> exactly \"{}\": the ghostex show of a page with that title takes it off.",
             result["id"].as_str().unwrap_or_default(),
             result["title"].as_str().unwrap_or_default()
         ),
         "drop" => println!(
-            "Page {} is off the user's Being built list.",
+            "Page {} is off the user's In progress list.",
             result["id"].as_str().unwrap_or_default()
         ),
         _ => {
             let pages = result["pages"].as_array().cloned().unwrap_or_default();
             if pages.is_empty() {
-                println!("Being built: none.");
+                println!("In progress: none.");
             }
             for page in pages {
                 let who = match page["builder"]["kind"].as_str() {

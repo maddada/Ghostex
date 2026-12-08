@@ -44,7 +44,7 @@ fn state_dot(dot: &str, p: &ChatAppearance) -> gpui::Hsla {
 }
 
 impl NativeChatView {
-    /// The dock's Being built group: the tool icon, "Being built" and its count, and a chevron
+    /// The dock's Being built group: the tool icon, its label ("In progress") and its count, and a chevron
     /// that turns as it folds open; open, its pages follow. With rows `above` it, the groups' hairline runs along its top while it is open or
     /// moving, as Snoozed's and Recent's do.
     pub(super) fn work_dock_being_built(
@@ -163,12 +163,33 @@ impl NativeChatView {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .truncate()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(p.foreground)
-                    .child(text(entry, "title").to_string()),
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0 * s))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(p.foreground)
+                            .child(text(entry, "title").to_string()),
+                    )
+                    // A coming Live page's "Page" tag (core `tag`), so it reads apart from tasks.
+                    .when(!text(entry, "tag").is_empty(), |title| {
+                        title.child(
+                            div()
+                                .flex_shrink_0()
+                                .px(px(6.0 * s))
+                                .rounded_full()
+                                .border_1()
+                                .border_color(p.foreground.opacity(0.14))
+                                .text_size(px(11.0 * s))
+                                .text_color(p.card_muted)
+                                .child(text(entry, "tag").to_string()),
+                        )
+                    }),
             )
-            // A page that is simply being built says nothing here: the list's header says it.
+            // A page that is simply in progress says nothing here: the list's header says it.
             .when(entry["stateShown"] != false, |top| {
                 top.child(
                     div()

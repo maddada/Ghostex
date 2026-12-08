@@ -50,6 +50,11 @@ pub const V1_RELEASES: &[CoordinatorRelease] = &[
         instructions: "3a8e40d101603ffc",
         changes: "- The \"Finished since you looked\" page is gone: `ghostex coordinator item page --unseen` and `item mark-seen` no longer exist, and Ghostex no longer reminds you to build that page. Finished work already shows in the Inbox's Done area; don't gather it into a page of its own.",
     },
+    CoordinatorRelease {
+        version: "1.4",
+        instructions: "0947333ddb5707b8",
+        changes: "- The Inbox's \"Being built\" fold is now called \"In progress\" (the same name as the Work items panel's section), and the CLI's messages say In progress too. Call it In progress when you talk to the user; a coming Live page in it carries a Page tag.",
+    },
 ];
 
 /// Coordinators v2 (`playbook.md`, `playbook_chapters.md`), oldest first.
@@ -88,6 +93,11 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         version: "2.6",
         instructions: "bc93ad7e79e98dc1",
         changes: "- Keep chat replies much shorter while keeping marked sections (when Marked handovers is on): one short line per bullet (about 15 words max, single clause; no multi-sentence explanations or spec recaps). Do not repeat what Being built (started or running threads), Statuses (Done cards, status pages), or Blocked/Pings already show, and drop any section that only echoes the Inbox. Ghostex surfaces `ghostex show` pages into the Inbox automatically and no longer asks v2 coordinators to paste ` ```visual ` blocks.\n- Use `ghostex coordinator remember` only for rules specific to this project or this user. A rule that should apply to every v2 coordinator is a product fix, not a memory note: hand it to a thread to update the coordinator playbook so everyone gets it in an app update.",
+    },
+    CoordinatorRelease {
+        version: "2.7",
+        instructions: "b9c50c8c7bc40d3f",
+        changes: "- The Inbox's \"Being built\" fold is now called \"In progress\" (the same name as the Work items panel's section), and the CLI's messages say In progress too. Call it In progress when you talk to the user; a coming Live page in it carries a Page tag.",
     },
 ];
 

@@ -1254,14 +1254,14 @@ fn inbox(parsed: &ParsedArgs) -> CliResult<()> {
         return Ok(());
     }
     println!(
-        "Inbox: {} being built · {} statuses · {} blocked · {} pings",
+        "Inbox: {} in progress · {} statuses · {} blocked · {} pings",
         being_built.len(),
         statuses_combined.len(),
         blocked.len(),
         pings_combined.len(),
     );
     if !being_built.is_empty() {
-        println!("\nBeing built ({}):", being_built.len());
+        println!("\nIn progress ({}):", being_built.len());
         for entry in &being_built {
             let kind = entry["kind"].as_str().unwrap_or("page");
             let state = entry["state"].as_str().unwrap_or("building");

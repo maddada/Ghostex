@@ -328,9 +328,9 @@ THREADS
   opening the coordinator does: their blue dot clears, while a thread waiting
   on a question or approval keeps its dot.
 
-BEING BUILT
+IN PROGRESS
   The Live pages the user asked for that are not shown yet are listed under
-  "Being built" in the coordinator's Inbox, in the user's words, so they can see
+  "In progress" in the coordinator's Inbox, in the user's words, so they can see
   what is still coming. A thread's page goes on it when start-thread's brief asks
   for a Live page (titled after the thread) or with --page "<page title>"
   (--page-ask "<the user's words>" quotes them; without it the brief's first

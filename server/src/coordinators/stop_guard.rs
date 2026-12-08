@@ -286,7 +286,7 @@ fn check_long_reply_without_page(ctx: &StopCheckContext<'_>) -> Option<String> {
             let key = (ctx.project_id.to_string(), ctx.session_id.to_string());
             if super::v2_rollout::is_coordinator_v2(ctx.db, &key) {
                 format!(
-                    "Your reply is long ({lines} lines). Trim it to short one-line bullets (about 15 words max, single clause) and drop anything already shown in Being built, Statuses, or Pings. Keep non-empty marked sections when Marked handovers is on. Only publish a Live page with `ghostex show <file.html>` if you have a standalone report the Inbox does not hold, then end with a 1-line pointer."
+                    "Your reply is long ({lines} lines). Trim it to short one-line bullets (about 15 words max, single clause) and drop anything already shown in In progress, Statuses, or Pings. Keep non-empty marked sections when Marked handovers is on. Only publish a Live page with `ghostex show <file.html>` if you have a standalone report the Inbox does not hold, then end with a 1-line pointer."
                 )
             } else {
                 format!(

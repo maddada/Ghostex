@@ -319,7 +319,7 @@ pub fn numbers_page_html() -> &'static str {
 
           <div class="cv2-chart-row">
             <div class="cv2-chart-top">
-              <span class="cv2-chart-name">Active tasks visible in Being built</span>
+              <span class="cv2-chart-name">Active tasks visible in In progress</span>
               <span class="cv2-chart-delta">zero missed active tasks</span>
             </div>
             <div class="cv2-bar-line">
@@ -395,7 +395,7 @@ pub fn numbers_page_html() -> &'static str {
             <span>75 &rarr; 20 (73% less)</span>
           </div>
           <div class="cv2-kv-row">
-            <strong>Active tasks visible in Being built</strong>
+            <strong>Active tasks visible in In progress</strong>
             <span>67% (max 5/10) &rarr; 100% (10/10)</span>
           </div>
           <div class="cv2-kv-row">
@@ -422,7 +422,7 @@ pub fn numbers_page_html() -> &'static str {
         </div>
         <div class="cv2-ba-box after">
           <div class="cv2-ba-label">After (v2)</div>
-          <p>Tasks attach to Being built automatically, clean finishes land quietly in Statuses with 0 coordinator wake-ups, and checked helper Live pages appear in your Inbox immediately (0 sec).</p>
+          <p>Tasks attach to In progress automatically, clean finishes land quietly in Statuses with 0 coordinator wake-ups, and checked helper Live pages appear in your Inbox immediately (0 sec).</p>
         </div>
         <div class="cv2-ba-box">
           <div class="cv2-ba-label">Rulebook before (v1)</div>

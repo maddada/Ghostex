@@ -170,7 +170,7 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
     // (coordinators/coming_pages.rs).
     let task = match flag_text(&parsed.flags, "page") {
         Some(page) => format!(
-            "{}\n\nThe Live page you make is on the user's Being built list as \"{page}\": give the page's <title> exactly that.",
+            "{}\n\nThe Live page you make is on the user's In progress list as \"{page}\": give the page's <title> exactly that.",
             task.trim_end()
         ),
         None => task,
@@ -1139,7 +1139,7 @@ pub(super) fn send_note(parsed: &ParsedArgs) -> CliResult<()> {
         print_json(&result);
     } else if result.get("silent").and_then(Value::as_bool) == Some(true) {
         println!(
-            "Recorded note silently (updated Being built; coordinator will see it in digest): {}",
+            "Recorded note silently (updated In progress; coordinator will see it in digest): {}",
             agents::text(&result, "note")
         );
     } else if result.get("queued").and_then(Value::as_bool) == Some(true) {

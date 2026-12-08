@@ -306,7 +306,7 @@ pub fn add_coming_page(
     let title = clip(title, TITLE_MAX_CHARS);
     if title.is_empty() {
         return Err(DomainStateError::bad_request(
-            "A page on Being built needs a title.",
+            "A page on In progress needs a title.",
         ));
     }
     let ask = clip(ask, ASK_MAX_CHARS);
@@ -1335,7 +1335,7 @@ pub fn handle_coming_pages_op(
                         Ok(json!({ "dropped": true, "id": id.to_string() }))
                     } else {
                         Err(DomainStateError::not_found(
-                            "That page is not on this coordinator's Being built list.",
+                            "That page is not on this coordinator's In progress list.",
                         ))
                     }
                 }),

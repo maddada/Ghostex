@@ -1470,7 +1470,7 @@ fn handle_worker_work_request(
                         &thread_key,
                     ) {
                         return Err(DomainStateError::bad_request(format!(
-                            "This thread still has an unshown Live page in Being built (\"{page_title}\"). Publish it first with `ghostex show <file.html>` (it routes straight to the user's Inbox), then run `item done` — or pass `--no-page` if this task is draft-only."
+                            "This thread still has an unshown Live page in In progress (\"{page_title}\"). Publish it first with `ghostex show <file.html>` (it routes straight to the user's Inbox), then run `item done` — or pass `--no-page` if this task is draft-only."
                         ).replace('\u{2014}', "-")));
                     }
                 }

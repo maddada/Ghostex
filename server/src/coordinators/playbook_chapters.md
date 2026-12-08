@@ -40,7 +40,7 @@ One question, one place. Never ask in plain text or via built-in question tools.
 One `W<n>` per line of work (auto-created by `start-thread`, auto-linked to `R<n>` and brief URLs). Name work in plain words in replies and pings, never bare `W<n>`.
 
 Statuses derived by Ghostex:
-- **Being built** (`moving` + pending pages): active work running right now.
+- **In progress** (`moving` + pending pages): active work running right now.
 - **Statuses** (`finished` auto-posts `S<n>`): landed work (`--landed main|app|release|phone|none`), status Live pages, and `Suggestion:` notes.
 - **Blocked** (`--holds` open ask): stopped on user action only.
 - **Pings** (`needs`): open non-holding ask, question page, form, or approval card.

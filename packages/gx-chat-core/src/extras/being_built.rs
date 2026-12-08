@@ -1,5 +1,5 @@
-//! "Being built" in a coordinator's Inbox: the Live pages the user asked for that are not shown
-//! yet, from gxserver's `work.beingBuilt` (server/src/coordinators/coming_pages.rs). The dock gets
+//! "In progress" in a coordinator's Inbox (called "Being built" in the code and on the wire): the
+//! running tasks and the Live pages the user asked for that are not shown yet, from gxserver's `work.beingBuilt` (server/src/coordinators/coming_pages.rs). The dock gets
 //! one row with its count beside Snoozed and Recent (`dock_value`); a click opens (`open`: the
 //! group folds open in place on the desktop, a sheet on the phone) the list with
 //! each page's state dot, title and short age, the worker's latest progress line, and Restart and
@@ -96,7 +96,7 @@ fn entry(state: &ChatState, page: &Value, now_ms: i64) -> Value {
         "almost" => ("Almost ready", "half"),
         "stopped" if restarted => ("Restart sent", "loader"),
         "stopped" => ("Stopped", "stop"),
-        _ => ("Being built", "loader"),
+        _ => ("In progress", "loader"),
     };
     let builder = &page["builder"];
     let by_coordinator = text(builder, "kind") == "coordinator";
@@ -172,13 +172,16 @@ fn entry(state: &ChatState, page: &Value, now_ms: i64) -> Value {
         "kind": if is_work { "work" } else { "page" },
         "itemRef": text(page, "itemRef"),
         "title": text(page, "title"),
+        // A coming Live page's small tag after its title, so it reads apart from the tasks around
+        // it (null on a task row).
+        "tag": if is_work { Value::Null } else { json!("Page") },
         // The row's second line: the worker's latest progress line (gxserver's `now`), or, from a
         // gxserver before `now`, the brief's quoted words for pages.
         "ask": line,
         "state": if restarted && page_state == "stopped" { "building" } else { page_state },
         "stateLabel": label,
         "stateIcon": icon,
-        "stateShown": label != "Being built",
+        "stateShown": label != "In progress",
         // CDXC:Coordinators 2026-12-08 DECISION: User picked A "Light touch" + C "State dot" on "Better Being built cards" and "Being built row icon" (Q5, Q6): "A small dot: green while it works, amber when it waits on you (grey when stopped)", knowing it shows a state on rows that are simply being built; then, for the waiting colour, "Pink like other questions": the #f472b6 (#be185d on light) every question waiting on the user takes, not amber. Supersedes the 2026-12-07 "remove this please" for the dot only: a row still shows no "Being built" words. The dot starts the row in place of its icon, the second line is the worker's progress line (pink while it waits on the user), and the row itself opens the message ("Read message" is no longer a button).
         "dot": dot,
         "dotLabel": dot_label,
@@ -228,14 +231,15 @@ pub fn dock_value(state: &ChatState, context: &ChatContext) -> Value {
             crate::extras::being_built_reading::reading_value(state, context, page, asked)
         });
     json!({
-        "label": "Being built",
+        // CDXC:Coordinators 2026-12-08 DECISION: User picked A "Use \"In progress\" in both" on "Inbox \"Being built\" vs Work items \"In progress\"": the Inbox fold is called "In progress", the same name as the Work items panel's section for those running tasks. Coming Live pages stay inside it with a "Page" tag after their title, and a click on a row still opens the message it was asked in. Only the words changed: `beingBuilt` and every other wire name stay, so older phones keep working.
+        "label": "In progress",
         "count": count,
         // What a screen reader says for the row.
-        "countLabel": format!("{words} being built"),
+        "countLabel": format!("{words} in progress"),
         "open": open,
         "toggle": { "type": "beingBuilt", "op": if open { "close" } else { "open" } },
         "panel": {
-            "title": "Being built",
+            "title": "In progress",
             "subtitle": words,
             "note": if has_work {
                 "Active tasks and Live pages appear here while running, then move to Statuses when done."
@@ -376,7 +380,7 @@ pub fn handle(
                 reference => format!(" ({reference})"),
             };
             let message = format!(
-                "Restart the Live page \u{201c}{}\u{201d} on Being built: its thread{thread} stopped before the page was done. Start it again on the same brief.",
+                "Restart the Live page \u{201c}{}\u{201d} from In progress: its thread{thread} stopped before the page was done. Start it again on the same brief.",
                 text(&page, "title")
             );
             let request_id = next_request_id();

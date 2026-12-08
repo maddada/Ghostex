@@ -154,7 +154,7 @@ refuses before printing a card if overflow, overlap, unpickable cards or bunched
 (`--no-check` is refused; only `--allow-broken --reason "<why>"` skips in a rare emergency). When a
 thread showed a page anyway, its report says Ghostex already published it as yours: paste that block.
 
-**Being built.** A page the user asked for waits on their Inbox's Being built list until it is
+**In progress.** A page the user asked for waits on their Inbox's In progress list until it is
 shown. Start its thread with `--page "<page title>" --page-ask "<the user's words>"` (a brief that
 asks for a Live page is listed under the thread's title without them); for a page you write
 yourself, `ghostex coordinator page add "<page title>" --ask "<their words>"`. Showing the page
