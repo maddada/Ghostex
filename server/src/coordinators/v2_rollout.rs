@@ -22,6 +22,7 @@ use super::main_coordinator::{main_coordinator_of, set_main_coordinator};
 use super::records::{
     list_coordinators, list_threads_for, now_iso, read_coordinator, sql_error, SessionKey,
 };
+use super::remote_threads::list_remote_threads_for;
 use super::state::{classify_thread_session, ThreadProgress, ThreadState};
 use super::versions::{first_release, latest_release, Release};
 use crate::agents::launch_plan::create_agent_session_params_for_project;
@@ -146,6 +147,74 @@ fn write_store(db: &Connection, store: &RolloutStore) -> Result<(), DomainStateE
         params![ROLLOUT_METADATA_KEY, payload, now_iso()],
     )
     .map_err(sql_error)?;
+    Ok(())
+}
+
+fn move_map_entry<T>(map: &mut BTreeMap<String, T>, from_key: &str, to_key: &str) -> bool {
+    let Some(value) = map.remove(from_key) else {
+        return false;
+    };
+    map.entry(to_key.to_string()).or_insert(value);
+    true
+}
+
+fn rewrite_global_ref(existing: &str, to: &SessionKey) -> Option<String> {
+    let mut parts = existing.split(':');
+    let server_id = parts.next().filter(|s| !s.is_empty())?;
+    let _project = parts.next()?;
+    let _session = parts.next()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    Some(crate::ids::create_global_session_ref(
+        server_id, &to.0, &to.1,
+    ))
+}
+
+/// Moves a closed coordinator's `coordinatorV2Rollout` entries onto the restored session and
+/// updates any partner `converted_to` / `converted_from` pointer naming `from`. Called inside
+/// `restore.rs`'s existing `Immediate` transaction so it never opens a nested transaction.
+pub(super) fn carry_rollout_records(
+    db: &Connection,
+    from: &SessionKey,
+    to: &SessionKey,
+) -> Result<(), DomainStateError> {
+    if from == to {
+        return Ok(());
+    }
+    let from_key = map_key(from);
+    let to_key = map_key(to);
+    let mut store = read_store(db);
+    let mut changed = false;
+    changed |= move_map_entry(&mut store.versions, &from_key, &to_key);
+    changed |= move_map_entry(&mut store.releases, &from_key, &to_key);
+    changed |= move_map_entry(&mut store.queued, &from_key, &to_key);
+    changed |= move_map_entry(&mut store.silenced, &from_key, &to_key);
+    changed |= move_map_entry(&mut store.converted_to, &from_key, &to_key);
+    changed |= move_map_entry(&mut store.converted_from, &from_key, &to_key);
+    for target in store.converted_to.values_mut() {
+        if target.project_id == from.0 && target.session_id == from.1 {
+            target.project_id = to.0.clone();
+            target.session_id = to.1.clone();
+            if let Some(updated_ref) = rewrite_global_ref(&target.global_ref, to) {
+                target.global_ref = updated_ref;
+            }
+            changed = true;
+        }
+    }
+    for origin in store.converted_from.values_mut() {
+        if origin.project_id == from.0 && origin.session_id == from.1 {
+            origin.project_id = to.0.clone();
+            origin.session_id = to.1.clone();
+            if let Some(updated_ref) = rewrite_global_ref(&origin.global_ref, to) {
+                origin.global_ref = updated_ref;
+            }
+            changed = true;
+        }
+    }
+    if changed {
+        write_store(db, &store)?;
+    }
     Ok(())
 }
 
@@ -312,7 +381,8 @@ pub(crate) fn coordinator_session_is_working(session: &Value, now: &str) -> bool
 }
 
 /// Checks whether a coordinator and every active (non-resolved, non-sleeping, non-stopped)
-/// attached helper thread are idle. Sleeping and finished threads do not block conversion.
+/// attached local or remote helper thread are idle. Sleeping, unreachable, and finished threads
+/// do not block conversion.
 pub fn coordinator_idle_state(
     db: &Connection,
     repository: &DomainRepository<'_>,
@@ -350,6 +420,28 @@ pub fn coordinator_idle_state(
                     thread.session_id,
                     session_title_of(&session),
                 ));
+            }
+        }
+    }
+    if let Ok(remote_threads) = list_remote_threads_for(db, key) {
+        for thread in remote_threads {
+            if thread.resolved_at.is_some() {
+                continue;
+            }
+            if thread
+                .last_state
+                .as_deref()
+                .is_some_and(|state| state.trim().eq_ignore_ascii_case("working"))
+            {
+                let title = if thread.title.trim().is_empty() {
+                    thread.global_ref()
+                } else {
+                    let computer = crate::connected_computers::find(&thread.server_id)
+                        .map(|computer| computer.name)
+                        .unwrap_or_else(|| thread.server_id.clone());
+                    format!("{} (on {})", thread.title.trim(), computer)
+                };
+                busy_threads.push((thread.project_id, thread.session_id, title));
             }
         }
     }

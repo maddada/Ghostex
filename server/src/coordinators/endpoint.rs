@@ -41,6 +41,7 @@ pub const COORDINATOR_ENDPOINTS: &[&str] = &[
     "/api/coordinatorWork",
     "/api/setMainCoordinator",
     super::remote_relay::READ_REMOTE_THREAD_WAIT_ENDPOINT,
+    super::remote_relay::REPOINT_REMOTE_THREAD_ENDPOINT,
 ];
 
 fn text(params: &Map<String, Value>, key: &str) -> Option<String> {
@@ -627,6 +628,14 @@ pub fn handle_coordinator_endpoint(
             result: super::remote_relay::read_remote_thread_wait(repository, params)?,
             changed_sessions: Vec::new(),
         }),
+        super::remote_relay::REPOINT_REMOTE_THREAD_ENDPOINT => {
+            let (result, changed_session) =
+                super::remote_relay::repoint_remote_thread(repository, params)?;
+            Ok(CoordinatorEndpointOutput {
+                result,
+                changed_sessions: changed_session.into_iter().collect(),
+            })
+        }
         _ => Err(DomainStateError::not_found(format!(
             "{endpoint_path} is not a coordinator endpoint."
         ))),

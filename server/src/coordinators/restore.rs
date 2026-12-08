@@ -7,7 +7,10 @@ use crate::domain::DomainStateError;
 
 /// Moves the coordinator records of a closed session onto the session that restored it: its own
 /// coordinator record (goal, instructions, memory), the threads it leads, its link when it was
-/// a thread itself, and the record of the guide it last read (playbook.rs `carry_guide_records`). Neither its record nor its guide records move when the restored session already has a coordinator record of its own.
+/// a thread itself, the record of the guide it last read (playbook.rs `carry_guide_records`), and
+/// its v2 rollout state (v2_rollout.rs `carry_rollout_records`). Neither its record, its guide
+/// records, nor its rollout state move when the restored session already has a coordinator record
+/// of its own.
 ///
 /// CDXC:Coordinators 2026-10-16 WHY: Restore makes a new session and deletes the closed one, and the coordinator tables are keyed by session with no foreign key, so a restored coordinator came back as a plain session while its record and every thread link stayed on the deleted id: the sidebar showed no crown and no threads, and thread reports had nowhere to go.
 /// SEE-ALSO: server/src/previous_session_restore.rs (what the restore carries over), server/src/server/previous_session_restore_http.rs (which calls this).
@@ -64,6 +67,7 @@ pub fn carry_coordinator_to_restored_session(
         .map_err(sql_error)?;
     if coordinator_moved > 0 {
         super::playbook::carry_guide_records(&transaction, from, to)?;
+        super::v2_rollout::carry_rollout_records(&transaction, from, to)?;
     }
     // CDXC:LeadLinks 2026-11-20 FIX: Opus review of #678, finding 7: a restored lead lost every
     // link and a restored linked session left its link on the deleted id for good (agents/lead_links,
