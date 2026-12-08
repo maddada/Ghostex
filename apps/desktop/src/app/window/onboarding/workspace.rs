@@ -299,8 +299,8 @@ impl GpuiOnboardingWindow {
             let border = interact::hover_color(
                 &row_key,
                 "border",
-                rgba(150, 165, 205, 0.12),
-                rgba(180, 195, 235, 0.22),
+                rgba(165, 165, 165, 0.12),
+                rgba(195, 195, 195, 0.22),
                 250,
             );
             let row = glass(s)
@@ -557,8 +557,8 @@ impl GpuiOnboardingWindow {
         let border = interact::hover_color(
             &row_key,
             "border",
-            rgba(150, 165, 205, 0.12),
-            rgba(180, 195, 235, 0.22),
+            rgba(165, 165, 165, 0.12),
+            rgba(195, 195, 195, 0.22),
             250,
         );
         let row = glass(s)
@@ -642,11 +642,11 @@ impl GpuiOnboardingWindow {
             row_key,
             "border",
             if on {
-                rgba(110, 150, 255, 0.42)
+                rgba(150, 150, 150, 0.42)
             } else {
-                rgba(150, 165, 205, 0.12)
+                rgba(165, 165, 165, 0.12)
             },
-            rgba(180, 195, 235, 0.22),
+            rgba(195, 195, 195, 0.22),
             250,
         );
         let row = glass(s)
@@ -711,7 +711,7 @@ impl GpuiOnboardingWindow {
                 .top(s.px(116.0))
                 .w(s.px(875.0))
                 .h(s.px(720.0))
-                .border_color(rgba(90, 125, 235, 0.25))
+                .border_color(rgba(127, 127, 127, 0.25))
                 .bg(linear_gradient(
                     180.0,
                     linear_color_stop(rgba(10, 13, 24, 0.88), 0.0),
@@ -744,13 +744,13 @@ impl GpuiOnboardingWindow {
                     .rounded(s.px(ONBOARDING_RADIUS_SMALL))
                     .border_1()
                     .border_dashed()
-                    .border_color(rgba(110, 150, 255, 0.6))
-                    .bg(rgba(60, 90, 200, 0.08))
+                    .border_color(rgba(150, 150, 150, 0.6))
+                    .bg(rgba(94, 94, 94, 0.08))
                     .font_family(super::fonts::dm_sans())
                     .text_size(s.px(12.5))
-                    .text_color(hex(0xaec2ff))
+                    .text_color(hex(0xc3c3c3))
                     .whitespace_nowrap()
-                    .child(icon(s, icon_name, 14.0, 1.6, hex(0xaec2ff)))
+                    .child(icon(s, icon_name, 14.0, 1.6, hex(0xc3c3c3)))
                     .child(label)
                     .child(
                         div()
@@ -761,7 +761,7 @@ impl GpuiOnboardingWindow {
                             .flex()
                             .justify_center()
                             .child(
-                                sans(s, 11.0, 400.0, hex(0x8fabff))
+                                sans(s, 11.0, 400.0, hex(0xacacac))
                                     .line_height(s.px(14.0))
                                     .whitespace_nowrap()
                                     .child("↑ adds this tab"),
@@ -779,10 +779,10 @@ impl GpuiOnboardingWindow {
                                 .items_center()
                                 .rounded(s.px(5.0))
                                 .border_1()
-                                .border_color(rgba(90, 130, 255, 0.35))
-                                .bg(rgba(60, 90, 200, 0.14))
+                                .border_color(rgba(132, 132, 132, 0.35))
+                                .bg(rgba(94, 94, 94, 0.14))
                                 .text_size(s.px(10.0))
-                                .text_color(hex(0x8fabff))
+                                .text_color(hex(0xacacac))
                                 .child("skill on"),
                         )
                     },
@@ -857,7 +857,7 @@ impl GpuiOnboardingWindow {
                 .child(lights(s, false).mr(s.px(14.0)))
                 .child(ghostex_logo(s, 28.0, false))
                 .child(
-                    sans(s, 14.0, 600.0, hex(0xeef1f7))
+                    sans(s, 14.0, 600.0, hex(0xf1f1f1))
                         .ml(s.px(2.0))
                         .mr(s.px(14.0))
                         .child("my-app"),
@@ -886,7 +886,7 @@ impl GpuiOnboardingWindow {
                         .pb(s.px(18.0))
                         .pl(s.px(20.0))
                         .child(
-                            sans(s, 16.0, 500.0, hex(0xeef1f7)).child(ghostex_i18n::tr("Agents")),
+                            sans(s, 16.0, 500.0, hex(0xf1f1f1)).child(ghostex_i18n::tr("Agents")),
                         )
                         .child(self.control(
                             s,
@@ -928,10 +928,10 @@ impl GpuiOnboardingWindow {
                         .cursor_pointer()
                         .map(|this| {
                             if on {
-                                this.border_color(hex(0x4b73ff)).bg(linear_gradient(
+                                this.border_color(hex(0x777777)).bg(linear_gradient(
                                     90.0,
-                                    linear_color_stop(rgba(60, 90, 200, 0.16), 0.0),
-                                    linear_color_stop(rgba(60, 90, 200, 0.0), 1.0),
+                                    linear_color_stop(rgba(94, 94, 94, 0.16), 0.0),
+                                    linear_color_stop(rgba(94, 94, 94, 0.0), 1.0),
                                 ))
                             } else {
                                 this.border_color(white(0.0)).bg(flat)
@@ -945,7 +945,7 @@ impl GpuiOnboardingWindow {
                         )))
                         .child(
                             div()
-                                .child(sans(s, 13.0, 500.0, hex(0xeef1f7)).child(name.to_string()))
+                                .child(sans(s, 13.0, 500.0, hex(0xf1f1f1)).child(name.to_string()))
                                 .child(
                                     sans(s, 11.5, 400.0, hex(0xaab2c1))
                                         .mt(s.px(3.0))
@@ -1021,7 +1021,7 @@ impl GpuiOnboardingWindow {
             .rounded(s.px(10.0))
             .bg(hex(0x11141c))
             .border_1()
-            .border_color(rgba(140, 160, 220, 0.2))
+            .border_color(rgba(161, 161, 161, 0.2))
             .shadow(vec![shadow(black(0.5), 0.0, 16.0, 40.0, 0.0, s)])
             .flex()
             .flex_col()
@@ -1039,13 +1039,13 @@ impl GpuiOnboardingWindow {
                         let bg = interact::hover_color(
                             &key,
                             "bg",
-                            rgba(90, 120, 230, 0.0),
-                            rgba(90, 120, 230, 0.16),
+                            rgba(124, 124, 124, 0.0),
+                            rgba(124, 124, 124, 0.16),
                             interact::BUTTON_MS,
                         );
                         self.control(
                             s,
-                            sans(s, 13.0, 400.0, hex(0xdfe4ee))
+                            sans(s, 13.0, 400.0, hex(0xe4e4e4))
                                 .id(SharedString::from(key.clone()))
                                 .relative()
                                 .py(s.px(8.0))

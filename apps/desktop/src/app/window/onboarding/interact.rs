@@ -291,7 +291,7 @@ impl FocusState {
     }
 }
 
-/// `:focus-visible { outline: 2px solid rgba(110, 150, 255, 0.8); outline-offset: 2px }`.
+/// `:focus-visible { outline: 2px solid rgba(150, 150, 150, 0.8); outline-offset: 2px }`.
 pub(crate) fn focus_ring(s: S, ring: Ring) -> AnyElement {
     let out = 4.0 + ring.border;
     div()
@@ -306,7 +306,7 @@ pub(crate) fn focus_ring(s: S, ring: Ring) -> AnyElement {
             0.0
         }))
         .border(s.px(2.0))
-        .border_color(rgba(110, 150, 255, 0.8))
+        .border_color(rgba(150, 150, 150, 0.8))
         .into_any_element()
 }
 

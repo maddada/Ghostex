@@ -132,14 +132,14 @@ fn extension_panel(
         .gap(s.px(14.0))
         .py(s.px(18.0))
         .px(s.px(20.0))
-        .border_color(rgba(90, 125, 235, 0.25))
+        .border_color(rgba(127, 127, 127, 0.25))
         .bg(linear_gradient(
             180.0,
             linear_color_stop(rgba(10, 14, 28, 0.86), 0.0),
             linear_color_stop(rgba(6, 8, 16, 0.9), 1.0),
         ))
         .child(
-            sans(s, 14.0, 400.0, hex(0xdfe4ee))
+            sans(s, 14.0, 400.0, hex(0xe4e4e4))
                 .flex_none()
                 .line_height(s.px(14.0 * 1.5))
                 .child(lead.to_string()),
@@ -231,9 +231,9 @@ impl GpuiOnboardingWindow {
                 .border_1()
                 .map(|this| {
                     if lit {
-                        this.border_color(rgba(110, 150, 255, 0.55))
+                        this.border_color(rgba(150, 150, 150, 0.55))
                             .shadow(vec![shadow(
-                                rgba(60, 100, 255, 0.14),
+                                rgba(106, 106, 106, 0.14),
                                 0.0,
                                 0.0,
                                 26.0,
@@ -246,7 +246,7 @@ impl GpuiOnboardingWindow {
                 })
                 .bg(rgba(10, 12, 20, 0.75))
                 .child(div().flex().items_center().justify_between().child(
-                    sans(s, 13.5, 600.0, hex(0xeef1f7)).child(if with {
+                    sans(s, 13.5, 600.0, hex(0xf1f1f1)).child(if with {
                         "In Ghostex"
                     } else {
                         "In a plain terminal"
@@ -275,7 +275,7 @@ impl GpuiOnboardingWindow {
                             icon(s, "terminal", 16.0, 1.6, hex(0x9aa3b3)).into_any_element()
                         })
                         .child(
-                            mono(s, 12.0, 400.0, hex(0xeef1f7))
+                            mono(s, 12.0, 400.0, hex(0xf1f1f1))
                                 .flex_1()
                                 .min_w_0()
                                 .overflow_hidden()
@@ -355,7 +355,7 @@ impl GpuiOnboardingWindow {
                     .gap(s.px(8.0))
                     .child(agent_logo(s, &self.catalog, &id, 14.0))
                     .child(
-                        sans(s, 12.5, 500.0, hex(0xdfe4ee))
+                        sans(s, 12.5, 500.0, hex(0xe4e4e4))
                             .flex_1()
                             .min_w_0()
                             .child(name),
@@ -364,7 +364,7 @@ impl GpuiOnboardingWindow {
                         Some(file) => mono(s, 12.0, 400.0, hex(0xc9d0dc))
                             .child(format!("Helper in {file}"))
                             .into_any_element(),
-                        None => sans(s, 12.0, 500.0, hex(0x8fabff))
+                        None => sans(s, 12.0, 500.0, hex(0xacacac))
                             .child(ghostex_i18n::tr("Built in"))
                             .into_any_element(),
                     })
@@ -434,12 +434,12 @@ impl GpuiOnboardingWindow {
                 .bg(white(0.03))
                 .font_family(super::fonts::dm_sans())
                 .text_size(s.px(13.0))
-                .text_color(hex(0xeef1f7))
+                .text_color(hex(0xf1f1f1))
                 .map(|this| {
                     if focus {
                         // The 3px focus ring, drawn outside the field (a spread shadow would also
                         // fill it, since GPUI paints shadows under the whole box).
-                        this.border_color(rgba(110, 150, 255, 0.7)).child(
+                        this.border_color(rgba(150, 150, 150, 0.7)).child(
                             div()
                                 .absolute()
                                 .left(s.px(-4.0))
@@ -448,7 +448,7 @@ impl GpuiOnboardingWindow {
                                 .bottom(s.px(-4.0))
                                 .rounded(s.px(ONBOARDING_RADIUS_PANEL))
                                 .border(s.px(3.0))
-                                .border_color(rgba(110, 150, 255, 0.15)),
+                                .border_color(rgba(150, 150, 150, 0.15)),
                         )
                     } else {
                         this.border_color(white(0.12))
@@ -496,7 +496,7 @@ impl GpuiOnboardingWindow {
                 .size(s.px(ring))
                 .rounded_full()
                 .border(s.px(2.0))
-                .border_color(hex(0x8fabff))
+                .border_color(hex(0xacacac))
                 .opacity(1.0 - t)
         });
         let save_tapped = frame == 4;
@@ -542,14 +542,14 @@ impl GpuiOnboardingWindow {
                     .items_center()
                     .rounded(s.px(ONBOARDING_RADIUS_SMALL))
                     .bg(if save_tapped {
-                        hex(0x2e5af5)
+                        hex(0x5f5f5f)
                     } else {
-                        hex(0x2548c4)
+                        hex(0x4c4c4c)
                     })
                     .font_family(super::fonts::dm_sans())
                     .font_weight(FontWeight(500.0))
                     .text_size(s.px(13.0))
-                    .text_color(hex(0xeef1f7))
+                    .text_color(hex(0xf1f1f1))
                     .child(ghostex_i18n::tr("Save")),
             )
             .child(
@@ -623,9 +623,9 @@ impl GpuiOnboardingWindow {
                 if !active {
                     white(0.07)
                 } else if hover {
-                    rgba(150, 180, 255, 0.7)
+                    rgba(180, 180, 180, 0.7)
                 } else {
-                    rgba(110, 150, 255, 0.45)
+                    rgba(150, 150, 150, 0.45)
                 },
                 if active { 200 } else { 0 },
             );
@@ -635,9 +635,9 @@ impl GpuiOnboardingWindow {
                 if !active {
                     white(0.025)
                 } else if hover {
-                    rgba(60, 90, 200, 0.2)
+                    rgba(94, 94, 94, 0.2)
                 } else {
-                    rgba(60, 90, 200, 0.12)
+                    rgba(94, 94, 94, 0.12)
                 },
                 if active { 200 } else { 0 },
             );
@@ -655,11 +655,11 @@ impl GpuiOnboardingWindow {
                 .border_1()
                 .font_family(super::fonts::dm_sans())
                 .text_size(s.px(13.0))
-                .text_color(hex(0xeef1f7))
+                .text_color(hex(0xf1f1f1))
                 .border_color(border)
                 .bg(bg)
                 .when(active, |this| this.cursor_pointer())
-                .child(icon(s, icon_name, 16.0, 1.6, hex(0x8fabff)))
+                .child(icon(s, icon_name, 16.0, 1.6, hex(0xacacac)))
                 .child(
                     div()
                         .font_weight(FontWeight(700.0))
@@ -673,7 +673,7 @@ impl GpuiOnboardingWindow {
                 )
                 .when(active, |this| {
                     this.child(
-                        sans(s, 12.0, 400.0, hex(0x8fabff))
+                        sans(s, 12.0, 400.0, hex(0xacacac))
                             .ml_auto()
                             .whitespace_nowrap()
                             .child(ghostex_i18n::tr("Open")),
@@ -724,10 +724,10 @@ impl GpuiOnboardingWindow {
                     .rounded(s.px(ONBOARDING_RADIUS_PANEL))
                     .bg(rgba(14, 18, 30, 0.95))
                     .border_1()
-                    .border_color(rgba(100, 140, 255, 0.4))
+                    .border_color(rgba(141, 141, 141, 0.4))
                     .font_family(super::fonts::dm_sans())
                     .text_size(s.px(12.0))
-                    .text_color(hex(0xdfe4ee))
+                    .text_color(hex(0xe4e4e4))
                     .child(agent_logo(s, &self.catalog, "claude", 14.0))
                     .child(caption),
             )
@@ -769,9 +769,9 @@ fn calendar_event(s: S, text: &str, new: bool) -> Div {
     .rounded(s.px(6.0))
     .map(|this| {
         if new {
-            this.bg(rgba(60, 90, 200, 0.55))
+            this.bg(rgba(94, 94, 94, 0.55))
                 .border_1()
-                .border_color(rgba(130, 165, 255, 0.6))
+                .border_color(rgba(165, 165, 165, 0.6))
         } else {
             this.bg(white(0.07))
         }

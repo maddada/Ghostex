@@ -369,7 +369,11 @@ impl NativeChatView {
                 .text_color(p.card_muted)
                 .chat_cursor_pointer()
                 .when(active || open, |pill| pill.bg(p.foreground.opacity(0.08)))
-                .hover(|style| style.bg(p.foreground.opacity(0.06)))
+                .hover(|style| {
+                    style.bg(p
+                        .foreground
+                        .opacity(crate::app::window::native_modal_kit::UI_HOVER_WASH_ALPHA))
+                })
                 .when(!open, |pill| {
                     pill.tooltip(move |window, cx| {
                         gpui_component::tooltip::Tooltip::new(hint.clone()).build(window, cx)
@@ -401,8 +405,13 @@ impl NativeChatView {
         )
     }
 
-    /// The one-time Boost suggestion chip inside the composer's top-right corner: small gold pill
-    /// with sparkles, label, and an x. Clicking the chip opens Boosts and dismisses it; clicking
+    /// The one-time Boost suggestion chip inside the composer's top-right corner: a small neutral
+    /// pill like the strip's Boosts pill, with sparkles, label, and an x.
+    ///
+    /// CDXC:DesignSystem 2026-12-09 DECISION: User picked "Glow and colour: tone these down?" on the
+    /// UI consistency page ("New: Boosts chip: amber fill, amber border, amber text → neutral
+    /// chip"): the hint chip takes the strip pill's hairline, grey text and the one hover wash, no
+    /// gold. Boost chips inside sent messages keep their gold (CDXC:Boosts 2026-11-20 on `accent`). Clicking the chip opens Boosts and dismisses it; clicking
     /// the x dismisses it. Reuses `boosts.hint` and `dismissBoostHint`.
     pub(super) fn boost_hint_chip(
         &self,
@@ -418,7 +427,10 @@ impl NativeChatView {
             return None;
         }
         let s = p.scale;
-        let tone = accent(p.light);
+        let tone = p.card_muted;
+        let wash = p
+            .foreground
+            .opacity(crate::app::window::native_modal_kit::UI_HOVER_WASH_ALPHA);
         let title = text(hint, "title");
         let body = text(hint, "text");
         let label = if !title.trim().is_empty() {
@@ -454,19 +466,14 @@ impl NativeChatView {
                 .pr(px(4.0 * s))
                 .rounded_full()
                 .border_1()
-                .border_color(tone.opacity(0.38))
-                .bg(tone.opacity(0.1))
+                .border_color(p.foreground.opacity(0.1))
                 .text_size(px(12.0 * s))
                 .line_height(px(16.0 * s))
                 .font_weight(FontWeight::MEDIUM)
                 .whitespace_nowrap()
                 .text_color(tone)
                 .chat_cursor_pointer()
-                .hover(move |style| {
-                    style
-                        .bg(tone.opacity(0.16))
-                        .border_color(tone.opacity(0.55))
-                })
+                .hover(move |style| style.bg(wash))
                 .tooltip(move |window, cx| {
                     gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
                 })
@@ -491,8 +498,8 @@ impl NativeChatView {
                         .justify_center()
                         .size(px(18.0 * s))
                         .rounded_full()
-                        .text_color(tone.opacity(0.75))
-                        .hover(move |style| style.bg(tone.opacity(0.2)).text_color(tone))
+                        .text_color(tone)
+                        .hover(move |style| style.bg(wash))
                         .child(
                             svg()
                                 .path("titlebar/x.svg")

@@ -132,17 +132,17 @@ impl GpuiOnboardingWindow {
                         .border_color(if done {
                             rgba(59, 227, 162, 0.45)
                         } else {
-                            rgba(110, 150, 255, 0.4)
+                            rgba(150, 150, 150, 0.4)
                         })
                         .bg(if done {
                             rgba(59, 227, 162, 0.14)
                         } else {
-                            rgba(90, 125, 235, 0.12)
+                            rgba(127, 127, 127, 0.12)
                         })
                         .child(if done {
                             icon(s, "check", 14.0, 2.0, hex(0x3be3a2)).into_any_element()
                         } else {
-                            mono(s, 12.0, 500.0, hex(0x9db4ff))
+                            mono(s, 12.0, 500.0, hex(0xb6b6b6))
                                 .child(step_num.to_string())
                                 .into_any_element()
                         }),
@@ -298,8 +298,8 @@ impl GpuiOnboardingWindow {
                 .px(s.px(14.0))
                 .rounded(s.px(10.0))
                 .border_1()
-                .border_color(rgba(110, 150, 255, 0.38))
-                .bg(rgba(60, 90, 200, 0.14))
+                .border_color(rgba(150, 150, 150, 0.38))
+                .bg(rgba(94, 94, 94, 0.14))
                 .opacity(t)
                 .flex()
                 .items_center()
@@ -311,7 +311,7 @@ impl GpuiOnboardingWindow {
                     DETPILL_DEFAULT,
                 ))
                 .child(
-                    sans(s, 13.5, 400.0, hex(0xeef1f7))
+                    sans(s, 13.5, 400.0, hex(0xf1f1f1))
                         .flex_1()
                         .min_w_0()
                         .overflow_hidden()
@@ -331,7 +331,7 @@ impl GpuiOnboardingWindow {
             .top(s.px(118.0))
             .w(s.px(814.0))
             .h(s.px(716.0))
-            .border_color(rgba(90, 125, 235, 0.25))
+            .border_color(rgba(127, 127, 127, 0.25))
             .bg(linear_gradient(
                 180.0,
                 linear_color_stop(rgba(10, 13, 24, 0.88), 0.0),
@@ -344,7 +344,7 @@ impl GpuiOnboardingWindow {
                 pane_header(s)
                     .child(agent_logo(s, &self.catalog, agent_id, 20.0))
                     .child(
-                        sans(s, 15.0, 500.0, hex(0xeef1f7))
+                        sans(s, 15.0, 500.0, hex(0xf1f1f1))
                             .flex_1()
                             .child(format!("{agent_name} · Native Chat")),
                     )
@@ -402,7 +402,7 @@ fn chat_bubble(
     now: Instant,
 ) -> AnyElement {
     let t = appeared.map_or(1.0, |appeared| entrance(appeared, now, 300));
-    let base = sans(s, 14.0, 400.0, hex(0xdfe4ee))
+    let base = sans(s, 14.0, 400.0, hex(0xe4e4e4))
         .line_height(s.px(14.0 * 1.5))
         .max_w(gpui::relative(0.84))
         .relative()
@@ -410,10 +410,10 @@ fn chat_bubble(
         .opacity(t);
     if kind == "me" {
         base.self_end()
-            .text_color(hex(0xeef1f7))
-            .bg(rgba(60, 90, 200, 0.25))
+            .text_color(hex(0xf1f1f1))
+            .bg(rgba(94, 94, 94, 0.25))
             .border_1()
-            .border_color(rgba(100, 140, 255, 0.3))
+            .border_color(rgba(141, 141, 141, 0.3))
             .py(s.px(9.0))
             .px(s.px(13.0))
             .rounded(s.px(ONBOARDING_RADIUS_PANEL))
@@ -440,9 +440,9 @@ fn phone_pill(
 ) -> AnyElement {
     let (color, background, border, period) = if kind == "work" {
         (
-            hex(0x6d93ff),
-            rgba(80, 120, 255, 0.1),
-            rgba(80, 120, 255, 0.25),
+            hex(0x949494),
+            rgba(123, 123, 123, 0.1),
+            rgba(123, 123, 123, 0.25),
             0.9,
         )
     } else {

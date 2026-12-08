@@ -170,7 +170,7 @@ impl GpuiOnboardingWindow {
                         .flex()
                         .flex_col()
                         .gap(s.px(4.0))
-                        .child(sans(s, 14.5, 600.0, hex(0xeef1f7)).child(failure.title.clone()))
+                        .child(sans(s, 14.5, 600.0, hex(0xf1f1f1)).child(failure.title.clone()))
                         .child(
                             sans(s, 13.0, 400.0, hex(0xb9c0cc))
                                 .line_height(s.px(18.0))

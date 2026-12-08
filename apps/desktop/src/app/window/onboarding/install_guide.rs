@@ -55,7 +55,7 @@ pub(crate) fn popup(
                 // The same 20pt on every side, so the header's X sits as far from the top as from
                 // the side (CDXC:SessionChat 2026-11-11 in window/page_band_geometry.rs).
                 .p(s.px(20.0))
-                .border_color(rgba(120, 150, 235, 0.25))
+                .border_color(rgba(151, 151, 151, 0.25))
                 .bg(hex(0x0e1119))
                 .shadow(vec![
                     shadow(black(0.6), 0.0, 30.0, 80.0, 0.0, s),
@@ -71,7 +71,7 @@ pub(crate) fn popup(
                         19.0,
                         19.0 * LH_MANROPE,
                         -0.01,
-                        hex(0xeef1f7),
+                        hex(0xf1f1f1),
                     );
                     let head = div().flex().items_center().mb(s.px(10.0));
                     // The X leads the header on macOS, the title after it (CDXC:AppModal
@@ -210,8 +210,8 @@ fn busy_button(s: S, spinner: AnyElement, label: &str) -> Div {
         .pr(s.px(11.0))
         .rounded(s.px(ONBOARDING_RADIUS_PANEL))
         .border_1()
-        .border_color(rgba(110, 150, 255, 0.3))
-        .bg(rgba(60, 90, 200, 0.10))
+        .border_color(rgba(150, 150, 150, 0.3))
+        .bg(rgba(94, 94, 94, 0.10))
         .font_family(super::fonts::dm_sans())
         .font_weight(gpui::FontWeight(500.0))
         .text_size(s.px(13.0))
@@ -308,8 +308,8 @@ impl GpuiOnboardingWindow {
             let name_color = interact::hover_color(
                 &name_id,
                 "color",
-                hex(0xeef1f7),
-                hex(0x8fabff),
+                hex(0xf1f1f1),
+                hex(0xacacac),
                 interact::BUTTON_MS,
             );
             let name_link = self.control(

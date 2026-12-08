@@ -294,7 +294,7 @@ impl GpuiOnboardingWindow {
                 .flex_col()
                 .items_center()
                 .gap(s.px(8.0))
-                .child(sans(s, 18.0, 500.0, hex(0xeef1f7)).child(title.to_string()))
+                .child(sans(s, 18.0, 500.0, hex(0xf1f1f1)).child(title.to_string()))
                 .child(
                     sans(s, 14.5, 400.0, hex(0xc3c9d4))
                         .max_w(s.px(520.0))
@@ -375,7 +375,7 @@ impl GpuiOnboardingWindow {
                 .child(
                     centered()
                         .gap(s.px(18.0))
-                        .child(icon(s, "wifi", 28.0, 1.6, hex(0x8c98c2)))
+                        .child(icon(s, "wifi", 28.0, 1.6, hex(0x999999)))
                         .child(message(
                             "The video can't load right now",
                             "Check your internet connection, or continue to setup and watch it later on YouTube.",

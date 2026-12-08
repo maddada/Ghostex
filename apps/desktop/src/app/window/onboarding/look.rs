@@ -554,7 +554,7 @@ impl GpuiOnboardingWindow {
                     .w(gpui::relative(fraction))
                     .h(s.px(4.0))
                     .rounded(s.px(2.0))
-                    .bg(rgba(124, 184, 247, 0.72)),
+                    .bg(rgba(173, 173, 173, 0.72)),
             )
             .child(
                 div()
@@ -564,9 +564,9 @@ impl GpuiOnboardingWindow {
                     .ml(s.px(-7.0 * (2.0 * fraction)))
                     .size(s.px(14.0))
                     .rounded_full()
-                    .bg(hex(0xeef1f7))
+                    .bg(hex(0xf1f1f1))
                     .shadow(vec![shadow(
-                        rgba(124, 184, 247, if focused { 0.55 } else { 0.25 }),
+                        rgba(173, 173, 173, if focused { 0.55 } else { 0.25 }),
                         0.0,
                         0.0,
                         0.0,
@@ -746,7 +746,7 @@ impl GpuiOnboardingWindow {
             .rounded(s.px(10.0))
             .bg(rgba(18, 24, 38, 0.72))
             .border_1()
-            .border_color(rgba(160, 180, 255, 0.14))
+            .border_color(rgba(183, 183, 183, 0.14))
             .children(
                 [
                     ("system", "System"),
@@ -770,9 +770,9 @@ impl GpuiOnboardingWindow {
                             .justify_center()
                             .cursor_pointer()
                             .when(selected, |this| {
-                                this.bg(rgba(44, 56, 102, 0.85))
+                                this.bg(rgba(58, 58, 58, 0.85))
                                     .border_1()
-                                    .border_color(rgba(124, 148, 232, 0.5))
+                                    .border_color(rgba(150, 150, 150, 0.5))
                             })
                             .child(
                                 sans(
@@ -780,7 +780,7 @@ impl GpuiOnboardingWindow {
                                     13.0,
                                     if selected { 600.0 } else { 400.0 },
                                     if selected {
-                                        hex(0xeef1f7)
+                                        hex(0xf1f1f1)
                                     } else {
                                         hex(0x9aa3b8)
                                     },
@@ -843,9 +843,9 @@ impl GpuiOnboardingWindow {
                                 .overflow_hidden()
                                 .bg(rgba(22, 27, 40, 0.9))
                                 .border_color(if selected {
-                                    hex(0xeef1f7)
+                                    hex(0xf1f1f1)
                                 } else {
-                                    rgba(160, 180, 255, 0.16)
+                                    rgba(183, 183, 183, 0.16)
                                 })
                                 .when(selected, |this| this.border_2())
                                 .when(!selected, |this| this.border_1())
@@ -859,7 +859,7 @@ impl GpuiOnboardingWindow {
                                 12.0,
                                 if selected { 600.0 } else { 400.0 },
                                 if selected {
-                                    hex(0xeef1f7)
+                                    hex(0xf1f1f1)
                                 } else {
                                     hex(0x9aa3b8)
                                 },
@@ -894,13 +894,13 @@ impl GpuiOnboardingWindow {
                                 .w_full()
                                 .h(s.px(56.0))
                                 .rounded(s.px(ONBOARDING_RADIUS_SMALL))
-                                .bg(rgba(27, 35, 64, 0.78))
+                                .bg(rgba(36, 36, 36, 0.78))
                                 .border_1()
-                                .border_color(rgba(160, 180, 255, 0.22))
+                                .border_color(rgba(183, 183, 183, 0.22))
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .child(sans(s, 14.5, 600.0, hex(0xdbe2f5)).child(if expanded {
+                                .child(sans(s, 14.5, 600.0, hex(0xe2e2e2)).child(if expanded {
                                     "Fewer".to_string()
                                 } else {
                                     format!("+{remaining}")
@@ -958,7 +958,7 @@ impl GpuiOnboardingWindow {
                             .rounded_full()
                             .cursor_pointer()
                             .bg(hex(rgb))
-                            .border_color(if selected { hex(0xeef1f7) } else { white(0.18) })
+                            .border_color(if selected { hex(0xf1f1f1) } else { white(0.18) })
                             .when(selected, |this| this.border_2())
                             .when(!selected, |this| this.border_1()),
                         key,
@@ -992,7 +992,7 @@ impl GpuiOnboardingWindow {
                         .cursor_pointer()
                         .bg(gpui::Hsla::from(colour.gpui()))
                         .border_color(if is_selected {
-                            hex(0xeef1f7)
+                            hex(0xf1f1f1)
                         } else {
                             white(0.18)
                         })
@@ -1028,15 +1028,15 @@ impl GpuiOnboardingWindow {
                     .when(custom_selected, |this| {
                         this.bg(hex(parse_rgb(&custom_hex, 0x1b5e3f)))
                             .border_2()
-                            .border_color(hex(0xeef1f7))
+                            .border_color(hex(0xf1f1f1))
                     })
                     .when(!custom_selected, |this| {
                         this.bg(rgba(18, 24, 38, 0.72))
                             .border_1()
                             .border_dashed()
-                            .border_color(rgba(180, 195, 230, 0.45))
+                            .border_color(rgba(195, 195, 195, 0.45))
                     })
-                    .child(sans(s, 16.0, 500.0, hex(0xeef1f7)).child("+")),
+                    .child(sans(s, 16.0, 500.0, hex(0xf1f1f1)).child("+")),
                 "look-sq-custom",
                 interact::Ring::new(7.0, 1.0),
                 interact::Keys::EnterSpace,
@@ -1071,7 +1071,7 @@ impl GpuiOnboardingWindow {
                             .rounded(s.px(6.0))
                             .cursor_pointer()
                             .bg(hex(rgb))
-                            .border_color(if selected { hex(0xeef1f7) } else { white(0.22) })
+                            .border_color(if selected { hex(0xf1f1f1) } else { white(0.22) })
                             .when(selected, |this| this.border_2())
                             .when(!selected, |this| this.border_1()),
                         key,
@@ -1157,12 +1157,12 @@ impl GpuiOnboardingWindow {
                 .cursor_pointer()
                 .border_1()
                 .when(queued, |this| {
-                    this.bg(rgba(44, 56, 102, 0.58))
-                        .border_color(rgba(124, 148, 232, 0.58))
+                    this.bg(rgba(58, 58, 58, 0.58))
+                        .border_color(rgba(150, 150, 150, 0.58))
                 })
                 .when(!queued, |this| {
-                    this.bg(rgba(22, 29, 46, 0.65))
-                        .border_color(rgba(160, 180, 255, 0.24))
+                    this.bg(rgba(29, 29, 29, 0.65))
+                        .border_color(rgba(183, 183, 183, 0.24))
                 })
                 .child(
                     div()
@@ -1173,18 +1173,18 @@ impl GpuiOnboardingWindow {
                         .items_center()
                         .justify_center()
                         .when(queued, |this| {
-                            this.bg(hex(0x86d3f8))
-                                .border_color(hex(0x86d3f8))
+                            this.bg(hex(0xc0c0c0))
+                                .border_color(hex(0xc0c0c0))
                                 .child(sans(s, 10.5, 700.0, hex(0x0f1420)).child("✓"))
                         })
-                        .when(!queued, |this| this.border_color(rgba(180, 198, 240, 0.45))),
+                        .when(!queued, |this| this.border_color(rgba(197, 197, 197, 0.45))),
                 )
                 .child(
                     sans(
                         s,
                         14.0,
                         if queued { 500.0 } else { 400.0 },
-                        if queued { hex(0xeef1f7) } else { hex(0xc9d2e6) },
+                        if queued { hex(0xf1f1f1) } else { hex(0xd2d2d2) },
                     )
                     .child(if queued {
                         "Theme editor after setup"
@@ -1259,9 +1259,9 @@ impl GpuiOnboardingWindow {
                         .overflow_hidden()
                         .bg(rgba(22, 27, 40, 0.9))
                         .border_color(if selected {
-                            hex(0xeef1f7)
+                            hex(0xf1f1f1)
                         } else {
-                            rgba(160, 180, 255, 0.16)
+                            rgba(183, 183, 183, 0.16)
                         })
                         .when(selected, |this| this.border_2())
                         .when(!selected, |this| this.border_1())
@@ -1273,7 +1273,7 @@ impl GpuiOnboardingWindow {
                         11.5,
                         if selected { 600.0 } else { 400.0 },
                         if selected {
-                            hex(0xeef1f7)
+                            hex(0xf1f1f1)
                         } else {
                             hex(0x9aa3b8)
                         },
@@ -1328,7 +1328,7 @@ impl GpuiOnboardingWindow {
                 *picked == Backdrop::None,
                 div()
                     .size_full()
-                    .bg(rgba(28, 34, 52, 0.72))
+                    .bg(rgba(34, 34, 34, 0.72))
                     .into_any_element(),
                 cx,
                 move |this, _, cx| this.pick_look_no_artwork(dark, false, cx),
@@ -1369,7 +1369,7 @@ impl GpuiOnboardingWindow {
                 .flex()
                 .items_center()
                 .justify_center()
-                .bg(rgba(28, 34, 52, 0.72))
+                .bg(rgba(34, 34, 34, 0.72))
                 .child(sans(s, 17.0, 500.0, hex(0x9aa3b8)).child("+"))
                 .into_any_element(),
         };
@@ -1495,12 +1495,12 @@ impl GpuiOnboardingWindow {
                                     .px(s.px(10.0))
                                     .py(s.px(5.0))
                                     .rounded(s.px(ONBOARDING_RADIUS_SMALL))
-                                    .bg(rgba(44, 56, 102, 0.7))
+                                    .bg(rgba(58, 58, 58, 0.7))
                                     .border_1()
-                                    .border_color(rgba(124, 148, 232, 0.45))
+                                    .border_color(rgba(150, 150, 150, 0.45))
                                     .cursor_pointer()
                                     .child(
-                                        sans(s, 12.0, 500.0, hex(0xeef1f7))
+                                        sans(s, 12.0, 500.0, hex(0xf1f1f1))
                                             .child(ghostex_i18n::tr("Choose picture…")),
                                     ),
                                 "look-artwork-choose-pic",
@@ -1545,7 +1545,7 @@ impl GpuiOnboardingWindow {
                         .rounded(s.px(10.0))
                         .bg(rgba(18, 24, 38, 0.62))
                         .border_1()
-                        .border_color(rgba(160, 180, 255, 0.12))
+                        .border_color(rgba(183, 183, 183, 0.12))
                         .children(no_pic)
                         .child(strength_row)
                         .child(dim_row)
@@ -1589,9 +1589,9 @@ impl GpuiOnboardingWindow {
                                         .overflow_hidden()
                                         .bg(rgba(22, 27, 40, 0.9))
                                         .border_color(if selected {
-                                            hex(0xeef1f7)
+                                            hex(0xf1f1f1)
                                         } else {
-                                            rgba(160, 180, 255, 0.16)
+                                            rgba(183, 183, 183, 0.16)
                                         })
                                         .when(selected, |this| this.border_2())
                                         .when(!selected, |this| this.border_1())
@@ -1607,7 +1607,7 @@ impl GpuiOnboardingWindow {
                                         11.5,
                                         if selected { 600.0 } else { 400.0 },
                                         if selected {
-                                            hex(0xeef1f7)
+                                            hex(0xf1f1f1)
                                         } else {
                                             hex(0x9aa3b8)
                                         },
@@ -1713,7 +1713,7 @@ impl GpuiOnboardingWindow {
                         .rounded(s.px(10.0))
                         .bg(rgba(18, 24, 38, 0.62))
                         .border_1()
-                        .border_color(rgba(160, 180, 255, 0.12))
+                        .border_color(rgba(183, 183, 183, 0.12))
                         .child(div().flex().flex_wrap().gap(s.px(8.0)).children(cards))
                         .child(
                             div()
@@ -1722,7 +1722,7 @@ impl GpuiOnboardingWindow {
                                 .gap(s.px(3.0))
                                 .pt(s.px(4.0))
                                 .border_t_1()
-                                .border_color(rgba(160, 180, 255, 0.10))
+                                .border_color(rgba(183, 183, 183, 0.10))
                                 .child(strength_row)
                                 .child(speed_row)
                                 .child(brightness_row)
@@ -1785,7 +1785,7 @@ impl GpuiOnboardingWindow {
                         .rounded(s.px(10.0))
                         .bg(rgba(18, 24, 38, 0.52))
                         .border_1()
-                        .border_color(rgba(160, 180, 255, 0.12))
+                        .border_color(rgba(183, 183, 183, 0.12))
                         .child(
                             sans(s, 12.0, 400.0, hex(0x9aa3b8))
                                 .flex_1()
@@ -1803,12 +1803,12 @@ impl GpuiOnboardingWindow {
                                 .px(s.px(10.0))
                                 .py(s.px(5.0))
                                 .rounded(s.px(ONBOARDING_RADIUS_SMALL))
-                                .bg(rgba(44, 56, 102, 0.72))
+                                .bg(rgba(58, 58, 58, 0.72))
                                 .border_1()
-                                .border_color(rgba(124, 148, 232, 0.45))
+                                .border_color(rgba(150, 150, 150, 0.45))
                                 .cursor_pointer()
                                 .child(
-                                    sans(s, 12.0, 500.0, hex(0xeef1f7)).child(ghostex_i18n::tr("Use transparency")),
+                                    sans(s, 12.0, 500.0, hex(0xf1f1f1)).child(ghostex_i18n::tr("Use transparency")),
                                 ),
                             "look-transparency-resume",
                             interact::Ring::new(7.0, 1.0),
@@ -1830,7 +1830,7 @@ impl GpuiOnboardingWindow {
             .rounded(s.px(ONBOARDING_RADIUS_SMALL))
             .bg(rgba(14, 19, 32, 0.75))
             .border_1()
-            .border_color(rgba(160, 180, 255, 0.12))
+            .border_color(rgba(183, 183, 183, 0.12))
             .children(choices.into_iter().map(|opt| {
                 let selected = glass == opt.value;
                 let value = opt.value;
@@ -1847,9 +1847,9 @@ impl GpuiOnboardingWindow {
                         .justify_center()
                         .cursor_pointer()
                         .when(selected, |this| {
-                            this.bg(rgba(44, 56, 102, 0.85))
+                            this.bg(rgba(58, 58, 58, 0.85))
                                 .border_1()
-                                .border_color(rgba(124, 148, 232, 0.5))
+                                .border_color(rgba(150, 150, 150, 0.5))
                         })
                         .child(
                             sans(
@@ -1857,7 +1857,7 @@ impl GpuiOnboardingWindow {
                                 12.5,
                                 if selected { 600.0 } else { 400.0 },
                                 if selected {
-                                    hex(0xeef1f7)
+                                    hex(0xf1f1f1)
                                 } else {
                                     hex(0x9aa3b8)
                                 },
@@ -1886,7 +1886,7 @@ impl GpuiOnboardingWindow {
             .rounded(s.px(10.0))
             .bg(rgba(18, 24, 38, 0.62))
             .border_1()
-            .border_color(rgba(160, 180, 255, 0.12))
+            .border_color(rgba(183, 183, 183, 0.12))
             .child(glass_bar);
 
         if active_here {
@@ -1910,14 +1910,14 @@ impl GpuiOnboardingWindow {
                             .rounded(s.px(ONBOARDING_RADIUS_SMALL))
                             .cursor_pointer()
                             .bg(if selected {
-                                rgba(44, 56, 102, 0.45)
+                                rgba(58, 58, 58, 0.45)
                             } else {
                                 rgba(14, 19, 32, 0.55)
                             })
                             .border_color(if selected {
-                                hex(0xeef1f7)
+                                hex(0xf1f1f1)
                             } else {
-                                rgba(160, 180, 255, 0.16)
+                                rgba(183, 183, 183, 0.16)
                             })
                             .when(selected, |this| this.border_2())
                             .when(!selected, |this| this.border_1())
@@ -1961,7 +1961,7 @@ impl GpuiOnboardingWindow {
                                             s,
                                             12.0,
                                             if selected { 600.0 } else { 500.0 },
-                                            hex(0xeef1f7),
+                                            hex(0xf1f1f1),
                                         )
                                         .overflow_hidden()
                                         .whitespace_nowrap()
@@ -2241,7 +2241,7 @@ impl GpuiOnboardingWindow {
             .rounded(s.px(ONBOARDING_RADIUS_PANEL))
             .overflow_hidden()
             .border_1()
-            .border_color(rgba(160, 180, 255, 0.20))
+            .border_color(rgba(183, 183, 183, 0.20))
             .shadow(vec![shadow(black(0.45), 0.0, 18.0, 44.0, 0.0, s)])
             .bg(if *picked == Backdrop::None && glass_active {
                 if wallpaper_bg {

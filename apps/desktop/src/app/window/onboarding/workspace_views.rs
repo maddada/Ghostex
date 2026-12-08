@@ -76,7 +76,7 @@ impl GpuiOnboardingWindow {
             .child(
                 pane_header(s)
                     .child(agent_logo(s, &self.catalog, agent, 20.0))
-                    .child(sans(s, 15.0, 500.0, hex(0xeef1f7)).flex_1().child(name))
+                    .child(sans(s, 15.0, 500.0, hex(0xf1f1f1)).flex_1().child(name))
                     .child(phone_pill(
                         s,
                         "run",
@@ -181,7 +181,7 @@ impl GpuiOnboardingWindow {
                 42.0,
                 48.0,
                 -0.025,
-                hex(0xeef1f7),
+                hex(0xf1f1f1),
             )
         };
         div()
@@ -230,14 +230,14 @@ impl GpuiOnboardingWindow {
                                     .flex()
                                     .gap(s.px(8.0))
                                     .items_center()
-                                    .text_color(hex(0xe8ecf4))
+                                    .text_color(hex(0xececec))
                                     .text_size(s.px(12.0))
                                     .font_weight(FontWeight(700.0))
                                     .child(
                                         div()
                                             .size(s.px(15.0))
                                             .rounded_full()
-                                            .bg(hex(0x2c58e6))
+                                            .bg(hex(0x5b5b5b))
                                             .flex()
                                             .items_center()
                                             .justify_center()
@@ -284,17 +284,17 @@ impl GpuiOnboardingWindow {
                                 .rounded(s.px(ONBOARDING_RADIUS_SMALL))
                                 .bg(linear_gradient(
                                     180.0,
-                                    linear_color_stop(brightness(hex(0x2446b8), bright), 0.0),
-                                    linear_color_stop(brightness(hex(0x1b3796), bright), 1.0),
+                                    linear_color_stop(brightness(hex(0x494949), bright), 0.0),
+                                    linear_color_stop(brightness(hex(0x393939), bright), 1.0),
                                 ))
                                 .border_1()
-                                .border_color(brightness(rgba(120, 150, 255, 0.45), bright))
+                                .border_color(brightness(rgba(153, 153, 153, 0.45), bright))
                                 .font_family(super::fonts::dm_sans())
                                 .text_size(s.px(12.5))
-                                .text_color(brightness(hex(0xeef1f7), bright))
+                                .text_color(brightness(hex(0xf1f1f1), bright))
                                 .cursor_pointer()
                                 .child(ghostex_i18n::tr("Get started"))
-                                .child(icon(s, "arrowR", 13.0, 1.6, brightness(hex(0xeef1f7), bright)))
+                                .child(icon(s, "arrowR", 13.0, 1.6, brightness(hex(0xf1f1f1), bright)))
                                 .children(cursor),
                             "ws-site-button",
                             interact::Ring::new(7.0, 1.0),
@@ -341,7 +341,7 @@ impl GpuiOnboardingWindow {
                     .border_color(white(0.05))
                     .bg(rgba(14, 18, 32, 0.72))
                     .child(
-                        sans(s, 12.0, 600.0, if drive { hex(0x8fabff) } else { hex(0x9ea7b6) }).child(if drive {
+                        sans(s, 12.0, 600.0, if drive { hex(0xacacac) } else { hex(0x9ea7b6) }).child(if drive {
                             "Your agent is using the browser skill."
                         } else {
                             "The browser skill is off, so agents can't touch this browser."
@@ -380,7 +380,7 @@ impl GpuiOnboardingWindow {
                 .w(s.px(36.0))
                 .h(s.px(1.0))
                 .flex_none()
-                .bg(rgba(150, 170, 230, 0.45))
+                .bg(rgba(171, 171, 171, 0.45))
         };
         div()
             .size_full()
@@ -388,26 +388,26 @@ impl GpuiOnboardingWindow {
             .flex_col()
             .child(
                 pane_header(s)
-                    .child(sans(s, 15.0, 500.0, hex(0xeef1f7)).flex_1().child(ghostex_i18n::tr("Project plan")))
+                    .child(sans(s, 15.0, 500.0, hex(0xf1f1f1)).flex_1().child(ghostex_i18n::tr("Project plan")))
                     .child({
                         // `.edit-chip { transition: all 0.2s }`.
                         let key = "ws-docs-edit";
                         let color = interact::tween_color(
                             key,
                             "color",
-                            if saved { hex(0x3be3a2) } else { hex(0x4a68c4) },
+                            if saved { hex(0x3be3a2) } else { hex(0x6a6a6a) },
                             200,
                         );
                         let border = interact::tween_color(
                             key,
                             "border",
-                            if saved { rgba(59, 227, 162, 0.3) } else { rgba(60, 90, 200, 0.2) },
+                            if saved { rgba(59, 227, 162, 0.3) } else { rgba(94, 94, 94, 0.2) },
                             200,
                         );
                         let bg = interact::tween_color(
                             key,
                             "bg",
-                            if saved { rgba(59, 227, 162, 0.06) } else { rgba(60, 90, 200, 0.08) },
+                            if saved { rgba(59, 227, 162, 0.06) } else { rgba(94, 94, 94, 0.08) },
                             200,
                         );
                         self.control(
@@ -456,7 +456,7 @@ impl GpuiOnboardingWindow {
                             .max_w(s.px(520.0))
                             .child(ghostex_i18n::tr("An overview of the architecture, key components, and next steps for the agent-driven application.")),
                     )
-                    .child(sans(s, 13.5, 500.0, hex(0xeef1f7)).mt(s.px(20.0)).child(ghostex_i18n::tr("System diagram")))
+                    .child(sans(s, 13.5, 500.0, hex(0xf1f1f1)).mt(s.px(20.0)).child(ghostex_i18n::tr("System diagram")))
                     .child(
                         div()
                             .flex()
@@ -478,11 +478,11 @@ impl GpuiOnboardingWindow {
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .border_color(rgba(160, 120, 255, 0.55))
+                                    .border_color(rgba(147, 147, 147, 0.55))
                                     // GPUI paints a shadow under the whole box, so the node takes the
                                     // opaque colour of what is behind it to keep the glow outside.
                                     .bg(hex(0x10121a))
-                                    .shadow(vec![shadow(rgba(140, 100, 255, 0.2), 0.0, 0.0, 14.0, 0.0, s)])
+                                    .shadow(vec![shadow(rgba(130, 130, 130, 0.2), 0.0, 0.0, 14.0, 0.0, s)])
                                     .text_size(s.px(13.5))
                                     .font_weight(FontWeight(500.0))
                                     .child(ghostex_i18n::tr("Agent")),
@@ -504,7 +504,7 @@ impl GpuiOnboardingWindow {
                                     })),
                             ),
                     )
-                    .child(sans(s, 13.5, 500.0, hex(0xeef1f7)).mt(s.px(20.0)).child(ghostex_i18n::tr("Next steps")))
+                    .child(sans(s, 13.5, 500.0, hex(0xf1f1f1)).mt(s.px(20.0)).child(ghostex_i18n::tr("Next steps")))
                     .child(
                         div()
                             .mt(s.px(10.0))
@@ -552,7 +552,7 @@ impl GpuiOnboardingWindow {
             )
             .whitespace_nowrap()
             .when(on, |this| {
-                this.bg(rgba(60, 90, 200, 0.2))
+                this.bg(rgba(94, 94, 94, 0.2))
                     .rounded(s.px(5.0))
                     .mx(s.px(-6.0))
                     .py(s.px(2.0))
@@ -597,7 +597,7 @@ impl GpuiOnboardingWindow {
                             .border_b_1()
                             .border_color(white(0.06))
                             .child(
-                                mono(s, 12.0, 400.0, hex(0xeef1f7))
+                                mono(s, 12.0, 400.0, hex(0xf1f1f1))
                                     .py(s.px(6.0))
                                     .px(s.px(10.0))
                                     .rounded(s.px(6.0))
@@ -679,7 +679,7 @@ impl GpuiOnboardingWindow {
                                         .ml(s.px(68.0))
                                         .w(s.px(2.0))
                                         .h(s.px(12.0))
-                                        .bg(hex(0x6d93ff))
+                                        .bg(hex(0x949494))
                                         .opacity(if blink(self.opened_at, now) {
                                             1.0
                                         } else {
@@ -756,7 +756,7 @@ impl GpuiOnboardingWindow {
                             .children(cards.into_iter().map(|index| {
                                 let (text, agent) = KANBAN_CARDS[index];
                                 let t = entrance(mounted_at(index), now, 450);
-                                sans(s, 12.5, 400.0, hex(0xeef1f7))
+                                sans(s, 12.5, 400.0, hex(0xf1f1f1))
                                     .line_height(s.px(12.5 * 1.35))
                                     .relative()
                                     .left(s.px(-40.0 * (1.0 - t)))
@@ -770,9 +770,9 @@ impl GpuiOnboardingWindow {
                                     .border_1()
                                     .map(|this| {
                                         if id == "prog" {
-                                            this.border_color(rgba(110, 150, 255, 0.45)).shadow(
+                                            this.border_color(rgba(150, 150, 150, 0.45)).shadow(
                                                 vec![shadow(
-                                                    rgba(60, 100, 255, 0.15),
+                                                    rgba(106, 106, 106, 0.15),
                                                     0.0,
                                                     0.0,
                                                     16.0,
@@ -804,12 +804,12 @@ impl GpuiOnboardingWindow {
             .child(
                 pane_header(s)
                     .child(
-                        sans(s, 15.0, 500.0, hex(0xeef1f7))
+                        sans(s, 15.0, 500.0, hex(0xf1f1f1))
                             .flex_1()
                             .child(ghostex_i18n::tr("Automations")),
                     )
                     .child(
-                        mono(s, 11.5, 400.0, hex(0x6d93ff))
+                        mono(s, 11.5, 400.0, hex(0x949494))
                             .child(format!("next run in 00:{seconds:02}")),
                     ),
             )
@@ -858,7 +858,7 @@ impl GpuiOnboardingWindow {
                                     .flex_1()
                                     .min_w_0()
                                     .child(
-                                        sans(s, 14.0, 500.0, hex(0xeef1f7))
+                                        sans(s, 14.0, 500.0, hex(0xf1f1f1))
                                             .child(title.to_string()),
                                     )
                                     .child(
@@ -938,7 +938,7 @@ pub(crate) fn chat_bubble(
     now: Instant,
 ) -> AnyElement {
     let t = appeared.map_or(1.0, |appeared| entrance(appeared, now, 300));
-    let base = sans(s, 14.0, 400.0, hex(0xdfe4ee))
+    let base = sans(s, 14.0, 400.0, hex(0xe4e4e4))
         .line_height(s.px(14.0 * 1.5))
         .max_w(gpui::relative(0.84))
         .relative()
@@ -946,10 +946,10 @@ pub(crate) fn chat_bubble(
         .opacity(t);
     if kind == "me" {
         base.self_end()
-            .text_color(hex(0xeef1f7))
-            .bg(rgba(60, 90, 200, 0.25))
+            .text_color(hex(0xf1f1f1))
+            .bg(rgba(94, 94, 94, 0.25))
             .border_1()
-            .border_color(rgba(100, 140, 255, 0.3))
+            .border_color(rgba(141, 141, 141, 0.3))
             .py(s.px(9.0))
             .px(s.px(13.0))
             .rounded(s.px(ONBOARDING_RADIUS_PANEL))
@@ -977,9 +977,9 @@ pub(crate) fn phone_pill(
 ) -> AnyElement {
     let (color, background, border, period) = if kind == "work" {
         (
-            hex(0x6d93ff),
-            rgba(80, 120, 255, 0.1),
-            rgba(80, 120, 255, 0.25),
+            hex(0x949494),
+            rgba(123, 123, 123, 0.1),
+            rgba(123, 123, 123, 0.25),
             0.9,
         )
     } else {

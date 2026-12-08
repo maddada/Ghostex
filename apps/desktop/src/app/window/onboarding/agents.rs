@@ -540,8 +540,8 @@ impl GpuiOnboardingWindow {
         let other_border = interact::hover_color(
             "agents-other",
             "border",
-            rgba(150, 165, 205, 0.12),
-            rgba(180, 195, 235, 0.24),
+            rgba(165, 165, 165, 0.12),
+            rgba(195, 195, 195, 0.24),
             250,
         );
         let other_row = glass(s)
@@ -911,7 +911,7 @@ impl GpuiOnboardingWindow {
                         this.bg(linear_gradient(
                             90.0,
                             linear_color_stop(rgba(59, 227, 162, 0.6), 0.0),
-                            linear_color_stop(rgba(110, 150, 255, 0.7), 1.0),
+                            linear_color_stop(rgba(150, 150, 150, 0.7), 1.0),
                         ))
                     } else {
                         this.bg(white(0.08))
@@ -1167,11 +1167,11 @@ fn agent_row(
         key,
         "border",
         if selected {
-            rgba(170, 188, 240, 0.5)
+            rgba(189, 189, 189, 0.5)
         } else if interact::hovered(key) {
-            rgba(180, 195, 235, 0.24)
+            rgba(195, 195, 195, 0.24)
         } else {
-            rgba(150, 165, 205, 0.12)
+            rgba(165, 165, 165, 0.12)
         },
         250,
     );
@@ -1193,7 +1193,7 @@ fn agent_row(
             ))
             .shadow(vec![
                 inset_shadow(white(0.06), 0.0, 1.0, 0.0, 0.0, s),
-                shadow(rgba(60, 100, 255, 0.08), 0.0, 0.0, 30.0, 0.0, s),
+                shadow(rgba(106, 106, 106, 0.08), 0.0, 0.0, 30.0, 0.0, s),
             ])
         })
         .opacity(opacity)
@@ -1212,7 +1212,7 @@ fn radio(s: S, key: &str, selected: bool) -> Div {
     let border = interact::tween_color(
         key,
         "radio",
-        if selected { hex(0xe8ecf4) } else { white(0.18) },
+        if selected { hex(0xececec) } else { white(0.18) },
         200,
     );
     div()
@@ -1230,7 +1230,7 @@ fn radio(s: S, key: &str, selected: bool) -> Div {
                 div()
                     .size(s.px(18.0 - 3.0 - 7.0))
                     .rounded_full()
-                    .bg(hex(0xe8ecf4)),
+                    .bg(hex(0xececec)),
             )
         })
 }
@@ -1251,9 +1251,9 @@ pub(crate) fn switch_row(
         "border",
         on_border.unwrap_or_else(|| {
             if interact::hovered(id) {
-                rgba(180, 195, 235, 0.22)
+                rgba(195, 195, 195, 0.22)
             } else {
-                rgba(150, 165, 205, 0.12)
+                rgba(165, 165, 165, 0.12)
             }
         }),
         250,
@@ -1292,9 +1292,9 @@ pub(crate) fn perm_pill(s: S, on: bool) -> Div {
                     .border_color(rgba(59, 227, 162, 0.4))
                     .bg(rgba(59, 227, 162, 0.07))
             } else {
-                this.text_color(hex(0xc8d2ee))
-                    .border_color(rgba(150, 175, 255, 0.3))
-                    .bg(rgba(60, 90, 200, 0.12))
+                this.text_color(hex(0xd2d2d2))
+                    .border_color(rgba(177, 177, 177, 0.3))
+                    .bg(rgba(94, 94, 94, 0.12))
             }
         })
 }
@@ -1350,7 +1350,7 @@ pub(crate) fn window_tab(
         .bg(bg)
         .when(on, |this| {
             this.shadow(vec![inset_shadow(
-                rgba(110, 150, 255, 0.3),
+                rgba(150, 150, 150, 0.3),
                 0.0,
                 0.0,
                 0.0,
@@ -1363,7 +1363,7 @@ pub(crate) fn window_tab(
             icon_name,
             14.0,
             1.6,
-            if on { hex(0x6d93ff) } else { color },
+            if on { hex(0x949494) } else { color },
         ))
         .child(label.to_string())
 }
@@ -1371,13 +1371,13 @@ pub(crate) fn window_tab(
 fn track_chip(s: S, label: &str, phase: Phase, epoch: Instant, now: Instant) -> AnyElement {
     let (color, border, background, glow) = match phase {
         "active" => (
-            hex(0xeef1f7),
-            rgba(110, 150, 255, 0.6),
-            rgba(24, 32, 58, 0.85),
-            Some(rgba(60, 100, 255, 0.2)),
+            hex(0xf1f1f1),
+            rgba(150, 150, 150, 0.6),
+            rgba(33, 33, 33, 0.85),
+            Some(rgba(106, 106, 106, 0.2)),
         ),
         "done" => (
-            hex(0xeef1f7),
+            hex(0xf1f1f1),
             rgba(59, 227, 162, 0.35),
             rgba(10, 12, 20, 0.72),
             None,

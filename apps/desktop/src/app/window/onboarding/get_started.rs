@@ -422,7 +422,7 @@ impl GpuiOnboardingWindow {
                     ibox(s, 34.0, ONBOARDING_RADIUS_PANEL)
                         .bg(rgba(28, 34, 51, 0.9))
                         .border_color(white(0.11))
-                        .child(icon(s, "shield", 17.0, 1.6, hex(0x9fc0ff))),
+                        .child(icon(s, "shield", 17.0, 1.6, hex(0xbdbdbd))),
                 )
                 .child(
                     div()
@@ -703,7 +703,7 @@ impl GpuiOnboardingWindow {
             work_alpha,
         );
         let (text, muted, line) = if dark {
-            (hex(0xeef1f7), hex(0x9ea7b6), white(0.08))
+            (hex(0xf1f1f1), hex(0x9ea7b6), white(0.08))
         } else {
             (hex(0x1d2330), hex(0x5b6474), black(0.08))
         };
@@ -899,14 +899,14 @@ impl GpuiOnboardingWindow {
                 let bg = interact::tween_color(
                     &key,
                     "bg",
-                    rgba(90, 125, 235, if selected { 0.22 } else { 0.0 }),
+                    rgba(127, 127, 127, if selected { 0.22 } else { 0.0 }),
                     interact::BUTTON_MS,
                 );
                 let color = interact::tween_color(
                     &key,
                     "color",
                     if selected {
-                        hex(0xeef1f7)
+                        hex(0xf1f1f1)
                     } else {
                         hex(0x7c8598)
                     },
@@ -1029,7 +1029,7 @@ impl GpuiOnboardingWindow {
                                         .bottom(s.px(-4.0))
                                         .rounded(s.px(ONBOARDING_RADIUS_PANEL))
                                         .border(s.px(2.0))
-                                        .border_color(hex(0x5a7deb)),
+                                        .border_color(hex(0x7f7f7f)),
                                 )
                             }),
                     );
@@ -1108,8 +1108,8 @@ impl GpuiOnboardingWindow {
         let more_color = interact::hover_color(
             "more-theme-options",
             "color",
-            hex(0x8fb0ff),
-            hex(0xb3c8ff),
+            hex(0xafafaf),
+            hex(0xc8c8c8),
             interact::BUTTON_MS,
         );
         let more_link = self.control(
@@ -1291,7 +1291,7 @@ impl GpuiOnboardingWindow {
                                 .bottom(s.px(-4.0))
                                 .rounded(s.px(ONBOARDING_RADIUS_PANEL))
                                 .border(s.px(2.0))
-                                .border_color(hex(0x5a7deb)),
+                                .border_color(hex(0x7f7f7f)),
                         )
                     });
                 let caption = div()
@@ -1306,7 +1306,7 @@ impl GpuiOnboardingWindow {
                             13.0,
                             if selected { 500.0 } else { 400.0 },
                             if selected {
-                                hex(0xeef1f7)
+                                hex(0xf1f1f1)
                             } else {
                                 hex(0xaeb6c4)
                             },
@@ -1399,7 +1399,7 @@ impl GpuiOnboardingWindow {
                     .gap(s.px(14.0))
                     .h(s.px(34.0))
                     .child(
-                        sans(s, 15.0, 400.0, hex(0xeef1f7))
+                        sans(s, 15.0, 400.0, hex(0xf1f1f1))
                             .flex_none()
                             .child(ghostex_i18n::tr("Black and white")),
                     )
@@ -1487,9 +1487,9 @@ impl GpuiOnboardingWindow {
                     .ml(s.px(-8.0 * (2.0 * fraction)))
                     .size(s.px(16.0))
                     .rounded_full()
-                    .bg(hex(0xeef1f7))
+                    .bg(hex(0xf1f1f1))
                     .shadow(vec![shadow(
-                        rgba(90, 125, 235, if focused { 0.55 } else { 0.25 }),
+                        rgba(127, 127, 127, if focused { 0.55 } else { 0.25 }),
                         0.0,
                         0.0,
                         0.0,
@@ -1546,7 +1546,7 @@ impl GpuiOnboardingWindow {
             .h(s.px(34.0))
             .mb(s.px(6.0))
             .child(
-                sans(s, 15.0, 400.0, hex(0xeef1f7))
+                sans(s, 15.0, 400.0, hex(0xf1f1f1))
                     .w(s.px(110.0))
                     .flex_none()
                     .child(name.to_string()),
@@ -1580,7 +1580,7 @@ fn opt_colors(key: &str, selected: bool) -> (gpui::Hsla, gpui::Hsla) {
         key,
         "border",
         if selected {
-            rgba(90, 125, 235, 0.42)
+            rgba(127, 127, 127, 0.42)
         } else if interact::hovered(key) {
             white(0.18)
         } else {
@@ -1592,7 +1592,7 @@ fn opt_colors(key: &str, selected: bool) -> (gpui::Hsla, gpui::Hsla) {
         key,
         "bg",
         if selected {
-            rgba(28, 38, 68, 0.4)
+            rgba(38, 38, 38, 0.4)
         } else {
             white(0.015)
         },

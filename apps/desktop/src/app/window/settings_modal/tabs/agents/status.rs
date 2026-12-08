@@ -61,17 +61,19 @@ impl RowProblem {
     }
 }
 
-/// An amber "⚠ text" problem label.
+/// A row's problem, as a muted word.
+///
+/// CDXC:DesignSystem 2026-12-09 DECISION: User picked "Glow and colour: tone these down?" on the UI
+/// consistency page ("Settings, Agents: an amber warning on most rows → muted word"): a row says
+/// what is wrong in the grey of its other details, with no amber and no triangle. The page's
+/// summary line ("N agents need attention" with Fix all) keeps the amber, so it is said once.
 pub(super) fn problem_label(p: &SettingsPalette, text: &'static str) -> AnyElement {
-    let (color, icon) = amber(p);
     h_flex()
         .flex_shrink_0()
         .items_center()
-        .gap(px(6.0))
         .text_size(px(12.5))
         .line_height(px(16.0))
-        .text_color(hsla(color))
-        .child(settings_icon(icons::ALERT_TRIANGLE, 14.0, icon).flex_shrink_0())
+        .text_color(hsla(p.muted))
         .child(text)
         .into_any_element()
 }

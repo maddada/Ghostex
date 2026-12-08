@@ -250,7 +250,7 @@ impl GpuiOnboardingWindow {
                     gpui::svg()
                         .path("modals/import-chats/t3-code.svg")
                         .size(s.px(26.0))
-                        .text_color(hex(0xf1f4f9)),
+                        .text_color(hex(0xf4f4f4)),
                 )
                 .into_any_element()
         } else {

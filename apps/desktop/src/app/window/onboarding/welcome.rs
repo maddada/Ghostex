@@ -100,13 +100,13 @@ pub(crate) fn demo_link(
             .when(!left, |this| this.right(s.px(-4.0)))
             .size(s.px(9.0))
             .rounded_full()
-            .bg(hex(0x5b85ff))
-            .shadow(vec![shadow(hex(0x4a78ff), 0.0, 0.0, 6.0, 0.0, s)])
+            .bg(hex(0x868686))
+            .shadow(vec![shadow(hex(0x7a7a7a), 0.0, 0.0, 6.0, 0.0, s)])
     };
     let mut link = abs(s, x, y - 1.0, Some(width), Some(2.0))
-        .bg(rgba(70, 110, 240, 0.5))
+        .bg(rgba(113, 113, 113, 0.5))
         .shadow(vec![shadow(
-            rgba(60, 100, 255, 0.35),
+            rgba(106, 106, 106, 0.35),
             0.0,
             0.0,
             8.0,
@@ -136,8 +136,8 @@ pub(crate) fn demo_link(
                 .w(s.px(24.0))
                 .h(s.px(12.0))
                 .rounded(s.px(6.0))
-                .bg(hex(0xcddaff))
-                .shadow(vec![shadow(hex(0x7a9dff), 0.0, 0.0, 14.0, 0.0, s)])
+                .bg(hex(0xdadada))
+                .shadow(vec![shadow(hex(0x9e9e9e), 0.0, 0.0, 14.0, 0.0, s)])
                 .opacity(1.0 - 0.85 * t),
         );
     }
@@ -158,13 +158,13 @@ pub(crate) fn demo_link(
             .items_center()
             .opacity(fade)
             .child(
-                sans(s, 12.0, 400.0, hex(0xdfe4ee))
+                sans(s, 12.0, 400.0, hex(0xe4e4e4))
                     .py(s.px(5.0))
                     .px(s.px(10.0))
                     .rounded(s.px(ONBOARDING_RADIUS_SMALL))
                     .bg(rgba(14, 18, 30, 0.95))
                     .border_1()
-                    .border_color(rgba(100, 140, 255, 0.35))
+                    .border_color(rgba(141, 141, 141, 0.35))
                     .whitespace_nowrap()
                     .child(text.to_string()),
             )
@@ -283,20 +283,20 @@ impl GpuiOnboardingWindow {
                         &key,
                         "bg",
                         if hl && !selected {
-                            rgba(80, 110, 220, 0.09)
+                            rgba(114, 114, 114, 0.09)
                         } else {
-                            rgba(80, 110, 220, 0.0)
+                            rgba(114, 114, 114, 0.0)
                         },
                         200,
                     );
                     let ring = interact::tween_color(
                         &key,
                         "shadow",
-                        rgba(110, 150, 255, if selected { 0.35 } else { 0.0 }),
+                        rgba(150, 150, 150, if selected { 0.35 } else { 0.0 }),
                         200,
                     );
                     let chevron =
-                        interact::hover_color(&key, "chevron", hex(0x4a5263), hex(0x6d93ff), 200);
+                        interact::hover_color(&key, "chevron", hex(0x4a5263), hex(0x949494), 200);
                     let nudge =
                         interact::tween_value(&key, "nudge", if hl { 3.0 } else { 0.0 }, 200);
                     let row = div()
@@ -313,8 +313,8 @@ impl GpuiOnboardingWindow {
                             if selected {
                                 this.bg(linear_gradient(
                                     90.0,
-                                    linear_color_stop(rgba(60, 90, 200, 0.2), 0.0),
-                                    linear_color_stop(rgba(60, 90, 200, 0.03), 1.0),
+                                    linear_color_stop(rgba(94, 94, 94, 0.2), 0.0),
+                                    linear_color_stop(rgba(94, 94, 94, 0.03), 1.0),
                                 ))
                             } else {
                                 this.bg(flat)
@@ -326,10 +326,10 @@ impl GpuiOnboardingWindow {
                                 gpui::svg()
                                     .path(COORDINATOR_CROWN)
                                     .size(s.px(24.0))
-                                    .text_color(hex(0xdfe4ee))
+                                    .text_color(hex(0xe4e4e4))
                                     .into_any_element()
                             } else {
-                                icon(s, icon_name, 20.0, 1.6, hex(0xdfe4ee)).into_any_element()
+                                icon(s, icon_name, 20.0, 1.6, hex(0xe4e4e4)).into_any_element()
                             },
                         ))
                         .child(
@@ -411,9 +411,9 @@ impl GpuiOnboardingWindow {
             .flex_col()
             .opacity(fade)
             .when(lit, |this| {
-                this.border_color(rgba(125, 162, 255, 0.75)).shadow(vec![
+                this.border_color(rgba(162, 162, 162, 0.75)).shadow(vec![
                     inset_shadow(white(0.07), 0.0, 1.0, 0.0, 0.0, s),
-                    shadow(rgba(60, 100, 255, 0.25), 0.0, 0.0, 40.0, 0.0, s),
+                    shadow(rgba(106, 106, 106, 0.25), 0.0, 0.0, 40.0, 0.0, s),
                 ])
             })
             .child(
@@ -430,7 +430,7 @@ impl GpuiOnboardingWindow {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .child(sans(s, 16.0, 600.0, hex(0xeef1f7)).child(name.to_string()))
+                            .child(sans(s, 16.0, 600.0, hex(0xf1f1f1)).child(name.to_string()))
                             .child(
                                 sans(s, 12.0, 400.0, hex(0x8e97a8))
                                     .mt(s.px(2.0))
@@ -457,11 +457,11 @@ impl GpuiOnboardingWindow {
                             let fresh = *at == cycle.frame;
                             let (color, background, border) = match *class {
                                 "me" => (
-                                    hex(0xeef1f7),
-                                    rgba(60, 90, 200, 0.22),
-                                    rgba(100, 140, 255, 0.3),
+                                    hex(0xf1f1f1),
+                                    rgba(94, 94, 94, 0.22),
+                                    rgba(141, 141, 141, 0.3),
                                 ),
-                                "acc" => (hex(0xaec2ff), white(0.03), rgba(110, 150, 255, 0.3)),
+                                "acc" => (hex(0xc3c3c3), white(0.03), rgba(150, 150, 150, 0.3)),
                                 "ok" => (hex(0x3be3a2), white(0.03), rgba(59, 227, 162, 0.25)),
                                 _ => (hex(0xc9d0dc), white(0.03), white(0.05)),
                             };
@@ -483,7 +483,7 @@ impl GpuiOnboardingWindow {
                                 .when(fresh, |this| {
                                     let glow = glow_once(appeared, now);
                                     this.shadow(vec![shadow(
-                                        rgba(120, 160, 255, 0.9 * glow),
+                                        rgba(159, 159, 159, 0.9 * glow),
                                         0.0,
                                         0.0,
                                         7.0,
@@ -587,7 +587,7 @@ impl GpuiOnboardingWindow {
             s,
             (812.0, 340.0, 200.0, 240.0),
             (
-                icon(s, "chat", 20.0, 1.6, hex(0xdfe4ee)).into_any_element(),
+                icon(s, "chat", 20.0, 1.6, hex(0xe4e4e4)).into_any_element(),
                 "You",
                 "One message".to_string(),
             ),
@@ -612,7 +612,7 @@ impl GpuiOnboardingWindow {
                     gpui::svg()
                         .path(COORDINATOR_CROWN)
                         .size(s.px(24.0))
-                        .text_color(hex(0xdfe4ee))
+                        .text_color(hex(0xe4e4e4))
                         .into_any_element(),
                     "Coordinator",
                     "Plans the work".to_string(),
@@ -662,9 +662,9 @@ impl GpuiOnboardingWindow {
                     .px(s.px(14.0))
                     .opacity(fade * if frame >= *started { 1.0 } else { 0.55 })
                     .when(lit, |this| {
-                        this.border_color(rgba(125, 162, 255, 0.75))
+                        this.border_color(rgba(162, 162, 162, 0.75))
                             .shadow(vec![shadow(
-                                rgba(60, 100, 255, 0.25),
+                                rgba(106, 106, 106, 0.25),
                                 0.0,
                                 0.0,
                                 30.0,
@@ -679,7 +679,7 @@ impl GpuiOnboardingWindow {
                             .gap(s.px(9.0))
                             .child(agent_logo(s, &self.catalog, agent_id, 18.0))
                             .child(
-                                sans(s, 14.0, 600.0, hex(0xeef1f7))
+                                sans(s, 14.0, 600.0, hex(0xf1f1f1))
                                     .flex_1()
                                     .min_w_0()
                                     .whitespace_nowrap()
@@ -771,9 +771,9 @@ impl GpuiOnboardingWindow {
                 .border(s.px(6.0))
                 .border_color(hex(0x1b1e25))
                 .shadow(vec![
-                    shadow(rgba(90, 125, 235, 0.35), 0.0, 0.0, 0.0, 1.0, s),
+                    shadow(rgba(127, 127, 127, 0.35), 0.0, 0.0, 0.0, 1.0, s),
                     shadow(black(0.6), 0.0, 20.0, 60.0, 0.0, s),
-                    shadow(rgba(40, 80, 220, 0.14), 0.0, 0.0, 40.0, 0.0, s),
+                    shadow(rgba(84, 84, 84, 0.14), 0.0, 0.0, 40.0, 0.0, s),
                 ])
                 .overflow_hidden()
                 .child(
@@ -788,7 +788,7 @@ impl GpuiOnboardingWindow {
                         .border_color(white(0.06))
                         .child(lights(s, true).mr(s.px(8.0)))
                         .child(ghostex_logo(s, 18.0, false))
-                        .child(sans(s, 13.0, 700.0, hex(0xeef1f7)).child("orbit-api")),
+                        .child(sans(s, 13.0, 700.0, hex(0xf1f1f1)).child("orbit-api")),
                 )
                 .child(
                     div()
@@ -818,7 +818,7 @@ impl GpuiOnboardingWindow {
                                 })
                                 .child(agent_logo(s, &self.catalog, id, 16.0))
                                 .child(
-                                    mono(s, 12.5, 400.0, hex(0xeef1f7))
+                                    mono(s, 12.5, 400.0, hex(0xf1f1f1))
                                         .flex_1()
                                         .child(name.to_string()),
                                 )
@@ -832,7 +832,7 @@ impl GpuiOnboardingWindow {
                                 ))
                         }))
                         .child(
-                            sans(s, 13.0, 400.0, hex(0xdfe4ee))
+                            sans(s, 13.0, 400.0, hex(0xe4e4e4))
                                 .mt(s.px(4.0))
                                 .min_h(s.px(40.0))
                                 .flex()
@@ -971,7 +971,7 @@ impl GpuiOnboardingWindow {
                         .bg(white(0.035))
                         .child(agent_logo(s, &self.catalog, id, 13.0))
                         .child(
-                            mono(s, 9.5, 400.0, hex(0xeef1f7))
+                            mono(s, 9.5, 400.0, hex(0xf1f1f1))
                                 .flex_1()
                                 .min_w_0()
                                 .overflow_hidden()
@@ -996,7 +996,7 @@ impl GpuiOnboardingWindow {
                     s,
                     11.0,
                     400.0,
-                    if me { hex(0xeef1f7) } else { hex(0xdfe4ee) },
+                    if me { hex(0xf1f1f1) } else { hex(0xe4e4e4) },
                 )
                 .line_height(s.px(11.0 * 1.4))
                 .relative()
@@ -1009,9 +1009,9 @@ impl GpuiOnboardingWindow {
                 .map(|this| {
                     if me {
                         this.self_end()
-                            .bg(rgba(60, 90, 200, 0.3))
+                            .bg(rgba(94, 94, 94, 0.3))
                             .border_1()
-                            .border_color(rgba(100, 140, 255, 0.3))
+                            .border_color(rgba(141, 141, 141, 0.3))
                     } else {
                         this.bg(white(0.05))
                     }
@@ -1019,14 +1019,14 @@ impl GpuiOnboardingWindow {
                 .child(text.to_string())
             };
             let quick = |text: &str, class: &str| {
-                sans(s, 10.0, 400.0, hex(0xc9d6ff))
+                sans(s, 10.0, 400.0, hex(0xd7d7d7))
                     .py(s.px(5.0))
                     .px(s.px(8.0))
                     .rounded(s.px(ONBOARDING_RADIUS_SMALL))
                     .border_1()
-                    .border_color(rgba(110, 150, 255, 0.4))
-                    .when(class == "tap", |this| this.bg(rgba(60, 90, 200, 0.55)))
-                    .when(class == "picked", |this| this.bg(rgba(60, 90, 200, 0.3)))
+                    .border_color(rgba(150, 150, 150, 0.4))
+                    .when(class == "tap", |this| this.bg(rgba(94, 94, 94, 0.55)))
+                    .when(class == "picked", |this| this.bg(rgba(94, 94, 94, 0.3)))
                     .child(text.to_string())
             };
             div()
@@ -1087,7 +1087,7 @@ impl GpuiOnboardingWindow {
             .bg(hex(0x05070c))
             .shadow(vec![
                 shadow(black(0.6), 0.0, 20.0, 60.0, 0.0, s),
-                shadow(rgba(40, 80, 220, 0.16), 0.0, 0.0, 40.0, 0.0, s),
+                shadow(rgba(84, 84, 84, 0.16), 0.0, 0.0, 40.0, 0.0, s),
             ])
             .overflow_hidden()
             .child(
@@ -1109,7 +1109,7 @@ impl GpuiOnboardingWindow {
                     .px(s.px(14.0))
                     .pb(s.px(10.0))
                     .child(ghostex_logo(s, 16.0, false))
-                    .child(sans(s, 13.0, 600.0, hex(0xeef1f7)).child(ghostex_i18n::tr("Ghostex"))),
+                    .child(sans(s, 13.0, 600.0, hex(0xf1f1f1)).child(ghostex_i18n::tr("Ghostex"))),
             )
             .child(body)
             .children(banner)
@@ -1127,7 +1127,7 @@ fn glass_card(s: S) -> Div {
             linear_color_stop(rgba(7, 10, 21, 0.88), 1.0),
         ))
         .border_1()
-        .border_color(rgba(88, 124, 235, 0.26))
+        .border_color(rgba(126, 126, 126, 0.26))
         .shadow(vec![inset_shadow(white(0.05), 0.0, 1.0, 0.0, 0.0, s)])
 }
 

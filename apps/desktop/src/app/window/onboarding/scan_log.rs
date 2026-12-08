@@ -262,10 +262,10 @@ impl GpuiOnboardingWindow {
                         .rounded(s.px(4.0))
                         .bg(linear_gradient(
                             90.0,
-                            linear_color_stop(rgba(60, 90, 200, 0.24), 0.0),
-                            linear_color_stop(rgba(60, 90, 200, 0.0), 0.8),
+                            linear_color_stop(rgba(94, 94, 94, 0.24), 0.0),
+                            linear_color_stop(rgba(94, 94, 94, 0.0), 0.8),
                         ))
-                        .shadow(vec![inset_shadow(hex(0x4b73ff), 2.0, 0.0, 0.0, 0.0, s)])
+                        .shadow(vec![inset_shadow(hex(0x777777), 2.0, 0.0, 0.0, 0.0, s)])
                 })
                 .child(
                     div()
@@ -297,7 +297,7 @@ impl GpuiOnboardingWindow {
         });
         let extra_lines = self.agents_panel.extras.iter().map(|extra| {
             let color = match extra.tone {
-                ExtraTone::Acc => hex(0x8fabff),
+                ExtraTone::Acc => hex(0xacacac),
                 ExtraTone::Ok => hex(0x3be3a2),
                 ExtraTone::Wait => hex(0xffc46b),
             };
@@ -335,7 +335,7 @@ impl GpuiOnboardingWindow {
             .h(s.px(586.0))
             .py(s.px(20.0))
             .px(s.px(24.0))
-            .border_color(rgba(90, 125, 235, 0.25))
+            .border_color(rgba(127, 127, 127, 0.25))
             .bg(linear_gradient(
                 180.0,
                 linear_color_stop(rgba(10, 14, 28, 0.86), 0.0),
@@ -355,7 +355,7 @@ impl GpuiOnboardingWindow {
                             .font_family(super::fonts::PLEX_MONO_MEDIUM)
                             .text_size(s.px(17.0))
                             .font_weight(gpui::FontWeight(500.0))
-                            .text_color(hex(0xeef1f7))
+                            .text_color(hex(0xf1f1f1))
                             .child(ghostex_i18n::tr("Looking for agents")),
                     )
                     .child(
@@ -387,7 +387,7 @@ impl GpuiOnboardingWindow {
                             "scan-rescan",
                             "color",
                             if rescan_enabled {
-                                hex(0xdfe4ee)
+                                hex(0xe4e4e4)
                             } else {
                                 hex(0x7c8598)
                             },

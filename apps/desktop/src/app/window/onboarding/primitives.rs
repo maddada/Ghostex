@@ -123,7 +123,7 @@ pub(crate) fn nm(s: S, size: f32, weight: f32) -> Div {
         .text_size(s.px(size))
         .font_weight(FontWeight(weight))
         .line_height(s.px(size * 1.25))
-        .text_color(hex(0xeef1f7))
+        .text_color(hex(0xf1f1f1))
 }
 
 /// `.ss`: the secondary line under a name.
@@ -197,7 +197,7 @@ pub(crate) fn ghostex_logo(s: S, logo_size: f32, glow: bool) -> AnyElement {
             .flex_none()
             .rounded(s.px(logo_size * 0.24))
             .shadow(vec![shadow(
-                rgba(60, 110, 255, 0.55),
+                rgba(112, 112, 112, 0.55),
                 0.0,
                 0.0,
                 16.0,
@@ -223,14 +223,14 @@ pub(crate) fn agent_logo(
         return other_agents_cluster(s, catalog, logo_size);
     }
     if agent_id == "terminal" {
-        return icon(s, "terminal", logo_size, 1.6, hex(0xf1f4f9)).into_any_element();
+        return icon(s, "terminal", logo_size, 1.6, hex(0xf4f4f4)).into_any_element();
     }
     let Some(icon_id) = catalog
         .iter()
         .find(|agent| agent.agent_id == agent_id)
         .map(|agent| agent.icon.clone())
     else {
-        return icon(s, "sparkle", logo_size, 1.6, hex(0xf1f4f9)).into_any_element();
+        return icon(s, "sparkle", logo_size, 1.6, hex(0xf4f4f4)).into_any_element();
     };
     let path = SharedString::from(format!("agent-icons/{icon_id}.svg"));
     if icon_id == "omp" {
@@ -370,7 +370,7 @@ pub(crate) fn toggle(
         &id,
         "border",
         if on {
-            rgba(140, 170, 255, 0.55)
+            rgba(171, 171, 171, 0.55)
         } else {
             white(0.08)
         },
@@ -380,9 +380,9 @@ pub(crate) fn toggle(
         &id,
         "shadow",
         if on {
-            rgba(50, 90, 240, 0.32)
+            rgba(95, 95, 95, 0.32)
         } else {
-            rgba(50, 90, 240, 0.0)
+            rgba(95, 95, 95, 0.0)
         },
         200,
     );
@@ -405,8 +405,8 @@ pub(crate) fn toggle(
             if on {
                 this.bg(linear_gradient(
                     180.0,
-                    linear_color_stop(hex(0x2d5ae8), 0.0),
-                    linear_color_stop(hex(0x1f44c6), 1.0),
+                    linear_color_stop(hex(0x5d5d5d), 0.0),
+                    linear_color_stop(hex(0x484848), 1.0),
                 ))
             } else {
                 this.bg(flat)
@@ -421,7 +421,7 @@ pub(crate) fn toggle(
                 .left(s.px(left))
                 .size(s.px(knob))
                 .rounded_full()
-                .bg(hex(0xf4f6fa))
+                .bg(hex(0xf6f6f6))
                 .shadow(vec![shadow(black(0.4), 0.0, 1.0, 3.0, 0.0, s)]),
         )
 }
@@ -452,7 +452,7 @@ pub(crate) fn cta(
     // `transition: filter 0.2s, border-color 0.2s, background 0.2s`; the arrow's `transform 0.2s`.
     let hover = !disabled && hovered(&id);
     let (bg, border) = match (filled, hover) {
-        (true, false) => (hex(0x3c4570), white(0.14)),
+        (true, false) => (hex(0x474747), white(0.14)),
         (true, true) => (hex(0x485282), white(0.22)),
         // The secondary call to action is a neutral white wash, never an outline
         // (CDXC:AppModal 2026-10-14 on `neutral_button_fills`).
@@ -580,9 +580,9 @@ pub(crate) fn eyebrow(s: S, x: f32, y: f32, width: Option<f32>, text: &str) -> D
                 .size(s.px(8.0))
                 .flex_none()
                 .rounded_full()
-                .bg(hex(0x2849b8))
+                .bg(hex(0x4c4c4c))
                 .shadow(vec![shadow(
-                    rgba(60, 100, 255, 0.55),
+                    rgba(106, 106, 106, 0.55),
                     0.0,
                     0.0,
                     8.0,
@@ -622,7 +622,7 @@ pub(crate) fn heading(
             font,
             font,
             -0.04,
-            hex(0xf3f5f9),
+            hex(0xf5f5f5),
         )
     };
     abs(s, x, y, Some(width), None)
@@ -632,9 +632,9 @@ pub(crate) fn heading(
         .child(line(line1))
         .when_some(line2, |this, line2| {
             this.child(line(line2).gradient(vec![
-                (0.0, hex(0xd5ddff)),
-                (0.55, hex(0xaebff5)),
-                (1.0, hex(0x93a9ee)),
+                (0.0, hex(0xdedede)),
+                (0.55, hex(0xc0c0c0)),
+                (1.0, hex(0xaaaaaa)),
             ]))
         })
 }
@@ -670,7 +670,7 @@ pub(crate) fn glass(s: S) -> Div {
             linear_color_stop(rgba(11, 13, 19, 0.74), 1.0),
         ))
         .border_1()
-        .border_color(rgba(150, 165, 205, 0.12))
+        .border_color(rgba(165, 165, 165, 0.12))
         .rounded(s.px(ONBOARDING_RADIUS_PANEL))
         .shadow(vec![inset_shadow(white(0.045), 0.0, 1.0, 0.0, 0.0, s)])
 }
@@ -728,9 +728,9 @@ pub(crate) fn status_pill(
             rgba(59, 227, 162, 0.3),
         ),
         PillKind::Done => (
-            hex(0x9ec2ff),
-            rgba(80, 120, 255, 0.1),
-            rgba(110, 150, 255, 0.35),
+            hex(0xbebebe),
+            rgba(123, 123, 123, 0.1),
+            rgba(150, 150, 150, 0.35),
         ),
         PillKind::Idle => (hex(0x7c8598), white(0.03), white(0.08)),
         PillKind::Need => (
@@ -846,11 +846,11 @@ pub(crate) fn detpill(
 ) -> Div {
     let (color, border, background) = match tone {
         DetTone::Detected => (
-            hex(0x3f63cf),
-            rgba(63, 99, 207, 0.24),
-            rgba(40, 70, 160, 0.07),
+            hex(0x656565),
+            rgba(101, 101, 101, 0.24),
+            rgba(71, 71, 71, 0.07),
         ),
-        DetTone::Wait => (hex(0x6b7383), white(0.08), rgba(40, 70, 160, 0.07)),
+        DetTone::Wait => (hex(0x6b7383), white(0.08), rgba(71, 71, 71, 0.07)),
         DetTone::On => (
             hex(0x3be3a2),
             rgba(59, 227, 162, 0.4),
@@ -900,9 +900,9 @@ pub(crate) fn install_button(
         &id,
         "border",
         if hover {
-            rgba(150, 180, 255, 0.7)
+            rgba(180, 180, 180, 0.7)
         } else {
-            rgba(110, 150, 255, 0.45)
+            rgba(150, 150, 150, 0.45)
         },
         200,
     );
@@ -910,9 +910,9 @@ pub(crate) fn install_button(
         &id,
         "bg",
         if hover {
-            rgba(60, 90, 200, 0.24)
+            rgba(94, 94, 94, 0.24)
         } else {
-            rgba(60, 90, 200, 0.14)
+            rgba(94, 94, 94, 0.14)
         },
         200,
     );
@@ -934,11 +934,11 @@ pub(crate) fn install_button(
         .font_weight(FontWeight(500.0))
         .text_size(s.px(font))
         .line_height(s.px(font * LH_DM_SANS))
-        .text_color(hex(0xeef1f7))
+        .text_color(hex(0xf1f1f1))
         .whitespace_nowrap()
         .when(!disabled, |this| this.cursor_pointer())
         .when(disabled, |this| this.opacity(0.5))
-        .child(icon(s, icon_name, icon_size, 2.0, hex(0xeef1f7)))
+        .child(icon(s, icon_name, icon_size, 2.0, hex(0xf1f1f1)))
         .child(text.to_string())
 }
 
@@ -967,7 +967,7 @@ pub(crate) fn guide_button(s: S, id: impl Into<SharedString>) -> Stateful<Div> {
         .font_weight(FontWeight(500.0))
         .text_size(s.px(15.0))
         .line_height(s.px(15.0 * LH_DM_SANS))
-        .text_color(hex(0xeef1f7))
+        .text_color(hex(0xf1f1f1))
         .whitespace_nowrap()
         .cursor_pointer()
         .child(ghostex_i18n::tr("Install guide"))

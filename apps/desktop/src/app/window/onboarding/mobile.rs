@@ -141,7 +141,7 @@ impl GpuiOnboardingWindow {
                             icon_name,
                             20.0,
                             1.6,
-                            hex(0xdfe4ee),
+                            hex(0xe4e4e4),
                         )))
                         .child(
                             div()
@@ -206,12 +206,12 @@ impl GpuiOnboardingWindow {
                     sans(s, 15.5, 400.0, hex(0xaeb6c4)).child(ghostex_i18n::tr("Anytime later: ")),
                 )
                 .child(
-                    sans(s, 15.5, 600.0, hex(0xeef1f7))
+                    sans(s, 15.5, 600.0, hex(0xf1f1f1))
                         .child(ghostex_i18n::tr("Ghostex menu → Connect a Phone")),
                 )
                 .child(sans(s, 15.5, 400.0, hex(0xaeb6c4)).child(", or "))
                 .child(
-                    sans(s, 15.5, 600.0, hex(0xeef1f7))
+                    sans(s, 15.5, 600.0, hex(0xf1f1f1))
                         .child(ghostex_i18n::tr("Settings → Remote")),
                 )
                 .child(sans(s, 15.5, 400.0, hex(0xaeb6c4)).child("."))
@@ -317,7 +317,7 @@ impl GpuiOnboardingWindow {
                 .items_center()
                 .gap(s.px(14.0))
                 .px(s.px(16.0))
-                .child(ibox(s, 40.0, 10.0).child(icon(s, icon_name, 19.0, 1.6, hex(0xdfe4ee))))
+                .child(ibox(s, 40.0, 10.0).child(icon(s, icon_name, 19.0, 1.6, hex(0xe4e4e4))))
                 .child(
                     div()
                         .min_w_0()
@@ -387,7 +387,7 @@ impl GpuiOnboardingWindow {
                     "Holds your sessions",
                 ))
                 .shadow(vec![shadow(
-                    rgba(60, 100, 255, 0.22),
+                    rgba(106, 106, 106, 0.22),
                     0.0,
                     0.0,
                     30.0,
@@ -403,10 +403,10 @@ impl GpuiOnboardingWindow {
 fn lit_card(card: Div) -> Div {
     card.bg(linear_gradient(
         90.0,
-        linear_color_stop(rgba(60, 90, 200, 0.26), 0.0),
-        linear_color_stop(rgba(60, 90, 200, 0.1), 1.0),
+        linear_color_stop(rgba(94, 94, 94, 0.26), 0.0),
+        linear_color_stop(rgba(94, 94, 94, 0.1), 1.0),
     ))
-    .border_color(rgba(110, 140, 240, 0.45))
+    .border_color(rgba(142, 142, 142, 0.45))
 }
 
 /// "How they connect": Easy Connect, lit as the default, and Tailscale beside it.
@@ -429,15 +429,15 @@ fn render_connect_ways(s: S) -> Vec<AnyElement> {
                     .flex()
                     .items_center()
                     .gap(s.px(12.0))
-                    .child(icon(s, icon_name, 22.0, 1.6, hex(0xdfe4ee)))
-                    .child(sans(s, 18.0, 600.0, hex(0xeef1f7)).child(name.to_string()))
+                    .child(icon(s, icon_name, 22.0, 1.6, hex(0xe4e4e4)))
+                    .child(sans(s, 18.0, 600.0, hex(0xf1f1f1)).child(name.to_string()))
                     .child(div().flex_1())
                     .child(
                         sans(
                             s,
                             11.5,
                             500.0,
-                            if lit { hex(0x9db4ff) } else { hex(0xaeb6c4) },
+                            if lit { hex(0xb6b6b6) } else { hex(0xaeb6c4) },
                         )
                         .h(s.px(24.0))
                         .px(s.px(9.0))
@@ -446,7 +446,7 @@ fn render_connect_ways(s: S) -> Vec<AnyElement> {
                         .rounded(s.px(ONBOARDING_RADIUS_SMALL))
                         .border_1()
                         .border_color(if lit {
-                            rgba(110, 150, 255, 0.4)
+                            rgba(150, 150, 150, 0.4)
                         } else {
                             white(0.12)
                         })
@@ -543,7 +543,7 @@ fn paint_dashed_curve(
         )
     };
     let to_px = |(x, y): (f32, f32)| gpui::point(origin.x + s.px(x), origin.y + s.px(y));
-    let color = rgba(109, 147, 255, 0.55);
+    let color = rgba(148, 148, 148, 0.55);
     let mut travelled = flow % (DASH * 2.0);
     let mut previous = at(0.0);
     for step in 1..=STEPS {

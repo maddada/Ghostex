@@ -1194,7 +1194,7 @@ impl GpuiOnboardingWindow {
                     17.0,
                     17.0,
                     0.04,
-                    hex(0xeef1f7),
+                    hex(0xf1f1f1),
                 ))
                 .child(tracked_text(
                     s,
@@ -1224,7 +1224,7 @@ impl GpuiOnboardingWindow {
                 let color = interact::hover_color(
                     "onboarding-back",
                     "color",
-                    hex(0xdfe4ee),
+                    hex(0xe4e4e4),
                     gpui::white(),
                     interact::BUTTON_MS,
                 );
@@ -1291,7 +1291,7 @@ impl GpuiOnboardingWindow {
             .children(panels.iter().copied().enumerate().map(|(index, panel)| {
                 let key = format!("onboarding-dot-{index}");
                 let state = if panel == self.panel {
-                    hex(0x8c98c2)
+                    hex(0x999999)
                 } else if panel < self.panel {
                     hex(0x565e72)
                 } else {
@@ -1362,7 +1362,7 @@ impl GpuiOnboardingWindow {
                     .rounded(s.px(10.0))
                     .bg(rgba(14, 18, 30, 0.96))
                     .border_1()
-                    .border_color(rgba(100, 140, 255, 0.35))
+                    .border_color(rgba(141, 141, 141, 0.35))
                     .shadow(vec![shadow(black(0.45), 0.0, 12.0, 30.0, 0.0, s)])
                     .max_w(s.px(820.0))
                     .when(toast.warning, |this| {
@@ -1374,7 +1374,7 @@ impl GpuiOnboardingWindow {
                         icon(s, "checkCircle", 15.0, 1.6, hex(0x3be3a2))
                     })
                     .child(
-                        sans(s, 13.5, 400.0, hex(0xeef1f7))
+                        sans(s, 13.5, 400.0, hex(0xf1f1f1))
                             .min_w_0()
                             .child(toast.message.clone()),
                     ),
@@ -1508,7 +1508,7 @@ impl Render for GpuiOnboardingWindow {
             .overflow_hidden()
             .bg(hex(0x040507))
             .font_family(fonts::dm_sans())
-            .text_color(hex(0xeef1f7))
+            .text_color(hex(0xf1f1f1))
             .child(
                 div()
                     .absolute()

@@ -50,7 +50,7 @@ impl GpuiOnboardingWindow {
                         .flex_col()
                         .gap(s.px(3.0))
                         .child(
-                            sans(s, 14.5, 600.0, hex(0xeef1f7))
+                            sans(s, 14.5, 600.0, hex(0xf1f1f1))
                                 .line_height(s.px(19.0))
                                 .child(ghostex_i18n::tr(
                                     "Agents keep running when you close the window",

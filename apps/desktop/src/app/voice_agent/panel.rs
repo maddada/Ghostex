@@ -138,17 +138,19 @@ impl PanelColors {
     }
 }
 
-/// The state's colour dot: green while it listens, blue while you talk, amber while it works,
-/// violet while it speaks.
-fn state_color(state: &str) -> Hsla {
+/// The state's dot: full text colour while someone talks, dimmer while it listens or works, grey
+/// otherwise.
+///
+/// CDXC:DesignSystem 2026-12-09 DECISION: User picked "Glow and colour: tone these down?" on the UI
+/// consistency page ("Voice panel: green dot, blue button, red button at once → red only"): the
+/// state dot, the hold-to-talk button and the Space keycap are neutral, so Hang up's red is the
+/// panel's only colour besides a muted microphone. The state's words say which state it is.
+fn state_color(state: &str, colors: &PanelColors) -> Hsla {
     match state {
-        "listening" => rgba(0x4ade80ff),
-        "userSpeaking" => rgba(0x38bdf8ff),
-        "thinking" | "toolRunning" => rgba(0xfbbf24ff),
-        "speaking" => rgba(0xa78bfaff),
-        _ => rgba(0x9ca3afff),
+        "userSpeaking" | "speaking" => colors.text,
+        "listening" | "thinking" | "toolRunning" => colors.text.opacity(0.6),
+        _ => colors.muted,
     }
-    .into()
 }
 
 /// What the panel draws, copied out of the app and pushed into the window.
@@ -988,7 +990,7 @@ impl VoicePanelWindow {
             let color = if snapshot.muted {
                 colors.muted
             } else {
-                state_color(&snapshot.state)
+                state_color(&snapshot.state, colors)
             };
             div()
                 .size(px(9.0))

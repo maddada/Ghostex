@@ -76,13 +76,19 @@ pub(crate) fn hold_button(
     colors: ControlColors,
     on_press: impl Fn(&mut Window, &mut App) + 'static,
 ) -> AnyElement {
-    let blue: Hsla = rgba(0x2563ebff).into();
+    // Neutral like the app's primary buttons (CDXC:DesignSystem 2026-12-09 on panel.rs
+    // `state_color`): the ink at the primary fill, one hover wash brighter, pressed while held.
+    let wash = crate::app::window::native_modal_kit::UI_HOVER_WASH_ALPHA;
     let (fill, hover, foreground): (Hsla, Hsla, Hsla) = match look {
-        HoldLook::Ready => (blue, rgba(0x3b82f6ff).into(), gpui::white()),
+        HoldLook::Ready => (
+            colors.ink.opacity(0.2),
+            colors.ink.opacity(0.2 + wash),
+            colors.text,
+        ),
         HoldLook::Held => (
-            rgba(0x38bdf8ff).into(),
-            rgba(0x38bdf8ff).into(),
-            rgba(0x0b1220ff).into(),
+            colors.ink.opacity(0.32),
+            colors.ink.opacity(0.32),
+            colors.text,
         ),
         HoldLook::Unavailable => (colors.raised, colors.raised, colors.muted.opacity(0.7)),
     };
@@ -106,15 +112,7 @@ pub(crate) fn hold_button(
             this.border_1().border_color(colors.border)
         })
         .when(held, |this| {
-            this.border_2()
-                .border_color(rgba(0x38bdf866))
-                .shadow(vec![gpui::BoxShadow {
-                    color: rgba(0x38bdf840).into(),
-                    offset: gpui::point(px(0.0), px(0.0)),
-                    blur_radius: px(8.0),
-                    spread_radius: px(2.0),
-                    inset: false,
-                }])
+            this.border_2().border_color(colors.ink.opacity(0.24))
         })
         .hover(move |this| this.bg(hover))
         .tooltip(move |window, cx| {
@@ -230,7 +228,6 @@ pub(crate) fn toggle_button(
 
 /// The header's key hint: "Space" while Space would hold Talk, lit while it is held.
 pub(crate) fn keycap(text: &'static str, lit: bool, colors: ControlColors) -> AnyElement {
-    let blue: Hsla = rgba(0x38bdf8ff).into();
     div()
         .flex_none()
         .h(px(16.0))
@@ -241,14 +238,14 @@ pub(crate) fn keycap(text: &'static str, lit: bool, colors: ControlColors) -> An
         .border_1()
         .border_b_2()
         .border_color(if lit {
-            blue.opacity(0.7)
+            colors.text.opacity(0.7)
         } else {
             colors.border
         })
-        .when(lit, |this| this.bg(blue.opacity(0.12)))
+        .when(lit, |this| this.bg(colors.ink.opacity(0.12)))
         .text_size(px(10.5))
         .font_weight(gpui::FontWeight::MEDIUM)
-        .text_color(if lit { blue } else { colors.muted })
+        .text_color(if lit { colors.text } else { colors.muted })
         .child(text)
         .into_any_element()
 }

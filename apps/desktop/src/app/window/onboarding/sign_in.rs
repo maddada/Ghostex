@@ -493,7 +493,7 @@ impl GpuiOnboardingWindow {
             .gap(s.px(16.0))
             .child(div().flex_none().child(lead))
             .child(
-                sans(s, 14.5, 400.0, hex(0xdfe4ee))
+                sans(s, 14.5, 400.0, hex(0xe4e4e4))
                     .flex_1()
                     .min_w_0()
                     .line_height(s.px(14.5 * 1.4))
@@ -613,7 +613,7 @@ impl GpuiOnboardingWindow {
                                     .w_full()
                                     .p_0()
                                     .text_size(s.px(14.0))
-                                    .text_color(hex(0xeef1f7))
+                                    .text_color(hex(0xf1f1f1))
                                     .placeholder_color(white(0.4))
                                     .caret_color(gpui::white()),
                             ),
