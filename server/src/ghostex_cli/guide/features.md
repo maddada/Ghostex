@@ -1945,6 +1945,9 @@ you can still edit before pressing Rename. It uses the Title Generation Agent
 Antigravity is not offered as the Title Generation Agent (titles and Catch Me Up),
 since `agy -p` would run outside a chat on your Google account; a saved
 Antigravity pick uses Claude.
+If the agent picked as Title Generation Agent is switched off in Settings >
+Agents, its menu reads "Unavailable (<agent>)" with a hint; switch the agent
+back on or pick another one.
 In a Hermes chat, `/rename <name>` is sent as Hermes' own `/title <name>`.
 A renamed agent session shows its new name right away, on the computer and the
 phone, while the agent saves it. If the agent has not taken the name within 8
