@@ -8286,7 +8286,7 @@ agents, a connection from either side is enough.
   and your playbook overrides), Agents, Skills
   and Accounts are off by default. Agents keeps which agents are on in
   Settings > Agents, their names, commands and flags, and their order; an
-  agent a computer doesn't have shows Not installed here with Install CLI, and
+  agent a computer doesn't have shows Not installed here with Install, and
   Install all missing installs them all (nothing installs until you click).
   Skills keeps your own skills in `~/.agents/skills` and the Ghostex skill if
   you installed it; a skill over 512 KB stays on its computer, and a skill
