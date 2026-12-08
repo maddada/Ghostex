@@ -401,6 +401,19 @@ pub(crate) fn uninstall_cef_component() -> Result<bool, String> {
     store.uninstall(CEF_COMPONENT, &current.version)
 }
 
+/// Settings > Browser's Uninstall: removes every version of the CEF component the store holds (an
+/// older one an app update left behind too), the whole folder a person would delete by hand
+/// (GitHub #1387, CDXC:CefRuntime 2026-12-08 in app/helpers/web_runtime_removed.rs).
+pub(crate) fn remove_cef_component_fully() -> Result<bool, String> {
+    let removed = uninstall_cef_component()?;
+    let folder = crate::component_store::component_store_root()?.join(CEF_COMPONENT);
+    match std::fs::remove_dir_all(&folder) {
+        Ok(()) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(removed),
+        Err(error) => Err(format!("The web runtime could not be removed: {error}")),
+    }
+}
+
 /// Whether this app carries its own CEF runtime next to the executable (development builds and
 /// bundles made without on-demand components), which Uninstall cannot remove.
 pub(crate) fn cef_runtime_is_bundled() -> bool {

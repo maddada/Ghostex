@@ -545,6 +545,34 @@ impl ExtensionsTab {
         self.tab_shown(page_tabs::PageTab::of_category(category), cx)
     }
 
+    /// Whether the user has the built-in browser (the Chromium runtime) uninstalled, read from the
+    /// runtime's row of the component status (plugins_modal.rs).
+    pub(crate) fn built_in_browser_removed(&self, cx: &App) -> bool {
+        self.store
+            .read(cx)
+            .host_payload("pluginSettingsStatus")
+            .and_then(|status| status["plugins"].as_array())
+            .and_then(|plugins| plugins.iter().find(|plugin| plugin["id"] == "cef"))
+            .is_some_and(|runtime| runtime["removed"].as_bool() == Some(true))
+    }
+
+    /// Whether installing catalog entry `name` is refused because it needs the uninstalled
+    /// built-in browser (CDXC:CefRuntime 2026-12-08 in app/helpers/web_runtime_removed.rs). An
+    /// update of an extension already installed is not.
+    pub(crate) fn install_needs_removed_browser(&self, name: &str, cx: &App) -> bool {
+        self.browser.installed_extension(name).is_none()
+            && self.built_in_browser_removed(cx)
+            && self
+                .browser
+                .catalog_entry(name)
+                .is_some_and(|entry| data::needs_built_in_browser(&entry.raw))
+    }
+
+    /// Installs the built-in browser again (the store's button beside the reason above).
+    pub(crate) fn install_built_in_browser(&mut self, cx: &mut Context<Self>) {
+        self.reinstall_plugin("cef", cx);
+    }
+
     /// Opens the install consent for a catalog entry.
     pub(crate) fn open_consent(
         &mut self,
@@ -552,6 +580,9 @@ impl ExtensionsTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.install_needs_removed_browser(&name, cx) {
+            return;
+        }
         self.browser.consent = Some(name);
         self.browser.consent_skill = false;
         self.consent_focus.focus(window, cx);

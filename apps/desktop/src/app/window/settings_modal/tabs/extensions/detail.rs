@@ -977,6 +977,7 @@ impl ExtensionsTab {
                     .into_any_element(),
             );
         }
+        let blocked = self.install_needs_removed_browser(&name, cx);
         let install = {
             let name = name.clone();
             settings_sized_button(
@@ -987,13 +988,42 @@ impl ExtensionsTab {
                 None,
                 SizedButtonVariant::Outline,
                 SizedButtonSize::Sm,
-                installed_version.is_some() && !update_available,
+                (installed_version.is_some() && !update_available) || blocked,
                 None,
                 move |page: &mut Self, window, cx| page.open_consent(name.clone(), window, cx),
                 cx,
             )
         };
-        let aside = vec![
+        // The extension draws web views and the user uninstalled the built-in browser: one line
+        // why, and the button that installs the browser again (CDXC:CefRuntime 2026-12-08 in
+        // app/helpers/web_runtime_removed.rs).
+        let browser_needed = blocked.then(|| {
+            v_flex()
+                .w_full()
+                .gap(px(8.0))
+                .child(
+                    div()
+                        .text_size(px(13.0))
+                        .line_height(px(18.0))
+                        .text_color(hsla(p.muted))
+                        .child(ghostex_i18n::tr(super::data::NEEDS_BUILT_IN_BROWSER_REASON)),
+                )
+                .child(div().flex().child(settings_sized_button(
+                    p,
+                    "extension-store-install-browser",
+                    "Install built-in browser",
+                    Some("modals/settings/download.svg"),
+                    None,
+                    SizedButtonVariant::Outline,
+                    SizedButtonSize::Sm,
+                    false,
+                    None,
+                    |page: &mut Self, _window, cx| page.install_built_in_browser(cx),
+                    cx,
+                )))
+                .into_any_element()
+        });
+        let mut aside = vec![
             v_flex()
                 .w_full()
                 .gap(px(10.0))
@@ -1009,6 +1039,7 @@ impl ExtensionsTab {
             Self::permissions_section(p, &entry.permissions()),
             div().flex().child(install).into_any_element(),
         ];
+        aside.extend(browser_needed);
         let columns = self.detail_columns(main, aside, 24.0, window);
         v_flex()
             .w_full()

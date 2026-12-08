@@ -58,7 +58,7 @@ pub(crate) fn web_runtime() -> Section {
         "browserRuntime",
         "Web runtime",
         vec![
-            row("webRuntime", "Chromium runtime (CEF)", "The web runtime (Chromium) behind the Browser, the VS Code view, website and extension views, Live pages and HTML files in Files. Ghostex installs it and keeps it up to date on its own; Reinstall downloads a clean copy."),
+            row("webRuntime", "Chromium runtime (CEF)", "The web runtime (Chromium) behind the Browser, the VS Code view, website and extension views, Live pages and HTML files in Files. Ghostex installs it and keeps it up to date on its own; Reinstall downloads a clean copy. Uninstall removes it and its saved data to free the space: links and Live pages then open in your default browser, and extensions with web views can't be installed until you install it again."),
         ],
     )
 }

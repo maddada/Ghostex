@@ -1,6 +1,7 @@
-//! Starting, installing and retrying the web runtime (CEF) for this process. The state these
-//! update, and the user decision behind it, live in app/helpers/web_runtime.rs
-//! (CDXC:CefRuntime 2026-12-03).
+//! Starting, installing, retrying and uninstalling the web runtime (CEF) for this process. The
+//! state these update, and the user decisions behind it, live in app/helpers/web_runtime.rs
+//! (CDXC:CefRuntime 2026-12-03) and app/helpers/web_runtime_removed.rs (CDXC:CefRuntime
+//! 2026-12-08).
 
 use futures::StreamExt as _;
 use futures::channel::mpsc;
@@ -9,6 +10,7 @@ use crate::app::helpers::web_runtime::*;
 use crate::app::helpers::web_runtime_pending::{
     PendingWebRuntimeChange, cancel_pending_web_runtime_change, mark_pending_web_runtime_change,
 };
+use crate::app::helpers::web_runtime_removed::{set_web_runtime_removed, web_runtime_removed};
 use crate::app::model::*;
 use crate::component_store::ComponentStoreProgressPhase;
 use crate::*;
@@ -164,6 +166,11 @@ impl GhostexGpuiApp {
             return;
         }
         set_web_runtime_start_failed(false);
+        // Installing is the user taking the uninstall back (CDXC:CefRuntime 2026-12-08 in
+        // app/helpers/web_runtime_removed.rs).
+        if let Err(message) = set_web_runtime_removed(false) {
+            self.plugin_settings_action_errors.insert("cef", message);
+        }
         // CDXC:CefRuntime 2026-09-28 WHY: Windows keeps a loaded DLL's file locked, so replacing the component under a running Chromium fails halfway and leaves no runtime for the next start. The next launch swaps it instead (app/helpers/web_runtime_pending.rs).
         if started && cfg!(target_os = "windows") {
             if let Err(message) =
@@ -335,7 +342,8 @@ impl GhostexGpuiApp {
             cx.background_executor().timer(delay).await;
             WEB_RUNTIME_RETRY_WAITING.store(false, Ordering::Relaxed);
             let _ = this.update(cx, |this, cx| {
-                if web_runtime_state() == WebRuntimeState::NotInstalled {
+                // Not after the user uninstalled it while the retry waited.
+                if web_runtime_state() == WebRuntimeState::NotInstalled && !web_runtime_removed() {
                     this.install_web_runtime(false, cx);
                 }
             });
@@ -385,13 +393,74 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// Plugins' Undo for a change waiting for the next launch: the runtime stays as it is.
+    /// Plugins' Undo for a change waiting for the next launch: the runtime stays as it is, and an
+    /// uninstall waiting there is taken back (Keep installed).
     pub(crate) fn cancel_web_runtime_pending_change(&mut self, cx: &mut gpui::Context<Self>) {
         self.plugin_settings_action_errors.remove("cef");
-        if let Err(message) = cancel_pending_web_runtime_change() {
+        if let Err(message) =
+            cancel_pending_web_runtime_change().and_then(|()| set_web_runtime_removed(false))
+        {
             self.plugin_settings_action_errors.insert("cef", message);
         }
-        self.refresh_web_runtime_views(cx);
+        self.refresh_web_runtime_views_in_every_window(cx);
+    }
+
+    /// Settings > Browser's Uninstall (CDXC:CefRuntime 2026-12-08 in
+    /// app/helpers/web_runtime_removed.rs): remembers the uninstall, then removes the runtime and
+    /// Chromium's cache now, or at the next launch when Chromium already runs in this process
+    /// (it cannot be unloaded, and its helper processes keep loading its files).
+    pub(crate) fn uninstall_web_runtime(&mut self, cx: &mut gpui::Context<Self>) {
+        self.plugin_settings_action_errors.remove("cef");
+        let result = self.uninstall_web_runtime_files();
+        support_logs::append_always(
+            support_logs::GpuiSupportLog::HostLifecycle,
+            "gpui.cefRuntime.uninstalled",
+            serde_json::json!({
+                "atNextLaunch": self.web_runtime_started_in_process(),
+                "error": result.as_ref().err(),
+            }),
+        );
+        if let Err(message) = result {
+            self.plugin_settings_action_errors.insert("cef", message);
+        }
+        self.refresh_web_runtime_views_in_every_window(cx);
+    }
+
+    fn uninstall_web_runtime_files(&mut self) -> Result<(), String> {
+        if matches!(web_runtime_state(), WebRuntimeState::Installing(_))
+            || self.plugin_settings_action_progress.contains_key("cef")
+        {
+            return Err("The web runtime is being installed.".to_string());
+        }
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        {
+            if cef_component_window::cef_runtime_is_bundled() {
+                return Err(
+                    "This build carries its own web runtime, which cannot be uninstalled."
+                        .to_string(),
+                );
+            }
+            set_web_runtime_removed(true)?;
+            // A download that was already on its way finishes into nothing.
+            self.cef_component_install_generation =
+                self.cef_component_install_generation.wrapping_add(1);
+            if self.web_runtime_started_in_process() {
+                return mark_pending_web_runtime_change(PendingWebRuntimeChange::Uninstall);
+            }
+            cef_component_window::remove_cef_component_fully()?;
+            crate::app::helpers::web_runtime_removed::remove_web_runtime_cache()?;
+            set_web_runtime_download_failure(None);
+            set_web_runtime_state(
+                if cef_component_window::configure_cef_framework_path_for_process() {
+                    WebRuntimeState::Installed
+                } else {
+                    WebRuntimeState::NotInstalled
+                },
+            );
+            Ok(())
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+        Err("The web runtime is not available on this platform.".to_string())
     }
 
     /// The web views that waited for the runtime create their pages now, which starts CEF: the

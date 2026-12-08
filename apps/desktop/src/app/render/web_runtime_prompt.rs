@@ -28,8 +28,9 @@ pub(crate) fn web_runtime_details_button_label(shown: bool) -> &'static str {
     if shown { "Hide details" } else { "Details" }
 }
 
-/// The failed download's Try again: plain underlined text, not a button, so it stays as calm as
-/// the loading line it replaces. The caller adds its press.
+/// The failed download's Try again (Install it again once the user uninstalled the runtime): plain
+/// underlined text, not a button, so it stays as calm as the loading line it replaces. The caller
+/// adds its press.
 pub(crate) fn web_runtime_try_again_link(
     id: impl Into<gpui::ElementId>,
     color: gpui::Hsla,
@@ -43,7 +44,14 @@ pub(crate) fn web_runtime_try_again_link(
         .text_color(color)
         .underline()
         .hover(|this| this.opacity(0.8))
-        .child(ghostex_i18n::tr(WEB_RUNTIME_TRY_AGAIN).to_string())
+        .child(
+            ghostex_i18n::tr(
+                web_runtime_download_failure()
+                    .map(web_runtime_try_again_label)
+                    .unwrap_or(WEB_RUNTIME_TRY_AGAIN),
+            )
+            .to_string(),
+        )
 }
 
 impl GhostexGpuiApp {

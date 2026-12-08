@@ -1,19 +1,22 @@
 //! The Chromium runtime (CEF) row of the Browser page (its Web runtime section): status, Reinstall,
-//! and the undo while a change waits for the next launch. The runtime is required and installs on
-//! its own, so the row has no Install or Uninstall (CDXC:CefRuntime 2026-12-03 in
-//! app/helpers/web_runtime.rs).
+//! Uninstall behind a confirm dialog, Install once it is uninstalled, and the undo while a change
+//! waits for the next launch. The runtime installs on its own (CDXC:CefRuntime 2026-12-03 in
+//! app/helpers/web_runtime.rs) until the user uninstalls it here (CDXC:CefRuntime 2026-12-08 in
+//! app/helpers/web_runtime_removed.rs).
 //!
 //! CDXC:CefRuntime 2026-10-29 DECISION:
 //! User: "A small row in Settings > Integrations". The web runtime left the Extensions store, so
 //! its management lives here as one compact row beside the Tools, in the Embedded browser section (tool_sections.rs); it installs from the first view
 //! that needs it too (CDXC:CefRuntime 2026-09-28 in app/helpers/web_runtime.rs). The status comes
-//! from plugins_modal.rs (`pluginSettingsStatus`); the actions are its `reinstallPlugin` and
-//! `cancelPluginChange` handlers (delayed_send/app_modal_sidebar_command/settings_tools.rs).
+//! from plugins_modal.rs (`pluginSettingsStatus`); the actions are its `reinstallPlugin`,
+//! `uninstallPlugin` and `cancelPluginChange` handlers (delayed_send/app_modal_sidebar_command/
+//! settings_tools.rs).
 //! CDXC:Settings 2026-11-26: the row moved from Integrations > Embedded browser to Settings >
 //! Browser (CDXC:Settings 2026-11-26 at `SettingsTabId::RAIL_ORDER` in model.rs); Integrations keeps
 //! a line pointing here.
 use super::super::super::fields::{
-    ListItemStatus, SizedButtonSize, SizedButtonVariant, full_value_tooltip, is_long_value,
+    ButtonVariant, ListItemStatus, SettingsDialogSpec, SizedButtonSize, SizedButtonVariant,
+    dialog_footer, full_value_tooltip, is_long_value, settings_button, settings_dialog,
     settings_icon, settings_list_item, settings_sized_button, settings_square_button,
     short_version,
 };
@@ -22,16 +25,18 @@ use super::super::super::store::post_store_message;
 use super::GeneralTab;
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    Styled as _, div, px,
+    Styled as _, Window, div, px,
 };
 use gpui_component::h_flex;
 use serde_json::{Value, json};
 
 const ICON_DEVICE_DESKTOP: &str = "modals/settings/device-desktop.svg";
 const ICON_REFRESH: &str = "modals/settings/refresh.svg";
+const ICON_TRASH: &str = "modals/settings/trash.svg";
+const ICON_DOWNLOAD: &str = "modals/settings/download.svg";
 
 pub(crate) const TITLE: &str = "Chromium runtime (CEF)";
-pub(crate) const DESCRIPTION: &str = "The web runtime behind the Browser, the VS Code view, website and extension views, Live pages and HTML files in Files. Ghostex installs it and keeps it up to date on its own.";
+pub(crate) const DESCRIPTION: &str = "The web runtime behind the Browser, the VS Code view, website and extension views, Live pages and HTML files in Files. Ghostex installs it and keeps it up to date on its own until you uninstall it here.";
 
 /// The row's detail line: the status label, the version, a change waiting for the next launch, and
 /// the last error.
@@ -48,8 +53,14 @@ fn detail(runtime: &Value) -> String {
         parts.push(format!("v{version}"));
     }
     match runtime["pendingChange"].as_str() {
-        Some("uninstall") => parts.push("Removed when Ghostex next starts".to_string()),
+        Some("uninstall") => parts.push(
+            "Removed when Ghostex next starts; links already open in your default browser"
+                .to_string(),
+        ),
         Some("reinstall") => parts.push("Reinstalled when Ghostex next starts".to_string()),
+        _ if runtime["removed"].as_bool() == Some(true) => {
+            parts.push("Links open in your default browser".to_string())
+        }
         _ => {}
     }
     if let Some(error) = runtime["errorMessage"]
@@ -149,6 +160,26 @@ impl GeneralTab {
                 },
                 cx,
             ));
+        } else if status == Some("notInstalled") && runtime["removed"].as_bool() == Some(true) {
+            // Uninstalled by the user: nothing downloads it until they install it again here.
+            controls.push(settings_sized_button(
+                p,
+                "browser-web-runtime-install",
+                "Install",
+                Some(ICON_DOWNLOAD),
+                None,
+                SizedButtonVariant::Outline,
+                SizedButtonSize::Xs,
+                !available,
+                Some(unavailable.clone()),
+                |page: &mut Self, _window, cx| {
+                    page.post_web_runtime_message(
+                        json!({ "pluginId": "cef", "type": "reinstallPlugin" }),
+                        cx,
+                    )
+                },
+                cx,
+            ));
         } else if status != Some("notInstalled") {
             controls.push(settings_square_button(
                 p,
@@ -168,6 +199,26 @@ impl GeneralTab {
                 },
                 cx,
             ));
+            if runtime["canUninstall"].as_bool() == Some(true) {
+                controls.push(settings_square_button(
+                    p,
+                    "browser-web-runtime-uninstall",
+                    ICON_TRASH,
+                    None,
+                    SizedButtonVariant::Ghost,
+                    32.0,
+                    Some(format!("Uninstall {TITLE}").into()),
+                    busy,
+                    Some(format!("{TITLE} is being installed.").into()),
+                    |page: &mut Self, window, cx| {
+                        let focus = cx.focus_handle();
+                        focus.focus(window, cx);
+                        page.web_runtime_uninstall_confirm = Some(focus);
+                        cx.notify();
+                    },
+                    cx,
+                ));
+            }
         }
         let list_status = match status {
             Some("installed") => ListItemStatus::Success,
@@ -200,5 +251,81 @@ impl GeneralTab {
                     .into_any_element(),
             ),
         )
+    }
+}
+
+impl GeneralTab {
+    /// The Uninstall button's confirm dialog: what stops working, where links go, and that it can
+    /// be installed again from the same row.
+    pub(super) fn web_runtime_uninstall_dialog(
+        &mut self,
+        p: &SettingsPalette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let focus = self.web_runtime_uninstall_confirm.clone()?;
+        let at_next_launch = self
+            .store
+            .read(cx)
+            .host_payload("pluginSettingsStatus")
+            .and_then(|status| status["plugins"].as_array())
+            .and_then(|plugins| plugins.iter().find(|plugin| plugin["id"] == "cef"))
+            .is_some_and(|runtime| runtime["removesAtNextLaunch"].as_bool() == Some(true));
+        let p = &p.nested_dialog();
+        let cancel = settings_button(
+            p,
+            "browser-web-runtime-uninstall-cancel",
+            "Cancel",
+            None,
+            ButtonVariant::Outline,
+            false,
+            None,
+            |page: &mut Self, _window, cx| {
+                page.web_runtime_uninstall_confirm = None;
+                cx.notify();
+            },
+            cx,
+        );
+        let confirm = settings_button(
+            p,
+            "browser-web-runtime-uninstall-confirm",
+            "Uninstall",
+            None,
+            ButtonVariant::DestructiveDialog,
+            false,
+            None,
+            |page: &mut Self, _window, cx| {
+                page.web_runtime_uninstall_confirm = None;
+                page.post_web_runtime_message(
+                    json!({ "pluginId": "cef", "type": "uninstallPlugin" }),
+                    cx,
+                );
+            },
+            cx,
+        );
+        let description = if at_next_launch {
+            "The Browser, Live pages in Ghostex, the VS Code view and extension views stop working, and links open in your default browser from now on. Its files and Browser sign-ins are removed when Ghostex next starts. You can install it again here."
+        } else {
+            "The Browser, Live pages in Ghostex, the VS Code view and extension views stop working, and links open in your default browser. Its files and Browser sign-ins are removed now. You can install it again here."
+        };
+        Some(settings_dialog(
+            p,
+            SettingsDialogSpec::new(
+                "browser-web-runtime-uninstall-dialog",
+                ghostex_i18n::tr("Uninstall the built-in browser?").to_string(),
+            )
+            .width(420.0)
+            .spacing(20.0, 16.0)
+            .description(div().child(ghostex_i18n::tr(description).to_string())),
+            Vec::new(),
+            Some(dialog_footer(vec![cancel, confirm])),
+            Some(&focus),
+            |page: &mut Self, _window, cx| {
+                page.web_runtime_uninstall_confirm = None;
+                cx.notify();
+            },
+            window,
+            cx,
+        ))
     }
 }

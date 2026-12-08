@@ -209,7 +209,9 @@ impl GhostexGpuiApp {
     ///
     /// CDXC:SessionChat 2026-11-11 DECISION: a link that opens in the app's browser puts the shown page aside (app/visual_page_hidden.rs), so the link's page is not under it; one that leaves for the system browser leaves the page as it is.
     fn open_visual_page_web_link(&mut self, url: String, cx: &mut gpui::Context<Self>) {
-        if shared_settings::shared_sidebar_settings_snapshot().web_links_open_in_app() {
+        if shared_settings::shared_sidebar_settings_snapshot().web_links_open_in_app()
+            && !crate::app::helpers::web_runtime_removed::web_runtime_removed()
+        {
             self.hide_visual_page_modal(cx);
         }
         let app = cx.weak_entity();
@@ -637,7 +639,13 @@ pub(crate) enum ChatPageOpenTarget {
 }
 
 impl ChatPageOpenTarget {
+    /// The setting, or the default browser while the user has the built-in browser uninstalled
+    /// (CDXC:CefRuntime 2026-12-08 in app/helpers/web_runtime_removed.rs): the floating window and
+    /// the Files view both draw the page with it.
     fn from_settings() -> Self {
+        if crate::app::helpers::web_runtime_removed::web_runtime_removed() {
+            return Self::SystemBrowser;
+        }
         match shared_settings::shared_sidebar_settings_snapshot()
             .object()
             .get("chatPageOpenTarget")

@@ -496,7 +496,7 @@ view from the strip.
   when you switch to it. The agent's browser tools then work in that page: they
   only use pages of the agent's own project (unless the agent names another page),
   and switching tabs by hand never moves the agent onto your tab.
-  The Browser runs on the web runtime (Chromium), which Ghostex needs and
+  The Browser runs on the web runtime (Chromium), which Ghostex
   installs on its own: when it is missing (the first launch, or an app update
   that needs a new Chromium version) it downloads in the background right after
   Ghostex opens, with nothing to press. Until it is in, the Browser, the VS Code
@@ -511,7 +511,17 @@ view from the strip.
   Once installed, the runtime starts quietly a few seconds after Ghostex opens,
   so pages open fast. Settings > Browser > Web runtime (Chromium runtime (CEF))
   shows its state and Reinstall, which downloads a clean copy; on Windows a
-  Reinstall while it runs is done at the next start. If the
+  Reinstall while it runs is done at the next start. To free its disk
+  space, press Uninstall (the trash button) there: the runtime
+  and its saved data, including Browser sign-ins, are removed (at the next start
+  when it is running), and Ghostex no longer downloads it by itself. While it is
+  uninstalled, web links, session links, Live pages and pages agents open go to
+  your default browser; the Browser, the VS Code view, website and extension
+  views say "The built-in browser is uninstalled" with an Install it again link;
+  and the Extensions store will not install an extension that has web views
+  ("Needs the built-in browser, which is uninstalled.", with an Install built-in
+  browser button). Install on the same row, or Keep installed before the
+  restart, brings it back. If the
   runtime does not start, the view says why: Retry downloads a clean copy and
   starts it, Details shows the exact reason, and a notice without Retry
   (Browser features unavailable) says what to do and needs Ghostex restarted.

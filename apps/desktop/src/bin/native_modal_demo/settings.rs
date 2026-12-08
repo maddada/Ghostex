@@ -51,6 +51,8 @@ mod settings_themes;
 mod settings_updates;
 #[path = "settings_voice.rs"]
 mod settings_voice;
+#[path = "settings_web_runtime.rs"]
+mod settings_web_runtime;
 #[path = "settings_workspaces.rs"]
 mod settings_workspaces;
 
@@ -229,6 +231,9 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                     deliver(&host_slot, payload, cx);
                 }
                 for payload in settings_browser_profiles::answers(&message) {
+                    deliver(&host_slot, payload, cx);
+                }
+                for payload in settings_web_runtime::answers(&host_state, &message) {
                     deliver(&host_slot, payload, cx);
                 }
                 for payload in settings_machines::answers(&message) {
@@ -573,6 +578,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
             .or_else(|| settings_cloud_boxes::open_message(&state))
             .or_else(|| settings_secrets::open_message(&state))
             .or_else(|| settings_browser_profiles::open_message(&state))
+            .or_else(|| settings_web_runtime::open_message(&state))
             .or_else(|| settings_grok_bot::open_message(&state))
             .or_else(|| settings_voice::open_message(&state))
             .or_else(|| settings_f2::open_message(&state))

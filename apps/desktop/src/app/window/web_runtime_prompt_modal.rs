@@ -39,8 +39,9 @@ pub(crate) struct WebRuntimePromptModalContent {
     /// `Some` while a failure has an exact reason to show: whether Details has it open (it is
     /// then the second paragraph of `message`).
     pub(crate) details_shown: Option<bool>,
-    /// The download failed: a Try again link under the message.
-    pub(crate) try_again: bool,
+    /// The download failed (or the user uninstalled the runtime): the label of the link under the
+    /// message that starts a download, Try again or Install it again.
+    pub(crate) try_again: Option<&'static str>,
 }
 
 pub(crate) struct GpuiWebRuntimePromptModalWindow {
@@ -96,7 +97,7 @@ impl GpuiWebRuntimePromptModalWindow {
             "enter" => match self.content.retry {
                 Some(true) => self.send(WebRuntimePromptModalCommand::Retry, cx),
                 Some(false) => self.send(WebRuntimePromptModalCommand::Install, cx),
-                None if self.content.try_again => {
+                None if self.content.try_again.is_some() => {
                     self.send(WebRuntimePromptModalCommand::TryDownloadAgain, cx)
                 }
                 None => return,
@@ -120,7 +121,7 @@ impl Render for GpuiWebRuntimePromptModalWindow {
                 .child(self.content.message.clone())
                 .into_any_element(),
         ];
-        if self.content.try_again {
+        if let Some(label) = self.content.try_again {
             content.push(
                 div()
                     .flex()
@@ -136,7 +137,7 @@ impl Render for GpuiWebRuntimePromptModalWindow {
                             .text_color(hsla(p.foreground))
                             .underline()
                             .hover(|this| this.opacity(0.8))
-                            .child(ghostex_i18n::tr("Try again").to_string())
+                            .child(ghostex_i18n::tr(label).to_string())
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(|this, _, window, cx| {

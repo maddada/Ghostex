@@ -38,9 +38,9 @@ pub(crate) use page::{
 
 use super::native_modal_kit::*;
 use crate::app::helpers::web_runtime::{
-    WEB_RUNTIME_DOWNLOAD_FAILED_TITLE, WEB_RUNTIME_TRY_AGAIN, WebRuntimeState,
-    web_runtime_download_failure, web_runtime_download_failure_line, web_runtime_loading,
-    web_runtime_loading_message, web_runtime_state,
+    WebRuntimeState, web_runtime_download_failure, web_runtime_download_failure_line,
+    web_runtime_download_failure_title, web_runtime_loading, web_runtime_loading_message,
+    web_runtime_state, web_runtime_try_again_label,
 };
 use crate::app::helpers::*;
 use crate::app::native_chat::minimized_pages::PageOwnerChat;
@@ -1034,7 +1034,9 @@ impl Render for GpuiVisualPageModalWindow {
                                     .text_size(px(13.5))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(hsla(p.foreground))
-                                    .child(ghostex_i18n::tr(WEB_RUNTIME_DOWNLOAD_FAILED_TITLE)),
+                                    .child(ghostex_i18n::tr(web_runtime_download_failure_title(
+                                        failure,
+                                    ))),
                             )
                             .child(div().text_size(px(12.5)).max_w(px(250.0)).child(
                                 ghostex_i18n::tr(web_runtime_download_failure_line(failure)),
@@ -1048,7 +1050,7 @@ impl Render for GpuiVisualPageModalWindow {
                                     .text_color(hsla(p.foreground))
                                     .underline()
                                     .hover(|this| this.opacity(0.8))
-                                    .child(ghostex_i18n::tr(WEB_RUNTIME_TRY_AGAIN))
+                                    .child(ghostex_i18n::tr(web_runtime_try_again_label(failure)))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         (this.host)(
                                             VisualPageModalCommand::TryWebRuntimeDownloadAgain,

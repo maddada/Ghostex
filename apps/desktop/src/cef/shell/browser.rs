@@ -962,17 +962,23 @@ impl Drop for CefBrowser {
 }
 
 pub(crate) fn cef_root_cache_path() -> Result<PathBuf> {
+    let path = cef_root_cache_dir();
+    std::fs::create_dir_all(&path).context("failed to create GPUI CEF root cache directory")?;
+    Ok(path)
+}
+
+/// Chromium's cache and profile folder (`cef_root_cache_path`), without creating it: Uninstall
+/// removes it with the runtime (app/helpers/web_runtime_removed.rs).
+pub(crate) fn cef_root_cache_dir() -> PathBuf {
     /*
     CDXC:Telemetry 2026-06-23-13:18:
     The explicit CEF root cache path prevents Chromium from falling back to its platform default user-data folder. The built-in Default Browser profile and first-party app-UI surfaces use the durable global context, while generated Browser profiles remain memory-backed.
     */
     let os_default_root = Some(crate::shared_settings::ghostex_storage_paths().cef_cache_dir());
-    let path = std::env::var_os("GHOSTEX_GPUI_CEF_CACHE_DIR")
+    std::env::var_os("GHOSTEX_GPUI_CEF_CACHE_DIR")
         .map(PathBuf::from)
         .or(os_default_root)
-        .unwrap_or_else(|| std::env::temp_dir().join("ghostex-gpui/cef"));
-    std::fs::create_dir_all(&path).context("failed to create GPUI CEF root cache directory")?;
-    Ok(path)
+        .unwrap_or_else(|| std::env::temp_dir().join("ghostex-gpui/cef"))
 }
 
 pub(crate) fn cef_request_context_for_profile(profile: &str) -> Result<cef::RequestContext> {

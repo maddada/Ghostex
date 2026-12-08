@@ -38,6 +38,7 @@ pub(crate) mod titlebar_split_button;
 pub(crate) mod web_bridge_types;
 pub(crate) mod web_runtime;
 pub(crate) mod web_runtime_pending;
+pub(crate) mod web_runtime_removed;
 pub(crate) mod window_art;
 pub(crate) mod window_art_style;
 pub(crate) mod window_glass;

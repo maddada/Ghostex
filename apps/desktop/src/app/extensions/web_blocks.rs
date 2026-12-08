@@ -224,7 +224,7 @@ impl GhostexGpuiApp {
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(appearance.foreground)
                                     .child(ghostex_i18n::tr(
-                                        web_runtime::WEB_RUNTIME_DOWNLOAD_FAILED_TITLE,
+                                        web_runtime::web_runtime_download_failure_title(failure),
                                     )),
                             )
                             .child(ghostex_i18n::tr(
@@ -239,7 +239,9 @@ impl GhostexGpuiApp {
                                     .text_color(appearance.foreground)
                                     .underline()
                                     .hover(|this| this.opacity(0.8))
-                                    .child(ghostex_i18n::tr(web_runtime::WEB_RUNTIME_TRY_AGAIN))
+                                    .child(ghostex_i18n::tr(
+                                        web_runtime::web_runtime_try_again_label(failure),
+                                    ))
                                     .on_click(|_, window, cx| {
                                         window.dispatch_action(
                                             Box::new(

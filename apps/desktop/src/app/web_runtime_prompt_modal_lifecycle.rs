@@ -53,14 +53,20 @@ impl GhostexGpuiApp {
                 message: prompt.message,
                 retry: (prompt.action == Some(WebRuntimePromptAction::Retry)).then_some(true),
                 details_shown: prompt.details_shown,
-                try_again: prompt.action == Some(WebRuntimePromptAction::TryDownloadAgain),
+                try_again: (prompt.action == Some(WebRuntimePromptAction::TryDownloadAgain)).then(
+                    || {
+                        web_runtime_download_failure()
+                            .map(web_runtime_try_again_label)
+                            .unwrap_or(WEB_RUNTIME_TRY_AGAIN)
+                    },
+                ),
             },
             None => WebRuntimePromptModalContent {
                 title: format!("Opening {name}"),
                 message: "Starting the web runtime…".to_string(),
                 retry: None,
                 details_shown: None,
-                try_again: false,
+                try_again: None,
             },
         }
     }

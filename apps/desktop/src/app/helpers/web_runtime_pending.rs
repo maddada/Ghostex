@@ -1,13 +1,13 @@
 //! A web runtime change the user asked for while Chromium was already running in this process:
-//! Uninstall (macOS and Windows) and Reinstall (Windows, which keeps a loaded DLL locked). The
-//! change is written next to the installed components and carried out at the next launch, in
-//! `main` before anything can load the runtime. Since the runtime became required
-//! (CDXC:CefRuntime 2026-12-03 in app/helpers/web_runtime.rs) Settings offers no Uninstall: an
-//! Uninstall mark an earlier version left is still carried out, and the launch then downloads the
-//! runtime again (app/cef_deferred_startup.rs).
+//! Uninstall (Settings > Browser, every platform) and Reinstall (Windows, which keeps a loaded DLL
+//! locked). The change is written next to the installed components and carried out at the next
+//! launch, in `main` before anything can load the runtime. An Uninstall also removes Chromium's
+//! cache, and the uninstall mark (app/helpers/web_runtime_removed.rs, CDXC:CefRuntime 2026-12-08)
+//! keeps the launch from downloading it again; Linux takes part since its app loads libcef.so by
+//! path when CEF starts (cef/linux_libcef_loader.rs), not at process load.
 //!
 //! CDXC:CefRuntime 2026-10-23 DECISION:
-//! User: the web runtime now starts at every launch (CDXC:CefRuntime 2026-10-23 in app/cef_deferred_startup.rs), so Uninstall could no longer run before Chromium started; asked how it should work, the user picked "Remove it at the next launch": Uninstall while the runtime runs marks it for removal and the next launch deletes it before anything can start it, and a Windows Reinstall swaps it at the next launch the same way. Plugins says so and offers to undo the mark; Uninstall before the runtime started still removes it at once. Linux is left out: its launcher installs the runtime before every start and the app links it at load, so a removal could not stick there.
+//! User: the web runtime now starts at every launch (CDXC:CefRuntime 2026-10-23 in app/cef_deferred_startup.rs), so Uninstall could no longer run before Chromium started; asked how it should work, the user picked "Remove it at the next launch": Uninstall while the runtime runs marks it for removal and the next launch deletes it before anything can start it, and a Windows Reinstall swaps it at the next launch the same way. Plugins says so and offers to undo the mark; Uninstall before the runtime started still removes it at once. Linux was left out while its launcher installed the runtime before every start; it takes part since that launcher is gone (2026-12-08, see the module note).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -49,7 +49,6 @@ impl PendingWebRuntimeChange {
 static REINSTALL_AFTER_LAUNCH: AtomicBool = AtomicBool::new(false);
 
 /// What the launch did with a pending change.
-#[cfg_attr(target_os = "linux", allow(dead_code))]
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum LaunchChange {
     /// Nothing was pending.
@@ -85,7 +84,6 @@ fn clear_pending_in(root: &Path) -> Result<(), String> {
 
 /// Carries out the change pending under `root` with `remove` (which removes the installed
 /// runtime and says whether there was one to remove).
-#[cfg_attr(target_os = "linux", allow(dead_code))]
 fn apply_pending_in(root: &Path, remove: impl FnOnce() -> Result<bool, String>) -> LaunchChange {
     let Some(change) = read_pending_in(root) else {
         return LaunchChange::None;
@@ -123,7 +121,7 @@ pub(crate) fn cancel_pending_web_runtime_change() -> Result<(), String> {
 
 /// Called from `main` before the runtime is looked for. Returns whether the runtime may be used
 /// in this run: not when a removal the user asked for failed.
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub(crate) fn apply_pending_web_runtime_change_at_launch() -> bool {
     let Ok(root) = store_root() else {
         return true;
@@ -134,7 +132,18 @@ pub(crate) fn apply_pending_web_runtime_change_at_launch() -> bool {
         let _ = clear_pending_in(&root);
         return true;
     }
-    match apply_pending_in(&root, crate::cef_component_window::uninstall_cef_component) {
+    // An Uninstall takes Chromium's cache with it (CDXC:CefRuntime 2026-12-08 in
+    // app/helpers/web_runtime_removed.rs); nothing has started Chromium yet in this run.
+    let uninstall = read_pending_in(&root) == Some(PendingWebRuntimeChange::Uninstall);
+    let remove = || {
+        if !uninstall {
+            return crate::cef_component_window::uninstall_cef_component();
+        }
+        let removed = crate::cef_component_window::remove_cef_component_fully()?;
+        crate::app::helpers::web_runtime_removed::remove_web_runtime_cache()?;
+        Ok(removed)
+    };
+    match apply_pending_in(&root, remove) {
         LaunchChange::None => true,
         LaunchChange::Removed { reinstall } => {
             REINSTALL_AFTER_LAUNCH.store(reinstall, Ordering::Relaxed);

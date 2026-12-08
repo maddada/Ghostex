@@ -295,6 +295,13 @@ impl GhostexGpuiApp {
                     self.reinstall_plugin_from_settings(plugin_id, cx);
                 }
             }
+            // Only the web runtime can be uninstalled (CDXC:CefRuntime 2026-12-08 in
+            // app/helpers/web_runtime_removed.rs).
+            "uninstallPlugin" => {
+                if command.get("pluginId").and_then(serde_json::Value::as_str) == Some("cef") {
+                    self.uninstall_web_runtime(cx);
+                }
+            }
             "cancelPluginChange" => {
                 if command.get("pluginId").and_then(serde_json::Value::as_str) == Some("cef") {
                     self.cancel_web_runtime_pending_change(cx);

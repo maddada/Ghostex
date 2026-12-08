@@ -482,10 +482,14 @@ impl GhostexGpuiApp {
         12.5.0 smoke: the ☰ menu's Browser row (and a project header's New Browser Tab) showed nothing on a fresh home while Cmd+T showed the Browser's Install prompt, because the row's launch page took the link fallback above and went to the system browser. A New Browser Tab is the user asking for the Browser, not a link, so it opens the Browser here like Cmd+T, which says the browser component is loading until it is in. The web page keeps its own browser's tab. `ghostex browser open` never falls back either (`open_browser_url_behind_install_prompt`).
         */
         let new_tab_wants_browser = cfg!(not(ghostex_web)) && message.is_new_browser_tab();
+        // After the user uninstalled the runtime, links go to the system browser even while
+        // Chromium still runs until the next launch (CDXC:CefRuntime 2026-12-08 in
+        // app/helpers/web_runtime_removed.rs).
         if link_fallback
             && remote_machine_id.is_none()
             && !new_tab_wants_browser
-            && !crate::app::helpers::web_runtime::web_runtime_available()
+            && (!crate::app::helpers::web_runtime::web_runtime_available()
+                || crate::app::helpers::web_runtime_removed::web_runtime_removed())
         {
             if let Some(url) = normalize_address(&message.url) {
                 let _ = gpui_open_external_http_url(&url);
@@ -599,7 +603,9 @@ impl GhostexGpuiApp {
         }
         let remote_machine_id = gpui_remote_project_reference_from_project_id(project_id)
             .map(|reference| reference.remote_machine_id);
-        if remote_machine_id.is_none() && !crate::app::helpers::web_runtime::web_runtime_available()
+        if remote_machine_id.is_none()
+            && (!crate::app::helpers::web_runtime::web_runtime_available()
+                || crate::app::helpers::web_runtime_removed::web_runtime_removed())
         {
             return Err(crate::app::helpers::web_runtime::web_runtime_not_ready_agent_message());
         }

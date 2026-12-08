@@ -47,11 +47,14 @@ struct PluginStatusAppState {
     code_install_progress: Option<component_store::ComponentStoreProgressPhase>,
     action_progress: HashMap<&'static str, component_store::ComponentStoreProgressPhase>,
     action_errors: HashMap<&'static str, String>,
+    /// Chromium runs in this process, so an Uninstall waits for the next launch.
+    web_runtime_started: bool,
 }
 
 impl PluginStatusAppState {
     fn read(app: &GhostexGpuiApp) -> Self {
         Self {
+            web_runtime_started: app.web_runtime_started_in_process(),
             code_installing: app.source_code_server_runtime.state
                 == SourceCodeServerRuntimeLaunchState::Installing,
             code_failure: app.source_code_server_runtime.failure,
@@ -273,15 +276,30 @@ fn plugin_settings_status(app: &PluginStatusAppState) -> serde_json::Value {
                     .is_some(),
                 _ => false,
             } && !matches!(row.status, PluginsModalStatus::Installing(_));
-            let (status, status_label) = plugin_settings_status_wire(row.status);
+            let (status, mut status_label) = plugin_settings_status_wire(row.status);
+            // Settings > Browser's Uninstall (CDXC:CefRuntime 2026-12-08 in
+            // app/helpers/web_runtime_removed.rs): the component Ghostex downloaded, while it is
+            // installed and nothing waits for the next launch. A runtime carried next to the app
+            // is not a component and stays.
+            let removed =
+                id == "cef" && crate::app::helpers::web_runtime_removed::web_runtime_removed();
+            if removed && status == "notInstalled" {
+                status_label = "Uninstalled".to_string();
+            }
+            let can_uninstall = id == "cef"
+                && !removed
+                && pending_change.is_none()
+                && status == "installed"
+                && can_reinstall
+                && !crate::cef_component_window::cef_runtime_is_bundled();
             serde_json::json!({
                 "canReinstall": can_reinstall,
-                // The web runtime is required (CDXC:CefRuntime 2026-12-03 in
-                // app/helpers/web_runtime.rs), so Settings offers no Uninstall.
-                "canUninstall": false,
+                "canUninstall": can_uninstall,
                 "errorMessage": error_message,
                 "pendingChange": pending_change.map(|change| change.wire()),
                 "id": id,
+                "removed": removed,
+                "removesAtNextLaunch": id == "cef" && app.web_runtime_started,
                 "status": status,
                 "statusLabel": status_label,
                 "version": row.version,
@@ -311,9 +329,9 @@ fn plugin_settings_status_wire(status: PluginsModalStatus) -> (&'static str, Str
     (wire, status.label())
 }
 
-/// The web runtime's row: its state comes from app/helpers/web_runtime.rs. It is required and
-/// installs on its own, so it offers no Install or Uninstall (CDXC:CefRuntime 2026-12-03 there);
-/// Settings keeps Reinstall as a repair.
+/// The web runtime's row: its state comes from app/helpers/web_runtime.rs. It installs on its own
+/// (CDXC:CefRuntime 2026-12-03 there); Settings keeps Reinstall as a repair, and Uninstall plus
+/// Install after it (CDXC:CefRuntime 2026-12-08 in app/helpers/web_runtime_removed.rs).
 fn cef_row(
     store: Option<&component_store::ComponentStore>,
     warning: &mut Option<String>,

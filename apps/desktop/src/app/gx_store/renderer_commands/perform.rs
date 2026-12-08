@@ -367,6 +367,20 @@ impl GhostexGpuiApp {
                     CDXC:CefRuntime 2026-11-28 WHY:
                     12.5.0 smoke: on a fresh home `ghostex browser open` put the page in the user's own default browser (Windows) or showed nothing in Ghostex (macOS), and answered ok, because it took the link fallback to the system browser (`open_browser_url_door`). The command asks for Ghostex's Browser, so without the runtime it says so, as `--background` already does, and the page's tab waits in the Browser behind its Install prompt (an accepted agent toast lands there too). The web page has no runtime to install and keeps its own browser's tab.
                     */
+                    // CDXC:CefRuntime 2026-12-08 WHY: after the user uninstalled the built-in browser, links open in their default browser (app/helpers/web_runtime_removed.rs), so an agent's page does too, through the link door, and the answer says where it went.
+                    if cfg!(not(ghostex_web))
+                        && crate::app::helpers::web_runtime_removed::web_runtime_removed()
+                        && self.renderer_open_remote_machine_id(&message).is_none()
+                    {
+                        self.open_browser_url_from_renderer_command(message, window, cx);
+                        return Ok(json!({
+                            "accepted": true,
+                            "action": action,
+                            "ok": true,
+                            "openedIn": "defaultBrowser",
+                            "note": crate::app::helpers::web_runtime::web_runtime_not_ready_agent_message(),
+                        }));
+                    }
                     if cfg!(not(ghostex_web))
                         && !crate::app::helpers::web_runtime::web_runtime_available()
                         && self.renderer_open_remote_machine_id(&message).is_none()

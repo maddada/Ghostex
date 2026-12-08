@@ -640,6 +640,18 @@ impl CatalogEntry {
     }
 }
 
+/// Whether the extension draws web views (a view, chat-bar panel, popup or modal), which need the
+/// built-in browser; terminal-pane and sidebar extensions are drawn without it. The store will not
+/// install one while the user has the built-in browser uninstalled (CDXC:CefRuntime 2026-12-08 in
+/// app/helpers/web_runtime_removed.rs).
+pub(crate) fn needs_built_in_browser(manifest: &Value) -> bool {
+    !matches!(manifest["kind"].as_str(), Some("terminal-pane" | "sidebar"))
+}
+
+/// The one-line reason the store gives for not installing such an extension.
+pub(crate) const NEEDS_BUILT_IN_BROWSER_REASON: &str =
+    "Needs the built-in browser, which is uninstalled.";
+
 /// `catalogTypes`.
 pub(crate) fn catalog_types(manifest: &Value) -> Vec<String> {
     if manifest["kind"].as_str() == Some("terminal-pane") {

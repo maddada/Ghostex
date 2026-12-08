@@ -874,6 +874,8 @@ impl ExtensionsTab {
                 },
             ),
             None => {
+                // Its page has the reason and the button that installs the browser again.
+                let blocked = self.install_needs_removed_browser(&name, cx);
                 let name = name.clone();
                 settings_sized_button(
                     p,
@@ -887,8 +889,12 @@ impl ExtensionsTab {
                     None,
                     SizedButtonVariant::Outline,
                     SizedButtonSize::Xs,
-                    installing,
-                    None,
+                    installing || blocked,
+                    blocked.then(|| {
+                        SharedString::from(ghostex_i18n::tr(
+                            super::data::NEEDS_BUILT_IN_BROWSER_REASON,
+                        ))
+                    }),
                     move |page: &mut Self, window, cx| page.open_consent(name.clone(), window, cx),
                     cx,
                 )

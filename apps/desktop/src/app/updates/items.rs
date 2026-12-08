@@ -131,6 +131,11 @@ impl GhostexGpuiApp {
             if plugin == "code" && gpui_titlebar_mode_hidden_from_settings(TitlebarMode::Source) {
                 continue;
             }
+            // Uninstalled by the user: not an update (CDXC:CefRuntime 2026-12-08 in
+            // app/helpers/web_runtime_removed.rs).
+            if plugin == "cef" && crate::app::helpers::web_runtime_removed::web_runtime_removed() {
+                continue;
+            }
             let Some(row) = status["plugins"]
                 .as_array()
                 .into_iter()

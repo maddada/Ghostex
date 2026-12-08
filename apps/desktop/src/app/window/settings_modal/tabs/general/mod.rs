@@ -48,6 +48,9 @@ pub(crate) struct GeneralTab {
     powershell: powershell::PowerShellState,
     /// The Marked sections style Preview dialog, while it is open (its focus, for Escape).
     marked_preview: Option<gpui::FocusHandle>,
+    /// The Browser page's Uninstall confirm dialog for the Chromium runtime, while it is open
+    /// (web_runtime.rs).
+    web_runtime_uninstall_confirm: Option<gpui::FocusHandle>,
     /// The playbook overrides and their editor.
     /// What the Experience page is trying before Apply.
     experience: experience::ExperienceDraft,
@@ -74,6 +77,10 @@ impl GeneralTab {
             // The preview binary's `marked-preview` state opens the Marked sections Preview.
             marked_preview: (chat && preview_state.as_deref() == Some("marked-preview"))
                 .then(|| cx.focus_handle()),
+            // The preview binary's `browser-runtime-uninstall` state opens the Uninstall dialog.
+            web_runtime_uninstall_confirm: (tab == SettingsTabId::Browser
+                && preview_state.as_deref() == Some("browser-runtime-uninstall"))
+            .then(|| cx.focus_handle()),
             experience: Default::default(),
             sidebar_look: Default::default(),
         };
@@ -543,9 +550,13 @@ impl Render for GeneralTab {
             }
         });
         let preview = self.marked_sections_preview(&g, window, cx);
+        let uninstall_dialog = (tab == SettingsTabId::Browser)
+            .then(|| self.web_runtime_uninstall_dialog(&g.p, window, cx))
+            .flatten();
         div()
             .size_full()
             .child(settings_page(&self.store, tab, &g.p, blocks, cx))
             .children(preview)
+            .children(uninstall_dialog)
     }
 }
