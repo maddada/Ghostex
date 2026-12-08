@@ -647,6 +647,23 @@ pub(crate) fn needs_built_in_browser(manifest: &Value) -> bool {
     !matches!(manifest["kind"].as_str(), Some("terminal-pane" | "sidebar"))
 }
 
+/// The Built-in cards whose view is a web page in the built-in browser.
+pub(crate) const BUILT_IN_BROWSER_VIEWS: &[&str] = &[
+    "linear",
+    "jira",
+    "github",
+    "sentry",
+    "figma",
+    "vercel",
+    "supabase",
+    "github-actions",
+    "posthog",
+    "custom-website",
+    "storybook",
+    "code",
+    "browser",
+];
+
 /// The one-line reason the store gives for not installing such an extension.
 pub(crate) const NEEDS_BUILT_IN_BROWSER_REASON: &str =
     "Needs the built-in browser, which is uninstalled.";

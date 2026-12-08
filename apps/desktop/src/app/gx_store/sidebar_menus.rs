@@ -265,9 +265,13 @@ impl GhostexGpuiApp {
             app_lifecycle: true,
             menu_panels: true,
             agentbox_locations: self.gx_store.menu_host.agentbox_locations.clone(),
-            browser_view_tab_hidden: hud
-                .and_then(|hud| hud["settings"]["browserViewTabHidden"].as_bool())
-                .unwrap_or(false),
+            // No Browser row while the built-in browser is uninstalled (CDXC:CefRuntime 2026-12-08
+            // in app/workarea/view_visibility.rs).
+            browser_view_tab_hidden: self
+                .titlebar_mode_hidden_without_built_in_browser(crate::TitlebarMode::Browser)
+                || hud
+                    .and_then(|hud| hud["settings"]["browserViewTabHidden"].as_bool())
+                    .unwrap_or(false),
         }
     }
 

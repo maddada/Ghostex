@@ -506,6 +506,9 @@ impl GhostexGpuiApp {
         }
         self.refresh_web_runtime_modal_prompt(cx);
         self.sync_visual_page_modal_with_web_runtime(cx);
+        // The views that need the built-in browser hide or come back with an uninstall or install
+        // (CDXC:CefRuntime 2026-12-08 in app/workarea/view_visibility.rs).
+        self.move_off_view_hidden_just_now(cx);
         cx.notify();
     }
 }

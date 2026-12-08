@@ -185,6 +185,11 @@ pub(crate) fn rail_pages(store: &SettingsStore) -> Vec<RailPage> {
                     SettingsTabId::OsIntegration => store.os_integration_visible(),
                     SettingsTabId::Connectors => store.connectors_visible(),
                     SettingsTabId::Collab => store.collab_installed(),
+                    // Browser profiles are the built-in browser's (CDXC:CefRuntime 2026-12-08 in
+                    // tabs/general/web_runtime.rs).
+                    SettingsTabId::BrowserProfiles => {
+                        !super::tabs::general::web_runtime::built_in_browser_removed()
+                    }
                     _ => true,
                 }
         })

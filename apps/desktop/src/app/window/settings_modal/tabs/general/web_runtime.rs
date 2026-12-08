@@ -35,6 +35,31 @@ const ICON_REFRESH: &str = "modals/settings/refresh.svg";
 const ICON_TRASH: &str = "modals/settings/trash.svg";
 const ICON_DOWNLOAD: &str = "modals/settings/download.svg";
 
+/// CDXC:CefRuntime 2026-12-08 DECISION:
+/// User (on the Uninstall the built-in browser page, pointing at Browser pages: Beside the views / In their own row): "please adjust settings when chromium is uninstalled. this one doesn't make sense". While the built-in browser is uninstalled these rows leave Settings and its search (store.rs `refresh_search`), as a dependent row does while its parent is off: hidden, never greyed out. They are the rest of the Browser page (so it shows only this Web runtime row with its Install button), the Permissions page's Open preview pages in the Browser, the Grok Bot page settings and the VS Code view's Editor rows. Customize's Browser, VS Code and website view cards hide too (extensions/mod.rs `official_gate_open`).
+pub(crate) const BUILT_IN_BROWSER_SETTING_KEYS: &[&str] = &[
+    ghostex_settings_catalog::help::AGENT_PAGES_OPEN_WITHOUT_ASKING_SETTING,
+    "agentPreviewBrowser",
+    "webLinkOpenTarget",
+    "sessionLinkOpenTarget",
+    "browserPagesInViewRow",
+    "reloadBrowserTabsOnStartup",
+    "autoSleepBrowserIdleMinutes",
+    "browserSignins",
+    "browserSitePermissions",
+    "permissionsOpenPages",
+    "grokWebStartPage",
+    "grokWebLogins",
+    "codeServerLinkVscodeUserConfig",
+    "codeServerUseVscodeInsidersUserConfig",
+    "codeServerNewWindowsAsTabs",
+];
+
+/// The user uninstalled the built-in browser and has not installed it again.
+pub(crate) fn built_in_browser_removed() -> bool {
+    crate::app::helpers::web_runtime_removed::web_runtime_removed()
+}
+
 pub(crate) const TITLE: &str = "Chromium runtime (CEF)";
 pub(crate) const DESCRIPTION: &str = "The web runtime behind the Browser, the VS Code view, website and extension views, Live pages and HTML files in Files. Ghostex installs it and keeps it up to date on its own until you uninstall it here.";
 

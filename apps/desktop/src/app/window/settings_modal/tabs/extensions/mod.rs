@@ -294,6 +294,13 @@ impl ExtensionsTab {
     /// The setting gating the entry (`gatedBy`; no entry has one since 2026-11-09) is on;
     /// while it is off the entry is not offered at all (CDXC:Extensions 2026-10-19).
     pub(crate) fn official_gate_open(&self, key: &str, cx: &App) -> bool {
+        // The views drawn in the built-in browser are not offered while it is uninstalled
+        // (CDXC:CefRuntime 2026-12-08 in tabs/general/web_runtime.rs).
+        if data::BUILT_IN_BROWSER_VIEWS.contains(&key)
+            && super::general::web_runtime::built_in_browser_removed()
+        {
+            return false;
+        }
         let store = self.store.read(cx);
         ghostex_settings_catalog::built_in_extensions::gate_open_with(key, |setting| {
             Some(store.bool(setting))

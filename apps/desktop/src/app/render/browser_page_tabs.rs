@@ -34,7 +34,9 @@ impl GhostexGpuiApp {
         &mut self,
         cx: &mut gpui::Context<Self>,
     ) -> Option<AnyElement> {
-        if !self.browser_pages_in_view_row {
+        if !self.browser_pages_in_view_row
+            || self.titlebar_mode_hidden_without_built_in_browser(TitlebarMode::Browser)
+        {
             return None;
         }
         let showing = self

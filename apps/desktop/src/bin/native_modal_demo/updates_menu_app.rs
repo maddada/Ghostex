@@ -87,6 +87,23 @@ pub(crate) mod helpers {
     use gpui::{FontWeight, Hsla, IntoElement, ParentElement as _, Styled as _, div, px, rgb, svg};
     use gpui_component::h_flex;
 
+    /// app/helpers/web_runtime_removed.rs: the preview's `browser-runtime-removed` and
+    /// `extensions-browser-removed` states show the built-in browser uninstalled
+    /// (settings_web_runtime.rs).
+    pub(crate) mod web_runtime_removed {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        static REMOVED: AtomicBool = AtomicBool::new(false);
+
+        pub(crate) fn web_runtime_removed() -> bool {
+            REMOVED.load(Ordering::Relaxed)
+        }
+
+        pub(crate) fn set_preview_web_runtime_removed(removed: bool) {
+            REMOVED.store(removed, Ordering::Relaxed);
+        }
+    }
+
     /// The preview sends no analytics (app/helpers/telemetry.rs).
     pub(crate) mod telemetry {
         pub(crate) fn record_gpui_built_in_extension_toggled_telemetry(_id: &str, _enabled: bool) {}

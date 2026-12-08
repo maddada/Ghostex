@@ -245,10 +245,22 @@ impl SidebarList {
         self.settings_read_at = None;
     }
 
+    /// The settings the list and its menus read: the saved ones, with the Browser rows off while
+    /// the built-in browser is uninstalled (CDXC:CefRuntime 2026-12-08 in
+    /// app/workarea/view_visibility.rs).
+    fn settings(&mut self) -> SidebarSettings {
+        let mut settings = self.saved_settings();
+        #[cfg(not(ghostex_web))]
+        if crate::app::helpers::web_runtime_removed::web_runtime_removed() {
+            settings.browser_view_tab_hidden = true;
+        }
+        settings
+    }
+
     /// The settings the list depends on, re-read at most once a second. The two hotkey labels the
     /// list carries are formatted in the same place, so they cost a settings read only when the
     /// file's content hash really moved.
-    fn settings(&mut self) -> SidebarSettings {
+    fn saved_settings(&mut self) -> SidebarSettings {
         if let Some((_, settings)) = &self.settings
             && self
                 .settings_read_at

@@ -129,6 +129,13 @@ impl GhostexGpuiApp {
                 }),
             // Read from the focused chat's view by the Quick Access host (quick_access/host.rs).
             waiting_questions: 0,
+            // CDXC:CefRuntime 2026-12-08 in app/workarea/view_visibility.rs; a page has no
+            // built-in browser of its own to miss.
+            #[cfg(not(ghostex_web))]
+            built_in_browser_missing: crate::app::helpers::web_runtime_removed::web_runtime_removed(
+            ),
+            #[cfg(ghostex_web)]
+            built_in_browser_missing: false,
         }
     }
 }

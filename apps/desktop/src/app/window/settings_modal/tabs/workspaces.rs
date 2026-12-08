@@ -547,8 +547,10 @@ impl WorkspacesTab {
 
         rows.extend(self.connection_rows(p, &workspace_id, window, cx));
 
-        // Browser sign-ins.
-        if !is_default {
+        // Browser sign-ins and site permissions, while the built-in browser is installed
+        // (CDXC:CefRuntime 2026-12-08 in tabs/general/web_runtime.rs).
+        let has_browser = !super::general::web_runtime::built_in_browser_removed();
+        if has_browser && !is_default {
             let target = workspace_id.clone();
             rows.push(setting_row(
                 p,
@@ -580,7 +582,8 @@ impl WorkspacesTab {
 
         // Site permissions (CDXC:Browser 2026-10-10 in app/browser_site_requests.rs).
         let target = (!is_default).then(|| workspace_id.clone());
-        rows.push(setting_row(
+        if has_browser {
+            rows.push(setting_row(
             p,
             format!("workspace-site-answers-{workspace_id}"),
             RowSpec::new("Site permissions").description(
@@ -606,6 +609,7 @@ impl WorkspacesTab {
             ),
             cx,
         ));
+        }
 
         // Delete.
         if !is_default {

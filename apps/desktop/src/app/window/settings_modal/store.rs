@@ -827,6 +827,10 @@ impl SettingsStore {
         }
         self.apply_host_answer(&kind, &payload, cx);
         self.host_payloads.insert(kind.clone(), payload);
+        // An uninstall or install of the built-in browser hides or shows its rows at once.
+        if kind == "pluginSettingsStatus" {
+            self.refresh_search();
+        }
         cx.emit(SettingsStoreEvent::HostPayload(kind));
         cx.notify();
     }
@@ -969,6 +973,11 @@ impl SettingsStore {
         // CDXC:Settings 2026-11-27: the Power User Flags of every page whose section is hidden
         // (`power_user_flags_shown`) leave its rows and the search (search.rs `RowTier`).
         hidden_keys.extend(self.hidden_power_user_flags());
+        // CDXC:CefRuntime 2026-12-08: the rows that only matter with the built-in browser, while it
+        // is uninstalled (tabs/general/web_runtime.rs `BUILT_IN_BROWSER_SETTING_KEYS`).
+        if super::tabs::general::web_runtime::built_in_browser_removed() {
+            hidden_keys.extend(super::tabs::general::web_runtime::BUILT_IN_BROWSER_SETTING_KEYS);
+        }
         let tab_hidden_keys = hidden_keys.clone();
         if self.general_search.query != self.search_query
             || self.general_search.hidden_keys != hidden_keys

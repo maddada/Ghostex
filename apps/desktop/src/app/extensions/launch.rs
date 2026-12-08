@@ -105,8 +105,17 @@ impl GhostexGpuiApp {
             .values()
             .filter(|extension| self.view_scope_allows(&extension_view_scope_key(&extension.id)))
             .filter_map(|extension| {
-                let kind = match self.extension_launch_for_id(ExtensionId::new(&extension.id)?)? {
+                let id = ExtensionId::new(&extension.id)?;
+                let kind = match self.extension_launch_for_id(id)? {
                     GpuiExtensionLaunch::TerminalPane(_) => "terminal",
+                    // A web view is not offered while the built-in browser is uninstalled.
+                    GpuiExtensionLaunch::View(_)
+                        if self.titlebar_mode_hidden_without_built_in_browser(
+                            TitlebarMode::Extension(id),
+                        ) =>
+                    {
+                        return None;
+                    }
                     GpuiExtensionLaunch::View(_) => "view",
                     GpuiExtensionLaunch::Modal(_) => "modal",
                     GpuiExtensionLaunch::ChatBar(_) | GpuiExtensionLaunch::Popup(_) => return None,

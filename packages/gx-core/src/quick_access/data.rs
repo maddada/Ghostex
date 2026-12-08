@@ -114,6 +114,9 @@ pub struct QuickAccessData {
     /// How many items the focused chat's Session Inbox lists: the Commands tab's Questions and
     /// pages group says so and sits at the top while it is above zero (commands.rs).
     pub waiting_questions: u32,
+    /// The user uninstalled the desktop's built-in browser (Chromium), so the rows that open the
+    /// Browser or Code view are not offered (commands.rs `hidden_workarea_command_ids`).
+    pub built_in_browser_missing: bool,
 }
 
 /// [`HotkeyPlatform`] as the replay files spell it.

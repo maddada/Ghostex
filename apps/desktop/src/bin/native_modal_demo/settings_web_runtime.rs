@@ -14,6 +14,7 @@ fn removed(state: &str) -> bool {
 
 /// The `open` message of a state.
 pub(super) fn open_message(state: &str) -> Option<Value> {
+    crate::app::helpers::web_runtime_removed::set_preview_web_runtime_removed(removed(state));
     match state {
         "browser-runtime" | "browser-runtime-uninstall" | "browser-runtime-removed" => {
             Some(json!({ "initialTab": "browser", "initialSection": "browserRuntime" }))

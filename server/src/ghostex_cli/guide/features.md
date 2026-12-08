@@ -533,13 +533,17 @@ view from the strip.
   space, press Uninstall (the trash button) there: the runtime
   and its saved data, including Browser sign-ins, are removed (at the next start
   when it is running), and Ghostex no longer downloads it by itself. While it is
-  uninstalled, web links, session links, Live pages and pages agents open go to
-  your default browser; the Browser, the VS Code view, website and extension
-  views say "The built-in browser is uninstalled" with an Install it again link;
-  and the Extensions store will not install an extension that has web views
-  ("Needs the built-in browser, which is uninstalled.", with an Install built-in
-  browser button). Install on the same row, or Keep installed before the
-  restart, brings it back. If the
+  uninstalled, web links, session links, saved links, Live pages and pages agents
+  open go to your default browser; the views that need it (the Browser, the VS
+  Code view, Issues, Canvas, website, Claude, Grok Bot and extension views) are
+  hidden from the view tabs, the `+` menu, the rail, the sidebar menus and Quick
+  Access, and the settings that only matter with it (Browser pages, links,
+  sign-ins, the VS Code Editor rows and those views' Customize cards) are
+  hidden, so Settings > Browser shows only the Web runtime row; and the
+  Extensions store will not install an extension that has web views ("Needs the
+  built-in browser, which is uninstalled.", with an Install built-in browser
+  button). Install on the same row, or Keep installed before the restart, brings
+  it all back. If the
   runtime does not start, the view says why: Retry downloads a clean copy and
   starts it, Details shows the exact reason, and a notice without Retry
   (Browser features unavailable) says what to do and needs Ghostex restarted.

@@ -261,12 +261,14 @@ fn view_scope_visible(data: &QuickAccessData, official_extension_id: &str) -> bo
 fn hidden_workarea_command_ids(data: &QuickAccessData) -> BTreeSet<&'static str> {
     let settings = data.settings();
     let mut hidden = BTreeSet::new();
-    if flag(settings, "browserViewTabHidden") || !view_scope_visible(data, "browser") {
+    let no_browser = data.built_in_browser_missing;
+    if no_browser || flag(settings, "browserViewTabHidden") || !view_scope_visible(data, "browser")
+    {
         hidden.insert("switchGitHubView");
         hidden.insert("openBrowserPane");
         hidden.insert("quickBrowserTab");
     }
-    if flag(settings, "codeViewTabHidden") || !view_scope_visible(data, "code") {
+    if no_browser || flag(settings, "codeViewTabHidden") || !view_scope_visible(data, "code") {
         hidden.insert("switchSourceView");
     }
     if flag(settings, "docsViewTabHidden") || !view_scope_visible(data, "docs") {

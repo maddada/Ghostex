@@ -20,7 +20,7 @@ mod sidebar_look;
 mod system;
 mod terminal;
 pub(super) mod terminal_font;
-pub(super) mod web_runtime;
+pub(crate) mod web_runtime;
 
 use super::super::catalog::{SettingOption, module, settings_catalog};
 use super::super::fields::{

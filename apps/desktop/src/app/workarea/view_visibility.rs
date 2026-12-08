@@ -83,7 +83,26 @@ impl GhostexGpuiApp {
         };
         available
             && !gpui_titlebar_mode_hidden_from_settings(mode)
+            && !self.titlebar_mode_hidden_without_built_in_browser(mode)
             && self.titlebar_mode_view_scope_allows(mode)
+    }
+
+    /// Whether the view draws a web page in the built-in browser (Chromium): the Browser, Code
+    /// (VS Code), the Issues page, and every website, custom, Claude, Grok, link, Canvas and
+    /// extension view except an extension's native side panel.
+    pub(crate) fn titlebar_mode_needs_built_in_browser(&self, mode: TitlebarMode) -> bool {
+        match mode {
+            TitlebarMode::Browser | TitlebarMode::Source | TitlebarMode::Work => true,
+            TitlebarMode::Extension(id) => !self.extension_side_panel_offered(id),
+            _ => false,
+        }
+    }
+
+    /// CDXC:CefRuntime 2026-12-08 DECISION:
+    /// User (on the Uninstall the built-in browser page): "we should automatically not show all the views related to the inner browser". While the built-in browser is uninstalled (app/helpers/web_runtime_removed.rs), every view that needs it is unavailable, as if its feature were off: it leaves the tab strip, the `+` menu, Hidden here, the rail and every activation route, and comes back on its own after Install. Its stored tab and settings are kept.
+    pub(crate) fn titlebar_mode_hidden_without_built_in_browser(&self, mode: TitlebarMode) -> bool {
+        crate::app::helpers::web_runtime_removed::web_runtime_removed()
+            && self.titlebar_mode_needs_built_in_browser(mode)
     }
 
     pub(crate) fn available_titlebar_mode_or_agents(&self, mode: TitlebarMode) -> TitlebarMode {
@@ -203,6 +222,7 @@ impl GhostexGpuiApp {
                 .unwrap_or(usize::MAX)
             });
         }
+        items.retain(|item| !self.titlebar_mode_hidden_without_built_in_browser(item.mode));
         if items.len() == 1 && items[0].mode == TitlebarMode::Agents {
             items.clear();
         }

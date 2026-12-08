@@ -581,7 +581,11 @@ impl PermissionsTab {
                 },
                 cx,
             ),
-            toggle_field_with(
+        ];
+        // Not shown while the built-in browser is uninstalled (CDXC:CefRuntime 2026-12-08 in
+        // tabs/general/web_runtime.rs).
+        if !super::general::web_runtime::built_in_browser_removed() {
+            rows.push(toggle_field_with(
                 p,
                 "permissionsOpenPages",
                 RowSpec::new("Open preview pages in the Browser")
@@ -594,8 +598,8 @@ impl PermissionsTab {
                     page.apply(patch, cx);
                 },
                 cx,
-            ),
-        ];
+            ));
+        }
         // An older gxserver may not send it; the row then stays hidden.
         if let Some(on) = self.autopilot_config()["readOnlyLeavePlan"].as_bool() {
             rows.push(toggle_field_with(
