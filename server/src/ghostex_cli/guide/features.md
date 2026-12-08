@@ -2915,6 +2915,10 @@ the phone, the card's key buttons send the keys.
 A new Claude Code install's first-run setup is answered in the chat too: the
 text style, the login method, and Sign in to Claude, where you paste the code the
 browser sign-in page shows and press Sign in (Retry appears if the code was wrong).
+A new Claude Code's text style question is answered for you with its default, and
+while Claude Code isn't signed in on the computer its login step shows Sign in to
+Claude Code instead, which signs in with your browser the way a Native chat's card
+does; a message you send meanwhile waits and goes out once Claude is set up.
 `/login` in a running Claude chat opens the same Sign in to Claude card. Codex's
 Sign in with Device Code shows its link and the one-time code to enter in any
 browser, handy on a remote computer. Update now on Codex's update prompt has

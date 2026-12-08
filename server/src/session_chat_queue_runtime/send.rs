@@ -1393,6 +1393,24 @@ async fn send_session_chat_message_locked(
         notice.is_answerable() && !escape_closes_claude_panel(&detection.composer, notice)
     }) {
         session_chat_terminal_notice_publisher(state, &target.project_id, &target.session_id)();
+        // CDXC:AgentProviders 2026-12-08 WHY: a message sent while a new Claude Code shows its
+        // first-run screens (text style, login method, the "Press Enter" notes) was refused here
+        // and ended Not sent, though Claude only needs setting up before it takes it. It waits
+        // instead, like a message held for a starting agent, and goes out once Claude's input box
+        // shows (session_chat_agent_sign_in.rs turns the screens before the login into the
+        // sign-in card).
+        if crate::agents::identity::normalize_agent_id(terminal_agent.as_deref()).as_deref()
+            == Some("claude")
+            && blocking.screen_tail.as_deref().is_some_and(|screen| {
+                crate::session_chat_claude_dialog::claude_first_run_screen(screen).is_some()
+            })
+        {
+            return Err(DomainStateError {
+                code: crate::session_chat_send::SESSION_CHAT_PROMPT_WAITING_CODE,
+                message: "Claude Code is being set up. Your message goes out once it's ready."
+                    .to_string(),
+            });
+        }
         return Err(DomainStateError {
             code: "invalidState",
             message: format!("{}. Answer it in chat before sending.", blocking.title),

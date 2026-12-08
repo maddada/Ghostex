@@ -17,6 +17,7 @@ CDXC:AgentScreenDetection 2026-09-27 DECISION:
 User: every Claude Code dialog that asks for a choice must reach the chat as a card whose buttons answer it, like the model switch confirmation.
 Only the fullscreen renderer draws panels under a `▔` rule; the default one draws them in the input slot under the `─` rule that otherwise tops the composer, so tool prompts such as "Enter plan mode?", the setup screens (trust, new MCP servers, external imports, API key) and the resume, nudge and onboarding choosers were never read.
 Such a panel is the last `─` rule followed by an indented `❯` row and no composer; the question tool (answered through its own card) and the offers a send closes with Escape (session_chat_claude_popups.rs, whose DECISION keeps Enter always sending) stay out.
+Exception (2026-12-08, Q920): the first-run text style picker never reaches the chat. User: "theme doesn't matter. we're running claude in chat view. just pick default one for that doesn't matter i care about sign in". Ghostex answers it with its default row (session_chat_claude_text_style.rs), and the login method screen after it is the sign-in card (session_chat_agent_sign_in.rs).
 */
 fn is_bottom_slot_dialog(text: &str, after: &[String]) -> bool {
     let highlighted = after
@@ -78,6 +79,51 @@ fn first_run_start(lines: &[String]) -> Option<usize> {
             || line.to_ascii_lowercase().contains("press enter to")
     });
     (!transcript && waiting).then_some(welcome)
+}
+
+/// Which of Claude's first-run screens shows: the text style picker, the login method chooser, or
+/// a later step (the sign-in code, the "Press Enter to continue" notes, terminal setup).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ClaudeFirstRun {
+    TextStyle,
+    LoginMethod,
+    Later,
+}
+
+/// The first-run screen `text` shows, or `None` when Claude is past them (or a panel shows).
+pub(crate) fn claude_first_run_screen(text: &str) -> Option<ClaudeFirstRun> {
+    let lines: Vec<String> = text
+        .lines()
+        .map(|line| {
+            normalize_spaces(&strip_ansi_sgr(line))
+                .trim_end()
+                .to_string()
+        })
+        .collect();
+    let start = first_run_start(&lines)?;
+    let after = &lines[start + 1..];
+    // A `▔` panel is one Claude draws once it runs, not a first-run step.
+    if after.iter().any(|line| {
+        let line = line.trim();
+        line.chars().count() >= 20 && line.chars().all(|c| c == '▔')
+    }) {
+        return None;
+    }
+    Some(
+        if after
+            .iter()
+            .any(|line| line.trim() == "Select login method:")
+        {
+            ClaudeFirstRun::LoginMethod
+        } else if after
+            .iter()
+            .any(|line| line.trim_start().starts_with("Choose the text style"))
+        {
+            ClaudeFirstRun::TextStyle
+        } else {
+            ClaudeFirstRun::Later
+        },
+    )
 }
 
 /// What is typed after "Paste code here if prompted >", the field Claude's browser sign-in reads its code from.

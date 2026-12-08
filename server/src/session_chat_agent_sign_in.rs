@@ -6,7 +6,7 @@
 //! User: "how tf do i login here now? please for native chat we need to be able to login from ghostex!" (a Native Antigravity chat ended on "Native session open failed: Authentication required"). A chat whose agent (Claude Code, Codex, Cursor, Antigravity) isn't signed in on the computer's own login says so and offers Sign in, which runs the agent's own sign-in (`claude auth login`, `codex login`, `cursor-agent login`, `agy acp --login`) on the computer. The card then waits ("Finish signing in", with Cancel); once the agent's status read says signed in, the chat restarts by itself and the held message goes out; Cancel, a failed sign-in or 15 minutes end it on "Sign-in didn't finish" with Try again. Q212 ("Build the sign-in card as shown, on the computer and the phone?"): "Build it", on the desktop and the phone. Q213 ("After you sign in, send the failed Claude or Codex message again by itself?"): "Yes, once": a Native Claude or Codex message that failed because the agent was signed out goes out again once after the sign-in. Chats on a saved account keep Reconnect (session_chat_account_sign_in.rs), and hub chats keep their card.
 //!
 //! CDXC:AgentProviders 2026-12-08 DECISION:
-//! User (Q916): "we must have this card for logining in to all the agent chats we offer thro acp ... please do test showing this card when not logged in". Every Native agent that isn't signed in shows the card. Grok Build signs in from it too (`grok login`, read with `grok models`: "You are not authenticated."). Agents with no sign-in Ghostex can run on the computer (Pi Agent and OMP sign in with `/login` in their own app, OpenCode with `opencode auth login`; Hermes Agent, Kiro CLI, fx and Muse Code with no command checked) get the card without Sign in: it says what to run, offers Open terminal while the chat's terminal is at its prompt, and Try again restarts the chat (`ACTION_RETRY`).
+//! User (Q916): "we must have this card for logining in to all the agent chats we offer thro acp ... please do test showing this card when not logged in". Every Native agent that isn't signed in shows the card. Grok Build signs in from it too (`grok login`, read with `grok models`: "You are not authenticated."). Agents with no sign-in Ghostex can run on the computer (Pi Agent and OMP sign in with `/login` in their own app, OpenCode with `opencode auth login`; Hermes Agent, Kiro CLI, fx and Muse Code with no command checked) get the card without Sign in: it says what to run, offers Open terminal while the chat's terminal is at its prompt, and Try again restarts the chat (`ACTION_RETRY`). A Terminal-based Claude Code on its login method screen on the computer's own login gets the card with Sign in too, its text style picker is answered with the default (Q920), and a message sent meanwhile waits (session_chat_queue_runtime/send.rs).
 //! WHY: ACP's own `authenticate` was not used: one sign-in path for every agent, whose status read is also the "signed in now, restart" signal, with a page link, Cancel and a time limit gxserver controls.
 //! SEE-ALSO: agent_sign_in.rs (`chat_start`, `chat_progress`), session_chat_account_sign_in.rs (`enrich_notice` calls `decorate`), session_chat_agent_restart.rs (the `agentSignIn` / `agentSignInCancel` answers, the held restart), acp/driver_codex.rs (`codex_signed_out`), packages/gx-chat-core/src/questions/sign_in.rs (the card per device), apps/desktop/src/app/native_chat/notice.rs, apps/mobile/app/src/chat/native/cards/NoticeCard.tsx.
 
@@ -255,6 +255,9 @@ pub(crate) fn decorate(
     session_id: &str,
     notice: &mut SessionChatTerminalNotice,
 ) -> bool {
+    if claude_first_run(repository, project_id, session_id, notice) {
+        return true;
+    }
     if notice.kind != SESSION_CHAT_NOTICE_LOGIN_EXPIRED
         || notice.account_disabled()
         || notice.missing_login()
@@ -333,6 +336,55 @@ fn current_wait(project_id: &str, session_id: &str) -> Option<Wait> {
         book.waits.remove(&chat);
     }
     book.waits.get(&chat).cloned()
+}
+
+/// Turns a Terminal-based Claude Code's login method chooser into the sign-in card, for a chat on
+/// the computer's own login. The text style picker before it never shows: Ghostex answers it with
+/// its default row (session_chat_claude_text_style.rs).
+fn claude_first_run(
+    repository: &DomainRepository<'_>,
+    project_id: &str,
+    session_id: &str,
+    notice: &mut SessionChatTerminalNotice,
+) -> bool {
+    use crate::session_chat_claude_dialog::{claude_first_run_screen, ClaudeFirstRun};
+    if notice.kind != crate::session_chat_notice::SESSION_CHAT_NOTICE_CLAUDE_INPUT_BLOCKED
+        || notice.dialog.is_none()
+    {
+        return false;
+    }
+    let Some(_) = notice
+        .screen_tail
+        .as_deref()
+        .and_then(claude_first_run_screen)
+        .filter(|step| *step == ClaudeFirstRun::LoginMethod)
+    else {
+        return false;
+    };
+    let (Ok(Some(project)), Ok(Some(session))) = (
+        repository.get_project(project_id),
+        repository.get_session(project_id, session_id),
+    ) else {
+        return false;
+    };
+    if crate::acp::session_is_acp(&session)
+        || sign_in_agent(repository, &project, &session) != Some("claude")
+    {
+        return false;
+    }
+    let wait = current_wait(project_id, session_id);
+    notice.kind = SESSION_CHAT_NOTICE_LOGIN_EXPIRED.to_string();
+    notice.dialog = None;
+    notice.choices.clear();
+    let held = crate::session_chat_queue::read_session_chat_queue_snapshot_with(
+        repository.db,
+        project_id,
+        session_id,
+    )
+    .deliverable_head()
+    .is_some();
+    word_card(notice, "claude", true, held, wait.map(|wait| wait.phase));
+    true
 }
 
 /// The card of a Native agent Ghostex can't sign in itself ([`manual_sign_in`]): what to run on

@@ -191,6 +191,7 @@ impl SessionChatOptionDetector {
         let mut auto_trust_plan = None;
         let mut bypass_consent_plan = None;
         let mut feedback_card_plan = None;
+        let mut text_style_plan = None;
         let mut detected = open_gxserver_database(&self.paths)
             .ok()
             .map(|db| {
@@ -221,6 +222,17 @@ impl SessionChatOptionDetector {
                     .flatten()
                     .filter(|session| {
                         crate::session_chat_claude_bypass_consent::funnel_may_answer(
+                            session,
+                            detected.notice.as_ref(),
+                        )
+                    })
+                    .and_then(|session| crate::zmx::provider_zmx_session_name(&session).ok());
+                text_style_plan = repository
+                    .get_session(project_id, session_id)
+                    .ok()
+                    .flatten()
+                    .filter(|session| {
+                        crate::session_chat_claude_text_style::notice_is_picker(
                             session,
                             detected.notice.as_ref(),
                         )
@@ -599,6 +611,17 @@ impl SessionChatOptionDetector {
         // for the same reason (session_chat_claude_bypass_consent.rs).
         if let Some(zmx_name) = bypass_consent_plan {
             crate::session_chat_claude_bypass_consent::dispatch_bypass_consent(
+                self.clone(),
+                project_id,
+                session_id,
+                zmx_name,
+                agent,
+            );
+        }
+        // Claude's first-run text style picker is answered from here the same way
+        // (session_chat_claude_text_style.rs).
+        if let Some(zmx_name) = text_style_plan {
+            crate::session_chat_claude_text_style::dispatch_answer(
                 self.clone(),
                 project_id,
                 session_id,

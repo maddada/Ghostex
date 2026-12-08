@@ -175,6 +175,7 @@ pub(crate) mod session_chat_claude_popups;
 pub mod session_chat_claude_question_answer;
 pub mod session_chat_claude_question_prep;
 pub(crate) mod session_chat_claude_rating_survey;
+pub(crate) mod session_chat_claude_text_style;
 pub(crate) mod session_chat_claude_workflow_cards;
 pub(crate) mod session_chat_claude_workflows;
 pub(crate) mod session_chat_codex_async_answer;

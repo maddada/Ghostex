@@ -1208,7 +1208,9 @@ impl SessionChatQueueRuntime {
             // An agent that could not start on an account without a saved login: the row waits
             // behind the card and goes out once the user's fix starts the agent (CDXC:SessionChat
             // 2026-10-14 in session_chat_agent_restart.rs).
-            if notice.missing_login() {
+            // A chat waiting on its sign-in card (session_chat_agent_sign_in.rs) the same way: a
+            // Terminal-based Claude Code on its first-run screens before the login.
+            if notice.missing_login() || (notice.sign_in.is_some() && notice.blocks_input()) {
                 self.reset_gate(key);
                 return hold(head, WaitReason::MissingLogin);
             }
@@ -1917,7 +1919,7 @@ fn notice_fails_a_row(notice: &crate::session_chat_notice::SessionChatTerminalNo
 fn startup_notice_wait(
     notice: &crate::session_chat_notice::SessionChatTerminalNotice,
 ) -> Option<WaitReason> {
-    if notice.missing_login() {
+    if notice.missing_login() || (notice.sign_in.is_some() && notice.blocks_input()) {
         Some(WaitReason::MissingLogin)
     } else if notice.start_failed() {
         Some(WaitReason::StartFailed)
