@@ -193,6 +193,7 @@ fn has_text_content(message: &ChatMessage) -> bool {
 pub(crate) fn has_agent_response_content(message: &ChatMessage) -> bool {
     message.role == ChatRole::Assistant
         && message.id != STREAMING_ID
+        && !crate::transcript::published_pages::is_published_page_row(message)
         && message.blocks.iter().any(|block| match block {
             ChatBlock::ImageRef { .. } => true,
             ChatBlock::Text { text } => !js_trim(text).is_empty(),
@@ -268,7 +269,9 @@ pub fn summary_mode_turns(
                 is_command_output_turn(row)
                     || suppressed_turn_label(row).as_deref() == Some("Interrupted")
                     || crate::transcript::delivery_notice::is_delivery_notice(row)
-                    || (seam && is_turn_seam(row))
+                    || (seam
+                        && is_turn_seam(row)
+                        && !crate::transcript::published_pages::is_published_page_row(row))
                     // A side question stays in view in summary mode too.
                     || crate::transcript::side_question::is_side_question_message(row)
             })
@@ -685,7 +688,10 @@ pub fn final_assistant_message_ids(
             }
             continue;
         }
-        if message.role == ChatRole::Assistant && has_text_content(message) {
+        if message.role == ChatRole::Assistant
+            && has_text_content(message)
+            && !crate::transcript::published_pages::is_published_page_row(message)
+        {
             final_assistant_id = Some(message.id.clone());
         }
     }

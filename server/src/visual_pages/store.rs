@@ -580,14 +580,64 @@ pub(super) fn note_retired(gxserver_state_dir: &Path, id: &str) {
     let _ = write_record(gxserver_state_dir, id, &record);
 }
 
+/// Stable 64-bit FNV-1a key for a published page's `sourcePath` so pasted ` ```visual ` blocks
+/// (`ghostex_cli/show.rs`) and unpasted resource-index entries agree on the same file.
+pub(crate) fn source_key_of(source_path: &str) -> String {
+    let hash = source_path
+        .bytes()
+        .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+        });
+    format!("{hash:016x}")
+}
+
+fn record_created_at(record: &serde_json::Value) -> Option<chrono::DateTime<chrono::Utc>> {
+    record
+        .get("createdAt")
+        .and_then(serde_json::Value::as_str)
+        .and_then(|raw| chrono::DateTime::parse_from_rfc3339(raw).ok())
+        .map(|dt| dt.with_timezone(&chrono::Utc))
+}
+
+/// Whether `candidate_id`'s stored record is an unretired page published from `source` no later
+/// than `newest` (with id tie-break on identical millisecond timestamps so overlapping publishes
+/// from the same file never retire the newer page or both pages).
+pub(super) fn is_earlier_from_source(
+    gxserver_state_dir: &Path,
+    candidate_id: &str,
+    source: &str,
+    newest: &str,
+    newest_created: Option<chrono::DateTime<chrono::Utc>>,
+) -> bool {
+    if candidate_id == newest {
+        return false;
+    }
+    read_record(gxserver_state_dir, candidate_id).is_some_and(|record| {
+        if record.get("sourcePath").and_then(serde_json::Value::as_str) != Some(source)
+            || record.get("retiredAt").is_some()
+            || super::file_page::opened_from_file(&record)
+            || super::file_page::linked_from(&record).is_some()
+        {
+            return false;
+        }
+        match (record_created_at(&record), newest_created) {
+            (Some(cand), Some(new)) => cand < new || (cand == new && candidate_id < newest),
+            _ => true,
+        }
+    })
+}
+
 /// The pages `ghostex show` published earlier from the file at `source` that are not retired yet,
-/// leaving out `newest` (the page just published from it) and pages made by opening the file or
-/// for a cover's link (`file_page.rs`), which no chat shows as cards.
+/// leaving out `newest` (the page just published from it), any page created after `newest`, and
+/// pages made by opening the file or for a cover's link (`file_page.rs`), which no chat shows as
+/// cards.
 pub(super) fn earlier_pages_from(
     gxserver_state_dir: &Path,
     source: &str,
     newest: &str,
 ) -> Vec<String> {
+    let newest_created =
+        read_record(gxserver_state_dir, newest).and_then(|r| record_created_at(&r));
     let Ok(entries) = fs::read_dir(visual_pages_dir(gxserver_state_dir)) else {
         return Vec::new();
     };
@@ -599,14 +649,26 @@ pub(super) fn earlier_pages_from(
                 .filter(|id| is_page_id(id) && *id != newest)
                 .map(str::to_string)
         })
-        .filter(|id| {
-            read_record(gxserver_state_dir, id).is_some_and(|record| {
-                record.get("sourcePath").and_then(serde_json::Value::as_str) == Some(source)
-                    && record.get("retiredAt").is_none()
-                    && !super::file_page::opened_from_file(&record)
-                    && super::file_page::linked_from(&record).is_none()
-            })
-        })
+        .filter(|id| is_earlier_from_source(gxserver_state_dir, id, source, newest, newest_created))
+        .collect()
+}
+
+/// Like [`earlier_pages_from`], scoped to a known candidate list (e.g. one session's published
+/// page ids) so a same-session republish can retire earlier copies synchronously without scanning
+/// the whole `visual-pages/` directory.
+pub(super) fn earlier_pages_among(
+    gxserver_state_dir: &Path,
+    candidates: &[String],
+    source: &str,
+    newest: &str,
+) -> Vec<String> {
+    let newest_created =
+        read_record(gxserver_state_dir, newest).and_then(|r| record_created_at(&r));
+    candidates
+        .iter()
+        .filter(|id| is_page_id(id))
+        .filter(|id| is_earlier_from_source(gxserver_state_dir, id, source, newest, newest_created))
+        .cloned()
         .collect()
 }
 

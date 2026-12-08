@@ -309,26 +309,36 @@ fn publish_page_detailed(
             let bucket = if awaits_seen || tags.is_empty() {
                 "Statuses".to_string()
             } else {
-                format!("Pings ({})", tags.join(", "))
+                let tag_summary = match tags.as_slice() {
+                    [only] => only.clone(),
+                    [first, .., last] if tags.len() > 3 => {
+                        format!("{first} to {last}, {} questions", tags.len())
+                    }
+                    _ => tags.join(", "),
+                };
+                format!("Pings ({tag_summary})")
             };
+            let url = format!("http://127.0.0.1:{}/visual/{id}", state.metadata.port);
             crate::coordinators::record_coordinator_digest(
                 &db,
                 coord_key,
                 &format!(
-                    "Thread \"{thread_title}\" published Live page \"{title}\" directly to {bucket} (id {})",
-                    &id[..id.len().min(8)]
+                    "Thread \"{thread_title}\" published Live page \"{title}\" directly to {bucket}: {url}"
                 ),
             );
         }
     }
-    if let Some(source) = source {
-        super::retire::retire_earlier_from_same_file(state, &id, &source.to_string_lossy());
-    }
     let mut auto_surfaced_in_inbox = false;
     if let Some(key) = &publisher {
+        let mut prior_published = Vec::new();
         if let Ok(db) = crate::storage::open_gxserver_database(&state.paths) {
             if worker_origin.is_none() && crate::coordinators::is_coordinator_v2(&db, key) {
                 auto_surfaced_in_inbox = true;
+            }
+            if source.is_some() {
+                prior_published = crate::session_chat_open_questions::read_published_page_ids(
+                    &db, &key.0, &key.1,
+                );
             }
             // Remember that `key` published this page so gxserver can still put it in Needs you
             // if the agent ends its turn without pasting the ```visual block (Card 2).
@@ -338,6 +348,17 @@ fn publish_page_detailed(
             if let Some(highest) = highest_tag(&tags) {
                 let _ = crate::session_needs_you::hold_tags(&db, key, highest);
             }
+        }
+        // Synchronously retire any earlier copy from the same file in this session's published
+        // list before announcing `id`, so republishing replaces the old Ping and card cleanly
+        // without a duplicate flash.
+        if let (Some(source), false) = (source, prior_published.is_empty()) {
+            super::retire::retire_earlier_in_candidates(
+                state,
+                &prior_published,
+                &id,
+                &source.to_string_lossy(),
+            );
         }
         // Trigger an immediate refresh when directly forwarded from a worker or published by a v2
         // coordinator, plus the delayed refresh past idle grace so unpasted pages land promptly.
@@ -357,6 +378,11 @@ fn publish_page_detailed(
                 None,
             );
         });
+    }
+    // Cross-chat retirement: also retire earlier copies from the same file published by other
+    // sessions on a background thread (ordered by `createdAt` so retries never retire newer ones).
+    if let Some(source) = source {
+        super::retire::retire_earlier_from_same_file(state, &id, &source.to_string_lossy());
     }
     // A page the user was waiting for leaves In progress now that it is shown
     // (coordinators/coming_pages.rs). For a worker page routed directly to its v2 coordinator,

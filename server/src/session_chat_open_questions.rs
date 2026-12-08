@@ -1085,10 +1085,8 @@ fn unpasted_published_pages(
         .unwrap_or_else(|| format!("http://127.0.0.1:{}", state.metadata.port));
     let working = crate::session_chat_follower::session_chat_hook_working(session);
     let now = now_ms();
-    let mut open = Vec::new();
-    let mut entries = Vec::new();
-    let mut simple_tags: HashMap<String, bool> = HashMap::new();
-    for id in ids {
+    let mut summaries = Vec::with_capacity(ids.len());
+    for (idx, id) in ids.into_iter().enumerate() {
         let Some(summary) = crate::visual_pages::published_page_summary(
             &state.paths.root_dir,
             &id,
@@ -1100,22 +1098,40 @@ fn unpasted_published_pages(
         if summary.retired {
             continue;
         }
-        for tag in &summary.tags {
-            simple_tags.insert(tag.to_ascii_uppercase(), summary.answered);
+        summaries.push((idx, id, summary));
+    }
+    // When the same file was republished in quick succession (before async cross-chat retirement
+    // finishes), keep only the newest unretired copy waiting so Pings never flashes duplicates.
+    let mut newest_by_source: HashMap<String, (i64, usize)> = HashMap::new();
+    for (idx, _, summary) in &summaries {
+        if let Some(src) = summary.source_path.as_deref() {
+            let rank = (summary.created_ms.unwrap_or(i64::MIN), *idx);
+            let slot = newest_by_source.entry(src.to_string()).or_insert(rank);
+            if rank > *slot {
+                *slot = rank;
+            }
+        }
+    }
+    let is_v2_coordinator = crate::coordinators::is_coordinator_v2(
+        db,
+        &(project_id.to_string(), session_id.to_string()),
+    );
+    let mut open = Vec::new();
+    let mut entries = Vec::new();
+    let mut simple_tags: HashMap<String, bool> = HashMap::new();
+    for (idx, id, summary) in summaries {
+        let rank = (summary.created_ms.unwrap_or(i64::MIN), idx);
+        let superseded = summary
+            .source_path
+            .as_deref()
+            .and_then(|src| newest_by_source.get(src))
+            .is_some_and(|&best| best != rank);
+        if !superseded {
+            for tag in &summary.tags {
+                simple_tags.insert(tag.to_ascii_uppercase(), summary.answered);
+            }
         }
         if pasted.contains(id.as_str()) {
-            continue;
-        }
-        let direct_surface = summary.immediate_surface
-            || summary.from_thread.is_some()
-            || crate::coordinators::is_coordinator_v2(
-                db,
-                &(project_id.to_string(), session_id.to_string()),
-            );
-        if !summary.answered
-            && !direct_surface
-            && !unpasted_past_grace(summary.created_ms, working, on_turn_end, now)
-        {
             continue;
         }
         let thread_ref = summary.from_thread.as_ref().and_then(|from| {
@@ -1130,7 +1146,36 @@ fn unpasted_published_pages(
                 }
             })
         });
+        let source = summary
+            .source_path
+            .as_deref()
+            .map(crate::visual_pages::source_key_of);
         let url = format!("{base_url}/visual/{id}");
+        if superseded {
+            entries.push(ResourceEntry {
+                id,
+                kind: "page".to_string(),
+                title: summary.title,
+                tags: summary.tags,
+                at_ms: summary.created_ms,
+                status: "withdrawn".to_string(),
+                url: Some(url),
+                source,
+                from_thread: thread_ref,
+                linked_from: Some(UNPASTED_LINKED_MARKER.to_string()),
+                awaits_seen: summary.awaits_seen,
+                ..ResourceEntry::default()
+            });
+            continue;
+        }
+        let direct_surface =
+            summary.immediate_surface || summary.from_thread.is_some() || is_v2_coordinator;
+        if !summary.answered
+            && !direct_surface
+            && !unpasted_past_grace(summary.created_ms, working, on_turn_end, now)
+        {
+            continue;
+        }
         if !summary.answered {
             let waiting = crate::visual_pages::page_question_counts(&state.paths.root_dir, &id)
                 .map(|(answered, total)| total.saturating_sub(answered).max(1))
@@ -1160,9 +1205,10 @@ fn unpasted_published_pages(
             }
             .to_string(),
             url: Some(url),
+            source,
+            from_thread: thread_ref,
             linked_from: Some(UNPASTED_LINKED_MARKER.to_string()),
             awaits_seen: summary.awaits_seen,
-            thread: thread_ref,
             ..ResourceEntry::default()
         });
     }
