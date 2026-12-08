@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Executor Install and clearer Connectors descriptions:** Settings > Connectors now accepts the app's owner session for Executor Install, sign-in, sign-out and connector rules, and the Executor and Composio sections each say plainly what they are for.
 - **Shell startup warnings stay out of session titles:** lines a shell or shell add-on prints at startup (such as `[oh-my-zsh]` warnings) are ignored instead of replacing a session's title, on the computer, the web and the phone.
 - **No Grok Build note on a fresh install:** the note that Cursor CLI is now Grok Build, and Cursor CLI's row in Settings > Agents, show only to people who started a Cursor chat in Ghostex, not to everyone who has Cursor's command-line tool.
 - **Title Generation Agent shows Unavailable:** when the agent picked for titles is switched off, its menu in Settings > Agents now reads "Unavailable (<agent>)" with a hint to switch it on or pick another agent, instead of looking like a working choice.

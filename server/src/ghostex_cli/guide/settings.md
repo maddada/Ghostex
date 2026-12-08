@@ -1032,11 +1032,11 @@ How to use this file:
 
 ### Composio
 
-- **Composio sign-in** `composioSignIn` (Settings UI row without a settings key; use `ghostex settings open`): Sign a workspace in to Composio once in your browser, or sign it out.
-- **Composio apps** `composioApps` (Settings UI row without a settings key; use `ghostex settings open`): Connect Gmail, Google Calendar, Slack, Notion, GitHub, Linear and more apps for a workspace's agents.
+- **Composio sign-in** `composioSignIn` (Settings UI row without a settings key; use `ghostex settings open`): Lets agents use apps like Discord, Gmail and Slack for you. Sign in once in your browser, then pick the apps.
+- **Composio apps** `composioApps` (Settings UI row without a settings key; use `ghostex settings open`): Connect Discord, Gmail, Google Calendar, Slack, Notion, GitHub, Linear and more apps for a workspace's agents.
 ### Executor
 
-- **Executor CLI** `executorCli` (Settings UI row without a settings key; use `ghostex settings open`): The Executor CLI installed on this computer and its one sign-in, which every workspace's agents share: install it, sign in to executor.sh or a self-hosted Executor, or sign out.
+- **Executor CLI** `executorCli` (Settings UI row without a settings key; use `ghostex settings open`): Set up your tools once and every agent can use them, so switching between Claude, Codex and others keeps your tools. Install the CLI, sign in to executor.sh or a self-hosted Executor, or sign out.
 - **Executor apps** `executorApps` (Settings UI row without a settings key; use `ghostex settings open`): The apps the Executor CLI's sign-in reaches; add apps and their accounts in Executor itself.
 - **Apps on the old Executor** `executorOldApps` (Settings UI row without a settings key; use `ghostex settings open`): The apps Ghostex's own Executor had, listed until you remove their data or 30 days pass; add them again in Executor.
 ### When agents change something
