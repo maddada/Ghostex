@@ -545,7 +545,7 @@ impl IntegrationsTab {
                     .read(cx)
                     .built_in_extension_on(ghostex_settings_catalog::built_in_extensions::BEADS);
                 // PowerShell 7 has its own row in General > Terminal; a remote machine's Fast
-                // Computer & Browser Use and SpaceO have theirs in their own sections.
+                // Computer Use and SpaceO have theirs in their own sections.
                 for tool in tools.iter().filter(|tool| {
                     let tool_id = id(tool);
                     tool["supported"] == true
