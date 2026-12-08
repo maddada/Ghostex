@@ -184,8 +184,8 @@ fn estimated_panel_height(row: &Value, width: f32, scale: f32, main_height: f32)
 /// the core says it went (`workAsksSettled`): its level and title.
 fn settled_toast(how: &str) -> Option<(&'static str, &'static str)> {
     match how {
-        "answered" => Some(("success", "Answered")),
-        "withdrawn" => Some(("info", "Withdrawn")),
+        "answered" => Some(("success", "Question answered")),
+        "withdrawn" => Some(("info", "Question withdrawn")),
         _ => None,
     }
 }
