@@ -1247,7 +1247,7 @@ pub(crate) fn is_first_prompt_claim_generic_title(
                 .to_ascii_lowercase()
         })
         .unwrap_or_default();
-    if normalized_title.is_empty() {
+    if normalized_title.is_empty() || is_shell_warning_title(&normalized_title) {
         return true;
     }
     let normalized_agent = normalize_first_prompt_claim_agent_name(agent_name);

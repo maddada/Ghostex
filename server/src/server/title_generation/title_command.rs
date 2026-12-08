@@ -56,9 +56,10 @@ pub(crate) async fn generate_first_prompt_session_title(
     let (shell_command, stdin) =
         title_generation_shell_command(&agent, &command, generation_prompt)?;
     let shell = command_shell();
+    let (shell_args, stdout_marker) = shell.interactive_command_output_args(&shell_command);
     let mut child = Command::new(&shell.executable);
     crate::platform::process::NoConsoleWindow::no_console_window(&mut child);
-    child.args(shell.interactive_script_args(&shell_command));
+    child.args(shell_args);
     child.current_dir(cwd.unwrap_or_else(|| state.paths.home_dir.to_str().unwrap_or(".")));
     child.envs(internal_prompt_generation_environment(
         &state.paths.home_dir,
@@ -93,9 +94,10 @@ pub(crate) async fn generate_first_prompt_session_title(
             output.status.code()
         ));
     }
-    // See CDXC:SessionTitles 2026-12-08 on `strip_terminal_escapes` (GitHub #1410).
-    parse_generated_session_title_text(&crate::platform::shell::strip_terminal_escapes(
+    // See CDXC:SessionTitles 2026-12-08 on `interactive_command_output_args` and `strip_terminal_escapes`.
+    parse_generated_session_title_text(&crate::platform::shell::extract_interactive_command_stdout(
         &String::from_utf8_lossy(&output.stdout),
+        &stdout_marker,
     ))
 }
 
@@ -271,7 +273,10 @@ pub(crate) fn parse_generated_session_title_text(value: &str) -> Result<String, 
     } else {
         trimmed.to_string()
     };
-    let Some(line) = normalized.lines().find(|line| !line.trim().is_empty()) else {
+    let Some(line) = normalized.lines().find(|line| {
+        let trimmed = line.trim();
+        !trimmed.is_empty() && !crate::agents::is_shell_warning_title(trimmed)
+    }) else {
         return Err("Title generation returned an empty session title.".to_string());
     };
     let sanitized = line
@@ -283,7 +288,7 @@ pub(crate) fn parse_generated_session_title_text(value: &str) -> Result<String, 
         .trim_end_matches(['.', '…'])
         .trim()
         .to_string();
-    if sanitized.is_empty() {
+    if sanitized.is_empty() || crate::agents::is_shell_warning_title(&sanitized) {
         return Err("Title generation returned an empty session title.".to_string());
     }
     Ok(clamp_generated_session_title_length(&sanitized))

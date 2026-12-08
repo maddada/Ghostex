@@ -283,6 +283,19 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                     .detach();
                     return;
                 }
+                if settings_coordinators::forwards_integrations(&path) {
+                    let background = cx.background_executor().clone();
+                    cx.spawn(async move |cx| {
+                        let result = background
+                            .spawn(
+                                async move { settings_coordinators::forward_integrations(&params) },
+                            )
+                            .await;
+                        let _ = cx.update(|cx| reply(result, cx));
+                    })
+                    .detach();
+                    return;
+                }
                 if settings_coordinators::forwards(&path) {
                     let background = cx.background_executor().clone();
                     cx.spawn(async move |cx| {
