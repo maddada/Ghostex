@@ -4092,17 +4092,30 @@
       "agentWritable": true
     },
     {
-      "key": "hideKeepAwakeTitlebarControl",
-      "title": "Hide Keep Awake from the sidebar menu",
-      "subtitle": "Hide the Keep Awake entry from the sidebar menu.",
+      "key": "keepAwakeWhileWorkingSessions",
+      "title": "Keep awake for working sessions",
+      "subtitle": "Keep the computer awake while sessions are working and for 20 minutes after.",
       "tab": "system",
       "tabTitle": "Power & Sleep",
       "section": "power",
       "sectionTitle": "Power",
       "type": "boolean",
       "default": false,
-      "powerUserFlag": true,
-      "agentWritable": true
+      "agentWritable": true,
+      "availability": "Only on macOS."
+    },
+    {
+      "key": "keepAwakeAllowDisplaySleep",
+      "title": "Let the display sleep while Keep Awake is on",
+      "subtitle": "Keep the computer awake but allow the display to turn off.",
+      "tab": "system",
+      "tabTitle": "Power & Sleep",
+      "section": "power",
+      "sectionTitle": "Power",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true,
+      "availability": "Only on macOS."
     },
     {
       "key": "keepAwakeDefaultDurationMinutes",
@@ -4128,12 +4141,13 @@
           "value": "300"
         }
       ],
-      "agentWritable": true
+      "agentWritable": true,
+      "availability": "Only on macOS."
     },
     {
-      "key": "keepAwakeAllowDisplaySleep",
-      "title": "Let the display sleep while Keep Awake is on",
-      "subtitle": "Keep the computer awake but allow the display to turn off.",
+      "key": "hideKeepAwakeTitlebarControl",
+      "title": "Hide Keep Awake from the sidebar menu",
+      "subtitle": "Hide the Keep Awake entry from the sidebar menu.",
       "tab": "system",
       "tabTitle": "Power & Sleep",
       "section": "power",
@@ -4141,7 +4155,8 @@
       "type": "boolean",
       "default": false,
       "powerUserFlag": true,
-      "agentWritable": true
+      "agentWritable": true,
+      "availability": "Only on macOS."
     },
     {
       "key": "keepAwakePreventLidSleep",
@@ -4154,18 +4169,21 @@
       "type": "boolean",
       "default": false,
       "powerUserFlag": true,
-      "agentWritable": true
+      "agentWritable": true,
+      "availability": "Only on macOS."
     },
     {
       "key": "keepAwakeActivation",
       "title": "Turn on automatically",
-      "subtitle": "When Keep Awake turns itself on: when Ghostex launches, when an external display is connected, or while a session is working.",
+      "subtitle": "When Keep Awake turns itself on: when Ghostex launches or when an external display is connected.",
       "tab": "system",
       "tabTitle": "Power & Sleep",
       "section": "power",
       "sectionTitle": "Power",
       "type": "ui",
-      "agentWritable": false
+      "powerUserFlag": true,
+      "agentWritable": false,
+      "availability": "Only on macOS."
     },
     {
       "key": "keepAwakeDeactivation",
@@ -4176,7 +4194,9 @@
       "section": "power",
       "sectionTitle": "Power",
       "type": "ui",
-      "agentWritable": false
+      "powerUserFlag": true,
+      "agentWritable": false,
+      "availability": "Only on macOS."
     },
     {
       "key": "keepAwakeActivateOnLaunch",
@@ -4189,7 +4209,8 @@
       "type": "boolean",
       "default": false,
       "powerUserFlag": true,
-      "agentWritable": true
+      "agentWritable": true,
+      "availability": "Only on macOS."
     },
     {
       "key": "keepAwakeActivateOnExternalDisplay",
@@ -4202,19 +4223,8 @@
       "type": "boolean",
       "default": false,
       "powerUserFlag": true,
-      "agentWritable": true
-    },
-    {
-      "key": "keepAwakeWhileWorkingSessions",
-      "title": "Keep awake for working sessions",
-      "subtitle": "Keep the computer awake while sessions are working and for 20 minutes after.",
-      "tab": "system",
-      "tabTitle": "Power & Sleep",
-      "section": "power",
-      "sectionTitle": "Power",
-      "type": "boolean",
-      "default": false,
-      "agentWritable": true
+      "agentWritable": true,
+      "availability": "Only on macOS."
     },
     {
       "key": "keepAwakeBatteryThresholdPercent",
@@ -4301,7 +4311,8 @@
         }
       ],
       "powerUserFlag": true,
-      "agentWritable": true
+      "agentWritable": true,
+      "availability": "Only on macOS."
     },
     {
       "key": "keepAwakeDeactivateOnLowPowerMode",
@@ -4314,7 +4325,8 @@
       "type": "boolean",
       "default": false,
       "powerUserFlag": true,
-      "agentWritable": true
+      "agentWritable": true,
+      "availability": "Only on macOS."
     },
     {
       "key": "keepAwakeDeactivateOnUserSwitch",
@@ -4327,7 +4339,8 @@
       "type": "boolean",
       "default": false,
       "powerUserFlag": true,
-      "agentWritable": true
+      "agentWritable": true,
+      "availability": "Only on macOS."
     },
     {
       "key": "sidebarTheme",
@@ -14452,19 +14465,6 @@
       "type": "boolean",
       "default": false,
       "agentWritable": true
-    },
-    {
-      "key": "keepAwakeEnabled",
-      "title": "Keep Awake",
-      "subtitle": "Turn Keep Awake on or off: Keep Awake in the sidebar's menu, its button at the top of the window and the Power settings. macOS only. Experimental, off by default.",
-      "tab": "extensions",
-      "tabTitle": "Extensions",
-      "section": "official",
-      "sectionTitle": "Experimental",
-      "type": "boolean",
-      "default": false,
-      "agentWritable": true,
-      "availability": "Only on macOS."
     },
     {
       "key": "allAutomationsEnabled",

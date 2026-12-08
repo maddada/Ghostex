@@ -443,7 +443,7 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
     if input.host.app_lifecycle {
         more.push(intent("Import Chats...", "download", IMPORT_CHATS_ACTION).with_tag("New"));
     }
-    if input.settings.keep_awake_enabled && !input.settings.hide_keep_awake_titlebar_control {
+    if input.host.keep_awake_supported && !input.settings.hide_keep_awake_titlebar_control {
         let active = input.host.keep_awake_minutes;
         let mut children: Vec<MenuItem> = KEEP_AWAKE_OPTIONS
             .iter()

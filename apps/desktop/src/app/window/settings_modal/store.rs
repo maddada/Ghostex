@@ -1027,9 +1027,9 @@ impl SettingsStore {
         ghostex_settings_catalog::built_in_extensions::enabled_with(id, |key| Some(self.bool(key)))
     }
 
-    /// Settings > General > Power: Keep Awake's own settings, shown while Keep Awake is on.
+    /// Settings > Power & Sleep > Power: Keep Awake's own settings, shown on macOS.
     pub(crate) fn keep_awake_on(&self) -> bool {
-        self.built_in_extension_on("keepAwake")
+        ghostex_settings_catalog::Platform::current() == ghostex_settings_catalog::Platform::MacOs
     }
 
     /// CDXC:Connectors 2026-10-16 DECISION:
