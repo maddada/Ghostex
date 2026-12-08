@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Limits opens without a jump:** Usage > Limits now draws its cards with the right column widths and number of columns from the first frame, instead of briefly showing them narrower or in three columns and then snapping into place.
 - **One suggestion card per idea, not per bullet:** a coordinator idea with several steps now shows as one Suggestion card in the Inbox with the steps listed inside, and Do it, Reply and Not now answer the whole card; coordinators also answer your own questions in their reply instead of as suggestions.
 - **A warning for pictures pasted as paths:** `ghostex needs-you add` and `needs-you status` now warn "Show pictures on a Live page (ghostex show), not as a path." when their text names a png, jpg, gif or webp file by its path, which you could not open from a ping.
 - **Coordinators show pictures on a Live page:** coordinators and their threads no longer paste screenshot file paths into replies or pings, which you could not open; pictures go on a Live page you can see, including screenshots taken on another computer.

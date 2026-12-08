@@ -245,7 +245,7 @@ impl Render for UsageWindowRoot {
             .pb(px(18.0))
             .child(self.render_top(&view, p, window, cx))
             .child(match self.metric {
-                Metric::Limits => self.render_limits(p, cx),
+                Metric::Limits => self.render_limits(p, window, cx),
                 _ => self.render_dashboard(&view, p, cx),
             });
         // The takeover's column (claude_web/column.rs) already sits below the window's floating
