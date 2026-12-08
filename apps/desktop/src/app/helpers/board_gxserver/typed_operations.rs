@@ -190,6 +190,46 @@ fn gxserver_post_typed_operation_once(
     timeout: Duration,
     restart_wait: Duration,
 ) -> Result<(u16, String), GxserverPostFailure> {
+    match gxserver_post_typed_operation_on_connection(path, params, timeout, restart_wait, true) {
+        // A kept connection gxserver closed just as the request went out: nothing reached it, so
+        // the request goes once more on a new connection (keep_alive.rs).
+        Err(GxserverPostAttempt::KeptConnectionGone) => {
+            gxserver_post_typed_operation_on_connection(path, params, timeout, restart_wait, false)
+        }
+        answer => answer,
+    }
+    .map_err(|attempt| match attempt {
+        GxserverPostAttempt::Failed(failure) => failure,
+        GxserverPostAttempt::KeptConnectionGone => GxserverPostFailure::Dropped(format!(
+            "{GXSERVER_READ_FAILURE_PREFIX}: the connection was closed before an answer arrived."
+        )),
+    })
+}
+
+enum GxserverPostAttempt {
+    Failed(GxserverPostFailure),
+    KeptConnectionGone,
+}
+
+impl From<GxserverPostFailure> for GxserverPostAttempt {
+    fn from(failure: GxserverPostFailure) -> Self {
+        Self::Failed(failure)
+    }
+}
+
+impl From<String> for GxserverPostAttempt {
+    fn from(message: String) -> Self {
+        Self::Failed(message.into())
+    }
+}
+
+fn gxserver_post_typed_operation_on_connection(
+    path: &str,
+    params: &serde_json::Value,
+    timeout: Duration,
+    restart_wait: Duration,
+    use_kept: bool,
+) -> Result<(u16, String), GxserverPostAttempt> {
     /*
     CDXC:ProjectBoard 2026-06-24-11:03:
     GPUI Kanban CEF parity must use the existing gxserver typed-operation boundary for Beads work. Send the same protocol-version envelope and bearer token as the native bridge to localhost only, with no bd subprocess execution, remote fallback, raw request logging, response logging, URL/title inspection, or persisted board payloads.
@@ -208,12 +248,23 @@ fn gxserver_post_typed_operation_once(
     }
     let port = gpui_local_gxserver_api_port();
     let address = format!("{GPUI_GXSERVER_LOCAL_API_HOST}:{port}");
-    let mut stream = connect_local_gxserver(&address, restart_wait)?;
-    // The token goes only to a listener of this account (ghostex_paths::loopback_owner), checked
-    // once the connect waited out a restart: before it the port is free, and whoever takes it
-    // first during that wait is who the connect reaches.
-    ghostex_paths::loopback_owner::check_host_port(GPUI_GXSERVER_LOCAL_API_HOST, port)
-        .map_err(|error| error.to_string())?;
+    let kept = use_kept
+        .then(|| gxserver_take_kept_connection(port))
+        .flatten();
+    let reused = kept.is_some();
+    let mut stream = match kept {
+        Some(stream) => stream,
+        None => {
+            let stream = connect_local_gxserver(&address, restart_wait)?;
+            // The token goes only to a listener of this account (ghostex_paths::loopback_owner),
+            // checked once the connect waited out a restart: before it the port is free, and
+            // whoever takes it first during that wait is who the connect reaches. A kept
+            // connection was checked when it was opened.
+            ghostex_paths::loopback_owner::check_host_port(GPUI_GXSERVER_LOCAL_API_HOST, port)
+                .map_err(|error| error.to_string())?;
+            stream
+        }
+    };
     // A pairing code or an Approve goes with the app's owner session (CDXC:Security 2026-11-16
     // in app/owner_security/mod.rs); every other call as before.
     let token = match crate::app::owner_security::door_token(path, params) {
@@ -227,8 +278,15 @@ fn gxserver_post_typed_operation_once(
             "{GXSERVER_READ_FAILURE_PREFIX}: the connection to {address} closed before the request was sent ({error})."
         ))
     };
-    stream.set_read_timeout(Some(timeout)).map_err(not_sent)?;
-    stream.set_write_timeout(Some(timeout)).map_err(not_sent)?;
+    if let Err(error) = stream
+        .set_read_timeout(Some(timeout))
+        .and_then(|()| stream.set_write_timeout(Some(timeout)))
+    {
+        if reused {
+            return Err(GxserverPostAttempt::KeptConnectionGone);
+        }
+        return Err(not_sent(error).into());
+    }
 
     let body = serde_json::json!({
         "protocolVersion": GPUI_GXSERVER_PROTOCOL_VERSION,
@@ -236,18 +294,34 @@ fn gxserver_post_typed_operation_once(
     })
     .to_string();
     let request = format!(
-        "POST {path} HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\n{GPUI_GXSERVER_PROTOCOL_HEADER}: {GPUI_GXSERVER_PROTOCOL_VERSION}\r\nContent-Length: {}\r\n\r\n{body}",
+        "POST {path} HTTP/1.1\r\nHost: {address}\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\n{GPUI_GXSERVER_PROTOCOL_HEADER}: {GPUI_GXSERVER_PROTOCOL_VERSION}\r\nContent-Length: {}\r\n\r\n{body}",
         body.len()
     );
     let write_error = stream.write_all(request.as_bytes()).err();
 
-    let mut response = Vec::new();
-    let read_error = stream.read_to_end(&mut response).err();
+    let GxserverHttpRead {
+        bytes: response,
+        error: read_error,
+        reusable,
+    } = gxserver_read_http_response(&mut stream);
+    if reused
+        && response.is_empty()
+        && (write_error.is_some()
+            || read_error
+                .as_ref()
+                .map_or(true, gxserver_read_error_is_dropped))
+    {
+        return Err(GxserverPostAttempt::KeptConnectionGone);
+    }
+    if reusable {
+        gxserver_keep_connection(stream, port);
+    }
     if !response.windows(4).any(|window| window == b"\r\n\r\n") {
         if let Some(error) = write_error {
             return Err(GxserverPostFailure::Dropped(format!(
                 "Could not send gxserver request: {error}"
-            )));
+            ))
+            .into());
         }
         if let Some(error) = read_error {
             let message = gxserver_read_failure_message(&address, timeout, &error);
@@ -255,12 +329,14 @@ fn gxserver_post_typed_operation_once(
                 GxserverPostFailure::Dropped(message)
             } else {
                 GxserverPostFailure::Other(message)
-            });
+            }
+            .into());
         }
         if response.is_empty() {
             return Err(GxserverPostFailure::Dropped(format!(
                 "{GXSERVER_READ_FAILURE_PREFIX}: the connection to {address} was closed before an answer arrived."
-            )));
+            ))
+            .into());
         }
     }
     let (status_code, body) = match gxserver_http_answer(&response) {
@@ -269,7 +345,8 @@ fn gxserver_post_typed_operation_once(
             return Err(GxserverPostFailure::Dropped(
                 gxserver_cut_off_message(gxserver_request_is_safe_to_repeat(path, params))
                     .to_string(),
-            ));
+            )
+            .into());
         }
         GxserverHttpAnswer::Unreadable => {
             return Err(GXSERVER_UNREADABLE_ANSWER_MESSAGE.to_string().into());
