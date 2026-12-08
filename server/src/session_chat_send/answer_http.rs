@@ -616,7 +616,8 @@ async fn answer_session_chat_prompt(
     }
     // Opening a page that waits only to be seen is the chat's own bookkeeping too: it leaves the
     // count, nothing reaches the agent (session_chat_open_questions.rs `set_opened`).
-    if kind == "pageOpened" {
+    if kind == "pageOpened" || kind == "pageUnopened" {
+        let unopen = kind == "pageUnopened";
         let Some(page_id) = params
             .get("questionId")
             .and_then(Value::as_str)
@@ -635,19 +636,28 @@ async fn answer_session_chat_prompt(
         let worker_state = state.clone();
         let (project_id, session_id) = (target.project_id.clone(), target.session_id.clone());
         let result = tokio::task::spawn_blocking(move || {
-            crate::session_chat_open_questions::set_opened(
-                &worker_state,
-                &project_id,
-                &session_id,
-                &page_id,
-            )
+            if unopen {
+                crate::session_chat_open_questions::unset_opened(
+                    &worker_state,
+                    &project_id,
+                    &session_id,
+                    &page_id,
+                )
+            } else {
+                crate::session_chat_open_questions::set_opened(
+                    &worker_state,
+                    &project_id,
+                    &session_id,
+                    &page_id,
+                )
+            }
         })
         .await;
         return match result {
             Ok(Ok(())) => routed_json(
                 Some(endpoint_path),
                 StatusCode::OK,
-                rpc_success(request_id, json!({ "opened": true })),
+                rpc_success(request_id, json!({ "opened": !unopen })),
             ),
             Ok(Err(error)) => domain_error_response(
                 endpoint_path,

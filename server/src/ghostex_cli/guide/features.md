@@ -3213,8 +3213,9 @@ says Seen. Pages an agent showed before this came in don't wait. In that list,
 a page's row has **Seen** in its ⋯ menu (on the phone, swipe the row), which does
 the same without opening it, and **Clear Inbox** in the Inbox header's ⋯ marks
 every such page seen at once; either way the agent hears it with your next
-message, the page stays in the chat box's Resources pill, and a small toast at the
-bottom of the window offers **Undo** for a few seconds. When
+message and the page stays in the chat box's Resources pill. Clear Inbox shows a
+small toast at the bottom of the window with **Undo** for a few seconds; a row
+marked Seen moves to Recent, where **Mark as unread** brings it back. When
 an agent shows a newer version of the same file, the older cards say Replaced
 and stop counting in every chat that shows them: the newest card is the page.
 An agent can also retire a page it replaced or no longer needs, with its
@@ -5716,10 +5717,14 @@ version of the Projects features in Cursor and Claude Code.
   the row); a group of pages from one turn has **All seen**. The Inbox header's
   ⋯ has **Clear Inbox**, which marks every page that only waits to be seen as
   seen and every such to-do as not needed at once: questions stay, nothing is
-  deleted, and seen pages stay in the chat box's Resources pill. After Seen, Not
-  needed or Clear Inbox, a small toast at the bottom of the window says what was
+  deleted, and seen pages stay in the chat box's Resources pill. After Clear
+  Inbox or Mark all read, a small toast at the bottom of the window says what was
   marked ("Marked 2 pages seen") with **Undo** for a few seconds, which brings
-  back exactly those rows and takes back what the agent would have been told. A
+  back exactly those rows and takes back what the agent would have been told; a
+  single row's Seen or Not needed shows no toast. Anything in **Recent** that was
+  marked seen, read, done or not needed has **Mark as unread** in its ⋯ menu (or
+  right-click it; a long press on the phone), which puts it back where it came
+  from (Statuses, Pings or Blocked), unread again, on every device. A
   row's answers and Reply always stay on one line: when they don't fit, the
   answers fold into one **Choose an answer** dropdown beside Reply (the same on
   the Work panel's cards). A question that takes several answers always shows
