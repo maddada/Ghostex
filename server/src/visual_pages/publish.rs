@@ -143,6 +143,9 @@ pub(crate) fn handle_publish_visual_page_http(
             payload["coordinatorRef"] = json!(coord_ref);
         }
     }
+    if outcome.auto_surfaced_in_inbox {
+        payload["autoSurfacedInInbox"] = json!(true);
+    }
     if !outcome.assigned_tags.is_empty() {
         payload["assignedTags"] = json!(outcome.assigned_tags);
     }
@@ -164,6 +167,7 @@ pub(crate) enum PublishError {
 pub(crate) struct PublishOutcome {
     pub(crate) id: String,
     pub(crate) forwarded_to_coordinator: bool,
+    pub(crate) auto_surfaced_in_inbox: bool,
     pub(crate) coordinator_ref: Option<String>,
     pub(crate) assigned_tags: Vec<String>,
 }
@@ -320,8 +324,12 @@ fn publish_page_detailed(
     if let Some(source) = source {
         super::retire::retire_earlier_from_same_file(state, &id, &source.to_string_lossy());
     }
+    let mut auto_surfaced_in_inbox = false;
     if let Some(key) = &publisher {
         if let Ok(db) = crate::storage::open_gxserver_database(&state.paths) {
+            if worker_origin.is_none() && crate::coordinators::is_coordinator_v2(&db, key) {
+                auto_surfaced_in_inbox = true;
+            }
             // Remember that `key` published this page so gxserver can still put it in Needs you
             // if the agent ends its turn without pasting the ```visual block (Card 2).
             crate::session_chat_open_questions::note_published_page(state, &db, key, &id);
@@ -331,9 +339,9 @@ fn publish_page_detailed(
                 let _ = crate::session_needs_you::hold_tags(&db, key, highest);
             }
         }
-        // Trigger an immediate refresh when directly forwarded from a worker, plus the delayed
-        // refresh past idle grace so unpasted pages land in Inbox promptly.
-        if worker_origin.is_some() {
+        // Trigger an immediate refresh when directly forwarded from a worker or published by a v2
+        // coordinator, plus the delayed refresh past idle grace so unpasted pages land promptly.
+        if worker_origin.is_some() || auto_surfaced_in_inbox {
             crate::session_chat_open_questions::refresh(state, &key.0, &key.1, None);
         }
         let refresh_state = Arc::clone(state);
@@ -350,11 +358,18 @@ fn publish_page_detailed(
             );
         });
     }
-    // A page the user was waiting for leaves their Being built list now that it is shown
-    // (coordinators/coming_pages.rs).
+    // A page the user was waiting for leaves In progress now that it is shown
+    // (coordinators/coming_pages.rs). For a worker page routed directly to its v2 coordinator,
+    // match the worker thread's own key first (since `coordinator_coming_pages.builder` stores the
+    // worker, not the coordinator), falling back to `key` if needed.
     if let Some(key) = &publisher {
         if let Ok(db) = crate::storage::open_gxserver_database(&state.paths) {
-            crate::coordinators::note_page_shown(&db, key, title, source, &id);
+            let settled_by_worker = worker_origin.as_ref().is_some_and(|(worker_key, ..)| {
+                crate::coordinators::note_page_shown(&db, worker_key, title, source, &id)
+            });
+            if !settled_by_worker {
+                let _ = crate::coordinators::note_page_shown(&db, key, title, source, &id);
+            }
         }
     }
     let forwarded_to_coordinator = worker_origin.is_some();
@@ -362,6 +377,7 @@ fn publish_page_detailed(
     Ok(PublishOutcome {
         id,
         forwarded_to_coordinator,
+        auto_surfaced_in_inbox,
         coordinator_ref,
         assigned_tags,
     })

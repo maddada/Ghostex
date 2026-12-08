@@ -115,7 +115,103 @@ pub fn brief_asks_for_page(brief: &str) -> bool {
     false
 }
 
-/// The user's own words in a brief: its first quoted passage long enough to be an ask.
+/// Whether `prefix` (the text in a brief before an opening quote) explicitly attributes the quote
+/// to the user (e.g. `The user: "..."`, `User asked: "..."`, `The user (7 Dec): "..."`, or a list
+/// item under `The user:\n1. "..."`). Returns false for unrelated UI labels, page titles, or
+/// example snippets like `(e.g. the 'Message to "Fix cargo kache shim"' block)`.
+fn quote_attributed_to_user(prefix: &str) -> bool {
+    let line_start = prefix.rfind('\n').map_or(0, |nl| nl + 1);
+    let same_line = &prefix[line_start..];
+    // Ignore quotes nested inside inline code (`...`) or single quotes ('Message to "..."').
+    if same_line.bytes().filter(|&b| b == b'`').count() % 2 == 1 {
+        return false;
+    }
+    let before = same_line.trim_end();
+    if before.ends_with('\'') {
+        return false;
+    }
+    let lower_before = before.to_lowercase();
+    let ends_with_cue = |text: &str| {
+        const CUES: &[&str] = &[
+            "user:",
+            "user said:",
+            "user said",
+            "user says:",
+            "user says",
+            "user asked:",
+            "user asked",
+            "user wrote:",
+            "user wrote",
+            "user noted:",
+            "user requested:",
+            "user replied:",
+            "user answered:",
+            "user wants:",
+            "user message:",
+            "user quote:",
+            "their words:",
+            "they said:",
+            "they asked:",
+            "they wrote:",
+            "verbatim:",
+        ];
+        CUES.iter().any(|cue| {
+            text.strip_suffix(cue).is_some_and(|head| {
+                head.chars()
+                    .next_back()
+                    .is_none_or(|c| !c.is_alphanumeric() && c != '_')
+            })
+        })
+    };
+    let sentence_starts_with_user_colon = |text: &str| {
+        if !text.ends_with(':') {
+            return false;
+        }
+        let sent_start = text.rfind(['.', '!', '?', '\n']).map_or(0, |at| at + 1);
+        let sent = text[sent_start..].trim_start();
+        let after = sent
+            .strip_prefix("the user")
+            .or_else(|| sent.strip_prefix("user"));
+        after.is_some_and(|rest| rest.is_empty() || rest.starts_with([':', ',', '(', ' ']))
+    };
+    if ends_with_cue(&lower_before) || sentence_starts_with_user_colon(&lower_before) {
+        return true;
+    }
+    // List item quote under a `The user:` / `User asked:` heading line (`The user:\n1. "..."`).
+    let stripped_list = lower_before.trim_start();
+    let is_list_lead = stripped_list == "-"
+        || stripped_list == "*"
+        || stripped_list
+            .strip_suffix(['.', ')'])
+            .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()));
+    if is_list_lead && line_start > 0 {
+        for prev in prefix[..line_start.saturating_sub(1)].lines().rev() {
+            let trimmed = prev.trim();
+            if trimmed.is_empty() {
+                break;
+            }
+            let lower_prev = trimmed.to_lowercase();
+            if ends_with_cue(&lower_prev) || sentence_starts_with_user_colon(&lower_prev) {
+                return true;
+            }
+            let looks_like_item = trimmed.starts_with("- ")
+                || trimmed.starts_with("* ")
+                || trimmed.split_once(['.', ')']).is_some_and(|(num, rest)| {
+                    !num.is_empty()
+                        && num.bytes().all(|b| b.is_ascii_digit())
+                        && rest.starts_with(' ')
+                });
+            if !looks_like_item {
+                break;
+            }
+        }
+    }
+    false
+}
+
+/// The user's own words in a brief: its first user-attributed quoted passage long enough to be an
+/// ask, or empty when the brief has no explicit user quote (avoiding grabbing unrelated UI labels,
+/// page titles, or example strings).
 pub fn users_words(brief: &str) -> String {
     let pairs = [('\u{201c}', '\u{201d}'), ('"', '"')];
     let mut best: Option<(usize, String)> = None;
@@ -128,9 +224,13 @@ pub fn users_words(brief: &str) -> String {
                 break;
             };
             let quoted = after[..end].trim();
+            let position = offset + start;
             let looks_like_placeholder = quoted.contains('<') && quoted.contains('>');
-            if quoted.chars().count() >= 15 && !quoted.contains('\n') && !looks_like_placeholder {
-                let position = offset + start;
+            if quoted.chars().count() >= 15
+                && !quoted.contains('\n')
+                && !looks_like_placeholder
+                && quote_attributed_to_user(&brief[..position])
+            {
                 if best.as_ref().is_none_or(|(at, _)| position < *at) {
                     best = Some((position, quoted.to_string()));
                 }
@@ -1002,21 +1102,110 @@ fn shown_page(
 }
 
 /// A page was just shown (`ghostex show`, a thread's page shown again in its coordinator's chat):
-/// it leaves Being built, and the coordinator's next panel refresh shows that. `publisher` is the
-/// session that showed it.
+/// it leaves In progress, and the coordinator's next panel refresh shows that. `publisher` is the
+/// session that showed it. Returns `true` when an open coming page was marked shown.
 pub fn note_page_shown(
     db: &Connection,
     publisher: &SessionKey,
     title: &str,
     source: Option<&std::path::Path>,
     page_id: &str,
-) {
+) -> bool {
     if let Some(id) = shown_page(db, publisher, title, source) {
+        return db
+            .execute(
+                "UPDATE coordinator_coming_pages SET shownAt = ?2, shownPageId = ?3 WHERE id = ?1 AND shownAt IS NULL",
+                params![id, now_iso(), page_id],
+            )
+            .is_ok_and(|changed| changed > 0);
+    }
+    false
+}
+
+/// Settles open coming pages owned by any thread in `threads` when their work item finishes or is
+/// dropped, so a completed item never lingers as `Stopped` with Restart / Drop buttons.
+pub fn settle_coming_pages_for_threads(
+    db: &Connection,
+    coordinator: &SessionKey,
+    threads: &[super::work::WorkThread],
+) {
+    if threads.is_empty() {
+        return;
+    }
+    let now = now_iso();
+    for thread in threads {
+        if thread.project_id.is_empty() || thread.session_id.is_empty() {
+            continue;
+        }
+        let server_id = (!thread.server_id.trim().is_empty()).then_some(thread.server_id.as_str());
         let _ = db.execute(
-            "UPDATE coordinator_coming_pages SET shownAt = ?2, shownPageId = ?3 WHERE id = ?1 AND shownAt IS NULL",
-            params![id, now_iso(), page_id],
+            "UPDATE coordinator_coming_pages SET droppedAt = ?6
+             WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2
+               AND builderServerId IS ?3 AND builderProjectId = ?4 AND builderSessionId = ?5
+               AND shownAt IS NULL AND droppedAt IS NULL",
+            params![
+                coordinator.0,
+                coordinator.1,
+                server_id,
+                thread.project_id,
+                thread.session_id,
+                now,
+            ],
         );
     }
+}
+
+/// Drops and filters out any open coming page whose builder thread belongs to a work item that
+/// finished or was dropped since the page was asked for (and has no open active work item), so
+/// completed work leaves In progress automatically without asking the user to Restart or Drop.
+pub fn prune_finished_coming_pages(
+    db: &Connection,
+    coordinator: &SessionKey,
+    pages: Vec<ComingPage>,
+    items: &[super::work::WorkItem],
+) -> Vec<ComingPage> {
+    if pages.is_empty() || items.is_empty() {
+        return pages;
+    }
+    let matches_page = |thread: &super::work::WorkThread, page: &ComingPage| {
+        let server_matches = match page.builder_server_id.as_deref() {
+            Some(server) => thread.server_id == server,
+            None => thread.server_id.is_empty(),
+        };
+        server_matches && thread.project_id == page.builder.0 && thread.session_id == page.builder.1
+    };
+    let mut kept = Vec::with_capacity(pages.len());
+    let now = now_iso();
+    for page in pages {
+        if page.by_coordinator() {
+            kept.push(page);
+            continue;
+        }
+        let mut has_open_item = false;
+        let mut ended_since = false;
+        for item in items {
+            if !item.threads.iter().any(|t| matches_page(t, &page)) {
+                continue;
+            }
+            let ended_at = item.finished_at.as_deref().or(item.dropped_at.as_deref());
+            match ended_at {
+                None => has_open_item = true,
+                Some(at) if at >= page.asked_at.as_str() => ended_since = true,
+                Some(_) => {}
+            }
+        }
+        if ended_since && !has_open_item {
+            let _ = db.execute(
+                "UPDATE coordinator_coming_pages SET droppedAt = ?4
+                 WHERE id = ?1 AND coordinatorProjectId = ?2 AND coordinatorSessionId = ?3
+                   AND shownAt IS NULL AND droppedAt IS NULL",
+                params![page.id, coordinator.0, coordinator.1, now],
+            );
+            continue;
+        }
+        kept.push(page);
+    }
+    kept
 }
 
 /// What a panel compares to learn its Being built list is unchanged: the pages, and when each
@@ -1262,7 +1451,9 @@ pub fn decorate_being_built(entries: &mut [Value], rows: &[Value], items: &[Valu
 /// `ghostex coordinator page list` and the board ops: a coordinator's open pages as plain rows.
 pub fn coming_pages_list(db: &Connection, coordinator: &SessionKey) -> Value {
     let rows = super::panel::cached_thread_rows(coordinator);
-    let pages = open_pages_of(db, coordinator);
+    let items = super::work::list_work_items(db, coordinator).unwrap_or_default();
+    let pages =
+        prune_finished_coming_pages(db, coordinator, open_pages_of(db, coordinator), &items);
     let reported: Vec<(i64, Option<String>)> = pages
         .iter()
         .map(|page| {

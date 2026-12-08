@@ -99,6 +99,11 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         instructions: "b9c50c8c7bc40d3f",
         changes: "- The Inbox's \"Being built\" fold is now called \"In progress\" (the same name as the Work items panel's section), and the CLI's messages say In progress too. Call it In progress when you talk to the user; a coming Live page in it carries a Page tag.",
     },
+    CoordinatorRelease {
+        version: "2.8",
+        instructions: "ee4bc03a37c689d2",
+        changes: "- Stopped the remaining turn-end, CLI, and drift reminders that still asked v2 coordinators to paste ` ```visual ` blocks (including a race that queued duplicate reminders for the same turn). Your own `ghostex show` pages also surface into the Inbox immediately without pasting.\n- Worker `ghostex show` publishes and finished/dropped work items (`item done` / `item drop`) now clear their coming page from **In progress** automatically instead of leaving stale Stopped rows with Restart/Drop, and coming-page quotes only read explicit user-attributed quotes from the brief.",
+    },
 ];
 
 /// A `major.minor` coordinator version.

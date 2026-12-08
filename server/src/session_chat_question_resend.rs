@@ -177,6 +177,11 @@ struct TurnNudgeState {
     last_phantom_reply: String,
 }
 
+fn nudge_lock() -> &'static Mutex<()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
+}
+
 fn nudge_metadata_key(project_id: &str, session_id: &str) -> String {
     format!("unpastedPageNudge:{project_id}:{session_id}")
 }
@@ -259,152 +264,181 @@ fn check_unpasted_and_phantom(
     let Ok(db) = crate::storage::open_gxserver_database(&state.paths) else {
         return;
     };
-    let is_active_thread = crate::coordinators::read_thread(&db, project_id, session_id)
+    let thread = crate::coordinators::read_thread(&db, project_id, session_id)
         .ok()
-        .flatten()
-        .is_some_and(|thread| !thread.is_resolved());
-    if is_active_thread {
+        .flatten();
+    if thread.as_ref().is_some_and(|t| !t.is_resolved()) {
         return;
     }
     let Some((reply_id, reply_text, written_at)) = newest_assistant_reply(messages) else {
         return;
     };
-    let mut nudge_state = read_nudge_state(&db, project_id, session_id);
-    let mut state_changed = false;
-    let mut notes: Vec<String> = Vec::new();
+    let key = (project_id.to_string(), session_id.to_string());
+    let is_coordinator = crate::coordinators::read_coordinator(&db, project_id, session_id)
+        .ok()
+        .flatten()
+        .is_some();
+    let is_v2_coordinator = is_coordinator && crate::coordinators::is_coordinator_v2(&db, &key);
+    let parent_is_v2 = thread
+        .as_ref()
+        .is_some_and(|t| crate::coordinators::is_coordinator_v2(&db, &t.coordinator_key()));
+    // Serialize the read-decide-write step so two concurrent `observe_turn_end` threads for the
+    // same finished turn cannot both see `last_reply != reply_id` and queue duplicate nudges.
+    let notes = {
+        let _guard = nudge_lock()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut nudge_state = read_nudge_state(&db, project_id, session_id);
+        let mut state_changed = false;
+        let mut notes: Vec<String> = Vec::new();
 
-    // Q674: unpasted Live pages published via `ghostex show`.
-    let published_ids =
-        crate::session_chat_open_questions::read_published_page_ids(&db, project_id, session_id);
-    if !published_ids.is_empty() {
-        let mut pasted: HashSet<String> =
-            crate::session_chat_resources::read_entries(&db, project_id, session_id)
-                .into_iter()
-                .filter(|entry| entry.kind == "page" && entry.linked_from.is_none())
-                .map(|entry| entry.id.to_ascii_lowercase())
-                .collect();
-        for message in messages
-            .iter()
-            .filter(|message| message.role == SessionChatRole::Assistant && !message.queued)
-        {
-            for block in crate::visual_pages::page_blocks(&text_of(message)) {
-                pasted.insert(block.id.to_ascii_lowercase());
-            }
-        }
-        let removed: HashSet<String> = crate::session_chat_open_questions::removed_ids(session)
-            .into_iter()
-            .map(|id| id.to_ascii_lowercase())
-            .collect();
-        let mut unpasted_summaries = Vec::new();
-        for id in &published_ids {
-            let lower = id.to_ascii_lowercase();
-            if pasted.contains(&lower) || removed.contains(&lower) {
-                continue;
-            }
-            let Some(summary) = crate::visual_pages::published_page_summary(
-                &state.paths.root_dir,
-                id,
-                project_id,
-                session_id,
-            ) else {
-                continue;
-            };
-            if summary.retired || summary.answered {
-                continue;
-            }
-            unpasted_summaries.push(summary);
-        }
-
-        if unpasted_summaries.is_empty() {
+        // Q674: unpasted Live pages published via `ghostex show` (v1 coordinators and standalone
+        // sessions only; Coordinators v2 surfaces pages straight into the Inbox and never asks
+        // v2 coordinators or their threads to paste ```visual blocks).
+        if is_v2_coordinator || parent_is_v2 {
             if !nudge_state.nudged_ids.is_empty() || nudge_state.turns_since_nudge > 0 {
                 nudge_state.nudged_ids.clear();
                 nudge_state.turns_since_nudge = 0;
                 state_changed = true;
             }
-        } else if nudge_state.last_reply != reply_id {
-            nudge_state.last_reply = reply_id.clone();
-            state_changed = true;
-            // Prune IDs that are no longer unpasted.
-            let active_ids: HashSet<String> = unpasted_summaries
-                .iter()
-                .map(|s| s.id.to_ascii_lowercase())
-                .collect();
-            nudge_state
-                .nudged_ids
-                .retain(|id| active_ids.contains(&id.to_ascii_lowercase()));
-
-            let has_fresh_unpasted = unpasted_summaries.iter().any(|summary| {
-                !nudge_state
-                    .nudged_ids
+        } else {
+            let published_ids = crate::session_chat_open_questions::read_published_page_ids(
+                &db, project_id, session_id,
+            );
+            if !published_ids.is_empty() {
+                let mut pasted: HashSet<String> =
+                    crate::session_chat_resources::read_entries(&db, project_id, session_id)
+                        .into_iter()
+                        .filter(|entry| entry.kind == "page" && entry.linked_from.is_none())
+                        .map(|entry| entry.id.to_ascii_lowercase())
+                        .collect();
+                for message in messages
                     .iter()
-                    .any(|known| known.eq_ignore_ascii_case(&summary.id))
-            });
-            let from_our_nudge = last_turn_was_unpasted_nudge(messages);
-            let due_repeat = if from_our_nudge {
-                nudge_state.turns_since_nudge = 0;
-                false
-            } else {
-                nudge_state.turns_since_nudge += 1;
-                nudge_state.turns_since_nudge >= UNPASTED_NUDGE_EVERY_TURNS
-            };
-            if (!from_our_nudge && has_fresh_unpasted) || due_repeat {
-                let port = state.metadata.port;
-                let blocks: Vec<String> = unpasted_summaries
-                    .iter()
-                    .map(|summary| {
-                        crate::visual_pages::visual_block_for_published_page(port, summary)
-                    })
-                    .collect();
-                let count = unpasted_summaries.len();
-                let noun = if count == 1 {
-                    "Live page"
-                } else {
-                    "Live pages"
-                };
-                notes.push(format!(
-                    "You published {count} {noun} with `ghostex show` {UNPASTED_NUDGE_MARKER} (Ghostex added it to Needs you automatically, but pasting the block puts the card in chat and lets older phones open it). Reply with the exact block{} below, or run `ghostex page retire <id>` if obsolete:\n\n{}",
-                    if count == 1 { "" } else { "s" },
-                    blocks.join("\n\n"),
-                ));
-                for summary in &unpasted_summaries {
-                    if !nudge_state
-                        .nudged_ids
-                        .iter()
-                        .any(|known| known.eq_ignore_ascii_case(&summary.id))
-                    {
-                        nudge_state.nudged_ids.push(summary.id.clone());
+                    .filter(|message| message.role == SessionChatRole::Assistant && !message.queued)
+                {
+                    for block in crate::visual_pages::page_blocks(&text_of(message)) {
+                        pasted.insert(block.id.to_ascii_lowercase());
                     }
                 }
-                nudge_state.turns_since_nudge = 0;
+                let removed: HashSet<String> =
+                    crate::session_chat_open_questions::removed_ids(session)
+                        .into_iter()
+                        .map(|id| id.to_ascii_lowercase())
+                        .collect();
+                let mut unpasted_summaries = Vec::new();
+                for id in &published_ids {
+                    let lower = id.to_ascii_lowercase();
+                    if pasted.contains(&lower) || removed.contains(&lower) {
+                        continue;
+                    }
+                    let Some(summary) = crate::visual_pages::published_page_summary(
+                        &state.paths.root_dir,
+                        id,
+                        project_id,
+                        session_id,
+                    ) else {
+                        continue;
+                    };
+                    if summary.retired
+                        || summary.answered
+                        || summary.immediate_surface
+                        || summary.from_thread.is_some()
+                    {
+                        continue;
+                    }
+                    unpasted_summaries.push(summary);
+                }
+
+                if unpasted_summaries.is_empty() {
+                    if !nudge_state.nudged_ids.is_empty() || nudge_state.turns_since_nudge > 0 {
+                        nudge_state.nudged_ids.clear();
+                        nudge_state.turns_since_nudge = 0;
+                        state_changed = true;
+                    }
+                } else if nudge_state.last_reply != reply_id {
+                    nudge_state.last_reply = reply_id.clone();
+                    state_changed = true;
+                    // Prune IDs that are no longer unpasted.
+                    let active_ids: HashSet<String> = unpasted_summaries
+                        .iter()
+                        .map(|s| s.id.to_ascii_lowercase())
+                        .collect();
+                    nudge_state
+                        .nudged_ids
+                        .retain(|id| active_ids.contains(&id.to_ascii_lowercase()));
+
+                    let has_fresh_unpasted = unpasted_summaries.iter().any(|summary| {
+                        !nudge_state
+                            .nudged_ids
+                            .iter()
+                            .any(|known| known.eq_ignore_ascii_case(&summary.id))
+                    });
+                    let from_our_nudge = last_turn_was_unpasted_nudge(messages);
+                    let due_repeat = if from_our_nudge {
+                        nudge_state.turns_since_nudge = 0;
+                        false
+                    } else {
+                        nudge_state.turns_since_nudge += 1;
+                        nudge_state.turns_since_nudge >= UNPASTED_NUDGE_EVERY_TURNS
+                    };
+                    if (!from_our_nudge && has_fresh_unpasted) || due_repeat {
+                        let port = state.metadata.port;
+                        let blocks: Vec<String> = unpasted_summaries
+                            .iter()
+                            .map(|summary| {
+                                crate::visual_pages::visual_block_for_published_page(port, summary)
+                            })
+                            .collect();
+                        let count = unpasted_summaries.len();
+                        let noun = if count == 1 {
+                            "Live page"
+                        } else {
+                            "Live pages"
+                        };
+                        notes.push(format!(
+                            "You published {count} {noun} with `ghostex show` {UNPASTED_NUDGE_MARKER} (Ghostex added it to Needs you automatically, but pasting the block puts the card in chat and lets older phones open it). Reply with the exact block{} below, or run `ghostex page retire <id>` if obsolete:\n\n{}",
+                            if count == 1 { "" } else { "s" },
+                            blocks.join("\n\n"),
+                        ));
+                        for summary in &unpasted_summaries {
+                            if !nudge_state
+                                .nudged_ids
+                                .iter()
+                                .any(|known| known.eq_ignore_ascii_case(&summary.id))
+                            {
+                                nudge_state.nudged_ids.push(summary.id.clone());
+                            }
+                        }
+                        nudge_state.turns_since_nudge = 0;
+                    }
+                }
             }
         }
-    }
 
-    // Q675: phantom Q-tag claims in a coordinator's Needs you / Blocked section, checked at turn end.
-    let is_coordinator = crate::coordinators::read_coordinator(&db, project_id, session_id)
-        .ok()
-        .flatten()
-        .is_some();
-    if is_coordinator && nudge_state.last_phantom_reply != reply_id {
-        nudge_state.last_phantom_reply = reply_id;
-        state_changed = true;
-        let key = (project_id.to_string(), session_id.to_string());
-        let missing = crate::coordinators::phantom_question_tags(
-            &reply_text,
-            written_at,
-            &state.paths.root_dir,
-            &db,
-            &key,
-            session,
-        );
-        if let Some(note) = crate::coordinators::phantom_tags_note(&missing) {
-            notes.push(note);
+        // Q675: phantom Q-tag claims in a coordinator's Needs you / Blocked section, checked at turn end.
+        if is_coordinator && nudge_state.last_phantom_reply != reply_id {
+            nudge_state.last_phantom_reply = reply_id;
+            state_changed = true;
+            let missing = crate::coordinators::phantom_question_tags(
+                &reply_text,
+                written_at,
+                &state.paths.root_dir,
+                &db,
+                &key,
+                session,
+            );
+            if let Some(note) =
+                crate::coordinators::phantom_tags_note_for(&missing, is_v2_coordinator)
+            {
+                notes.push(note);
+            }
         }
-    }
 
-    if state_changed {
-        write_nudge_state(&db, project_id, session_id, &nudge_state);
-    }
+        if state_changed {
+            write_nudge_state(&db, project_id, session_id, &nudge_state);
+        }
+        notes
+    };
     if notes.is_empty() {
         return;
     }

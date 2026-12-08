@@ -514,12 +514,16 @@ pub(crate) fn handle_needs_you_request(
                             })
                             .unwrap_or_else(|| "Live page".to_string());
                         let awaits_seen = summary.as_ref().is_some_and(|s| s.awaits_seen);
+                        let is_v2 = crate::coordinators::is_coordinator_v2(
+                            db,
+                            &(project_id.clone(), session_id.clone()),
+                        );
                         let mut page_row = json!({
                             "id": asker.id,
                             "title": title,
                             "tags": asker.waiting_tags(),
                             "questions": asker.count(),
-                            "unpasted": asker.unpasted_published,
+                            "unpasted": asker.unpasted_published && !is_v2,
                             "awaitsSeen": awaits_seen,
                         });
                         if let Some(from_thread) =

@@ -1345,8 +1345,14 @@ pub fn refresh_coordinator_panels(
     for (key, row_ids, remote_rows, idle_floor) in built {
         let items = board_items.remove(&key).unwrap_or_default();
         let topic = super::session_work::topic_in(&topics, &key);
-        let coming = coming_pages_of(
+        let open_coming = super::coming_pages::prune_finished_coming_pages(
+            db,
+            &key,
             coming_pages.remove(&key).unwrap_or_default(),
+            &items,
+        );
+        let coming = coming_pages_of(
+            open_coming,
             threads_of.get(&key).map(Vec::as_slice).unwrap_or_default(),
             remote_of.get(&key).map(Vec::as_slice).unwrap_or_default(),
         );
