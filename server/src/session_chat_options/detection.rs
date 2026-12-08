@@ -387,6 +387,8 @@ fn acp_terminal_notice(
                 )
             } else if lower_code.contains("unauthorized")
                 || lower_code.contains("authentication_failed")
+                // Pi's "No API key found for the selected model. Use /login…" carries no code.
+                || crate::acp::startup_error::looks_like_auth_error(message)
             {
                 (
                     crate::session_chat_notice::SESSION_CHAT_NOTICE_LOGIN_EXPIRED,

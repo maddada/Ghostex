@@ -118,6 +118,9 @@ pub(crate) async fn restart(
         Some(crate::session_chat_agent_sign_in::ACTION_CANCEL) => {
             return crate::session_chat_agent_sign_in::cancel(state, params).await
         }
+        Some(crate::session_chat_agent_sign_in::ACTION_RETRY) => {
+            return crate::session_chat_agent_sign_in::retry(state, params).await
+        }
         Some(crate::session_chat_notice::SESSION_CHAT_NOTICE_ACTION_SIGN_IN_TERMINAL) => {
             return crate::session_chat_agent_sign_in::sign_in_in_terminal(state, params).await
         }

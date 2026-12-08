@@ -693,6 +693,8 @@ pub(super) fn extract_jsonrpc_error_message(error: &Value, fallback: &str) -> St
     error
         .pointer("/data/message")
         .and_then(Value::as_str)
+        // OMP puts its own words under `data.details` and only "Internal error" in `message`.
+        .or_else(|| error.pointer("/data/details").and_then(Value::as_str))
         .or_else(|| error.get("data").and_then(Value::as_str))
         .or_else(|| error.get("message").and_then(Value::as_str))
         .map(str::trim)
@@ -1165,6 +1167,9 @@ struct HostState {
     /// When the current turn's prompt went to the agent (`turn_quiet.rs` counts quiet from here).
     turn_started_at_ms: i64,
     child_exited: bool,
+    /// Why the last turn failed when the agent said it isn't signed in (the chat's sign-in card,
+    /// session_chat_agent_sign_in.rs); cleared when the next turn starts.
+    last_auth_error: Option<String>,
 }
 
 impl HostState {
@@ -1209,6 +1214,7 @@ impl HostState {
             last_event_at_ms: now_ms(),
             turn_started_at_ms: now_ms(),
             child_exited: false,
+            last_auth_error: None,
         }
     }
 
@@ -1315,6 +1321,7 @@ impl HostState {
             "lastEventAtMs": self.last_event_at_ms,
             "transcriptPath": transcript_path,
             "childExited": self.child_exited,
+            "authError": self.last_auth_error,
         })
     }
 }
@@ -4040,6 +4047,7 @@ pub fn run(args: &[String]) -> i32 {
                         s.working = true;
                         s.turn_started_at_ms = now_ms();
                         s.last_turn_interrupted = false;
+                        s.last_auth_error = None;
                         if !is_mid_turn {
                             s.clear_live_turn_output();
                         }
@@ -4131,6 +4139,17 @@ pub fn run(args: &[String]) -> i32 {
                                 let reply = s.turn_reply_text.clone();
                                 s.working = false;
                                 let cancelled = was_cancelled || s.last_turn_interrupted;
+                                // A turn the agent refused because it isn't signed in (OMP's "No
+                                // model selected. Use /login…", agy's `auth_required`) shows the
+                                // chat's sign-in card instead of ending without a word.
+                                s.last_auth_error = res
+                                    .as_ref()
+                                    .err()
+                                    .filter(|err| {
+                                        !cancelled
+                                            && super::startup_error::looks_like_auth_error(err)
+                                    })
+                                    .cloned();
                                 if cancelled {
                                     s.last_turn_interrupted = true;
                                 }

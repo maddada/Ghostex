@@ -272,6 +272,9 @@ pub(crate) fn looks_like_auth_error(message: &str) -> bool {
         || lower.contains("missing api key")
         || lower.contains("no api key")
         || lower.contains("has no stored credentials")
+        // Pi and OMP with no provider signed in ("No API key found for the selected model. Use
+        // /login to log into a provider", "No model selected. Use /login, set an API key…").
+        || lower.contains("use /login")
 }
 
 /// The first agy release that offers every model to every ACP client (`agy acp`).
@@ -455,6 +458,9 @@ pub(crate) fn agent_label(family: &str) -> &'static str {
         "pi" => "Pi Agent",
         "omp" => "OMP",
         "hermes" => "Hermes Agent",
+        "kiro" => "Kiro CLI",
+        "fx" => "fx",
+        "muse" => "Muse Code",
         _ => "Agent",
     }
 }

@@ -163,6 +163,14 @@ fn commands(agent_id: &str) -> Option<SignInCommands> {
             takes_code: false,
             status_asks_account: false,
         },
+        // CDXC:AgentProviders 2026-12-08 DECISION: Q916 (every Native agent gets the sign-in card). `grok login` (grok 1.0.100: "Sign in to Grok") prints its auth.x.ai page and finishes on a loopback page on this computer, like `codex login`, so it takes no pasted code here (its "Paste the URL here" fallback is for a browser elsewhere). `grok` has no status command: `grok models` prints "You are not authenticated." when signed out, and exits 0 either way.
+        "grok" => SignInCommands {
+            executable: "grok",
+            status: &["models"],
+            login: &["login"],
+            takes_code: false,
+            status_asks_account: false,
+        },
         // CDXC:Onboarding 2026-11-21 DECISION: User: Antigravity is "one of the fully supported options in the onboarding". `agy` has no status command: `agy models` lists the models only when signed in ("Please sign in to view available models" otherwise, exit 1; agy 1.5.13).
         // CDXC:AgentProviders 2026-12-01 DECISION: Q215 ("Build it"), after the user's real try: "not work. needs me enter code for antigravity but no input box there". Google's sign-in for agy ends on `antigravity.google/oauth-callback`, a page that shows a code to paste back into agy; nothing returns to this computer by itself. So the sign-in runs `agy acp --login` (agy's own "Log in with Google interactively, then exit (ACP terminal auth)", agy 1.5.20): it prints the link on one line, opens no browser, reads one line (the code, or the whole address of the last page) and exits, failing with "couldn't log in: …" on a refused code. It replaces a plain `agy`, whose menu needed an Enter, whose screen broke the link into indented rows Ghostex could not read, and which never exited after a refused code. `--cli_dir_name ghostex-acp` puts its log beside the Native chat's; the sign-in itself is the one every agy on this computer shares (the system keyring).
         "antigravity" => SignInCommands {
@@ -1210,6 +1218,13 @@ fn parse_status(agent_id: &str, success: bool, text: &str) -> Option<bool> {
                 success.then_some(true)
             }
         }
+        "grok" => {
+            if text.to_ascii_lowercase().contains("not authenticated") {
+                Some(false)
+            } else {
+                success.then_some(true)
+            }
+        }
         // `codex login status` prints "Logged in using …" and exits 0, or "Not logged in" and 1.
         "codex" | "cursor" => {
             let lower = text.to_ascii_lowercase();
@@ -1606,6 +1621,7 @@ fn sign_in_url(agent_id: &str, output: &str) -> Option<String> {
         "claude" => &["claude.com", "claude.ai", "anthropic.com"],
         "codex" => &["openai.com", "chatgpt.com"],
         "cursor" => &["cursor.com"],
+        "grok" => &["x.ai"],
         _ => &[],
     };
     output.split_whitespace().find_map(|word| {

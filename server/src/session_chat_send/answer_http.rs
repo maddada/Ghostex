@@ -993,7 +993,9 @@ async fn answer_session_chat_prompt(
         //   "Continue" as the person's own message (session_chat_antigravity_turn_error.rs).
         // - Sign in and Cancel on a chat's sign-in card open or stop the agent's sign-in in this
         //   computer's browser, and its finish restarts the chat (session_chat_agent_sign_in.rs).
-        //   Sign in on a terminal sign-in card answers the agent's sign-in menu with Enter.
+        //   Sign in on a terminal sign-in card answers the agent's sign-in menu with Enter. Try
+        //   again on the card of an agent Ghostex can't sign in restarts the chat and sends the
+        //   message the sign-in failure ate once more.
         // - Reconnect and Sign in on a saved account's card (session_chat_account_sign_in.rs).
         let persons_own = matches!(
             action_id,
@@ -1002,6 +1004,7 @@ async fn answer_session_chat_prompt(
                     | crate::session_chat_antigravity_turn_error::ACTION_CONTINUE
                     | crate::session_chat_agent_sign_in::ACTION_SIGN_IN
                     | crate::session_chat_agent_sign_in::ACTION_CANCEL
+                    | crate::session_chat_agent_sign_in::ACTION_RETRY
                     | crate::session_chat_notice::SESSION_CHAT_NOTICE_ACTION_SIGN_IN_TERMINAL
                     | crate::session_chat_notice::SESSION_CHAT_NOTICE_ACTION_RECONNECT
                     | crate::session_chat_notice::SESSION_CHAT_NOTICE_ACTION_SIGN_IN

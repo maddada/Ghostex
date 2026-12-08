@@ -2940,6 +2940,12 @@ the plan shows in the conversation. Stop while Cursor waits on a command
 approval skips the command and ends the turn. Skip skips the command straight
 away, and your next chat message is a new message. The mode button switches Cursor between Agent, Plan,
 Debug and Ask; it waits while a command approval is open.
+Every Native chat says when its agent isn't signed in. Grok Build's card has Sign
+in too (it runs `grok login` on the computer, and your message goes out once you're
+signed in). Pi Agent, OMP, OpenCode, Hermes Agent, Kiro CLI, fx and Muse Code sign
+in in their own app, so their card says what to run on the computer (Pi and OMP:
+run `pi` or `omp` and use `/login`; OpenCode: `opencode auth login`), and Try again
+restarts the chat and sends the message that failed once more.
 Ghostex supports OpenCode 2 (version 2.0 or newer); OpenCode 1 is not supported.
 OpenCode chats read and send through OpenCode's own background service instead
 of its terminal screen, and support streamed replies, reasoning, tool results,
