@@ -139,6 +139,61 @@ pub fn project_body_drop_command(
     }
 }
 
+/// The project drop of a dragged project (`group`) or collection held over the empty list space
+/// under the last block: after the list's last top-level row. When that row is a collection, a
+/// project leaves its collection for the top level (`moveToCollection` with no collection), as the
+/// space did before. `None` when the dragged row already is the last row.
+///
+/// CDXC:Sidebar 2026-12-08 WHY:
+/// User: "dragging project here, it does move but doesn't show the line". The space under the list sent only `moveToCollection` with no collection, which moves nothing for a project in no collection, so a project dragged below the last one showed no line there. It now aims after the last row, which draws the line on that row's block and moves the project to the end.
+pub fn project_list_end_drop_command(
+    view: &SidebarView,
+    moved_kind: &str,
+    moved_id: &str,
+) -> Option<Value> {
+    let drawn: std::collections::BTreeSet<&str> = view
+        .order
+        .iter()
+        .filter(|item| item.kind == OrderKind::Project)
+        .map(|item| item.id.as_str())
+        .collect();
+    // An open project's session groups follow it in `order` but are drawn inside its block.
+    let last = view.order.iter().rev().find(|item| {
+        item.kind == OrderKind::Collection
+            || crate::sidebar_view::owner_project_group_id(&item.id)
+                .is_none_or(|owner| !drawn.contains(owner.as_str()))
+    })?;
+    let last_kind = match last.kind {
+        OrderKind::Project => "group",
+        OrderKind::Collection => "collection",
+    };
+    if last_kind == moved_kind && last.id == moved_id {
+        return None;
+    }
+    match (moved_kind, last_kind) {
+        ("group", "group") => Some(json!({
+            "type": "moveGroup",
+            "groupId": moved_id,
+            "targetGroupId": last.id,
+            "position": "after",
+        })),
+        ("group", _) => Some(json!({
+            "type": "moveToCollection",
+            "sourceKind": "group",
+            "sourceId": moved_id,
+            "collectionId": null,
+        })),
+        ("collection", _) => Some(json!({
+            "type": "moveCollection",
+            "sourceId": moved_id,
+            "targetKind": last_kind,
+            "targetId": last.id,
+            "position": "after",
+        })),
+        _ => None,
+    }
+}
+
 /// Whether the dragged row is drawn above project `group_id`; `None` when either is not drawn.
 fn drawn_above(
     view: &SidebarView,

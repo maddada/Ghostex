@@ -44,7 +44,10 @@ pub use order_write::{
     ORDER_WRITE_MESSAGE_TYPES,
 };
 pub use pinned_order::{plan_pinned_reorder, PinnedReorder};
-pub use project_drop::{project_body_drop_command, project_drop_command, project_drop_landing};
+pub use project_drop::{
+    project_body_drop_command, project_drop_command, project_drop_landing,
+    project_list_end_drop_command,
+};
 pub use project_inventory::sidebar_project_group_order;
 pub use project_move::{
     owns_project_move_command, plan_project_move, ProjectMovePlan, ProjectWrite,

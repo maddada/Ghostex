@@ -28,7 +28,7 @@ use ghostex_gx_core::{
     CollectionsDocument, MachineId, OrderWrite, ProjectDropLanding, ProjectWrite, SideStateUpdate,
     SpacesDocument, owns_project_move_command, plan_merged_project_move,
     plan_merged_project_order_write, plan_project_move, project_body_drop_command,
-    project_drop_command, project_drop_landing,
+    project_drop_command, project_drop_landing, project_list_end_drop_command,
 };
 use serde_json::{Value, json};
 
@@ -272,6 +272,19 @@ impl GhostexGpuiApp {
             moved_id,
             group_id,
         )
+    }
+
+    /// A project or collection drag over the empty list space under the last block (gx-core
+    /// `project_list_end_drop_command`).
+    pub(crate) fn gx_store_project_list_end_drop_command(
+        &self,
+        moved_kind: &str,
+        moved_id: &str,
+    ) -> Option<Value> {
+        if !self.gx_store_sidebar_list_ready() {
+            return None;
+        }
+        project_list_end_drop_command(self.gx_store.sidebar_list.view(), moved_kind, moved_id)
     }
 
     /// Where the row a `moveGroup`, `moveCollection` or `moveToCollection` drag moves would land,

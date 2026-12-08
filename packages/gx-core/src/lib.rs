@@ -226,11 +226,12 @@ pub use crate::sidebar_drag::{
     plan_merged_project_order_write, plan_new_project_placement, plan_new_project_space_membership,
     plan_order_write, plan_pinned_reorder, plan_project_move, plan_project_order_write,
     plan_section_move, plan_session_drop, plan_session_move, project_body_drop_command,
-    project_drop_command, project_drop_landing, sidebar_group_membership,
-    sidebar_project_group_order, AddedProjectPlacement, NewProjectPlaceChoice, NewProjectPlacement,
-    OrderWrite, OrderWritePlan, PinnedReorder, ProjectMovePlan, ProjectWrite, SessionDrop,
-    SessionHandoffCheck, SessionHandoffDrop, SessionMovePlan, ORDER_WRITE_MESSAGE_TYPES,
-    PROJECT_MOVE_COMMAND_TYPES, PROJECT_ORDER_MESSAGE_TYPE, SESSION_DROP_ZONE_LIST_END,
+    project_drop_command, project_drop_landing, project_list_end_drop_command,
+    sidebar_group_membership, sidebar_project_group_order, AddedProjectPlacement,
+    NewProjectPlaceChoice, NewProjectPlacement, OrderWrite, OrderWritePlan, PinnedReorder,
+    ProjectMovePlan, ProjectWrite, SessionDrop, SessionHandoffCheck, SessionHandoffDrop,
+    SessionMovePlan, ORDER_WRITE_MESSAGE_TYPES, PROJECT_MOVE_COMMAND_TYPES,
+    PROJECT_ORDER_MESSAGE_TYPE, SESSION_DROP_ZONE_LIST_END,
 };
 pub use crate::sidebar_menu::{
     agent_launcher_items, agent_launcher_items_with_accounts, agent_logo_color, agent_logo_icons,

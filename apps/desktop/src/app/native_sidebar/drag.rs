@@ -215,6 +215,22 @@ impl GhostexGpuiApp {
             self.set_native_sidebar_session_drop(command, cx);
             return;
         }
+        // The empty list space under the last block: after the list's last row (gx-core
+        // `project_list_end_drop_command`).
+        if target_kind == "ungroup" && matches!(source.kind, "group" | "collection") {
+            let command = self
+                .gx_store_project_list_end_drop_command(source.kind, &source.id)
+                .and_then(|command| {
+                    self.resolve_native_sidebar_drop_landing(command, |app, command| {
+                        app.with_native_sidebar_project_drop_landing(command)
+                    })
+                });
+            if self.native_sidebar.drop_command != command {
+                self.native_sidebar.drop_command = command;
+                cx.notify();
+            }
+            return;
+        }
         let command = if target_kind == "space"
             && matches!(source.kind, "group" | "collection")
             // Bots belong to no Space (gx-core `assemble`), so a Space tile takes no bot.
