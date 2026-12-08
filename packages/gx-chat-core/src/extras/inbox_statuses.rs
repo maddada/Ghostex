@@ -105,7 +105,7 @@ fn status_row(state: &ChatState, context: &ChatContext, at: i64, mut row: Value)
     row["unread"] = json!(true);
     // A status asks for nothing: it never counts among the pings.
     row["needs"] = json!(false);
-    // The row's own Seen (its check), with the Inbox's Undo toast.
+    // The row's own Seen (its check); no toast, Recent's Mark as unread brings it back.
     row["seen"] = json!({ "type": "markAllInboxRead", "pageIds": [id], "todoTags": [] });
     row["seenLabel"] = json!("Seen");
     row
@@ -117,7 +117,7 @@ fn note_key(id: &str) -> String {
     format!("status-note:{id}")
 }
 
-/// Marks to-do style status `id` seen (`seen`) or unseen again (the Undo toast): hidden or shown
+/// Marks to-do style status `id` seen (`seen`) or unseen again (Clear Inbox's Undo toast, Recent's Mark as unread): hidden or shown
 /// at once, and gxserver told (`/api/coordinatorBoard {op: seen | restore, item: "S3"}`,
 /// server/src/session_needs_you/api.rs `status_seen`), which tells the agent with its next
 /// message. `None` when the session holds no such status.
@@ -219,6 +219,8 @@ pub fn note_rows(
                     "body": crate::transcript::native_markdown::ask_markdown(detail),
                     "readOnly": super::recent_answers::read_only(&[], ""),
                     "showInChat": Value::Null,
+                    // Back under Statuses, unseen (`mark_note_seen`).
+                    "markUnread": { "type": "markInboxUnread", "statusId": id },
                 }),
             ));
             continue;
@@ -388,9 +390,17 @@ fn answer_suggestion(
     })
 }
 
-/// An opened status as a Recent row, as an answered page's row reads (`work_cards::dock_with`).
-fn recent_row(at: i64, row: &Value, now_ms: i64) -> Value {
+/// An opened or read status as a Recent row, as an answered page's row reads
+/// (`work_cards::dock_with`). `unread` says whether Mark as unread can bring it back: a page read
+/// only through its own Mark as read (answered on gxserver) cannot.
+fn recent_row(at: i64, row: &Value, now_ms: i64, unread: bool) -> Value {
+    let mark_unread = if unread {
+        json!({ "type": "markInboxUnread", "pageId": text(row, "pageId") })
+    } else {
+        Value::Null
+    };
     json!({
+        "markUnread": mark_unread,
         "key": format!("answered:status:{}", text(row, "pageId")),
         "kind": "answered",
         "askKind": "page",
@@ -450,7 +460,9 @@ pub fn read_rows(
             None => json!({ "type": "openResource", "id": entry.id }),
         };
         let row = json!({ "pageId": entry.id, "title": entry.title, "open": open, "showInChat": Value::Null });
-        out.push((at, recent_row(at, &row, now_ms)));
+        let restorable = removed.contains(&entry.id.to_ascii_lowercase())
+            || crate::questions::later::page_opened(state, &entry.id);
+        out.push((at, recent_row(at, &row, now_ms, restorable)));
     }
     out
 }
@@ -476,7 +488,7 @@ pub fn split(
             asks.push((sinks, at, row));
         } else if row["opened"] == true {
             if now_ms - at <= super::recent_answers::RECENT_KEPT_MS {
-                opened.push((at, recent_row(at, &row, now_ms)));
+                opened.push((at, recent_row(at, &row, now_ms, true)));
             }
         } else {
             unread.push((at, status_row(state, context, at, row)));
@@ -532,7 +544,7 @@ pub fn section(state: &ChatState, statuses: &[Value]) -> Value {
         },
         "markAllRead": {
             "label": "Mark all read",
-            "command": { "type": "markAllInboxRead", "pageIds": page_ids, "todoTags": [], "statusIds": status_ids },
+            "command": { "type": "markAllInboxRead", "pageIds": page_ids, "todoTags": [], "statusIds": status_ids, "undo": true },
         },
     })
 }

@@ -1912,6 +1912,8 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
                 "pageIds": clear_page_ids,
                 "todoTags": clear_todo_tags,
                 "statusIds": clear_status_ids,
+                // A bulk press keeps its Undo toast (extras/actions.rs, Q4931).
+                "undo": true,
             },
         })
     };
@@ -2581,14 +2583,15 @@ fn question_rows_of(
                 "age": crate::transcript::message_time::age_label(now_ms, at),
                 "messageId": asker.message_id,
                 "tags": asker.tags,
-                // A page that only waits to be seen asks no question: Seen, not Dismiss, with the
-                // Undo toast of Clear Inbox (`MarkAllInboxRead`); both are silent now and tell the
-                // agent with its next message (server/src/session_chat_dismissed.rs).
+                // A page that only waits to be seen asks no question: Seen, not Dismiss, through
+                // Clear Inbox's action (`MarkAllInboxRead`) with no toast since 2026-12-08 (Recent's
+                // Mark as unread brings it back); both are silent now and tell the agent with its
+                // next message (server/src/session_chat_dismissed.rs).
                 //
                 // CDXC:Coordinators 2026-11-25 DECISION:
                 // User (Q4918): the Inbox's Archive says "Seen" on a page and "Not needed" on a
-                // to-do, lives only in the row's menu and the phone's swipe (Q4917), and shows a
-                // small Undo toast instead of the "Archived N · Undo" row. Statuses (pages that
+                // to-do, lives only in the row's menu and the phone's swipe (Q4917). Its small
+                // Undo toast went on 2026-12-08 (extras/actions.rs). Statuses (pages that
                 // ask nothing) are the exception since 2026-12-06: their Seen is the row's own
                 // check and they have no menu or swipe (inbox_statuses.rs, Q706).
                 "dismiss": if asker.seen_only {

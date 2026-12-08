@@ -29,6 +29,9 @@ pub struct LaterState {
     /// The pages opened here that the wire has not confirmed yet, by page id, and the call that
     /// set them (`seen_on_open`).
     pub opening: BTreeMap<String, u64>,
+    /// The pages marked unread again here (Recent's Mark as unread) that the wire still lists as
+    /// opened, by lower-cased page id, and the call that set them (`unopen`).
+    pub unopening: BTreeMap<String, u64>,
 }
 
 /// The forms and pages put off For later: gxserver's list with this client's changes on top.
@@ -509,7 +512,50 @@ pub fn opened_page_ids(state: &ChatState) -> BTreeSet<String> {
         .iter()
         .chain(state.questions.later.opening.keys())
         .map(|id| id.to_ascii_lowercase())
+        .filter(|id| !state.questions.later.unopening.contains_key(id))
         .collect()
+}
+
+/// Recent's Mark as unread on a page that only waits to be seen: a page marked Seen (Seen, Clear
+/// Inbox, Mark all read) has its removal taken back as Clear Inbox's Undo toast does ([`restore`], so the
+/// agent is never told of it), and an opened one is no longer opened (`pageUnopened`, kept by
+/// gxserver for every client). Either way it is back under Statuses, unread. Nothing reaches the
+/// agent.
+pub fn mark_unread(state: &mut ChatState, id: &str) -> Vec<Effect> {
+    let id = id.trim();
+    if id.is_empty() {
+        return Vec::new();
+    }
+    let mut effects = Vec::new();
+    if removed_ids(state)
+        .iter()
+        .any(|known| known.eq_ignore_ascii_case(id))
+    {
+        let name = dismissal_name(state, id);
+        effects.extend(restore(state, id, Some(&name)));
+    }
+    let lower = id.to_ascii_lowercase();
+    if opened_page_ids(state).contains(&lower) {
+        state
+            .questions
+            .later
+            .opening
+            .retain(|known, _| !known.eq_ignore_ascii_case(id));
+        let request_id = state.core.allocate_request_id();
+        state.questions.later.unopening.insert(lower, request_id);
+        state.core.request_publish();
+        effects.push(Effect::SendRpc {
+            request_id,
+            method: ChatRpcMethod::AnswerSessionChatPrompt,
+            params: Box::new(json!({
+                "kind": "pageUnopened",
+                "questionId": id,
+                "projectId": state.identity.project_id,
+                "sessionId": state.identity.session_id,
+            })),
+        });
+    }
+    effects
 }
 
 /// Whether a page that waits only to be looked at was opened ([`opened_page_ids`]).
@@ -550,6 +596,12 @@ pub fn seen_on_open(state: &mut ChatState, target: &str) -> Vec<Effect> {
     let mut effects = Vec::new();
     for id in ids {
         let request_id = state.core.allocate_request_id();
+        // Opened again after Recent's Mark as unread: the open wins.
+        state
+            .questions
+            .later
+            .unopening
+            .remove(&id.to_ascii_lowercase());
         state.questions.later.opening.insert(id.clone(), request_id);
         effects.push(Effect::SendRpc {
             request_id,
@@ -634,6 +686,24 @@ pub fn rpc_settled(
         .iter()
         .find(|(_, request)| **request == request_id)
         .map(|(id, _)| id.clone());
+    let unopened = state
+        .questions
+        .later
+        .unopening
+        .iter()
+        .find(|(_, request)| **request == request_id)
+        .map(|(id, _)| id.clone());
+    if let Some(id) = unopened {
+        let RpcOutcome::Err { message, .. } = outcome else {
+            return Some(Vec::new());
+        };
+        state.questions.later.unopening.remove(&id);
+        state.core.request_publish();
+        return Some(vec![Effect::Toast {
+            level: "error".to_string(),
+            message: format!("Couldn't mark it unread: {message}"),
+        }]);
+    }
     if let Some(id) = opened {
         if matches!(outcome, RpcOutcome::Err { .. }) {
             state.questions.later.opening.remove(&id);
@@ -712,6 +782,27 @@ fn settle_stars(state: &mut ChatState) {
 pub fn settle(state: &mut ChatState) {
     if !state.questions.later.starring.is_empty() {
         settle_stars(state);
+    }
+    if !state.questions.later.unopening.is_empty() {
+        let wire: BTreeSet<String> = state
+            .session
+            .opened_page_ids
+            .iter()
+            .map(|id| id.to_ascii_lowercase())
+            .collect();
+        if state
+            .questions
+            .later
+            .unopening
+            .keys()
+            .any(|id| !wire.contains(id))
+        {
+            state
+                .questions
+                .later
+                .unopening
+                .retain(|id, _| wire.contains(id));
+        }
     }
     if !state.questions.later.opening.is_empty() {
         let wire: BTreeSet<String> = state

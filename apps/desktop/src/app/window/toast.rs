@@ -316,6 +316,10 @@ pub(crate) enum GpuiAppToastAction {
     /// Repair on "SpaceO is stuck": SpaceO's operator recovery, run because the user clicked it
     /// (app/os_integration/spaceo_heal.rs).
     RepairSpaceo,
+    /// Retry on a failed setup step: the Settings command (`installComputerUseSkill`,
+    /// `installCuaDriver`, ...) that runs the step again (CDXC:Onboarding 2026-12-08 in
+    /// helpers/os_cli/setup_failure.rs).
+    RetrySetupStep { command: String },
     /// An approval notice's Approve (`deny: false`) or Deny: GitHub #495,
     /// app/owner_security/ui.rs.
     SecurityApproval {
@@ -396,6 +400,7 @@ impl GpuiAppToastAction {
             Self::UndoSyncedChange { .. } => "Undo",
             Self::ResetInterfaceScale => "Set to 100%",
             Self::RepairSpaceo => "Repair",
+            Self::RetrySetupStep { .. } => "Retry",
             Self::ProjectFileTrust { .. } => "Trust this project",
             Self::OpenChatFileInCode { .. } => "Open in VS Code",
             Self::RemoteScreenApproval { decision, .. } => decision.label(),

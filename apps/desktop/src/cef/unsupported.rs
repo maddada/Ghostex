@@ -2,6 +2,9 @@ use anyhow::Result;
 use gpui::{Bounds, Pixels};
 use std::rc::Rc;
 
+/// See cef/shell/docked_devtools.rs.
+pub const DEFAULT_DEVTOOLS_FRACTION: f32 = 0.4;
+
 pub fn prepare_application() {}
 
 pub fn initialize(_cx: &gpui::App) -> Result<()> {
@@ -392,6 +395,28 @@ impl CefBrowser {
     pub fn reset_zoom(&self) {}
 
     pub fn toggle_dev_tools(&self) {}
+
+    pub fn dev_tools_docked(&self) -> bool {
+        false
+    }
+
+    pub fn dev_tools_bounds(&self) -> Option<Bounds<Pixels>> {
+        None
+    }
+
+    pub fn place_dev_tools(&self, _bounds: Bounds<Pixels>, _scale_factor: f32) {}
+
+    pub fn dev_tools_bounds_differ(&self, _bounds: Bounds<Pixels>, _scale_factor: f32) -> bool {
+        false
+    }
+
+    pub fn set_dev_tools_motion_hidden(&self, _hidden: bool, _fade_in: std::time::Duration) {}
+
+    pub fn dev_tools_native_view(&self) -> Option<*mut std::ffi::c_void> {
+        None
+    }
+
+    pub fn on_dev_tools_change(&self, _handler: std::rc::Rc<dyn Fn()>) {}
 }
 
 pub(crate) fn move_native_views_between_windows(

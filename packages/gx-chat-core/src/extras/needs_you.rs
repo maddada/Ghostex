@@ -157,8 +157,8 @@ pub fn rows_split(
             // Not needed: a to-do asks no question, so it is not Dismiss. It sends the agent
             // nothing now; gxserver tells it with its next message
             // (server/src/session_chat_dismissed.rs, where the quiet-dismiss decision lives). It
-            // goes through Clear Inbox's own action for its Undo toast (work_cards.rs, where the
-            // user's decision on these words is).
+            // goes through Clear Inbox's own action, with no toast: it waits in Recent, where Mark
+            // as unread brings it back (extras/actions.rs, CDXC:Coordinators 2026-12-08).
             "dismiss": { "type": "markAllInboxRead", "pageIds": [], "todoTags": [tag] },
             "dismissLabel": "Not needed",
             "snooze": snooze,
@@ -189,7 +189,31 @@ pub fn rows_split(
     (live, snoozed_rows)
 }
 
-/// Recently answered to-dos for the Inbox's "Handled" drawer (Q4684 A).
+/// Recent's Mark as unread on a to-do (answered, done or not needed): it is open again, back where
+/// it was, and gxserver keeps it so on every client (`/api/coordinatorBoard {op: "restore"}`,
+/// server/src/session_needs_you/store.rs `restore`). A Not needed the agent was not told of yet is
+/// never told.
+pub fn reopen(state: &mut ChatState, tag: &str, request_id: u64) -> crate::effect::Effect {
+    state
+        .extras
+        .panels
+        .board_answers
+        .remove(&format!("needs-you:{tag}"));
+    state.extras.panels.board_change_requests.insert(request_id);
+    state.core.request_publish();
+    crate::effect::Effect::SendRpc {
+        request_id,
+        method: crate::wire::ChatRpcMethod::CoordinatorBoard,
+        params: Box::new(json!({
+            "projectId": state.identity.project_id,
+            "sessionId": state.identity.session_id,
+            "op": "restore",
+            "item": tag,
+        })),
+    }
+}
+
+/// Recently answered, done and not needed to-dos for the Inbox's Recent drawer (Q4684 A).
 pub fn answered_rows(
     state: &ChatState,
     turns: &[Turn],
@@ -207,7 +231,7 @@ pub fn answered_rows(
     };
     items
         .iter()
-        .filter(|item| matches!(text(item, "outcome"), "answered" | "done"))
+        .filter(|item| matches!(text(item, "outcome"), "answered" | "done" | "dismissed"))
         .filter_map(|item| {
             let at = at_ms(text(item, "at"))?;
             if now_ms - at > kept_ms {
@@ -215,12 +239,22 @@ pub fn answered_rows(
             }
             let tag = text(item, "tag");
             let key = format!("answered:needs-you:{tag}");
-            let outcome = super::recent_answers::outcome(text(item, "answer"));
+            let dismissed = text(item, "outcome") == "dismissed";
+            let outcome = if dismissed {
+                "Not needed".to_string()
+            } else {
+                super::recent_answers::outcome(text(item, "answer"))
+            };
             let mut row = json!({
                 "key": key,
                 "kind": "answered",
                 // A to-do's open row is a checkbox (`row_mark`), with or without answers.
                 "askKind": "todo",
+                // Back under Pings (or Blocked, for one that holds its thread), unread
+                // (`reopen`).
+                "markUnread": { "type": "markInboxUnread", "todoTag": tag },
+                // Its read-only view says "Not needed 5m ago" where an answer's says "Answered".
+                "settledWord": if dismissed { "Not needed" } else { "" },
                 "title": text(item, "title"),
                 "titleRuns": crate::questions::form_links::word_runs(text(item, "title")),
                 "outcome": outcome,

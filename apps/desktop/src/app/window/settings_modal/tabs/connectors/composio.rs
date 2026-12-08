@@ -79,11 +79,7 @@ impl ConnectorsTab {
                 } else {
                     "Not signed in"
                 },
-                Some(detail(if unreadable {
-                    "This sign-in can't be read anymore. Sign in again."
-                } else {
-                    "Sign this workspace in to Composio once in your browser, then connect its apps."
-                })),
+                unreadable.then(|| detail("This sign-in can't be read anymore. Sign in again.")),
                 Some(settings_button(
                     p,
                     format!("connectors-{id}-composio-sign-in"),
@@ -144,6 +140,12 @@ impl ConnectorsTab {
                 ))
                 .into_any_element()
         });
-        settings_section(p, title, None, actions, rows)
+        settings_section(
+            p,
+            title,
+            Some("Lets agents use apps like Discord, Gmail and Slack for you. Sign in once in your browser, then pick the apps.".into()),
+            actions,
+            rows,
+        )
     }
 }
