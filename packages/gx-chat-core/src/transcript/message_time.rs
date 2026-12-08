@@ -10,7 +10,7 @@
 
 use serde_json::{json, Value};
 
-use crate::state::ChatContext;
+use crate::state::{ChatContext, ClockFormat, DateOrder};
 
 const MONTHS: [&str; 12] = [
     "January",
@@ -77,19 +77,16 @@ pub fn civil(epoch_ms: i64, utc_offset_minutes: i32) -> Civil {
     }
 }
 
-fn clock_time(at: Civil) -> String {
-    let hour = if at.hour.is_multiple_of(12) {
-        12
-    } else {
-        at.hour % 12
-    };
-    let meridiem = if at.hour < 12 { "AM" } else { "PM" };
-    format!("{hour}:{:02} {meridiem}", at.minute)
+fn clock_time(at: Civil, format: &ClockFormat) -> String {
+    format.clock(at.hour, at.minute)
 }
 
-/// The local clock time of an epoch stamp, `6:20 PM`.
+/// The local clock time of an epoch stamp, `6:20 PM` or `18:20`.
 pub(crate) fn clock_label(epoch_ms: i64, context: &ChatContext) -> String {
-    clock_time(civil(epoch_ms, context.utc_offset_minutes))
+    clock_time(
+        civil(epoch_ms, context.utc_offset_minutes),
+        &context.clock_format,
+    )
 }
 
 fn ordinal_suffix(day: u32) -> &'static str {
@@ -139,36 +136,41 @@ pub fn age_label_changes_at(now_ms: i64, at_ms: i64) -> i64 {
 /// The label under a message is a day-aware timestamp: today `5:48 AM`, yesterday
 /// `yesterday at 5:48 AM`, older `26/07 5:48 AM`, with the year once it differs; the hover title is
 /// `5:48 AM, 26th July 2026`. Both renderers read the same function so the two transcripts cannot
-/// word a stamp differently.
+/// word a stamp differently. Since 2026-12-08 the clock and the date order are the host's
+/// [`ClockFormat`] (GitHub #1417): `07/26 17:48` and `17:48, July 26, 2026` for a US region on a
+/// 24-hour clock.
 pub fn message_time(timestamp: Option<i64>, context: &ChatContext) -> Value {
     let Some(timestamp) = timestamp else {
         return Value::Null;
     };
     let at = civil(timestamp, context.utc_offset_minutes);
     let today = civil(context.now_millis(), context.utc_offset_minutes);
-    let time = clock_time(at);
+    let format = &context.clock_format;
+    let time = clock_time(at, format);
     // Rounded in the TypeScript so a 23- or 25-hour DST day still counts as one calendar day; with
     // one offset for both stamps the rounding is exact and this is the plain day difference.
     let day_difference = today.local_day - at.local_day;
-    let day_month = format!("{:02}/{:02}", at.day, at.month);
     let label = if day_difference <= 0 {
         time.clone()
     } else if day_difference == 1 {
         format!("yesterday at {time}")
     } else if at.year == today.year {
-        format!("{day_month} {time}")
+        format!("{} {time}", format.short_date(at.month, at.day))
     } else {
-        format!("{day_month}/{} {time}", at.year)
+        format!(
+            "{} {time}",
+            format.date_with_year(at.year, at.month, at.day)
+        )
+    };
+    let month = MONTHS[(at.month - 1) as usize];
+    let date = match format.date_order {
+        DateOrder::DayMonth => format!("{}{} {month} {}", at.day, ordinal_suffix(at.day), at.year),
+        DateOrder::MonthDay => format!("{month} {}, {}", at.day, at.year),
+        DateOrder::YearMonthDay => format!("{} {month} {}", at.year, at.day),
     };
     json!({
         "label": label,
-        "title": format!(
-            "{time}, {}{} {} {}",
-            at.day,
-            ordinal_suffix(at.day),
-            MONTHS[(at.month - 1) as usize],
-            at.year
-        ),
+        "title": format!("{time}, {date}"),
     })
 }
 
@@ -231,5 +233,34 @@ mod age_tests {
             "now",
             "a clock behind the stamp reads now"
         );
+    }
+}
+
+#[cfg(test)]
+mod clock_format_tests {
+    use super::message_time;
+    use crate::state::{ChatContext, ClockFormat, DateOrder};
+
+    /// GitHub #1417: December 4, 20:13 for a US region on a 24-hour clock, seen a few days later.
+    #[test]
+    fn a_us_region_on_a_24_hour_clock_reads_month_first_and_24_hour() {
+        // 2026-12-04T20:13:00Z, read on 2026-12-08 at noon, in UTC.
+        let at = 1_796_415_180_000;
+        let now = 1_796_731_200_000;
+        let format = ClockFormat {
+            hour24: true,
+            date_order: DateOrder::MonthDay,
+            date_separator: '/',
+        };
+        let context = ChatContext::at(now as f64).with_clock_format(format);
+        let time = message_time(Some(at), &context);
+        assert_eq!(time["label"], "12/04 20:13");
+        assert_eq!(time["title"], "20:13, December 4, 2026");
+        let today = message_time(Some(now - 4 * 3_600_000 - 31 * 60_000), &context);
+        assert_eq!(today["label"], "07:29");
+        // The default is the old look, for a host that has not wired its format.
+        let old = message_time(Some(at), &ChatContext::at(now as f64));
+        assert_eq!(old["label"], "04/12 8:13 PM");
+        assert_eq!(old["title"], "8:13 PM, 4th December 2026");
     }
 }

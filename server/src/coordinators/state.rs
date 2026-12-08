@@ -978,6 +978,8 @@ fn screen_fix(notice: &SessionChatTerminalNotice, thread_ref: &str) -> Option<St
                 false,
                 chrono::Utc::now().timestamp_millis() as f64,
                 offset,
+                // Words for the coordinator agent, not a chat stamp the user reads.
+                ghostex_gx_chat_core::ClockFormat::default(),
             );
             let user_fix = wait
                 .get("blocked")

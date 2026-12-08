@@ -21,7 +21,9 @@ pub use crate::state::chat::{ChatState, CoreState, PublishAwait};
 pub use crate::state::composer::{
     ClearThen, ComposerState, FailedSend, SendRetry, Submission, UnsentSend, TAKEN_SEND_IDS,
 };
-pub use crate::state::context::{ChatContext, FormattedTime, FormattedTimeStyle};
+pub use crate::state::context::{
+    ChatContext, ClockFormat, DateOrder, FormattedTime, FormattedTimeStyle,
+};
 pub use crate::state::extras::{
     ExtrasState, MarkAllReadUndo, PanelsState, SaveMarkdownRequest, SaveMarkdownSheet,
     SaveMarkdownStage, SaveMarkdownState, SearchSeek, SearchState, SubagentGap, SubagentRequest,

@@ -9,6 +9,7 @@ use serde_json::{json, Map, Value};
 use crate::extras::save_markdown_paths::civil_from_days;
 use crate::jstime::parse_iso_millis;
 use crate::menus::accounts_data::mask_account_text;
+use crate::ClockFormat;
 
 const MONTHS: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
@@ -20,6 +21,7 @@ pub fn decorate(
     hide_account_emails: bool,
     now_ms: f64,
     utc_offset_minutes: i32,
+    clock: ClockFormat,
 ) {
     if object.get("kind").and_then(Value::as_str) == Some(USAGE_WARNING_KIND) {
         decorate_usage_warning(object, hide_account_emails);
@@ -34,7 +36,7 @@ pub fn decorate(
             .and_then(Value::as_object)
             .is_none()
         {
-            decorate_quota_wait(object, &quota_wait, now_ms, utc_offset_minutes);
+            decorate_quota_wait(object, &quota_wait, now_ms, utc_offset_minutes, clock);
             return;
         }
     }
@@ -45,7 +47,13 @@ pub fn decorate(
     else {
         return;
     };
-    let words = wait_words(&wait, hide_account_emails, now_ms, utc_offset_minutes);
+    let words = wait_words(
+        &wait,
+        hide_account_emails,
+        now_ms,
+        utc_offset_minutes,
+        clock,
+    );
     // The no-room card's one dropdown (`actionMenu`), built before `words` is taken apart below.
     let no_room = wait
         .get("provider")
@@ -62,7 +70,7 @@ pub fn decorate(
             .and_then(Value::as_str)
             .and_then(|at| parse_iso_millis(at, utc_offset_minutes))
             .filter(|at| *at > now_ms)
-            .map(|at| local_clock_short(at, now_ms, utc_offset_minutes));
+            .map(|at| local_clock_short(at, now_ms, utc_offset_minutes, clock));
         object.insert(
             "actionMenu".to_string(),
             wait_action_menu(&words, acknowledged, reset.as_deref()),
@@ -409,6 +417,7 @@ fn decorate_quota_wait(
     wait: &Map<String, Value>,
     now_ms: f64,
     utc_offset_minutes: i32,
+    clock: ClockFormat,
 ) {
     let text = |key: &str| {
         wait.get(key)
@@ -421,7 +430,7 @@ fn decorate_quota_wait(
         .and_then(|at| parse_iso_millis(at, utc_offset_minutes))
         .filter(|at| *at > now_ms);
     let countdown = resets_at.map(|at| short_countdown_ms(at - now_ms));
-    let when = resets_at.map(|at| local_time(at, now_ms, utc_offset_minutes));
+    let when = resets_at.map(|at| local_time(at, now_ms, utc_offset_minutes, clock));
     let (title, detail) = match mode {
         "quotaWaiting" => {
             let title = match countdown.as_deref() {
@@ -587,6 +596,7 @@ pub fn wait_words(
     hide_account_emails: bool,
     now_ms: f64,
     utc_offset_minutes: i32,
+    clock: ClockFormat,
 ) -> WaitWords {
     let text = |key: &str| {
         wait.get(key)
@@ -625,7 +635,7 @@ pub fn wait_words(
                 detail: match at {
                     Some(at) => format!(
                         "Ghostex will continue this session {}. Stop if you\u{2019}d rather continue it yourself.",
-                        local_time(at, now_ms, utc_offset_minutes)
+                        local_time(at, now_ms, utc_offset_minutes, clock)
                     ),
                     None => "Ghostex will continue this session when the limit resets. Stop if you\u{2019}d rather continue it yourself.".to_string(),
                 },
@@ -653,19 +663,19 @@ pub fn wait_words(
             let title = match reset {
                 Some(at) => format!(
                     "Waiting until {}",
-                    local_clock_short(at, now_ms, utc_offset_minutes)
+                    local_clock_short(at, now_ms, utc_offset_minutes, clock)
                 ),
                 None => "Waiting for limit reset".to_string(),
             };
             let detail = match (reset, text("account")) {
                 (Some(at), Some(account)) => format!(
                     "Work continues automatically {}, when {}\u{2019}s limit resets. Switch accounts now to keep going sooner.",
-                    local_time(at, now_ms, utc_offset_minutes),
+                    local_time(at, now_ms, utc_offset_minutes, clock),
                     name(account)
                 ),
                 (Some(at), None) => format!(
                     "Work continues automatically {}. Switch accounts now to keep going sooner.",
-                    local_time(at, now_ms, utc_offset_minutes)
+                    local_time(at, now_ms, utc_offset_minutes, clock)
                 ),
                 (None, _) => "Work continues automatically as soon as an account has room. Switch accounts now to keep going sooner.".to_string(),
             };
@@ -679,19 +689,19 @@ pub fn wait_words(
         let when = match (reset, text("account"), model) {
             (Some(at), Some(account), Some(_)) => format!(
                 "Work continues automatically {}, when {}\u{2019}s {}resets.",
-                local_time(at, now_ms, utc_offset_minutes),
+                local_time(at, now_ms, utc_offset_minutes, clock),
                 name(account),
                 text("accountLimit")
                     .map_or_else(|| "limit ".to_string(), |limit| format!("{limit} limit "))
             ),
             (Some(at), Some(account), None) => format!(
                 "Work continues automatically {}, when {}\u{2019}s limit resets.",
-                local_time(at, now_ms, utc_offset_minutes),
+                local_time(at, now_ms, utc_offset_minutes, clock),
                 name(account)
             ),
             (Some(at), None, _) => format!(
                 "Work continues automatically {}.",
-                local_time(at, now_ms, utc_offset_minutes)
+                local_time(at, now_ms, utc_offset_minutes, clock)
             ),
             (None, _, _) => {
                 "Work continues automatically as soon as an account has room.".to_string()
@@ -717,14 +727,14 @@ pub fn wait_words(
     let when = match (reset, text("account"), model) {
         (Some(at), Some(account), Some(_)) => format!(
             "It continues {}, when {}\u{2019}s {}resets.",
-            local_time(at, now_ms, utc_offset_minutes),
+            local_time(at, now_ms, utc_offset_minutes, clock),
             name(account),
             text("accountLimit")
                 .map_or_else(|| "limit ".to_string(), |limit| format!("{limit} limit "))
         ),
         (Some(at), Some(account), None) => format!(
             "It continues automatically {}, when {}\u{2019}s limit resets.",
-            local_time(at, now_ms, utc_offset_minutes),
+            local_time(at, now_ms, utc_offset_minutes, clock),
             name(account)
         ),
         (_, _, Some(_)) => "It continues as soon as an account has room.".to_string(),
@@ -900,18 +910,19 @@ fn alternative_action(
 }
 
 /// `12:00 PM`, `tomorrow 12:00 PM` or `Oct 18 2:00 PM`, for compact card titles.
-fn local_clock_short(at_ms: f64, now_ms: f64, utc_offset_minutes: i32) -> String {
+fn local_clock_short(
+    at_ms: f64,
+    now_ms: f64,
+    utc_offset_minutes: i32,
+    clock: ClockFormat,
+) -> String {
     let offset = f64::from(utc_offset_minutes) * 60_000.0;
     let local = at_ms + offset;
     let day = (local / 86_400_000.0).floor() as i64;
     let today = ((now_ms + offset) / 86_400_000.0).floor() as i64;
     let minute_of_day = ((local - day as f64 * 86_400_000.0) / 60_000.0).floor() as i64;
     let (hour, minute) = (minute_of_day / 60, minute_of_day % 60);
-    let clock = format!(
-        "{}:{minute:02} {}",
-        if hour % 12 == 0 { 12 } else { hour % 12 },
-        if hour < 12 { "AM" } else { "PM" }
-    );
+    let clock = clock.clock(hour as u32, minute as u32);
     if day == today {
         clock
     } else if day == today + 1 {
@@ -936,18 +947,14 @@ fn short_tokens(tokens: u64) -> String {
 }
 
 /// `at 12:00 PM`, `tomorrow at 12:00 PM` or `on Oct 18 at 2:00 PM`, in the user's own timezone.
-fn local_time(at_ms: f64, now_ms: f64, utc_offset_minutes: i32) -> String {
+fn local_time(at_ms: f64, now_ms: f64, utc_offset_minutes: i32, clock: ClockFormat) -> String {
     let offset = f64::from(utc_offset_minutes) * 60_000.0;
     let local = at_ms + offset;
     let day = (local / 86_400_000.0).floor() as i64;
     let today = ((now_ms + offset) / 86_400_000.0).floor() as i64;
     let minute_of_day = ((local - day as f64 * 86_400_000.0) / 60_000.0).floor() as i64;
     let (hour, minute) = (minute_of_day / 60, minute_of_day % 60);
-    let clock = format!(
-        "{}:{minute:02} {}",
-        if hour % 12 == 0 { 12 } else { hour % 12 },
-        if hour < 12 { "AM" } else { "PM" }
-    );
+    let clock = clock.clock(hour as u32, minute as u32);
     if day == today {
         format!("at {clock}")
     } else if day == today + 1 {
@@ -989,7 +996,7 @@ mod tests {
             "resetsAt": "2026-10-12T08:00:00+00:00",
             "account": "sharptabs.com@gmail.com",
         }));
-        decorate(&mut object, false, NOW, DUBAI);
+        decorate(&mut object, false, NOW, DUBAI, ClockFormat::default());
         assert_eq!(object["title"], "7d limit reached on every account");
         assert_eq!(object["tone"], "warning");
         assert_eq!(
@@ -1001,7 +1008,7 @@ mod tests {
     #[test]
     fn falls_back_without_a_known_reset_and_masks_emails() {
         let mut object = notice(json!({ "limit": null, "resetsAt": null, "account": null }));
-        decorate(&mut object, true, NOW, DUBAI);
+        decorate(&mut object, true, NOW, DUBAI, ClockFormat::default());
         assert_eq!(object["title"], "Usage limit reached on every account");
         assert!(object["detail"]
             .as_str()
@@ -1013,7 +1020,7 @@ mod tests {
             "resetsAt": "2026-10-11T12:30:00Z",
             "account": "sharptabs.com@gmail.com",
         }));
-        decorate(&mut object, true, NOW, DUBAI);
+        decorate(&mut object, true, NOW, DUBAI, ClockFormat::default());
         let detail = object["detail"].as_str().unwrap();
         assert!(detail.contains("at 4:30 PM"));
         assert!(!detail.contains("sharptabs.com@gmail.com"));
@@ -1032,7 +1039,7 @@ mod tests {
             .as_object()
             .cloned()
             .unwrap();
-            decorate(&mut object, false, NOW, DUBAI);
+            decorate(&mut object, false, NOW, DUBAI, ClockFormat::default());
             object["actionMenu"]["items"]
                 .as_array()
                 .unwrap()
@@ -1071,10 +1078,10 @@ mod tests {
     fn leaves_other_notices_alone() {
         let mut object = notice(json!({ "limit": "7d limit" }));
         object.insert("kind".to_string(), json!("loginExpired"));
-        decorate(&mut object, false, NOW, DUBAI);
+        decorate(&mut object, false, NOW, DUBAI, ClockFormat::default());
         assert_eq!(object["title"], "Usage limit reached");
         let mut object = notice(Value::Null);
-        decorate(&mut object, false, NOW, DUBAI);
+        decorate(&mut object, false, NOW, DUBAI, ClockFormat::default());
         assert_eq!(object["title"], "Usage limit reached");
         assert!(object.get("tone").is_none());
     }

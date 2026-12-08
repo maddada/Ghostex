@@ -93,6 +93,7 @@ pub(crate) struct CardView {
     pub(crate) hide_account_emails: bool,
     pub(crate) now_ms: f64,
     pub(crate) utc_offset_minutes: i32,
+    pub(crate) clock_format: crate::ClockFormat,
 }
 
 impl CardView {
@@ -101,6 +102,7 @@ impl CardView {
             hide_account_emails: state.core.hide_account_emails,
             now_ms: context.now_ms,
             utc_offset_minutes: context.utc_offset_minutes,
+            clock_format: context.clock_format,
         }
     }
 }
@@ -116,6 +118,7 @@ fn decorated_notice(card: &Value, view: CardView) -> Value {
                 view.hide_account_emails,
                 view.now_ms,
                 view.utc_offset_minutes,
+                view.clock_format,
             );
         }
     }

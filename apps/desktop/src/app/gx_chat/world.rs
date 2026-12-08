@@ -1438,6 +1438,7 @@ pub(super) fn context(state: &ghostex_gx_chat_core::ChatState) -> ChatContext {
             u128::from_be_bytes(platform::random_bytes()),
         ])
         .with_formatted_times(locale::formatted_times(state, utc_offset_minutes))
+        .with_clock_format(platform::clock_format())
 }
 
 pub(super) fn now_millis() -> i64 {

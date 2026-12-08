@@ -84,10 +84,10 @@ pub use crate::event::{
 };
 pub use crate::read_aloud::{ReadAloudDocument, ReadAloudEvent, SegmentKind, SpeechSegment};
 pub use crate::state::{
-    ChatContext, ChatState, CommandMarker, ComposerState, CoreState, ExtrasState, FormattedTime,
-    FormattedTimeStyle, FramePosition, LoadEarlierRequest, MenusState, MessagesState, PendingSend,
-    PendingState, QuestionsState, ResyncState, SessionIdentity, SessionState, TerminalStream,
-    TranscriptViewState,
+    ChatContext, ChatState, ClockFormat, CommandMarker, ComposerState, CoreState, DateOrder,
+    ExtrasState, FormattedTime, FormattedTimeStyle, FramePosition, LoadEarlierRequest, MenusState,
+    MessagesState, PendingSend, PendingState, QuestionsState, ResyncState, SessionIdentity,
+    SessionState, TerminalStream, TranscriptViewState,
 };
 pub use crate::wire::{
     ChatAppendedFrame, ChatBlock, ChatFrame, ChatFrameBase, ChatMessage, ChatRole, ChatRpcMethod,

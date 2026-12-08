@@ -35,6 +35,278 @@ pub struct FormattedTime {
     pub text: String,
 }
 
+/// Which way round the user's region writes a short date.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DateOrder {
+    /// `04/12`, `04/12/2025`: most of the world.
+    #[default]
+    DayMonth,
+    /// `12/04`, `12/04/2025`: the United States and a few others.
+    MonthDay,
+    /// `12/04`, `2025/12/04`: China, Japan, Korea, Hungary, ISO.
+    YearMonthDay,
+}
+
+/// How the user's computer or phone writes a date and a clock time.
+///
+/// CDXC:SessionChat 2026-12-08 WHY:
+/// GitHub #1417: a US user with 24-hour time on saw December 4 as "04/12" and every time as
+/// "8:13 PM", because the core wrote a fixed day/month and a 12-hour clock. The core reads no
+/// locale, so the host reads the OS region and 24-hour switch (macOS, Linux, Windows, the browser,
+/// the phone) and passes the result here; every chat time the core words goes through
+/// [`ClockFormat::clock`] and [`ClockFormat::short_date`]. The default is the old look, for a host
+/// that has not wired it.
+/// SEE-ALSO: apps/desktop/src/app/gx_chat/clock_format.rs (desktop and web hosts),
+/// apps/mobile/app/src/chat/rust/clockFormat.ts (the phone), packages/gx-chat-json/src/context_json.rs.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ClockFormat {
+    /// `20:13` rather than `8:13 PM`.
+    pub hour24: bool,
+    /// Day, month and year order of a short date.
+    pub date_order: DateOrder,
+    /// What goes between a short date's numbers: `/`, `.` or `-`.
+    pub date_separator: char,
+}
+
+impl Default for ClockFormat {
+    fn default() -> Self {
+        Self {
+            hour24: false,
+            date_order: DateOrder::DayMonth,
+            date_separator: '/',
+        }
+    }
+}
+
+impl ClockFormat {
+    /// A time of day: `8:13 PM`, or `20:13` on a 24-hour clock.
+    pub fn clock(&self, hour: u32, minute: u32) -> String {
+        if self.hour24 {
+            return format!("{hour:02}:{minute:02}");
+        }
+        let twelve = if hour.is_multiple_of(12) {
+            12
+        } else {
+            hour % 12
+        };
+        let meridiem = if hour < 12 { "AM" } else { "PM" };
+        format!("{twelve}:{minute:02} {meridiem}")
+    }
+
+    /// A date without its year in the region's order: `04/12`, `12/04` or `04.12`.
+    pub fn short_date(&self, month: u32, day: u32) -> String {
+        let sep = self.date_separator;
+        match self.date_order {
+            DateOrder::DayMonth => format!("{day:02}{sep}{month:02}"),
+            DateOrder::MonthDay | DateOrder::YearMonthDay => format!("{month:02}{sep}{day:02}"),
+        }
+    }
+
+    /// The format an OS's own short date and time patterns describe: strftime (`%m/%d/%Y` and
+    /// `%r`, from Linux's `locale`), or ICU and Windows letters (`dd.MM.yyyy` and `HH:mm`, `M/d/yyyy`
+    /// and `h:mm tt`). What a pattern does not settle keeps `fallback`'s answer.
+    pub fn from_patterns(date: &str, time: &str, fallback: ClockFormat) -> Self {
+        let mut format = fallback;
+        if let Some((order, separator)) = date_pattern_order(date) {
+            format.date_order = order;
+            format.date_separator = separator;
+        }
+        if let Some(hour24) = time_pattern_hour24(time) {
+            format.hour24 = hour24;
+        }
+        format
+    }
+
+    /// The usual format of a locale name (`en_US`, `de-DE`, `ja_JP.UTF-8`), for a host whose OS
+    /// gives only the region: day/month and 24-hour unless the region writes otherwise.
+    pub fn for_locale(name: &str) -> Self {
+        let name = name.split(['.', '@']).next().unwrap_or_default();
+        let mut parts = name.split(['_', '-']);
+        let language = parts.next().unwrap_or_default().to_ascii_lowercase();
+        let region = parts
+            .rfind(|part| part.len() == 2 && part.chars().all(|c| c.is_ascii_alphabetic()))
+            .map(str::to_ascii_uppercase)
+            .unwrap_or_default();
+        let region = region.as_str();
+        let language = language.as_str();
+        let month_day = matches!(
+            region,
+            "US" | "PH" | "PR" | "AS" | "GU" | "MP" | "UM" | "VI" | "FM" | "MH" | "PW" | "BZ"
+        );
+        let year_first = matches!(
+            region,
+            "CN" | "JP" | "KR" | "TW" | "HU" | "LT" | "MN" | "SE" | "CA" | "ZA" | "IR" | "KP"
+        ) || (region.is_empty()
+            && matches!(language, "zh" | "ja" | "ko" | "hu" | "lt" | "mn" | "sv"));
+        let hour12 = matches!(
+            region,
+            "US" | "CA"
+                | "AU"
+                | "NZ"
+                | "IN"
+                | "PH"
+                | "PK"
+                | "BD"
+                | "EG"
+                | "SA"
+                | "KR"
+                | "TW"
+                | "MY"
+                | "JO"
+                | "PR"
+                | "IE"
+        ) && !(region == "CA" && language == "fr");
+        let dotted = matches!(
+            region,
+            "DE" | "AT"
+                | "CH"
+                | "LI"
+                | "RU"
+                | "UA"
+                | "BY"
+                | "KZ"
+                | "PL"
+                | "CZ"
+                | "SK"
+                | "FI"
+                | "NO"
+                | "DK"
+                | "TR"
+                | "RO"
+                | "BG"
+                | "HR"
+                | "RS"
+                | "SI"
+                | "EE"
+                | "LV"
+                | "AZ"
+                | "IS"
+                | "HU"
+                | "MK"
+                | "BA"
+                | "ME"
+                | "AM"
+                | "GE"
+        );
+        let dashed = matches!(region, "NL" | "SE" | "LT" | "CA" | "CN" | "DK");
+        ClockFormat {
+            hour24: !hour12,
+            date_order: if year_first {
+                DateOrder::YearMonthDay
+            } else if month_day {
+                DateOrder::MonthDay
+            } else {
+                DateOrder::DayMonth
+            },
+            date_separator: if region == "DK" {
+                '.'
+            } else if dashed {
+                '-'
+            } else if dotted {
+                '.'
+            } else {
+                '/'
+            },
+        }
+    }
+
+    /// A date with its year in the region's order: `04/12/2025`, `12/04/2025` or `2025/12/04`.
+    pub fn date_with_year(&self, year: i64, month: u32, day: u32) -> String {
+        let sep = self.date_separator;
+        match self.date_order {
+            DateOrder::DayMonth => format!("{day:02}{sep}{month:02}{sep}{year}"),
+            DateOrder::MonthDay => format!("{month:02}{sep}{day:02}{sep}{year}"),
+            DateOrder::YearMonthDay => format!("{year}{sep}{month:02}{sep}{day:02}"),
+        }
+    }
+}
+
+/// Day, month and year order and the separator of a short date pattern, `None` when it names no
+/// day and month.
+fn date_pattern_order(pattern: &str) -> Option<(DateOrder, char)> {
+    let mut fields: Vec<char> = Vec::new();
+    let mut separator = None;
+    let mut chars = pattern.chars().peekable();
+    let push = |field: char, fields: &mut Vec<char>| {
+        if fields.last() != Some(&field) {
+            fields.push(field);
+        }
+    };
+    while let Some(c) = chars.next() {
+        if c == '%' {
+            // strftime: skip GNU's `-`, `_`, `0`, `^`, `#` flags and `E`/`O` modifiers.
+            while matches!(chars.peek(), Some('-' | '_' | '0' | '^' | '#' | 'E' | 'O')) {
+                chars.next();
+            }
+            match chars.next() {
+                Some('d' | 'e') => push('d', &mut fields),
+                Some('m' | 'b' | 'B' | 'h') => push('m', &mut fields),
+                Some('y' | 'Y' | 'C' | 'G' | 'g') => push('y', &mut fields),
+                Some('D') => {
+                    for field in ['m', 'd', 'y'] {
+                        push(field, &mut fields);
+                    }
+                    separator.get_or_insert('/');
+                }
+                Some('F') => {
+                    for field in ['y', 'm', 'd'] {
+                        push(field, &mut fields);
+                    }
+                    separator.get_or_insert('-');
+                }
+                _ => {}
+            }
+            continue;
+        }
+        match c {
+            'd' => push('d', &mut fields),
+            'M' | 'L' => push('m', &mut fields),
+            'y' | 'Y' | 'u' => push('y', &mut fields),
+            '/' | '.' | '-' if !fields.is_empty() => {
+                separator.get_or_insert(c);
+            }
+            _ => {}
+        }
+    }
+    let day = fields.iter().position(|field| *field == 'd')?;
+    let month = fields.iter().position(|field| *field == 'm')?;
+    let year = fields.iter().position(|field| *field == 'y');
+    let order = if year.is_some_and(|year| year < month && year < day) {
+        DateOrder::YearMonthDay
+    } else if month < day {
+        DateOrder::MonthDay
+    } else {
+        DateOrder::DayMonth
+    };
+    Some((order, separator.unwrap_or('/')))
+}
+
+/// Whether a time pattern is on a 24-hour clock, `None` when it names no hour.
+fn time_pattern_hour24(pattern: &str) -> Option<bool> {
+    let mut chars = pattern.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '%' {
+            while matches!(chars.peek(), Some('-' | '_' | '0' | '^' | '#' | 'E' | 'O')) {
+                chars.next();
+            }
+            match chars.next() {
+                Some('H' | 'k' | 'T' | 'R') => return Some(true),
+                Some('I' | 'l' | 'r' | 'p' | 'P') => return Some(false),
+                _ => {}
+            }
+            continue;
+        }
+        match c {
+            'H' | 'k' => return Some(true),
+            'h' | 'K' => return Some(false),
+            _ => {}
+        }
+    }
+    None
+}
+
 /// The host's clock and locale for this turn.
 ///
 /// Not `Copy`: [`ChatContext::formatted_times`] owns its strings. Pass it by reference inside the
@@ -90,6 +362,9 @@ pub struct ChatContext {
     /// `now_ms`: nothing here changes behaviour, only the millisecond.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub clock_reads: Vec<f64>,
+    /// How the user's region writes dates and times ([`ClockFormat`]).
+    #[serde(default)]
+    pub clock_format: ClockFormat,
 }
 
 impl ChatContext {
@@ -107,7 +382,15 @@ impl ChatContext {
             random_ids: [0; 2],
             formatted_times: Vec::new(),
             clock_reads: Vec::new(),
+            clock_format: ClockFormat::default(),
         }
+    }
+
+    /// The same context with the user's date and clock format.
+    #[must_use]
+    pub fn with_clock_format(mut self, format: ClockFormat) -> Self {
+        self.clock_format = format;
+        self
     }
 
     /// The same context with every clock read of this turn, in order, `now_ms` first.
@@ -199,5 +482,73 @@ impl ChatContext {
     /// comparison by a millisecond against one that passes whole numbers.
     pub fn now_millis(&self) -> i64 {
         self.now_ms.round() as i64
+    }
+}
+
+#[cfg(test)]
+mod clock_format_tests {
+    use super::{ClockFormat, DateOrder};
+
+    fn format(hour24: bool, date_order: DateOrder, date_separator: char) -> ClockFormat {
+        ClockFormat {
+            hour24,
+            date_order,
+            date_separator,
+        }
+    }
+
+    #[test]
+    fn os_patterns_read_as_their_order_and_clock() {
+        let base = ClockFormat::default();
+        let read = |date, time| ClockFormat::from_patterns(date, time, base);
+        // Linux `locale d_fmt t_fmt`.
+        assert_eq!(
+            read("%m/%d/%Y", "%r"),
+            format(false, DateOrder::MonthDay, '/')
+        );
+        assert_eq!(
+            read("%d.%m.%Y", "%T"),
+            format(true, DateOrder::DayMonth, '.')
+        );
+        assert_eq!(
+            read("%Y年%m月%d日", "%H時%M分%S秒"),
+            format(true, DateOrder::YearMonthDay, '/')
+        );
+        assert_eq!(read("%F", "%R"), format(true, DateOrder::YearMonthDay, '-'));
+        // Windows and ICU.
+        assert_eq!(
+            read("M/d/yyyy", "HH:mm"),
+            format(true, DateOrder::MonthDay, '/')
+        );
+        assert_eq!(
+            read("dd-MM-yyyy", "h:mm tt"),
+            format(false, DateOrder::DayMonth, '-')
+        );
+        assert_eq!(
+            read("y. MM. dd.", "H:mm"),
+            format(true, DateOrder::YearMonthDay, '.')
+        );
+        // Nothing to read keeps the fallback.
+        assert_eq!(read("", ""), base);
+    }
+
+    #[test]
+    fn locale_names_read_as_their_regions_usual_format() {
+        assert_eq!(
+            ClockFormat::for_locale("en_US"),
+            format(false, DateOrder::MonthDay, '/')
+        );
+        assert_eq!(
+            ClockFormat::for_locale("en_GB.UTF-8"),
+            format(true, DateOrder::DayMonth, '/')
+        );
+        assert_eq!(
+            ClockFormat::for_locale("de-DE"),
+            format(true, DateOrder::DayMonth, '.')
+        );
+        assert_eq!(
+            ClockFormat::for_locale("ja_JP"),
+            format(true, DateOrder::YearMonthDay, '/')
+        );
     }
 }

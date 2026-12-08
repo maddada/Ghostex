@@ -74,7 +74,7 @@ fn thread_title(state: &ChatState, id: &str) -> String {
 }
 
 /// When a status was sent, as its row says it: the clock time today ("2:14 PM"), "Yesterday",
-/// the weekday within a week ("Mon"), else the date ("04/12").
+/// the weekday within a week ("Mon"), else the date ("04/12", in the user's date order).
 pub fn sent_label(at: i64, context: &ChatContext) -> String {
     use crate::transcript::message_time::{civil, clock_label};
     let sent = civil(at, context.utc_offset_minutes);
@@ -87,7 +87,7 @@ pub fn sent_label(at: i64, context: &ChatContext) -> String {
             const DAYS: [&str; 7] = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"];
             DAYS[sent.local_day.rem_euclid(7) as usize].to_string()
         }
-        _ => format!("{:02}/{:02}", sent.day, sent.month),
+        _ => context.clock_format.short_date(sent.month, sent.day),
     }
 }
 

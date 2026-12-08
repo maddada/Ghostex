@@ -46,6 +46,7 @@ pub fn document(state: &ChatState, context: &ChatContext, into: &mut Document) {
                     state.core.hide_account_emails,
                     context.now_ms,
                     context.utc_offset_minutes,
+                    context.clock_format,
                 );
                 crate::questions::notice_checkboxes::decorate(object);
                 crate::questions::sign_in::decorate(

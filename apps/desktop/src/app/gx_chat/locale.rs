@@ -50,7 +50,7 @@ pub(super) fn formatted_times(state: &ChatState, utc_offset_minutes: i32) -> Vec
         times.push(FormattedTime {
             style: FormattedTimeStyle::ContextStartedAt,
             stamp_ms,
-            text: quickjs_locale_string(stamp_ms, utc_offset_minutes),
+            text: locale_string(stamp_ms, utc_offset_minutes),
         });
     }
     // `locale_date_time` in `menus/native_accounts.rs`, which reads the recovery line off the
@@ -68,10 +68,24 @@ pub(super) fn formatted_times(state: &ChatState, utc_offset_minutes: i32) -> Vec
         times.push(FormattedTime {
             style: FormattedTimeStyle::AccountDateTime,
             stamp_ms,
-            text: quickjs_locale_string(stamp_ms, utc_offset_minutes),
+            text: locale_string(stamp_ms, utc_offset_minutes),
         });
     }
     times
+}
+
+/// The stamp in the computer's own date order and clock (GitHub #1417), or in the QuickJS form
+/// below while the OS format could not be read.
+fn locale_string(epoch_ms: i64, utc_offset_minutes: i32) -> String {
+    let format = super::platform::clock_format();
+    if format == ghostex_gx_chat_core::ClockFormat::default() {
+        return quickjs_locale_string(epoch_ms, utc_offset_minutes);
+    }
+    ghostex_gx_chat_core::menus::context::time::to_locale_string(
+        epoch_ms as f64,
+        utc_offset_minutes,
+        &format,
+    )
 }
 
 /// `new Date(ms).toLocaleString()` as QuickJS with no locale data writes it:

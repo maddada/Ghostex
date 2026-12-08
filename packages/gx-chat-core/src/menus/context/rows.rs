@@ -310,7 +310,7 @@ fn value_idle_compact_at(input: &RowInput) -> Option<String> {
     (at_ms.is_finite() && at_ms > input.now()).then(|| {
         format!(
             "at {}",
-            crate::menus::context::time::clock_time(at_ms, input.utc_offset_minutes())
+            crate::menus::context::time::clock_time(at_ms, input.context)
         )
     })
 }

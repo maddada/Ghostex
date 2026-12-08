@@ -75,7 +75,7 @@ fn worded(card: &Value, context: &ChatContext, command: Value) -> Option<Value> 
             } else {
                 format!(
                     "Autopilot answers this at {} if you don't.",
-                    crate::menus::context::time::clock_time(at, context.utc_offset_minutes)
+                    crate::menus::context::time::clock_time(at, context)
                 )
             }
         }

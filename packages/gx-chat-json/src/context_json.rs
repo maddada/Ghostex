@@ -7,7 +7,7 @@
 //! wasm32-unknown-unknown has no OS source, so the wasm build (`packages/gx-chat-wasm`) draws from a
 //! splitmix64 stream its page seeds from `crypto.getRandomValues` through [`seed_entropy`].
 
-use ghostex_gx_chat_core::{ChatContext, FormattedTime};
+use ghostex_gx_chat_core::{ChatContext, ClockFormat, FormattedTime};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -24,6 +24,9 @@ struct ContextJson {
     formatted_times: Vec<FormattedTime>,
     #[serde(default)]
     clock_reads: Vec<f64>,
+    /// The phone's date order and 24-hour switch; an older phone that sends none keeps the old look.
+    #[serde(default)]
+    clock_format: ClockFormat,
 }
 
 pub(crate) fn parse(json: &str) -> Result<ChatContext, String> {
@@ -47,7 +50,8 @@ pub(crate) fn parse(json: &str) -> Result<ChatContext, String> {
         .with_random_units(random_units)
         .with_random_ids(random_ids)
         .with_formatted_times(parsed.formatted_times)
-        .with_clock_reads(parsed.clock_reads))
+        .with_clock_reads(parsed.clock_reads)
+        .with_clock_format(parsed.clock_format))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
