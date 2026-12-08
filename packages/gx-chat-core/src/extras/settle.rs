@@ -136,6 +136,10 @@ fn settle_with_ids(
                 crate::extras::inbox_pings::settle(state, *request_id, answer.clone())
             {
                 effects.extend(more);
+            } else if let Some(more) =
+                crate::extras::work_source::settle_topic(state, *request_id, answer.clone())
+            {
+                effects.extend(more);
             } else if let Some(more) = crate::extras::coordinator_board::settle_change(
                 &mut state.extras.panels,
                 *request_id,

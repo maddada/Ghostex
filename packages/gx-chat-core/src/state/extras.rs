@@ -134,6 +134,9 @@ pub struct PanelsState {
     pub board_expanded: std::collections::BTreeSet<String>,
     /// The board changes in flight (a row moved to Removed or restored), whose refusal is toasted.
     pub board_change_requests: std::collections::BTreeSet<u64>,
+    /// The Topic the user just saved from here, shown at once until gxserver's frame carries it
+    /// (`extras::work_source::topic`).
+    pub work_topic_pending: Option<crate::extras::work_source::PendingTopic>,
     /// The answer this client sent for each board card that asks something, by card key.
     pub board_answers: std::collections::BTreeMap<String, String>,
     /// Board answers being recorded with gxserver (op `answer`), by RPC id: the card's key, the
@@ -213,6 +216,7 @@ impl Default for PanelsState {
             work_dock_hidden: None,
             board_expanded: Default::default(),
             board_change_requests: Default::default(),
+            work_topic_pending: None,
             board_answers: Default::default(),
             board_answer_requests: Default::default(),
             board_answer_sends: Default::default(),
