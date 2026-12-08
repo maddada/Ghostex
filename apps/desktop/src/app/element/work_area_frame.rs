@@ -387,20 +387,19 @@ pub(crate) fn work_area_card_notch_tint_holes(notch: WorkAreaCardNotch) -> impl 
 /// over what passes under its header). `tab` is the rail's colour there: its extra cover over the
 /// gutter ring under glass, its fill's top colour on an opaque theme.
 ///
-/// `panel_corner`: a floating panel joined to the rail is open (`floating_panel_lights_corner_fill`
-/// in app/floating_reveal/model.rs), so `tab` is the panel's own colour and covers the whole corner
-/// under the lights, the rail's top slot and the gutter above it included. Under glass the gutter
-/// ring and the rail leave that corner to it (`work_area_frame_glass_gutter`, the rail's fill in
-/// app/sidebar_rail/render.rs), so it reads as the panel's glass.
+/// While a floating panel joined to the rail is open (`floating_panel_lights_corner_fill` in
+/// app/floating_reveal/model.rs), `tab` is the panel's own colour, which the green light's hole in
+/// the panel shows; under glass the gutter ring leaves the tab and the strip above it to it
+/// (`work_area_frame_glass_gutter`). It stops at the card's left edge: the rail's column, its top
+/// slot under the lights included, keeps the rail's own colour.
 pub(crate) fn work_area_card_notch_overlay(
     notch: WorkAreaCardNotch,
     tab: gpui::Hsla,
     border: gpui::Hsla,
-    panel_corner: bool,
 ) -> impl IntoElement {
     canvas(
         |_, _, _| {},
-        move |bounds, _, window, _cx| {
+        move |_, _, window, _cx| {
             let Some(card) = work_area_frame_card_bounds(window) else {
                 return;
             };
@@ -415,15 +414,6 @@ pub(crate) fn work_area_card_notch_overlay(
                     point(card.left() + px(notch.width), card.top()),
                 ),
             );
-            if panel_corner && bounds.left() < card.left() {
-                add_rect(
-                    &mut fill,
-                    Bounds::from_corners(
-                        point(bounds.left(), card.top() - px(WORK_AREA_FRAME_MARGIN)),
-                        point(card.left(), card.top() + px(notch.height)),
-                    ),
-                );
-            }
             if let Ok(path) = fill.build() {
                 window.paint_path(path, tab);
             }
@@ -474,9 +464,10 @@ pub(crate) fn work_area_card_notch_band_spacer(
 /// The user on Windows: "i see a 2nd line between the native ... please remove this line here no need for it. on linux and mac i dont see this extra line". The ring's left edge was worked out as the card's left less the 6pt gutter, but layout snaps the divider (1pt) and the card's padding (5pt) to device pixels one by one. At 175% that is 2 + 9 = 11 device pixels, not the 10.5 the 6pt gutter comes to, so the ring started half a device pixel right of the sidebar and left a column that was barely tinted, where the blurred desktop showed through as a second line beside the card's border. At 200% every one of those is a whole pixel, which is why macOS never showed it. The ring now starts at the divider's own snapped edge, where the sidebar's tint ends (`work_area_frame_sidebar_edge_marker`).
 ///
 /// With the card stepping around the lights (`notch`), the ring leaves the stepped shape out, so it
-/// tints the tab too. While a floating panel joined to the rail is open (`panel_corner`), the corner
-/// under the lights is the panel's colour, painted whole by `work_area_card_notch_overlay`, so the
-/// ring leaves out the tab and the strip above it as well.
+/// tints the tab too. While a floating panel joined to the rail is open (`panel_corner`), the tab is
+/// the panel's colour, painted by `work_area_card_notch_overlay`, so the ring leaves out the tab and
+/// the strip above it as well. It still tints the strip above the rail, which the rail's extra cover
+/// over it makes the rail's colour (app/sidebar_rail/render.rs).
 pub(crate) fn work_area_frame_glass_gutter(
     card_beside_rail: bool,
     notch: Option<WorkAreaCardNotch>,
@@ -543,7 +534,7 @@ pub(crate) fn work_area_frame_glass_gutter(
             match notch {
                 Some(notch) if panel_corner => {
                     // The card's rectangle with the tab in it, square under the tab, and the strip
-                    // above the tab from the window's left edge.
+                    // above the tab, from the card's left edge: the rail's column is the rail's.
                     let radius = px(WORK_AREA_FRAME_RADIUS);
                     add_rounded_rect_corners(
                         &mut ring,
@@ -558,7 +549,7 @@ pub(crate) fn work_area_frame_glass_gutter(
                     add_rect(
                         &mut ring,
                         Bounds::from_corners(
-                            point(bounds.left(), bounds.top()),
+                            point(card.left(), bounds.top()),
                             point(card.left() + px(notch.width), card.top()),
                         ),
                     );

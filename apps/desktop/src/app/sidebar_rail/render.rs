@@ -552,15 +552,6 @@ impl GhostexGpuiApp {
         let menu = frame
             .get()
             .and_then(|at| self.render_native_rail_menu(at, window, cx));
-        // Under glass, while a floating panel joined to the rail is open, the corner under the
-        // lights is the panel's colour, painted over the rail's top slot by the work area card's
-        // overlay (`floating_panel_lights_corner_fill`), so the rail tints only what lies below it.
-        let lights_band = (appearance.glass
-            && !crate::app::helpers::floating_sidebar_layout()
-            && self.floating_panel_lights_corner_fill().is_some())
-        .then(|| self.work_area_card_notch())
-        .flatten()
-        .map(|notch| notch.height);
         v_flex()
             .id("ghostex-gpui-sidebar-rail")
             .on_prepaint(move |rect, _, _| frame.set(Some(rect)))
@@ -586,21 +577,11 @@ impl GhostexGpuiApp {
                 } else {
                     crate::app::helpers::sidebar_chrome_fill(appearance.glass, 180.0)
                 }
-            } else if lights_band.is_some() {
-                gpui::transparent_black().into()
             } else {
+                // The whole column, its top slot under the macOS lights included, with a floating
+                // panel open or not (CDXC:Titlebar 2026-12-08 on `floating_panel_lights_corner_fill`
+                // in app/floating_reveal/model.rs).
                 sidebar_rail_fill(appearance.glass)
-            })
-            .when_some(lights_band, |rail, band| {
-                rail.child(
-                    div()
-                        .absolute()
-                        .top(px(band))
-                        .left_0()
-                        .right_0()
-                        .bottom_0()
-                        .bg(sidebar_rail_fill(appearance.glass)),
-                )
             })
             // Which half has the pointer, for the hidden sidebar's reveal
             // (`sidebar_rail_reveal_hover`); a press starts its wait again.

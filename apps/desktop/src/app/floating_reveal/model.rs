@@ -367,13 +367,17 @@ impl GhostexGpuiApp {
     }
 
     /// The colour of the floating panel joined to the rail at its top-left, while one is open: the
-    /// main window paints it on the whole corner under its lights (the rail's top slot, the card's
-    /// tab and the gutter above them; `work_area_card_notch_overlay` in app/element/work_area_frame.rs),
-    /// so the lights sit on the panel's colour. The floating sidebar's own fill there, or the
-    /// floating chat's band under the lights (`render_agents_workspace`'s Floating layout).
+    /// main window paints it on the card's tab under the lights and the gutter above it
+    /// (`work_area_card_notch_overlay` in app/element/work_area_frame.rs), which the panel's holes
+    /// show round the lights over it. The floating sidebar's own fill there, or the floating chat's
+    /// band under the lights (`render_agents_workspace`'s Floating layout). The rail's column keeps
+    /// the rail's colour (the second decision below).
     ///
     /// CDXC:Titlebar 2026-12-08 DECISION:
     /// User, on the window top page (Q797 and Q798, "Looks right, build it"), of the floating sidebar and the floating chat the rail's hover opens: the window buttons sat in "a darker box" with its own outline beside the panel. The panel left out the tab the work area card steps around (the Q776 step of the same day), so the window's tab showed there in the rail's darker colour, with the panel's hairline around it. The panel now runs from the rail's edge across the top with no step, showing the lights through its holes (`wantWindowLights:` in native/macos/GpuiSidebarReveal.m), and the main window paints the panel's colour on what the holes and the rail's top slot show, so all three buttons sit on the panel's colour with no box and no outline. Supersedes the step of the Q776 decision; the panel still starts from the window's top beside the rail, and its buttons still start past where the step was (`mac_lights_tab_button_x`). Full screen, Windows and Linux are unchanged.
+    ///
+    /// CDXC:Titlebar 2026-12-08 DECISION:
+    /// User, on the build of the decision above (its corner under the green light pointed at, the floating sidebar open over an art theme): "are u sure it's live now? I see issues still same as before some of them". The main window painted the panel's colour over the rail's top slot too, and under glass the rail left that slot unpainted for it, but the main window's glass and the panel's are composed apart, so the slot came out a shade of its own, lighter than the rail under it and darker than the panel beside it: a box behind the red and yellow lights down to the header's bottom. The corner now takes the colour of what runs below it: over the rail's column the rail's own fill, from the window's top down, as with the panel closed; over the panel the panel itself, which covers it from the window's top. Only the card's tab, which the panel's holes show round the green light, still takes the panel's colour. Supersedes the decision above where it painted the rail's top slot.
     pub(crate) fn floating_panel_lights_corner_fill(&self) -> Option<gpui::Hsla> {
         let content = self.floating_reveal.panel.as_ref()?.content;
         if !self.floating_panel_joins_rail(content) {
