@@ -1199,6 +1199,58 @@ pub(crate) fn settle_chat_answers(
     Ok(!settled_tags.is_empty())
 }
 
+/// Drops any open `NeedsYouItem` on `(project_id, session_id)` (including imported inline forms)
+/// whose `(tag, asked_at_ms)` matches `should_withdraw`. Returns the withdrawn tags.
+pub(crate) fn withdraw_todos_with(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+    should_withdraw: impl Fn(&str, Option<i64>) -> bool,
+) -> Result<Vec<String>, DomainStateError> {
+    let withdrawn = {
+        let _lock = store::write_lock();
+        let repository = DomainRepository::new(db, state.metadata.server_id.as_str());
+        let Some(session) = repository.get_session(project_id, session_id)? else {
+            return Ok(Vec::new());
+        };
+        let mut record = NeedsYouRecord::of(&session);
+        if record.open.is_empty() {
+            return Ok(Vec::new());
+        }
+        let matching: Vec<String> = record
+            .open
+            .iter()
+            .filter(|item| {
+                let asked_ms = chrono::DateTime::parse_from_rfc3339(item.asked_at.trim())
+                    .ok()
+                    .map(|dt| dt.timestamp_millis());
+                should_withdraw(&item.tag, asked_ms)
+            })
+            .map(|item| item.tag.clone())
+            .collect();
+        if matching.is_empty() {
+            return Ok(Vec::new());
+        }
+        let now = crate::coordinators::now_iso();
+        let mut settled = Vec::new();
+        for tag in matching {
+            if record.settle(&tag, "dropped", "", &now).is_some() {
+                settled.push(tag);
+            }
+        }
+        if !settled.is_empty() {
+            store::write(db, project_id, session_id, &record)?;
+            changed(state, db, &repository, project_id, session_id, &record);
+        }
+        settled
+    };
+    for tag in &withdrawn {
+        crate::accounts::usage_warning::note_todo_settled(state, db, project_id, session_id, tag);
+    }
+    Ok(withdrawn)
+}
+
 /// How the agent is told of a to-do marked Not needed ("Q61 \"Sign in\" (marked read)").
 fn dismissed_name(record: &NeedsYouRecord, tag: &str) -> String {
     let title: String = record

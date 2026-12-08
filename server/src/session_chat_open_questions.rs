@@ -135,6 +135,13 @@ const LINKED_LIMIT: usize = 200;
 /// still put one in Needs you if the agent never pasted its ```visual block, and refuse duplicate
 /// question tags across same-turn publishes (work-items review Card 2).
 const PUBLISHED_KEY: &str = "sessionChatPublishedPages";
+/// Question tags explicitly withdrawn via CLI (`ghostex question withdraw` /
+/// `ghostex coordinator withdraw`), stored as `{ "Q977": <epoch_ms> }` so transcript forms, pasted
+/// pages, and unpasted/imported Live pages stay withdrawn across sweeps and restarts without
+/// requiring a transcript ` ```questions ` withdrawal block.
+const WITHDRAWN_TAGS_KEY: &str = "sessionChatWithdrawnTags";
+/// How many CLI-withdrawn tags a session keeps at most; the oldest timestamps are dropped first.
+const WITHDRAWN_TAGS_LIMIT: usize = 500;
 /// Unpasted `ghostex show` page ids we have already notified the user about, persisted so a
 /// gxserver restart never re-rings old pages and the 10-second sweep can notify once per page
 /// even when a turn-end hook was missed (Q673).
@@ -224,6 +231,10 @@ pub(crate) struct Ledger {
     /// Parsed question forms indexed by form id, built incrementally as `asking` messages arrive
     /// so `open()` never re-clones or re-parses the whole conversation's markdown every sweep.
     forms: HashMap<String, QuestionForm>,
+    /// Latest message timestamps (epoch ms) observed per uppercased tag in transcript `Found`
+    /// items. Derived in memory during `observe` and `restore` (not persisted in `SavedLedger`)
+    /// so unpasted/imported Live pages and board items honor transcript withdrawals and answers.
+    tag_times: TranscriptTagTimes,
     /// Cached `tag_states(&[], |_| false)` for `asked_question_tags`, invalidated when `observe()`
     /// adds new questions or answers.
     cached_tag_states: Option<HashMap<String, bool>>,
@@ -639,6 +650,263 @@ pub(crate) fn unset_removed(
         refresh(state, project_id, session_id, None);
     }
     Ok(())
+}
+
+/// Serializes concurrent `record_withdrawn_tags` updates so parallel CLI calls never drop sibling
+/// withdrawn tags.
+static WITHDRAWN_TAGS_WRITE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Per-tag latest transcript timestamps (`TAG -> Option<epoch_ms>`), kept in memory on [`Ledger`].
+#[derive(Clone, Debug, Default)]
+struct TranscriptTagTimes {
+    withdrawn: HashMap<String, Option<i64>>,
+    asked: HashMap<String, Option<i64>>,
+    said: HashMap<String, Option<i64>>,
+}
+
+impl TranscriptTagTimes {
+    fn note(&mut self, found: &[Found], at: Option<i64>) {
+        for item in found {
+            match item {
+                Found::Withdraw(tags) => {
+                    for tag in tags {
+                        record_tag_time(&mut self.withdrawn, tag, at);
+                    }
+                }
+                Found::Asker(asker) => {
+                    let asker_at = asker.at.or(at);
+                    for tag in &asker.tags {
+                        record_tag_time(&mut self.asked, tag, asker_at);
+                    }
+                }
+                Found::Said(tags) => {
+                    for tag in tags {
+                        record_tag_time(&mut self.said, tag, at);
+                    }
+                }
+                Found::Answers(..) | Found::OutsideAnswers { .. } => {}
+            }
+        }
+    }
+}
+
+fn record_tag_time(map: &mut HashMap<String, Option<i64>>, tag: &str, at: Option<i64>) {
+    let key = tag.trim().to_ascii_uppercase();
+    if key.is_empty() {
+        return;
+    }
+    map.entry(key)
+        .and_modify(|prev| match (*prev, at) {
+            (Some(old), Some(new)) if new > old => *prev = Some(new),
+            (None, Some(new)) => *prev = Some(new),
+            _ => {}
+        })
+        .or_insert(at);
+}
+
+fn time_at_or_after(event: Option<i64>, anchor: Option<i64>) -> bool {
+    match (event, anchor) {
+        (Some(ev), Some(an)) => ev >= an,
+        (None, _) | (_, None) => true,
+    }
+}
+
+fn strict_time_at_or_after(event: Option<i64>, anchor: Option<i64>) -> bool {
+    match (event, anchor) {
+        (Some(ev), Some(an)) => ev >= an,
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+/// CLI-withdrawn question tags for `(project_id, session_id)` (`UPPER_TAG -> epoch_ms`).
+pub(crate) fn read_withdrawn_tags(
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+) -> HashMap<String, i64> {
+    let value: Option<String> = db
+        .query_row(
+            &format!(
+                "SELECT json_extract(runtimeSettingsJson, '$.{WITHDRAWN_TAGS_KEY}') FROM sessions WHERE projectId = ?1 AND sessionId = ?2"
+            ),
+            rusqlite::params![project_id, session_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .ok()
+        .flatten()
+        .flatten();
+    value
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .and_then(|val| val.as_object().cloned())
+        .map(|map| {
+            map.into_iter()
+                .filter_map(|(tag, ts)| {
+                    let upper = tag.trim().to_ascii_uppercase();
+                    (!upper.is_empty()).then_some(ts.as_i64().map(|ms| (upper, ms)))?
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Records `tags` as explicitly withdrawn at `at_ms` on `(project_id, session_id)`.
+pub(crate) fn record_withdrawn_tags(
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+    tags: &[String],
+    at_ms: i64,
+) -> anyhow::Result<bool> {
+    if tags.is_empty() {
+        return Ok(false);
+    }
+    let _guard = WITHDRAWN_TAGS_WRITE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut map = read_withdrawn_tags(db, project_id, session_id);
+    let mut changed = false;
+    for raw in tags {
+        let upper = raw.trim().to_ascii_uppercase();
+        if upper.is_empty() {
+            continue;
+        }
+        let slot = map.entry(upper).or_insert(i64::MIN);
+        if at_ms > *slot {
+            *slot = at_ms;
+            changed = true;
+        }
+    }
+    if !changed {
+        return Ok(false);
+    }
+    if map.len() > WITHDRAWN_TAGS_LIMIT {
+        let mut pairs: Vec<(String, i64)> = map.into_iter().collect();
+        pairs.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+        let drop_count = pairs.len() - WITHDRAWN_TAGS_LIMIT;
+        map = pairs.into_iter().skip(drop_count).collect();
+    }
+    let encoded = serde_json::to_string(&map)?;
+    db.execute(
+        &format!(
+            r#"UPDATE sessions SET runtimeSettingsJson = json_set(runtimeSettingsJson, '$.{WITHDRAWN_TAGS_KEY}', json(?3))
+            WHERE projectId = ?1 AND sessionId = ?2"#
+        ),
+        rusqlite::params![project_id, session_id, encoded],
+    )?;
+    Ok(true)
+}
+
+/// Persisted CLI withdrawals merged with the session's in-memory transcript `Found::Withdraw`
+/// timestamps (`UPPER_TAG -> Option<epoch_ms>`). Never blocks waiting on transcript file I/O.
+pub(crate) fn effective_withdrawn_tags(
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+) -> HashMap<String, Option<i64>> {
+    let mut merged: HashMap<String, Option<i64>> = read_withdrawn_tags(db, project_id, session_id)
+        .into_iter()
+        .map(|(tag, ts)| (tag, Some(ts)))
+        .collect();
+    let ledger_key = crate::server::session_observer_key(project_id, session_id);
+    let entry = ledgers()
+        .lock()
+        .ok()
+        .and_then(|map| map.get(&ledger_key).cloned());
+    if let Some(entry) = entry {
+        if let Ok(ledger) = entry.lock() {
+            for (tag, ts) in &ledger.tag_times.withdrawn {
+                record_tag_time(&mut merged, tag, *ts);
+            }
+        }
+    }
+    merged
+}
+
+/// Applies explicit CLI tag withdrawals (`sessionChatWithdrawnTags`) onto settled askers so
+/// transcript forms and pasted pages drop withdrawn tags in `open`, `index`, and `tag_outcomes`.
+fn apply_cli_withdrawals(
+    askers: &mut [ghostex_gx_chat_core::transcript::open_questions::Asker],
+    cli_withdrawn: &HashMap<String, i64>,
+) {
+    if cli_withdrawn.is_empty() {
+        return;
+    }
+    for asker in askers.iter_mut() {
+        if asker.answered || asker.tags.is_empty() {
+            continue;
+        }
+        let mut added = false;
+        for tag in &asker.tags {
+            let upper = tag.to_ascii_uppercase();
+            let withdrawn = cli_withdrawn
+                .get(&upper)
+                .is_some_and(|&w| asker.at.is_none_or(|a| w >= a));
+            if !withdrawn {
+                continue;
+            }
+            if !asker
+                .withdrawn
+                .iter()
+                .any(|known| known.eq_ignore_ascii_case(tag))
+            {
+                asker.withdrawn.push(tag.clone());
+                added = true;
+            }
+            if !asker
+                .superseded
+                .iter()
+                .any(|known| known.eq_ignore_ascii_case(tag))
+            {
+                asker.superseded.push(tag.clone());
+                added = true;
+            }
+        }
+        if added && asker.superseded.len() >= asker.tags.len() {
+            asker.obsolete = true;
+        }
+    }
+}
+
+/// Whether `tag` on a published page with anchor time `anchor_ms` is withdrawn, superseded by a
+/// later chat ask, or answered in plain user words.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PublishedTagStatus {
+    Open,
+    Withdrawn,
+    Superseded,
+    AnsweredInWords,
+}
+
+fn published_tag_status(
+    tag: &str,
+    anchor_ms: Option<i64>,
+    tag_times: &TranscriptTagTimes,
+    cli_withdrawn: &HashMap<String, i64>,
+) -> PublishedTagStatus {
+    let upper = tag.trim().to_ascii_uppercase();
+    if let Some(&w) = cli_withdrawn.get(&upper) {
+        if anchor_ms.is_none_or(|a| w >= a) {
+            return PublishedTagStatus::Withdrawn;
+        }
+    }
+    if let Some(&w) = tag_times.withdrawn.get(&upper) {
+        if time_at_or_after(w, anchor_ms) {
+            return PublishedTagStatus::Withdrawn;
+        }
+    }
+    if let Some(&asked) = tag_times.asked.get(&upper) {
+        if matches!((asked, anchor_ms), (Some(a), Some(an)) if a > an) {
+            return PublishedTagStatus::Superseded;
+        }
+    }
+    if let Some(&said) = tag_times.said.get(&upper) {
+        if strict_time_at_or_after(said, anchor_ms) {
+            return PublishedTagStatus::AnsweredInWords;
+        }
+    }
+    PublishedTagStatus::Open
 }
 
 /// [`set_removed`]'s lists alone, for a caller that brings the count up to date itself (`refresh`
@@ -1073,6 +1341,14 @@ pub(crate) fn published_page_tags(
     key: &(String, String),
 ) -> HashMap<String, (bool, String, String)> {
     let ids = read_published_page_ids(db, &key.0, &key.1);
+    let cli_withdrawn = read_withdrawn_tags(db, &key.0, &key.1);
+    let ledger_key = crate::server::session_observer_key(&key.0, &key.1);
+    let tag_times = ledgers()
+        .lock()
+        .ok()
+        .and_then(|map| map.get(&ledger_key).cloned())
+        .and_then(|entry| entry.try_lock().ok().map(|ledger| ledger.tag_times.clone()))
+        .unwrap_or_default();
     let mut out: HashMap<String, (bool, String, String)> = HashMap::new();
     let mut simple: HashMap<String, bool> = HashMap::new();
     for id in ids {
@@ -1084,13 +1360,14 @@ pub(crate) fn published_page_tags(
         if summary.retired && !summary.answered {
             continue;
         }
+        let anchor_ms = summary.imported_ms.or(summary.created_ms);
         for tag in summary.tags {
             let upper = tag.to_ascii_uppercase();
-            simple.insert(upper.clone(), summary.answered);
-            out.insert(
-                upper,
-                (summary.answered, summary.id.clone(), summary.title.clone()),
-            );
+            let settled = summary.answered
+                || published_tag_status(&upper, anchor_ms, &tag_times, &cli_withdrawn)
+                    != PublishedTagStatus::Open;
+            simple.insert(upper.clone(), settled);
+            out.insert(upper, (settled, summary.id.clone(), summary.title.clone()));
         }
     }
     if let Ok(mut cache) = published_tags_cache().lock() {
@@ -1134,6 +1411,8 @@ fn unpasted_published_pages(
     session: &Value,
     read: &[ResourceEntry],
     on_turn_end: bool,
+    tag_times: &TranscriptTagTimes,
+    cli_withdrawn: &HashMap<String, i64>,
 ) -> (Vec<OpenAsker>, Vec<ResourceEntry>) {
     let Some(project_id) = session.get("projectId").and_then(Value::as_str) else {
         return (Vec::new(), Vec::new());
@@ -1198,7 +1477,34 @@ fn unpasted_published_pages(
             .as_deref()
             .and_then(|src| newest_by_source.get(src))
             .is_some_and(|&best| best != rank);
-        if !superseded {
+        let anchor_ms = summary.imported_ms.or(summary.created_ms);
+        let mut remaining_tags: Vec<String> = Vec::new();
+        let mut any_answered_in_words = false;
+        let mut any_withdrawn_or_superseded = false;
+        if !summary.answered && !summary.tags.is_empty() {
+            for tag in &summary.tags {
+                match published_tag_status(tag, anchor_ms, tag_times, cli_withdrawn) {
+                    PublishedTagStatus::Open => {
+                        remaining_tags.push(tag.clone());
+                        if !superseded {
+                            simple_tags.insert(tag.to_ascii_uppercase(), false);
+                        }
+                    }
+                    PublishedTagStatus::AnsweredInWords => {
+                        any_answered_in_words = true;
+                        if !superseded {
+                            simple_tags.insert(tag.to_ascii_uppercase(), true);
+                        }
+                    }
+                    PublishedTagStatus::Withdrawn | PublishedTagStatus::Superseded => {
+                        any_withdrawn_or_superseded = true;
+                        if !superseded {
+                            simple_tags.insert(tag.to_ascii_uppercase(), true);
+                        }
+                    }
+                }
+            }
+        } else if !superseded {
             for tag in &summary.tags {
                 simple_tags.insert(tag.to_ascii_uppercase(), summary.answered);
             }
@@ -1240,6 +1546,30 @@ fn unpasted_published_pages(
             });
             continue;
         }
+        let all_tags_settled =
+            !summary.answered && !summary.tags.is_empty() && remaining_tags.is_empty();
+        if all_tags_settled {
+            let status = if any_answered_in_words && !any_withdrawn_or_superseded {
+                "answered"
+            } else {
+                "withdrawn"
+            };
+            entries.push(ResourceEntry {
+                id,
+                kind: "page".to_string(),
+                title: summary.title,
+                tags: summary.tags,
+                at_ms: summary.created_ms,
+                status: status.to_string(),
+                url: Some(url),
+                source,
+                from_thread: thread_ref,
+                linked_from: Some(UNPASTED_LINKED_MARKER.to_string()),
+                awaits_seen: summary.awaits_seen,
+                ..ResourceEntry::default()
+            });
+            continue;
+        }
         let direct_surface =
             summary.immediate_surface || summary.from_thread.is_some() || is_v2_coordinator;
         if !summary.answered
@@ -1248,19 +1578,31 @@ fn unpasted_published_pages(
         {
             continue;
         }
+        let active_tags = if !summary.answered && !summary.tags.is_empty() {
+            remaining_tags
+        } else {
+            summary.tags
+        };
         if !summary.answered {
             let waiting = crate::visual_pages::page_question_counts(&state.paths.root_dir, &id)
-                .map(|(answered, total)| total.saturating_sub(answered).max(1))
-                .unwrap_or_else(|| summary.tags.len().max(1));
+                .map(|(answered, total)| {
+                    let base = total.saturating_sub(answered);
+                    if !active_tags.is_empty() {
+                        base.min(active_tags.len()).max(1)
+                    } else {
+                        base.max(1)
+                    }
+                })
+                .unwrap_or_else(|| active_tags.len().max(1));
             open.push(OpenAsker {
                 id: id.clone(),
                 kind: AskerKind::Page,
                 form: None,
                 waiting,
                 latest_turn: true,
-                tags: summary.tags.clone(),
+                tags: active_tags.clone(),
                 at: summary.created_ms,
-                seen_only: summary.awaits_seen || summary.tags.is_empty(),
+                seen_only: summary.awaits_seen || active_tags.is_empty(),
                 unpasted_published: true,
             });
         }
@@ -1268,7 +1610,7 @@ fn unpasted_published_pages(
             id,
             kind: "page".to_string(),
             title: summary.title,
-            tags: summary.tags,
+            tags: active_tags,
             at_ms: summary.created_ms,
             status: if summary.answered {
                 "answered"
@@ -1541,6 +1883,7 @@ impl Ledger {
                             let found =
                                 asker_entries(std::slice::from_ref(&converted), &self.found);
                             if !found.is_empty() {
+                                self.tag_times.note(&found, converted.timestamp);
                                 self.found.extend(found);
                                 self.asking.push((converted, self.turns));
                                 self.cached_tag_states = None;
@@ -1581,6 +1924,7 @@ impl Ledger {
                             let found =
                                 asker_entries(std::slice::from_ref(&converted), &self.found);
                             if !found.is_empty() {
+                                self.tag_times.note(&found, converted.timestamp);
                                 self.found.extend(found);
                                 self.cached_tag_states = None;
                             }
@@ -1598,11 +1942,22 @@ impl Ledger {
     }
 
     /// The open forms and pages, given the answers waiting in the queue or sent from a page.
+    #[allow(dead_code)]
     fn open(
         &self,
         also_answered: &[String],
         forked_at: Option<i64>,
         page_answered: impl Fn(&str) -> bool,
+    ) -> Vec<OpenAsker> {
+        self.open_with(also_answered, forked_at, page_answered, &HashMap::new())
+    }
+
+    fn open_with(
+        &self,
+        also_answered: &[String],
+        forked_at: Option<i64>,
+        page_answered: impl Fn(&str) -> bool,
+        cli_withdrawn: &HashMap<String, i64>,
     ) -> Vec<OpenAsker> {
         let turn_of: HashMap<&str, usize> = self
             .asking
@@ -1612,6 +1967,7 @@ impl Ledger {
         let mut answered = self.answered.clone();
         answered.extend(also_answered.iter().cloned());
         let mut found = settle_askers(&self.found, &answered);
+        apply_cli_withdrawals(&mut found, cli_withdrawn);
         if let Some(forked_at) = forked_at {
             for asker in &mut found {
                 asker.inherited = asker.at.is_some_and(|at| at < forked_at);
@@ -1629,12 +1985,16 @@ impl Ledger {
             .filter(|asker| !asker.answered && !asker.obsolete && !asker.inherited)
             .map(|asker| {
                 let form = self.forms.get(&asker.id).cloned();
+                let waiting_tags = if asker.withdrawn.is_empty() {
+                    asker.tags.clone()
+                } else {
+                    asker.waiting_tags()
+                };
                 OpenAsker {
                     waiting: asker.waiting(form.as_ref()),
                     form,
                     latest_turn: turn_of.get(asker.message_id.as_str()) == Some(&self.turns),
-                    tags: asker
-                        .tags
+                    tags: waiting_tags
                         .iter()
                         .map(|tag| tag.to_ascii_uppercase())
                         .collect(),
@@ -1674,9 +2034,19 @@ impl Ledger {
         also_answered: &[String],
         page_answered: impl Fn(&str) -> bool,
     ) -> HashMap<String, TagState> {
+        self.tag_outcomes_with(also_answered, page_answered, &HashMap::new())
+    }
+
+    pub(crate) fn tag_outcomes_with(
+        &self,
+        also_answered: &[String],
+        page_answered: impl Fn(&str) -> bool,
+        cli_withdrawn: &HashMap<String, i64>,
+    ) -> HashMap<String, TagState> {
         let mut answered = self.answered.clone();
         answered.extend(also_answered.iter().cloned());
         let mut settled = settle_askers(&self.found, &answered);
+        apply_cli_withdrawals(&mut settled, cli_withdrawn);
         for asker in &mut settled {
             if asker.kind == AskerKind::Page && !asker.answered && page_answered(&asker.id) {
                 asker.answered = true;
@@ -1694,24 +2064,48 @@ impl Ledger {
     /// The session's resource index as the transcript reads now: every form, page and chart, with
     /// the status the answers and withdrawals so far give each. `forked_at` leaves out what a fork
     /// inherited from its parent.
+    #[allow(dead_code)]
     pub(crate) fn index(
         &self,
         also_answered: &[String],
         forked_at: Option<i64>,
         page_answered: impl Fn(&str) -> bool,
     ) -> Vec<ResourceEntry> {
+        self.index_with(also_answered, forked_at, page_answered, &HashMap::new())
+    }
+
+    pub(crate) fn index_with(
+        &self,
+        also_answered: &[String],
+        forked_at: Option<i64>,
+        page_answered: impl Fn(&str) -> bool,
+        cli_withdrawn: &HashMap<String, i64>,
+    ) -> Vec<ResourceEntry> {
         let mut answered = self.answered.clone();
         answered.extend(also_answered.iter().cloned());
         let mut settled = settle_askers(&self.found, &answered);
+        apply_cli_withdrawals(&mut settled, cli_withdrawn);
         if let Some(forked_at) = forked_at {
             for asker in &mut settled {
                 asker.inherited = asker.at.is_some_and(|at| at < forked_at);
             }
         }
         let mut entries = resource_index::settle(self.entries.clone(), &settled);
+        let partial_tags: HashMap<&str, Vec<String>> = settled
+            .iter()
+            .filter(|asker| !asker.answered && !asker.obsolete && !asker.withdrawn.is_empty())
+            .map(|asker| (asker.id.as_str(), asker.waiting_tags()))
+            .collect();
         for entry in &mut entries {
             if entry.kind == "page" && entry.status == "waiting" && page_answered(&entry.id) {
                 entry.status = "answered".to_string();
+            }
+            if entry.status == "waiting" {
+                if let Some(remaining) = partial_tags.get(entry.id.as_str()) {
+                    if !remaining.is_empty() {
+                        entry.tags = remaining.clone();
+                    }
+                }
             }
             if entry.status == "answered" {
                 entry.answers_offset = self.answers_at.get(&entry.id).copied();
@@ -1733,9 +2127,18 @@ fn read_open(
 ) -> Option<(Vec<OpenAsker>, Vec<OpenAsker>)> {
     let project_id = session.get("projectId").and_then(Value::as_str)?;
     let session_id = session.get("sessionId").and_then(Value::as_str)?;
+    let cli_withdrawn = read_withdrawn_tags(db, project_id, session_id);
     let published_only = |notify: bool| -> Option<(Vec<OpenAsker>, Vec<OpenAsker>)> {
-        let (unpasted_open, unpasted_entries) =
-            unpasted_published_pages(state, db, session, &[], notify);
+        let empty_times = TranscriptTagTimes::default();
+        let (unpasted_open, unpasted_entries) = unpasted_published_pages(
+            state,
+            db,
+            session,
+            &[],
+            notify,
+            &empty_times,
+            &cli_withdrawn,
+        );
         if unpasted_open.is_empty() && unpasted_entries.is_empty() {
             return None;
         }
@@ -1790,14 +2193,21 @@ fn read_open(
         agent,
         Some(&saved_ledgers_dir(state)),
     );
-    let mut open = ledger.open(&queued, forked_at, |id| {
-        crate::visual_pages::page_answered(&state.paths.root_dir, id)
-    });
+    let mut open = ledger.open_with(
+        &queued,
+        forked_at,
+        |id| crate::visual_pages::page_answered(&state.paths.root_dir, id),
+        &cli_withdrawn,
+    );
     // The resource index: what the whole transcript holds, kept in its own table (survives a
     // restart, a compaction and a partly loaded chat).
-    let mut read = ledger.index(&queued, forked_at, |id| {
-        crate::visual_pages::page_answered(&state.paths.root_dir, id)
-    });
+    let mut read = ledger.index_with(
+        &queued,
+        forked_at,
+        |id| crate::visual_pages::page_answered(&state.paths.root_dir, id),
+        &cli_withdrawn,
+    );
+    let tag_times = ledger.tag_times.clone();
     // The rest reads pages, the database and the chat's stream with the ledger let go, and takes it
     // back only to note what was announced and what was stored.
     //
@@ -1839,8 +2249,15 @@ fn read_open(
     };
     // The sections opened through links on this session's cover pages, which no reply holds.
     let (linked_open, linked_entries) = linked_pages(state, db, project_id, session_id, &read);
-    let (unpasted_open, unpasted_entries) =
-        unpasted_published_pages(state, db, session, &read, notify_turn);
+    let (unpasted_open, unpasted_entries) = unpasted_published_pages(
+        state,
+        db,
+        session,
+        &read,
+        notify_turn,
+        &tag_times,
+        &cli_withdrawn,
+    );
     let mut open = open;
     for asker in linked_open.into_iter().chain(unpasted_open) {
         if !open.iter().any(|known| known.id == asker.id) {
@@ -2058,8 +2475,10 @@ impl Ledger {
         // `found` and `forms` are what `observe` read off the kept replies, in order.
         let mut found = Vec::new();
         let mut forms = HashMap::new();
+        let mut tag_times = TranscriptTagTimes::default();
         for (message, _) in &saved.asking {
             let more = asker_entries(std::slice::from_ref(message), &found);
+            tag_times.note(&more, message.timestamp);
             found.extend(more);
             let row = Arc::new(message.clone());
             for form in question_forms(std::slice::from_ref(&row)) {
@@ -2078,6 +2497,7 @@ impl Ledger {
             entries: saved.entries,
             found,
             forms,
+            tag_times,
             cached_tag_states: None,
             stored: None,
             saved_offset: saved.offset,
@@ -2191,15 +2611,25 @@ pub(crate) fn read_question_tags(
         .lock()
         .ok()
         .and_then(|ledgers| ledgers.get(&ledger_key).cloned());
-    let states: HashMap<String, bool> = entry
+    let cli_withdrawn = read_withdrawn_tags(db, project_id, session_id);
+    let mut states: HashMap<String, bool> = entry
         .and_then(|entry| {
             entry.lock().ok().map(|ledger| {
-                ledger.tag_states(&queued, |id| {
-                    crate::visual_pages::page_answered(&state.paths.root_dir, id)
-                })
+                ledger
+                    .tag_outcomes_with(
+                        &queued,
+                        |id| crate::visual_pages::page_answered(&state.paths.root_dir, id),
+                        &cli_withdrawn,
+                    )
+                    .into_iter()
+                    .map(|(tag, state)| (tag, state != TagState::Open))
+                    .collect()
             })
         })
         .unwrap_or_default();
+    for (tag, (settled, _, _)) in published_page_tags(&state.paths.root_dir, db, &key) {
+        states.entry(tag).or_insert(settled);
+    }
     let items = crate::coordinators::list_work_items(db, &key).unwrap_or_default();
     let item_tags: Vec<String> = items
         .iter()
@@ -2257,26 +2687,100 @@ fn settle_board_items(
     session_id: &str,
 ) {
     let key = (project_id.to_string(), session_id.to_string());
-    if !crate::coordinators::has_question_items(db, &key) {
-        return;
-    }
+    let has_chat_items = crate::coordinators::has_question_items(db, &key);
+    let cli_withdrawn = read_withdrawn_tags(db, project_id, session_id);
     let ledger_key = crate::server::session_observer_key(project_id, session_id);
-    let Some(entry) = ledgers()
+    let entry = ledgers()
         .lock()
         .ok()
-        .and_then(|ledgers| ledgers.get(&ledger_key).cloned())
-    else {
+        .and_then(|ledgers| ledgers.get(&ledger_key).cloned());
+    let queued = if has_chat_items && entry.is_some() {
+        queued_answers(db, project_id, session_id)
+    } else {
+        Vec::new()
+    };
+    let (states, transcript_withdrawn) = match entry.and_then(|e| {
+        e.lock().ok().map(|ledger| {
+            let outcomes = if has_chat_items {
+                ledger.tag_outcomes_with(
+                    &queued,
+                    |id| crate::visual_pages::page_answered(&state.paths.root_dir, id),
+                    &cli_withdrawn,
+                )
+            } else {
+                HashMap::new()
+            };
+            (outcomes, ledger.tag_times.withdrawn.clone())
+        })
+    }) {
+        Some(pair) => pair,
+        None => (HashMap::new(), HashMap::new()),
+    };
+    let mut board_changed = false;
+    if has_chat_items && !states.is_empty() {
+        if let Ok(true) = crate::coordinators::settle_answered_items_with(db, &key, |tag| {
+            states.get(tag).copied()
+        }) {
+            board_changed = true;
+        }
+    }
+    let mut withdrawn: HashMap<String, Option<i64>> = transcript_withdrawn;
+    for (tag, ts) in cli_withdrawn {
+        record_tag_time(&mut withdrawn, &tag, Some(ts));
+    }
+    if !withdrawn.is_empty() {
+        if let Ok(removed) = crate::coordinators::withdraw_asks_with(db, &key, |tag, asked_ms| {
+            withdrawn
+                .get(&tag.to_ascii_uppercase())
+                .is_some_and(|&w| strict_time_at_or_after(w, asked_ms))
+        }) {
+            if !removed.is_empty() {
+                board_changed = true;
+            }
+        }
+        let _ = crate::session_needs_you::withdraw_todos_with(
+            state,
+            db,
+            project_id,
+            session_id,
+            |tag, asked_ms| {
+                withdrawn
+                    .get(&tag.to_ascii_uppercase())
+                    .is_some_and(|&w| strict_time_at_or_after(w, asked_ms))
+            },
+        );
+    }
+    if board_changed {
+        let repository = DomainRepository::new(db, state.metadata.server_id.as_str());
+        for (pid, sid) in crate::coordinators::refresh_coordinator_panels(db, &repository) {
+            crate::server::republish_session_chat(state, &pid, &sid);
+        }
+    }
+}
+
+/// Settles any open `NeedsYouItem` to-dos on a non-coordinator session whose tag was withdrawn via
+/// a transcript ` ```questions {"withdraw": ...} ` block or CLI withdrawal after the to-do opened.
+fn settle_withdrawn_session_todos(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+) {
+    let withdrawn = effective_withdrawn_tags(db, project_id, session_id);
+    if withdrawn.is_empty() {
         return;
-    };
-    let queued = queued_answers(db, project_id, session_id);
-    let states = match entry.lock() {
-        Ok(ledger) => ledger.tag_outcomes(&queued, |id| {
-            crate::visual_pages::page_answered(&state.paths.root_dir, id)
-        }),
-        Err(_) => return,
-    };
-    let _ =
-        crate::coordinators::settle_answered_items_with(db, &key, |tag| states.get(tag).copied());
+    }
+    let _ = crate::session_needs_you::withdraw_todos_with(
+        state,
+        db,
+        project_id,
+        session_id,
+        |tag, asked_ms| {
+            withdrawn
+                .get(&tag.to_ascii_uppercase())
+                .is_some_and(|&w| strict_time_at_or_after(w, asked_ms))
+        },
+    );
 }
 
 /// Brings the session's chat ledger up to date before a question tag is given out (a work item's
@@ -2375,8 +2879,17 @@ pub(crate) fn refresh(
             Some(found) => found,
             None => {
                 // Even without a transcript file yet, surface any unpasted `ghostex show` pages.
-                let (unpasted_open, unpasted_entries) =
-                    unpasted_published_pages(state, &db, &session, &[], turn_end.is_some());
+                let cli_withdrawn = read_withdrawn_tags(&db, project_id, session_id);
+                let empty_times = TranscriptTagTimes::default();
+                let (unpasted_open, unpasted_entries) = unpasted_published_pages(
+                    state,
+                    &db,
+                    &session,
+                    &[],
+                    turn_end.is_some(),
+                    &empty_times,
+                    &cli_withdrawn,
+                );
                 if unpasted_open.is_empty() && unpasted_entries.is_empty() {
                     return;
                 }
@@ -2410,6 +2923,8 @@ pub(crate) fn refresh(
     };
     if is_coordinator {
         settle_board_items(state, &db, project_id, session_id);
+    } else if !is_active_thread {
+        settle_withdrawn_session_todos(state, &db, project_id, session_id);
     }
     // For later questions still wait, but they are not counted and never notify. A mark whose
     // question was answered, withdrawn or asked again is forgotten; a snooze still running is

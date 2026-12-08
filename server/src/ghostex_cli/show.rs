@@ -30,6 +30,39 @@ const MIN_SKIP_REASON_CHARS: usize = 10;
 /// User: "both": the chat's native ```visual blocks (charts, stats, tables, text) and HTML pages ship together. A page covers what a block cannot express, such as a UI mockup or a small interactive tool; this verb publishes it and prints the page block the agent pastes into its reply.
 /// CDXC:SessionChat 2026-12-06 DECISION:
 /// User (live-page-guards Q640 "A. Auto-fix safe slips, block broken pages" and Q644): `ghostex show` repairs safe mechanical slips first, then runs the full six-size check plus generic-title and question-placement guards BEFORE publishing (for both local pages and `--computer` remote pages) and refuses to publish or print a chat card when blocking defects remain. `--no-check` is refused so nothing skips the gate silently; `--allow-broken --reason "<why>"` is the rare emergency escape hatch.
+/// Collects repeated single-value `--flag <val>` / `--flag=<val>` entries without swallowing
+/// following positional arguments (like `<file.html>`).
+fn collect_single_value_flag(args: &[String], flag_name: &str) -> CliResult<Vec<String>> {
+    let prefix = format!("{flag_name}=");
+    let mut values = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        let arg = args[i].as_str();
+        if arg == "--" {
+            break;
+        }
+        if let Some(inline) = arg.strip_prefix(&prefix) {
+            let trimmed = inline.trim();
+            if trimmed.is_empty() {
+                return Err(CliError::Other(format!("{flag_name} requires a value.")));
+            }
+            values.push(trimmed.to_string());
+        } else if arg == flag_name {
+            let Some(next) = args.get(i + 1).filter(|v| !v.starts_with("--")) else {
+                return Err(CliError::Other(format!("{flag_name} requires a value.")));
+            };
+            let trimmed = next.trim();
+            if trimmed.is_empty() {
+                return Err(CliError::Other(format!("{flag_name} requires a value.")));
+            }
+            values.push(trimmed.to_string());
+            i += 1;
+        }
+        i += 1;
+    }
+    Ok(values)
+}
+
 pub fn show_command(args: &[String]) -> CliResult<()> {
     show_command_inner(args, false)
 }
@@ -46,6 +79,14 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
         return Ok(());
     }
     let parsed = parse_args(args);
+    let replaces = collect_single_value_flag(args, "--replaces")?;
+    for old_ref in &replaces {
+        if !crate::ghostex_cli::page::looks_like_page_ref(old_ref) {
+            return Err(CliError::Other(format!(
+                "--replaces {old_ref} is not a Live page. Pass a 32-character page id, a /visual/<id> URL, or the old page's HTML file path."
+            )));
+        }
+    }
     // `parse_args` converts kebab-case flags to camelCase (`--no-check` -> `noCheck`,
     // `--allow-broken` -> `allowBroken`).
     if !shipped_page && (parsed.flags.contains("noCheck") || parsed.flags.contains("no-check")) {
@@ -196,6 +237,9 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
     if awaits_seen {
         params["awaitsSeen"] = Value::Bool(true);
     }
+    if !replaces.is_empty() {
+        params["replaces"] = json!(replaces);
+    }
     // A file on another computer is published here, in the chat of the session that runs this.
     let target = match &computer {
         Some(_) => resolve_local_gxserver_target()?,
@@ -295,8 +339,26 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
             Some(tags) if !tags.is_empty() => format!(",\"assignedTags\":{}", json!(tags)),
             _ => String::new(),
         };
+        let retired_json = result
+            .get("retired")
+            .and_then(Value::as_array)
+            .filter(|arr| !arr.is_empty())
+            .map(|arr| format!(",\"retired\":{}", Value::Array(arr.clone())))
+            .unwrap_or_default();
+        let retire_not_found_json = result
+            .get("retireNotFound")
+            .and_then(Value::as_array)
+            .filter(|arr| !arr.is_empty())
+            .map(|arr| format!(",\"retireNotFound\":{}", Value::Array(arr.clone())))
+            .unwrap_or_default();
+        let retire_forbidden_json = result
+            .get("retireForbidden")
+            .and_then(Value::as_array)
+            .filter(|arr| !arr.is_empty())
+            .map(|arr| format!(",\"retireForbidden\":{}", Value::Array(arr.clone())))
+            .unwrap_or_default();
         println!(
-            "{{\"ok\":true,\"id\":{},\"title\":{},\"url\":{},\"block\":{}{forwarded_json}{assigned_json}{hint}{repairs}{skipped}{phone}{picks}{media}{fill}}}",
+            "{{\"ok\":true,\"id\":{},\"title\":{},\"url\":{},\"block\":{}{forwarded_json}{assigned_json}{retired_json}{retire_not_found_json}{retire_forbidden_json}{hint}{repairs}{skipped}{phone}{picks}{media}{fill}}}",
             json_string(id),
             json_string(title),
             json_string(&url),
@@ -324,6 +386,43 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
         }
         if let Some(tags) = assigned_tags.as_deref() {
             eprintln!("Auto-assigned question tags: {}.", tags.join(", "));
+        }
+        if let Some(retired) = result.get("retired").and_then(Value::as_array) {
+            for item in retired {
+                let old_title = item
+                    .get("title")
+                    .and_then(Value::as_str)
+                    .unwrap_or("Live page");
+                let old_id = item.get("id").and_then(Value::as_str).unwrap_or_default();
+                let via = if item["viaCoordinator"] == true {
+                    " (via coordinator)"
+                } else {
+                    ""
+                };
+                eprintln!("Retired replaced page \"{old_title}\" ({old_id}){via}.");
+            }
+        }
+        if let Some(missing) = result
+            .get("retireNotFound")
+            .and_then(Value::as_array)
+            .filter(|arr| !arr.is_empty())
+        {
+            let names: Vec<&str> = missing.iter().filter_map(Value::as_str).collect();
+            eprintln!("Warning: --replaces page not found: {}.", names.join(", "));
+        }
+        if let Some(forbidden) = result
+            .get("retireForbidden")
+            .and_then(Value::as_array)
+            .filter(|arr| !arr.is_empty())
+        {
+            for item in forbidden {
+                let old_id = item.get("id").and_then(Value::as_str).unwrap_or_default();
+                let reason = item
+                    .get("reason")
+                    .and_then(Value::as_str)
+                    .unwrap_or("forbidden");
+                eprintln!("Warning: could not retire {old_id}: {reason}");
+            }
         }
         if !std::io::stdout().is_terminal() {
             eprintln!(

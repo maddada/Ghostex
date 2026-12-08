@@ -45,21 +45,47 @@ pub(crate) fn chat_question(
         .flatten()?;
     let _ = super::read_open(state, db, &session, false);
     let queued = super::queued_answers(db, project_id, session_id);
+    let cli_withdrawn = super::read_withdrawn_tags(db, project_id, session_id);
     let ledger_key = crate::server::session_observer_key(project_id, session_id);
-    let entry = super::ledgers().lock().ok()?.get(&ledger_key).cloned()?;
-    let (asker, form, tag_state) = {
-        let ledger = entry.lock().ok()?;
-        let asker = ledger.found.iter().rev().find_map(|found| match found {
-            Found::Asker(asker) if asker.tags.iter().any(|t| t.eq_ignore_ascii_case(tag)) => {
-                Some(asker.clone())
-            }
-            _ => None,
-        })?;
-        let form = ledger.forms.get(&asker.id).cloned();
-        let states = ledger.tag_outcomes(&queued, |id| {
-            crate::visual_pages::page_answered(&state.paths.root_dir, id)
-        });
-        (asker, form, states.get(&tag.to_ascii_uppercase()).copied())
+    let entry = super::ledgers()
+        .lock()
+        .ok()
+        .and_then(|map| map.get(&ledger_key).cloned());
+    let (ledger_hit, tag_times) = if let Some(entry) = entry {
+        if let Ok(ledger) = entry.lock() {
+            let hit = ledger.found.iter().rev().find_map(|found| match found {
+                Found::Asker(asker) if asker.tags.iter().any(|t| t.eq_ignore_ascii_case(tag)) => {
+                    let form = ledger.forms.get(&asker.id).cloned();
+                    let states = ledger.tag_outcomes_with(
+                        &queued,
+                        |id| crate::visual_pages::page_answered(&state.paths.root_dir, id),
+                        &cli_withdrawn,
+                    );
+                    Some((
+                        asker.clone(),
+                        form,
+                        states.get(&tag.to_ascii_uppercase()).copied(),
+                    ))
+                }
+                _ => None,
+            });
+            (hit, ledger.tag_times.clone())
+        } else {
+            (None, super::TranscriptTagTimes::default())
+        }
+    } else {
+        (None, super::TranscriptTagTimes::default())
+    };
+    let Some((asker, form, tag_state)) = ledger_hit else {
+        return published_page_question(
+            state,
+            db,
+            project_id,
+            session_id,
+            tag,
+            &tag_times,
+            &cli_withdrawn,
+        );
     };
     let mut found = ChatQuestion {
         asker_id: asker.id.clone(),
@@ -89,6 +115,9 @@ pub(crate) fn chat_question(
             .get(&question.key)
             .filter(|answer| !answer.is_null())
             .cloned();
+        if page.retired_at.is_some() && page.answered_at.is_none() {
+            found.state = Some(TagState::Withdrawn);
+        }
         found.page_title = Some(page.title);
         return Some(found);
     }
@@ -115,6 +144,71 @@ pub(crate) fn chat_question(
         );
     }
     Some(found)
+}
+
+/// Looks up `tag` across unpasted published/imported Live pages (`sessionChatPublishedPages`),
+/// newest first, so `ghostex question show` and message quotes find questions on imported pages,
+/// direct worker pages, and unpasted v2 coordinator pages.
+fn published_page_question(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+    tag: &str,
+    tag_times: &super::TranscriptTagTimes,
+    cli_withdrawn: &std::collections::HashMap<String, i64>,
+) -> Option<ChatQuestion> {
+    let ids = super::read_published_page_ids(db, project_id, session_id);
+    let root = &state.paths.root_dir;
+    for id in ids.into_iter().rev() {
+        let Some(summary) =
+            crate::visual_pages::published_page_summary(root, &id, project_id, session_id)
+        else {
+            continue;
+        };
+        if !summary.tags.iter().any(|t| t.eq_ignore_ascii_case(tag)) {
+            continue;
+        }
+        let page = crate::visual_pages::page_overview(root, &id)?;
+        let question = page
+            .questions
+            .iter()
+            .find(|question| question.tag.trim().eq_ignore_ascii_case(tag))?;
+        let anchor_ms = summary.imported_ms.or(summary.created_ms);
+        let state_val = if summary.answered {
+            TagState::Answered
+        } else if summary.retired {
+            TagState::Withdrawn
+        } else {
+            match super::published_tag_status(tag, anchor_ms, tag_times, cli_withdrawn) {
+                super::PublishedTagStatus::Open => TagState::Open,
+                super::PublishedTagStatus::AnsweredInWords => TagState::Answered,
+                super::PublishedTagStatus::Withdrawn | super::PublishedTagStatus::Superseded => {
+                    TagState::Withdrawn
+                }
+            }
+        };
+        return Some(ChatQuestion {
+            asker_id: id,
+            on_page: true,
+            page_title: Some(page.title),
+            asked_at_ms: summary.created_ms,
+            state: Some(state_val),
+            title: question.title.clone(),
+            detail: String::new(),
+            choices: question
+                .choices
+                .iter()
+                .map(|choice| (choice.label.clone(), choice.recommended))
+                .collect(),
+            answer: page
+                .answers
+                .get(&question.key)
+                .filter(|answer| !answer.is_null())
+                .cloned(),
+        });
+    }
+    None
 }
 
 /// The answer the form `form_id` sent for its question `key`, read from the message that carried

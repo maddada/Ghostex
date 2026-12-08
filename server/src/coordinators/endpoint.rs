@@ -1438,7 +1438,13 @@ fn handle_worker_work_request(
             work["workerScoped"] = json!(true);
             Ok(work)
         }
-        "show" | "now" | "step" | "ask" | "wait" | "done" => {
+        "show" | "now" | "step" | "ask" | "wait" | "done" | "settle" => {
+            if op == "settle" && raw_params.get("withdraw").and_then(Value::as_bool) != Some(true) {
+                return Err(DomainStateError {
+                    code: "forbidden",
+                    message: "Worker threads can withdraw asks on their own attached item (`--withdraw`), not mark user tasks done (`--done`).".to_string(),
+                });
+            }
             let explicit_ref = text(raw_params, "item");
             let target = if let Some(ref raw_ref) = explicit_ref {
                 let number = super::work::item_number_of(raw_ref).ok_or_else(|| {
@@ -1582,6 +1588,16 @@ fn handle_worker_work_request(
                             ),
                         );
                     }
+                    "settle" => {
+                        let tag = text(raw_params, "ask").unwrap_or_default();
+                        super::digest::record_coordinator_digest(
+                            db,
+                            &coordinator,
+                            &format!(
+                                "Thread \"{thread_title}\" withdrew {tag} on {target_ref}"
+                            ),
+                        );
+                    }
                     "done" => {
                         let summary = text(raw_params, "text").unwrap_or_default();
                         let landed = result["landed"].as_str().unwrap_or("none").to_string();
@@ -1615,7 +1631,7 @@ fn handle_worker_work_request(
         other => Err(DomainStateError {
             code: "forbidden",
             message: format!(
-                "Worker threads can only run list, show, now, step, ask, wait, or done on their own attached item (not `{other}`)."
+                "Worker threads can only run list, show, now, step, ask (or ask --withdraw), wait, or done on their own attached item (not `{other}`)."
             ),
         }),
     }

@@ -23,29 +23,52 @@ pub fn page_command(args: &[String]) -> CliResult<()> {
     }
 }
 
-fn retire_command(args: &[String]) -> CliResult<()> {
+pub(crate) fn looks_like_page_ref(raw: &str) -> bool {
+    if page_id_of(raw).is_some() {
+        return true;
+    }
+    let trimmed = raw.trim().strip_prefix("file://").unwrap_or(raw.trim());
+    !trimmed.is_empty()
+        && (trimmed.contains('/')
+            || trimmed.contains('\\')
+            || trimmed.ends_with(".html")
+            || trimmed.ends_with(".htm"))
+}
+
+pub(crate) fn retire_command(args: &[String]) -> CliResult<()> {
     let parsed = parse_args(args);
     let pages: Vec<String> = parsed.rest.clone();
     if pages.is_empty() {
         return Err(CliError::Other(
-            "page retire needs a page: ghostex page retire <page id or address>... [--json]"
+            "page retire needs a page: ghostex page retire <page id, address, or file.html>... [--json]"
                 .to_string(),
         ));
     }
-    if let Some(bad) = pages.iter().find(|page| page_id_of(page).is_none()) {
+    if let Some(bad) = pages.iter().find(|page| !looks_like_page_ref(page)) {
+        let trimmed = bad.trim();
+        let hint = if trimmed
+            .strip_prefix(['Q', 'q'])
+            .is_some_and(|rest| !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit()))
+        {
+            format!(" To withdraw a question tag, run `ghostex question withdraw {trimmed}`.")
+        } else {
+            String::new()
+        };
         return Err(CliError::Other(format!(
-            "{bad} is not a Live page. Give the page's id (32 characters) or its address, the \"url\" in the block `ghostex show` printed."
+            "{bad} is not a Live page. Give the page's id (32 characters), its address (the \"url\" in the block `ghostex show` printed), or its HTML file path.{hint}"
         )));
     }
+    retire_pages_with_flags(&pages, &parsed.flags)
+}
+
+pub(crate) fn retire_pages_with_flags(
+    pages: &[String],
+    flags: &crate::ghostex_cli::args::Flags,
+) -> CliResult<()> {
     let params = json!({ "pageIds": pages });
-    let target = resolve_gxserver_server_target(&parsed.flags, &params)?;
-    let result = request_gxserver_rpc(
-        &target,
-        RETIRE_VISUAL_PAGES_ENDPOINT,
-        &params,
-        &parsed.flags,
-    )?;
-    if parsed.flags.truthy("json") {
+    let target = resolve_gxserver_server_target(flags, &params)?;
+    let result = request_gxserver_rpc(&target, RETIRE_VISUAL_PAGES_ENDPOINT, &params, flags)?;
+    if flags.truthy("json") {
         println!("{result}");
         return Ok(());
     }
@@ -63,8 +86,13 @@ fn retire_command(args: &[String]) -> CliResult<()> {
                 .unwrap_or_default()
                 .to_string()
         };
+        let via = if page["viaCoordinator"] == true {
+            " (via coordinator)"
+        } else {
+            ""
+        };
         println!(
-            "Retired {} ({}): it no longer waits on the reader.",
+            "Retired {} ({}){via}: it no longer waits on the reader.",
             text("title"),
             text("id")
         );
@@ -74,6 +102,21 @@ fn retire_command(args: &[String]) -> CliResult<()> {
             "{}: no chat shows it and no session published it, so it waits on nobody.",
             id.as_str().unwrap_or_default()
         );
+    }
+    let forbidden = list("forbidden");
+    if !forbidden.is_empty() {
+        let reasons: Vec<String> = forbidden
+            .iter()
+            .map(|row| {
+                let id = row.get("id").and_then(Value::as_str).unwrap_or_default();
+                let reason = row
+                    .get("reason")
+                    .and_then(Value::as_str)
+                    .unwrap_or("forbidden");
+                format!("{id}: {reason}")
+            })
+            .collect();
+        return Err(CliError::Other(reasons.join("\n")));
     }
     let missing = list("notFound");
     if !missing.is_empty() {

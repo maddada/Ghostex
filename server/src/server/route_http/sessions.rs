@@ -778,10 +778,11 @@ pub(super) async fn route_sessions_http(
             )
             .await
         }
-        // `ghostex question show`: one question by its tag (chat_item_quotes/).
+        // `ghostex question show` / `withdraw`: read or withdraw questions by tag (chat_item_quotes/).
         crate::chat_item_quotes::CHAT_QUESTIONS_ENDPOINT => {
             crate::chat_item_quotes::handle_chat_questions_http(
                 state.clone(),
+                caller.clone(),
                 endpoint.path,
                 request_id,
                 body_json.clone(),

@@ -119,6 +119,11 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         instructions: "f030713365277233",
         changes: "- Answers tagged `source=\"autopilot\"` came from Ghostex Autopilot, not the user's click: you may have a thread build on a draft branch and open a draft PR labeled `Built from Autopilot pick`, but never merge to main (or ship) without the user's explicit click.",
     },
+    CoordinatorRelease {
+        version: "2.12",
+        instructions: "a694c9839892dfcb",
+        changes: "- **Withdraw any open question & retire replaced pages:** ` ```questions {\"withdraw\": [\"Q...\"]} ` now settles unpasted and imported Live pages (removing a fully withdrawn page from the Inbox and Pings too), work-item asks, and Needs you to-dos (including imported inline forms). Added `ghostex coordinator withdraw <Q12|Q12-Q19|page-id|url|file.html>...`, `ghostex question withdraw <Q12|Q12-Q19>...`, and `ghostex coordinator page retire <page-id|url|file.html>...`; `ghostex question show` now finds unpasted/imported Live page questions and prints their page id. Worker threads replacing a Live page at a different file path can pass `--replaces <page-id|url|file.html>` to `ghostex show` (or run `ghostex page retire` / `ghostex question withdraw` / `item ask --withdraw` on their own item) through you, recorded in your passive digest.",
+    },
 ];
 
 /// A `major.minor` coordinator version.

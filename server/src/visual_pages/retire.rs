@@ -52,11 +52,17 @@ pub(crate) fn page_id_of(text: &str) -> Option<String> {
     is_page_id(&id).then_some(id)
 }
 
-/// `/api/retireVisualPages` `{pageIds: [...]}`: retires each page (ids or addresses) and answers
-/// `{retired: [{id, title, chats}], notFound: [...], noSession: [...]}`. A page no chat shows and
-/// no session published waits on nobody, so there is nothing to retire (`noSession`).
+/// `/api/retireVisualPages` `{pageIds: [...]}`: retires each page (ids, addresses, or source file
+/// paths) and answers `{retired: [{id, title, chats, viaCoordinator?, coordinatorRef?}],
+/// notFound: [...], noSession: [...], forbidden?: [...]}`. A page no chat shows and no session
+/// published waits on nobody, so there is nothing to retire (`noSession`).
+///
+/// Active worker threads may retire Live pages held by their own parent coordinator (including
+/// pages imported via `coordinator import` or published by a sibling thread); such retirements
+/// record a passive-digest line on the coordinator.
 pub(crate) async fn handle_retire_visual_pages_http(
     state: &Arc<AppState>,
+    caller: &crate::security::Principal,
     endpoint_path: String,
     request_id: String,
     body: &Value,
@@ -71,14 +77,315 @@ pub(crate) async fn handle_retire_visual_pages_http(
         .take(MAX_PAGES)
         .collect();
     let worker = state.clone();
-    let result = tokio::task::spawn_blocking(move || retire(&worker, &given))
-        .await
-        .unwrap_or_else(|_| json!({"retired": [], "notFound": [], "noSession": []}));
+    let caller = caller.clone();
+    let result =
+        tokio::task::spawn_blocking(move || retire_for_caller(&worker, &caller, &given, None))
+            .await
+            .unwrap_or_else(|_| json!({"retired": [], "notFound": [], "noSession": []}));
     routed_json(
         Some(endpoint_path),
         StatusCode::OK,
         rpc_success(request_id, result),
     )
+}
+
+/// Retires `given` page ids internally without caller-session scoping (used after authorization
+/// has already been checked, e.g. when `ghostex question withdraw` withdraws a page's last open
+/// tag).
+pub(crate) fn retire_pages(state: &AppState, given: &[String]) -> Value {
+    retire(state, given)
+}
+
+/// Caller scope for [`retire_for_caller`].
+struct RetireCaller {
+    session: (String, String),
+    title: String,
+    /// Present when `session` is an unresolved worker thread of this coordinator.
+    coordinator: Option<(String, String)>,
+}
+
+fn resolve_retire_caller(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    caller: &crate::security::Principal,
+) -> Option<RetireCaller> {
+    let crate::security::Principal::Session {
+        project_id,
+        session_id,
+        ..
+    } = caller
+    else {
+        return None;
+    };
+    let coordinator = crate::coordinators::read_thread(db, project_id, session_id)
+        .ok()
+        .flatten()
+        .filter(|t| !t.is_resolved())
+        .map(|t| t.coordinator_key());
+    let repo = crate::domain::DomainRepository::new(db, state.metadata.server_id.as_str());
+    let title = repo
+        .get_session(project_id, session_id)
+        .ok()
+        .flatten()
+        .and_then(|s| s.get("title").and_then(Value::as_str).map(str::to_string))
+        .filter(|t| !t.trim().is_empty())
+        .unwrap_or_else(|| session_id.clone());
+    Some(RetireCaller {
+        session: (project_id.clone(), session_id.clone()),
+        title,
+        coordinator,
+    })
+}
+
+/// Resolves a file path reference against `sourcePath` of stored unretired pages (checking the
+/// caller's and parent coordinator's published lists first, then all records for owner callers).
+fn page_ids_for_source_path(
+    dir: &std::path::Path,
+    db: &rusqlite::Connection,
+    scope: Option<&RetireCaller>,
+    raw_path: &str,
+) -> Vec<String> {
+    let trimmed = raw_path
+        .trim()
+        .strip_prefix("file://")
+        .unwrap_or(raw_path.trim());
+    if trimmed.is_empty()
+        || (!trimmed.contains('/')
+            && !trimmed.contains('\\')
+            && !trimmed.ends_with(".html")
+            && !trimmed.ends_with(".htm"))
+    {
+        return Vec::new();
+    }
+    let normalized = crate::coordinators::normalize_source_path(trimmed);
+    let wanted = std::fs::canonicalize(&normalized).unwrap_or(normalized);
+    let matches_source = |record: &Value| -> bool {
+        let Some(src) = record.get("sourcePath").and_then(Value::as_str) else {
+            return false;
+        };
+        if src.trim().is_empty() {
+            return false;
+        }
+        let src_norm = crate::coordinators::normalize_source_path(src);
+        let src_canon = std::fs::canonicalize(&src_norm).unwrap_or(src_norm);
+        src_canon == wanted
+    };
+    let mut ids: Vec<String> = Vec::new();
+    let mut scan_session = |key: &(String, String)| {
+        for id in crate::session_chat_open_questions::read_published_page_ids(db, &key.0, &key.1) {
+            if ids.iter().any(|known| known == &id) {
+                continue;
+            }
+            if let Some(record) = read_record(dir, &id) {
+                if record.get("retiredAt").is_none() && matches_source(&record) {
+                    ids.push(id);
+                }
+            }
+        }
+    };
+    if let Some(caller) = scope {
+        scan_session(&caller.session);
+        if let Some(coord) = &caller.coordinator {
+            scan_session(coord);
+        }
+        return ids;
+    }
+    let pages_dir = dir.join("visual-pages");
+    let Ok(entries) = std::fs::read_dir(pages_dir) else {
+        return ids;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("json") {
+            continue;
+        }
+        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        if !is_page_id(stem) {
+            continue;
+        }
+        if let Some(record) = read_record(dir, stem) {
+            if record.get("retiredAt").is_none() && matches_source(&record) {
+                ids.push(stem.to_string());
+            }
+        }
+    }
+    ids
+}
+
+/// Whether `caller` may retire `record` (shown in `chats`), returning `Ok(via_coordinator)`.
+fn authorize_retire(
+    db: &rusqlite::Connection,
+    caller: &RetireCaller,
+    record: &Value,
+    publisher: Option<&(String, String)>,
+    chats: &[(String, String)],
+) -> Result<bool, String> {
+    if publisher == Some(&caller.session) || chats.contains(&caller.session) {
+        return Ok(false);
+    }
+    // A coordinator may retire any page owned by one of its threads (active or resolved).
+    if let Some((pub_pid, pub_sid)) = publisher {
+        if crate::coordinators::read_thread(db, pub_pid, pub_sid)
+            .ok()
+            .flatten()
+            .is_some_and(|t| t.coordinator_key() == caller.session)
+        {
+            return Ok(false);
+        }
+    }
+    if let Some(from) = record.get("fromThread").and_then(Value::as_object) {
+        if let (Some(fp), Some(fs)) = (
+            from.get("projectId").and_then(Value::as_str),
+            from.get("sessionId").and_then(Value::as_str),
+        ) {
+            if (fp, fs) == (caller.session.0.as_str(), caller.session.1.as_str()) {
+                return Ok(false);
+            }
+            if crate::coordinators::read_thread(db, fp, fs)
+                .ok()
+                .flatten()
+                .is_some_and(|t| t.coordinator_key() == caller.session)
+            {
+                return Ok(false);
+            }
+        }
+    }
+    // An active worker thread may retire a page held by its own parent coordinator (including
+    // imported pages or pages from sibling threads), routing the notice into the coordinator's
+    // passive digest.
+    if let Some(coord) = &caller.coordinator {
+        if publisher == Some(coord) || chats.contains(coord) {
+            return Ok(true);
+        }
+    }
+    Err("This Live page belongs to another session; only its owner, its coordinator, or an active thread of that coordinator can retire it.".to_string())
+}
+
+/// Retires `given` (page ids, `/visual/<id>` URLs, or source file paths) enforcing `caller`
+/// authorization and recording a passive-digest line when an active worker thread retires a page
+/// through its parent coordinator. `replaced_by` is `Some((new_id, new_title))` for
+/// `ghostex show --replaces`.
+pub(super) fn retire_for_caller(
+    state: &AppState,
+    caller: &crate::security::Principal,
+    given: &[String],
+    replaced_by: Option<(&str, &str)>,
+) -> Value {
+    let dir = &state.paths.root_dir;
+    let db = match crate::storage::open_gxserver_database(&state.paths) {
+        Ok(db) => db,
+        Err(error) => {
+            log_failure(state, None, &error);
+            return json!({"retired": [], "notFound": [], "noSession": given});
+        }
+    };
+    let scope = resolve_retire_caller(state, &db, caller);
+    let mut allowed: Vec<String> = Vec::new();
+    let mut via_coord: HashMap<String, (String, String)> = HashMap::new();
+    let mut not_found: Vec<Value> = Vec::new();
+    let mut no_session: Vec<Value> = Vec::new();
+    let mut forbidden: Vec<Value> = Vec::new();
+
+    for text in given {
+        let resolved_ids: Vec<String> = if let Some(id) = page_id_of(text) {
+            if read_record(dir, &id).is_some() {
+                vec![id]
+            } else {
+                Vec::new()
+            }
+        } else {
+            page_ids_for_source_path(dir, &db, scope.as_ref(), text)
+        };
+        if resolved_ids.is_empty() {
+            not_found.push(json!(text));
+            continue;
+        }
+        for id in resolved_ids {
+            if allowed.iter().any(|known| known == &id) {
+                continue;
+            }
+            let Some(record) = read_record(dir, &id) else {
+                not_found.push(json!(text));
+                continue;
+            };
+            let publisher = record
+                .get("sessionRef")
+                .and_then(Value::as_str)
+                .map(crate::agent_hooks::probing::parse_global_session_ref)
+                .and_then(|parsed| match parsed {
+                    (Some(project_id), Some(session_id)) => Some((project_id, session_id)),
+                    _ => None,
+                });
+            let chats = chats_showing(&db, &id, publisher.clone());
+            if chats.is_empty() {
+                no_session.push(json!(id));
+                continue;
+            }
+            if let Some(ref caller_scope) = scope {
+                match authorize_retire(&db, caller_scope, &record, publisher.as_ref(), &chats) {
+                    Ok(true) => {
+                        if let Some(coord) = &caller_scope.coordinator {
+                            via_coord.insert(id.clone(), coord.clone());
+                        }
+                    }
+                    Ok(false) => {}
+                    Err(reason) => {
+                        forbidden.push(json!({ "id": id, "reason": reason }));
+                        continue;
+                    }
+                }
+            }
+            allowed.push(id);
+        }
+    }
+
+    let mut out = if allowed.is_empty() {
+        json!({"retired": [], "notFound": [], "noSession": []})
+    } else {
+        retire(state, &allowed)
+    };
+    if let Some(retired_arr) = out.get_mut("retired").and_then(Value::as_array_mut) {
+        for item in retired_arr.iter_mut() {
+            let Some(id) = item.get("id").and_then(Value::as_str).map(str::to_string) else {
+                continue;
+            };
+            if let Some(coord) = via_coord.get(&id) {
+                let coord_ref = crate::ids::create_global_session_ref(
+                    state.metadata.server_id.as_str(),
+                    &coord.0,
+                    &coord.1,
+                );
+                item["viaCoordinator"] = json!(true);
+                item["coordinatorRef"] = json!(coord_ref);
+                let old_title = item
+                    .get("title")
+                    .and_then(Value::as_str)
+                    .unwrap_or("Live page");
+                let thread_title = scope.as_ref().map(|s| s.title.as_str()).unwrap_or("thread");
+                let line = match replaced_by {
+                    Some((new_id, new_title)) => format!(
+                        "Thread \"{thread_title}\" retired Live page \"{old_title}\" ({id}), replaced by \"{new_title}\" ({new_id})."
+                    ),
+                    None => format!(
+                        "Thread \"{thread_title}\" retired Live page \"{old_title}\" ({id})."
+                    ),
+                };
+                crate::coordinators::record_coordinator_digest(&db, coord, &line);
+            }
+        }
+    }
+    if let Some(arr) = out.get_mut("notFound").and_then(Value::as_array_mut) {
+        arr.extend(not_found);
+    }
+    if let Some(arr) = out.get_mut("noSession").and_then(Value::as_array_mut) {
+        arr.extend(no_session);
+    }
+    if !forbidden.is_empty() {
+        out["forbidden"] = Value::Array(forbidden);
+    }
+    out
 }
 
 pub(super) fn retire(state: &AppState, given: &[String]) -> Value {

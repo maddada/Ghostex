@@ -4584,7 +4584,18 @@ pub fn handle_work_request(
                 .iter_mut()
                 .filter(|ask| ask.is_open())
                 .find(|ask| tag.as_ref().is_none_or(|tag| ask.tag == *tag))
-                .ok_or_else(|| bad(format!("{name} has no open ask{}.", tag.as_ref().map(|tag| format!(" {tag}")).unwrap_or_default())))?;
+                .ok_or_else(|| {
+                    let hint = match tag.as_deref() {
+                        Some(tag) => format!(
+                            " For a Live page or form question, run `ghostex question withdraw {tag}` (or `ghostex page retire <id>`)."
+                        ),
+                        None => String::new(),
+                    };
+                    bad(format!(
+                        "{name} has no open ask{}.{hint}",
+                        tag.as_ref().map(|tag| format!(" {tag}")).unwrap_or_default()
+                    ))
+                })?;
             ask.settled_at = Some(now.clone());
             if withdraw {
                 ask.withdrawn = true;
@@ -4964,6 +4975,59 @@ pub fn settle_chat_replies(
         prune(db, key)?;
     }
     Ok(changed)
+}
+
+/// Withdraws any open ask on `key`'s non-dropped work items (including asks with their own cards,
+/// `chat_question == Some(false)`) when `should_withdraw(tag, asked_at_ms)` returns `true`.
+/// Returns `(item_ref, tag)` for every ask withdrawn.
+pub fn withdraw_asks_with(
+    db: &Connection,
+    key: &SessionKey,
+    should_withdraw: impl Fn(&str, Option<i64>) -> bool,
+) -> Result<Vec<(String, String)>, DomainStateError> {
+    let mut withdrawn = Vec::new();
+    let now = now_iso();
+    let items = list_work_items_where(
+        db,
+        key,
+        "SELECT * FROM coordinator_work_items WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2 AND droppedAt IS NULL AND asksJson != '[]' ORDER BY itemNumber",
+    )?;
+    for mut item in items {
+        let mut touched = false;
+        let item_ref = item.reference();
+        for ask in &mut item.asks {
+            if !ask.is_open() || ask.tag.trim().is_empty() {
+                continue;
+            }
+            let asked_ms = chrono::DateTime::parse_from_rfc3339(ask.asked_at.trim())
+                .ok()
+                .map(|dt| dt.timestamp_millis());
+            if !should_withdraw(&ask.tag, asked_ms) {
+                continue;
+            }
+            ask.settled_at = Some(now.clone());
+            ask.withdrawn = true;
+            let tag = ask.tag.clone();
+            withdrawn.push((item_ref.clone(), tag));
+            touched = true;
+        }
+        if touched {
+            let tags: Vec<&str> = withdrawn
+                .iter()
+                .filter(|(r, _)| r == &item_ref)
+                .map(|(_, t)| t.as_str())
+                .collect();
+            for tag in tags {
+                item.record("settle", format!("{tag} withdrawn"), &now);
+            }
+            finish_if_only_asking(&mut item, &now);
+            write_work_item(db, key, &item)?;
+        }
+    }
+    if !withdrawn.is_empty() {
+        prune(db, key)?;
+    }
+    Ok(withdrawn)
 }
 
 /// Whether the coordinator has an open ask or Needs you item naming a tag, so its ledger is worth

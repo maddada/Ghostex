@@ -213,6 +213,6 @@ fn quote_target(state: &AppState, db: &Connection, scope: &Scope, target: &Targe
             super::question::quote(found, &target.written())
         }
         Target::WorkItem(number) => super::work_item::quote(state, db, scope, *number),
-        Target::Page(id) => super::page::quote(&state.paths.root_dir, id),
+        Target::Page(id) => super::page::quote(&state.paths.root_dir, db, id),
     }
 }
