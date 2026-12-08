@@ -33,17 +33,26 @@ pub(super) fn v2_thread(
 
 /// Whether the page `record` answers to a v2 coordinator's thread, so it takes answers even when a
 /// reader opened it with `?gx-readonly=1`.
+///
+/// Direct-published v2 worker pages (publish.rs) and their cover-linked sections (file_page.rs)
+/// store the coordinator in `sessionRef` and the worker in `replyToSessionRef` / `fromThread`, so
+/// those fields are checked alongside `sessionRef`.
 pub(super) fn answers_to_v2_thread(
     paths: &crate::paths::GxserverPaths,
     server_id: &str,
     record: &Value,
 ) -> bool {
-    let Some(reference) = record["sessionRef"].as_str() else {
+    let Ok(db) = crate::storage::open_gxserver_database(paths) else {
         return false;
     };
-    crate::storage::open_gxserver_database(paths)
-        .ok()
-        .is_some_and(|db| v2_thread(&db, server_id, reference).is_some())
+    [
+        record["replyToSessionRef"].as_str(),
+        record["fromThread"]["globalRef"].as_str(),
+        record["sessionRef"].as_str(),
+    ]
+    .into_iter()
+    .flatten()
+    .any(|reference| v2_thread(&db, server_id, reference).is_some())
 }
 
 /// The title of thread `key` when answers can be typed into it: its session still exists and its
