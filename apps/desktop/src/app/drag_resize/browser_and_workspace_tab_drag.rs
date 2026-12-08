@@ -171,16 +171,13 @@ impl GhostexGpuiApp {
     pub(crate) fn finish_workspace_tab_drag_state(&mut self, cx: &mut gpui::Context<Self>) -> bool {
         self.clear_composer_drop_hover(cx);
         let drag_was_active = self.workspace_tab_drag_active;
-        let changed = drag_was_active
-            || self.workspace_drop_feedback.is_some()
-            || self.browser_session_drop_feedback.is_some();
+        let changed = drag_was_active || self.workspace_drop_feedback.is_some();
         if !changed {
             return false;
         }
 
         self.workspace_tab_drag_active = false;
         self.workspace_drop_feedback = None;
-        self.browser_session_drop_feedback = None;
         if drag_was_active {
             self.update_active_mode_cef_child_visibility(cx);
         }

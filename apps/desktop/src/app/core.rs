@@ -793,9 +793,6 @@ pub struct GhostexGpuiApp {
     pub(crate) command_tab_drag_active: bool,
     pub(crate) pending_command_tab_click: Option<CommandPanePendingTabClick>,
     pub(crate) browser_tab_drop_feedback: Option<BrowserDropFeedback>,
-    /// A sidebar session dragged over the browser (`session_pane_placement.rs`).
-    pub(crate) browser_session_drop_feedback:
-        Option<crate::app::session_pane_placement::BrowserSessionDropFeedback>,
     pub(crate) browser_tab_drag_active: bool,
     pub(crate) workspace_leaf_layout_bounds: HashMap<WorkspacePaneId, Bounds<Pixels>>,
     pub(crate) browser_leaf_layout_bounds: HashMap<BrowserPaneId, Bounds<Pixels>>,

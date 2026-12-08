@@ -312,9 +312,7 @@ view from the strip.
   the left, right, top or bottom edge of a pane (terminal or Session Chat); drop
   it in the middle of a pane to show it there instead. Dropped on a chat's
   chat box, the row is typed there as a link to the session instead of
-  splitting. Dropped on the browser in the side panel, the session goes into a
-  new pane at the right edge of the sessions, next to the browser, and the
-  browser stays open. Only sessions of the project on screen can go into its panes: a
+  splitting. Only sessions of the project on screen can go into its panes: a
   pane under a session from another project dims and says it can't split there. You can also press
   Option+Shift+D to move the focused session into a pane on the right. While the screen is split,
   the focused pane has a small bar along its top: click it for Close Pane (the
@@ -449,9 +447,10 @@ view from the strip.
   Always is Let agents open and switch pages without asking, which only you can
   turn on. The phone's toast has the same switch and Always.
   **Lend to Agent** (the robot button in the Browser toolbar) hands the tab you
-  are looking at to one running agent on this computer: pick it from the list,
-  and that agent is told the tab and its browser tools drive it, signed in as
-  you. A row under the toolbar says which agent is using the tab, and **Take
+  are looking at to one running coordinator or main agent of the tab's project
+  (never a coordinator's worker): pick it from the list, and a message in that
+  agent's chat names the tab for its Embedded Browser Use tools, which then
+  drive it, signed in as you. A row under the toolbar says which agent is using the tab, and **Take
   back** ends it, after which the agent can no longer reach the tab. Each tab is
   lent to one agent at a time, and each agent holds one lent tab. Without a lent
   tab, an agent's tools reach only its own project's Browser tabs. Its tabs sit in the view panel's tab strip, in
@@ -477,9 +476,9 @@ view from the strip.
   **Open Externally** in the Browser toolbar (the box with an arrow, right after
   the address) opens the page in your system browser, and the toolbar's ⋯ menu
   has **History**, **Page Size**, **Toggle DevTools** and the page appearance
-  (Match Ghostex, System, Light or Dark). Match Ghostex, the default, asks pages
-  for their dark look while Ghostex is dark and their light look while it is
-  light; System follows the computer's setting instead. A site with no dark look
+  (Match theme, Light or Dark). Match theme, the default, asks pages for their
+  dark look while Ghostex is dark and their light look while it is light (set
+  Ghostex's theme to System to follow the computer). A site with no dark look
   of its own stays light. The appearance is what pages are told you prefer, and
   it also colours a page that sets no background of its own: in Dark such a page
   loads dark (#121212) and gets light text (or white under it when its own text is

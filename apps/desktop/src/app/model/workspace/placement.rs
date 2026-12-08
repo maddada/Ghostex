@@ -172,56 +172,6 @@ impl WorkspaceModel {
         Some(pane_id)
     }
 
-    /// Moves a session into a new column on the right of the whole Agents workspace, the edge the
-    /// side panel sits against, keeping the rest of the tree as the left branch. `None` when there
-    /// is nothing to move: the workspace holds no other tab, or the session is already alone in
-    /// that column.
-    pub(crate) fn move_tab_to_right_column(
-        &mut self,
-        source_pane_id: WorkspacePaneId,
-        session_id: TerminalSessionId,
-    ) -> Option<WorkspacePaneId> {
-        if !self.has_session(session_id) || collect_workspace_tab_count(&self.root) <= 1 {
-            return None;
-        }
-        if let WorkspaceNode::Split(split) = &self.root
-            && split.axis == WorkspaceSplitAxis::Horizontal
-            && let WorkspaceNode::Leaf(leaf) = split.second.as_ref()
-            && leaf.pane_id == source_pane_id
-            && leaf.tab_group.tabs.len() == 1
-        {
-            return None;
-        }
-        let (tab, source_is_empty) = self.remove_tab_for_move(source_pane_id, session_id)?;
-        if source_is_empty {
-            self.collapse_empty_leaf(source_pane_id);
-        }
-        self.clear_focus_mode_if_invalid();
-
-        let pane_id = self.allocate_pane_id();
-        let split_id = self.allocate_split_id();
-        let new_leaf = WorkspaceNode::Leaf(WorkspaceLeaf {
-            pane_id,
-            tab_group: WorkspaceTabGroup {
-                tabs: vec![tab],
-                active_tab: session_id,
-            },
-        });
-        let current_root = std::mem::replace(&mut self.root, workspace_dummy_node());
-        self.root = WorkspaceNode::Split(WorkspaceSplit {
-            id: split_id,
-            axis: WorkspaceSplitAxis::Horizontal,
-            ratio: workspace_split_ratio(0.5),
-            default_ratio: workspace_split_ratio(0.5),
-            first: Box::new(current_root),
-            second: Box::new(new_leaf),
-        });
-        self.set_focused_pane(pane_id);
-        self.focus_mode_pane = None;
-        self.normalize_workspace_tree();
-        Some(pane_id)
-    }
-
     pub(crate) fn append_mounting_session_bottom_row(
         &mut self,
     ) -> (WorkspacePaneId, TerminalSessionId) {

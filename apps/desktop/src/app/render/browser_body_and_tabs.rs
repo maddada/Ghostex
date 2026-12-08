@@ -18,7 +18,6 @@ use gpui_component::v_flex;
 
 use crate::app::helpers::*;
 use crate::app::model::*;
-use crate::app::native_sidebar::drag::SidebarDrag;
 use crate::*;
 
 impl GhostexGpuiApp {
@@ -61,22 +60,12 @@ impl GhostexGpuiApp {
                     this.update_browser_pane_drag_feedback(event, pane_id, cx);
                 },
             ))
-            .on_drag_move::<SidebarDrag>(cx.listener(
-                move |this, event: &gpui::DragMoveEvent<SidebarDrag>, window, cx| {
-                    this.update_sidebar_session_browser_drag_feedback(event, pane_id, window, cx);
-                },
-            ))
-            .can_drop(|value, _window, _cx| {
-                value.is::<DraggedBrowserTab>() || value.is::<SidebarDrag>()
-            })
+            .can_drop(|value, _window, _cx| value.is::<DraggedBrowserTab>())
             .on_drop(
                 cx.listener(move |this, dragged: &DraggedBrowserTab, window, cx| {
                     this.handle_browser_pane_body_drop(pane_id, dragged, window, cx);
                 }),
             )
-            .on_drop(cx.listener(move |this, dragged: &SidebarDrag, window, cx| {
-                this.handle_sidebar_session_browser_drop(pane_id, dragged, window, cx);
-            }))
             .when_some(active_browser_surface, |this, browser| {
                 match device_view.frame_size() {
                     Some(frame_size) => this.child(render_browser_device_frame(
@@ -112,13 +101,6 @@ impl GhostexGpuiApp {
             .when_some(self.browser_pane_drop_zone(pane_id), |this, zone| {
                 this.child(self.render_browser_pane_drop_feedback(pane_id, zone))
             })
-            .when_some(
-                self.browser_session_drop_feedback
-                    .as_ref()
-                    .filter(|feedback| feedback.pane_id == pane_id)
-                    .map(|feedback| feedback.label.clone()),
-                |this, label| this.child(render_browser_session_drop_feedback(pane_id, label)),
-            )
             .into_any_element()
     }
 
@@ -383,67 +365,6 @@ pub(crate) fn render_browser_device_frame(
                 .border_1()
                 .border_color(chrome_color(0x333333, 0xc4c4c4))
                 .child(page),
-        )
-        .into_any_element()
-}
-
-/// A session dragged from the sidebar over the browser: the page area takes a neutral wash and
-/// says in the middle where the session will go, or dims with the reason it cannot, the way a
-/// refusing Agents pane does (`session_pane_placement.rs`). Non-interactive, like the browser's
-/// own split zones; the page's native view is hidden by the drag gate while it shows.
-fn render_browser_session_drop_feedback(
-    pane_id: BrowserPaneId,
-    label: Result<gpui::SharedString, &'static str>,
-) -> AnyElement {
-    let refused = label.is_err();
-    let text = match label {
-        Ok(text) => text,
-        Err(reason) => reason.into(),
-    };
-    div()
-        .id(format!(
-            "ghostex-gpui-browser-session-drop-feedback-{}",
-            pane_id.0
-        ))
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .px(px(24.0))
-        .when(refused, |this| {
-            this.bg(glass_veil(gpui::black().opacity(0.45)))
-        })
-        .when(!refused, |this| {
-            this.border_2()
-                .border_color(agents_drop_feedback_border_color())
-                .bg(agents_drop_group_feedback_color())
-        })
-        .child(
-            div()
-                .flex()
-                .h(px(28.0))
-                .max_w_full()
-                .min_w_0()
-                .items_center()
-                .rounded(px(5.0))
-                .border_1()
-                .border_color(workspace_drop_refusal_pill_border_color())
-                .bg(workspace_drop_refusal_pill_color())
-                .px(px(12.0))
-                .text_size(px(12.0))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(workspace_drop_refusal_pill_text_color())
-                .child(
-                    div()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .child(text),
-                ),
         )
         .into_any_element()
 }
