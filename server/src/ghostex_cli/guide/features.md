@@ -9739,7 +9739,10 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   the account's resets, each with when it expires and its own Use; Use asks "Use
   this reset now?" in place, saying which limits it clears, when they would reset
   by themselves and how many resets are left after it, and Reset uses it (also on
-  the phone). The accounts closest to a limit come first; a
+  the phone). The accounts closest to a limit come first until you drag a card
+  onto another to move it (hold a card, then drag, on the phone); the order is
+  kept on the computer, so its app, the phone and other computers show the
+  cards in the same order, and a new account goes at the end. A
   limit 85% or more used gets a full bar and a bold number, a used-up one reads
   "Used up", and an account whose limits couldn't be read has Try again. With CLIProxyAPI the same
   Usage opens, and the hub's accounts show under Limits. Usage counts the

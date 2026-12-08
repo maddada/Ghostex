@@ -36,6 +36,7 @@
 mod data;
 mod limits;
 mod limits_accounts;
+mod limits_drag;
 mod limits_resets;
 mod render;
 mod saved;
@@ -96,6 +97,9 @@ pub(crate) struct UsageWindowRoot {
     generation: u64,
     /// The app's account limits, copied when Usage draws.
     pub(crate) accounts: Vec<Value>,
+    /// The Limits cards' saved order (the app's `titlebar_limits_order`), None while this computer
+    /// can't save one, which leaves the cards where they are.
+    pub(crate) limits_order: Option<Vec<String>>,
     /// Accounts whose limits Try again is reading (their `titlebarKey`).
     pub(crate) retrying: BTreeSet<String>,
     /// Limits' reset lists: which are open, the one asking "Use this reset now?" and the claims.
@@ -130,6 +134,7 @@ impl UsageWindowRoot {
             hovered_bucket: None,
             generation: 0,
             accounts: Vec::new(),
+            limits_order: None,
             retrying: BTreeSet::new(),
             resets: limits_resets::ResetState::default(),
             limits_fit: Default::default(),
@@ -670,7 +675,47 @@ impl UsageWindowRoot {
     fn sync_accounts(&mut self, cx: &gpui::App) {
         if let Some(app) = self.app.upgrade() {
             self.accounts = app.read(cx).titlebar_accounts.clone();
+            self.limits_order = app.read(cx).titlebar_limits_order.clone();
         }
+    }
+
+    /// A Limits card dropped on another (limits_drag.rs): drawn in its new place at once and saved
+    /// on this computer's gxserver, which keeps it for every client (`setLimitsOrder`).
+    pub(crate) fn save_limits_order(&mut self, shown: Vec<String>, cx: &mut Context<Self>) {
+        let Some(app) = self.app.upgrade() else {
+            return;
+        };
+        let saved = self.limits_order.clone().unwrap_or_default();
+        let order = limits_drag::merged_order(&saved, &shown);
+        self.limits_order = Some(order.clone());
+        app.update(cx, |app, _| app.titlebar_limits_order = Some(order));
+        cx.notify();
+        let app = app.downgrade();
+        cx.spawn(async move |_, cx| {
+            let params = json!({"operation": "setLimitsOrder", "order": shown});
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    gpui_gxserver_rpc_result("/api/agentAccounts", &params, Duration::from_secs(30))
+                })
+                .await;
+            // gxserver's answer is the order every client now reads; a refusal puts back the
+            // order it still has on the next accounts read.
+            let _ = app.update(cx, |app, cx| match result {
+                Ok(answer) => {
+                    if let Some(keys) = answer["limitsOrder"].as_array() {
+                        app.titlebar_limits_order = Some(
+                            keys.iter()
+                                .filter_map(|key| key.as_str().map(str::to_string))
+                                .collect(),
+                        );
+                        cx.notify();
+                    }
+                }
+                Err(_) => app.refresh_titlebar_accounts(cx),
+            });
+        })
+        .detach();
     }
 
     /// A reset the user confirmed on a Limits card: claimed on the computer that owns the account,
@@ -745,7 +790,8 @@ impl GhostexGpuiApp {
                     return;
                 }
                 let limits_changed = root.metric == Metric::Limits
-                    && root.accounts != app.read(cx).titlebar_accounts;
+                    && (root.accounts != app.read(cx).titlebar_accounts
+                        || root.limits_order != app.read(cx).titlebar_limits_order);
                 let buttons = if root.metric == Metric::Limits {
                     Vec::new()
                 } else {

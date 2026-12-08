@@ -1,5 +1,6 @@
 //! The Limits view's cards (the computer's Usage > Limits and the phone's Limits tab): each
-//! account's limits as what is used, every limit the same row, the cards closest to a limit first.
+//! account's limits as what is used, every limit the same row, in the order the user arranged them
+//! (`limits_cards_in_order`), the cards closest to a limit first until then.
 //!
 //! CDXC:AgentProviders 2026-12-06 DECISION:
 //! User, on the Limits options page: Q687 "A cards, one list each": one card per account, sorted by
@@ -51,6 +52,8 @@ pub struct LimitBar {
 pub struct LimitsCard {
     /// The account's position in the rows given.
     pub index: usize,
+    /// The account's name in the user's saved order (`limits_card_key`), empty when it has none.
+    pub key: String,
     /// The account's limits, in the order the computer lists them; empty when none could be read.
     pub limits: Vec<LimitBar>,
     /// No limit could be read and Try again (`readUsageNow`) can read this account (Q445).
@@ -91,6 +94,40 @@ impl LimitsCard {
 /// The cards for `rows` (each an account with its `usage` windows): accounts with readable limits
 /// first, closest to a limit first (ties keep the rows' order), then the ones without.
 pub fn limits_cards(rows: &[Value], now_ms: i64) -> Vec<LimitsCard> {
+    limits_cards_in_order(rows, now_ms, &[])
+}
+
+/// The name an account goes by in the saved Limits order: the row's `limitsKey` when the client set
+/// one (the computer's Limits names a card shown from several computers by the copy it shows),
+/// else `<provider>:<id>`, the same on every computer and client since gxserver derives the id from
+/// the login. Empty when the row has neither.
+pub fn limits_card_key(row: &Value) -> String {
+    let field = |name: &str| {
+        row.get(name)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim()
+    };
+    if !field("limitsKey").is_empty() {
+        return field("limitsKey").to_string();
+    }
+    match (field("provider"), field("id")) {
+        ("", _) | (_, "") => String::new(),
+        (provider, id) => format!("{provider}:{id}"),
+    }
+}
+
+/// CDXC:AgentProviders 2026-12-08 DECISION:
+/// User, on the Limits cards: "allow people to rearrange them and this needs to be saved on main
+/// machine and shared with others". The cards come in `order`, the keys (`limits_card_key`) the
+/// user arranged them in, which the computer's gxserver keeps (`limitsOrder` on agentAccounts) so
+/// every client of that computer shows the same order; an account the order does not name (a new
+/// one, or every account before the user moves a card) comes after, closest to a limit first as
+/// Q687 has it. Supersedes Q687's "closest to a limit first" only for the cards the user placed.
+/// SEE-ALSO: server/src/accounts/limits_order.rs (where it is saved),
+/// apps/desktop/src/app/window/usage_window/limits_drag.rs and apps/mobile/app/src/usage/ (the
+/// drag that saves it).
+pub fn limits_cards_in_order(rows: &[Value], now_ms: i64, order: &[String]) -> Vec<LimitsCard> {
     let mut cards: Vec<LimitsCard> = rows
         .iter()
         .enumerate()
@@ -107,6 +144,7 @@ pub fn limits_cards(rows: &[Value], now_ms: i64) -> Vec<LimitsCard> {
             let limits: Vec<LimitBar> = named.into_iter().map(|(_, bar)| bar).collect();
             LimitsCard {
                 index,
+                key: limits_card_key(row),
                 try_again: limits.is_empty() && can_read_again(row, &account),
                 limits,
                 resets_left: row.get("resetCredits").and_then(Value::as_u64),
@@ -120,6 +158,15 @@ pub fn limits_cards(rows: &[Value], now_ms: i64) -> Vec<LimitsCard> {
         (None, Some(_)) => std::cmp::Ordering::Greater,
         (None, None) => std::cmp::Ordering::Equal,
     });
+    if !order.is_empty() {
+        let place = |card: &LimitsCard| {
+            (!card.key.is_empty())
+                .then(|| order.iter().position(|key| *key == card.key))
+                .flatten()
+                .unwrap_or(usize::MAX)
+        };
+        cards.sort_by_key(place);
+    }
     cards
 }
 

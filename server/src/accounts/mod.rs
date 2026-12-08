@@ -41,6 +41,7 @@ mod history_zcode;
 pub(crate) mod hub;
 pub(crate) mod launch;
 pub(crate) mod limit_wait;
+mod limits_order;
 pub(crate) mod live_usage;
 pub(crate) mod login_expired;
 pub(crate) mod model;

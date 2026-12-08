@@ -189,6 +189,12 @@ pub fn account_usage_columns(answer_json: &str, now_ms: f64) -> String {
 /// The Limits view's cards for a JSON array of account rows (each with its `usage` windows),
 /// closest to a limit first. Stateless; `now_ms` is the host's epoch milliseconds.
 pub fn limits_cards(rows_json: &str, now_ms: f64) -> String {
+    limits_cards_in_order(rows_json, "[]", now_ms)
+}
+
+/// `limits_cards` in the user's saved order: `order_json` is the computer's `limitsOrder` (a JSON
+/// array of card keys); cards it does not name come after, closest to a limit first.
+pub fn limits_cards_in_order(rows_json: &str, order_json: &str, now_ms: f64) -> String {
     let outcome = catch_unwind(|| {
         if !now_ms.is_finite() || now_ms.abs() > 8_640_000_000_000_000.0 {
             return error(
@@ -200,10 +206,17 @@ pub fn limits_cards(rows_json: &str, now_ms: f64) -> String {
             Ok(rows) => rows,
             Err(e) => return error("badArguments", &e.to_string()),
         };
-        json!(ghostex_gx_chat_core::menus::limits_cards::limits_cards(
-            &rows,
-            ghostex_gx_chat_core::ChatContext::at(now_ms).now_millis(),
-        ))
+        let order: Vec<String> = match serde_json::from_str(order_json) {
+            Ok(order) => order,
+            Err(e) => return error("badArguments", &e.to_string()),
+        };
+        json!(
+            ghostex_gx_chat_core::menus::limits_cards::limits_cards_in_order(
+                &rows,
+                ghostex_gx_chat_core::ChatContext::at(now_ms).now_millis(),
+                &order,
+            )
+        )
         .to_string()
     });
     outcome.unwrap_or_else(|payload| error("panic", &panic_message(payload.as_ref())))

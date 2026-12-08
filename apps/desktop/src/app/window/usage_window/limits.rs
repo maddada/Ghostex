@@ -1,9 +1,10 @@
-//! Usage's Limits view: a card per account, the closest to a limit first, every limit the same row
-//! with what is used. The order, the names and the maths are the chat core's (gx-chat-core
-//! `menus/limits_cards.rs`, which has the user's decisions), so the phone's Limits tab matches.
+//! Usage's Limits view: a card per account, in the order the user dragged them into (the closest to
+//! a limit first until then), every limit the same row with what is used. The order, the names and
+//! the maths are the chat core's (gx-chat-core `menus/limits_cards.rs`, which has the user's
+//! decisions), so the phone's Limits tab matches; moving a card is limits_drag.rs.
 //! Q445: an account whose limits could not be read gets Try again, which reads that account again.
 
-use ghostex_gx_chat_core::menus::limits_cards::{LimitBar, LimitsCard, limits_cards};
+use ghostex_gx_chat_core::menus::limits_cards::{LimitBar, LimitsCard, limits_cards_in_order};
 use gpui::{
     AnyElement, ClickEvent, Context, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
@@ -24,9 +25,18 @@ const GAP: f32 = 12.0;
 /// The shortest a limit's bar may get before Limits drops a column.
 const MIN_BAR: f32 = 44.0;
 
-/// What the Limits view measured when it was last drawn: its width, and the widest limit name,
+/// What the Limits view is drawn with: its width as last laid out, and the widest limit name,
 /// value and reset time on any card (the reset with its icon), so every card's columns fit the
 /// longest text and still line up.
+///
+/// CDXC:AgentProviders 2026-12-08 WHY:
+/// The user asked to fix Limits' flicker: its first frame drew every card with fixed name, value
+/// and reset widths and three cards across, then jumped once a probe measured the text and the
+/// view's width. The texts are now measured while the view is built (`measured_columns`, the same
+/// font the cards draw with, since nothing between the window and the cards sets one), so the
+/// first frame has the right columns; only the width needs layout, and until it has been laid out
+/// once the cards are drawn invisible for that one frame rather than in a guessed number of
+/// columns.
 #[derive(Clone, Copy, Default, PartialEq)]
 pub(crate) struct LimitsFit {
     width: f32,
@@ -36,12 +46,14 @@ pub(crate) struct LimitsFit {
 }
 
 impl LimitsFit {
-    /// The name, value and reset columns, today's fixed widths until the view has been measured.
+    /// The name, value and reset columns.
     fn columns(self) -> (f32, f32, f32) {
-        if self.width <= 0.0 {
-            return (NAME_WIDTH, VALUE_WIDTH, RESET_WIDTH);
-        }
         (self.name, self.value, self.reset)
+    }
+
+    /// The view has been laid out once, so its width (and how many cards across) is known.
+    fn laid_out(self) -> bool {
+        self.width > 0.0
     }
 
     /// How many cards across: as many as fit with a bar at least `MIN_BAR` long, up to
@@ -61,7 +73,8 @@ impl LimitsFit {
 /// User, of Limits laying its cards in a grid whose rows took the tallest card's height, leaving
 /// holes, with "Claude/GPT…" cut off ("wtf is this.. very bad man ... pls fix"): the cards pack in
 /// columns with no holes and every name shows in full. Each card goes into the shortest column in
-/// the order the chat core gives (so the first row still reads left to right), counted by its
+/// the order the chat core gives (so the first row still reads left to right; since 2026-12-08 the
+/// user's saved order, limits_drag.rs), counted by its
 /// folded height so opening a card's resets never moves cards between columns; the name, value
 /// and reset columns take the widest text on any card, so they still line up across cards (Q687),
 /// and a narrow window drops to two or one column rather than squeeze the bars.
@@ -119,7 +132,12 @@ fn text_width(window: &Window, text: &str, size: f32, weight: FontWeight) -> f32
 impl UsageWindowRoot {
     /// The Limits view: every account the sidebar's usage strip shows, once across every
     /// computer (limits_accounts.rs).
-    pub(super) fn render_limits(&self, p: Ink, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_limits(
+        &self,
+        p: Ink,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let now = chrono::Utc::now().timestamp_millis();
         let accounts = super::limits_accounts::limits_accounts(&self.accounts, now);
         if accounts.is_empty() {
@@ -152,11 +170,29 @@ impl UsageWindowRoot {
                 )
                 .into_any_element();
         }
-        let cards = limits_cards(&accounts, now);
-        let fit = self.limits_fit.get();
+        let cards = limits_cards_in_order(
+            &accounts,
+            now,
+            self.limits_order.as_deref().unwrap_or_default(),
+        );
+        let shown = std::rc::Rc::new(
+            cards
+                .iter()
+                .map(|card| card.key.clone())
+                .filter(|key| !key.is_empty())
+                .collect::<Vec<_>>(),
+        );
+        let (name, value, reset) = measured_columns(window, &cards);
+        let fit = LimitsFit {
+            width: self.limits_fit.get().width,
+            name,
+            value,
+            reset,
+        };
+        self.limits_fit.set(fit);
         let columns = fit.card_columns();
         let lanes = masonry(&cards, columns);
-        let probe = self.limits_probe(&cards, columns, cx);
+        let probe = self.limits_probe(columns, cx);
         let mut cards: Vec<Option<LimitsCard>> = cards.into_iter().map(Some).collect();
         h_flex()
             .relative()
@@ -164,6 +200,7 @@ impl UsageWindowRoot {
             .w_full()
             .items_start()
             .gap(px(GAP))
+            .when(!fit.laid_out(), |this| this.opacity(0.0))
             .child(probe)
             .children(lanes.into_iter().map(|lane| {
                 v_flex()
@@ -172,61 +209,34 @@ impl UsageWindowRoot {
                     .gap(px(GAP))
                     .children(lane.into_iter().filter_map(|index| {
                         let limits = cards[index].take()?;
-                        Some(self.limits_card(&accounts[limits.index], limits, fit, p, cx))
+                        Some(self.limits_card(
+                            &accounts[limits.index],
+                            limits,
+                            fit,
+                            shown.clone(),
+                            p,
+                            cx,
+                        ))
                     }))
             }))
             .into_any_element()
     }
 
-    /// Draws nothing: while the view is laid out it measures the view's width and the widest
-    /// name, value and reset on any card, and draws Limits again when they changed.
-    fn limits_probe(
-        &self,
-        cards: &[LimitsCard],
-        columns: usize,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let bars: Vec<LimitBar> = cards
-            .iter()
-            .flat_map(|card| card.limits.iter().cloned())
-            .collect();
+    /// Draws nothing: while the view is laid out it measures the view's width, and draws Limits
+    /// again when that changes how many cards go across (or on the first layout, which shows the
+    /// cards).
+    fn limits_probe(&self, columns: usize, cx: &mut Context<Self>) -> AnyElement {
         let cell = self.limits_fit.clone();
         let view = cx.entity().downgrade();
         gpui::canvas(
-            move |bounds, window, cx| {
-                let widest = |texts: &mut dyn Iterator<Item = String>, size, weight| {
-                    texts
-                        .map(|text| text_width(window, &text, size, weight))
-                        .fold(0.0_f32, f32::max)
-                        .ceil()
-                        + 1.0
-                };
+            move |bounds, _window, cx| {
+                let drawn_with = cell.get();
                 let fit = LimitsFit {
                     width: f32::from(bounds.size.width).round(),
-                    name: widest(
-                        &mut bars.iter().map(|bar| bar.name.clone()),
-                        ROW_TEXT,
-                        FontWeight::SEMIBOLD,
-                    ),
-                    value: widest(
-                        &mut bars.iter().map(|bar| bar.value.clone()),
-                        ROW_TEXT,
-                        FontWeight::SEMIBOLD,
-                    )
-                    .max(VALUE_MIN_WIDTH),
-                    reset: widest(
-                        &mut bars
-                            .iter()
-                            .filter_map(|bar| bar.reset_in.as_deref().map(reset_words)),
-                        RESET_TEXT,
-                        FontWeight::NORMAL,
-                    ) + RESET_ICON
-                        + RESET_ICON_GAP,
+                    ..drawn_with
                 };
-                let drawn_with = cell.replace(fit);
-                // Only a change in what the cards are drawn with (their columns, or how many cards
-                // across) draws them again, so this settles on the next frame.
-                if drawn_with.columns() != fit.columns() || fit.card_columns() != columns {
+                cell.set(fit);
+                if !drawn_with.laid_out() || fit.card_columns() != columns {
                     if let Some(view) = view.upgrade() {
                         cx.defer(move |cx| view.update(cx, |_, cx| cx.notify()));
                     }
@@ -246,10 +256,13 @@ impl UsageWindowRoot {
         account: &Value,
         limits: LimitsCard,
         fit: LimitsFit,
+        shown: std::rc::Rc<Vec<String>>,
         p: Ink,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let provider = text(account, "provider");
+        let name: SharedString =
+            crate::app::titlebar::account_usage::account_display_name(account).into();
         let machine = text(account, "titlebarMachine");
         let mut sub = crate::app::titlebar::account_usage::provider_label(provider).to_string();
         let plan = text(account, "plan");
@@ -280,9 +293,7 @@ impl UsageWindowRoot {
                     .text_size(px(13.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(p.ink)
-                    .child(crate::app::titlebar::account_usage::account_display_name(
-                        account,
-                    )),
+                    .child(name.clone()),
             )
             .child(div().flex_1())
             .child(label(sub, 11.5, p.muted).flex_shrink_0());
@@ -296,14 +307,15 @@ impl UsageWindowRoot {
                 .into_any_element()
         };
         let footer = self.resets_footer(account, &limits, p, cx);
-        card(p)
+        let key = limits.key.clone();
+        let card = card(p)
             .min_w_0()
             .px(px(16.0))
             .py(px(14.0))
             .child(head)
             .child(body)
-            .children(footer)
-            .into_any_element()
+            .children(footer);
+        self.movable_limits_card(card, key, name, shown, p, cx)
     }
 
     /// An account with no limit to show: why, and Try again when the core says it can be read
@@ -369,11 +381,37 @@ impl UsageWindowRoot {
     }
 }
 
-/// Column widths every limit row used before the view is first measured (`LimitsFit`), so the
-/// bars, the numbers and the reset times line up on every card (Q687).
-const NAME_WIDTH: f32 = 84.0;
-const VALUE_WIDTH: f32 = 64.0;
-const RESET_WIDTH: f32 = 78.0;
+/// The widest limit name, value and reset (with its icon) on any card, in the font the cards draw
+/// with, so the bars, the numbers and the reset times line up on every card (Q687).
+fn measured_columns(window: &Window, cards: &[LimitsCard]) -> (f32, f32, f32) {
+    let bars = || cards.iter().flat_map(|card| card.limits.iter());
+    let widest = |texts: &mut dyn Iterator<Item = String>, size, weight| {
+        texts
+            .map(|text| text_width(window, &text, size, weight))
+            .fold(0.0_f32, f32::max)
+            .ceil()
+            + 1.0
+    };
+    let name = widest(
+        &mut bars().map(|bar| bar.name.clone()),
+        ROW_TEXT,
+        FontWeight::SEMIBOLD,
+    );
+    let value = widest(
+        &mut bars().map(|bar| bar.value.clone()),
+        ROW_TEXT,
+        FontWeight::SEMIBOLD,
+    )
+    .max(VALUE_MIN_WIDTH);
+    let reset = widest(
+        &mut bars().filter_map(|bar| bar.reset_in.as_deref().map(reset_words)),
+        RESET_TEXT,
+        FontWeight::NORMAL,
+    ) + RESET_ICON
+        + RESET_ICON_GAP;
+    (name, value, reset)
+}
+
 /// The value column is never narrower than this, so "8%" and "100%" cards keep one bar length.
 const VALUE_MIN_WIDTH: f32 = 36.0;
 const ROW_TEXT: f32 = 12.5;

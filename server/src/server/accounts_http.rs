@@ -75,6 +75,7 @@ fn user_only_gate(operation: &str) -> Option<(&'static str, &'static str)> {
                 | "setEnabled"
                 | "setTitlebar"
                 | "setSignInIgnored"
+                | "setLimitsOrder"
                 | "swapSlots"
                 | "defaultAccount"
                 | "defaults"

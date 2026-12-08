@@ -357,6 +357,26 @@ pub(crate) mod helpers {
         chrome_ink()
     }
 
+    /// app/helpers/drag_ghost.rs: the see-through row that follows the pointer (Limits' cards).
+    pub(crate) fn drag_ghost(
+        title: impl Into<gpui::SharedString>,
+        _leading: Option<gpui::AnyElement>,
+        width: Option<gpui::Pixels>,
+        _scale: f32,
+    ) -> gpui::Div {
+        gpui::div()
+            .flex()
+            .items_center()
+            .h(px(34.0))
+            .px(px(10.0))
+            .w(width.unwrap_or(px(240.0)))
+            .rounded(px(5.0))
+            .bg(Hsla::from(chrome_ink()).opacity(0.12))
+            .opacity(0.78)
+            .text_color(chrome_ink())
+            .child(title.into())
+    }
+
     /// app/helpers/titlebar/tooltips_and_popup_geometry.rs.
     pub(crate) fn titlebar_svg_icon(
         path: &'static str,
