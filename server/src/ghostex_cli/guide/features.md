@@ -467,7 +467,10 @@ view from the strip.
   **Open Externally** in the Browser toolbar (the box with an arrow, right after
   the address) opens the page in your system browser, and the toolbar's ⋯ menu
   has **History**, **Page Size**, **Toggle DevTools** and the page appearance
-  (System, Light or Dark). The appearance is what pages are told you prefer, and
+  (Match Ghostex, System, Light or Dark). Match Ghostex, the default, asks pages
+  for their dark look while Ghostex is dark and their light look while it is
+  light; System follows the computer's setting instead. A site with no dark look
+  of its own stays light. The appearance is what pages are told you prefer, and
   it also colours a page that sets no background of its own: in Dark such a page
   loads dark (#121212) and gets light text (or white under it when its own text is
   dark), in Light it is white with dark text as in any browser. A site that sets
