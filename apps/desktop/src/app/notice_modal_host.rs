@@ -189,7 +189,7 @@ fn notice_item(toast: &GpuiAppToast) -> NoticeModalItem {
             message.push(' ');
             message.push_str(&sentence(detail));
         }
-        // Only when it will (Settings > Security, or an older gxserver): a plain Approve is one click.
+        // Only when it will (Settings > Permissions, or an older gxserver): a plain Approve is one click.
         let hint = require_presence.then(|| approve_presence_hint().to_string());
         return NoticeModalItem {
             id: toast.id.clone(),

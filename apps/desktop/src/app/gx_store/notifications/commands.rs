@@ -40,7 +40,7 @@ struct OpenTarget {
     session_id: String,
     /// Set on account rows (banked reset warnings): open the account, not a session.
     account_id: Option<String>,
-    /// Set on security rows: open Settings > Security, not a session.
+    /// Set on security rows: open Settings > Permissions, not a session.
     security: bool,
     /// Needs-input / question notification: also open the question's details panel on desktop.
     needs_input: bool,
@@ -512,7 +512,7 @@ impl GhostexGpuiApp {
     /// hotkeys outside the bell panel), the row is marked read first and attention is acknowledged;
     /// when `mark_read` is false (clicking a row inside the bell panel), the row stays unread and
     /// highlighted until the user marks it read manually or closes the bell popup. An account row
-    /// on this computer opens its account instead, and a security row opens Settings > Security
+    /// on this computer opens its account instead, and a security row opens Settings > Permissions
     /// on its log, unfolded.
     fn gx_store_open_notification(
         &mut self,
@@ -554,7 +554,7 @@ impl GhostexGpuiApp {
             "action": "markRead",
             "notificationId": target.notification_id,
         });
-        // A security row opens this computer's Settings > Security; a remote computer's is only
+        // A security row opens this computer's Settings > Permissions; a remote computer's is only
         // marked read (its log is read on that computer).
         if target.security {
             let machine = target.machine;

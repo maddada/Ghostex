@@ -162,7 +162,7 @@ pub(super) fn to_mobile_session_list(result: &Value, settings: &Map<String, Valu
     {
         map.insert("newSessionAgentScope".to_string(), json!(scope));
     }
-    // CDXC:Sidebar 2026-10-30 SEE-ALSO: packages/gx-core/src/unified_sidebar/; the phone's session list follows the computer's Settings > Sidebar & Sessions > Sidebar (apps/mobile/app/src/contract/unified/). Sent only when it is not the default: `sidebarView` when Unified is picked, `unifiedWorkingSection` when its Working section is switched off, `enableSessionParking` when parking is.
+    // CDXC:Sidebar 2026-10-30 SEE-ALSO: packages/gx-core/src/unified_sidebar/; the phone's session list follows the computer's Settings > Sessions > Sidebar (apps/mobile/app/src/contract/unified/). Sent only when it is not the default: `sidebarView` when Unified is picked, `unifiedWorkingSection` when its Working section is switched off, `enableSessionParking` when parking is.
     if settings.get("sidebarView").and_then(Value::as_str) == Some("unified") {
         map.insert("sidebarView".to_string(), json!("unified"));
     }

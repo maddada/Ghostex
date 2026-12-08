@@ -1,13 +1,18 @@
 use crate::rows::{row, section, Page, Section};
 
-/// Settings > Permissions: how agents ask before acting, on one page (permission_level.rs has the
+/// Settings > Permissions: how agents ask before acting, then the security rows (approvals for
+/// this computer and the security log, pages/security.rs), on one page (permission_level.rs has the
 /// user's decision). The level and the switches are keys of the settings file; the supervisor,
 /// read-only threads and the extra guardrails are gxserver's Autopilot choices (`/api/autopilot`).
 pub(crate) fn page() -> Page {
     Page {
         id: "permissions",
         title: "Permissions",
-        sections: vec![level(), deletes(), everyday(), overrides(), guardrails()],
+        sections: [
+            vec![level(), deletes(), everyday(), overrides(), guardrails()],
+            super::security::sections(),
+        ]
+        .concat(),
     }
 }
 

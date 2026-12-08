@@ -36,7 +36,7 @@ use crate::tunnel::HostCipher;
 
 static CONNECTED: AtomicBool = AtomicBool::new(false);
 
-/// Whether the relay connection is up (Settings > Collab and the Share popover show it).
+/// Whether the relay connection is up (Settings > Shared Chats and the Share popover show it).
 pub fn relay_connected() -> bool {
     CONNECTED.load(Ordering::Relaxed)
 }

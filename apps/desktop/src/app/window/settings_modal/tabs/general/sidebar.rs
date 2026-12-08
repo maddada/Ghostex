@@ -1,18 +1,17 @@
-//! The Sidebar & Sessions page: Sidebar, Spaces, Session Cards and Sidebar Tags, the rows about what
-//! sessions do. How the sidebar looks and is arranged (its Preset, Project or Unified, grouping and
-//! order, computers, card details and what a row shows) is on the Sidebar page
-//! (sidebar_look/).
-use super::super::super::catalog::{SettingOption, module, settings_catalog};
+//! The Sessions page (id `sidebar`, formerly Sidebar & Sessions): Sidebar, Spaces, Session Cards,
+//! Session Tags and Sleeping Sessions, the rows about what sessions do. How the sidebar looks and is
+//! arranged (its Preset, Project or Unified, grouping and order, computers, card details, session
+//! tooltips, dimming and what a row shows) is on the Sidebar page (sidebar_look/).
+use super::super::super::catalog::{module, settings_catalog};
 use super::super::super::fields::{
-    HoverStripKind, PageAction, card_inset, hover_actions_field, hover_buttons_are_default,
-    normalize_hover_buttons, reset_key, select_field, settings_note_row, settings_section,
-    tag_list_field, toggle_field_with,
+    HoverStripKind, card_inset, hover_actions_field, hover_buttons_are_default,
+    normalize_hover_buttons, reset_key, settings_note_row, settings_section, tag_list_field,
+    toggle_field_with,
 };
 use super::super::super::page::PageBlock;
 use super::{GeneralCx, GeneralTab, save};
 use gpui::{AnyElement, Context, Window};
-use serde_json::{Map, json};
-use std::rc::Rc;
+use serde_json::json;
 
 fn sidebar_section(
     page: &mut GeneralTab,
@@ -261,7 +260,7 @@ fn spaces_section(
 fn session_cards_section(
     page: &mut GeneralTab,
     g: &GeneralCx,
-    window: &mut Window,
+    _window: &mut Window,
     cx: &mut Context<GeneralTab>,
 ) -> Option<PageBlock> {
     if !g.search.subsection_visible("sessionCards", g.power_visible) {
@@ -334,86 +333,7 @@ fn session_cards_section(
         false,
         cx,
     ));
-    // CDXC:Settings 2026-10-29 DECISION (cleanup Q13): Session tooltips and Tooltip Delay are one
-    // select: Off, or the delay before the tooltip shows.
-    if g.any_visible(s, &["showSidebarSessionTooltips", "sidebarTooltipDelayMs"])
-        || (g.search.is_searching() && g.visible("sidebar", "sidebarTooltipDelayMs"))
-    {
-        let delay = g.values.f64("sidebarTooltipDelayMs").round().max(0.0) as i64;
-        let mut options: Vec<SettingOption> = [
-            ("Off", "off"),
-            ("Instant", "0"),
-            ("After 300 ms", "300"),
-            ("After 600 ms", "600"),
-            ("After 1 second", "1000"),
-            ("After 2 seconds", "2000"),
-        ]
-        .into_iter()
-        .map(|(label, value)| SettingOption {
-            label: label.to_string(),
-            value: value.to_string(),
-        })
-        .collect();
-        if !options
-            .iter()
-            .any(|option| option.value == delay.to_string())
-        {
-            options.insert(
-                2,
-                SettingOption {
-                    label: format!("After {delay} ms"),
-                    value: delay.to_string(),
-                },
-            );
-        }
-        let value = if g.values.bool("showSidebarSessionTooltips") {
-            delay.to_string()
-        } else {
-            "off".to_string()
-        };
-        let spec = g
-            .spec(
-                "showSidebarSessionTooltips",
-                "Session tooltips",
-                "Show a tooltip with the full session name when you hover a session in the sidebar, after this delay. Off shows none; the other sidebar tooltips stay and wait the same delay.",
-            )
-            .modified(
-                g.values.is_modified("showSidebarSessionTooltips")
-                    || g.values.is_modified("sidebarTooltipDelayMs"),
-            );
-        let reset: PageAction<GeneralTab> = Rc::new(|page: &mut GeneralTab, _window, cx| {
-            let store = page.store.clone();
-            store.update(cx, |store, cx| {
-                store.reset_setting("showSidebarSessionTooltips", cx);
-                store.reset_setting("sidebarTooltipDelayMs", cx);
-            });
-        });
-        rows.push(select_field(
-            page,
-            &g.p,
-            "showSidebarSessionTooltips",
-            spec,
-            Some(reset),
-            &options,
-            &value,
-            None,
-            |page: &mut GeneralTab, next, _window, cx| {
-                let mut patch = Map::new();
-                if next == "off" {
-                    patch.insert("showSidebarSessionTooltips".to_string(), json!(false));
-                } else if let Ok(delay) = next.parse::<i64>() {
-                    patch.insert("showSidebarSessionTooltips".to_string(), json!(true));
-                    patch.insert("sidebarTooltipDelayMs".to_string(), json!(delay));
-                }
-                let store = page.store.clone();
-                store.update(cx, |store, cx| {
-                    store.apply_patch(patch, "settings:control", cx)
-                });
-            },
-            window,
-            cx,
-        ));
-    }
+    // Session tooltips moved to the Sidebar page (sidebar_look/page.rs `session_tooltips_row`).
     settings_section(
         &g.p,
         g.section_title("sessionCards", "Session Cards"),

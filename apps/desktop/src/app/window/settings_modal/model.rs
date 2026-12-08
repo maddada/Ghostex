@@ -22,7 +22,7 @@ pub(crate) enum SettingsTabId {
     Experience,
     Chat,
     /// Sidebar (id `sidebarLook`): how the sidebar looks, beside a preview of it
-    /// (tabs/general/sidebar_look/), right before Sidebar & Sessions.
+    /// (tabs/general/sidebar_look/), right before Sessions.
     SidebarLook,
     Sidebar,
     Terminal,
@@ -58,7 +58,6 @@ pub(crate) enum SettingsTabId {
     Collab,
     Sharing,
     Secrets,
-    Security,
     Actions,
     OpenTargets,
     Beads,
@@ -101,7 +100,7 @@ pub(crate) enum RailTier {
     AgentsAccounts,
     /// Remote, Sync, Collab, Sharing.
     Connections,
-    /// Notifications, Power & Sleep, Security.
+    /// Notifications, Power & Sleep.
     System,
     /// Extensions catalog and each enabled built-in extension's page.
     Extensions,
@@ -201,7 +200,7 @@ impl SettingsTabId {
     /// The rail order across all its entries (CDXC:Settings 2026-12-05 at `RailTier`). Pages the
     /// shell filters (Collab while uninstalled, OS Integration, Connectors, the built-in
     /// extensions' pages while off) leave the rail while hidden.
-    pub(crate) const RAIL_ORDER: [SettingsTabId; 43] = [
+    pub(crate) const RAIL_ORDER: [SettingsTabId; 42] = [
         SettingsTabId::Updates,
         SettingsTabId::Experience,
         SettingsTabId::Theme,
@@ -242,7 +241,6 @@ impl SettingsTabId {
         SettingsTabId::Sharing,
         SettingsTabId::Notifications,
         SettingsTabId::PowerSleep,
-        SettingsTabId::Security,
         SettingsTabId::Extensions,
         SettingsTabId::Workspaces,
         SettingsTabId::CloudBoxes,
@@ -315,9 +313,7 @@ impl SettingsTabId {
             | SettingsTabId::Sync
             | SettingsTabId::Collab
             | SettingsTabId::Sharing => RailTier::Connections,
-            SettingsTabId::Notifications | SettingsTabId::PowerSleep | SettingsTabId::Security => {
-                RailTier::System
-            }
+            SettingsTabId::Notifications | SettingsTabId::PowerSleep => RailTier::System,
             SettingsTabId::Extensions
             | SettingsTabId::Workspaces
             | SettingsTabId::CloudBoxes
@@ -393,7 +389,6 @@ impl SettingsTabId {
             SettingsTabId::Collab => "collab",
             SettingsTabId::Sharing => "sharing",
             SettingsTabId::Secrets => "secrets",
-            SettingsTabId::Security => "security",
             SettingsTabId::Actions => "actions",
             SettingsTabId::OpenTargets => "openTargets",
             SettingsTabId::Beads => "beads",
@@ -418,17 +413,24 @@ impl SettingsTabId {
         if id == "voice" {
             return Some(SettingsTabId::Dictation);
         }
+        // CDXC:Permissions 2026-12-08 DECISION: the user (Q795) merged Security into one Permissions page; its rows are a section group at the bottom of Permissions (tabs/security.rs). The old `security` id (saved navigation, `ghostex settings open --tab security`, the bell's security rows, older phones and links) opens Permissions.
+        if id == "security" {
+            return Some(SettingsTabId::Permissions);
+        }
         Self::RAIL_ORDER.into_iter().find(|tab| tab.id() == id)
     }
 
     /// The rail label.
+    ///
+    /// CDXC:Settings 2026-12-08 DECISION:
+    /// The user picked new page names on the Settings page names review (thread G44xk): Sidebar & Sessions is Sessions, Collab is Shared Chats, Sharing is Share Links and OS Integration is Default Apps. Only the names changed: the stored ids (`sidebar`, `collab`, `sharing`, `osIntegration`) stay, so saved navigation, `ghostex settings open --tab <id>`, deep links and older phones keep working.
     pub(crate) fn title(self) -> &'static str {
         match self {
             SettingsTabId::Updates => "Updates",
             SettingsTabId::Experience => "Experience",
             SettingsTabId::Chat => "Chat",
             SettingsTabId::SidebarLook => "Sidebar",
-            SettingsTabId::Sidebar => "Sidebar & Sessions",
+            SettingsTabId::Sidebar => "Sessions",
             SettingsTabId::Terminal => "Terminal",
             SettingsTabId::Notifications => "Notifications",
             SettingsTabId::FilesLinks => "Files & Links",
@@ -444,7 +446,7 @@ impl SettingsTabId {
             SettingsTabId::GrokBot => "Grok Bot",
             SettingsTabId::CloudBoxes => "Cloud Boxes",
             SettingsTabId::Extensions => "Extensions",
-            SettingsTabId::OsIntegration => "OS Integration",
+            SettingsTabId::OsIntegration => "Default Apps",
             SettingsTabId::Remote => "Remote",
             SettingsTabId::Sync => "Sync",
             SettingsTabId::Projects => "Projects",
@@ -454,10 +456,9 @@ impl SettingsTabId {
             SettingsTabId::Permissions => "Permissions",
             SettingsTabId::Autopilot => "Autopilot",
             SettingsTabId::Boosts => "Boosts",
-            SettingsTabId::Collab => "Collab",
-            SettingsTabId::Sharing => "Sharing",
+            SettingsTabId::Collab => "Shared Chats",
+            SettingsTabId::Sharing => "Share Links",
             SettingsTabId::Secrets => "Secrets",
-            SettingsTabId::Security => "Security",
             SettingsTabId::Actions => "Actions",
             SettingsTabId::OpenTargets => "Open In",
             SettingsTabId::Beads => "Beads",
@@ -507,7 +508,6 @@ impl SettingsTabId {
             SettingsTabId::Collab => "modals/settings/users-group.svg",
             SettingsTabId::Sharing => "titlebar/link.svg",
             SettingsTabId::Secrets => "modals/settings/key.svg",
-            SettingsTabId::Security => "modals/settings/shield-check.svg",
             SettingsTabId::Actions => "modals/settings/player-play.svg",
             SettingsTabId::OpenTargets => "modals/settings/external-link.svg",
             SettingsTabId::Beads => "titlebar/route.svg",
@@ -811,7 +811,7 @@ mod tests {
                         "Size & Zoom",
                         "Window & Layout",
                         "Sidebar",
-                        "Sidebar & Sessions"
+                        "Sessions"
                     ]
                 ),
                 (
@@ -849,13 +849,9 @@ mod tests {
                 (
                     "Connect",
                     "Connections",
-                    vec!["Remote", "Sync", "Collab", "Sharing"]
+                    vec!["Remote", "Sync", "Shared Chats", "Share Links"]
                 ),
-                (
-                    "System",
-                    "System",
-                    vec!["Notifications", "Power & Sleep", "Security"]
-                ),
+                ("System", "System", vec!["Notifications", "Power & Sleep"]),
                 (
                     "Extensions",
                     "Extensions",
@@ -867,7 +863,7 @@ mod tests {
                         "Actions",
                         "Open In",
                         "Beads",
-                        "OS Integration",
+                        "Default Apps",
                         "Debugging"
                     ]
                 ),

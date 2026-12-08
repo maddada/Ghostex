@@ -1,4 +1,4 @@
-//! `/api/securityLog`: the newest entries and the chain check, for Settings > Security and
+//! `/api/securityLog`: the newest entries and the chain check, for Settings > Permissions and
 //! `ghostex security log`.
 
 use axum::http::StatusCode;

@@ -16,12 +16,11 @@ pub(crate) fn session_cards() -> Section {
             row("offerCleanupWhenPrMerges", "Offer Clean up when a PR merges", "When a session's pull request is merged, its card asks once whether to clean up (remove the session's worktree and park the session; a worktree with uncommitted changes is kept) or keep it."),
             row("cleanUpMergedThreads", "Clean up merged threads by themselves", "A coordinator's thread whose pull request is merged has its worktree removed and goes to sleep by itself, but only when the worktree has no uncommitted or unpushed changes and the thread neither works nor waits on you. The coordinator's Links pop-out (hover the coordinator; Links sheet on the phone) lists which ones were cleaned up, with Undo; the rest wait under Merged worktrees for Clean up or Keep."),
             row("showSessionCardHoverButtonsInContextMenu", "Hover buttons also in context menu", "Also list the enabled hover buttons in the session right-click menu, in their usual place in the menu. Close is never listed while it is on the card. Turn off to leave every button out of the menu once it is on the card."),
-            row("showSidebarSessionTooltips", "Session tooltips", "Show a tooltip with the full session name when you hover a session in the sidebar. Turn off to show none; other sidebar tooltips stay."),
         ],
     )
 }
 
-/// What switching Spaces does, on Sidebar & Sessions while Spaces is on; the Spaces switch, its star
+/// What switching Spaces does, on Sessions while Spaces is on; the Spaces switch, its star
 /// and its tint are on the Sidebar page (CDXC:Spaces 2026-12-07 DECISION in spaces.rs).
 pub(crate) fn spaces() -> Section {
     section(
@@ -91,6 +90,11 @@ pub(crate) fn sidebar_look() -> Section {
             row("markComputerYouAreOn", "Mark the computer you're on", "Show a small faint dot under the icon of the computer you're on, like the macOS Dock's, wherever computer icons show (the sidebar's computer tiles, session rows and project headers, the chat's where pill, Session details and Settings > Remote), while another computer is connected. Turn off to show none."),
             // CDXC:Sidebar 2026-12-07 DECISION in gx-core sidebar_view/inputs.rs: a Power User Flag, off by default.
             row("allowSubprojectSessionGroups", "Allow subproject session groups", "Let a session's menu put it in a group of sessions inside its project (Move to New Group, Move to Group). Off: those rows are gone; sessions already in a group stay there, and their menu offers Remove from Group."),
+            // CDXC:Settings 2026-12-08 DECISION (in apps/desktop settings_modal/tabs/general/sidebar_look/page.rs): Session tooltips, its delay and the two Dim rows moved here from Sessions.
+            row("showSidebarSessionTooltips", "Session tooltips", "Show a tooltip with the full session name when you hover a session in the sidebar. Turn off to show none; other sidebar tooltips stay."),
+            row("sidebarTooltipDelayMs", "Session tooltips delay (set with Session tooltips)", "Set how long sidebar hover labels wait before appearing. Set to 0 to show them immediately."),
+            row("dimSleepingSessions", "Dim sleeping sessions", "Fade sleeping sessions in the sidebar so they stand apart from awake ones."),
+            row("dimInactiveProjects", "Dim inactive projects", "Fade a project in the sidebar when all its sessions are asleep or closed, none is working and none waits on you, so projects you are not using stand apart. A project with no sessions counts as inactive."),
         ],
     )
 }
@@ -102,7 +106,6 @@ pub(crate) fn sidebar() -> Section {
         vec![
             // CDXC:Settings 2026-10-29 DECISION (wording Q23): shown as the switch Remember sidebar per view; Same in every view is off, Remembered per view is on.
             row("sidebarVisibilityMemory", "Remember sidebar per view", "Off: hiding the sidebar hides it everywhere. On: Agents and the wide views (Browser, VS Code, Files and other side views) each keep their own open or hidden sidebar; the Commands pane follows the same split.").options(SIDEBAR_VISIBILITY_MEMORY_OPTIONS),
-            row("sidebarTooltipDelayMs", "Session tooltips delay (set with Session tooltips)", "Set how long sidebar hover labels wait before appearing. Set to 0 to show them immediately."),
             // CDXC:Worktrees 2026-11-06 DECISION in gx-core sidebar_view/worktree_fold.rs: on by default, an advanced row.
             row("worktreeSessionsInProject", "Worktree sessions", "In their repository: a session started in a worktree is listed under its repository's project, with the worktree's branch on its row; the session still works in the worktree's folder. Own project: each worktree shows as its own project under its repository. Shown while the Project sidebar is selected."),
             // CDXC:Sidebar 2026-11-07 DECISION in gx-core sidebar_view/inputs.rs: an advanced row, Manual by default.

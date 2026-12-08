@@ -560,7 +560,7 @@ impl GrokBotTab {
     }
 
     /// Send to Grok Bot: Asks only, Asks and blockers (the default) or Everything, with what the
-    /// chosen one sends in its description, as Settings > Collab's choices say theirs.
+    /// chosen one sends in its description, as Settings > Shared Chats's choices say theirs.
     fn sends_row(&mut self, p: &SettingsPalette, cx: &mut Context<Self>) -> AnyElement {
         let values = self.store.read(cx).values();
         let options = settings_catalog().options(module::SETTINGS, "GROK_BOT_SENDS_OPTIONS");

@@ -349,7 +349,7 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
         ("hotkeys", J::Arr(&[J::Str("sessionNote")])),
     ]),
     // CDXC:SessionTags 2026-11-27 DECISION:
-    // User: "please make tagging sessions in general an advanced feature. show it in staff picks extensions disabled by default. also dont show it here by default" ("here" being the sidebar ☰ menu's Show only sessions tagged section). A whole-feature entry, off by default under a key that enables (`sessionTagsEnabled`, data/defaults.rs, the one place), listed in Staff picks. Off hides tagging everywhere: Sort & Filter's Show only tagged submenu, Tag As in a session's menus and hover strip, Tag Selected As and Tag Sessions, the tag prompt when parking or snoozing, a tag's icon on a card and its tooltip, Quick Access's All tags filter, the Session Tags section of Settings > Sidebar & Sessions, and the phone's (through `builtInFeaturesOff`). Favorite is a tag value, and favouriting stays: while this is off a session's menu has Add to Favorites / Remove from Favorites in Tag As's place, and a favourite keeps its star. Tags already on sessions and the custom tag list are kept. apps/desktop/src/shared_settings/session_tags_default.rs keeps it on, once, for someone who already uses tags.
+    // User: "please make tagging sessions in general an advanced feature. show it in staff picks extensions disabled by default. also dont show it here by default" ("here" being the sidebar ☰ menu's Show only sessions tagged section). A whole-feature entry, off by default under a key that enables (`sessionTagsEnabled`, data/defaults.rs, the one place), listed in Staff picks. Off hides tagging everywhere: Sort & Filter's Show only tagged submenu, Tag As in a session's menus and hover strip, Tag Selected As and Tag Sessions, the tag prompt when parking or snoozing, a tag's icon on a card and its tooltip, Quick Access's All tags filter, the Session Tags section of Settings > Sessions, and the phone's (through `builtInFeaturesOff`). Favorite is a tag value, and favouriting stays: while this is off a session's menu has Add to Favorites / Remove from Favorites in Tag As's place, and a favourite keeps its star. Tags already on sessions and the custom tag list are kept. apps/desktop/src/shared_settings/session_tags_default.rs keeps it on, once, for someone who already uses tags.
     // SEE-ALSO: packages/gx-core/src/sidebar_view/inputs.rs (`session_tags_enabled`), packages/gx-core/src/sidebar_menu/session.rs (the Favorite row), apps/mobile/app/src/sessions/sessionTagsSwitch.ts.
     J::Obj(&[
         ("description", J::Str("Tag your sessions (In Progress, Testing, Blocked, Done and your own tags), see each tag's icon on its card, and show only the sessions with a tag from the sidebar's menu. Favorites work while this is off; tags you set are kept.")),
@@ -502,7 +502,7 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
         ("placement", J::Str("feature")),
         ("settingsKey", J::Str("osIntegrationHidden")),
         ("appWide", J::Bool(true)),
-        ("title", J::Str("OS Integration")),
+        ("title", J::Str("Default Apps")),
         ("settingsPages", J::Arr(&[J::Str("osIntegration")])),
     ]),
     J::Obj(&[

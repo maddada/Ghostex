@@ -221,7 +221,7 @@ pub async fn ensure_verified(relay_url: &str) -> bool {
 }
 
 /// `guestPage` in `/api/collab`'s read: the pinned hash and what the last check found, in words
-/// for Settings > Collab and the Share popover.
+/// for Settings > Shared Chats and the Share popover.
 pub fn status_json() -> Value {
     let (status, message) = match state() {
         PinState::Unchecked => ("unchecked", None),

@@ -524,8 +524,12 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
         "pick-color" | "theme-terminal-colours" => {
             json!({ "initialTab": "theme", "initialSection": "terminalColours" })
         }
-        // Settings > Security scrolled to its log, unfolded (the bell's deep link).
-        "security-log" => json!({ "initialTab": "security", "initialSection": "log" }),
+        // Settings > Permissions scrolled to its security log, unfolded (the bell's deep link).
+        "security-log" => json!({ "initialTab": "permissions", "initialSection": "log" }),
+        // Settings > Permissions scrolled to Approvals for this computer (the merged Security rows).
+        "permissions-approvals" => {
+            json!({ "initialTab": "permissions", "initialSection": "approvals" })
+        }
         // Settings > About with its Reset all settings? confirmation or telemetry preview open.
         "about-reset-confirm"
         | "about-telemetry-preview"

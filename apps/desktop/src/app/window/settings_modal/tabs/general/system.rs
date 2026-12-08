@@ -631,8 +631,8 @@ fn sounds_section(
     .map(|section| PageBlock::section("notifications", section))
 }
 
-/// The two sleeping-session toggles (CDXC:SessionSleep 2026-09-29 DECISION in
-/// packages/shared/ghostex-settings/types.ts (deleted 2026-10-01)), on the Sidebar & Sessions page.
+/// What selecting a sleeping session does, on the Sessions page. Its two Dim switches are on the
+/// Sidebar page since CDXC:Settings 2026-12-08 (sidebar_look/page.rs).
 pub(super) fn sleeping_sessions_section(
     page: &mut GeneralTab,
     g: &GeneralCx,
@@ -645,24 +645,6 @@ pub(super) fn sleeping_sessions_section(
         return None;
     }
     let mut rows: Vec<AnyElement> = Vec::new();
-    rows.extend(page.toggle(
-        g,
-        "sleepingSessions",
-        "dimSleepingSessions",
-        "Dim sleeping sessions",
-        "Fade sleeping sessions in the sidebar so they stand apart from awake ones.",
-        false,
-        cx,
-    ));
-    rows.extend(page.toggle(
-        g,
-        "sleepingSessions",
-        "dimInactiveProjects",
-        "Dim inactive projects",
-        "Fade a project in the sidebar when all its sessions are asleep or closed, none is working and none waits on you, so projects you are not using stand apart. A project with no sessions counts as inactive.",
-        false,
-        cx,
-    ));
     rows.extend(page.bool_choice(
         g,
         "sleepingSessions",

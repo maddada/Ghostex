@@ -1,11 +1,11 @@
 use crate::rows::{row, section, Page, Section};
 
-/// Settings > Collab (Ghostex Collab). Its choices are gxserver's (`/api/collab`), not keys of
+/// Settings > Shared Chats (Ghostex Collab; id `collab`). Its choices are gxserver's (`/api/collab`), not keys of
 /// the settings file, so every row here is a search row without a settings key.
 pub(crate) fn page() -> Page {
     Page {
         id: "collab",
-        title: "Collab",
+        title: "Shared Chats",
         sections: vec![switch(), new_shares(), shared(), log()],
     }
 }

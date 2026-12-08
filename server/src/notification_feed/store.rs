@@ -39,7 +39,7 @@ pub(crate) const ACCOUNT_NOTIFICATION_SESSION_PREFIX: &str = "account:";
 pub(crate) const ACCOUNT_NOTIFICATION_PROJECT_ID: &str = "accounts";
 
 /// A sensitive action recorded in the security log (server/src/audit/notify.rs): one row per log
-/// entry, under this prefix plus the entry's number, so a click opens Settings > Security and the
+/// entry, under this prefix plus the entry's number, so a click opens Settings > Permissions and the
 /// orphan sweep keeps it. Clients draw it like an account row, with no session to open.
 pub(crate) const NOTIFICATION_FEED_KIND_SECURITY: &str = "security";
 pub(crate) const SECURITY_NOTIFICATION_SESSION_PREFIX: &str = "security:";

@@ -797,7 +797,7 @@ pub fn owner_secrets(share: &StoredShare, relay_url: &str) -> Value {
     json!({ "link": link(share, relay_url), "code": share.code })
 }
 
-/// One share as the owner's Share popover and Settings > Collab show it. No link or code: those
+/// One share as the owner's Share popover and Settings > Shared Chats show it. No link or code: those
 /// come once, with the approval that shared the chat (`owner_secrets`).
 pub fn owner_view(share: &StoredShare, relay_url: &str, title: Option<String>) -> Value {
     let (viewers, held, waiting_viewer_ids) = with_registry(|registry| {

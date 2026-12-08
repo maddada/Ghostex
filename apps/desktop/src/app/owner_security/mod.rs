@@ -1193,7 +1193,7 @@ fn approve_with_shared_owner_key(
 }
 
 /// Touch ID, Windows Hello or the password before the old owner key signs, when this computer's
-/// own Settings > Security switch asks for it (it is this computer's key; second review, finding
+/// own Settings > Permissions switch asks for it (it is this computer's key; second review, finding
 /// 6): one prompt at a time (`PROMPT_OPEN`), naming the computer and the SSH host.
 fn presence_for_unlock(transport: &Transport) -> Result<(), String> {
     use std::sync::atomic::Ordering;

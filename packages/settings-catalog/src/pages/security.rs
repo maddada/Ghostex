@@ -1,23 +1,23 @@
-use crate::rows::{row, section, Page, Section};
+use crate::rows::{row, section, Section};
 
-/// Settings > Security: the security log gxserver keeps (`/api/securityLog`, server/src/audit/).
-/// Nothing here is a key of the settings file, so every row is a search row without a key.
-pub(crate) fn page() -> Page {
-    Page {
-        id: "security",
-        title: "Security",
-        sections: vec![approvals(), still_asks(), helper_names(), log()],
-    }
+/// The security rows of Settings > Permissions: approvals for this computer, what still asks, the
+/// helper names in system prompts and the security log gxserver keeps (`/api/securityLog`,
+/// server/src/audit/). Nothing here is a key of the settings file, so every row is a search row
+/// without a key.
+///
+/// CDXC:Permissions 2026-12-08 DECISION: the user (Q795) merged Security into one Permissions page; these sections sit at the bottom of it (pages/permissions.rs) and the old `security` page id opens Permissions.
+pub(crate) fn sections() -> Vec<Section> {
+    vec![approvals(), still_asks(), helper_names(), log()]
 }
 
 /*
 CDXC:Security 2026-11-10 DECISION:
-User (Q2140 = B): "add a toggle to require touch id/pin etc for access but disabled by default, add it to security". Approving what still asks (a new phone or computer, a guest's message, an agent turning Easy Connect on) is a plain Approve; with this on, the approving device first asks for Touch ID or the Mac password, Windows Hello or the Windows password, the Linux password, or the phone's Face ID or fingerprint. gxserver keeps it per computer, so every device approving for that computer follows it (`/api/securityStatus` `requirePresence`).
+User (Q2140 = B): "add a toggle to require touch id/pin etc for access but disabled by default, add it to security" (since Q795 on Settings > Permissions). Approving what still asks (a new phone or computer, a guest's message, an agent turning Easy Connect on) is a plain Approve; with this on, the approving device first asks for Touch ID or the Mac password, Windows Hello or the Windows password, the Linux password, or the phone's Face ID or fingerprint. gxserver keeps it per computer, so every device approving for that computer follows it (`/api/securityStatus` `requirePresence`).
 */
 fn approvals() -> Section {
     section(
         "approvals",
-        "Approvals",
+        "Approvals for this computer",
         vec![
             row("approvalsRequirePresence", "Approve with", "One click: Approve on a card (a new phone or computer, a guest's message in Collab, an agent turning on Easy Connect) goes through at once. Touch ID or password: your computer asks for Touch ID, Windows Hello or your password first, and your phone for Face ID or your fingerprint. It applies to every device that approves for this computer."),
         ],
@@ -46,7 +46,7 @@ fn helper_names() -> Section {
 fn log() -> Section {
     section(
         "log",
-        "Log",
+        "Security log",
         vec![
             row("securityLogCheck", "Security log check", "Whether the security log is intact. Each entry is chained to the one before it, so an entry that was changed or removed after it was written shows here."),
             row("securityLog", "Security log", "Every sensitive action on this computer, newest first: pairing a phone, Easy Connect changes, sharing a chat in Collab, letting a connected computer's agents in, Autopilot answering an approval, and attempts to change settings only you can change. Each says who asked, when and how it ended. The important ones also show in the notification bell and on your paired phones: anything that opens this computer to other people or devices (turning on Collab, sharing a chat, pairing a phone, turning on or widening Easy Connect, letting a computer in), a new owner or approver key, a protection turned off, anything an agent, a phone, another computer or a Collab guest did, the same request refused three times, and an edited log. `ghostex security log` reads the same list."),

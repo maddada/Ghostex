@@ -369,7 +369,7 @@ view from the strip.
   your answer to a question or approval, or still running background work) or
   a coordinator asks first, naming what closes; an idle session closes at once.
   The sidebar row's x, a tab's x, Cmd+W, the tab menu's Close Others, Left and
-  Right, and Running Sessions all ask that way. Settings > Sidebar & Sessions >
+  Right, and Running Sessions all ask that way. Settings > Sessions >
   Power User Flags > Confirm before closing a session changes that: Smart (the
   default, as above), Always (every session asks, idle ones too) or Never (no
   dialog, and a menu's Close skips its "Are you sure?" too) (`confirmSessionClose`). A closed session's conversation
@@ -923,7 +923,7 @@ offers Unsnooze or Unpark when you hover it. The phone follows the same
 Sidebar organization as your computers (Settings > Sync on a computer): Project
 or Unified, Group by project, the Moving section, the project order and the rest
 change on the phone when you change them on a computer, and its Settings >
-Sidebar & Sessions (or Sort & Filter in its ⋯ menu) changes them on your
+Sessions (or Sort & Filter in its ⋯ menu) changes them on your
 computers too. On the phone, hold a project group's header in the Unified list
 for Move Up and Move Down (while Group sessions by tags is off). A computer without Sidebar organization sync keeps
 what the phone had before. On the phone, Unified hides the computer tabs: Computers in the menu at the top
@@ -1317,7 +1317,7 @@ top until you move it. With Group working sessions on, a session still moves
 between Working and Sessions when it starts or stops working; the order within
 each section stays fixed. Pinned, Drafts, Parked and Snoozed sessions are not
 affected. The phone's project list follows the same order, and you can change
-it from the phone too (its Settings > Sidebar & Sessions, or Sort & Filter in
+it from the phone too (its Settings > Sessions, or Sort & Filter in
 its Ghostex menu), which changes it on your computers. A computer with an older
 Ghostex keeps recent activity, and the phone says to update it.
 
@@ -1413,7 +1413,7 @@ its name or id; a project also by its folder).
 Spaces group projects or groups together; they are not saved filters, and a
 filter cannot be saved as a Space. Spaces is off by default: turn it on with
 its switch in Settings > Sidebar, with the Active projects star and the Space
-tint under it; what switching Spaces does is in Settings > Sidebar & Sessions > Spaces. While it is off the sidebar has no Space row or Space menus, the Space settings are
+tint under it; what switching Spaces does is in Settings > Sessions > Spaces. While it is off the sidebar has no Space row or Space menus, the Space settings are
 hidden, and a view limited to some Spaces shows everywhere; your Spaces are
 kept and come back when you turn it on (`sidebarSpacesEnabled`). Spaces follow the
 machine: a remote machine shows its own Spaces when Spaces is turned on on that
@@ -1632,7 +1632,7 @@ where they are while you open, change and close views.
   yourself still wins. Toggle them in Settings > Sidebar (`showProjectIcons`).
 - Session cards: agent icon, last-active time, git stats, colored
   icons, and rename-on-double-click are all toggles.
-- Session hover buttons (click to toggle, drag to reorder), under Sidebar & Sessions >
+- Session hover buttons (click to toggle, drag to reorder), under Sessions >
   Power User Flags (at the bottom of the page), is a strip
   of icons: Rename, Pin, Note, Snooze, Close After Done, Tag, Park, Sleep,
   Close, and a chevron. Click an icon to turn that hover button on or off;
@@ -1669,11 +1669,11 @@ where they are while you open, change and close views.
   Message and Focus are gone from the menus, and Generate Title is a command
   palette command, Session: Generate Title, which names the focused session
   from its recent prompts.
-  Both rows live in Sidebar & Sessions > Power User Flags. Settings:
+  Both rows live in Sessions > Power User Flags. Settings:
   `sessionCardHoverButtons` (a list of `{ id, enabled }` with ids `rename`,
   `pin`, `note`, `snooze`, `closeAfterDone`, `tag`, `park`, `sleep`,
   `close`, `chevron`) and `showSessionCardHoverButtonsInContextMenu`.
-  Session tooltips (Sidebar & Sessions > Power User Flags, on by default)
+  Session tooltips (Sidebar > Power User Flags, on by default)
   controls the tooltip that shows a session's full name when you rest the pointer
   on its row in the sidebar; turn it off to show none. Other sidebar tooltips stay.
   Setting: `showSidebarSessionTooltips`.
@@ -1689,7 +1689,7 @@ where they are while you open, change and close views.
   and Parked keep their own order, so the drop line shows where the session
   will sit in them. Only sections already shown can be dropped onto;
   dragging never adds a heading or moves the list.
-- Pinned order (`pinnedSessionOrder`, Settings > Sidebar & Sessions >
+- Pinned order (`pinnedSessionOrder`, Settings > Sessions >
   Power User Flags, and in both sidebars' Sort & Filter menu under Pinned order):
   Manual (drag to rearrange), the default, keeps pinned sessions
   in the order you drag them into. Drag a pinned session above or below
@@ -1805,7 +1805,7 @@ where they are while you open, change and close views.
   message (on by default) moves a parked or snoozed session back out of its
   section as soon as you send it a message from chat or type a prompt into
   its terminal; Codex only notices chat sends. All four settings are in
-  Sidebar & Sessions > Sidebar, with the page's everyday rows: `enableSessionParking`,
+  Sessions > Sidebar, with the page's everyday rows: `enableSessionParking`,
   `sleepSessionWhenParking`, `showTagMenuWhenParking`,
   `unparkAfterSendingMessage`. Right-click the Parked header to Sleep All or
   Close All of its sessions.
@@ -1849,7 +1849,7 @@ where they are while you open, change and close views.
   computers a desktop (a computer whose kind Ghostex can't tell shows its
   Windows, Apple or Ubuntu mark).
 
-Related settings: everything under Settings > Sidebar and Sidebar & Sessions > Sidebar, `interfaceScalePercent`
+Related settings: everything under Settings > Sidebar and Sessions > Sidebar, `interfaceScalePercent`
 and `agentManagerZoomPercent` (the sidebar's size, Settings > Size & Zoom), `sidebarSpacesEnabled`,
 `sidebarSpaceSwitchBehavior`, `sidebarSpaceFollowActiveSession`.
 
@@ -1900,7 +1900,7 @@ Favorites) in Tag As's place, and a favourite keeps its star.
 With Session Tags on, a session carries one tag at a time, chosen from the
 Tag As menu (right-click the session): the built-in Priority, Progress, and
 Type tags, plus any custom tags you define. Custom tags are created in one
-place, Settings > Sidebar & Sessions > Session Tags: choose Add tag, then give
+place, Settings > Sessions > Session Tags: choose Add tag, then give
 it a name, an icon from the shared icon list, and a color from the preset list.
 New Tag at the bottom of the Tag As menu opens that same place with the form
 ready. Custom tags then appear in the same drag list as the built-in ones: drag
@@ -1911,7 +1911,7 @@ status entries, Needs you, Question, Error, Finished (not yet read), Working and
 Idle, each marked Status: they follow what each agent is doing, are never offered
 in Tag As or the tag filters, and can't be deleted; move them among your tags to
 change the order of the groups, by dragging a handle or clicking it for Move Up,
-Move Down and Move to top. On the phone, Settings > Sidebar & Sessions > Session
+Move Down and Move to top. On the phone, Settings > Sessions > Session
 Tags reorders the same list (drag a handle or tap it); adding, renaming and
 deleting tags stays on the computer. The tags themselves are stored and chosen
 exactly as before. The mobile app shows the same tags. `ghostex tag-session <selector> <tag>` accepts a
@@ -1964,7 +1964,7 @@ instead of waiting in vain (exit 1 still means it was not cleared). It is refuse
 with nothing typed, while the session works, waits on you (a permission prompt, a
 question, a Needs you to-do), has queued messages or unsent text in its input box.
 You and any agent on this computer can clear any session (an agent not its own),
-and each clear is in the security log (Settings > Security) with who did it. A
+and each clear is in the security log (Settings > Permissions) with who did it. A
 message one agent sends another is still never run as a command.
 Fork (More in a session's right-click menu or its chat box's ⋯ menu) opens the new
 session beside the original and switches to it. It starts as
@@ -2019,7 +2019,7 @@ first, and repeats send only turns added since the last Bring back:
   the sidebar's menu) sleeps many at once and shows CPU and RAM per session. Clean RAM
   copies a diagnosis prompt; paste it into an agent session to reduce RAM use.
   Sleeping sidebar sessions keep their normal title color and show a dimmer
-  last-active time on the right; turn on Settings > Sidebar & Sessions > Sleeping Sessions > Dim sleeping
+  last-active time on the right; turn on Settings > Sidebar > Power User Flags > Dim sleeping
   sessions to fade the whole row instead (`dimSleepingSessions`). Dim inactive projects
   (`dimInactiveProjects`, next to it, off by default) fades the header of a project whose
   sessions are all asleep or closed, none working and none waiting on you (a project with no
@@ -2033,7 +2033,7 @@ first, and repeats send only turns added since the last Bring back:
   wake the session. With
   Keep sleeping tabs asleep until clicked turned off, those wake right away
   (`clickToWakeSleepingSessions`). To stop a sidebar click from waking a
-  sleeping session, turn off Settings > Sidebar & Sessions > Sleeping Sessions > Wake sleeping sessions when
+  sleeping session, turn off Settings > Sessions > Sleeping Sessions > Wake sleeping sessions when
   selected: the click then opens the session with its Resume button, and it
   wakes only when you click the pane or press a key
   (`wakeSleepingSessionsOnSelect`).
@@ -6248,7 +6248,9 @@ Permissions** (under Agents & accounts):
   agent's own skip flag have no delete check.
 
 Pairing a phone or computer, Easy Connect, Collab shares and private secret
-cards always ask, whatever the level (Settings > Security). Under the level
+cards always ask, whatever the level; how you approve them (one click, or Touch
+ID or your password first) and the security log are at the bottom of the same
+page, under **Approvals for this computer** (see Security log). Under the level
 cards are **Delete commands** (the switch and the supervisor model, changed in
 Settings > Autopilot > Advanced), **Everyday auto-approvals** (Trust project and
 worktree folders, Switch from plan mode to edit mode, Open preview pages in the
@@ -7068,7 +7070,7 @@ without showing it, then sends the test note.
 
 The bot passes your answers on with `ghostex agents send --as-user <ref>`:
 the message arrives in the agent's chat as yours, labelled "Sent via Grok Bot"
-(from your own terminal, "Sent from the terminal"), and Settings > Security's
+(from your own terminal, "Sent from the terminal"), and Settings > Permissions'
 log records it once the message went through. `--as-user` is refused inside a
 Ghostex session (on a Mac, also from a command an agent started there and then
 detached), and Ghostex never labels a message sent with an agent's own session
@@ -7599,7 +7601,7 @@ agents, a connection from either side is enough.
   says "<phone> is connected"; click Done, or Connect another phone. If the
   window is closed, the same question shows as a notice, and in Settings >
   Remote at the top of the device list; phones already paired can approve too.
-  Approve is one click unless Settings > Security's Approve with is set to
+  Approve is one click unless Settings > Permissions' Approve with is set to
   Touch ID or password. When it works, the phone opens your sessions
   with "Connected to" the computer on top. When it doesn't, the phone stays on
   a screen that says why (nobody approved in time, the code was used up, the
@@ -7783,7 +7785,7 @@ agents, a connection from either side is enough.
   words" with three words; A's terminal then prints "<B> wants to connect. Its
   words: a b c". While A has neither the Ghostex app nor a paired phone, it asks
   "Do they match the words on that computer? Approve it? [y/N]"; if the words
-  are the same on both, type y (n turns it down); with Settings > Security >
+  are the same on both, type y (n turns it down); with Settings > Permissions >
   Approve with set to Touch ID or password, y first asks Touch ID,
   Windows Hello or the system password on A (on a Linux server with no screen
   or polkit agent it can't, says so, and leaves the request waiting). Once A has an owner (the
@@ -8576,19 +8578,19 @@ terminal in any terminal; the ids are the box's own, from `ghostex cloud show`),
 
 ## Ghostex Collab (share a chat through a link)
 
-Ghostex Collab shares one chat with someone through a link that opens it in their browser: no app, no account. Collab is an extension: the Ghostex you download doesn't contain it until you install it. Install it in Settings > Extensions (Built-in, Sharing, Collab, Install); installing downloads the Collab component. Until then, Share in a chat's header (and the phone's Share pill) opens a popover that says Collab isn't installed, with Install right there: it shows the download's progress and then Ready to share. Don't show Share in that popover hides Share until you install Collab (Settings > Extensions, Collab, Show Share in chats brings it back). Settings > Collab appears once it is installed. Uninstall, in Settings > Extensions or Settings > Collab, never asks: it ends every share and removes Collab from the computer. When an app update brings a newer Collab, Settings > Updates and the Updates menu offer it. Then press Share in a chat's header (on the phone, the Share pill above the chat box) and Create link: the popover's band turns to Live and shows the link (`https://share.ghostex.dev/s/…/#…`) and an eight-digit code to give with it, each with Copy. Before Create link, the Link lasts chip picks how long this link lives (and becomes the default for new links). The person who opens the link types their name and the code, and then follows the chat live (the agent's replies, tool rows and cards as you see them) and can write in it and paste pictures; everyone in the chat sees who is watching and who is typing. You get a notification when someone joins, and the popover lists who is watching, with Remove.
+Ghostex Collab shares one chat with someone through a link that opens it in their browser: no app, no account. Collab is an extension: the Ghostex you download doesn't contain it until you install it. Install it in Settings > Extensions (Built-in, Sharing, Collab, Install); installing downloads the Collab component. Until then, Share in a chat's header (and the phone's Share pill) opens a popover that says Collab isn't installed, with Install right there: it shows the download's progress and then Ready to share. Don't show Share in that popover hides Share until you install Collab (Settings > Extensions, Collab, Show Share in chats brings it back). Settings > Shared Chats appears once it is installed. Uninstall, in Settings > Extensions or Settings > Shared Chats, never asks: it ends every share and removes Collab from the computer. When an app update brings a newer Collab, Settings > Updates and the Updates menu offer it. Then press Share in a chat's header (on the phone, the Share pill above the chat box) and Create link: the popover's band turns to Live and shows the link (`https://share.ghostex.dev/s/…/#…`) and an eight-digit code to give with it, each with Copy. Before Create link, the Link lasts chip picks how long this link lives (and becomes the default for new links). The person who opens the link types their name and the code, and then follows the chat live (the agent's replies, tool rows and cards as you see them) and can write in it and paste pictures; everyone in the chat sees who is watching and who is typing. You get a notification when someone joins, and the popover lists who is watching, with Remove.
 
-Your own Create link, Show (to see a link and code again later) and turning on Send for a chat just happen. When an agent asks for one of these, an Approve card shows first, on your computer and your phone, and nothing happens until you click Approve (with Settings > Security's switch on, Touch ID, Windows Hello or your password first). Each guest message in Ask me waits for your Send. Turning Collab off, Stop sharing, Remove and Decline never ask.
+Your own Create link, Show (to see a link and code again later) and turning on Send for a chat just happen. When an agent asks for one of these, an Approve card shows first, on your computer and your phone, and nothing happens until you click Approve (with Settings > Permissions' switch on, Touch ID, Windows Hello or your password first). Each guest message in Ask me waits for your Send. Turning Collab off, Stop sharing, Remove and Decline never ask.
 
 What their message does is up to you, per chat, under Guest messages in the Share popover: Ask me (the default) holds it as a "Message from <name>" row in the list above your chat box, with their whole message as plain text (Show N more lines for a long one), Decline, Edit (puts it in your chat box to change and send yourself) and Send (click the row for its pictures and any form answers); while they type, "<name> is typing…" shows inside your chat box; Send, turned on for one chat, passes their messages straight to the agent; View only turns their chat box off. A guest's message always reaches the agent labelled with their name. A guest can answer the agent's questions (its forms, quick picks and Live pages); their answers go to the chat the same way their messages do, so under Ask me they wait for you too. A guest can never answer permission prompts, stop the agent, change its model, or see any other chat, file, terminal or setting: Ghostex only lets their link reach that one chat, and only the pictures, pages and HTML files that chat shows or that they sent themselves; any other file stays on your computer.
 
-A link ends after an hour by default (Settings > Collab, or the Link lasts chip in the Share popover, sets 1 hour, 4 hours, 24 hours or Until I stop it for new links). Until I stop it makes a link that never runs out, and the popover says it stays live until you stop it. Stop sharing ends a link at once (it asks first and names who gets disconnected), as does deleting the chat; sharing again makes a new link. When a guest's message waits for you, the popover says so and Review next to their name takes you to its card above the chat box. A guest always needs the code. Remove next to a guest's name closes their page and keeps that browser out of the chat. Settings > Collab also sets Your name (what guests see for you), what new shares start with (Ask me or View only, and how long the link lasts), lists every chat shared right now with Stop sharing and Stop all, and keeps the Guest messages log: every message guests sent and what you did with it, and who joined, left or was removed. Uninstalling Collab ends every share. The phone has the same Share sheet, cards and Settings › Collab for each computer. The chat runs on your computer, so a guest can only follow it while your computer is on and Ghostex is running.
+A link ends after an hour by default (Settings > Shared Chats, or the Link lasts chip in the Share popover, sets 1 hour, 4 hours, 24 hours or Until I stop it for new links). Until I stop it makes a link that never runs out, and the popover says it stays live until you stop it. Stop sharing ends a link at once (it asks first and names who gets disconnected), as does deleting the chat; sharing again makes a new link. When a guest's message waits for you, the popover says so and Review next to their name takes you to its card above the chat box. A guest always needs the code. Remove next to a guest's name closes their page and keeps that browser out of the chat. Settings > Collab also sets Your name (what guests see for you), what new shares start with (Ask me or View only, and how long the link lasts), lists every chat shared right now with Stop sharing and Stop all, and keeps the Guest messages log: every message guests sent and what you did with it, and who joined, left or was removed. Uninstalling Collab ends every share. The phone has the same Share sheet, cards and Settings › Collab for each computer. The chat runs on your computer, so a guest can only follow it while your computer is on and Ghostex is running.
 
-The link's traffic goes through Ghostex's share relay, locked end to end with the key after the `#` in the link, so the relay can't read the chat. The relay also serves the page your guest opens, and that page reads the key, so each Ghostex version trusts one exact page: before sharing, Ghostex downloads the page from the relay and checks every file against the version it was built with, and again every hour; if the relay serves anything else, sharing pauses and Settings > Collab says why. The page also checks its own code before it runs. What this can't prove is the page one guest's browser got: a relay that served the right page to your computer and a changed one to a guest would not be caught. The relay's address can't be changed from Ghostex's settings or API.
+The link's traffic goes through Ghostex's share relay, locked end to end with the key after the `#` in the link, so the relay can't read the chat. The relay also serves the page your guest opens, and that page reads the key, so each Ghostex version trusts one exact page: before sharing, Ghostex downloads the page from the relay and checks every file against the version it was built with, and again every hour; if the relay serves anything else, sharing pauses and Settings > Shared Chats says why. The page also checks its own code before it runs. What this can't prove is the page one guest's browser got: a relay that served the right page to your computer and a changed one to a guest would not be caught. The relay's address can't be changed from Ghostex's settings or API.
 
-## Sharing (Live pages and local ports)
+## Share Links (Live pages and local ports)
 
-Ghostex lets you share a Live page or a local development port through a public HTTPS link straight from your computer, using a built-in OpenTunnel tunnel (blind end-to-end TLS: the relay only routes by TLS hostname and never sees HTTP plaintext or cookies). Open **Settings > Sharing** (under Connections, beside Remote, Sync and Collab) to turn Sharing on or off, set a custom self-hosted OpenTunnel relay URL (`OPENTUNNEL_API`), choose the default link expiry (1 hour, 24 hours, 7 days, or Until stopped; default 24 hours) and whether new links ask for a 6-digit passcode (off by default), and manage active share links with Copy, Stop, and Stop all. Turning Sharing off stops every active share link immediately.
+Ghostex lets you share a Live page or a local development port through a public HTTPS link straight from your computer, using a built-in OpenTunnel tunnel (blind end-to-end TLS: the relay only routes by TLS hostname and never sees HTTP plaintext or cookies). Open **Settings > Share Links** (under Connections, beside Remote, Sync and Shared Chats) to turn sharing on or off, set a custom self-hosted OpenTunnel relay URL (`OPENTUNNEL_API`), choose the default link expiry (1 hour, 24 hours, 7 days, or Until stopped; default 24 hours) and whether new links ask for a 6-digit passcode (off by default), and manage active share links with Copy, Stop, and Stop all. Turning Sharing off stops every active share link immediately.
 
 To share a Live page, open its **⋯** menu in the floating page window (or on the phone, the page card's or page sheet's **⋯** menu) and choose **Share link…**, or press **Share** on the Live page card in chat. Pick an expiry and optional passcode, then press **Create share link**. On the desktop the popover closes right away and a **Creating share link** row shows at the bottom of the sidebar while the link is made; when it is ready a **Share link ready** notice offers **Copy link** (and shows the passcode, if any), and if it could not be made the row says why on hover, with **Retry** and **Dismiss**. Opening the popover again shows the active link with Copy and Stop sharing. Export page stays right alongside it whenever you want a downloadable standalone HTML file instead. Anyone with a shared Live page link can view the page and answer its open questions directly in their browser: they enter their name once (required) and send their answers, which arrive back in the posting session labeled with their name and clearly marked to the agent as outside input. The page also pings in your Inbox with **Answered by <name>**, and you can still answer or override the questions yourself at any time. Multiple visitors can each submit their own labeled answers.
 
@@ -8598,11 +8600,11 @@ To share a local server port, open **Dev servers** on desktop (or **Pages & port
 
 Ghostex Apps lets you ask an agent for an app, a dashboard, a tracker or a presentation you will keep: the agent builds it as one HTML file, with an icon it draws, and the chat shows it as a card that opens it like a Live page. Unlike a Live page, an app keeps its address and its saved data when the agent updates it (the agent publishes the same file again and you get its newest version), and it is never deleted on its own. It is a Beta built-in extension, off by default: turn it on in Settings > Extensions (Built-in, Ghostex Apps). Only you can turn it on, and while it is off agents are not told about it, `ghostex app` only says it is off, and apps don't open; your apps and their data are kept. An app starts like a web page: it can show things and keep its own data on your computer, and nothing else. Anything more, such as sending a message to the chat that made it, it has to name in its file, and it can only use it once you allow it. Agents read how to build one with `ghostex app guide`, publish with `ghostex app show <app.html>`, and list them with `ghostex app list`. Settings key: `ghostexAppsEnabled`.
 
-## Security log (Settings > Security)
+## Security log (Settings > Permissions)
 
-Ghostex keeps a security log of every sensitive action on your computer: pairing a phone (and failed pairing attempts), showing a pairing code, Easy Connect changes (on or off, its allow-list, ports and relay), sharing a chat in Collab or changing how a share works, letting a connected computer's agents in, Autopilot answering an approval or being allowed to do more, adding a GBot, turning a GBot's Bot API on or off or giving it a new key, and a playbook, skill or agent command arriving by settings sync. Each entry says what happened, who asked (this computer's app or an agent, naming the session it says it runs in, a paired phone, another computer, Autopilot), when, and how it ended. An approval request also gets a line for how it ended: approved (and whether in the Ghostex app, on a paired phone or with the CLI), expired, replaced by a newer request, or withdrawn because the session that asked was closed; these lines stay in the log and don't ring the bell. Each one also shows in the notification bell and as a notification on your paired phones, so you see it when it happens; clicking it opens Settings > Security.
+Ghostex keeps a security log of every sensitive action on your computer: pairing a phone (and failed pairing attempts), showing a pairing code, Easy Connect changes (on or off, its allow-list, ports and relay), sharing a chat in Collab or changing how a share works, letting a connected computer's agents in, Autopilot answering an approval or being allowed to do more, adding a GBot, turning a GBot's Bot API on or off or giving it a new key, and a playbook, skill or agent command arriving by settings sync. Each entry says what happened, who asked (this computer's app or an agent, naming the session it says it runs in, a paired phone, another computer, Autopilot), when, and how it ended. An approval request also gets a line for how it ended: approved (and whether in the Ghostex app, on a paired phone or with the CLI), expired, replaced by a newer request, or withdrawn because the session that asked was closed; these lines stay in the log and don't ring the bell. Each one also shows in the notification bell and as a notification on your paired phones, so you see it when it happens; clicking it opens Settings > Permissions.
 
-Settings > Security has three parts. Approvals: Approve with, One click or Touch ID or password (see Approvals below). What still asks: the short list of what asks for an Approve on this computer, with the line that everything else works without asking and your own clicks never ask. Log: a "Security log" row that says how many entries there are and whether the log is intact; click it to unfold the log, newest first, and again to fold it. It starts folded, and a security row in the bell opens it unfolded. Every entry is chained to the one before it, so if something edits or removes an entry after Ghostex wrote it, the page says "The security log was changed" and where, even while the log is folded. `ghostex security log` shows the same list in a terminal (`--last <n>`, `--json`) and exits with code 2 when the log was changed.
+Below what agents may do, Settings > Permissions has the security parts (they were a Security page before; `ghostex settings open --tab security` still opens them). Approvals for this computer: Approve with, One click or Touch ID or password (see Approvals below). What still asks: the short list of what asks for an Approve on this computer, with the line that everything else works without asking and your own clicks never ask. Ghostex in permission prompts (macOS and Windows, see below). Security log: a "Security log" row that says how many entries there are and whether the log is intact; click it to unfold the log, newest first, and again to fold it. It starts folded, and a security row in the bell opens it unfolded. Every entry is chained to the one before it, so if something edits or removes an entry after Ghostex wrote it, the page says "The security log was changed" and where, even while the log is folded. `ghostex security log` shows the same list in a terminal (`--last <n>`, `--json`) and exits with code 2 when the log was changed.
 
 Settings that are account or pairing state, or hold a key or token (the Remote and Accounts pages), aren't written through `ghostex settings` or `ghostex actions`: change them in Settings. Easy Connect serves only SSH and Ghostex itself, never other ports. Private file links never open keys (such as `~/.ssh`), Ghostex's own data, or a project's hidden files like `.env`.
 
@@ -8612,11 +8614,11 @@ After updating to 11.1, Ghostex shows a one-time notice: Ghostex went through a 
 
 macOS and Windows ask about two of Ghostex's helpers by name. **Ghostex Server** is Ghostex's background service: it opens your project folders and serves your phone and other computers, so macOS may ask whether it can read Documents, Desktop or Downloads or reach your local network, and Windows Firewall may ask to let it accept connections. **Ghostex Sessions** keeps your terminals and agents running, even while the app is closed. On a Mac, anything run in a session (an agent, a script, a browser) asks through it, so macOS names Ghostex Sessions when that program wants a folder, the local network, another app (App Management) or anything else; allow it when you expect that program to need it. Both are signed by Ghostex's developer and show the Ghostex icon on a Mac. On Windows they are gxserver.exe and wmx.exe, described as Ghostex Server and Ghostex Sessions; ghostex.exe, the command line, is the same program as gxserver.exe.
 
-Rows named zmx or gxserver in System Settings > Privacy & Security are left over from Ghostex before 10.46, when the helpers became these two apps; they can be removed. Keep Awake (closed lid) and Remote Login (pairing over SSH) ask for an administrator password in a dialog that names Ghostex, with a line saying what it is for. Settings > Security has the same explanation under Ghostex in permission prompts.
+Rows named zmx or gxserver in System Settings > Privacy & Security are left over from Ghostex before 10.46, when the helpers became these two apps; they can be removed. Keep Awake (closed lid) and Remote Login (pairing over SSH) ask for an administrator password in a dialog that names Ghostex, with a line saying what it is for. Settings > Permissions has the same explanation under Ghostex in permission prompts.
 
 ## Approvals (only at the door)
 
-Ghostex asks only when something could let someone new in, and then with one Approve / Deny card: a new phone or computer asking to pair (compare the three words it shows), each message a Collab guest sends in Ask me mode, and, when an agent asks, turning on Easy Connect (once), letting a device into it, making a Collab share or showing its link again, and turning on Send for a share. Your own clicks in Ghostex never ask. Everything else just works, for you and your agents: connecting your computers, every setting, GBots, Autopilot, Cloud Boxes, teams, extensions, secret providers and starting an agent with Full permissions. Agents can't approve a card or answer a secret request. The card opens in the middle of the Ghostex window on your computer, saying who asked and on which computer. It works from the keyboard: it opens with Deny selected and Tab and Shift+Tab move between Deny and Approve; Enter or Space presses Deny when it is selected but never approves, and only Cmd+Enter (Ctrl+Enter on Windows and Linux) or a click on Approve approves. Escape denies a card with three words to compare (a phone or computer asking to pair or link); on any other card Escape, Close or the corner X put it aside behind an "Approvals waiting" pill in the work area header. A card from a computer you added under Settings > Remote can be approved right where you are. On the phone, open the computer in Machines, then Approvals. When a phone or computer asks to pair with a computer, or another computer asks to link its agents with it (`ghostex computers add`), the phones paired with that computer also get a notification in fixed words that name only that computer ("A device asks to pair with M7-Desktop" or "A computer asks to link with M7-Desktop", then "Waiting for your approval"), never the asking device's own name or its words; a phone pairing over SSH sends none; tapping it opens that computer's Approvals on the phone, where you compare the words and approve, and the notification itself never approves. A computer that asks to link back waits on its own Approvals, so approve that one on a phone or Ghostex app that owns it. Approve is one click; to require Touch ID or your Mac password (Windows Hello or your Windows password, your password on Linux, Face ID or your fingerprint on the phone) first, set Settings > Security > Approve with to Touch ID or password (Windows Hello or password on Windows, Password on Linux; on the phone: "Require Face ID to approve" on the computer's page under Machines); it applies to every device that approves for that computer. A request waits 10 minutes, also across a restart of Ghostex or the computer's gxserver, and an approval is good for that one change only. When the same phone or agent asks again for the same thing, the newer request replaces the waiting one and its card shows instead (check its words, then approve); a card whose request ran out of time says so ("This request expired. Ask again from the phone.").
+Ghostex asks only when something could let someone new in, and then with one Approve / Deny card: a new phone or computer asking to pair (compare the three words it shows), each message a Collab guest sends in Ask me mode, and, when an agent asks, turning on Easy Connect (once), letting a device into it, making a Collab share or showing its link again, and turning on Send for a share. Your own clicks in Ghostex never ask. Everything else just works, for you and your agents: connecting your computers, every setting, GBots, Autopilot, Cloud Boxes, teams, extensions, secret providers and starting an agent with Full permissions. Agents can't approve a card or answer a secret request. The card opens in the middle of the Ghostex window on your computer, saying who asked and on which computer. It works from the keyboard: it opens with Deny selected and Tab and Shift+Tab move between Deny and Approve; Enter or Space presses Deny when it is selected but never approves, and only Cmd+Enter (Ctrl+Enter on Windows and Linux) or a click on Approve approves. Escape denies a card with three words to compare (a phone or computer asking to pair or link); on any other card Escape, Close or the corner X put it aside behind an "Approvals waiting" pill in the work area header. A card from a computer you added under Settings > Remote can be approved right where you are. On the phone, open the computer in Machines, then Approvals. When a phone or computer asks to pair with a computer, or another computer asks to link its agents with it (`ghostex computers add`), the phones paired with that computer also get a notification in fixed words that name only that computer ("A device asks to pair with M7-Desktop" or "A computer asks to link with M7-Desktop", then "Waiting for your approval"), never the asking device's own name or its words; a phone pairing over SSH sends none; tapping it opens that computer's Approvals on the phone, where you compare the words and approve, and the notification itself never approves. A computer that asks to link back waits on its own Approvals, so approve that one on a phone or Ghostex app that owns it. Approve is one click; to require Touch ID or your Mac password (Windows Hello or your Windows password, your password on Linux, Face ID or your fingerprint on the phone) first, set Settings > Permissions > Approve with to Touch ID or password (Windows Hello or password on Windows, Password on Linux; on the phone: "Require Face ID to approve" on the computer's page under Machines); it applies to every device that approves for that computer. A request waits 10 minutes, also across a restart of Ghostex or the computer's gxserver, and an approval is good for that one change only. When the same phone or agent asks again for the same thing, the newer request replaces the waiting one and its card shows instead (check its words, then approve); a card whose request ran out of time says so ("This request expired. Ask again from the phone.").
 
 Older Ghostex apps and phones keep working with a computer on this version: their Touch ID or Face ID approvals count as a plain Approve. A computer still on an older Ghostex keeps asking for Touch ID or Face ID to approve, as before.
 
@@ -9125,7 +9127,7 @@ and the Project sidebar lists them among the project's own sessions, each with
 the worktree's branch on a small line under its title. Right-click such a session for Rename
 Worktree and Delete Worktree, or use the project's ⋯ menu, whose Delete
 Worktree lists the project's worktrees. To give each worktree its own entry
-under its project instead, set Settings > Sidebar & Sessions > Power User Flags >
+under its project instead, set Settings > Sessions > Power User Flags >
 Worktree sessions to Own project (`worktreeSessionsInProject`; In their repository by
 default); the phone follows it, and nothing is lost either way. The Unified
 sidebar always lists worktree sessions under their repository. Worktrees can be
@@ -9536,10 +9538,10 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
 
 - The **Extensions** group on the Settings icon rail, just above About at the
   bottom, lists the Extensions page first and then the add-on pages: Workspaces,
-  Cloud Boxes, Connectors, Actions, Open In, Beads, OS Integration and
+  Cloud Boxes, Connectors, Actions, Open In, Beads, Default Apps and
   Debugging, each only while it is shown. Debugging is a built-in extension, on
   by default, with its switch in the Extensions page's Built-in tab; Connectors
-  and OS Integration are experimental, off by default, with switches in its
+  and Default Apps are experimental, off by default, with switches in its
   Experimental tab (`connectorsHidden`, `osIntegrationHidden`,
   `debuggingHidden`). **Experience > Advanced** never hides a page: it only shows
   or hides the Power User Flags inside pages. A search lists only the pages that
@@ -9572,7 +9574,7 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   that; an update always shows the list again, and permissions you removed stay
   removed when it updates.
   Experimental holds features that are still early, each off until you turn it
-  on: GBots (beta), Read aloud, Connectors, OS Integration, Keep Awake
+  on: GBots (beta), Read aloud, Connectors, Default Apps, Keep Awake
   (macOS), All Automations, Terminal shaders (macOS), Faster rendering and Tool call
   lines. They replace the single
   Enable Experimental Features switch; anyone who had it on keeps each of these

@@ -56,7 +56,6 @@ pub fn pages(platform: Platform) -> Vec<Page> {
         sync::page(),
         sharing::page(),
         secrets::page(),
-        security::page(),
         workspaces::page(),
         connectors::page(),
         dictation::page(),

@@ -1,4 +1,4 @@
-//! The owner's calls (`/api/collab`, from Settings › Collab, the chat's Share popover and the
+//! The owner's calls (`/api/collab`, from Settings › Shared Chats, the chat's Share popover and the
 //! phone), forwarded by gxserver:
 //! - `op: "read"` (default): the choices, the relay, the guest page check (`guestPage`) and every
 //!   share with its mode, expiry and viewers. Never a link or a code.

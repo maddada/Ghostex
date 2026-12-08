@@ -1,11 +1,11 @@
-//! Settings > Collab (Ghostex Collab): Your name, what a new share starts with, and the chats
+//! Settings > Shared Chats (Ghostex Collab; id `collab`): Your name, what a new share starts with, and the chats
 //! shared right now with Stop sharing. Everything here is the Collab component's (`/api/collab`,
 //! server/collab/src/owner.rs, through gxserver), read when the page opens, every 5 seconds while
 //! it is the open page, and after each change. The page shows only while Collab is installed
 //! (Settings > Extensions installs it, with the owner's approval); Uninstall is here too.
 //!
 //! CDXC:Collab 2026-11-07 DECISION:
-//! User (Q1610): "we need a page in settings called "Collab" and we need to call this feature Ghostex Collab": the global switch (off by default), the defaults a new share starts with (24-hour expiry, a code the guest types, approve each message) and the list of active shares.
+//! User (Q1610): "we need a page in settings called "Collab" and we need to call this feature Ghostex Collab": the global switch (off by default), the defaults a new share starts with (24-hour expiry, a code the guest types, approve each message) and the list of active shares. The page has been called Shared Chats since 2026-12-08 (CDXC:Settings in settings_modal/model.rs `title`); the feature is still Ghostex Collab.
 //!
 //! CDXC:Collab 2026-11-08 DECISION:
 //! User (#495): a link lasts an hour by default and a day at most, a code is always asked, and Send is never a default (it is turned on per chat, with approval).
@@ -310,7 +310,7 @@ impl CollabTab {
             uninstall,
             cx,
         )];
-        // CDXC:Collab 2026-11-07 DECISION: the coordinator, for the user: a "Your name" field in Settings > Collab; empty, guests see this computer's user name.
+        // CDXC:Collab 2026-11-07 DECISION: the coordinator, for the user: a "Your name" field in Settings > Shared Chats; empty, guests see this computer's user name.
         let config = self.config();
         let name = config["ownerName"].as_str().unwrap_or_default().to_string();
         let placeholder = config["ownerDisplayName"]

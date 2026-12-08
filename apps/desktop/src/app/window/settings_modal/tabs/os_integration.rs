@@ -1,4 +1,4 @@
-//! The OS Integration page (packages/core-ui/settings-modal/tabs/os-integration.tsx (deleted 2026-10-01)), shown only
+//! The Default Apps page (id `osIntegration`; packages/core-ui/settings-modal/tabs/os-integration.tsx (deleted 2026-10-01)), shown only
 //! while its switch in Settings > Extensions > Experimental is on: the default-app buttons, the CLI examples, and the file and
 //! link handler diagnostics (`requestOSIntegrationStatus` / `setOSIntegrationDefaults`, answered
 //! with an `osIntegrationStatus` payload).

@@ -326,7 +326,7 @@ pub(crate) enum GpuiAppToastAction {
         /// That computer's name as the notice shows it; `None` for this computer.
         computer: Option<String>,
         /// Approve asks for Touch ID, Windows Hello or the password first (that computer's
-        /// Settings > Security switch, or a gxserver from before plain approvals).
+        /// Settings > Permissions switch, or a gxserver from before plain approvals).
         require_presence: bool,
     },
     /// "Let <this computer> manage <that computer>" on a connected computer's approval notice this

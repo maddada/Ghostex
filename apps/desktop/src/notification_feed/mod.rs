@@ -150,7 +150,7 @@ pub(crate) enum GpuiNotificationFeedKind {
     /// Ghostex used an expiring banked reset on its own (an account row).
     ResetRedeemed,
     /// A sensitive action recorded in the security log (server/src/audit/notify.rs): opens
-    /// Settings > Security.
+    /// Settings > Permissions.
     Security,
 }
 

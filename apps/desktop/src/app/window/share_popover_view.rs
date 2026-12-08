@@ -52,7 +52,7 @@ pub(crate) const MODES: [(&str, &str); 3] = [
     ("view", "View only"),
 ];
 
-/// How long a new link lasts (the chip before Create link, and Settings > Collab).
+/// How long a new link lasts (the chip before Create link, and Settings > Shared Chats).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Lifetime {
     Hour,

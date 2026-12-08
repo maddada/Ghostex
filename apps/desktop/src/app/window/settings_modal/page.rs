@@ -51,16 +51,9 @@ impl PageBlock {
 /// Space above the page title, below the search field.
 const HEADER_TOP: f32 = 20.0;
 
-/// The page's intro: the catalog's line, and on Security a sentence about its log (the fold at the
-/// bottom of the page, CDXC:Security 2026-12-06 in tabs/security.rs).
+/// The page's intro: the catalog's line.
 fn page_intro(tab: SettingsTabId) -> Option<String> {
-    let intro = ghostex_settings_catalog::page_intro(tab.id())?.to_string();
-    if tab == SettingsTabId::Security {
-        return Some(format!(
-            "{intro} Below, the log of what was asked and approved, and whether anyone changed it."
-        ));
-    }
-    Some(intro)
+    ghostex_settings_catalog::page_intro(tab.id()).map(str::to_string)
 }
 
 /// The page's title with its one-line intro under it (`ghostex_settings_catalog::page_intro`),
