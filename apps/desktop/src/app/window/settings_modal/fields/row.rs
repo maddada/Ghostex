@@ -64,9 +64,10 @@ pub(crate) struct RowSpec {
     /// The modified asterisk sits right after the label instead of hanging in the gutter to its
     /// left, where an icon tile would crowd it (the Theme page's rows and their sub-rows).
     pub(crate) marker_after_label: bool,
-    /// A short muted line under the label that says why the saved choice can't be used (the
-    /// Title Generation Agent's switched-off agent, CDXC:SessionTitles 2026-12-08 in
-    /// tabs/agents/config.rs). Unlike `subtitle`, it shows on the row, not in the tooltip.
+    /// A short muted line under the label about the setting's state on this computer: a switched-off
+    /// Title Generation Agent (CDXC:SessionTitles 2026-12-08 in tabs/agents/config.rs), what Use
+    /// VS Code settings linked (CDXC:CodeEditor 2026-12-08 in tabs/general/chat_tools.rs). Unlike
+    /// `subtitle`, it shows on the row, not in the tooltip.
     pub(crate) hint: Option<SharedString>,
 }
 
@@ -527,9 +528,9 @@ fn setting_row_bound(
                     .child(from),
             )
     });
-    // CDXC:SessionTitles 2026-12-08 DECISION: the user picked the mockup that shows a switched-off
-    // title agent's hint on the row itself, a second exception to the 2026-09-09 rule of no
-    // subtitle text.
+    // CDXC:Settings 2026-12-08 DECISION: the user picked mockups that show a hint on the row itself
+    // (a switched-off title agent; what Use VS Code settings linked), a second exception to the
+    // 2026-09-09 rule of no subtitle text.
     let hint = spec.hint.clone().map(|hint| {
         div()
             .min_w_0()

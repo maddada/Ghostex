@@ -818,21 +818,14 @@ impl SourceCodeServerRuntimeSettings {
             .get("codeServerUseVscodeInsidersUserConfig")
             .and_then(serde_json::Value::as_bool)
             .unwrap_or(false);
-        let app_name = if use_vscode_insiders_user_config {
-            "Code - Insiders"
-        } else {
-            "Code"
-        };
-        #[cfg(windows)]
-        let config_root = std::env::var_os("APPDATA")
-            .map(std::path::PathBuf::from)
-            .unwrap_or_else(|| home_dir().join("AppData/Roaming"));
-        #[cfg(not(windows))]
-        let config_root = home_dir().join("Library/Application Support");
         Self {
             link_vscode_user_config,
             use_vscode_insiders_user_config,
-            vscode_user_config_dir: gpui_path_string(&config_root.join(format!("{app_name}/User"))),
+            vscode_user_config_dir: gpui_path_string(
+                &ghostex_paths::vscode_user_config::vscode_user_config_dir(
+                    use_vscode_insiders_user_config,
+                ),
+            ),
         }
     }
 

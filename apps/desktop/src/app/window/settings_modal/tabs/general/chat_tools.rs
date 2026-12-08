@@ -479,6 +479,39 @@ fn dev_servers_section(
     .map(|section| PageBlock::section("terminalDevServers", section))
 }
 
+/// The line under Use VS Code settings: what the code view links from this computer's VS Code,
+/// or that VS Code isn't here. None in a browser, which can't look at this computer's files.
+///
+/// CDXC:CodeEditor 2026-12-08 DECISION: the user picked "Show what was linked under the switch":
+/// one line under Use VS Code settings says what came over from VS Code, or "VS Code not found on
+/// this computer". The linked line ends with "No sign-in needed.": the switch reads this
+/// computer's own VS Code files, and the code view has VS Code Settings Sync turned off, so
+/// signing in inside it changes nothing.
+#[cfg(not(ghostex_web))]
+fn vscode_link_hint(insiders: bool) -> Option<String> {
+    use ghostex_paths::vscode_user_config::{
+        linked_vscode_user_config_entries, vscode_user_config_dir,
+    };
+    let app = if insiders {
+        "VS Code Insiders"
+    } else {
+        "VS Code"
+    };
+    // A copy with its own Ghostex home links nothing (`linked_vscode_user_config_dir`).
+    if std::env::var_os("GHOSTEX_HOME")
+        .is_some_and(|home| !home.is_empty() && std::path::Path::new(&home).is_absolute())
+    {
+        return Some("Not linked: this copy of Ghostex keeps its own editor settings.".to_string());
+    }
+    let words = linked_vscode_user_config_entries(&vscode_user_config_dir(insiders));
+    let list = match words.as_slice() {
+        [] => return Some(format!("{app} not found on this computer.")),
+        [only] => (*only).to_string(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    };
+    Some(format!("Linked: {list} from {app}. No sign-in needed."))
+}
+
 fn editor_section(
     page: &mut GeneralTab,
     g: &GeneralCx,
@@ -491,8 +524,17 @@ fn editor_section(
     let mut rows: Vec<AnyElement> = Vec::new();
     // CDXC:CodeEditor 2026-06-08-20:12: these two rows have no reset.
     if g.visible(s, "codeServerLinkVscodeUserConfig") {
-        let spec = RowSpec::new("Use VS Code settings")
+        let mut spec = RowSpec::new("Use VS Code settings")
             .description("Use local VS Code settings instead of the bundled editor defaults.");
+        if g.values.bool("codeServerLinkVscodeUserConfig") {
+            #[cfg(not(ghostex_web))]
+            let hint = vscode_link_hint(g.values.bool("codeServerUseVscodeInsidersUserConfig"));
+            #[cfg(ghostex_web)]
+            let hint: Option<String> = None;
+            if let Some(hint) = hint {
+                spec = spec.hint(hint);
+            }
+        }
         rows.push(super::super::super::fields::toggle_field_with(
             &g.p,
             "codeServerLinkVscodeUserConfig",
