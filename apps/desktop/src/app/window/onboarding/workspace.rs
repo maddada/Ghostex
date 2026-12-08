@@ -331,7 +331,7 @@ impl GpuiOnboardingWindow {
                     s,
                     row,
                     row_key,
-                    interact::Ring::new(14.0, 1.0),
+                    interact::Ring::new(super::primitives::ONBOARDING_RADIUS_PANEL, 1.0),
                     interact::Keys::EnterSpace,
                     cx,
                     move |this, _, cx| {
@@ -588,7 +588,7 @@ impl GpuiOnboardingWindow {
             s,
             row,
             row_key,
-            interact::Ring::new(14.0, 1.0),
+            interact::Ring::new(super::primitives::ONBOARDING_RADIUS_PANEL, 1.0),
             interact::Keys::EnterSpace,
             cx,
             move |this, _, cx| flip(this, cx),
@@ -683,7 +683,7 @@ impl GpuiOnboardingWindow {
             s,
             row,
             row_key,
-            interact::Ring::new(14.0, 1.0),
+            interact::Ring::new(super::primitives::ONBOARDING_RADIUS_PANEL, 1.0),
             interact::Keys::EnterSpace,
             cx,
             |this, _, cx| {
@@ -792,7 +792,10 @@ impl GpuiOnboardingWindow {
                 s,
                 element,
                 id,
-                interact::Ring::new(8.0, if preview_only { 1.0 } else { 0.0 }),
+                interact::Ring::new(
+                    super::primitives::ONBOARDING_RADIUS_SMALL,
+                    if preview_only { 1.0 } else { 0.0 },
+                ),
                 interact::Keys::EnterSpace,
                 cx,
                 move |this, _, cx| {
@@ -892,7 +895,7 @@ impl GpuiOnboardingWindow {
                             s,
                             icon_button(s, "ws-new-agent", "plus", 16.0),
                             "ws-new-agent",
-                            interact::Ring::new(7.0, 0.0),
+                            interact::Ring::new(super::primitives::ONBOARDING_RADIUS_SMALL, 0.0),
                             interact::Keys::EnterSpace,
                             cx,
                             |this, _, cx| this.show_toast("New agent session", cx),
@@ -1056,7 +1059,7 @@ impl GpuiOnboardingWindow {
                                 .cursor_pointer()
                                 .child(item),
                             key,
-                            interact::Ring::new(7.0, 0.0),
+                            interact::Ring::new(super::primitives::ONBOARDING_RADIUS_SMALL, 0.0),
                             interact::Keys::EnterSpace,
                             cx,
                             move |this, _, cx| {

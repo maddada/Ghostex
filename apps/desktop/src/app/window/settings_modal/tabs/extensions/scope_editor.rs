@@ -701,13 +701,7 @@ impl ExtensionsTab {
                 p.surface
             }))
             .when(open, |this| {
-                this.shadow(vec![gpui::BoxShadow {
-                    color: hsla(css_fade(ring, 0.2)),
-                    offset: gpui::point(px(0.0), px(0.0)),
-                    blur_radius: px(0.0),
-                    spread_radius: px(3.0),
-                    inset: false,
-                }])
+                this.shadow(crate::app::window::native_modal_kit::ui_focus_ring(ring))
             })
             .when(!open, |this| {
                 this.hover(move |this| this.border_color(hsla(hover_border)))

@@ -297,7 +297,7 @@ impl GpuiOnboardingWindow {
                                 .child(icon(s, "arrowR", 13.0, 1.6, brightness(hex(0xf1f1f1), bright)))
                                 .children(cursor),
                             "ws-site-button",
-                            interact::Ring::new(7.0, 1.0),
+                            interact::Ring::new(super::primitives::ONBOARDING_RADIUS_SMALL, 1.0),
                             interact::Keys::EnterSpace,
                             cx,
                             |this, _, cx| {
@@ -436,7 +436,7 @@ impl GpuiOnboardingWindow {
                                     }
                                 }),
                             key,
-                            interact::Ring::new(7.0, 1.0),
+                            interact::Ring::new(super::primitives::ONBOARDING_RADIUS_SMALL, 1.0),
                             interact::Keys::EnterSpace,
                             cx,
                             |this, _, cx| {
@@ -892,7 +892,7 @@ impl GpuiOnboardingWindow {
                         .child(icon(s, "plus", 14.0, 1.6, hex(0xc9d0dc)))
                         .child(ghostex_i18n::tr("New automation")),
                     "ws-new-automation",
-                    interact::Ring::new(8.0, 1.0),
+                    interact::Ring::new(super::primitives::ONBOARDING_RADIUS_SMALL, 1.0),
                     interact::Keys::EnterSpace,
                     cx,
                     |this, _, cx| this.show_toast("New automation", cx),

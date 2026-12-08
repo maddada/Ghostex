@@ -291,22 +291,36 @@ impl FocusState {
     }
 }
 
-/// `:focus-visible { outline: 2px solid rgba(150, 150, 150, 0.8); outline-offset: 2px }`.
+/// The app's one focus ring (`ui_focus_ring`, the chat box's): a line in the ring colour on the
+/// control's edge and 3 px of it at 20% just outside, drawn as its own element so it works on
+/// controls with a see-through fill.
+///
+/// CDXC:DesignSystem 2026-12-09 DECISION: User picked "Focus rings" on the UI consistency page;
+/// onboarding's 2px grey outline 2px away becomes the ring the rest of the app wears.
 pub(crate) fn focus_ring(s: S, ring: Ring) -> AnyElement {
-    let out = 4.0 + ring.border;
+    let color = (150, 150, 150);
+    let width = crate::app::window::native_modal_kit::UI_FOCUS_RING_WIDTH;
+    let alpha = crate::app::window::native_modal_kit::UI_FOCUS_RING_ALPHA;
+    let edge = |out: f32, line: f32, a: f32| {
+        div()
+            .absolute()
+            .top(s.px(-out))
+            .left(s.px(-out))
+            .right(s.px(-out))
+            .bottom(s.px(-out))
+            .rounded(s.px(if ring.radius > 0.0 {
+                ring.radius + (out - ring.border).max(0.0)
+            } else {
+                0.0
+            }))
+            .border(s.px(line))
+            .border_color(rgba(color.0, color.1, color.2, a))
+    };
     div()
         .absolute()
-        .top(s.px(-out))
-        .left(s.px(-out))
-        .right(s.px(-out))
-        .bottom(s.px(-out))
-        .rounded(s.px(if ring.radius > 0.0 {
-            ring.radius + 4.0
-        } else {
-            0.0
-        }))
-        .border(s.px(2.0))
-        .border_color(rgba(150, 150, 150, 0.8))
+        .inset_0()
+        .child(edge(ring.border + width, width, alpha))
+        .child(edge(ring.border, 1.0, 1.0))
         .into_any_element()
 }
 

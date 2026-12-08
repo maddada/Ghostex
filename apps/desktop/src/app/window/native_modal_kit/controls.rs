@@ -307,15 +307,7 @@ pub(crate) trait SwitchRowExt:
         };
         row.focusable()
             .tab_stop(true)
-            .focus_visible(move |this| {
-                this.bg(hsla(wash)).shadow(vec![gpui::BoxShadow {
-                    color: hsla(ring),
-                    offset: gpui::point(px(0.0), px(0.0)),
-                    blur_radius: px(0.0),
-                    spread_radius: px(2.0),
-                    inset: true,
-                }])
-            })
+            .focus_visible(move |this| this.bg(hsla(wash)).shadow(super::ui_focus_ring_inset(ring)))
             .on_key_down(|event: &gpui::KeyDownEvent, _window, cx| {
                 if matches!(event.keystroke.key.as_str(), "enter" | "space")
                     && !event.keystroke.modifiers.modified()
@@ -514,17 +506,15 @@ fn modal_action_button_bound(
             }
         })
         .when_some(focus.filter(|_| !disabled), |this, (focus, _)| {
-            // The ring stays on the edge (the border plus an inset line): an outer shadow shows
-            // through the neutral fill, which made a focused Deny look like the primary button.
+            // CDXC:DesignSystem 2026-12-09 DECISION: User picked "Focus rings" on the UI consistency
+            // page: a focused button wears the one ring (3 px of the ring colour at 20% plus a border
+            // in it), inside the edge because the neutral fill is see-through. It shows only after
+            // keyboard use (`focus_visible`), so the Deny a dialog focuses when it opens is not
+            // outlined, which is what made it look like the primary button.
             let ring = p.focus_border;
-            this.track_focus(&focus).focus(move |this| {
-                this.border_color(hsla(ring)).shadow(vec![gpui::BoxShadow {
-                    color: hsla(ring),
-                    offset: gpui::point(px(0.0), px(0.0)),
-                    blur_radius: px(0.0),
-                    spread_radius: px(1.0),
-                    inset: true,
-                }])
+            this.track_focus(&focus).focus_visible(move |this| {
+                this.border_color(hsla(ring))
+                    .shadow(super::ui_focus_ring_inset(ring))
             })
         })
         .children(leading)
@@ -697,6 +687,11 @@ pub(crate) fn modal_text_input(
         .rounded(px(MODAL_RADIUS_CONTROL))
         .border_1()
         .border_color(hsla(if focused { p.focus_border } else { p.hairline }))
+        .when(focused, |this| {
+            this.shadow(crate::app::window::native_modal_kit::ui_focus_ring(
+                p.focus_border,
+            ))
+        })
         .bg(hsla(p.raised))
         .when(disabled, |this| this.opacity(0.5))
         .child(
@@ -759,6 +754,11 @@ pub(crate) fn modal_text_area_with_paste(
         .rounded(px(MODAL_RADIUS_CONTROL))
         .border_1()
         .border_color(hsla(if focused { p.focus_border } else { p.hairline }))
+        .when(focused, |this| {
+            this.shadow(crate::app::window::native_modal_kit::ui_focus_ring(
+                p.focus_border,
+            ))
+        })
         .bg(hsla(p.raised))
         .when(disabled, |this| this.opacity(0.5))
         .child(

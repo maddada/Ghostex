@@ -182,6 +182,12 @@ fn field_frame(
         .rounded(px(CONTROL_RADIUS))
         .border_1()
         .border_color(if focused { p.border_strong } else { p.border })
+        // The app's one focus ring (CDXC:DesignSystem 2026-12-09 on `UI_HOVER_WASH_ALPHA`).
+        .when(focused, |this| {
+            this.shadow(crate::app::window::native_modal_kit::ui_focus_ring(
+                p.border_strong.into(),
+            ))
+        })
         .bg(p.control)
         .child(div().flex_1().min_w_0().h_full().child(field))
         .into_any_element()

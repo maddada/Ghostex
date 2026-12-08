@@ -49,3 +49,16 @@ pub(crate) fn ui_focus_ring(ring: Rgba) -> Vec<BoxShadow> {
         inset: false,
     }]
 }
+
+/// [`ui_focus_ring`] drawn just inside the edge, for a control whose fill is see-through (a
+/// neutral button, a switch row with no fill): an outer ring is a solid shape under the whole box,
+/// so it would show through such a fill as a tint instead of reading as a ring.
+pub(crate) fn ui_focus_ring_inset(ring: Rgba) -> Vec<BoxShadow> {
+    vec![BoxShadow {
+        color: super::rgba_of(ring, UI_FOCUS_RING_ALPHA).into(),
+        offset: point(px(0.0), px(0.0)),
+        blur_radius: px(0.0),
+        spread_radius: px(UI_FOCUS_RING_WIDTH),
+        inset: true,
+    }]
+}

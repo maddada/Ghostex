@@ -419,13 +419,7 @@ pub(crate) fn searchable_dropdown_shell<V: 'static>(
         .border_color(hsla(if filter_focused { ring } else { input_border }))
         .bg(hsla(input_background))
         .when(filter_focused, |this| {
-            this.shadow(vec![gpui::BoxShadow {
-                color: hsla(rgba_of(ring, 0.2)),
-                offset: point(px(0.0), px(0.0)),
-                blur_radius: px(0.0),
-                spread_radius: px(3.0),
-                inset: false,
-            }])
+            this.shadow(crate::app::window::native_modal_kit::ui_focus_ring(ring))
         })
         .child(
             div().flex_1().min_w_0().child(

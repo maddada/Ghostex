@@ -112,6 +112,11 @@ pub(crate) fn modal_text_area_skinned(
         } else {
             skin.border
         }))
+        .when(focused, |this| {
+            this.shadow(crate::app::window::native_modal_kit::ui_focus_ring(
+                skin.focus_border,
+            ))
+        })
         .bg(hsla(skin.background))
         .when(disabled, |this| this.opacity(0.5))
         .child(
@@ -160,6 +165,11 @@ pub(crate) fn modal_text_input_skinned(
         } else {
             skin.border
         }))
+        .when(focused, |this| {
+            this.shadow(crate::app::window::native_modal_kit::ui_focus_ring(
+                skin.focus_border,
+            ))
+        })
         .bg(hsla(skin.background))
         .child(
             div().flex_1().min_w_0().child(

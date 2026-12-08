@@ -552,13 +552,7 @@ pub(crate) fn modal_filter_field(light: bool, surface: gpui::Rgba, focused: bool
         .border_color(hsla(if focused { ring } else { input_border }))
         .bg(hsla(input_background))
         .when(focused, |this| {
-            this.shadow(vec![gpui::BoxShadow {
-                color: hsla(rgba_of(ring, 0.2)),
-                offset: point(px(0.0), px(0.0)),
-                blur_radius: px(0.0),
-                spread_radius: px(3.0),
-                inset: false,
-            }])
+            this.shadow(crate::app::window::native_modal_kit::ui_focus_ring(ring))
         })
 }
 

@@ -433,7 +433,7 @@ impl GpuiOnboardingWindow {
                 )
                 .child(analytics_switch),
             "onboarding-analytics-strip",
-            interact::Ring::new(12.0, 1.0),
+            interact::Ring::new(super::primitives::ONBOARDING_RADIUS_PANEL, 1.0),
             interact::Keys::EnterSpace,
             cx,
             |this, _, cx| this.toggle_analytics(cx),
@@ -1037,7 +1037,7 @@ impl GpuiOnboardingWindow {
                     s,
                     swatch,
                     key,
-                    interact::Ring::new(8.0, 0.0),
+                    interact::Ring::new(super::primitives::ONBOARDING_RADIUS_SMALL, 0.0),
                     interact::Keys::EnterSpace,
                     cx,
                     move |this, _, cx| {
@@ -1339,7 +1339,7 @@ impl GpuiOnboardingWindow {
                         .child(framed)
                         .child(caption),
                     key,
-                    interact::Ring::new(8.0, 0.0),
+                    interact::Ring::new(super::primitives::ONBOARDING_RADIUS_SMALL, 0.0),
                     interact::Keys::EnterSpace,
                     cx,
                     move |this, _, cx| {

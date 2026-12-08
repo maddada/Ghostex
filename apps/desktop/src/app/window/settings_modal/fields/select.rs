@@ -272,6 +272,11 @@ fn settings_select_shared<V: SettingsPage>(
         } else {
             p.hairline
         }))
+        .when(focused, |this| {
+            this.shadow(crate::app::window::native_modal_kit::ui_focus_ring(
+                p.focus_border,
+            ))
+        })
         .bg(hsla(p.raised))
         .text_size(px(14.0))
         .line_height(px(20.0))

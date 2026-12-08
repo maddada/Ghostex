@@ -349,7 +349,7 @@ impl GpuiOnboardingWindow {
                         s,
                         row,
                         key,
-                        interact::Ring::new(11.0, 0.0),
+                        interact::Ring::new(super::primitives::ONBOARDING_RADIUS_PANEL, 0.0),
                         interact::Keys::EnterSpace,
                         cx,
                         move |this, _, cx| {

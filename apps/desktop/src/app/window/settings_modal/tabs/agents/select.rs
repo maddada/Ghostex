@@ -593,13 +593,7 @@ impl AgentsTab {
                 .border_1()
                 .border_color(hsla(if input_focused { p.ring } else { p.hairline }))
                 .when(input_focused, |this| {
-                    this.shadow(vec![gpui::BoxShadow {
-                        color: hsla(css_fade(p.ring, 0.2)),
-                        offset: point(px(0.0), px(0.0)),
-                        blur_radius: px(0.0),
-                        spread_radius: px(3.0),
-                        inset: false,
-                    }])
+                    this.shadow(crate::app::window::native_modal_kit::ui_focus_ring(p.ring))
                 })
                 .bg(hsla(p.foreground_alpha(0.045)))
                 .child(

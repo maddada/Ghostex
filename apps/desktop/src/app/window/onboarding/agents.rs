@@ -518,7 +518,7 @@ impl GpuiOnboardingWindow {
                 s,
                 row,
                 key,
-                interact::Ring::new(14.0, 1.0),
+                interact::Ring::new(super::primitives::ONBOARDING_RADIUS_PANEL, 1.0),
                 interact::Keys::Space,
                 cx,
                 move |this, _, cx| this.pick_default(agent_id.clone(), cx),
@@ -622,7 +622,7 @@ impl GpuiOnboardingWindow {
                 s,
                 other_row,
                 "agents-other",
-                interact::Ring::new(14.0, 1.0),
+                interact::Ring::new(super::primitives::ONBOARDING_RADIUS_PANEL, 1.0),
                 interact::Keys::EnterSpace,
                 cx,
                 |this, _, cx| this.open_install_guide(cx),
@@ -685,7 +685,7 @@ impl GpuiOnboardingWindow {
                 s,
                 integration_row,
                 "agents-integration",
-                interact::Ring::new(14.0, 1.0),
+                interact::Ring::new(super::primitives::ONBOARDING_RADIUS_PANEL, 1.0),
                 interact::Keys::EnterSpace,
                 cx,
                 |this, _, cx| {
@@ -735,7 +735,7 @@ impl GpuiOnboardingWindow {
                             false,
                         ),
                         "agents-copy-connect-details",
-                        interact::Ring::new(8.0, 1.0),
+                        interact::Ring::new(super::primitives::ONBOARDING_RADIUS_SMALL, 1.0),
                         interact::Keys::EnterSpace,
                         cx,
                         move |this, _, cx| {
@@ -749,7 +749,7 @@ impl GpuiOnboardingWindow {
                         s,
                         ghost(s, "agents-retry-connect", "Try again", 15.5, false),
                         "agents-retry-connect",
-                        interact::Ring::new(8.0, 1.0),
+                        interact::Ring::new(super::primitives::ONBOARDING_RADIUS_SMALL, 1.0),
                         interact::Keys::EnterSpace,
                         cx,
                         |this, _, cx| {
@@ -857,7 +857,7 @@ impl GpuiOnboardingWindow {
                                 13.0,
                             ),
                             key,
-                            interact::Ring::new(8.0, 0.0),
+                            interact::Ring::new(super::primitives::ONBOARDING_RADIUS_SMALL, 0.0),
                             interact::Keys::EnterSpace,
                             cx,
                             move |this, _, cx| {
@@ -1035,7 +1035,7 @@ impl GpuiOnboardingWindow {
                         Tooltip::new(format!("Add {directory} to your PATH")).build(window, cx)
                     }),
                     id,
-                    interact::Ring::new(9.0, 1.0),
+                    interact::Ring::new(super::primitives::ONBOARDING_RADIUS_PANEL, 1.0),
                     interact::Keys::EnterSpace,
                     cx,
                     move |this, _, cx| this.cli_add_to_path(&key, cx),
@@ -1065,7 +1065,7 @@ impl GpuiOnboardingWindow {
                     s,
                     button,
                     id,
-                    interact::Ring::new(9.0, 1.0),
+                    interact::Ring::new(super::primitives::ONBOARDING_RADIUS_PANEL, 1.0),
                     interact::Keys::EnterSpace,
                     cx,
                     move |this, _, cx| this.cli_install(&key, cx),
@@ -1082,7 +1082,7 @@ impl GpuiOnboardingWindow {
                             .h(s.px(30.0))
                             .px(s.px(4.0)),
                         id,
-                        interact::Ring::new(7.0, 0.0),
+                        interact::Ring::new(super::primitives::ONBOARDING_RADIUS_SMALL, 0.0),
                         interact::Keys::EnterSpace,
                         cx,
                         move |this, _, cx| {

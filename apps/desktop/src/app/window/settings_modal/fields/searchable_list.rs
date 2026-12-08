@@ -306,6 +306,11 @@ fn search_row<V: 'static>(
                 } else {
                     input_border
                 }))
+                .when(focused, |this| {
+                    this.shadow(crate::app::window::native_modal_kit::ui_focus_ring(
+                        focused_border,
+                    ))
+                })
                 .bg(hsla(input_fill))
                 .child(
                     div().flex_1().min_w_0().pl(px(10.0)).child(
