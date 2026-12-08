@@ -156,6 +156,10 @@ pub(crate) struct StatusNote {
     /// That answer's message while it is still on its way to the agent (suggestion_answers.rs).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) answer_delivery: Option<AnswerDelivery>,
+    /// The coordinator's work item a `Done:` status reports (`W6`), so its card's Copy reference
+    /// and Reference in chat point at it. Additive: an older gxserver drops it.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub(crate) item: String,
 }
 
 impl StatusNote {
@@ -751,6 +755,7 @@ pub(crate) fn frame_value(record: &NeedsYouRecord) -> Value {
                 ("seenAt", &note.seen_at),
                 ("kind", &note.kind),
                 ("answer", &note.answer),
+                ("item", &note.item),
             ] {
                 if !words.is_empty() {
                     value[key] = json!(words);
@@ -760,6 +765,11 @@ pub(crate) fn frame_value(record: &NeedsYouRecord) -> Value {
             // card offers them; an older one never says so and its card keeps Seen.
             if note.is_suggestion() && note.seen_at.is_empty() {
                 value["answerable"] = json!(true);
+            }
+            // This gxserver takes a Reply on any unseen status (`op: "reply"`,
+            // suggestion_answers.rs), so every status card offers Reply; an older one never says so.
+            if note.seen_at.is_empty() {
+                value["replyable"] = json!(true);
             }
             value
         }).collect::<Vec<_>>(),

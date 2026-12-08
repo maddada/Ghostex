@@ -2817,7 +2817,7 @@ fn questions_mention(
 /// What a Reply box calls the thing it answers (`reply.name`): a page's or form's title, or a
 /// question's own words, as plain text (no leading tag, a Markdown link as its text), cut with …
 /// past 60 characters. The user reads it; the agent gets the tags instead.
-fn reply_name(words: &str) -> String {
+pub(crate) fn reply_name(words: &str) -> String {
     let words = crate::transcript::open_questions::strip_leading_tag(words.trim());
     let plain = crate::questions::form_links::plain_words(words).replace(['*', '`'], "");
     let plain = plain.split_whitespace().collect::<Vec<_>>().join(" ");

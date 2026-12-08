@@ -810,6 +810,7 @@ pub(crate) fn add_auto_status_note(
     detail: &str,
     thread: &str,
     kind: &str,
+    item: &str,
 ) -> Option<String> {
     let trimmed = title.split_whitespace().collect::<Vec<_>>().join(" ");
     if trimmed.is_empty() {
@@ -849,6 +850,13 @@ pub(crate) fn add_auto_status_note(
             kind,
         )
         .ok()?;
+    if let Some(added) = record
+        .statuses
+        .iter_mut()
+        .find(|existing| existing.id == note.id)
+    {
+        added.item = item.trim().to_string();
+    }
     store::write(db, project_id, session_id, &record).ok()?;
     changed(state, db, repository, project_id, session_id, &record);
     Some(note.id)
