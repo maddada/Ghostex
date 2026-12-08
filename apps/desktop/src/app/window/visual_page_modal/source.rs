@@ -13,10 +13,18 @@ use super::{GpuiVisualPageModalWindow, VisualPageModalCommand};
 use crate::app::gx_store::gx_rpc;
 use gpui::Context;
 use serde_json::json;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// How often the open window asks whether the page's file changed.
 const SOURCE_CHECK_EVERY: Duration = Duration::from_secs(2);
+/// How often a hidden page (a pill in the chat's pills bar) asks, only to learn whether it was
+/// answered elsewhere and how many of its questions are; shown again, it asks on the next turn.
+///
+/// CDXC:SessionChat 2026-12-08 WHY:
+/// Every hidden page asked every 2 s, so a few pills kept gxserver reading page records, question
+/// counts and the database all day for a refresh button nobody could see. The phone's hidden pages
+/// ask as often (apps/mobile/app/src/chat/native/cards/hiddenPages.ts `STATUS_AGAIN_MS`).
+const HIDDEN_SOURCE_CHECK_EVERY: Duration = Duration::from_secs(10);
 
 /// The page saves its draft synchronously (the page API's `__flush`), then reloads. The page
 /// dropped the `gx-floating=1` it was opened with from its address (the page bootstrap in
@@ -59,12 +67,20 @@ impl GpuiVisualPageModalWindow {
         let remote = self.remote.clone();
         self._source_watch = Some(cx.spawn(async move |this, cx| {
             let mut first = true;
+            let mut last_asked: Option<Instant> = None;
             loop {
                 // The first ask goes out at once, so the ⋯ menu knows the page's session (Snooze)
                 // as soon as the window is open.
                 if !std::mem::replace(&mut first, false) {
                     cx.background_executor().timer(SOURCE_CHECK_EVERY).await;
                 }
+                let Ok(hidden) = this.read_with(cx, |this, _| this.hidden) else {
+                    return;
+                };
+                if hidden && last_asked.is_some_and(|at| at.elapsed() < HIDDEN_SOURCE_CHECK_EVERY) {
+                    continue;
+                }
+                last_asked = Some(Instant::now());
                 let status = gx_rpc(
                     remote.clone(),
                     "/api/readVisualPageSource",

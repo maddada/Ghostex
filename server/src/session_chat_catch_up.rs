@@ -204,7 +204,8 @@ async fn catch_up(state: &AppState, body: &Value) -> Result<Value, DomainStateEr
     // The job names its own account (the session's, else the default); see `one_shot_command` in accounts/launch.rs.
     let account_command =
         crate::accounts::launch::one_shot_command(state, &agent, &command, Some(&session));
-    let stdin_command = stdin_title_generation_command(&agent, &account_command);
+    let pick = crate::server::title_generation::title_model_pick_from_settings(&settings, &agent);
+    let stdin_command = stdin_title_generation_command(&agent, &account_command, &pick);
     let budget = if stdin_command.is_some() {
         STDIN_BUDGET_CHARS
     } else {
@@ -231,6 +232,7 @@ async fn catch_up(state: &AppState, body: &Value) -> Result<Value, DomainStateEr
             argument_title_generation_command(
                 &agent,
                 &account_command,
+                &pick,
                 &quote_prompt_argument(&prompt),
             )
             .ok_or_else(|| {

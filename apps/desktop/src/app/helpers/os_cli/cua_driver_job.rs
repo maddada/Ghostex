@@ -19,9 +19,9 @@ pub(crate) fn gpui_cua_driver_install_plan() -> String {
     if cfg!(target_os = "windows") {
         "Runs Fast Computer & Browser Use's official installer from cua.ai (irm https://cua.ai/driver/install.ps1 | iex) in the background. Windows shows one administrator prompt to let Fast Computer & Browser Use start with Windows; you can decline it.".to_string()
     } else if cfg!(target_os = "macos") {
-        "Runs Fast Computer & Browser Use's official installer from cua.ai (curl -fsSL https://cua.ai/driver/install.sh | bash) in the background; it puts CuaDriver.app in /Applications and starts it. No password needed; macOS then asks you to allow Accessibility and Screen Recording.".to_string()
+        "Runs Fast Computer & Browser Use's official installer from cua.ai (curl -fsSL https://cua.ai/driver/install.sh | bash) in the background; it puts CuaDriver.app in /Applications and starts it, without adding it to your agents' own settings. No password needed. Cua Driver then opens its own setup window, where you allow Accessibility and Screen Recording.".to_string()
     } else {
-        "Runs Fast Computer & Browser Use's official installer from cua.ai (curl -fsSL https://cua.ai/driver/install.sh | bash) in the background. No password needed.".to_string()
+        "Runs Fast Computer & Browser Use's official installer from cua.ai (curl -fsSL https://cua.ai/driver/install.sh | bash) in the background, without adding it to your agents' own settings. No password needed.".to_string()
     }
 }
 

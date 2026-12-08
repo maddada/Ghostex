@@ -191,7 +191,12 @@ mod tests {
             "claude"
         );
         assert_eq!(
-            argument_title_generation_command("antigravity", "agy", "'x'"),
+            argument_title_generation_command(
+                "antigravity",
+                "agy",
+                &crate::server::title_generation::TitleModelPick::default(),
+                "'x'"
+            ),
             None
         );
     }
