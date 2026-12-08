@@ -41,13 +41,11 @@ pub(crate) struct BrowserTabLend {
     pub(crate) agent_icon: Option<&'static str>,
 }
 
-/// A session the menu offers: running, on this computer.
+/// A session the menu offers: a running coordinator or main session of the tab's project.
 #[derive(Clone, Debug)]
 struct LendCandidate {
     agent_ref: String,
     title: String,
-    project_name: String,
-    same_project: bool,
     agent_icon: Option<&'static str>,
 }
 
@@ -96,19 +94,45 @@ impl GhostexGpuiApp {
             && self.browser_pane_target_id(pane_id, cx).is_some()
     }
 
-    /// The running sessions on this computer, the tab's own project first, then the most recently
-    /// active.
+    /// The running coordinator and main sessions of the tab's own project on this computer, the
+    /// most recently active first: never a coordinator's thread or a lead's worker.
+    ///
+    /// CDXC:Browser 2026-12-09 DECISION:
+    /// User (W114, on PR #1470): "please only show the name of coordinator or main sessions of the same project the tab is part of. dont show worker sessions also." Supersedes the 2026-12-08 list of every running session on this computer.
     fn browser_lend_candidates(&self, project_id: &str) -> Vec<LendCandidate> {
         let home = crate::app::gx_chat::session_directory::home_server();
         if home.is_empty() {
             return Vec::new();
         }
         let prefix = format!("{home}:");
+        // A worker: a coordinator's thread (also one whose coordinator is on another computer) or
+        // a session reporting to a lead. A coordinator that is also a thread stays.
+        let workers: std::collections::HashSet<String> = self
+            .gx_store
+            .core
+            .presentation()
+            .loaded(&ghostex_gx_core::MachineId::Local)
+            .map(|loaded| {
+                loaded
+                    .server_sessions()
+                    .filter(|session| {
+                        session.project_id == project_id
+                            && session.coordinator_role.as_deref() != Some("coordinator")
+                            && (session.coordinator_role.as_deref() == Some("thread")
+                                || session.started_by_coordinator
+                                || session.lead_session_id.is_some())
+                    })
+                    .map(|session| session.session_id.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
         let (_, sessions) = crate::app::gx_chat::session_directory::current();
         let mut candidates: Vec<(String, LendCandidate)> = sessions
             .iter()
             .filter(|session| {
                 session.global_ref.starts_with(&prefix)
+                    && session.project_id == project_id
+                    && !workers.contains(&session.session_id)
                     && !session.offline
                     && session.lifecycle_state == "running"
             })
@@ -122,19 +146,12 @@ impl GhostexGpuiApp {
                         } else {
                             session.title.clone()
                         },
-                        project_name: session.project_name.clone(),
-                        same_project: session.project_id == project_id,
                         agent_icon: gpui_sidebar_agent_icon(Some(session.agent_id.as_str())),
                     },
                 )
             })
             .collect();
-        candidates.sort_by(|(left_at, left), (right_at, right)| {
-            right
-                .same_project
-                .cmp(&left.same_project)
-                .then_with(|| right_at.cmp(left_at))
-        });
+        candidates.sort_by(|(left_at, _), (right_at, _)| right_at.cmp(left_at));
         candidates
             .into_iter()
             .map(|(_, candidate)| candidate)
@@ -142,8 +159,8 @@ impl GhostexGpuiApp {
             .collect()
     }
 
-    /// The Lend to Agent menu: the running sessions on this computer, the one using this tab
-    /// ticked.
+    /// The Lend to Agent menu: the project's running coordinator and main sessions, the one using
+    /// this tab ticked.
     pub(crate) fn show_browser_lend_menu(
         &mut self,
         pane_id: BrowserPaneId,
@@ -161,12 +178,11 @@ impl GhostexGpuiApp {
         let app = cx.entity().downgrade();
         let mut menu = GpuiContextMenu::new();
         if candidates.is_empty() {
-            menu = menu.menu_with_callback("No running agents on this computer", true, |_, _| {});
+            menu = menu.menu_with_callback("No running agents in this project", true, |_, _| {});
         }
         for candidate in candidates {
             let checked = current.as_deref() == Some(candidate.agent_ref.as_str());
             let icon = candidate.agent_icon.and_then(workspace_tab_agent_icon_path);
-            let subtitle = (!candidate.same_project).then(|| candidate.project_name.clone());
             let app = app.clone();
             let chosen = candidate.clone();
             menu = menu.menu_with_icon_check_callback(
@@ -180,9 +196,6 @@ impl GhostexGpuiApp {
                     });
                 },
             );
-            if let Some(subtitle) = subtitle {
-                menu = menu.subtitle(subtitle);
-            }
         }
         menu.toggle_below(trigger_bounds, window, cx);
     }

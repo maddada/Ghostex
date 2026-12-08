@@ -5,7 +5,7 @@
 //! back ends the agent's open DevTools sockets to the tab.
 //!
 //! CDXC:Browser 2026-12-08 DECISION:
-//! User (W400, picked "Lend this tab to an agent"): a Lend to Agent button in the Browser toolbar picks one running session on this computer; that agent drives this exact tab, with the user's logins, and the tab says which agent is using it until the user takes it back. Only the user lends: these two routes take the app's own calls (the local listener, never a session's token, a paired phone, another computer or an extension), and the lend itself exists only in the app, which no agent can write to. The agent is told the page id in a message, since it otherwise picks the page it used last.
+//! User (W400, picked "Lend this tab to an agent"): a Lend to Agent button in the Browser toolbar picks one running coordinator or main session of the tab's project (W114, 2026-12-09: "dont show worker sessions"; the agent is told the tab in a chat message naming its page id for Embedded Browser Use); that agent drives this exact tab, with the user's logins, and the tab says which agent is using it until the user takes it back. Only the user lends: these two routes take the app's own calls (the local listener, never a session's token, a paired phone, another computer or an extension), and the lend itself exists only in the app, which no agent can write to. The agent is told the page id in a message, since it otherwise picks the page it used last.
 //! SEE-ALSO: server/src/server/cef_devtools_scope.rs (`project_page_ids`, which asks the app with the agent's own session), server/src/ghostex_cli/browser_mcp/agent_pages.rs (a lent page is the one the tools drive).
 
 use std::sync::Arc;
@@ -90,7 +90,7 @@ fn lend_message(lend: &TabLend) -> String {
         format!(" ({})", lend.url)
     };
     format!(
-        "The user lent you {title}{address} in Ghostex's Browser. Your Ghostex browser tools (`ghostex browser mcp`) now drive this tab when you name no page; its page id is {page}. It is signed in as the user, so act only on what the user asks of you there. The user can take it back at any time, and then the tools stop reaching it.",
+        "The user lent you {title}{address} in Ghostex's Browser. Browser tab reference: page id {page}. Use it with Ghostex Embedded Browser Use (`ghostex browser --help`; `ghostex browser mcp --page {page}`, which also drives this tab when you name no page). It is signed in as the user, so act only on what the user asks of you there. The user can take it back at any time, and then the tools stop reaching it.",
         page = lend.page_id,
     )
 }
