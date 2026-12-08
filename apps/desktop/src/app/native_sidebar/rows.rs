@@ -13,7 +13,12 @@ impl GhostexGpuiApp {
     /// CDXC:Bots 2026-09-27 DECISION:
     /// User: New Session under a bot starts a session with that bot, the same launch as its "+", so it opens in chat or terminal per the agent-interface setting instead of a plain terminal.
     ///
-    /// The "New Session" row of a group with no sessions: a project's opens a terminal.
+    /// The "New Session" row of a group with no sessions: a project's starts the agent remembered
+    /// for it, the same one-click start as the New session button and its hotkey.
+    ///
+    /// CDXC:AgentLauncher 2026-12-08 WHY: the row opened a plain terminal, so with "Remember the
+    /// agent you pick" set it ignored the remembered agent every other start in the project used
+    /// (GitHub #1426). The phone's row matches (DrawerBlockView.tsx `PROJECT_EMPTY`).
     fn start_native_sidebar_empty_group_session(
         &mut self,
         group_id: &str,
@@ -26,10 +31,7 @@ impl GhostexGpuiApp {
                 cx,
             );
         } else {
-            self.dispatch_native_sidebar_command(
-                json!({"type": "createProjectTerminal", "groupId": group_id}),
-                cx,
-            );
+            self.start_new_agent_session_in_group(group_id.to_string(), cx);
         }
     }
 
