@@ -13,11 +13,12 @@ fn gpui_session_agent_icon_supports_history_title_generation(icon: Option<&str>)
     )
 }
 
-/// The Settings key that picks the agent Generate name runs (Settings › Agents › Title Generation Agent).
+/// The Settings key that picks the agent Generate name runs (Settings › Agents › Quick tasks model).
 const TITLE_GENERATION_AGENT_KEY: &str = "sessionTitleGenerationAgent";
 
-/// The name of the generator the dialog says it uses: the setting's option label, as Settings shows it.
-fn gpui_rename_session_generator_name() -> String {
+/// The name of the generator the dialog says it uses: the setting's option label, as Settings shows
+/// it; `None` while quick tasks are off.
+fn gpui_rename_session_generator_name() -> Option<String> {
     use ghostex_settings_catalog::{Platform, modules};
     let snapshot = crate::shared_settings::shared_sidebar_settings_snapshot();
     let agent = snapshot
@@ -31,8 +32,11 @@ fn gpui_rename_session_generator_name() -> String {
                 .map(str::to_string)
         })
         .unwrap_or_else(|| "claude".to_string());
+    if agent == "off" {
+        return None;
+    }
     if agent == "custom" {
-        return "your custom title command".to_string();
+        return Some("your custom title command".to_string());
     }
     let label = |wanted: &str| {
         modules::exports(modules::module::SETTINGS, Platform::current())
@@ -48,7 +52,7 @@ fn gpui_rename_session_generator_name() -> String {
     };
     // A pick that is no longer offered (Antigravity, Q5212) runs on the default, as gxserver's
     // `normalize_title_generation_agent` reads it.
-    label(&agent).or_else(|| label("claude")).unwrap_or(agent)
+    Some(label(&agent).or_else(|| label("claude")).unwrap_or(agent))
 }
 
 /// Asks this computer's gxserver for a name (`/api/previewSessionTitle`) without applying it.
@@ -150,7 +154,7 @@ impl GhostexGpuiApp {
                 self.release_native_app_modal_window(kind, cx);
                 self.open_app_modal_from_bridge(
                     serde_json::json!({
-                        "initialSearchQuery": "Title Generation Agent",
+                        "initialSearchQuery": "Quick tasks model",
                         "initialTab": "agents",
                         "modal": GpuiAppModalKind::Settings.modal_id(),
                         "type": "open",

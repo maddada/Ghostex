@@ -273,13 +273,19 @@ async fn catch_up(state: &AppState, body: &Value) -> Result<Value, DomainStateEr
     }))
 }
 
-/// The Title Generation Agent and its command: the setting first, then what the session was
+/// The Quick tasks model's agent and its command: the setting first, then what the session was
 /// created with; a session's own resolved command (a wrapper, a profile) is kept when it is for
 /// the same agent.
 pub(crate) fn summary_agent(
     settings: &Value,
     session: &Value,
 ) -> Result<(String, String), DomainStateError> {
+    if crate::server::title_generation::quick_tasks_off(settings) {
+        return Err(failure(
+            "quickTasksOff",
+            crate::server::title_generation::QUICK_TASKS_OFF_MESSAGE,
+        ));
+    }
     let session_agent = read_runtime_text(session, "firstPromptTitleGenerationAgent");
     let agent = normalize_title_generation_agent(
         settings
@@ -306,7 +312,7 @@ pub(crate) fn summary_agent(
     let command = read_title_generation_command(&runtime, &agent).map_err(|message| {
         failure(
             "agentUnavailable",
-            format!("{message} Set it under Settings > Agents > Title Generation Agent."),
+            format!("{message} Set it under Settings > Agents > Quick tasks model."),
         )
     })?;
     Ok(crate::server::title_generation::without_agy_title_command(
@@ -493,7 +499,7 @@ async fn run_agent(
     let missing = || {
         failure(
             "agentUnavailable",
-            format!("Catch Me Up uses {label} (`{binary}`), which isn't installed on this computer. Install it, or pick another Title Generation Agent in Settings > Agents."),
+            format!("Catch Me Up uses {label} (`{binary}`), which isn't installed on this computer. Install it, or pick another Quick tasks model in Settings > Agents."),
         )
     };
     let mut process = child.spawn().map_err(|_| missing())?;

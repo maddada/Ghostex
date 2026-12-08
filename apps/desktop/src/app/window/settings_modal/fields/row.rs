@@ -65,7 +65,7 @@ pub(crate) struct RowSpec {
     /// left, where an icon tile would crowd it (the Theme page's rows and their sub-rows).
     pub(crate) marker_after_label: bool,
     /// A short muted line under the label about the setting's state on this computer: a switched-off
-    /// Title Generation Agent (CDXC:SessionTitles 2026-12-08 in tabs/agents/config.rs), what Use
+    /// Quick tasks model (CDXC:SessionTitles 2026-12-08 in tabs/agents/config.rs), what Use
     /// VS Code settings linked (CDXC:CodeEditor 2026-12-08 in tabs/general/chat_tools.rs). Unlike
     /// `subtitle`, it shows on the row, not in the tooltip.
     pub(crate) hint: Option<SharedString>,

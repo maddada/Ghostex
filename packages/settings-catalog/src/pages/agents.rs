@@ -6,6 +6,7 @@ pub(crate) fn page() -> Page {
         id: "agents",
         title: "Agents",
         sections: vec![
+            agent_roles(),
             agent_list(),
             config(),
             agent_hooks(),
@@ -15,15 +16,29 @@ pub(crate) fn page() -> Page {
     }
 }
 
+/// The card at the top of Settings > Agents: which agent or model Ghostex uses for each job.
+///
+/// CDXC:Settings 2026-12-09 DECISION:
+/// User (Q975, option A "Top of Settings > Agents (Agent roles)"): the Quick tasks model, with Default Prompt Agent and Remember the agent you pick, moves out of the Defaults card below the agent list into an "Agent roles" card at the top of the page, so it shows without scrolling. Supersedes the 2026-10-06 order (agents first, Defaults below) for these three rows; the other Defaults rows stay below the agents.
+pub(crate) fn agent_roles() -> Section {
+    section(
+        "agentRoles",
+        "Agent roles",
+        vec![
+            row("defaultPromptAgent", "Default Prompt Agent", "Choose the agent used by Git helper prompts, project board Start Work, and the default worktree first-prompt selection."),
+            // CDXC:SessionTitles 2026-12-09 DECISION: User (Q973, "Quick tasks model"): the setting once called Title Generation Agent reads "Quick tasks model" everywhere a person reads it; its keys (`titleGenerationAgent`, `sessionTitleGeneration*`) stay so older apps keep working.
+            row("titleGenerationAgent", "Quick tasks model", "The agent, model and effort Ghostex uses for small background jobs: naming sessions, Generate name, Catch me up and untitled board items. Opens the same model picker as a new chat, with Off to stop them. Hover the info icon to see the exact command Ghostex sends.").options(SESSION_TITLE_GENERATION_AGENT_OPTIONS),
+            row("customTitleCommand", "Custom Title Command", "Run this command with the prompt on stdin. It should print only the answer."),
+            row("newSessionAgentScope", "Remember the agent you pick", "Which agent a project's new-session button (and New Agent Session) starts: the one you last picked in that project, in its Space, or one choice for every project. A project with no pick yet starts the agent you picked last.").options(NEW_SESSION_AGENT_SCOPE_OPTIONS),
+        ],
+    )
+}
+
 pub(crate) fn config() -> Section {
     section(
         "config",
         "Defaults",
         vec![
-            row("newSessionAgentScope", "Remember the agent you pick", "Which agent a project's new-session button (and New Agent Session) starts: the one you last picked in that project, in its Space, or one choice for every project. A project with no pick yet starts the agent you picked last.").options(NEW_SESSION_AGENT_SCOPE_OPTIONS),
-            row("defaultPromptAgent", "Default Prompt Agent", "Choose the agent used by Git helper prompts, project board Start Work, and the default worktree first-prompt selection."),
-            row("titleGenerationAgent", "Title Generation Agent", "The agent, model and effort Ghostex uses to name sessions, and for Generate Name, Catch me up and untitled board items. Opens the same model picker as a new chat. Hover the info icon to see the exact command Ghostex sends.").options(SESSION_TITLE_GENERATION_AGENT_OPTIONS),
-            row("customTitleCommand", "Custom Title Command", "Run this command with the title prompt on stdin. It should print only the title."),
             // CDXC:Settings 2026-11-11 DECISION in apps/desktop settings_modal/model.rs (`RailTier`, Q2511): Tell agents about Ghostex and Claude task list moved here from Chat; they set what an agent is told and given when it starts, not how the chat looks.
             // CDXC:AgentProviders 2026-11-20 SEE-ALSO: server/src/agents/codex_lean.rs, where the user's decision is.
             row("leanCodexWorkers", "Lean Codex workers", "Codex threads a coordinator starts, and Codex sessions another session starts to report to it, run without Codex's own computer use, browser use, image generation, apps and plugins, so each request is about 12% smaller and they start faster. Sessions you start yourself keep all of them. Applies to sessions started or resumed after you change it."),

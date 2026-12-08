@@ -1,6 +1,6 @@
-//! Settings > Agents' Title Generation Agent row: the new session's model picker
-//! (fields/model_picker.rs) over the agents Ghostex can run a title on, plus a "Custom command" row
-//! while the page's Power User Flags show (or it is the pick). gxserver projects the picker and
+//! Settings > Agents' Quick tasks model row: the new session's model picker
+//! (fields/model_picker.rs) over the agents Ghostex can run a quick task on, with an "Off" row and
+//! a "Custom command" row while the page's Power User Flags show (or it is the pick). gxserver projects the picker and
 //! answers a pick (server/src/server/title_agent_menu.rs); this page saves it as
 //! `sessionTitleGenerationAgent`, `sessionTitleGenerationModel` and `sessionTitleGenerationEffort`.
 //!
@@ -21,6 +21,9 @@ use std::time::Duration;
 pub(super) const TITLE_AGENT: &str = "sessionTitleGenerationAgent";
 pub(super) const TITLE_MODEL: &str = "sessionTitleGenerationModel";
 pub(super) const TITLE_EFFORT: &str = "sessionTitleGenerationEffort";
+/// The agent value that turns quick tasks off (CDXC:SessionTitles 2026-12-09 DECISION on
+/// `quick_tasks_off` in server/src/server/title_generation/title_command.rs).
+pub(super) const QUICK_TASKS_OFF: &str = "off";
 const ENDPOINT: &str = "/api/titleAgentMenu";
 const CALL_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -46,6 +49,8 @@ pub(super) struct TitleRow {
     pub(super) unavailable: bool,
     /// The Custom command row is offered.
     pub(super) show_custom: bool,
+    /// Quick tasks are off.
+    pub(super) off: bool,
 }
 
 fn pick_key(agent: &str, model: &str, effort: &str) -> String {
@@ -72,6 +77,12 @@ pub(super) fn title_picker(
                 }),
             },
         )
+        .with_always_row(ExtraRow {
+            label: "Off",
+            detail: "No automatic names, Generate name, Catch me up or board item names",
+            selected_key: "off",
+            change: json!({ "off": true }),
+        })
     });
     cx.subscribe(
         &field,
@@ -145,7 +156,7 @@ impl AgentsTab {
         );
     }
 
-    /// The Title Generation Agent row with its picker.
+    /// The Quick tasks model row with its picker.
     pub(super) fn title_agent_row(
         &mut self,
         p: &SettingsPalette,
@@ -162,7 +173,9 @@ impl AgentsTab {
             .as_ref()
             .filter(|(known, _)| *known == key)
             .map(|(_, label)| label.clone());
-        let label = if row.unavailable {
+        let label = if row.off {
+            "Off".to_string()
+        } else if row.unavailable {
             format!("Unavailable ({})", row.agent_name)
         } else {
             known
@@ -170,15 +183,22 @@ impl AgentsTab {
                 .and_then(|label| label["label"].as_str().map(str::to_owned))
                 .unwrap_or_else(|| row.agent_name.clone())
         };
-        let icon = (row.agent != "custom").then(|| {
+        let icon = (row.agent != "custom" && !row.off).then(|| {
             known
                 .as_ref()
                 .and_then(|label| label["icon"].as_str().map(str::to_owned))
                 .unwrap_or_else(|| row.agent.clone())
         });
         let params = json!({ "agent": row.agent, "model": row.model, "effort": row.effort });
-        let spec = match self.title_picker.error.clone() {
-            Some(error) if !row.unavailable => spec.hint(error),
+        // A failed call first, then the big-model warning gxserver sends with the label
+        // (CDXC:SessionTitles 2026-12-09 DECISION on `heavy_pick_warning` in
+        // server/src/server/title_agent_menu.rs); an Unavailable hint is already on `spec`.
+        let warning = known
+            .as_ref()
+            .and_then(|label| label["warning"].as_str().map(str::to_owned));
+        let spec = match (self.title_picker.error.clone(), warning) {
+            (Some(error), _) if !row.unavailable => spec.hint(error),
+            (None, Some(warning)) if !row.unavailable && !row.off => spec.hint(warning),
             _ => spec,
         };
         let field = self.title_picker.field.clone();

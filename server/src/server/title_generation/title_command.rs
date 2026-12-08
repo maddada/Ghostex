@@ -72,12 +72,37 @@ pub(crate) async fn generate_task_title(
     .await
 }
 
+/// The `sessionTitleGenerationAgent` value that turns the Quick tasks model off.
+pub(crate) const QUICK_TASKS_OFF: &str = "off";
+/// What a quick task answers while the Quick tasks model is off.
+pub(crate) const QUICK_TASKS_OFF_MESSAGE: &str =
+    "Quick tasks are off. Turn them on in Settings > Agents > Quick tasks model.";
+
+/// Whether the Quick tasks model is off in `settings`.
+///
+/// CDXC:SessionTitles 2026-12-09 DECISION:
+/// User (Q974, "Add an explicit Off choice"): the Quick tasks model gets an Off choice in its picker, instead of only reading "Unavailable (<name>)" when its agent is switched off. Off is the value `off` of the same key, so older apps keep the key; an older gxserver reads it as the default agent. gxserver checks this computer's settings before every quick task: the automatic names are skipped quietly, and Generate name, Catch me up and untitled board items answer [`QUICK_TASKS_OFF_MESSAGE`].
+pub(crate) fn quick_tasks_off(settings: &Value) -> bool {
+    settings
+        .get("sessionTitleGenerationAgent")
+        .and_then(Value::as_str)
+        == Some(QUICK_TASKS_OFF)
+}
+
+/// [`quick_tasks_off`] for this computer's settings file.
+pub(crate) fn quick_tasks_off_here(paths: &GxserverPaths) -> bool {
+    quick_tasks_off(&crate::session_chat_catch_up::read_settings(paths))
+}
+
 async fn run_title_generation(
     state: &AppState,
     cwd: Option<&str>,
     generation_prompt: String,
     session: &Value,
 ) -> Result<String, String> {
+    if quick_tasks_off_here(&state.paths) {
+        return Err(QUICK_TASKS_OFF_MESSAGE.to_string());
+    }
     let agent = normalize_title_generation_agent(
         read_runtime_text(session, "firstPromptTitleGenerationAgent").as_deref(),
     );

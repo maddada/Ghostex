@@ -137,6 +137,11 @@ fn title_fallback_eligible(session: &Value) -> bool {
 
 /// Names the session if it still needs a name; answers whether to try again on a later prompt.
 async fn run_agent_title_fallback(state: &AppState, project_id: &str, session_id: &str) -> bool {
+    // Off: name nothing now, and try again on a later prompt in case it is turned back on (see
+    // CDXC:SessionTitles 2026-12-09 DECISION on `quick_tasks_off` in title_command.rs).
+    if quick_tasks_off_here(&state.paths) {
+        return true;
+    }
     let (session, project_path) = {
         let Ok(db) = open_gxserver_database(&state.paths) else {
             return false;

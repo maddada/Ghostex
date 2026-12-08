@@ -1954,10 +1954,10 @@ exactly as before. The mobile app shows the same tags. `ghostex tag-session <sel
 custom tag by name. Claude, Codex and OpenCode name their own sessions; Ghostex
 syncs those names without running a first-prompt title job or blocking terminal
 input. If Claude or Codex has not named a session about a minute after a
-prompt, Ghostex names it in the background with the Title Generation Agent,
+prompt, Ghostex names it in the background with the Quick tasks model,
 without blocking typing, and the agent's own name replaces it if the agent names
 the session later.
-Pi uses the Title Generation Agent for first-prompt names. OMP names its own
+Pi uses the Quick tasks model for first-prompt names. OMP names its own
 sessions once a prompt says enough to name, and Ghostex syncs that name; renaming
 an OMP session from Ghostex sends OMP's own `/rename <name>`, which OMP keeps.
 An OpenCode session takes the name OpenCode holds for it, including a name it
@@ -1966,20 +1966,28 @@ Manual Generate Name and `/rename` in chat remain available for Claude and Codex
 In the Rename dialog, a name of up to 70 characters renames directly. Paste
 longer text, or leave the box empty, and Generate name turns that text (or,
 when empty, the session's recent prompts) into a short name in the box, which
-you can still edit before pressing Rename. It uses the Title Generation Agent
+you can still edit before pressing Rename. It uses the Quick tasks model
 (`sessionTitleGenerationAgent`); the dialog's "Set it in settings" link opens it.
-Antigravity is not offered as the Title Generation Agent (titles and Catch Me Up),
+Antigravity is not offered as the Quick tasks model (titles and Catch Me Up),
 since `agy -p` would run outside a chat on your Google account; a saved
 Antigravity pick uses Claude.
-In Settings > Agents, the Title Generation Agent row opens the same model picker
-as a new chat: pick any agent that can name sessions (Claude, Codex, Cursor CLI,
-Grok Build, Pi, Empryo), any of its models and any effort, or Custom command
+The Quick tasks model (once called Title Generation Agent) is the small
+model Ghostex uses for its quick background jobs. It sits in the Agent roles
+card at the top of Settings > Agents, and opens the same model picker as a new
+chat: pick any agent that can name sessions (Claude, Codex, Cursor CLI, Grok
+Build, Pi, Empryo), any of its models and any effort, Off, or Custom command
 while Power User Flags show. Titles, Generate Name, Catch Me Up and untitled
 board items then run on that model and effort; with no model picked each agent
-uses a quick default (Haiku 5.5 low, GPT 6 Luna low). Cursor takes the model
-only, Empryo always uses its own default model. If the agent picked is switched
+uses a quick default (Haiku 5.5 low, GPT 6 Luna low). Untitled board items get
+a task-style name ("Fix login timeout"), not a chat title. Cursor takes the
+model only, Empryo always uses its own default model. Picking a big model (Opus,
+Fable, a Pro or Sol model) or a high effort shows a hint under the row, since
+Catch Me Up can read about 10,000 tokens a click. Off stops all of them:
+sessions keep the names their agents give them (Pi and unnamed Claude or Codex
+sessions keep their placeholder name), and Generate name, Catch Me Up and an
+untitled board item say quick tasks are off. If the agent picked is switched
 off in Settings > Agents, the row reads "Unavailable (<agent>)" with a hint;
-switch the agent back on or pick another one. Settings:
+switch the agent back on or pick another one. Settings (`off` turns it off):
 `sessionTitleGenerationAgent`, `sessionTitleGenerationModel`,
 `sessionTitleGenerationEffort`.
 In a Hermes chat, `/rename <name>` is sent as Hermes' own `/title <name>`.
@@ -3896,7 +3904,7 @@ agent-guide`, `ghostex help ask "<question>" [--new]`.
 Catch Me Up: a built-in extension, off by default; turn it on in Settings >
 Extensions (Built-in tab, or Staff picks) and the chat box shows a Catch Me Up button at its top right while it is empty, on
 the computer and on the phone; it fades out as you start typing and back in
-when the box is empty again. Clicking it has your Title Generation Agent
+when the box is empty again. Clicking it has your Quick tasks model
 (Settings > Agents, a small, cheap model such as Claude Haiku or Codex's mini
 model) read the session's last 30 agent messages (and your messages between
 them) and opens a card above the chat box that says what
@@ -3904,8 +3912,8 @@ the session is working on, then what needs you, what is blocked, in progress,
 done, untested, kicked off or shipped, coloured like marked handovers. It takes
 a few seconds; Refresh writes a fresh one, Copy copies it, and Close or the
 button again closes it. Nothing is sent to the session's own agent. If the
-Title Generation Agent is not installed, the card says so; pick another one in
-Settings > Agents. Setting: `chatCatchMeUp`.
+Quick tasks model's agent is not installed, the card says so; pick another one
+in Settings > Agents. While the Quick tasks model is Off, the card says so. Setting: `chatCatchMeUp`.
 
 Session details panel: always on, for every agent chat. The Session Details
 button at the top right of the window, next to the ⋯ menu, is a small context
@@ -5400,8 +5408,9 @@ with nothing to install. For "make Claude Code control Codex":
    job between them and report back without you relaying every step.
 
 Related settings: Settings > Agents (agent switches, Add custom agent, Default
-view per agent; Defaults: Default Prompt Agent, Title Generation Agent, Agent
-approvals, Lean Codex workers; Session resume hooks), `agentAcceptAllEnabled`,
+view per agent; Agent roles at the top: Default Prompt Agent, Quick tasks model,
+Remember the agent you pick; Defaults: Lean Codex workers, Compact chats above;
+Session resume hooks), `agentAcceptAllEnabled`,
 `agentHooksAutoInstall`, `leanCodexWorkers`, `showQuickModelPickerInTerminal`
 (Option+P model picker).
 

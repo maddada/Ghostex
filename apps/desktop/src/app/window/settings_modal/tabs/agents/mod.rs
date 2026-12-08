@@ -1,8 +1,9 @@
-//! The Agents page: the Agents card (a summary line when something needs fixing, one row per
-//! agent with an on/off switch, drag to order, the "More agents" grid of agents that are off and
-//! never used, the one-time tidy-up offer and "Add custom agent"), the Defaults card (Default
-//! Prompt Agent, Title Generation Agent and its custom command) and the Session resume hooks
-//! card. How agents ask before acting is on Settings > Permissions (tabs/permissions.rs).
+//! The Agents page: the Agent roles card at the top (Default Prompt Agent, Quick tasks model and
+//! its custom command, Remember the agent you pick), the Agents card (a summary line when
+//! something needs fixing, one row per agent with an on/off switch, drag to order, the "More
+//! agents" grid of agents that are off and never used, the one-time tidy-up offer and "Add custom
+//! agent"), the Defaults card and the Session resume hooks card. How agents ask before acting is
+//! on Settings > Permissions (tabs/permissions.rs).
 //!
 //! With a remote machine picked at the top (../machine_picker.rs) the page shows that machine's
 //! agent CLIs instead (remote_machine.rs).
@@ -166,7 +167,7 @@ pub(crate) struct AgentsTab {
     remote_hooks: Option<serde_json::Value>,
     remote_hooks_error: Option<String>,
     remote_hooks_loading: bool,
-    /// The Title Generation Agent row's model picker (title_picker.rs).
+    /// The Quick tasks model row's model picker (title_picker.rs).
     title_picker: title_picker::TitlePicker,
     /// Each agent's Default model picker, by agent id (default_model_picker.rs).
     default_model_pickers: HashMap<String, default_model_picker::DefaultModelPicker>,
@@ -621,6 +622,12 @@ impl Render for AgentsTab {
                 .children(dialog);
         }
         // CDXC:AgentLauncher 2026-10-06 DECISION: User: "ok implement the plan": the agents come first, the Defaults card (today's Config) below them, and the bulk hook tools in their own card at the bottom.
+        // CDXC:AgentLauncher 2026-12-09 DECISION: User (Q975, option A): the Agent roles card (Default Prompt Agent, Quick tasks model, Remember the agent you pick) now sits above the agents; the rest of the order above stands (CDXC:Settings 2026-12-09 in packages/settings-catalog/src/pages/agents.rs).
+        if should_show_section(&search.section(config::AGENT_ROLES), None)
+            && let Some(section) = self.render_agent_roles(&p, &search, window, cx)
+        {
+            blocks.push(PageBlock::section(config::AGENT_ROLES, section));
+        }
         if (self.editor.is_some() || should_show_section(&search.section("agentList"), None))
             && let Some(section) = self.render_roster(&p, window, cx)
         {

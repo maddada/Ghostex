@@ -35,7 +35,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
     let config = RenameSessionModalConfig {
         initial_title,
         can_generate_from_history: state != "nohistory",
-        generator_name: "Claude".to_string(),
+        generator_name: Some("Claude".to_string()),
         generate,
         palette: demo.palette,
     };

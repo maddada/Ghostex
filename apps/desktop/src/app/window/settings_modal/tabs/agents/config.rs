@@ -1,5 +1,7 @@
-//! The Defaults card of Settings > Agents: Remember the agent you pick, Default Prompt Agent, Title Generation Agent (the exact
-//! command in its info tooltip) and Custom Title Command. Agent approvals, Never stop for approvals
+//! Settings > Agents' Agent roles card at the top of the page (Default Prompt Agent, Quick tasks
+//! model with the exact command in its info tooltip, Custom Title Command, Remember the agent you
+//! pick; CDXC:Settings 2026-12-09 in packages/settings-catalog/src/pages/agents.rs) and the
+//! Defaults card below the agents (Lean Codex workers, Compact chats above). Agent approvals, Never stop for approvals
 //! and Trust project folders automatically moved to Settings > Permissions on 2026-12-06
 //! (CDXC:Permissions in packages/settings-catalog/src/permission_level.rs).
 use super::super::super::catalog::{SettingOption, module, settings_catalog};
@@ -16,8 +18,10 @@ use super::model::{
     title_generation_preview,
 };
 use super::select::DropdownOption;
-use super::title_picker::{TITLE_AGENT, TITLE_EFFORT, TITLE_MODEL, TitleRow};
+use super::title_picker::{QUICK_TASKS_OFF, TITLE_AGENT, TITLE_EFFORT, TITLE_MODEL, TitleRow};
 
+/// The Agent roles card's section (packages/settings-catalog/src/pages/agents.rs).
+pub(super) const AGENT_ROLES: &str = "agentRoles";
 /// The Advanced fold's section and its rows.
 pub(super) const AGENTS_ADVANCED: &str = "agentsAdvanced";
 const READ_AGENT_LIVE_STATUS: &str = "readAgentLiveStatus";
@@ -80,25 +84,29 @@ fn reset_to(key: &'static str) -> PageAction<AgentsTab> {
 }
 
 impl AgentsTab {
-    pub(super) fn render_config(
+    /// The Agent roles card at the top of the page.
+    pub(super) fn render_agent_roles(
         &mut self,
         p: &SettingsPalette,
         search: &TabSearch,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
-        let section = search.section("config");
+        let section = search.section(AGENT_ROLES);
         let (values, agents) = {
             let store = self.store.read(cx);
             (store.values(), agents_from_hud(store.hud()))
         };
         let mut rows: Vec<AnyElement> = Vec::new();
+        // The Default Prompt Agent, then the Quick tasks model, then how a pick is remembered
+        // (the order of the user's pick, Q975 option A).
+        let mut scope_row: Option<AnyElement> = None;
         if should_show_setting(&section, NEW_SESSION_AGENT_SCOPE, None) {
             let options =
                 settings_catalog().options(module::SETTINGS, "NEW_SESSION_AGENT_SCOPE_OPTIONS");
             let allowed: Vec<String> = options.iter().map(|option| option.value.clone()).collect();
             let scope = values.choice(NEW_SESSION_AGENT_SCOPE, &allowed);
-            rows.push(select_field(
+            scope_row = Some(select_field(
                 self,
                 p,
                 NEW_SESSION_AGENT_SCOPE,
@@ -243,7 +251,11 @@ impl AgentsTab {
             .find(|option| option.value == title_agent)
             .map(|option| option.label.clone())
             .unwrap_or_else(|| title_agent.clone());
-        let title_off = title_agent != "custom" && !agents.is_empty() && !agent_on(&title_agent);
+        let quick_tasks_off = title_agent == QUICK_TASKS_OFF;
+        let title_off = title_agent != "custom"
+            && !quick_tasks_off
+            && !agents.is_empty()
+            && !agent_on(&title_agent);
         if should_show_setting(&section, "titleGenerationAgent", None) {
             let custom = values.string(CUSTOM_TITLE_COMMAND);
             let title_model = values.string(TITLE_MODEL);
@@ -256,10 +268,16 @@ impl AgentsTab {
                 &title_effort,
             );
             // CDXC:SessionTitles 2026-09-09 DECISION (agents.tsx): the exact command lives in this row's info tooltip; there is no preview area.
-            let description = format!(
-                "The agent, model and effort Ghostex uses to name sessions, and for Generate Name, Catch me up and untitled board items.\n\nCommand Ghostex sends:\n{preview}"
-            );
-            let mut spec = RowSpec::new("Title Generation Agent")
+            let summary = "The agent, model and effort Ghostex uses for small background jobs: naming sessions, Generate name, Catch me up and untitled board items.";
+            let description = if quick_tasks_off {
+                format!(
+                    "{summary}\n\nOff: sessions keep the names their agents give them, and Generate name, Catch me up and untitled board items ask you to turn it back on."
+                )
+            } else {
+                format!("{summary}\n\nCommand Ghostex sends:\n{preview}")
+            };
+            // See CDXC:SessionTitles 2026-12-09 DECISION in packages/settings-catalog/src/pages/agents.rs (the name).
+            let mut spec = RowSpec::new("Quick tasks model")
                 .description(description)
                 .modified(
                     title_agent != default_text(TITLE_AGENT)
@@ -288,6 +306,7 @@ impl AgentsTab {
                     effort: title_effort,
                     agent_name: title_agent_name,
                     unavailable: title_off,
+                    off: quick_tasks_off,
                     show_custom: flags_shown || title_agent == "custom",
                 },
                 spec,
@@ -323,6 +342,24 @@ impl AgentsTab {
                 cx,
             ));
         }
+        rows.extend(scope_row);
+        if rows.is_empty() {
+            return None;
+        }
+        settings_section(p, "Agent roles", None, None, rows)
+    }
+
+    /// The Defaults card below the agent list.
+    pub(super) fn render_config(
+        &mut self,
+        p: &SettingsPalette,
+        search: &TabSearch,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let section = search.section("config");
+        let values = self.store.read(cx).values();
+        let mut rows: Vec<AnyElement> = Vec::new();
         if should_show_setting(&section, LEAN_CODEX_WORKERS, None) {
             rows.push(toggle_field(
                 self,
@@ -364,6 +401,9 @@ impl AgentsTab {
                 window,
                 cx,
             ));
+        }
+        if rows.is_empty() {
+            return None;
         }
         settings_section(p, "Defaults", None, None, rows)
     }

@@ -36,6 +36,8 @@ const TOO_LONG: &str = "too long for a name";
 const EMPTY_WITH_HISTORY: &str = "generate one from this session";
 const EMPTY: &str = "type a name";
 const SET_IT_IN_SETTINGS: &str = "Set it in settings";
+const QUICK_TASKS_OFF_NOTE: &str = "Quick tasks are off - ";
+const TURN_ON_IN_SETTINGS: &str = "Turn them on in settings";
 
 /// The counter's amber once the text is not a name (the mockup's `--d-warn`).
 const WARNING_DARK: u32 = 0xe0b04a;
@@ -77,7 +79,7 @@ pub(crate) enum RenameSessionModalCommand {
     Rename {
         title: String,
     },
-    /// Settings › Agents at the Title Generation Agent row.
+    /// Settings › Agents at the Quick tasks model row.
     OpenGeneratorSettings,
     Cancel,
 }
@@ -88,8 +90,8 @@ pub(crate) struct RenameSessionModalConfig {
     pub(crate) initial_title: String,
     /// `canGenerateNameFromSessionHistory`: the session's agent can name it from its transcript.
     pub(crate) can_generate_from_history: bool,
-    /// The Title Generation Agent setting's label ("Codex", "Claude", ...).
-    pub(crate) generator_name: String,
+    /// The Quick tasks model setting's label ("Codex", "Claude", ...); `None` while it is Off.
+    pub(crate) generator_name: Option<String>,
     pub(crate) generate: RenameSessionGenerator,
     pub(crate) palette: ModalPalette,
 }
@@ -106,7 +108,7 @@ pub(crate) struct GpuiRenameSessionModalWindow {
     host: RenameSessionModalHost,
     generate: RenameSessionGenerator,
     palette: ModalPalette,
-    generator_name: String,
+    generator_name: Option<String>,
     can_generate_from_history: bool,
     input: Entity<TextareaState>,
     /// Mirror of the editor's text, refreshed on every change.
@@ -364,9 +366,15 @@ impl GpuiRenameSessionModalWindow {
             .into_any_element()
     }
 
-    /// "Using Codex - Set it in settings.", the link opening the Title Generation Agent row.
+    /// "Using Codex - Set it in settings.", the link opening the Quick tasks model row ("Quick
+    /// tasks are off - Turn them on in settings." while it is Off).
     fn render_generator_note(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
+        let link = if self.generator_name.is_some() {
+            SET_IT_IN_SETTINGS
+        } else {
+            TURN_ON_IN_SETTINGS
+        };
         h_flex()
             .flex_1()
             .min_w_0()
@@ -374,19 +382,22 @@ impl GpuiRenameSessionModalWindow {
             .text_size(px(13.0))
             .line_height(px(18.0))
             .text_color(hsla(p.muted))
-            .child(format!("Using {} - ", self.generator_name))
+            .child(match &self.generator_name {
+                Some(name) => format!("Using {name} - "),
+                None => QUICK_TASKS_OFF_NOTE.to_string(),
+            })
             .child(
                 div()
                     .id("rename-session-generator-settings")
                     .role(gpui::Role::Link)
-                    .aria_label(SET_IT_IN_SETTINGS)
+                    .aria_label(link)
                     .text_color(hsla(p.foreground))
                     .underline()
                     .cursor_pointer()
                     .on_click(
                         cx.listener(|this, _, window, cx| this.open_generator_settings(window, cx)),
                     )
-                    .child(SET_IT_IN_SETTINGS),
+                    .child(link),
             )
             .child(".")
             .into_any_element()
