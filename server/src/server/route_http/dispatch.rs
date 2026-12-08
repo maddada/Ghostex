@@ -102,6 +102,12 @@ async fn route_http_unboxed(
         return crate::visual_pages::read_page_image(state.clone(), path, query).await;
     }
 
+    // `GET /visual/<id>/asset/<hash>` is a picture split out of the page as it is served
+    // (assets.rs).
+    if method == Method::GET && crate::visual_pages::is_asset_route(&path) {
+        return crate::visual_pages::serve_page_asset(state.paths.root_dir.clone(), path).await;
+    }
+
     // `GET /visual/<id>/link?href=…` is a link the page wrote to an HTML file beside it, sent to
     // that file's own page (linked.rs).
     if method == Method::GET && crate::visual_pages::is_link_route(&path) {

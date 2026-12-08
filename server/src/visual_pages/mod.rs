@@ -4,6 +4,7 @@
 //! kit), `publish` is the authenticated route that stores it, `serve` answers the page itself.
 
 mod answers;
+mod assets;
 mod autofix;
 mod builtin;
 mod delivery;
@@ -44,6 +45,7 @@ pub(crate) use answers::{
     submit as submit_answers, submit_outside_answers,
     ANSWERS_BODY_MAX_BYTES as VISUAL_PAGE_ANSWERS_BODY_MAX_BYTES,
 };
+pub(crate) use assets::{is_asset_route, serve_asset as serve_page_asset};
 pub(crate) use autofix::autofix_page;
 pub(crate) use builtin::with_app_block;
 pub(crate) use delivery::{

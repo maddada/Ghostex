@@ -11,6 +11,7 @@ use bytes::Bytes;
 use crate::server::RoutedResponse;
 
 use super::{
+    assets::{self, ASSETS_QUERY},
     builtin::{block_len_hint, published_block, push_block, with_current_block},
     file_page::opened_from_file,
     prepare::PAGE_CONTENT_SECURITY_POLICY,
@@ -65,12 +66,20 @@ pub(crate) async fn serve(
     else {
         return status(StatusCode::NOT_FOUND);
     };
-    let policy = served_policy(&id, host.as_deref());
-    let content_security_policy =
-        format!("sandbox allow-scripts allow-forms allow-popups; {policy}");
     let page_script = query
         .as_deref()
         .is_some_and(|query| query.split('&').any(|pair| pair == PAGE_SCRIPT_QUERY));
+    // Split pictures only for a viewer whose picture viewer takes them (assets.rs): one that asks,
+    // or one that runs gxserver's own page script.
+    let wants_assets = page_script
+        || query
+            .as_deref()
+            .is_some_and(|query| query.split('&').any(|pair| pair == ASSETS_QUERY));
+    let host = served_host(host.as_deref());
+    let assets = wants_assets && host.is_some();
+    let policy = served_policy(&id, host, assets);
+    let content_security_policy =
+        format!("sandbox allow-scripts allow-forms allow-popups; {policy}");
     let read_only = query
         .as_deref()
         .is_some_and(|query| query.split('&').any(|pair| pair == READ_ONLY_QUERY));
@@ -94,6 +103,7 @@ pub(crate) async fn serve(
             page_script,
             read_only,
             answers_to_thread,
+            assets,
             policy: policy.clone(),
         };
         if let Some(body) = serve_lane::cached(&key) {
@@ -112,6 +122,11 @@ pub(crate) async fn serve(
             None
         };
         let page = read_page(&gxserver_state_dir, &id)?;
+        let page = if assets {
+            assets::split_page(page, &id)
+        } else {
+            page
+        };
         let body = Bytes::from(render(page, record.as_ref(), page_script, &policy, note));
         serve_lane::keep(key, body.clone());
         Some(body)
@@ -222,22 +237,42 @@ fn status(code: StatusCode) -> RoutedResponse {
 ///
 /// CDXC:ServerApi 2026-11-10 WHY:
 /// A page's answers and drafts never left an iPhone: Send said "Not sent yet: Ghostex can't be reached" for good. Only the header named the page's address; the page's own tag said `'self'`, as it is stored (prepare.rs, where the address is not known: each reader reaches the page under its own, the phone under its forward's port). The response's sandbox gives the page an opaque origin, and WebKit matches `'self'` against that origin, so it matched nothing and the tag refused every request the header allowed; Chromium matches it against the address the page was loaded from, so the desktop and Android sent. The tag now carries the same policy as the header. It is not dropped from the served page instead, because a copy of the page that is saved or handed on without this response's header would then run under no policy at all.
-fn served_policy(id: &str, host: Option<&str>) -> String {
-    let host = host.filter(|host| {
-        !host.is_empty()
-            && host
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || b".-:[]".contains(&byte))
-    });
+///
+/// With `assets` (a host is named), `img-src` also allows the page's own picture route
+/// (assets.rs), named by address for the same reason as its connect rule.
+fn served_policy(id: &str, host: Option<&str>, assets: bool) -> String {
     match host {
-        Some(host) => PAGE_CONTENT_SECURITY_POLICY.replace(
-            "connect-src https: 'self'",
-            &format!("connect-src https: http://{host}{VISUAL_PAGE_ROUTE_PREFIX}{id}/"),
-        ),
+        Some(host) => {
+            let policy = PAGE_CONTENT_SECURITY_POLICY.replace(
+                "connect-src https: 'self'",
+                &format!("connect-src https: http://{host}{VISUAL_PAGE_ROUTE_PREFIX}{id}/"),
+            );
+            if assets {
+                policy.replace(
+                    "img-src data: blob: https:",
+                    &format!(
+                        "img-src data: blob: https: {}",
+                        assets::image_source(host, id)
+                    ),
+                )
+            } else {
+                policy
+            }
+        }
         None => {
             PAGE_CONTENT_SECURITY_POLICY.replace("connect-src https: 'self'", "connect-src https:")
         }
     }
+}
+
+/// The request's `Host` when it can be written into the page's content policy as is.
+fn served_host(host: Option<&str>) -> Option<&str> {
+    host.filter(|host| {
+        !host.is_empty()
+            && host
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b".-:[]".contains(&byte))
+    })
 }
 
 /// The page with today's built-in block (builtin.rs) and its answered state where `PAGE_API`
