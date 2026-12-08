@@ -32,6 +32,8 @@ USAGE
   ghostex coordinator rename <thread-ref> "<title>" [--coordinator <ref>] [--json]
   ghostex coordinator resolve <thread-ref> [--keep-open] [--json]
   ghostex coordinator reopen <thread-ref> [--json]
+  ghostex coordinator import <from-coordinator-ref> [--dry-run] [--include-sleeping | --skip-sleeping]
+                              [--no-page] [--no-note] [--coordinator <ref>] [--json]
   ghostex coordinator sleep-inactive-threads [<coordinator-ref>] [--coordinator <ref>] [--json]
   ghostex coordinator acknowledge-threads [<coordinator-ref>] [--coordinator <ref>] [--json]
   ghostex coordinator item list [<W7>] [--all | --check] [--json] [--coordinator <ref>]
@@ -332,6 +334,25 @@ THREADS
   acknowledge-threads marks the coordinator's finished threads as seen, as
   opening the coordinator does: their blue dot clears, while a thread waiting
   on a question or approval keeps its dot.
+
+IMPORT
+  import, run by a v2 coordinator, takes over open work from a v1 (or other)
+  coordinator without copying its goal, standing instructions, memory rules, or
+  playbook overrides. Always preview with --dry-run first.
+  Moves: open work items (steps, links, requests remapped, asks, waits, parent
+  links, plus finished items that still hold open asks), unresolved working,
+  waiting, and unreported-finished threads (plus item-attached sleeping threads;
+  --include-sleeping also moves unattached sleeping and reported-finished
+  threads, --skip-sleeping leaves sleeping threads behind, done and closed
+  threads stay put), standalone open asks/to-dos, unanswered inline question
+  forms, pending/unread Live pages (repointed in place, preserving /visual/<id>
+  and Q tags unless a tag collides on the destination, never retiring the shared
+  page), coming Live pages in In progress, unseen status notes, and open
+  Suggestion cards plus reminder-type memory notes added as Later work items
+  (never into memory).
+  After a real import, leaves a short handover note on the old coordinator
+  (skip with --no-note) and publishes one summary Live page on the new
+  coordinator grouped by kind with links (skip with --no-page).
 
 IN PROGRESS
   The Live pages the user asked for that are not shown yet are listed under

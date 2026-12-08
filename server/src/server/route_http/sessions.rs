@@ -1203,6 +1203,16 @@ pub(super) async fn route_sessions_http(
             )
             .await
         }
+        "/api/importCoordinatorWork" => {
+            coordinator_runtime::handle_import_coordinator_work_http(
+                &state,
+                &caller,
+                endpoint.path,
+                request_id,
+                &body_json,
+            )
+            .await
+        }
         "/api/sendCoordinatorThreadNote" => {
             coordinator_runtime::handle_send_coordinator_thread_note_http(
                 &state,

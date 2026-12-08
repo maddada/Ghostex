@@ -319,13 +319,22 @@ async fn thread_target(
                 else {
                     return None;
                 };
-                crate::coordinators::read_thread(&db, &project, &session).ok()??;
-                let (Some(cp), Some(cs)) =
-                    crate::agent_hooks::probing::parse_global_session_ref(&owner_ref)
-                else {
-                    return None;
+                let record = crate::coordinators::read_thread(&db, &project, &session).ok()??;
+                let owner_coord =
+                    match crate::agent_hooks::probing::parse_global_session_ref(&owner_ref) {
+                        (Some(cp), Some(cs)) => (cp, cs),
+                        _ => record.coordinator_key(),
+                    };
+                // Prefer the thread's current coordinator when it was re-linked after publishing
+                // so passive digest lines never leak back to the previous coordinator.
+                let coord = if record.coordinator_project_id.is_empty()
+                    || record.coordinator_session_id.is_empty()
+                {
+                    owner_coord
+                } else {
+                    record.coordinator_key()
                 };
-                ((project, session), (cp, cs))
+                ((project, session), coord)
             }
             None => super::thread_answers::v2_thread(&db, server_id, &owner_ref)?,
         };

@@ -62,6 +62,7 @@ pub(crate) const PEER_ALLOWED_ENDPOINTS: &[&str] = &[
     "/api/dismissCoordinatorsV2Notice",
     "/api/openCoordinatorsV2NumbersPage",
     "/api/convertCoordinatorToV2",
+    "/api/importCoordinatorWork",
     // `ghostex agent-hooks status|install|uninstall --computer <name>`: Ghostex's own session
     // resume hooks on that computer, which a headless one has no other way to get (issue #431,
     // CDXC:AgentHooks 2026-11-07 FIX in agent_hooks/peer_start.rs).

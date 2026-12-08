@@ -380,6 +380,68 @@ fn open_pages_of(db: &Connection, coordinator: &SessionKey) -> Vec<ComingPage> {
         .unwrap_or_default()
 }
 
+/// Moves every open (`shownAt IS NULL AND droppedAt IS NULL`) coming Live page from `source` to
+/// `dest` (updating builder ownership when the old coordinator itself was the builder). Call this
+/// before `transfer_items` drops source's work items so `prune_finished_coming_pages` does not
+/// delete pending pages along the way.
+pub fn transfer_open_coming_pages(
+    db: &Connection,
+    source: &SessionKey,
+    dest: &SessionKey,
+    dry_run: bool,
+) -> Result<Vec<Value>, DomainStateError> {
+    let mut by_coord = list_open_coming_pages(db);
+    let source_pages = by_coord.remove(source).unwrap_or_default();
+    if source_pages.is_empty() {
+        return Ok(Vec::new());
+    }
+    let dest_pages = by_coord.remove(dest).unwrap_or_default();
+    let mut moved = Vec::new();
+    for page in source_pages {
+        let dup = dest_pages.iter().any(|existing| {
+            existing
+                .title
+                .trim()
+                .eq_ignore_ascii_case(page.title.trim())
+                && existing.builder_server_id == page.builder_server_id
+                && existing.builder == page.builder
+        });
+        if dup {
+            continue;
+        }
+        let own_builder = page.builder_server_id.is_none() && page.builder == *source;
+        if !dry_run {
+            if own_builder {
+                db.execute(
+                    "UPDATE coordinator_coming_pages \
+                     SET coordinatorProjectId = ?1, coordinatorSessionId = ?2, \
+                         builderProjectId = ?1, builderSessionId = ?2 \
+                     WHERE id = ?3",
+                    params![dest.0, dest.1, page.id],
+                )
+                .map_err(sql_error)?;
+            } else {
+                db.execute(
+                    "UPDATE coordinator_coming_pages \
+                     SET coordinatorProjectId = ?1, coordinatorSessionId = ?2 \
+                     WHERE id = ?3",
+                    params![dest.0, dest.1, page.id],
+                )
+                .map_err(sql_error)?;
+            }
+        }
+        moved.push(json!({
+            "id": page.id,
+            "title": page.title,
+            "ask": page.ask,
+            "source": page.source,
+            "builderSessionId": if own_builder { dest.1.clone() } else { page.builder.1.clone() },
+            "askedAt": page.asked_at,
+        }));
+    }
+    Ok(moved)
+}
+
 /// First unshown `Being built` Live page title owned by local `thread`, when one is still pending.
 pub fn unshown_page_title_for_thread(
     db: &Connection,

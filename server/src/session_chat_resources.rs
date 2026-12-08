@@ -147,9 +147,20 @@ fn merge_and_write_with(
         for entry in &mut merged {
             if entry.kind == "page" {
                 if entry.status == "waiting" {
+                    let moved_away =
+                        crate::visual_pages::page_session_ref(root_dir, &entry.id)
+                            .and_then(|sref| {
+                                match crate::agent_hooks::probing::parse_global_session_ref(&sref) {
+                                    (Some(pid), Some(sid)) => Some((pid, sid)),
+                                    _ => None,
+                                }
+                            })
+                            .is_some_and(|(pid, sid)| pid != project_id || sid != session_id);
                     if crate::visual_pages::page_answered(root_dir, &entry.id) {
                         entry.status = "answered".to_string();
-                    } else if crate::visual_pages::is_page_retired(root_dir, &entry.id) {
+                    } else if crate::visual_pages::is_page_retired(root_dir, &entry.id)
+                        || moved_away
+                    {
                         entry.status = "withdrawn".to_string();
                     }
                 }
@@ -223,6 +234,34 @@ pub(crate) fn store(
         Some(&state.paths.root_dir),
     ) {
         announce(state, db, project_id, session_id);
+    }
+}
+
+/// Marks waiting `session_chat_resources` entries whose `id` is in `ids` as `"withdrawn"` (used
+/// when moving open pages/forms out of a source coordinator during `coordinator import`).
+pub(crate) fn mark_entries_withdrawn(
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+    ids: &[String],
+) {
+    if ids.is_empty() {
+        return;
+    }
+    let mut entries = read_entries(db, project_id, session_id);
+    let mut changed = false;
+    for entry in &mut entries {
+        if entry.status == "waiting"
+            && ids
+                .iter()
+                .any(|target| target.eq_ignore_ascii_case(&entry.id))
+        {
+            entry.status = "withdrawn".to_string();
+            changed = true;
+        }
+    }
+    if changed {
+        let _ = write_entries(db, project_id, session_id, &entries);
     }
 }
 

@@ -47,7 +47,7 @@ Statuses derived by Ghostex:
 - **Waiting**: external target (`item wait W<n> --on <W<m>|Q<n>|release|ota|rebuild>` or `--until YYYY-MM-DD [--every 7d]`). Use `item delivered release|ota|rebuild <name>` when it ships.
 - **Later** (`--status parked`): deferred work with a date or trigger.
 
-Worker threads update their own attached item (`item now/step/ask/wait/done`, omitting `W<n>`). Useful coordinator verbs: `item ready`, `item list --check`, `item search "<words>"`, `item page`, `item drop W<n>`, `item restore W<n>`, `item transfer <from> --all-open`. Full flags: `ghostex coordinator --help --all`.
+Worker threads update their own attached item (`item now/step/ask/wait/done`, omitting `W<n>`). Useful coordinator verbs: `item ready`, `item list --check`, `item search "<words>"`, `item page`, `item drop W<n>`, `item restore W<n>`, `item transfer <from> --all-open`, `import <from> --dry-run`. Full flags: `ghostex coordinator --help --all`.
 
 <!-- chapter: briefs -->
 # Briefs & start receipts
@@ -77,4 +77,5 @@ If a thread left background shells open and `resolve` refuses, run `ghostex inte
 - Replace conflicting rules in memory with `ghostex coordinator remember --replaces <n> "<rule>"` (`forget <n>` removes). Keep lasting rules in memory, not side files.
 - Project-wide rules belong in `AGENTS.md`. To override one named `## ` playbook section cleanly while keeping Ghostex updates on all other sections, confirm wording and run `ghostex coordinator playbook --set-section <id> "<text>"` (add `--this-project` or `--project-id <id>` to scope to one repo and its worktrees; `--sections` lists ids and shows if a shipped section changed; `--reset-section <id>` restores the default). Extra global rules after the playbook use `--add-override "<rule>"`.
 - Goal and standing instructions (`set-goal`, `set-instructions`) change only when asked; diffs sync to running threads on their next message.
+- To take over a v1 (or other) coordinator's open work without copying its instructions, memory rules, or playbook overrides, preview with `ghostex coordinator import <from-ref> --dry-run` and run `ghostex coordinator import <from-ref>` (`--include-sleeping` also brings unattached sleeping threads). It moves open items, active threads, asks, pending/unread Live pages, suggestions, and reminder memory notes (as **Later** work items, never memory), notes the move on the old coordinator, and publishes one summary Live page to share with the user.
 - After smoke/test runs, close any leftover sessions/test servers reported by Ghostex.

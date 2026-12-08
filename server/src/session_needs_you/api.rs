@@ -928,7 +928,7 @@ pub(crate) fn drop_ghostex_item(
 }
 
 /// After a write: the frames' copy, the chat on every client, and the sidebar row's count.
-pub(super) fn changed(
+pub(crate) fn changed(
     state: &AppState,
     db: &rusqlite::Connection,
     repository: &DomainRepository<'_>,

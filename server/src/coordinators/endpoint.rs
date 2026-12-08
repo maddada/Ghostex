@@ -411,6 +411,8 @@ pub fn handle_coordinator_endpoint(
                 ));
             }
             let task = text(params, "task").unwrap_or_default();
+            let moved_from_other = read_thread(db, &thread_key.0, &thread_key.1)?
+                .is_some_and(|existing| existing.coordinator_key() != coordinator_key);
             link_thread(
                 db,
                 &thread_key.0,
@@ -419,8 +421,32 @@ pub fn handle_coordinator_endpoint(
                 &coordinator_key.1,
                 &task,
             )?;
-            // What the thread starts with, so a later change reaches it (thread_rules.rs).
-            super::record_thread_rules(db, &thread_key, &coordinator_key)?;
+            if moved_from_other {
+                let _ = super::clear_read_grants(db, &thread_key.0, &thread_key.1);
+                // If another coordinator originally started this session, move that ownership mark
+                // too so merged worktree auto-cleanup stays attached to the adopting coordinator
+                // (ordinary user-created sessions keep no mark).
+                let _ = db.execute(
+                    &format!(
+                        "UPDATE sessions SET runtimeSettingsJson = json_set(runtimeSettingsJson, '$.{STARTED_BY_COORDINATOR_KEY}', json(?3)) \
+                         WHERE projectId = ?1 AND sessionId = ?2 AND json_type(runtimeSettingsJson, '$.{STARTED_BY_COORDINATOR_KEY}') IS NOT NULL"
+                    ),
+                    rusqlite::params![
+                        thread_key.0,
+                        thread_key.1,
+                        json!({
+                            "coordinatorProjectId": coordinator_key.0,
+                            "coordinatorSessionId": coordinator_key.1,
+                        })
+                        .to_string()
+                    ],
+                );
+            } else {
+                // What the thread starts with, so a later change reaches it (thread_rules.rs).
+                // On a cross-coordinator move, keep the prior snapshot so the adopting coordinator's
+                // next message delivers any standing-instruction diff.
+                super::record_thread_rules(db, &thread_key, &coordinator_key)?;
+            }
             super::keep_thread_under_coordinator(
                 repository,
                 &thread_key.0,

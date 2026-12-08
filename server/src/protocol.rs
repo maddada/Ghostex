@@ -665,6 +665,7 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/dismissCoordinatorsV2Notice"
         | "/api/openCoordinatorsV2NumbersPage"
         | "/api/convertCoordinatorToV2"
+        | "/api/importCoordinatorWork"
         // The user's default coordinator setup (coordinators/setup.rs): a small JSON object.
         | "/api/readCoordinatorSetup"
         | "/api/setCoordinatorSetup"

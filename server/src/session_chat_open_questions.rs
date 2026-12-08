@@ -963,6 +963,47 @@ pub(crate) fn cached_published_page_tags(
         .unwrap_or_default()
 }
 
+/// Page ids opened through cover-page links on `(project_id, session_id)`.
+pub(crate) fn read_linked_page_ids(
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+) -> Vec<String> {
+    read_id_list(db, project_id, session_id, LINKED_KEY)
+}
+
+/// Page/form ids removed (marked seen/dismissed/moved) on `(project_id, session_id)`.
+pub(crate) fn read_removed_page_ids(
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+) -> Vec<String> {
+    read_id_list(db, project_id, session_id, REMOVED_KEY)
+}
+
+/// Drops `ids` from `key`'s `sessionChatPublishedPages` (used when moving or retiring superseded
+/// pages off a source coordinator during `coordinator import`) without touching disk records.
+pub(crate) fn forget_published_pages(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    key: &(String, String),
+    ids: &[String],
+) {
+    if ids.is_empty() {
+        return;
+    }
+    let mut published = read_id_list(db, &key.0, &key.1, PUBLISHED_KEY);
+    let before = published.len();
+    published.retain(|known| {
+        !ids.iter()
+            .any(|drop_id| known.eq_ignore_ascii_case(drop_id))
+    });
+    if published.len() != before {
+        let _ = write_id_list(state, db, &key.0, &key.1, PUBLISHED_KEY, &published);
+        let _ = published_page_tags(&state.paths.root_dir, db, key);
+    }
+}
+
 /// Page ids published by `(project_id, session_id)` via `ghostex show`.
 pub(crate) fn read_published_page_ids(
     db: &rusqlite::Connection,
@@ -986,7 +1027,38 @@ pub(crate) fn note_published_page(
     {
         published.push(page_id.to_string());
         if published.len() > PUBLISHED_LIMIT {
-            published.drain(..published.len() - PUBLISHED_LIMIT);
+            // Drop already-settled, removed, retired, or repointed pages before trimming active
+            // ones so importing/publishing several active pages never evicts a live page.
+            let removed: HashSet<String> = read_id_list(db, &key.0, &key.1, REMOVED_KEY)
+                .into_iter()
+                .map(|id| id.to_ascii_lowercase())
+                .collect();
+            let retired: HashSet<String> =
+                crate::visual_pages::read_retired_page_ids(db, &key.0, &key.1)
+                    .into_iter()
+                    .map(|id| id.to_ascii_lowercase())
+                    .collect();
+            let root = &state.paths.root_dir;
+            let mut excess = published.len() - PUBLISHED_LIMIT;
+            published.retain(|known| {
+                if excess == 0 || known.eq_ignore_ascii_case(page_id) {
+                    return true;
+                }
+                let lower = known.to_ascii_lowercase();
+                let inactive = removed.contains(&lower)
+                    || retired.contains(&lower)
+                    || crate::visual_pages::published_page_summary(root, known, &key.0, &key.1)
+                        .is_none_or(|summary| summary.answered);
+                if inactive {
+                    excess -= 1;
+                    false
+                } else {
+                    true
+                }
+            });
+            if published.len() > PUBLISHED_LIMIT {
+                published.drain(..published.len() - PUBLISHED_LIMIT);
+            }
         }
         let _ = write_id_list(state, db, &key.0, &key.1, PUBLISHED_KEY, &published);
     }

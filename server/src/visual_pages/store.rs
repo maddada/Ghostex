@@ -202,6 +202,84 @@ pub(crate) fn page_source_path(gxserver_state_dir: &Path, id: &str) -> Option<St
         .map(str::to_string)
 }
 
+/// The global session ref stored on `<id>.json` (`sessionRef`), when set.
+pub(crate) fn page_session_ref(gxserver_state_dir: &Path, id: &str) -> Option<String> {
+    read_record(gxserver_state_dir, id)?
+        .get("sessionRef")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+}
+
+/// Metadata snapshot of one stored Live page for coordinator import (`coordinators/import.rs`).
+#[derive(Clone, Debug)]
+pub(crate) struct ImportPageRecord {
+    pub(crate) id: String,
+    pub(crate) title: String,
+    pub(crate) created_at: String,
+    pub(crate) session_ref: String,
+    pub(crate) source_path: Option<String>,
+    pub(crate) awaits_seen: bool,
+    pub(crate) answered: bool,
+    pub(crate) retired: bool,
+    pub(crate) linked_from: Option<String>,
+    pub(crate) reply_to_session_ref: Option<String>,
+}
+
+pub(crate) fn read_import_page_record(
+    gxserver_state_dir: &Path,
+    id: &str,
+) -> Option<ImportPageRecord> {
+    let record = read_record(gxserver_state_dir, id)?;
+    let str_field = |key: &str| {
+        record
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(str::to_string)
+    };
+    Some(ImportPageRecord {
+        id: id.to_string(),
+        title: str_field("title").unwrap_or_else(|| "Untitled page".to_string()),
+        created_at: str_field("createdAt").unwrap_or_default(),
+        session_ref: str_field("sessionRef").unwrap_or_default(),
+        source_path: str_field("sourcePath"),
+        awaits_seen: record
+            .get("awaitsSeen")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false),
+        answered: str_field("answeredAt").is_some(),
+        retired: str_field("retiredAt").is_some(),
+        linked_from: str_field("linkedFrom"),
+        reply_to_session_ref: str_field("replyToSessionRef"),
+    })
+}
+
+/// Repoints an active page's `<id>.json` `sessionRef` in place from `from_session_ref` to
+/// `new_session_ref` (under `RECORD_WRITE_LOCK`) so `/visual/<id>`, drafts, scroll position, and
+/// thumbnails stay intact while future answers/refreshes/digests route to the new coordinator.
+pub(crate) fn repoint_page_session(
+    gxserver_state_dir: &Path,
+    id: &str,
+    new_session_ref: &str,
+    from_session_ref: &str,
+) -> std::io::Result<bool> {
+    let _guard = RECORD_WRITE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let Some(mut record) = read_record(gxserver_state_dir, id) else {
+        return Ok(false);
+    };
+    record["sessionRef"] = json!(new_session_ref);
+    if !from_session_ref.is_empty() {
+        record["importedFromSessionRef"] = json!(from_session_ref);
+    }
+    write_record(gxserver_state_dir, id, &record)?;
+    Ok(true)
+}
+
 pub(super) enum StoreAnswersError {
     NotFound,
     /// The page already holds answers, sent at this time.

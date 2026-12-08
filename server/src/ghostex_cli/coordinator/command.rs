@@ -1,8 +1,8 @@
 use serde_json::{json, Value};
 
 use super::{
-    acknowledge_threads, board, item, playbook, setup, sleep_threads, status as status_parts,
-    threads, usage_room,
+    acknowledge_threads, board, import, item, playbook, setup, sleep_threads,
+    status as status_parts, threads, usage_room,
 };
 use crate::coordinators::{
     coordinator_launcher_family as agent_family,
@@ -63,7 +63,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
             }
             println!("\nFull reference: ghostex coordinator --help --all.");
         } else {
-            println!("ghostex coordinator: manage a coordinator and its threads.\n  create | promote | make-main | options | list | status | inbox | suggest | start-thread\n  link | unlink | rename | rename-self | note | resolve | reopen\n  item | board | page | remember | forget | set-goal | set-instructions\n  guide | playbook | set-playbook | next-tag | setup\n  <verb> --help shows its usage; --help --all shows the full reference.");
+            println!("ghostex coordinator: manage a coordinator and its threads.\n  create | promote | make-main | options | list | status | inbox | suggest | start-thread\n  link | unlink | rename | rename-self | note | resolve | reopen | import\n  item | board | page | remember | forget | set-goal | set-instructions\n  guide | playbook | set-playbook | next-tag | setup\n  <verb> --help shows its usage; --help --all shows the full reference.");
         }
         return Ok(());
     }
@@ -88,6 +88,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
         "rename-self" => threads::rename_self(&parsed),
         "note" => threads::send_note(&parsed),
         "resolve" | "reopen" => threads::set_resolved(&parsed, command == "resolve"),
+        "import" => import::run(&parsed),
         "sleep-inactive-threads" => sleep_threads::sleep_inactive_threads(&parsed),
         "acknowledge-threads" => acknowledge_threads::acknowledge_threads(&parsed),
         "item" | "items" => item::item(&args[1..], &parsed),
