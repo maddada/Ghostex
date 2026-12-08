@@ -182,6 +182,7 @@ mod previous_session_restore_http;
 mod project_docs_http;
 pub mod project_paths;
 mod project_picker;
+pub(crate) mod request_once;
 mod route_http;
 mod security_gates;
 pub(crate) use security_gates::may_write_acp_agent_command;

@@ -126,6 +126,10 @@ pub const GXSERVER_CAPABILITIES: &[&str] = &[
     // 2026-11-26 in remote_screen/). Supported is not on: clients ask `/api/remoteScreenStatus`, whose
     // `enabled` follows this computer's off-by-default `remoteScreenEnabled` setting.
     "remoteScreen",
+    // A POST with `x-ghostex-request-once` runs once and every repeat of its key gets that answer,
+    // so the CLI may retry a write while gxserver is busy (CDXC:Cli 2026-12-08 in
+    // server/server/request_once.rs). Must equal `request_once::REQUEST_ONCE_CAPABILITY`.
+    "requestOnce",
 ];
 
 pub const GXSERVER_MIGRATION_IDS: &[&str] = &[
