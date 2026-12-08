@@ -352,10 +352,10 @@ impl NativeChatView {
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .map(|body| shape.open_body(body, p))
                 .child(thought)
                 .children(tool_rows)
                 .into_any_element();
+            let card_body = self.card_fold_body(&key, card_body, p, cx);
             parts.push(self.disclosure_body_motion(&key, motion, 0.0, card_body));
         } else if calls.is_some()
             && let Some(pictures) = self.read_picture_strip(

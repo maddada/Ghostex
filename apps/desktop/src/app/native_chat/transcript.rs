@@ -43,6 +43,7 @@ impl NativeChatView {
             self.expanded.remove(&id);
             self.collapsed.insert(id);
         } else {
+            self.close_folds_inside(&id);
             self.collapsed.remove(&id);
             self.expanded.insert(id);
         }
@@ -55,9 +56,23 @@ impl NativeChatView {
         if self.expanded.contains(id) {
             self.expanded.remove(id);
         } else {
+            self.close_folds_inside(id);
             self.expanded.insert(id.to_string());
         }
         cx.notify();
+    }
+
+    /// Fold `key` opens again: every fold drawn inside it while it was last open starts closed,
+    /// with no motion of its own (gx-chat-core `transcript/fold_nesting.rs`, where the user's
+    /// decision is). Done on opening rather than closing, so the closing body keeps its look while
+    /// it eases shut.
+    pub(super) fn close_folds_inside(&mut self, key: &str) {
+        let inside = self.disclosure_motion.borrow_mut().nesting.close(key);
+        for inner in inside {
+            self.disclosure_motion.borrow_mut().forget_key(&inner);
+            self.expanded.remove(&inner);
+            self.collapsed.insert(inner);
+        }
     }
     pub(crate) fn transcript_row(
         &mut self,
@@ -71,6 +86,8 @@ impl NativeChatView {
             return self.sent_row(index, index - self.items.len(), window, cx);
         }
         let items = self.items.clone();
+        // Folds in one row do not hold the next row's (a Quiet View line's parts say so for theirs).
+        self.disclosure_motion.borrow_mut().nesting.start_pass();
         // The running tool calls in the row draw their motion over it (row_motion.rs).
         self.row_motion.start_row(index);
         let row = self.transcript_item_row(&items, index, true, window, cx);

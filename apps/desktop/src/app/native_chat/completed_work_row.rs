@@ -557,6 +557,7 @@ impl NativeChatView {
                             .filter(|work| work.is_object())
                             .map(|work| json!({"type":"loadWork","id":turn,"work":work}));
                         row.chat_cursor_pointer()
+                            .map(|header| super::cards::header_corners(header, p))
                             .hover(|style| style.bg(card_hover_fill(p)))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.anchor_disclosure_toggle(&id, !expanded);

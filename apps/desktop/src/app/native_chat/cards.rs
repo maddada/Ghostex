@@ -46,6 +46,14 @@ pub(super) fn card_hover_fill(p: &ChatAppearance) -> Hsla {
     p.foreground.opacity(0.04)
 }
 
+/// A one-line card's header, folded or open: every corner rounded, so its hover wash reads as one
+/// rounded row above the opened body rather than the top of a box.
+///
+/// CDXC:SessionChat 2026-12-08 DECISION: User, of an opened "Message to …" card's hover: "make this rounded from 4 corners when hovered (it's not a card header anymore like before)". Since the cards lost their box (the 2026-12-05 decision on `SingleLineCard::shell`) every one-line card's header rounds all four corners while open too. The phone matches (singleLineCard.tsx `SINGLE_LINE_HEADER_RADIUS`).
+pub(super) fn header_corners<E: Styled>(header: E, p: &ChatAppearance) -> E {
+    header.rounded(px((SINGLE_LINE_CARD.radius - 1.0).max(0.0) * p.scale))
+}
+
 /// `packages/gx-chat-core/visual/single-line-card.json`, in unscaled pixels.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]

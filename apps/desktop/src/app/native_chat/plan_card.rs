@@ -66,6 +66,7 @@ impl NativeChatView {
             .gap(px(super::cards::TITLE_ROW_GAP * s))
             .min_w_0()
             .chat_cursor_pointer()
+            .map(|header| super::cards::header_corners(header, p))
             .hover(move |style| style.bg(hover))
             .child(shape.tile("titlebar/list-check.svg", p))
             .child(
@@ -104,13 +105,7 @@ impl NativeChatView {
                     .text_color(p.muted),
             )
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.anchor_disclosure_toggle(&toggle_key, !expanded);
-                if expanded {
-                    this.expanded.remove(&toggle_key);
-                } else {
-                    this.expanded.insert(toggle_key.clone());
-                }
-                cx.notify();
+                this.toggle_marker_disclosure(toggle_key.clone(), expanded, cx)
             }))
             .when(!menu_text.is_empty(), |row| {
                 row.on_mouse_down(
@@ -127,7 +122,6 @@ impl NativeChatView {
                 .flex()
                 .flex_col()
                 .min_w_0()
-                .map(|body| shape.open_body(body, p))
                 .px(px(12.0 * s))
                 .pt(px(8.0 * s))
                 .pb(px(10.0 * s))
@@ -140,6 +134,7 @@ impl NativeChatView {
                     cx,
                 ))
                 .into_any_element();
+            let body = self.card_fold_body(&key, body, p, cx);
             self.disclosure_body_motion(&key, motion, 0.0, body)
         });
         shape

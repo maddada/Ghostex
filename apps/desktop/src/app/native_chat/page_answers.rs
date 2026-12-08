@@ -174,6 +174,7 @@ impl NativeChatView {
                     .into_any_element(),
             ),
         };
+        let close_key = key.clone();
         let card = self.single_line_ask_card(
             head,
             body,
@@ -181,7 +182,11 @@ impl NativeChatView {
                 key: &key,
                 frame: motion,
             }),
+            std::rc::Rc::new(move |this, cx| {
+                this.toggle_marker_disclosure(close_key.clone(), true, cx)
+            }),
             p,
+            cx,
         );
         if outside {
             let green = answered_color(p);
@@ -288,15 +293,7 @@ impl NativeChatView {
         )
         .on_click(cx.listener(move |this, _, _, cx| {
             let open = this.is_expanded(&toggle_key, default_open);
-            this.anchor_disclosure_toggle(&toggle_key, !open);
-            if open {
-                this.expanded.remove(&toggle_key);
-                this.collapsed.insert(toggle_key.clone());
-            } else {
-                this.collapsed.remove(&toggle_key);
-                this.expanded.insert(toggle_key.clone());
-            }
-            cx.notify();
+            this.toggle_marker_disclosure(toggle_key.clone(), open, cx)
         }))
         .into_any_element()
     }

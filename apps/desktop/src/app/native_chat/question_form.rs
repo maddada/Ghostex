@@ -703,6 +703,7 @@ impl NativeChatView {
             )
             .into_any_element();
         let form_id = id.to_string();
+        let close_form = form_id.clone();
         let head = single_line_press_head(
             single_line_ask_head(title, String::new(), vec![answered], p),
             SharedString::from(format!("question-form-head:{id}")),
@@ -725,7 +726,11 @@ impl NativeChatView {
                 key: &fold_key,
                 frame: motion,
             }),
+            std::rc::Rc::new(move |this, cx| {
+                this.invoke(json!({"type":"formToggle","form":close_form}), cx)
+            }),
             p,
+            cx,
         )
     }
 

@@ -304,7 +304,6 @@ impl NativeChatView {
         let motion = self.disclosure_frame(&key, expanded, cx);
         let opened = (expanded || motion.is_some()).then(|| {
             let message = div()
-                .map(|body| SINGLE_LINE_CARD.open_body(body, p))
                 .px(px(12.0 * s))
                 .pt(px(8.0 * s))
                 .pb(px(10.0 * s))
@@ -313,6 +312,7 @@ impl NativeChatView {
                 .children(self.agent_card_recipients(&key, card, p, cx))
                 .child(self.markdown(key.clone(), body, references, p, cx))
                 .into_any_element();
+            let message = self.card_fold_body(&key, message, p, cx);
             self.disclosure_body_motion(&key, motion, 0.0, message)
         });
         let failure = self.agent_card_failure(&key, card, p, cx);
@@ -463,6 +463,7 @@ impl NativeChatView {
             .aria_label(text(card, "title"))
             .aria_expanded(expanded)
             .chat_cursor_pointer()
+            .map(|header| super::cards::header_corners(header, p))
             .hover(move |style| style.bg(hover))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.toggle_marker_disclosure(key.clone(), expanded, cx)

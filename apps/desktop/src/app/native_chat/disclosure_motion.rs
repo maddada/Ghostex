@@ -133,6 +133,9 @@ pub(crate) struct DisclosureMotions {
     /// A disclosure opened by a reader scrolled up, whose end is scrolled into view as it grows
     /// (`disclosure_anchor.rs`, `disclosure_reveal.rs`).
     pub(super) reveal: Option<Reveal>,
+    /// Which folds were drawn inside which, so closing one closes its insides (gx-chat-core
+    /// `transcript/fold_nesting.rs`, where the user's decision is).
+    pub(super) nesting: ghostex_gx_chat_core::transcript::fold_nesting::FoldNesting,
 }
 
 /// The opened disclosure being revealed, and where its moving part was last painted.
@@ -496,9 +499,9 @@ impl super::state::NativeChatView {
         open: bool,
         cx: &gpui::App,
     ) -> Option<FoldFrame> {
-        self.disclosure_motion
-            .borrow_mut()
-            .observe(key, open, cx.reduce_motion())
+        let mut motions = self.disclosure_motion.borrow_mut();
+        motions.nesting.reached(key);
+        motions.observe(key, open, cx.reduce_motion())
     }
 
     /// The cell a disclosure's moving body measures its natural height into.
@@ -520,6 +523,7 @@ impl super::state::NativeChatView {
         gap: f32,
         body: AnyElement,
     ) -> AnyElement {
+        self.disclosure_motion.borrow_mut().nesting.body_drawn(key);
         match frame {
             Some(frame) => motion_clip_revealed(
                 self.disclosure_height(key),
@@ -546,6 +550,7 @@ impl super::state::NativeChatView {
         body: AnyElement,
         reveal: bool,
     ) -> AnyElement {
+        self.disclosure_motion.borrow_mut().nesting.body_drawn(key);
         match frame {
             Some(frame) => {
                 let height = self.disclosure_motion.borrow_mut().height(key, part);

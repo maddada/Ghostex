@@ -40,38 +40,40 @@ const BOXED_PAD_Y: f32 = 0.5;
 /// Around the rows under a Quiet View card's header, as the tool card's rows have (tool_card.rs).
 const BOXED_BODY_PAD: f32 = 4.0;
 
-/// A Quiet View card's header (`tool_rows`): rounded as the card is inside its 1px border, all
-/// four corners while folded and the top two when open, so its hover fill meets the card's edge.
+/// A Quiet View card's header (`tool_rows`): rounded as the card is inside its 1px border, on all
+/// four corners whether folded or open (`cards::header_corners`), so its hover fill meets the
+/// card's edge.
 ///
 /// CDXC:SessionChat 2026-11-12 DECISION: User, of a folded "3 tool calls" card in a Quiet View
 /// line: "make hovering here please show hover effect on whole card header not just small part
 /// like now". The header fills the card edge to edge, as the "Message to" card's does.
 pub(super) fn boxed_header_corners<E: gpui::Styled>(
     element: E,
-    open: bool,
+    _open: bool,
     p: &ChatAppearance,
 ) -> E {
-    let radius = px((super::cards::SINGLE_LINE_CARD.radius - 1.0).max(0.0) * p.scale);
-    if open {
-        element.rounded_tl(radius).rounded_tr(radius)
-    } else {
-        element.rounded(radius)
-    }
+    super::cards::header_corners(element, p)
 }
 
 /// The rows an opened Quiet View card shows under its header: full width under the card's
 /// hairline, padded as the tool card's rows are, with no rail (the "N tool calls" card, a Working
 /// thought's calls, the "Edited N files" card's files).
 pub(super) fn boxed_card_body(rows: Vec<AnyElement>, p: &ChatAppearance) -> AnyElement {
+    boxed_card_rows(rows, p)
+        .map(|body| super::cards::SINGLE_LINE_CARD.open_body(body, p))
+        .into_any_element()
+}
+
+/// `boxed_card_body`'s rows without the hairline, for a card whose body goes on the line that
+/// closes it (`card_fold_body`).
+pub(super) fn boxed_card_rows(rows: Vec<AnyElement>, p: &ChatAppearance) -> gpui::Div {
     div()
         .min_w_0()
         .flex()
         .flex_col()
         .gap(px(ROW_GAP * p.scale))
         .p(px(BOXED_BODY_PAD * p.scale))
-        .map(|body| super::cards::SINGLE_LINE_CARD.open_body(body, p))
         .children(rows)
-        .into_any_element()
 }
 /// The glyph tile's side.
 pub(super) const TILE: f32 = 22.0;
@@ -279,7 +281,7 @@ impl NativeChatView {
                 // gone". Only this boxed card drops it; every other open tool group keeps its
                 // rail (`disclosure_body`). The phone matches (ToolRows.tsx).
                 let body = if card_header {
-                    boxed_card_body(body, p)
+                    self.card_fold_body(&key, boxed_card_rows(body, p).into_any_element(), p, cx)
                 } else {
                     disclosure_body(
                         p,

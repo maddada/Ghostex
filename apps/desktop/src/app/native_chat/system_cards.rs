@@ -579,13 +579,13 @@ impl NativeChatView {
             .aria_label(text(card, "title"))
             .aria_expanded(expanded)
             .chat_cursor_pointer()
+            .map(|header| super::cards::header_corners(header, p))
             .hover(move |style| style.bg(hover))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.toggle_marker_disclosure(toggle.clone(), expanded, cx)
             }));
         let opened = (expanded || motion.is_some()).then(|| {
             let notes = div()
-                .map(|body| shape.open_body(body, p))
                 .px(px(12.0 * s))
                 .pt(px(8.0 * s))
                 .pb(px(10.0 * s))
@@ -636,6 +636,7 @@ impl NativeChatView {
                         }),
                 )
                 .into_any_element();
+            let notes = self.card_fold_body(&key, notes, p, cx);
             self.disclosure_body_motion(&key, motion, 0.0, notes)
         });
         shape
@@ -688,15 +689,7 @@ impl NativeChatView {
                     .text_color(p.muted),
             )
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.anchor_disclosure_toggle(&key, !expanded);
-                if expanded {
-                    this.expanded.remove(&key);
-                    this.collapsed.insert(key.clone());
-                } else {
-                    this.collapsed.remove(&key);
-                    this.expanded.insert(key.clone());
-                }
-                cx.notify();
+                this.toggle_marker_disclosure(key.clone(), expanded, cx)
             }))
             .into_any_element()
     }

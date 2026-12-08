@@ -207,11 +207,12 @@ pub(super) fn single_line_press_head(
     head: Div,
     id: impl Into<gpui::ElementId>,
     label: &'static str,
-    open_body: bool,
+    _open_body: bool,
     p: &ChatAppearance,
 ) -> gpui::Stateful<Div> {
     let radius = (SINGLE_LINE_CARD.radius - 1.0) * p.scale;
-    press_head_rounded(head, id, label, open_body, radius, p)
+    // Every corner while open too: the card has no box around it (`cards::header_corners`).
+    press_head_rounded(head, id, label, false, radius, p)
 }
 
 fn press_head_rounded(
@@ -435,22 +436,26 @@ impl NativeChatView {
         head: AnyElement,
         body: Option<AnyElement>,
         motion: Option<AskBodyMotion>,
+        close: super::disclosure_body::FoldClose,
         p: &ChatAppearance,
+        cx: &Context<Self>,
     ) -> AnyElement {
         let shape = &*SINGLE_LINE_CARD;
         let shell = shape.shell(div(), p);
         let s = p.scale;
-        // Opened, the body sits indented under the head with the hairline on its left
-        // (`SingleLineCard::open_body`), so it carries its own padding.
+        // Opened, the body sits indented under the head with the line on its left that closes the
+        // card (`card_fold_body_with`), so it carries its own padding.
+        let key = motion.as_ref().map(|motion| motion.key.to_string());
         let body = body.map(|body| {
-            shape
-                .open_body(div().min_w_0(), p)
+            let inner = div()
+                .min_w_0()
                 .pl(px(12.0 * s))
                 .pr(px(shape.padding_x * s))
                 .pt(px(4.0 * s))
                 .pb(px(8.0 * s))
                 .child(body)
-                .into_any_element()
+                .into_any_element();
+            self.card_fold_body_with(key.as_deref().unwrap_or_default(), inner, close, p, cx)
         });
         self.ask_card_in(shell, 0.0, head, body, Vec::new(), motion, None, p)
     }

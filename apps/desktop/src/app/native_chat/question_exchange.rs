@@ -151,13 +151,11 @@ impl NativeChatView {
             p,
         )
         .on_click(cx.listener(move |this, _, _, cx| {
-            if !this.collapsed.remove(&toggle_key) {
-                this.collapsed.insert(toggle_key.clone());
-            }
-            cx.notify();
+            this.toggle_marker_disclosure(toggle_key.clone(), open, cx)
         }))
         .into_any_element();
         let has_rows = total > 0 || !text(exchange, "fallbackText").is_empty();
+        let close_key = fold_key.clone();
         self.single_line_ask_card(
             head,
             (has_rows && (open || motion.is_some())).then_some(body),
@@ -165,7 +163,11 @@ impl NativeChatView {
                 key: &fold_key,
                 frame: motion,
             }),
+            std::rc::Rc::new(move |this, cx| {
+                this.toggle_marker_disclosure(close_key.clone(), true, cx)
+            }),
             p,
+            cx,
         )
     }
 

@@ -337,6 +337,7 @@ impl NativeChatView {
             self.expanded.remove(key);
             self.collapsed.insert(key.to_string());
         } else {
+            self.close_folds_inside(key);
             self.collapsed.remove(key);
             self.expanded.insert(key.to_string());
             if let Some(inner) = open_inner {

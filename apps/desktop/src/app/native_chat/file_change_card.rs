@@ -13,7 +13,7 @@ use super::chat_text_look::PROSE_SIZE;
 use super::disclosure_body::{DisclosureRail, disclosure_body};
 use super::quiet_work::{QuietEdit, file_names};
 use super::tool_run::{
-    DESCRIBED_LABEL_OPACITY, ROW_PAD_X, TILE, boxed_card_body, boxed_header_corners,
+    DESCRIBED_LABEL_OPACITY, ROW_PAD_X, TILE, boxed_card_rows, boxed_header_corners,
 };
 use super::{
     appearance::{ChatAppearance, ChatFilledButton as _},
@@ -485,7 +485,8 @@ impl NativeChatView {
                         )
                     })
                     .collect();
-                let body = boxed_card_body(entry_rows, p);
+                let body = boxed_card_rows(entry_rows, p).into_any_element();
+                let body = self.card_fold_body(key, body, p, cx);
                 parts.push(self.disclosure_body_motion(key, motion, 0.0, body));
             }
             let column = div()

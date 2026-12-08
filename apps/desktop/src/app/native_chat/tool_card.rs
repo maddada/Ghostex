@@ -257,9 +257,9 @@ impl NativeChatView {
                 .flex_col()
                 .gap(px(1.0 * s))
                 .p(px(4.0 * s))
-                .map(|body| super::cards::SINGLE_LINE_CARD.open_body(body, p))
                 .children(rows)
                 .into_any_element();
+            let body = self.card_fold_body(&key, body, p, cx);
             column = column.child(self.disclosure_body_motion(&key, motion, 0.0, body));
         }
         Some(column.into_any_element())
@@ -376,6 +376,7 @@ impl NativeChatView {
             .h(px(shape.header_height(s)))
             .min_w_0()
             .chat_cursor_pointer()
+            .map(|header| super::cards::header_corners(header, p))
             .hover(move |style| style.bg(hover))
             .on_click(cx.listener(move |view, _, _, cx| {
                 view.toggle_marker_disclosure(toggle_key.clone(), open, cx)
