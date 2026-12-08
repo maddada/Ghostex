@@ -13,6 +13,7 @@
 - **DevTools opens beside the page:** Toggle DevTools in the browser's ⋯ menu, and Inspect element, now open DevTools on the right of the page in the same pane instead of in a separate window. Drag the line between them to resize, and choose Toggle DevTools again to close it.
 - **Skills show which agents can see them:** in Settings > Integrations, each installed skill lists every agent on the computer (Claude Code, each Claude profile and account, Codex and the rest) with Installed or Can't see it, and Fix links the skill in for an agent that can't. Also on the phone's Edit machine screen.
 - **Clearer GitHub CLI sign-in:** while a workspace's GitHub CLI sign-in starts in Settings > Connectors, its row says what it is waiting for, with Cancel; if GitHub sends no sign-in code within about 20 seconds, the row says so, with Try again, instead of staying on "Opening…".
+- **Worktrees listed in the project picker:** the project picker above a new chat now lists each project's worktrees under it, with their branch, and its search finds them by name or branch, so one click runs the chat in a worktree. A chat in a worktree keeps the project's name, then names the worktree and its branch, on the computer and the phone.
 
 ### 🍎 On the Mac
 

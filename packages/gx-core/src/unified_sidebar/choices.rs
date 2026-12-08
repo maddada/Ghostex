@@ -20,6 +20,8 @@ pub struct ProjectChoiceInput {
     pub git_remote_origin_url: Option<String>,
     /// A worktree's parent checkout, which marks it as a worktree.
     pub worktree_parent_path: Option<String>,
+    /// A worktree's branch, as gxserver recorded it (`worktree.branch`).
+    pub worktree_branch: Option<String>,
     /// The project has an open session on this machine.
     pub has_sessions: bool,
     /// When a session of the project on this machine last came back to the user
@@ -56,6 +58,22 @@ pub struct UnifiedChoiceMachine {
     pub label: String,
     pub connected: bool,
     pub project_id: String,
+    /// The repository's other checkouts on this machine, its worktrees, A to Z: listed under the
+    /// row in the project picker ([`project_picker_rows`]).
+    pub worktrees: Vec<UnifiedChoiceWorktree>,
+}
+
+/// A worktree of a repository on one machine, as the project picker lists it under the
+/// repository's row.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct UnifiedChoiceWorktree {
+    /// Its own project, or empty for a worktree only the chat's worktree list knows (`key`).
+    pub project_id: String,
+    pub label: String,
+    pub branch: Option<String>,
+    /// gxserver's key for a worktree that is not a project yet (`/api/draftWorktree`'s
+    /// `worktreeKey`): picking it picks it in the chat's Existing worktree list.
+    pub key: Option<String>,
 }
 
 /// One row of the project list: a repository, with the machines that have it.
@@ -77,6 +95,19 @@ pub struct UnifiedProjectChoice {
 impl UnifiedProjectChoice {
     pub fn selected_machine(&self) -> Option<&UnifiedChoiceMachine> {
         self.machines.get(self.selected)
+    }
+
+    /// The project `project_id` on `machine_id` is this repository there: the checkout its row
+    /// points at or one of the worktrees listed under it.
+    pub fn holds(&self, machine_id: &str, project_id: &str) -> bool {
+        self.machines.iter().any(|machine| {
+            machine.machine_id == machine_id
+                && (machine.project_id == project_id
+                    || machine
+                        .worktrees
+                        .iter()
+                        .any(|worktree| worktree.project_id == project_id))
+        })
     }
 }
 
@@ -121,6 +152,8 @@ pub fn unified_project_choices(
         // Per repository: the first main checkout, else the first worktree, and whether any of
         // its projects on this machine has a session.
         let mut picks: BTreeMap<String, (&ProjectChoiceInput, String)> = BTreeMap::new();
+        // Every worktree project of each repository here; the one the row points at is dropped.
+        let mut worktrees: BTreeMap<String, Vec<&ProjectChoiceInput>> = BTreeMap::new();
         let mut with_sessions: BTreeSet<String> = BTreeSet::new();
         let mut activity: BTreeMap<String, i64> = BTreeMap::new();
         for (project, identity) in machine.projects.iter().zip(identities) {
@@ -132,6 +165,9 @@ pub fn unified_project_choices(
                 let newest = activity.entry(repo.key.clone()).or_insert(at);
                 *newest = (*newest).max(at);
             }
+            if project.worktree_parent_path.is_some() {
+                worktrees.entry(repo.key.clone()).or_default().push(project);
+            }
             let replaces = picks.get(&repo.key).is_some_and(|(pick, _)| {
                 pick.worktree_parent_path.is_some() && project.worktree_parent_path.is_none()
             });
@@ -141,6 +177,27 @@ pub fn unified_project_choices(
         }
         for (repo_key, (project, label)) in picks {
             let has_sessions = with_sessions.contains(&repo_key);
+            let mut listed: Vec<UnifiedChoiceWorktree> = worktrees
+                .remove(&repo_key)
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|worktree| worktree.project_id != project.project_id)
+                .map(|worktree| UnifiedChoiceWorktree {
+                    project_id: worktree.project_id.clone(),
+                    label: worktree.title.clone(),
+                    branch: worktree
+                        .worktree_branch
+                        .clone()
+                        .filter(|branch| !branch.trim().is_empty()),
+                    key: None,
+                })
+                .collect();
+            listed.sort_by(|left, right| {
+                left.label
+                    .to_lowercase()
+                    .cmp(&right.label.to_lowercase())
+                    .then_with(|| left.project_id.cmp(&right.project_id))
+            });
             if let Some(at) = activity.get(&repo_key).copied() {
                 let newest = latest.entry(repo_key.clone()).or_insert(at);
                 *newest = (*newest).max(at);
@@ -158,6 +215,7 @@ pub fn unified_project_choices(
                 label: machine.label.clone(),
                 connected: machine.connected,
                 project_id: project.project_id.clone(),
+                worktrees: listed,
             });
         }
     }
@@ -275,6 +333,155 @@ pub fn filter_project_choices(
             Some(choice)
         })
         .collect()
+}
+
+/// One row of the project picker: a repository, or one of its worktrees listed under it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProjectPickerRow {
+    /// The repository, on the machine its row starts on (a typed machine name picks it).
+    pub choice: UnifiedProjectChoice,
+    /// The worktree, for a row under the repository's.
+    pub worktree: Option<UnifiedChoiceWorktree>,
+}
+
+/// The project picker's rows for what was typed: each repository [`filter_project_choices`]
+/// keeps with the worktrees of the machine it starts on under it, and a repository whose name
+/// does not match but some of whose worktrees do (by name or branch, with the repository's name
+/// counting too), with just those.
+///
+/// CDXC:Worktrees 2026-12-08 DECISION:
+/// User (decision page "Worktrees: hard to find", picked "List worktrees under each project in
+/// the picker"): someone looked for their worktree in the project picker and could not find it,
+/// because the picker made one row per repository and folded its worktrees into it; reaching one
+/// took Existing, then Pick a worktree. The picker now lists each repository's worktrees under it,
+/// indented, with the branch at the right, and its search matches worktree names and branches.
+/// Picking one runs the chat there; the chat's project part keeps the repository's name.
+/// SEE-ALSO: apps/desktop/src/app/native_chat/draft_project_picker.rs,
+/// apps/mobile/app/src/chat/native/composer/ProjectPickerSheet.tsx.
+pub fn project_picker_rows(choices: &[UnifiedProjectChoice], query: &str) -> Vec<ProjectPickerRow> {
+    let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+    let mut rows = Vec::new();
+    for choice in choices {
+        let machines: Vec<(&str, bool)> = choice
+            .machines
+            .iter()
+            .map(|machine| (machine.label.as_str(), machine.connected))
+            .collect();
+        let named = project_query_match(&choice.label, choice.detail.as_deref(), &machines, query);
+        let mut choice = choice.clone();
+        if let Some(Some(machine)) = named {
+            choice.selected = machine;
+        }
+        let worktrees = choice
+            .selected_machine()
+            .map(|machine| machine.worktrees.clone())
+            .unwrap_or_default();
+        let shown: Vec<UnifiedChoiceWorktree> = if named.is_some() {
+            worktrees
+        } else {
+            worktrees
+                .into_iter()
+                .filter(|worktree| {
+                    let text = format!(
+                        "{}\n{}\n{}",
+                        choice.label,
+                        worktree.label,
+                        worktree.branch.as_deref().unwrap_or_default()
+                    )
+                    .to_lowercase();
+                    words.iter().all(|word| text.contains(word.as_str()))
+                })
+                .collect()
+        };
+        if named.is_none() && shown.is_empty() {
+            continue;
+        }
+        rows.push(ProjectPickerRow {
+            choice: choice.clone(),
+            worktree: None,
+        });
+        rows.extend(shown.into_iter().map(|worktree| ProjectPickerRow {
+            choice: choice.clone(),
+            worktree: Some(worktree),
+        }));
+    }
+    rows
+}
+
+/// Adds the chat's own worktree list under the repository of `project_id` on `machine_id`:
+/// gxserver's `/api/draftWorktree` `worktrees`, which also has the worktrees that are no project
+/// yet (each with its `key`). One already listed under the same name keeps its own project.
+pub fn add_listed_worktrees(
+    choices: &mut [UnifiedProjectChoice],
+    machine_id: &str,
+    project_id: &str,
+    listed: Vec<UnifiedChoiceWorktree>,
+) {
+    let Some(machine) = choices
+        .iter_mut()
+        .filter(|choice| choice.holds(machine_id, project_id))
+        .flat_map(|choice| choice.machines.iter_mut())
+        .find(|machine| machine.machine_id == machine_id)
+    else {
+        return;
+    };
+    for worktree in listed {
+        if !machine
+            .worktrees
+            .iter()
+            .any(|known| known.label == worktree.label)
+        {
+            machine.worktrees.push(worktree);
+        }
+    }
+    machine.worktrees.sort_by(|left, right| {
+        left.label
+            .to_lowercase()
+            .cmp(&right.label.to_lowercase())
+            .then_with(|| left.project_id.cmp(&right.project_id))
+    });
+}
+
+/// The picker row the chat is on: the worktree picked in its Existing list (`worktree_key`), else
+/// the worktree project it runs in, else its repository's row.
+pub fn project_picker_row_of(
+    rows: &[ProjectPickerRow],
+    machine_id: &str,
+    project_id: &str,
+    worktree_key: Option<&str>,
+) -> Option<usize> {
+    let on_machine = |row: &ProjectPickerRow| {
+        row.choice
+            .selected_machine()
+            .is_some_and(|machine| machine.machine_id == machine_id)
+    };
+    worktree_key
+        .and_then(|key| {
+            rows.iter().position(|row| {
+                on_machine(row)
+                    && row
+                        .worktree
+                        .as_ref()
+                        .is_some_and(|worktree| worktree.key.as_deref() == Some(key))
+            })
+        })
+        .or_else(|| {
+            rows.iter().position(|row| {
+                on_machine(row)
+                    && row
+                        .worktree
+                        .as_ref()
+                        .is_some_and(|worktree| worktree.project_id == project_id)
+            })
+        })
+        .or_else(|| {
+            rows.iter().position(|row| {
+                row.worktree.is_none()
+                    && row.choice.machines.iter().any(|machine| {
+                        machine.machine_id == machine_id && machine.project_id == project_id
+                    })
+            })
+        })
 }
 
 /// One project against a search ([`filter_project_choices`]'s rule): `None` when it doesn't match,
