@@ -79,11 +79,14 @@ pub(super) fn usage_card_fills(light: bool) -> UsageCardFills {
     filled card. The old neutral hover (grey at 0.12) landed within a point of the card on the
     sidebar's dark fill and simply vanished, so each state is a step of the same ink instead.
     */
-    let (ink, rest, hover, open) = if light {
-        (0x000000, 0.05, 0.10, 0.17)
+    // The hover adds the UI scale's one hover wash to the rest fill (CDXC:DesignSystem 2026-12-09
+    // in native_sidebar/appearance.rs).
+    let (ink, rest, open) = if light {
+        (0x000000, 0.05, 0.17)
     } else {
-        (0xffffff, 0.05, 0.11, 0.20)
+        (0xffffff, 0.05, 0.20)
     };
+    let hover = rest + crate::app::window::native_modal_kit::UI_HOVER_WASH_ALPHA;
     let fill = |opacity: f32| gpui::rgb(ink).opacity(opacity).into();
     UsageCardFills {
         rest: fill(rest),

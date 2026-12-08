@@ -156,7 +156,9 @@ pub(crate) fn titlebar_button_hover_color() -> Hsla {
     theme_role_or(
         "hover",
         titlebar_uses_light_theme(),
-        titlebar_overlay_base().opacity(0.08).into(),
+        titlebar_overlay_base()
+            .opacity(crate::app::window::native_modal_kit::UI_HOVER_WASH_ALPHA)
+            .into(),
     )
 }
 
@@ -223,6 +225,9 @@ pub(crate) fn titlebar_popup_menu_destructive() -> Hsla {
 
 /// CDXC:Theming 2026-09-23 DECISION:
 /// User: the hovered row of a menu read as a flat grey slab on the tinted menus ("hovered menu item color is ugly"). It is a wash of the menu's own ink instead, so it carries the theme's tint and works on frosted menus too.
+/// CDXC:DesignSystem 2026-12-09 DECISION: User picked "Hover: one 4% wash everywhere?" on the UI
+/// consistency page, so menus, header buttons and tabs hover with the UI scale's one wash (menus
+/// were 6 to 8%, buttons and tabs 8%).
 /// The Hover theme role replaces it when set (helpers/theme_roles.rs).
 pub(crate) fn titlebar_popup_menu_hover_color() -> Hsla {
     let light = titlebar_uses_light_theme();
@@ -230,7 +235,7 @@ pub(crate) fn titlebar_popup_menu_hover_color() -> Hsla {
         "hover",
         light,
         titlebar_overlay_base()
-            .opacity(if light { 0.06 } else { 0.08 })
+            .opacity(crate::app::window::native_modal_kit::UI_HOVER_WASH_ALPHA)
             .into(),
     )
 }

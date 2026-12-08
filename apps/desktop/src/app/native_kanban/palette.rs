@@ -112,15 +112,19 @@ impl KanbanPalette {
                 chat.border,
             )
         };
+        // CDXC:DesignSystem 2026-12-09 DECISION: User picked "Hover: one 4% wash everywhere?" on
+        // the UI consistency page: cards and controls hover one UI-scale wash above their rest
+        // fill (they were 3 to 6% above it).
+        let wash = crate::app::window::native_modal_kit::UI_HOVER_WASH_ALPHA;
         let card_hover = if glass {
-            ink(light, if light { 0.07 } else { 0.09 })
+            ink(light, if light { 0.04 + wash } else { 0.06 + wash })
         } else {
-            step(card, light, 0.03)
+            step(card, light, wash)
         };
         let control_hover = if glass {
-            ink(light, if light { 0.07 } else { 0.1 })
+            ink(light, if light { 0.04 + wash } else { 0.06 + wash })
         } else {
-            step(control, light, 0.04)
+            step(control, light, wash)
         };
         let (blue_hex, _) = user_bubble_blue(light);
         Self {
@@ -194,7 +198,11 @@ impl KanbanPalette {
             }
         } else {
             let bg = blend_rgba(self.card, color, if self.light { 0.07 } else { 0.09 });
-            let hover = step(bg, self.light, 0.03);
+            let hover = step(
+                bg,
+                self.light,
+                crate::app::window::native_modal_kit::UI_HOVER_WASH_ALPHA,
+            );
             let border = blend_rgba(self.border, color, if self.light { 0.22 } else { 0.20 });
             KanbanCardStatusSurface { bg, hover, border }
         }

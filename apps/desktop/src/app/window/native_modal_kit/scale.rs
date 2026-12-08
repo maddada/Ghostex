@@ -17,7 +17,15 @@ pub(crate) const UI_RADIUS_PANEL: f32 = 10.0;
 /// The chat box and chat bubbles only.
 pub(crate) const UI_RADIUS_CHAT: f32 = 18.0;
 
-/// How strong the hover wash is: the foreground at this alpha.
+/// How strong the hover wash is: the foreground at this alpha. A filled control (a button, a
+/// raised field) adds it to its rest fill instead, so its hover is one wash brighter.
+///
+/// CDXC:DesignSystem 2026-12-09 DECISION:
+/// User picked every group but "Spacing and row heights" on the "UI consistency, what's left" page
+/// ("Do all of it"): menus, header buttons, tabs, the sidebar, Quick Access, the Board and dialog
+/// buttons hover with this one wash; tooltips, popovers, Board lanes and the less-seen screens move
+/// to the 6 and 10 px corners; dialogs use the three text sizes below; every field and focusable
+/// button shows `ui_focus_ring`. Row heights and spacing stay as they are.
 pub(crate) const UI_HOVER_WASH_ALPHA: f32 = 0.04;
 /// How wide the focus ring is, outside the element's border.
 pub(crate) const UI_FOCUS_RING_WIDTH: f32 = 3.0;

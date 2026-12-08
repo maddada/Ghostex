@@ -656,7 +656,8 @@ pub(crate) fn modal_searchable_select_menu<V: 'static>(
     };
     let filter_focused = filter.read(cx).focus_handle(cx).is_focused(window);
     let query = filter.read(cx).value().to_string();
-    let row_highlight = rgba_of(p.foreground, 0.08);
+    // The keyboard highlight and the hover are the UI scale's one hover wash, as in every menu.
+    let row_highlight = super::scale::ui_hover_wash(p.foreground);
     let list_rows = rows.iter().enumerate().map(|(index, row)| {
         let highlighted = highlight == Some(index);
         let disabled = row.disabled;

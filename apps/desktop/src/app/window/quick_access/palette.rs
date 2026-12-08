@@ -115,6 +115,10 @@ impl QuickAccessPalette {
 
     fn derive(light: bool, sidebar_theme: Option<&str>, window: Rgba) -> Self {
         let modal = ModalPalette::resolve(light, sidebar_theme);
+        // CDXC:DesignSystem 2026-12-09 DECISION: User picked "Hover: one 4% wash everywhere?" on
+        // the UI consistency page: the row under the pointer or the keys (hover selects here) and
+        // the dropdown rows take the UI scale's one hover wash (rows were 6 to 9%).
+        let wash = crate::app::window::native_modal_kit::UI_HOVER_WASH_ALPHA;
         if light {
             let foreground = rgb(0x262626);
             let hairline = modal_rgba(0x000000, 0.14);
@@ -136,13 +140,13 @@ impl QuickAccessPalette {
                 menu_background: rgb(0xffffff),
                 hosted_menu_background: rgb(0xffffff),
                 menu_border: modal_rgba(0x000000, 0.16),
-                menu_hover: rgb(0xe9e9e9),
+                menu_hover: css_mix(rgb(0x000000), wash, rgb(0xffffff)),
                 footer: modal_rgba(0x000000, 0.03),
                 footer_active: modal_rgba(0x000000, 0.08),
                 rail_hotkey: rgb(0x8a8a8a),
                 rail_active_hotkey: rgb(0x525252),
                 keycap: modal_rgba(0x000000, 0.07),
-                row_selected: modal_rgba(0x000000, 0.06),
+                row_selected: modal_rgba(0x000000, wash),
                 status_dot: rgb(0x737373),
                 status_dot_open: rgb(0x26a7fc),
                 favorite: rgb(0xe3b341),
@@ -168,13 +172,13 @@ impl QuickAccessPalette {
                 menu_background: rgb(0x161616),
                 hosted_menu_background: rgb(0x161616),
                 menu_border: modal_rgba(0xffffff, 0.08),
-                menu_hover: rgb(0x232323),
+                menu_hover: css_mix(rgb(0xffffff), wash, rgb(0x161616)),
                 footer: modal_rgba(0x000000, 0.18),
                 footer_active: modal_rgba(0xffffff, 0.09),
                 rail_hotkey: rgb(0x6f737a),
                 rail_active_hotkey: rgb(0x92969d),
                 keycap: modal_rgba(0xffffff, 0.07),
-                row_selected: modal_rgba(0xffffff, 0.075),
+                row_selected: modal_rgba(0xffffff, wash),
                 status_dot: modal_rgba(0xffffff, 0.20),
                 status_dot_open: rgb(0xffffff),
                 favorite: rgb(0xe3b341),
@@ -212,17 +216,17 @@ impl QuickAccessPalette {
     /// On the popover glass (CDXC:AppModal 2026-10-29 on `frosted_dialog_fill`) its fields, the
     /// selected row and the hairlines take the dialogs' stronger washes (`frosted_dialog_washes`).
     pub(crate) fn frosted(mut self, light: bool, fill: Rgba) -> Self {
-        let (ink, menu_hover) = if light {
-            (0x000000, 0.06)
-        } else {
-            (0xffffff, 0.08)
-        };
+        let ink = if light { 0x000000 } else { 0xffffff };
+        let menu_hover = crate::app::window::native_modal_kit::UI_HOVER_WASH_ALPHA;
         let washes = frosted_dialog_washes(light);
         self.glass = true;
         self.window = fill;
         self.raised = washes.raised;
         self.raised_hover = washes.raised_hover;
-        self.row_selected = washes.raised;
+        self.row_selected = modal_rgba(
+            ink,
+            crate::app::window::native_modal_kit::UI_HOVER_WASH_ALPHA,
+        );
         self.hairline = washes.hairline;
         if light {
             // The light sheet pins the focus border to the hairline.

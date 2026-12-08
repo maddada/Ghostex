@@ -48,8 +48,14 @@ pub(crate) fn gpui_project_icon_image_from_data_url(value: &str) -> Option<Arc<I
     browser_favicon_image_from_data_url(value).map(|image| image.image)
 }
 
+/// The command pane's control buttons under the pointer: the UI scale's one hover wash over the
+/// button's own fill (CDXC:DesignSystem 2026-12-09 on `command_pane_tab_hover_background_color`).
 pub(crate) fn tab_bar_button_hover_color() -> Hsla {
-    chrome_color(0x222222, 0xe5e5e5).into()
+    Hsla::from(chrome_color(0x0e0e0e, 0xfafafa)).blend(
+        chrome_ink()
+            .opacity(crate::app::window::native_modal_kit::UI_HOVER_WASH_ALPHA)
+            .into(),
+    )
 }
 
 pub(crate) fn workspace_background_color() -> Hsla {
@@ -664,12 +670,23 @@ pub(crate) fn command_pane_tab_background_color(is_active: bool, is_sleeping: bo
     command_pane_native_composited_tab_color(overlay_alpha)
 }
 
+/// CDXC:DesignSystem 2026-12-09 DECISION:
+/// User picked "Hover: one 4% wash everywhere?" on the UI consistency page, which listed the command
+/// pane's tabs as the ones with no hover: an inactive tab's fill brightens by the UI scale's one
+/// hover wash, like the view tabs above it. The active tab keeps its fill. Supersedes the
+/// 2026-06-25 rule that command tabs never brighten on hover.
 pub(crate) fn command_pane_tab_hover_background_color(is_active: bool, is_sleeping: bool) -> Hsla {
-    /*
-    CDXC:CommandPane 2026-06-25-14:36:
-    Native command tabs do not brighten the tab fill on hover; hover state only affects the drawn trailing status/close affordance.
-    */
-    command_pane_tab_background_color(is_active, is_sleeping)
+    if is_active {
+        return command_pane_tab_background_color(is_active, is_sleeping);
+    }
+    let rest = if is_sleeping {
+        COMMAND_PANE_TAB_SLEEPING_INACTIVE_OVERLAY_ALPHA
+    } else {
+        COMMAND_PANE_TAB_INACTIVE_OVERLAY_ALPHA
+    };
+    command_pane_native_composited_tab_color(
+        rest + crate::app::window::native_modal_kit::UI_HOVER_WASH_ALPHA,
+    )
 }
 
 pub(crate) fn command_pane_native_composited_tab_color(overlay_alpha: f32) -> Hsla {
@@ -834,7 +851,9 @@ pub(crate) fn command_pane_control_text_color() -> Hsla {
 
 pub(crate) fn command_pane_control_hover_color() -> Hsla {
     if window_glass_active() {
-        return chrome_ink().opacity(0.08).into();
+        return chrome_ink()
+            .opacity(crate::app::window::native_modal_kit::UI_HOVER_WASH_ALPHA)
+            .into();
     }
     tab_bar_button_hover_color()
 }

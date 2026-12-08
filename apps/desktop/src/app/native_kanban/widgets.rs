@@ -42,7 +42,12 @@ pub(crate) fn kanban_button(
         KanbanButtonKind::Primary => (p.button, p.button.opacity(0.88), p.button_text),
         KanbanButtonKind::Secondary => (p.control, p.control_hover, p.foreground),
         KanbanButtonKind::Ghost => (gpui::transparent_black(), p.control_hover, p.muted),
-        KanbanButtonKind::Danger => (p.danger.opacity(0.12), p.danger.opacity(0.2), p.danger),
+        KanbanButtonKind::Danger => (
+            p.danger.opacity(0.12),
+            p.danger
+                .opacity(0.12 + crate::app::window::native_modal_kit::UI_HOVER_WASH_ALPHA),
+            p.danger,
+        ),
     };
     let icon_only = label.is_none();
     div()

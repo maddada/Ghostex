@@ -129,11 +129,12 @@ pub(crate) struct FrostedDialogWashes {
 
 pub(crate) fn frosted_dialog_washes(light: bool) -> FrostedDialogWashes {
     let ink = if light { 0x000000 } else { 0xffffff };
-    let (panel, raised, raised_hover, hairline) = if light {
-        (0.04, 0.07, 0.11, 0.16)
+    let (panel, raised, hairline) = if light {
+        (0.04, 0.07, 0.16)
     } else {
-        (0.05, 0.09, 0.12, 0.12)
+        (0.05, 0.09, 0.12)
     };
+    let raised_hover = raised + super::scale::UI_HOVER_WASH_ALPHA;
     FrostedDialogWashes {
         panel: modal_rgba(ink, panel),
         raised: modal_rgba(ink, raised),
@@ -158,11 +159,8 @@ pub(crate) struct ButtonFills {
 /// User: "I don't want any outline buttons all over the app in those modals. Users don't know these are clickable, and an outline button beside a filled button looks wrong, so always use filled buttons everywhere." Every text button in a modal, dialog or Settings page is filled: the primary keeps its own fill, secondary actions take this neutral fill and destructive ones [`destructive_button_fills`], never a border-only button. This supersedes the 2026-10-09 decision that every labelled button draws an outline and the 2026-09-09 Settings rule that the default button is the quiet bordered one (Settings still has no white buttons: its default button takes this neutral fill). Icon-only ghost buttons, menu rows, links in running text, segmented controls and switches keep their own look.
 pub(crate) fn neutral_button_fills(light: bool) -> ButtonFills {
     let ink = if light { 0x000000 } else { 0xffffff };
-    let (rest, hover, pressed) = if light {
-        (0.07, 0.11, 0.15)
-    } else {
-        (0.10, 0.14, 0.18)
-    };
+    let (rest, pressed) = if light { (0.07, 0.15) } else { (0.10, 0.18) };
+    let hover = rest + super::scale::UI_HOVER_WASH_ALPHA;
     ButtonFills {
         rest: modal_rgba(ink, rest),
         hover: modal_rgba(ink, hover),
@@ -175,11 +173,10 @@ pub(crate) fn neutral_button_fills(light: bool) -> ButtonFills {
 /// normal foreground text, never the theme accent or a stark white/black slab.
 pub(crate) fn primary_button_fills_for(light: bool) -> ButtonFills {
     let ink = if light { 0x000000 } else { 0xffffff };
-    let (rest, hover, pressed) = if light {
-        (0.16, 0.21, 0.26)
-    } else {
-        (0.20, 0.26, 0.32)
-    };
+    // The hover adds the UI scale's one hover wash to the rest fill (CDXC:DesignSystem 2026-12-09
+    // in native_modal_kit/scale.rs), as every filled button does.
+    let (rest, pressed) = if light { (0.16, 0.26) } else { (0.20, 0.32) };
+    let hover = rest + super::scale::UI_HOVER_WASH_ALPHA;
     ButtonFills {
         rest: modal_rgba(ink, rest),
         hover: modal_rgba(ink, hover),
@@ -232,12 +229,13 @@ impl ModalPalette {
         self.surface = chrome;
         self.solid_surface = chrome;
         self.panel = step(0.03);
+        let wash = super::scale::UI_HOVER_WASH_ALPHA;
         if self.light {
             self.raised = step(0.05);
-            self.raised_hover = step(0.09);
+            self.raised_hover = step(0.05 + wash);
         } else {
             self.raised = step(0.06);
-            self.raised_hover = step(0.085);
+            self.raised_hover = step(0.06 + wash);
         }
         self
     }
@@ -248,13 +246,14 @@ impl ModalPalette {
         let ink = if self.light { 0x000000 } else { 0xffffff };
         self.surface = fill;
         self.panel = modal_rgba(ink, 0.03);
+        let wash = super::scale::UI_HOVER_WASH_ALPHA;
         if self.light {
             self.raised = modal_rgba(ink, 0.05);
-            self.raised_hover = modal_rgba(ink, 0.09);
+            self.raised_hover = modal_rgba(ink, 0.05 + wash);
             self.accent = modal_rgba(ink, 0.08);
         } else {
             self.raised = modal_rgba(ink, 0.06);
-            self.raised_hover = modal_rgba(ink, 0.085);
+            self.raised_hover = modal_rgba(ink, 0.06 + wash);
             self.accent = modal_rgba(ink, 0.09);
         }
         self.glass = true;

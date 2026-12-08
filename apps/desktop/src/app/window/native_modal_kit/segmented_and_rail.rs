@@ -163,19 +163,30 @@ pub(crate) fn raised_rail_colors(light: bool, glass: bool) -> RaisedRailColors {
     } else {
         (rgb(0xb8b8b8), rgb(0xf5f5f5))
     };
+    // The hover is the UI scale's one hover wash over the track (CDXC:DesignSystem 2026-12-09 in
+    // native_modal_kit/scale.rs).
+    let wash = super::scale::UI_HOVER_WASH_ALPHA;
     let (track, hover, pressed) = match (glass, light) {
         (true, true) => (
             modal_rgba(ink, 0.05),
-            modal_rgba(ink, 0.05),
+            modal_rgba(ink, 0.05 + wash),
             modal_rgba(0xffffff, 0.85),
         ),
         (true, false) => (
             modal_rgba(ink, 0.04),
-            modal_rgba(ink, 0.05),
+            modal_rgba(ink, 0.04 + wash),
             modal_rgba(ink, 0.12),
         ),
-        (false, true) => (rgb(0xededed), rgb(0xe3e3e3), rgb(0xffffff)),
-        (false, false) => (rgb(0x202020), rgb(0x292929), rgb(0x363636)),
+        (false, true) => (
+            rgb(0xededed),
+            css_mix(rgb(ink), wash, rgb(0xededed)),
+            rgb(0xffffff),
+        ),
+        (false, false) => (
+            rgb(0x202020),
+            css_mix(rgb(ink), wash, rgb(0x202020)),
+            rgb(0x363636),
+        ),
     };
     RaisedRailColors {
         track,
@@ -349,7 +360,7 @@ pub(crate) fn modal_bordered_segmented_control<V: 'static>(
             .when(pressed, |this| this.bg(hsla(rgba_of(foreground, 0.14))))
             .when(!pressed, |this| {
                 this.hover(move |this| {
-                    this.bg(hsla(rgba_of(foreground, 0.06)))
+                    this.bg(hsla(super::scale::ui_hover_wash(foreground)))
                         .text_color(hsla(foreground))
                 })
             })

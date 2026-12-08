@@ -63,11 +63,13 @@ pub(crate) fn titlebar_split_button_divider(_control_height: f32) -> gpui::Div {
 }
 
 /// A split button half under the pointer.
+/// The UI scale's one hover wash (CDXC:DesignSystem 2026-12-09 in helpers/titlebar/chrome_colors.rs).
 pub(crate) fn titlebar_split_button_hover_color() -> Hsla {
+    let wash = crate::app::window::native_modal_kit::UI_HOVER_WASH_ALPHA;
     if chrome_uses_light_appearance() {
-        gpui::black().opacity(0.05)
+        gpui::black().opacity(wash)
     } else {
-        gpui::white().opacity(0.08)
+        gpui::white().opacity(wash)
     }
 }
 

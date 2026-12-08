@@ -418,11 +418,18 @@ pub(crate) fn modal_corner_close_button<V: 'static>(
     // of the theme chrome. Glass off, unchanged.
     let (rest, hover) = if p.glass {
         let lifted = p.lifted_menu_fill();
-        (lifted, css_mix(p.foreground, 0.08, lifted))
+        (
+            lifted,
+            css_mix(p.foreground, super::scale::UI_HOVER_WASH_ALPHA, lifted),
+        )
     } else {
         (
             css_mix(p.foreground, 0.08, p.solid_surface),
-            css_mix(p.foreground, 0.16, p.solid_surface),
+            css_mix(
+                p.foreground,
+                0.08 + super::scale::UI_HOVER_WASH_ALPHA,
+                p.solid_surface,
+            ),
         )
     };
     let close = div()

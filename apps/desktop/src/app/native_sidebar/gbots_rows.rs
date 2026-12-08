@@ -339,7 +339,10 @@ impl GhostexGpuiApp {
                         .items_center()
                         .justify_center()
                         .rounded(px(4.0 * scale))
-                        .hover(|button| button.bg(chrome_ink().opacity(0.08)))
+                        .hover(|button| {
+                            button.bg(chrome_ink()
+                                .opacity(crate::app::window::native_modal_kit::UI_HOVER_WASH_ALPHA))
+                        })
                         .child(titlebar_svg_icon(
                             "titlebar/plus.svg",
                             12.0 * scale,

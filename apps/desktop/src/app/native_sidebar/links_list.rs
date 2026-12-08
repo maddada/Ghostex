@@ -722,7 +722,10 @@ impl SessionLinksList {
             } else {
                 chrome_ink().opacity(0.06).into()
             })
-            .hover(|button| button.bg(chrome_ink().opacity(0.14)))
+            .hover(|button| {
+                button.bg(chrome_ink()
+                    .opacity(0.06 + crate::app::window::native_modal_kit::UI_HOVER_WASH_ALPHA))
+            })
             .cursor_pointer()
             .text_size(px(11.5))
             .text_color(ink)
@@ -759,7 +762,11 @@ impl SessionLinksList {
             .rounded(px(5.0))
             .cursor_pointer()
             .when(open, |button| button.bg(chrome_ink().opacity(0.12)))
-            .hover(|button| button.bg(chrome_ink().opacity(0.12)))
+            .hover(|button| {
+                button
+                    .bg(chrome_ink()
+                        .opacity(crate::app::window::native_modal_kit::UI_HOVER_WASH_ALPHA))
+            })
             .role(gpui::Role::Button)
             .aria_label("More actions")
             .child(titlebar_svg_icon(
@@ -1133,7 +1140,10 @@ impl SessionLinksList {
             })
             .when(armed, |button| button.bg(red.opacity(0.16)))
             .when(!armed, |button| {
-                button.hover(|button| button.bg(chrome_ink().opacity(0.12)))
+                button.hover(|button| {
+                    button.bg(chrome_ink()
+                        .opacity(crate::app::window::native_modal_kit::UI_HOVER_WASH_ALPHA))
+                })
             })
             .child(titlebar_svg_icon(
                 "titlebar/x.svg",
@@ -1183,7 +1193,11 @@ impl SessionLinksList {
             .items_center()
             .rounded(px(5.0))
             .cursor_pointer()
-            .hover(|button| button.bg(chrome_ink().opacity(0.12)))
+            .hover(|button| {
+                button
+                    .bg(chrome_ink()
+                        .opacity(crate::app::window::native_modal_kit::UI_HOVER_WASH_ALPHA))
+            })
             .role(gpui::Role::Button)
             .aria_label(tooltip)
             .child(titlebar_svg_icon(
@@ -1414,7 +1428,10 @@ impl SessionLinksList {
             .aria_label(label)
             .when(armed, |button| button.bg(red.opacity(0.16)))
             .when(!armed, |button| {
-                button.hover(|button| button.bg(chrome_ink().opacity(0.12)))
+                button.hover(|button| {
+                    button.bg(chrome_ink()
+                        .opacity(crate::app::window::native_modal_kit::UI_HOVER_WASH_ALPHA))
+                })
             })
             .child(titlebar_svg_icon(
                 "titlebar/x.svg",
@@ -1624,7 +1641,10 @@ impl SessionLinksList {
             .rounded(px(5.0))
             .bg(chrome_ink().opacity(0.08))
             .cursor_pointer()
-            .hover(|btn| btn.bg(chrome_ink().opacity(0.15)))
+            .hover(|btn| {
+                btn.bg(chrome_ink()
+                    .opacity(0.08 + crate::app::window::native_modal_kit::UI_HOVER_WASH_ALPHA))
+            })
             .role(gpui::Role::Button)
             .aria_label(format!("Clean up {}", worktree.branch))
             .child(titlebar_svg_icon(
@@ -1663,7 +1683,10 @@ impl SessionLinksList {
             .rounded(px(5.0))
             .bg(chrome_ink().opacity(0.08))
             .cursor_pointer()
-            .hover(|btn| btn.bg(chrome_ink().opacity(0.15)))
+            .hover(|btn| {
+                btn.bg(chrome_ink()
+                    .opacity(0.08 + crate::app::window::native_modal_kit::UI_HOVER_WASH_ALPHA))
+            })
             .role(gpui::Role::Button)
             .aria_label(format!("Keep {}", worktree.branch))
             .child(titlebar_svg_icon(
@@ -1829,7 +1852,11 @@ impl SessionLinksList {
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(chrome_ink().opacity(0.82))
                         .cursor_pointer()
-                        .hover(|btn| btn.bg(chrome_ink().opacity(0.14)))
+                        .hover(|btn| {
+                            btn.bg(chrome_ink().opacity(
+                                0.08 + crate::app::window::native_modal_kit::UI_HOVER_WASH_ALPHA,
+                            ))
+                        })
                         .role(gpui::Role::Button)
                         .aria_label("Undo")
                         .tooltip(|window, cx| {
