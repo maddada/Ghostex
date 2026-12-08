@@ -60,6 +60,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("agentManagerZoomPercent", J::Num(100.0)),
     ("defaultPromptAgentId", J::Str("claude")),
     ("sessionTitleGenerationAgent", J::Str("claude")),
+    ("sessionTitleGenerationModel", J::Str("")),
+    ("sessionTitleGenerationEffort", J::Str("")),
     ("customSessionTitleGenerationCommand", J::Str("")),
     // CDXC:Navigation 2026-07-02-13:05:
     // In-app link routing is the default so cmd-clicked web links land in the

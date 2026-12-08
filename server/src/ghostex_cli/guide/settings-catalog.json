@@ -12506,7 +12506,7 @@
     {
       "key": "titleGenerationAgent",
       "title": "Title Generation Agent",
-      "subtitle": "Choose the headless agent Ghostex uses for first-prompt session title generation. Hover the info icon to see the exact command Ghostex sends.",
+      "subtitle": "The agent, model and effort Ghostex uses to name sessions, and for Generate Name, Catch me up and untitled board items. Opens the same model picker as a new chat. Hover the info icon to see the exact command Ghostex sends.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "config",
@@ -12629,7 +12629,7 @@
     {
       "key": "sessionTitleGenerationAgent",
       "title": "Title Generation Agent",
-      "subtitle": "Headless agent Ghostex uses for first-prompt session title generation.",
+      "subtitle": "Agent Ghostex uses to name sessions, for Generate Name, Catch me up and untitled board items. Settings > Agents opens the model picker to choose it with its model and effort.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "config",
@@ -12666,6 +12666,30 @@
           "value": "custom"
         }
       ],
+      "agentWritable": true
+    },
+    {
+      "key": "sessionTitleGenerationModel",
+      "title": "Title Generation Model",
+      "subtitle": "Model the Title Generation Agent runs, as the model picker names it. Empty uses that agent's quick default (Haiku for Claude, GPT 6 Luna for Codex).",
+      "tab": "agents",
+      "tabTitle": "Agents",
+      "section": "config",
+      "sectionTitle": "Config",
+      "type": "string",
+      "default": "",
+      "agentWritable": true
+    },
+    {
+      "key": "sessionTitleGenerationEffort",
+      "title": "Title Generation Effort",
+      "subtitle": "Reasoning effort for the Title Generation Model, such as low or medium. Empty uses the agent's default for titles (low).",
+      "tab": "agents",
+      "tabTitle": "Agents",
+      "section": "config",
+      "sectionTitle": "Config",
+      "type": "string",
+      "default": "",
       "agentWritable": true
     },
     {

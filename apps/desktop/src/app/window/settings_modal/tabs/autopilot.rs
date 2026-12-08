@@ -52,9 +52,8 @@ pub(crate) struct AutopilotTab {
     /// Changes not yet saved; a read that lands meanwhile keeps them.
     saving: usize,
     was_active: bool,
-    /// The open "Supervisor model" or "When it's at its limit" picker (supervisor_picker.rs).
-    picker: Option<supervisor_picker::SupervisorPicker>,
-    picker_triggers: supervisor_picker::PickerTriggers,
+    /// The "Supervisor model" and "When it's at its limit" pickers (supervisor_picker.rs).
+    pickers: supervisor_picker::SupervisorPickers,
     _refresh: Option<Task<()>>,
 }
 
@@ -89,6 +88,7 @@ impl AutopilotTab {
                 cx.background_executor().timer(REFRESH_EVERY).await;
             }
         });
+        let pickers = supervisor_picker::supervisor_pickers(&store, cx);
         Self {
             store,
             fields: FieldStates::default(),
@@ -97,8 +97,7 @@ impl AutopilotTab {
             log_limit: LOG_PAGE,
             saving: 0,
             was_active: true,
-            picker: None,
-            picker_triggers: Default::default(),
+            pickers,
             _refresh: Some(refresh),
         }
     }

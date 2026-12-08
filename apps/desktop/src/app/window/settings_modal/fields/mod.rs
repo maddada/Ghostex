@@ -22,6 +22,7 @@ pub(crate) mod icon_picker;
 pub(crate) mod ignored_ports;
 pub(crate) mod long_value;
 pub(crate) mod media;
+pub(crate) mod model_picker;
 pub(crate) mod nested_glass;
 pub(crate) mod notice;
 pub(crate) mod primary_line;

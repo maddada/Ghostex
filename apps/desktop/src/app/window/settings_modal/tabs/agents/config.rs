@@ -16,6 +16,7 @@ use super::model::{
     title_generation_preview,
 };
 use super::select::DropdownOption;
+use super::title_picker::{TITLE_AGENT, TITLE_EFFORT, TITLE_MODEL, TitleRow};
 
 /// The Advanced fold's section and its rows.
 pub(super) const AGENTS_ADVANCED: &str = "agentsAdvanced";
@@ -40,7 +41,6 @@ use serde_json::{Value, json};
 use std::rc::Rc;
 
 const DEFAULT_PROMPT_AGENT: &str = "defaultPromptAgentId";
-const TITLE_AGENT: &str = "sessionTitleGenerationAgent";
 const CUSTOM_TITLE_COMMAND: &str = "customSessionTitleGenerationCommand";
 const SHOW_ON_ALL_SPACES: &str = "chiefShowOnAllSpaces";
 const CONFIRM_NEW_CHAT: &str = "chiefConfirmNewChat";
@@ -232,61 +232,66 @@ impl AgentsTab {
             .store
             .read(cx)
             .power_user_flags_shown(super::super::super::model::SettingsTabId::Agents);
-        // Only agents that are on are offered (the saved choice stays listed so it still shows).
-        let agent_on = |value: &str| agents.iter().any(|agent| agent.agent_id == value);
         // CDXC:SessionTitles 2026-12-08 DECISION: a saved title agent that is switched off reads
         // "Unavailable (<name>)" with a hint under the row, as the Default Prompt Agent does,
-        // instead of showing as a working choice. No hint before the agent list has loaded.
-        let off_title_agent =
-            (title_agent != "custom" && !agents.is_empty() && !agent_on(&title_agent)).then(|| {
-                options
-                    .iter()
-                    .find(|option| option.value == title_agent)
-                    .map(|option| option.label.clone())
-                    .unwrap_or_else(|| title_agent.clone())
-            });
-        let options: Vec<SettingOption> = options
-            .into_iter()
-            .filter(|option| {
-                (option.value == "custom" && flags_shown)
-                    || option.value == title_agent
-                    || agent_on(&option.value)
-            })
-            .map(|option| match &off_title_agent {
-                Some(name) if option.value == title_agent => SettingOption {
-                    label: format!("Unavailable ({name})"),
-                    value: option.value,
-                },
-                _ => option,
-            })
-            .collect();
+        // instead of showing as a working choice. No hint before the agent list has loaded. The
+        // row opens the new session's model picker (title_picker.rs; see CDXC:SessionTitles
+        // 2026-12-08 DECISION on `TitleModelPick` in server/src/server/title_generation/title_command.rs).
+        let agent_on = |value: &str| agents.iter().any(|agent| agent.agent_id == value);
+        let title_agent_name = options
+            .iter()
+            .find(|option| option.value == title_agent)
+            .map(|option| option.label.clone())
+            .unwrap_or_else(|| title_agent.clone());
+        let title_off = title_agent != "custom" && !agents.is_empty() && !agent_on(&title_agent);
         if should_show_setting(&section, "titleGenerationAgent", None) {
             let custom = values.string(CUSTOM_TITLE_COMMAND);
+            let title_model = values.string(TITLE_MODEL);
+            let title_effort = values.string(TITLE_EFFORT);
             let command = resolve_title_generation_command(&title_agent, &agents, &custom);
-            let preview = title_generation_preview(&title_agent, command.as_deref());
+            let preview = title_generation_preview(
+                &title_agent,
+                command.as_deref(),
+                &title_model,
+                &title_effort,
+            );
             // CDXC:SessionTitles 2026-09-09 DECISION (agents.tsx): the exact command lives in this row's info tooltip; there is no preview area.
             let description = format!(
-                "Choose the headless agent Ghostex uses for first-prompt session title generation.\n\nCommand Ghostex sends:\n{preview}"
+                "The agent, model and effort Ghostex uses to name sessions, and for Generate Name, Catch me up and untitled board items.\n\nCommand Ghostex sends:\n{preview}"
             );
             let mut spec = RowSpec::new("Title Generation Agent")
                 .description(description)
-                .modified(title_agent != default_text(TITLE_AGENT));
-            if let Some(name) = &off_title_agent {
+                .modified(
+                    title_agent != default_text(TITLE_AGENT)
+                        || !title_model.is_empty()
+                        || !title_effort.is_empty(),
+                );
+            if title_off {
                 spec = spec.hint(format!(
-                    "{name} is switched off. Switch it on in Agents, or pick another agent."
+                    "{title_agent_name} is switched off. Switch it on in Agents, or pick another agent."
                 ));
             }
-            rows.push(select_field(
-                self,
+            let reset: PageAction<Self> = Rc::new(|page: &mut AgentsTab, _window, cx| {
+                for key in [TITLE_AGENT, TITLE_MODEL, TITLE_EFFORT] {
+                    let default = settings_catalog()
+                        .default_value(key)
+                        .cloned()
+                        .unwrap_or(Value::Null);
+                    page.save(key, default, cx);
+                }
+            });
+            rows.push(self.title_agent_row(
                 p,
-                TITLE_AGENT,
+                TitleRow {
+                    agent: title_agent.clone(),
+                    model: title_model,
+                    effort: title_effort,
+                    agent_name: title_agent_name,
+                    unavailable: title_off,
+                    show_custom: flags_shown || title_agent == "custom",
+                },
                 spec,
-                Some(reset_to(TITLE_AGENT)),
-                &options,
-                &title_agent,
-                None,
-                |page: &mut Self, value, _window, cx| page.save(TITLE_AGENT, json!(value), cx),
-                window,
+                reset,
                 cx,
             ));
         }

@@ -454,15 +454,30 @@ fn here_doc(command: &str, prompt: &str) -> String {
     format!("{command} <<'PROMPT'\n{prompt}\nPROMPT")
 }
 
-/// `getSessionTitleGenerationCommandPreview(agent, { command })`.
-pub(super) fn title_generation_preview(agent: &str, command: Option<&str>) -> String {
+/// `getSessionTitleGenerationCommandPreview(agent, { command })`, with the picked `model` and
+/// `effort` in place of the title defaults (empty keeps them), as gxserver's `with_title_pick`
+/// (server/src/server/title_generation/title_command.rs) runs them.
+pub(super) fn title_generation_preview(
+    agent: &str,
+    command: Option<&str>,
+    model: &str,
+    effort: &str,
+) -> String {
+    let or = |value: &str, default: &str| {
+        let value = value.trim();
+        if value.is_empty() {
+            default.to_string()
+        } else {
+            value.to_string()
+        }
+    };
     // A command that runs agy is refused and titles use Claude (Q5229, CDXC:AgentProviders
     // 2026-11-27 in packages/gx-core/src/sidebar_actions/generate_title.rs).
     if command.is_some_and(ghostex_gx_core::title_command_runs_agy) {
         return format!(
             "{}\n\n{}",
             ghostex_gx_core::TITLE_COMMAND_AGY_REFUSAL,
-            title_generation_preview("claude", None)
+            title_generation_preview("claude", None, "", "")
         );
     }
     let command = preview_command(agent, command);
@@ -481,24 +496,37 @@ pub(super) fn title_generation_preview(agent: &str, command: Option<&str>) -> St
         // 2026-11-20 in server/src/agents/codex_lean.rs); a current Codex knows them all.
         "codex" => here_doc(
             &format!(
-                "{read_only} exec --sandbox read-only --ephemeral --skip-git-repo-check -m gpt-6-luna -c 'model_reasoning_effort=\"low\"' --disable plugins --disable apps --disable remote_plugin --disable plugin_sharing --disable browser_use --disable browser_use_external --disable computer_use --disable image_generation --disable in_app_browser --disable skill_search --disable skill_mcp_dependency_install"
+                "{read_only} exec --sandbox read-only --ephemeral --skip-git-repo-check -m {} -c 'model_reasoning_effort=\"{}\"' --disable plugins --disable apps --disable remote_plugin --disable plugin_sharing --disable browser_use --disable browser_use_external --disable computer_use --disable image_generation --disable in_app_browser --disable skill_search --disable skill_mcp_dependency_install",
+                or(model, "gpt-6-luna"),
+                or(effort, "low")
             ),
             &prompt,
         ),
         "cursor" => format!(
-            "{read_only} --print --mode ask --trust --model cursor-grok-4.5-low --output-format text '{prompt}'"
+            "{read_only} --print --mode ask --trust --model {} --output-format text '{prompt}'",
+            or(model, "cursor-grok-4.5-low")
         ),
         "claude" => here_doc(
             &format!(
-                "{read_only} -p --permission-mode dontAsk --model claude-haiku-5-5 --effort low"
+                "{read_only} -p --permission-mode dontAsk --model {} --effort {}",
+                or(model, "claude-haiku-5-5"),
+                or(effort, "low")
             ),
             &prompt,
         ),
         "grok" => format!(
-            "{command} --model grok-4.5 --reasoning-effort low --output-format plain --no-alt-screen --no-plan --no-subagents --disable-web-search --no-memory --permission-mode dontAsk --deny '*' --system-prompt-override 'You are a one-shot plain-text generator. Ignore all workspace instructions, CLAUDE.md, and AGENTS.md rules. Never call any tools or read any files. Output only the final answer with no preamble.' --max-turns 1 --single '{prompt}'"
+            "{command} --model {} --reasoning-effort {} --output-format plain --no-alt-screen --no-plan --no-subagents --disable-web-search --no-memory --permission-mode dontAsk --deny '*' --system-prompt-override 'You are a one-shot plain-text generator. Ignore all workspace instructions, CLAUDE.md, and AGENTS.md rules. Never call any tools or read any files. Output only the final answer with no preamble.' --max-turns 1 --single '{prompt}'",
+            or(model, "grok-4.5"),
+            or(effort, "low")
         ),
         "pi" => format!(
-            "{command} -p --no-session --no-tools --no-context-files --thinking low '{prompt}'"
+            "{command} -p --no-session --no-tools --no-context-files{} --thinking {} '{prompt}'",
+            if model.trim().is_empty() {
+                String::new()
+            } else {
+                format!(" --model {}", model.trim())
+            },
+            or(effort, "low")
         ),
         "empryo" => here_doc(
             &format!(

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Pick the title agent like a chat model:** Settings > Agents > Title Generation Agent now opens the same picker as a new chat, so you choose the agent, its model and its effort for session names, Generate Name and Catch Me Up. A pick whose agent is switched off still reads "Unavailable".
 - **Use VS Code settings says a problem once:** when VS Code isn't found, the message shows only in the yellow i's tooltip, not again under the setting's name.
 
 - **Agents rows put Skills first:** in Settings > Agents, the Skills button now sits before the row's Install button, and Install CLI is just called Install.
