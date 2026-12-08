@@ -17,7 +17,7 @@ pub(crate) enum ToolId {
     Gh,
     Glab,
     PowerShell,
-    /// Fast Computer & Browser Use (Trycua's cua-driver), desktop_control.rs.
+    /// Fast Computer Use (Trycua's cua-driver), desktop_control.rs.
     Trycua,
     Spaceo,
     /// Hex 3, the local dictation app Dictate's Hex engine uses (hex.rs).
@@ -73,7 +73,7 @@ impl ToolId {
             ToolId::Gh => "GitHub CLI",
             ToolId::Glab => "GitLab CLI",
             ToolId::PowerShell => "PowerShell 7",
-            ToolId::Trycua => "Fast Computer & Browser Use",
+            ToolId::Trycua => "Fast Computer Use",
             ToolId::Spaceo => "SpaceO",
             ToolId::Hex => "Hex",
             ToolId::GeminiApi => "Gemini API CLI",

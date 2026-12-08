@@ -9,8 +9,7 @@
 //! after 1.5s; the browser sign-in finishes 4s later),
 //! `permissions`, `permissions-notice` (the Permissions step with the Skip permissions notice open),
 //! `workspace`, `workspace-no-browser-skill`, `workspace-agents`, `workspace-docs`,
-//! `workspace-code`, `workspace-kanban`, `workspace-automate`, the Workspace panel's Fast Computer &
-//! Browser use preview `computer-use` (off), `computer-use-installing`, `computer-use-permissions`,
+//! `workspace-code`, `workspace-kanban`, `workspace-automate`, the Workspace panel's Fast Computer Use preview `computer-use` (off), `computer-use-installing`, `computer-use-permissions`,
 //! `computer-use-on`, `setup-failed` (a failed setup step's card with Retry and Copy details), `mobile`, `mobile-no-notify-send`, `mobile-after-setup` (both after-setup
 //! switches on), `get-started`, `get-started-with-projects`, `get-started-light` (Light with Teal,
 //! for the live preview), `get-started-terminal-glass` (Terminal, Indigo, transparency on),
@@ -22,8 +21,7 @@
 //! `intro-video-offline`, `intro-video-no-web-view` (what Linux shows), `intro-video-continue`
 //! (presses Continue after 6s).
 //! The host simulates the app: detection answers at once (after 1.4s on a rescan), the helper
-//! install connects after 0.9s, CLI installs finish a few seconds after they start, Fast Computer &
-//! Browser use asks for permission after 1.8s, and closing the flow quits the demo. `GHOSTEX_ONBOARDING_DEMO_SIZE=WxH`
+//! install connects after 0.9s, CLI installs finish a few seconds after they start, Fast Computer Use asks for permission after 1.8s, and closing the flow quits the demo. `GHOSTEX_ONBOARDING_DEMO_SIZE=WxH`
 //! opens the window at another size.
 use super::onboarding::model::{COLOURFULNESS_LAST_POSITION, colourfulness_points};
 use super::onboarding::*;

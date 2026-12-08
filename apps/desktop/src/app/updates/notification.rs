@@ -1,12 +1,11 @@
-//! What the top bar's update notification (its button, count and list) leaves out: Fast Computer &
-//! Browser Use's patch updates, and any item the user dismissed at the version it was dismissed at.
+//! What the top bar's update notification (its button, count and list) leaves out: Fast Computer Use's patch updates, and any item the user dismissed at the version it was dismissed at.
 //! Settings > Updates still lists everything.
 //!
 //! CDXC:Updates 2026-11-16 DECISION:
 //! User: "fast computer use is updating too often, please only show it in update notification when
 //! it moves by x.1 at least (dont show it for minor updates). also add a button to dismiss an
 //! update that removes that notification and user won't be notified about that specific update
-//! again on that machine (until newer version comes basically)". Fast Computer & Browser Use
+//! again on that machine (until newer version comes basically)". Fast Computer Use
 //! (`tool:trycua`, on any computer) is listed only when the available version's major or minor part
 //! is higher than the installed one (0.52.3 to 0.52.4 stays out, 0.52.x to 0.53.0 shows). A dismissal
 //! is the item's id and the version it was dismissed at, kept in this computer's state folder (not
@@ -19,7 +18,7 @@ use serde_json::Value;
 use crate::app::helpers::ghostex_state_root;
 
 const FILE_NAME: &str = "gpui-updates-notification-dismissed.json";
-/// The item id's tail for Fast Computer & Browser Use (a remote computer's ids are prefixed).
+/// The item id's tail for Fast Computer Use (a remote computer's ids are prefixed).
 const FAST_COMPUTER_USE_ID: &str = "tool:trycua";
 
 fn file_path() -> PathBuf {

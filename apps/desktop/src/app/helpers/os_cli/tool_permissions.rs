@@ -272,8 +272,7 @@ pub(crate) fn gpui_cua_driver_resolve_permission_status(
     if [daemon.accessibility, daemon.screen_recording]
         .contains(&GpuiToolPermissionState::NeedsRestart)
     {
-        daemon.detail =
-            "Fast Computer & Browser Use needs a restart to use its permissions.".to_string();
+        daemon.detail = "Fast Computer Use needs a restart to use its permissions.".to_string();
     } else if fresh.is_some() {
         daemon.detail = gpui_cua_driver_permission_detail(
             daemon.accessibility_granted,
@@ -330,7 +329,7 @@ fn gpui_cua_driver_stop_daemon(path: &Path) -> Result<(), String> {
     }
 }
 
-/// The Grant button for Fast Computer & Browser Use: `cua-driver permissions grant` opens
+/// The Grant button for Fast Computer Use: `cua-driver permissions grant` opens
 /// CuaDriver.app through LaunchServices, so its requests and the System Settings entries are
 /// CuaDriver's (`com.trycua.driver`), never Ghostex's. It verifies through the daemon, so a daemon
 /// that is no longer the installed copy is stopped first and the grant starts a current one.

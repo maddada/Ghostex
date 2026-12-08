@@ -45,9 +45,9 @@ pub(crate) fn gpui_finish_desktop_control_setup(
     if !driver_installed {
         // The job's own last error and output say why (CDXC:Onboarding 2026-12-08 in setup_failure.rs).
         return Err(CUA_DRIVER_JOB.setup_failure(if was_update {
-            "Fast Computer & Browser Use update"
+            "Fast Computer Use update"
         } else {
-            "Fast Computer & Browser Use install"
+            "Fast Computer Use install"
         }));
     }
 
@@ -72,14 +72,14 @@ pub(crate) fn gpui_finish_desktop_control_setup(
     };
     // CDXC:AgentSkills 2026-11-20: the Ghostex Computer Use wrapper skill is retired (Q4262), so only the cua-driver skill above follows the driver.
     Ok(if was_update {
-        format!("Fast Computer & Browser Use is up to date.{skill_note}")
+        format!("Fast Computer Use is up to date.{skill_note}")
     } else if cfg!(target_os = "macos") {
         // Accessibility and Screen Recording are macOS grants; Windows and X11 ask nothing.
         format!(
-            "Fast Computer & Browser Use installed. Grant accessibility and screen recording permissions if needed.{skill_note}"
+            "Fast Computer Use installed. Grant accessibility and screen recording permissions if needed.{skill_note}"
         )
     } else {
-        format!("Fast Computer & Browser Use installed.{skill_note}")
+        format!("Fast Computer Use installed.{skill_note}")
     })
 }
 

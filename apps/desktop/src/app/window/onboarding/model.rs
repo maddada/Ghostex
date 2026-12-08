@@ -1225,7 +1225,7 @@ pub(crate) fn computer_use_copy(desktop: ComputerUseDesktop) -> ComputerUseCopy 
                     opens: Some(ComputerUseGrantSetting::ScreenRecording),
                 },
             ],
-            turned_on: "Fast Computer & Browser use is installing. macOS will ask for Accessibility and Screen Recording.",
+            turned_on: "Fast Computer Use is installing. macOS will ask for Accessibility and Screen Recording.",
         },
         ComputerUseDesktop::Windows => ComputerUseCopy {
             label: "Windows asks for nothing",
@@ -1244,7 +1244,7 @@ pub(crate) fn computer_use_copy(desktop: ComputerUseDesktop) -> ComputerUseCopy 
                     opens: None,
                 },
             ],
-            turned_on: "Fast Computer & Browser use is installing. Windows asks for no permission.",
+            turned_on: "Fast Computer Use is installing. Windows asks for no permission.",
         },
         ComputerUseDesktop::LinuxX11 => ComputerUseCopy {
             label: "X11 asks for nothing",
@@ -1263,7 +1263,7 @@ pub(crate) fn computer_use_copy(desktop: ComputerUseDesktop) -> ComputerUseCopy 
                     opens: None,
                 },
             ],
-            turned_on: "Fast Computer & Browser use is installing. X11 asks for no permission.",
+            turned_on: "Fast Computer Use is installing. X11 asks for no permission.",
         },
         // CDXC:ComputerUse 2026-10-28 WHY: Hyprland and Sway hand the screen to cua-driver's native
         // Wayland backend without a prompt (screencopy, checked on Omarchy's Hyprland); GNOME and
@@ -1285,7 +1285,7 @@ pub(crate) fn computer_use_copy(desktop: ComputerUseDesktop) -> ComputerUseCopy 
                     opens: None,
                 },
             ],
-            turned_on: "Fast Computer & Browser use is installing. GNOME and KDE ask to share the screen the first time an agent looks; Hyprland and Sway don't ask.",
+            turned_on: "Fast Computer Use is installing. GNOME and KDE ask to share the screen the first time an agent looks; Hyprland and Sway don't ask.",
         },
     }
 }

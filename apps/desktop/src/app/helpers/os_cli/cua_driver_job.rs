@@ -3,8 +3,7 @@
 
 use crate::app::helpers::*;
 
-pub(crate) static CUA_DRIVER_JOB: GpuiInstallJob =
-    GpuiInstallJob::new("Fast Computer & Browser Use");
+pub(crate) static CUA_DRIVER_JOB: GpuiInstallJob = GpuiInstallJob::new("Fast Computer Use");
 
 /// Adds the Trycua job, install plan and /Applications check to a `ghostexCliStatus` payload.
 pub(crate) fn gpui_decorate_cua_driver_status(payload: &mut serde_json::Value) {
@@ -17,11 +16,11 @@ pub(crate) fn gpui_decorate_cua_driver_status(payload: &mut serde_json::Value) {
 /// Tooltip for Install and Reinstall: exactly what one click runs.
 pub(crate) fn gpui_cua_driver_install_plan() -> String {
     if cfg!(target_os = "windows") {
-        "Runs Fast Computer & Browser Use's official installer from cua.ai (irm https://cua.ai/driver/install.ps1 | iex) in the background. Windows shows one administrator prompt to let Fast Computer & Browser Use start with Windows; you can decline it.".to_string()
+        "Runs Fast Computer Use's official installer from cua.ai (irm https://cua.ai/driver/install.ps1 | iex) in the background. Windows shows one administrator prompt to let Fast Computer Use start with Windows; you can decline it.".to_string()
     } else if cfg!(target_os = "macos") {
-        "Runs Fast Computer & Browser Use's official installer from cua.ai (curl -fsSL https://cua.ai/driver/install.sh | bash) in the background; it puts CuaDriver.app in /Applications and starts it, without adding it to your agents' own settings. No password needed. Cua Driver then opens its own setup window, where you allow Accessibility and Screen Recording.".to_string()
+        "Runs Fast Computer Use's official installer from cua.ai (curl -fsSL https://cua.ai/driver/install.sh | bash) in the background; it puts CuaDriver.app in /Applications and starts it, without adding it to your agents' own settings. No password needed. Cua Driver then opens its own setup window, where you allow Accessibility and Screen Recording.".to_string()
     } else {
-        "Runs Fast Computer & Browser Use's official installer from cua.ai (curl -fsSL https://cua.ai/driver/install.sh | bash) in the background, without adding it to your agents' own settings. No password needed.".to_string()
+        "Runs Fast Computer Use's official installer from cua.ai (curl -fsSL https://cua.ai/driver/install.sh | bash) in the background, without adding it to your agents' own settings. No password needed.".to_string()
     }
 }
 
@@ -33,7 +32,7 @@ pub(crate) fn gpui_cua_driver_applications_blocked_reason() -> Option<String> {
         // SAFETY: `path` is a valid NUL-terminated C string for the duration of the call.
         let writable = unsafe { libc::access(path.as_ptr(), libc::W_OK) } == 0;
         if !writable {
-            return Some("Fast Computer & Browser Use's installer copies CuaDriver.app into /Applications, which this account can't change. Sign in as an administrator, or ask one to install Fast Computer & Browser Use.".to_string());
+            return Some("Fast Computer Use's installer copies CuaDriver.app into /Applications, which this account can't change. Sign in as an administrator, or ask one to install Fast Computer Use.".to_string());
         }
     }
     None

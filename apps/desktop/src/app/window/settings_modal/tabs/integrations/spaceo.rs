@@ -1,4 +1,4 @@
-//! SpaceO's install rows, laid out like Fast Computer & Browser Use's: the SpaceO row (Install, or
+//! SpaceO's install rows, laid out like Fast Computer Use's: the SpaceO row (Install, or
 //! Repair, Update, Reinstall and Uninstall once installed), why SpaceO is stuck when it is
 //! (os_integration/spaceo_heal.rs), its job progress and its install command.
 //! tool_sections.rs puts its skill and its Accessibility and Screen Recording rows (permissions.rs)

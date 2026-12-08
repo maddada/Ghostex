@@ -1,6 +1,6 @@
 //! The Integrations page with a remote machine picked (../machine_picker.rs): that machine's
 //! Ghostex CLI and bundled agent skills from its gxserver's `/api/machineIntegrations`, its Tools
-//! from its `/api/managedTools` (tools.rs), Fast Computer & Browser Use and SpaceO among them, each
+//! from its `/api/managedTools` (tools.rs), Fast Computer Use and SpaceO among them, each
 //! in its own section with its skills (tool_sections.rs; CDXC:ManagedTools 2026-10-26 in
 //! server/src/managed_tools/desktop_control.rs: Macs only, and an install without its macOS grants
 //! says who must allow them). Skills install and uninstall through that gxserver; a skill the machine's platform can't run says so instead

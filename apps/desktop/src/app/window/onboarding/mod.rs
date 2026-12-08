@@ -275,7 +275,7 @@ struct Toast {
     failure: Option<setup_failure_card::SetupFailureCard>,
 }
 
-/// The browser skill while the install Fast Computer & Browser use started runs.
+/// The browser skill while the install Fast Computer Use started runs.
 #[derive(Clone, Copy)]
 struct BrowserSkillPending {
     /// Installed (true) or removed (false) once the run ends.
@@ -732,7 +732,7 @@ impl GpuiOnboardingWindow {
             .map_or_else(|| self.browser_skill_installed(), |pending| pending.target)
     }
 
-    /// The status shows the install landed. It runs beside Fast Computer & Browser use, whose
+    /// The status shows the install landed. It runs beside Fast Computer Use, whose
     /// own toast (what the computer asks for) stays up; only a failure says anything.
     fn settle_browser_skill(&mut self, cx: &mut Context<Self>) {
         let Some(pending) = self.browser_skill_pending else {

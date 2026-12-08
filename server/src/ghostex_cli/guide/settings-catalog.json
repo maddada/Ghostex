@@ -10379,7 +10379,7 @@
     {
       "key": "updatesUpdateAll",
       "title": "Update all",
-      "subtitle": "Updates everything the shown machine lists that has an update (Update all machines, beside the machine picker, updates every connected machine): the agents you use, Claude Swap and Codex Swap, Fast Computer & Browser Use, SpaceO, the tools Ghostex installed, extensions, remote machines, the VS Code view and the Chromium runtime. Ghostex itself updates last and restarts once; your agents keep running, and each agent whose CLI changed restarts into the same chat once it finishes its turn.",
+      "subtitle": "Updates everything the shown machine lists that has an update (Update all machines, beside the machine picker, updates every connected machine): the agents you use, Claude Swap and Codex Swap, Fast Computer Use, SpaceO, the tools Ghostex installed, extensions, remote machines, the VS Code view and the Chromium runtime. Ghostex itself updates last and restarts once; your agents keep running, and each agent whose CLI changed restarts into the same chat once it finishes its turn.",
       "tab": "updates",
       "tabTitle": "Updates",
       "section": "updates",
@@ -12994,7 +12994,7 @@
     {
       "key": "bundledAgentSkills",
       "title": "Bundled Agent Skills",
-      "subtitle": "Install the Ghostex skill: type /ghostex ($ghostex in Codex) and any agent reads what Ghostex can do, and the guide for each job, from the ghostex CLI, which always matches this Ghostex. It is copied to ~/.agents/skills and can be updated or uninstalled. For computer use, agents read the cua-driver skill that Fast Computer & Browser Use on Settings > Computer Use installs.",
+      "subtitle": "Install the Ghostex skill: type /ghostex ($ghostex in Codex) and any agent reads what Ghostex can do, and the guide for each job, from the ghostex CLI, which always matches this Ghostex. It is copied to ~/.agents/skills and can be updated or uninstalled. For computer use, agents read the cua-driver skill that Fast Computer Use on Settings > Computer Use installs.",
       "tab": "integrations",
       "tabTitle": "Integrations",
       "section": "integrations",
@@ -13085,7 +13085,7 @@
     },
     {
       "key": "cuaDriver",
-      "title": "Fast Computer & Browser Use",
+      "title": "Fast Computer Use",
       "subtitle": "Install, update, reinstall or uninstall Trycua's Cua Driver, which lets any agent use the apps on your computer: it looks at the screen, clicks and types. It also adds the cua-driver skill agents read. Start it with the Computer use Boost; it uses many more tokens than reading a page as text.",
       "tab": "computerUse",
       "tabTitle": "Computer Use",
@@ -13096,8 +13096,8 @@
     },
     {
       "key": "cuaPermissions",
-      "title": "Fast Computer & Browser Use Permissions",
-      "subtitle": "Fast Computer & Browser Use needs Accessibility to click and type in apps, and Screen Recording to understand what is visible on the desktop.",
+      "title": "Fast Computer Use Permissions",
+      "subtitle": "Fast Computer Use needs Accessibility to click and type in apps, and Screen Recording to understand what is visible on the desktop.",
       "tab": "computerUse",
       "tabTitle": "Computer Use",
       "section": "computerUse",

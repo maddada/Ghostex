@@ -63,7 +63,7 @@ impl GhostexGpuiApp {
             Some(reason) => {
                 self.dispatch_gpui_app_modal_toast(
                     "warning",
-                    "Fast Computer & Browser Use can't be installed",
+                    "Fast Computer Use can't be installed",
                     &reason,
                     cx,
                 );
@@ -74,7 +74,7 @@ impl GhostexGpuiApp {
     }
 
     pub(crate) fn check_gpui_cua_driver_update(&mut self, cx: &mut gpui::Context<Self>) {
-        self.check_gpui_tool_update("Fast Computer & Browser Use", "cuaDriver", cx);
+        self.check_gpui_tool_update("Fast Computer Use", "cuaDriver", cx);
     }
 
     /// Settings' explicit "check for updates" click on a desktop-control tool: a fresh status

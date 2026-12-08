@@ -168,7 +168,7 @@ impl GhostexGpuiApp {
     ///
     /// CDXC:Updates 2026-11-17 FIX: User: Update all "also updates fast computer use even though
     /// that tool is NOT shown in the update list"; Update all updates exactly the rows the list
-    /// shows. WHY: it ran every updatable item of `updates_items()`, so Fast Computer & Browser
+    /// shows. WHY: it ran every updatable item of `updates_items()`, so Fast Computer
     /// Use's patch updates and dismissed items that notification.rs keeps out of the list ran too.
     pub(crate) fn titlebar_update_all_ids(&self) -> Vec<String> {
         self.updates_badge_items()

@@ -136,7 +136,7 @@ fn items(state: &str) -> Vec<Value> {
             "tool:trycua",
             "tool",
             "tools",
-            "Fast Computer & Browser Use",
+            "Fast Computer Use",
             "trycua",
             "Tool · cua-driver",
             Some("0.4.2"),

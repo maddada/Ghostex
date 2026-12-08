@@ -52,7 +52,7 @@ fn items(dismissed: bool, long: bool) -> Vec<Value> {
             0,
             json!({
                 "id": "remote:long:agent:fast", "kind": "agent",
-                "name": "Fast Computer & Browser Use", "state": "available", "latest": "0.44.0",
+                "name": "Fast Computer Use", "state": "available", "latest": "0.44.0",
                 "canUpdate": true, "counts": true,
                 "computer": "remote-long", "computerName": "Macbook Pro of the design team",
             }),

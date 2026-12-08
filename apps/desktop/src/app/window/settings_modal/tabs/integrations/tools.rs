@@ -196,7 +196,7 @@ fn row_detail(tool: &Value) -> String {
     {
         return detail.to_string();
     }
-    // An installed Fast Computer & Browser Use or SpaceO still waiting for its macOS grants.
+    // An installed Fast Computer Use or SpaceO still waiting for its macOS grants.
     if let Some(note) = text(tool, "permissionNote") {
         return match text(tool, "version") {
             Some(version) => format!("Version {version}. {note}"),
@@ -239,7 +239,7 @@ impl IntegrationsTab {
             &self.store.clone(),
             machine.clone().as_deref(),
             "/api/managedTools",
-            // A remote machine's list adds Fast Computer & Browser Use and SpaceO (remote_machine.rs).
+            // A remote machine's list adds Fast Computer Use and SpaceO (remote_machine.rs).
             json!({ "action": "list", "includeDesktopControl": machine.is_some() }),
             TIMEOUT,
             move |result, cx| {
@@ -573,7 +573,7 @@ impl IntegrationsTab {
     }
 
     /// The rows of the managed tools `ids` names, in that order, with an unsupported one saying why
-    /// (a remote machine's Fast Computer & Browser Use and SpaceO, in their own sections).
+    /// (a remote machine's Fast Computer Use and SpaceO, in their own sections).
     pub(super) fn managed_rows_for(
         &mut self,
         p: &SettingsPalette,

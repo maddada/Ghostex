@@ -8280,8 +8280,7 @@ agents, a connection from either side is enough.
   Uninstall run there through its own Ghostex. The dropdown lists this computer
   and the machines connected right now ("Only connected machines shown" at the bottom of
   its list), and a picked machine that disconnects goes back to this computer;
-  one whose Ghostex is too old says to update it first. On a remote Mac, Integrations also installs and updates Fast Computer &
-  Browser Use and SpaceO, each in its own section (never on Linux or
+  one whose Ghostex is too old says to update it first. On a remote Mac, Integrations also installs and updates Fast Computer Use and SpaceO, each in its own section (never on Linux or
   Windows). Their
   Accessibility and Screen Recording permissions can only be allowed by someone
   at that Mac, so until then the row says so. The Session resume hooks card
@@ -10018,8 +10017,8 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   inside the app.
 - Settings > Computer Use (right after Integrations) is where you install,
   update and allow the tools that let agents use the apps on your computer
-  (`ghostex settings open --tab computerUse`). Its Computer & browser use
-  section holds everything for Fast Computer & Browser Use, Trycua's open-source driver (the `trycua/cua` link next to its
+  (`ghostex settings open --tab computerUse`). Its Computer use on your
+  screen section holds everything for Fast Computer Use, Trycua's open-source driver (the `trycua/cua` link next to its
   name opens the project on GitHub): its install row, then its permissions.
   Installing it also installs Trycua's cua-driver skill (`cua-driver skills
   install`), which agents read for pages in Chrome, Edge or an Electron app
@@ -10046,7 +10045,7 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   row shows an update button when a newer release is out (on a Mac), or a
   check mark when it is up to date (click it to check again), a reinstall
   button that runs the official installer again, and an uninstall button
-  that removes Fast Computer & Browser Use but keeps its Accessibility and
+  that removes Fast Computer Use but keeps its Accessibility and
   Screen Recording permissions. Hover them to see the installed and latest
   versions.
   On an Apple Silicon Mac with macOS 14 or later, the Computer use on a hidden
@@ -10057,8 +10056,7 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   installer and keeps SpaceO running in the background; it installs no skill
   and does not add SpaceO to your agents' MCP settings. Its row
   gets the same update, reinstall and uninstall buttons: Settings checks
-  SpaceO's latest GitHub release the way it checks Fast Computer & Browser
-  Use's, the update button turns blue when a newer version is out (hover it
+  SpaceO's latest GitHub release the way it checks Fast Computer Use's, the update button turns blue when a newer version is out (hover it
   for the versions; click the check mark to check again), and an update
   runs SpaceO's official installer, then restarts SpaceO once the agents
   using it finish. Its Accessibility and Screen Recording permissions carry
@@ -10067,7 +10065,7 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   Screen Recording row that always show Granted, Not granted or Needs restart
   and update on their own while Settings is open. Grant makes the tool itself
   ask macOS for the permission, so it is listed in System Settings (SpaceO as
-  "spaceo", Fast Computer & Browser Use as "Cua Driver"), and opens that
+  "spaceo", Fast Computer Use as "Cua Driver"), and opens that
   Privacy & Security pane; turn the switch on there and the row turns to
   Granted. For SpaceO, a small Ghostex tag sits on the right edge of System
   Settings (its left edge when the right has no room), pointing into its app
@@ -10158,8 +10156,7 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   open a terminal that asks for it where there is no password dialog (WSL).
   Tools Ghostex installed get Update (or a check mark to check again),
   Reinstall and Uninstall buttons, and installing an agent that needs npm
-  installs Node.js first on its own. When an install of Fast Computer &
-  Browser Use, SpaceO, Hex or an agent CLI fails (in Settings, setup or on the
+  installs Node.js first on its own. When an install of Fast Computer Use, SpaceO, Hex or an agent CLI fails (in Settings, setup or on the
   phone), Run in terminal opens a terminal in No project with its install command
   typed in, so you can run it yourself and answer what it asks (macOS and
   Linux).
@@ -10413,7 +10410,7 @@ icon rail, with the count in its corner) shows everything this computer uses tha
 can update, as a grid of cards: Ghostex itself, your remote machines' Ghostex,
 the agent CLIs you have turned on in Settings > Agents (an agent you turned off
 is never checked, not even for its version), Claude Swap and
-Codex Swap, Fast Computer & Browser Use (cua-driver) and SpaceO, the tools
+Codex Swap, Fast Computer Use (cua-driver) and SpaceO, the tools
 Ghostex installed (Node, uv and the like), Hex when it is installed (when it is
 missing it sits in the Not installed part, saying so when Dictate is set to use
 it; Update all never installs it, and Hex installs or updates only when you
@@ -10520,7 +10517,7 @@ machine's Keep this machine up to date.
 
 The **↑ button** in the chat's top bar, left of the project name, shows how
 many updates need you: Ghostex, the agents you use, Claude Swap, Codex Swap,
-Fast Computer & Browser Use and SpaceO when installed, the VS Code view when it
+Fast Computer Use and SpaceO when installed, the VS Code view when it
 is on, the Chromium runtime, and anything whose update failed. Click it for a
 short list with **Update all** and **Open Updates…**; other updates (tools,
 extensions, remote machines) are counted only on the page. The count includes

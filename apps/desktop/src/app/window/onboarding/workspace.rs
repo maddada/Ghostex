@@ -1,5 +1,5 @@
-//! Panel 3, Workspace: the view toggles, Spaces, the Unified sidebar and Fast Computer & Browser
-//! use, and the mock workspace window whose titlebar tabs follow the views (panels/workspace.tsx (deleted 2026-10-01), previews/workspace-window.tsx (deleted 2026-10-01), styles/workspace.css).
+//! Panel 3, Workspace: the view toggles, Spaces, the Unified sidebar and Fast Computer
+//! Use, and the mock workspace window whose titlebar tabs follow the views (panels/workspace.tsx (deleted 2026-10-01), previews/workspace-window.tsx (deleted 2026-10-01), styles/workspace.css).
 use super::GpuiOnboardingWindow;
 use super::OnboardingCommand;
 use super::agents::{perm_pill, window_tab};
@@ -33,7 +33,7 @@ pub(crate) struct WorkspaceState {
     pub(super) drive_since: Instant,
     drive: bool,
     pub(super) docs_saved: bool,
-    /// The Fast Computer & Browser use preview stands in for the mock window, and since when.
+    /// The Fast Computer Use preview stands in for the mock window, and since when.
     computer_use_shown: bool,
     computer_use_since: Instant,
     /// Its switch was turned on and the install has not reported back yet.
@@ -61,14 +61,14 @@ impl WorkspaceState {
 }
 
 /// CDXC:Onboarding 2026-11-11 DECISION:
-/// User, on the first-run page (step 8, Workspace): "keep this but make spaces enabled by default and add unified sidebar as an optoin and remove kanban and automate mentino 25+ extensions that can be installed from settings later", and (step 7) "move computer use to the workspace page. call it Fast Computer & Browse use" (Browser, as the coordinator read it). Kanban and Automate leave the list (a first run still starts with them off; the view picker and Settings > Extensions turn them on); Spaces (on for a first run, mod.rs), the Unified sidebar and Fast Computer & Browser use take their rows, and one line under them points to the other extensions.
+/// User, on the first-run page (step 8, Workspace): "keep this but make spaces enabled by default and add unified sidebar as an optoin and remove kanban and automate mentino 25+ extensions that can be installed from settings later", and (step 7) "move computer use to the workspace page. call it Fast Computer & Browse use" (Browser, as the coordinator read it). Kanban and Automate leave the list (a first run still starts with them off; the view picker and Settings > Extensions turn them on); Spaces (on for a first run, mod.rs), the Unified sidebar and Fast Computer Use take their rows, and one line under them points to the other extensions.
 /// CDXC:Onboarding 2026-11-13 DECISION:
 /// User, on the first-run showcase page (Q3047, the Workspace page), kept "one flat list" and said:
 /// "Remove the Browser and Browser skill switches at the top: the browser is always installed. If
 /// the user turns on Fast computer and browser use, install the embedded browser skill too." The
-/// page is now five rows (Files, VS Code, Spaces, Unified sidebar, Fast Computer & Browser use) with
+/// page is now five rows (Files, VS Code, Spaces, Unified sidebar, Fast Computer Use) with
 /// no Recommended chip (it only turned Browser and Files on); the Browser view stays as a first run
-/// leaves it (on), and the browser skill comes with Fast Computer & Browser use
+/// leaves it (on), and the browser skill comes with Fast Computer Use
 /// (`ws_toggle_computer_use`). This supersedes the browser skill switch of CDXC:Onboarding 2026-10-28.
 const ROW_TOPS: [f32; 5] = [412.0, 480.0, 548.0, 616.0, 684.0];
 /// Where the Experience choice sits, above the five rows (CDXC:Experience 2026-11-15 on
@@ -166,7 +166,7 @@ impl GpuiOnboardingWindow {
         }
     }
 
-    /// CDXC:Onboarding 2026-11-11 WHY: the switch only ever turns Fast Computer & Browser use on, after a click, and says first what the computer will ask for (the preview beside it and its toast); nothing in setup installs it or raises a permission prompt by itself. Turning it off is Settings > Computer Use, as the preview says.
+    /// CDXC:Onboarding 2026-11-11 WHY: the switch only ever turns Fast Computer Use on, after a click, and says first what the computer will ask for (the preview beside it and its toast); nothing in setup installs it or raises a permission prompt by itself. Turning it off is Settings > Computer Use, as the preview says.
     fn ws_toggle_computer_use(&mut self, cx: &mut Context<Self>) {
         self.ws_show_computer_use();
         if self.computer_use_state() != ComputerUseState::Off
@@ -596,7 +596,7 @@ impl GpuiOnboardingWindow {
         .into_any_element()
     }
 
-    /// Fast Computer & Browser use (Computer Use, moved here from the Agents panel): the row shows
+    /// Fast Computer Use (Computer Use, moved here from the Agents panel): the row shows
     /// what it does and asks for in the preview beside it; only its switch installs it.
     fn ws_computer_use_row(&mut self, s: S, now: Instant, cx: &mut Context<Self>) -> AnyElement {
         let state = self.computer_use_state();
@@ -668,9 +668,7 @@ impl GpuiOnboardingWindow {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(
-                        nm(s, 17.0, 500.0).child(ghostex_i18n::tr("Fast Computer & Browser use")),
-                    )
+                    .child(nm(s, 17.0, 500.0).child(ghostex_i18n::tr("Fast Computer Use")))
                     .child(ss(s, 12.5).child(if cfg!(target_os = "macos") {
                         "Agents drive other apps and web pages. macOS asks for two permissions."
                     } else {

@@ -1,7 +1,7 @@
 use crate::rows::{row, section, Page, Section};
 
 /// Settings › Computer Use: installing, managing and allowing the tools that let agents use the
-/// apps on this computer: Fast Computer & Browser Use (Trycua's Cua Driver) and, on an Apple
+/// apps on this computer: Fast Computer Use (Trycua's Cua Driver) and, on an Apple
 /// Silicon Mac, SpaceO's hidden screen.
 ///
 /// CDXC:Settings 2026-12-09 DECISION:
@@ -20,8 +20,8 @@ pub(crate) fn computer_use() -> Section {
         "computerUse",
         "Computer Use",
         vec![
-            row("cuaDriver", "Fast Computer & Browser Use", "Install, update, reinstall or uninstall Trycua's Cua Driver, which lets any agent use the apps on your computer: it looks at the screen, clicks and types. It also adds the cua-driver skill agents read. Start it with the Computer use Boost; it uses many more tokens than reading a page as text."),
-            row("cuaPermissions", "Fast Computer & Browser Use Permissions", "Fast Computer & Browser Use needs Accessibility to click and type in apps, and Screen Recording to understand what is visible on the desktop."),
+            row("cuaDriver", "Fast Computer Use", "Install, update, reinstall or uninstall Trycua's Cua Driver, which lets any agent use the apps on your computer: it looks at the screen, clicks and types. It also adds the cua-driver skill agents read. Start it with the Computer use Boost; it uses many more tokens than reading a page as text."),
+            row("cuaPermissions", "Fast Computer Use Permissions", "Fast Computer Use needs Accessibility to click and type in apps, and Screen Recording to understand what is visible on the desktop."),
             row("spaceo", "SpaceO", "On an Apple Silicon Mac with macOS 14 or later, install SpaceO so agents can use Mac apps on their own hidden screen while you keep your own screen, pointer and focus. Ghostex runs the official installer and keeps SpaceO running in the background, and agents read ghostex spaceo guide to use it; once installed, update, reinstall or uninstall it from the same row."),
             row("spaceoPermissions", "SpaceO Permissions", "SpaceO needs Accessibility to click and type in apps, and Screen Recording to take screenshots of the apps it runs."),
         ],
