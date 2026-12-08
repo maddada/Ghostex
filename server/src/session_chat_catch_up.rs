@@ -512,7 +512,10 @@ async fn run_agent(
         })?
         .map_err(|error| failure("failed", format!("{label} could not run: {error}")))?;
     if output.status.success() {
-        return Ok(String::from_utf8_lossy(&output.stdout).to_string());
+        // See CDXC:SessionTitles 2026-12-08 on `strip_terminal_escapes`.
+        return Ok(crate::platform::shell::strip_terminal_escapes(
+            &String::from_utf8_lossy(&output.stdout),
+        ));
     }
     let stderr = String::from_utf8_lossy(&output.stderr);
     let lowered = stderr.to_lowercase();

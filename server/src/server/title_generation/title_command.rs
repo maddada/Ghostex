@@ -93,7 +93,10 @@ pub(crate) async fn generate_first_prompt_session_title(
             output.status.code()
         ));
     }
-    parse_generated_session_title_text(&String::from_utf8_lossy(&output.stdout))
+    // See CDXC:SessionTitles 2026-12-08 on `strip_terminal_escapes` (GitHub #1410).
+    parse_generated_session_title_text(&crate::platform::shell::strip_terminal_escapes(
+        &String::from_utf8_lossy(&output.stdout),
+    ))
 }
 
 /// CDXC:SessionTitles 2026-09-11 WHY:

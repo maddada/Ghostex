@@ -629,7 +629,10 @@ pub(crate) async fn run_commit_message_generation_agent(
             message,
         });
     }
-    Ok(String::from_utf8_lossy(&output.stdout).to_string())
+    // See CDXC:SessionTitles 2026-12-08 on `strip_terminal_escapes`.
+    Ok(crate::platform::shell::strip_terminal_escapes(
+        &String::from_utf8_lossy(&output.stdout),
+    ))
 }
 
 /// CDXC:Git 2026-10-01 WHY:

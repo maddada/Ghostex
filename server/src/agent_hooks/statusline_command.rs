@@ -235,54 +235,9 @@ fn now_millis() -> u64 {
 /// one that holds a line break (an OSC title) never splits into two lines. gxserver applies it
 /// again to the stored value before the chat gets it.
 pub(crate) fn first_display_line(output: &str) -> Option<String> {
-    strip_escapes(output)
+    crate::platform::shell::strip_terminal_escapes(output)
         .lines()
         .map(str::trim)
         .find(|line| !line.is_empty())
         .map(|line| line.chars().take(STATUS_COMMAND_MAX_CHARS).collect())
-}
-
-fn strip_escapes(output: &str) -> String {
-    let mut text = String::with_capacity(output.len());
-    let mut chars = output.chars().peekable();
-    while let Some(c) = chars.next() {
-        match c {
-            '\u{1b}' => match chars.next() {
-                // CSI: parameters up to a final byte in @..~.
-                Some('[') => {
-                    for c in chars.by_ref() {
-                        if ('@'..='~').contains(&c) {
-                            break;
-                        }
-                    }
-                }
-                // OSC ends at BEL or ESC \; DCS, SOS, PM and APC only at ESC \.
-                Some(kind @ (']' | 'P' | 'X' | '^' | '_')) => {
-                    while let Some(c) = chars.next() {
-                        if c == '\u{7}' && kind == ']' {
-                            break;
-                        }
-                        if c == '\u{1b}' && chars.peek() == Some(&'\\') {
-                            chars.next();
-                            break;
-                        }
-                    }
-                }
-                // `ESC ( B` and the like: intermediate bytes, then one final byte.
-                Some(' '..='/') => {
-                    for c in chars.by_ref() {
-                        if !(' '..='/').contains(&c) {
-                            break;
-                        }
-                    }
-                }
-                _ => {}
-            },
-            '\n' => text.push('\n'),
-            '\t' => text.push(' '),
-            c if !c.is_control() => text.push(c),
-            _ => {}
-        }
-    }
-    text
 }

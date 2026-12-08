@@ -460,3 +460,51 @@ fn powershell_script_args(script: &str, profileless: bool) -> Vec<String> {
     );
     args
 }
+
+/// CDXC:SessionTitles 2026-12-08 WHY:
+/// One-shot jobs run through `interactive_script_args` load the user's interactive startup files, and those can print terminal codes to stdout before the agent's answer (iTerm2 shell integration writes `ESC ] 1337;RemoteHost=user@host BEL`), so Generate Name returned that code as the title (GitHub #1410). Whoever reads such a job's stdout removes the codes first: CSI, OSC (ending at BEL or `ESC \`), DCS, SOS, PM, APC, two-byte escapes and other control characters, keeping line breaks and turning tabs into spaces.
+/// SEE-ALSO: the title job (server/title_generation/title_command.rs), Catch me up (session_chat_catch_up.rs), commit messages (server/commit_message_generation.rs) and the Chat Status Line command (agent_hooks/statusline_command.rs).
+pub fn strip_terminal_escapes(output: &str) -> String {
+    let mut text = String::with_capacity(output.len());
+    let mut chars = output.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\u{1b}' => match chars.next() {
+                // CSI: parameters up to a final byte in @..~.
+                Some('[') => {
+                    for c in chars.by_ref() {
+                        if ('@'..='~').contains(&c) {
+                            break;
+                        }
+                    }
+                }
+                // OSC ends at BEL or ESC \; DCS, SOS, PM and APC only at ESC \.
+                Some(kind @ (']' | 'P' | 'X' | '^' | '_')) => {
+                    while let Some(c) = chars.next() {
+                        if c == '\u{7}' && kind == ']' {
+                            break;
+                        }
+                        if c == '\u{1b}' && chars.peek() == Some(&'\\') {
+                            chars.next();
+                            break;
+                        }
+                    }
+                }
+                // `ESC ( B` and the like: intermediate bytes, then one final byte.
+                Some(' '..='/') => {
+                    for c in chars.by_ref() {
+                        if !(' '..='/').contains(&c) {
+                            break;
+                        }
+                    }
+                }
+                _ => {}
+            },
+            '\n' => text.push('\n'),
+            '\t' => text.push(' '),
+            c if !c.is_control() => text.push(c),
+            _ => {}
+        }
+    }
+    text
+}
