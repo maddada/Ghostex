@@ -650,6 +650,17 @@ impl NativeChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // A pick in the floating panel's ⋯ menu (dock_ask_modal.rs `wrap_menu_rows`): the panel
+        // closes, and the command it wraps runs here like any menu pick, so a copy, Reference in
+        // chat or Fork from here does what it does from any other menu.
+        if action.command["type"] == super::dock_ask_modal::THEN_CLOSE {
+            self.close_dock_ask_modal(cx);
+            let inner = NativeChatAction {
+                command: action.command["command"].clone(),
+            };
+            self.handle_action(&inner, window, cx);
+            return;
+        }
         if action.command["type"] == "submit" {
             self.submit(
                 action.command["mode"].as_str().unwrap_or("send"),

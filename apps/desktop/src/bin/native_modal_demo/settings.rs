@@ -1084,6 +1084,14 @@ fn orchestrator_playbook_rpc(
                 json!([])
             },
         });
+        // The shipped playbook's overridable sections, so the editor's section picker shows.
+        view["sections"] = json!([
+            { "id": "start", "heading": "Start & context", "text": "Read the board first." },
+            { "id": "threads", "heading": "Starting threads", "text": "One thread per item." },
+            { "id": "automatic", "heading": "Automatic handling", "text": "Merge when green." },
+            { "id": "wake", "heading": "When you wake up", "text": "Check Statuses." },
+            { "id": "asking", "heading": "Asking, memory & safety", "text": "Ask once." },
+        ]);
         if path == "/api/setCoordinatorPlaybook" && params.get("retireOldCopies").is_some() {
             view["savedFiles"] = json!(saved);
         }

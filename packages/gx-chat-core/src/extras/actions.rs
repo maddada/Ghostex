@@ -186,7 +186,7 @@ pub fn handle_with_ids(
         }
         // The Inbox's Being built list: open it, close it, Drop or Restart a page (being_built.rs).
         ActionKind::BeingBuilt => {
-            crate::extras::being_built::handle(state, &action.params, &mut next_request_id)
+            crate::extras::being_built::handle(state, context, &action.params, &mut next_request_id)
         }
         // The Inbox's Statuses section: fold it, unfold it, show all or the first few.
         ActionKind::InboxStatuses => {

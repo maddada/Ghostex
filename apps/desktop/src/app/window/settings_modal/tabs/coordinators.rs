@@ -1,14 +1,12 @@
 //! Settings > Coordinators: the setup every coordinator shares (the agent, model and effort its
 //! threads use by kind of work, what happens when usage runs low, the computers threads may run
-//! on), the playbook rows that lived on the Chat page, and each coordinator with whether it follows
-//! the newest rules. The setup is gxserver's (`/api/readCoordinatorSettings`,
+//! on), and the playbook rows that lived on the Chat page. The setup is gxserver's (`/api/readCoordinatorSettings`,
 //! `/api/setCoordinatorSettings`, server/src/coordinators/settings.rs), read when the page opens,
 //! every 15 seconds while it is the open page, and after each change.
 //!
-//! CDXC:Coordinators 2026-12-04 DECISION:
-//! User (Q401, Q402): a Coordinators page in Settings under Agents and accounts with Thread models (agent, model and effort for large, focused and simple work), When usage runs low (switch agent, ask me or wait, plus the weekly cap), which computers threads may run on, the playbook, effort level, board and Quiet View rows moved here from the Chat page, and a list of coordinators showing whether each follows the newest rules, with Tell it to re-read (Q400). (Q405) How coordinators work is a link here, never pushed into Needs you. Which accounts threads may use stays on the Accounts page; this page only links to it.
+//! CDXC:Coordinators 2026-12-08 DECISION:
+//! User (Q401, Q402): a Coordinators page in Settings under Agents and accounts with Thread models (agent, model and effort for large, focused and simple work), When usage runs low (switch agent, ask me or wait, plus the weekly cap), which computers threads may run on, and the playbook, effort level, board and Quiet View rows moved here from the Chat page. (Q405) How coordinators work is a link here, never pushed into Needs you. Which accounts threads may use stays on the Accounts page; this page only links to it. Since 2026-12-08 (user: "remove this section please", "remove this setting we dont need it, lets adhere to the rules of coordinator v2") the page has no Your coordinators list with Tell it to re-read (Q400, superseded) and no Answers as Live pages switch.
 //! SEE-ALSO: packages/settings-catalog/src/pages/coordinators.rs (its search rows), server/src/ghostex_cli/coordinator/work_pick.rs (what `start-thread` does with it).
-use super::super::super::native_modal_kit::hsla;
 use super::super::catalog::{SettingOption, module, settings_catalog};
 use super::super::fields::notice::{is_service_unreachable, service_unreachable_state};
 use super::super::fields::{
@@ -35,7 +33,7 @@ use serde_json::{Value, json};
 use std::time::Duration;
 
 const CALL_TIMEOUT: Duration = Duration::from_secs(10);
-/// How often the open page reads the coordinators' rules state again.
+/// How often the open page reads the coordinator setup again (computers come and go).
 const REFRESH_EVERY: Duration = Duration::from_secs(15);
 /// The agent and model of a Thread models select's value, `<agent>\u{1f}<model>`.
 const PICK_SEPARATOR: char = '\u{1f}';
@@ -73,10 +71,6 @@ pub(crate) struct CoordinatorsTab {
     error: Option<String>,
     /// Changes not yet saved; a read that lands meanwhile keeps the page as it is.
     saving: usize,
-    /// Coordinators told to re-read, each with the rules change it was told about
-    /// (`project:session@since`): the button shows it went until the coordinator catches up or the
-    /// rules change again.
-    told: Vec<String>,
     was_active: bool,
     _refresh: Option<Task<()>>,
 }
@@ -141,7 +135,6 @@ impl CoordinatorsTab {
             view: None,
             error: None,
             saving: 0,
-            told: Vec::new(),
             was_active: true,
             _refresh: Some(refresh),
         }
@@ -205,7 +198,6 @@ impl CoordinatorsTab {
                         Ok(answer) => {
                             page.view = Some(answer);
                             page.error = None;
-                            page.forget_caught_up();
                         }
                         Err(error) => {
                             page.error = Some(error);
@@ -213,55 +205,6 @@ impl CoordinatorsTab {
                                 page.reload(cx);
                             }
                         }
-                    }
-                    cx.notify();
-                });
-            },
-            cx,
-        );
-    }
-
-    /// Drops "Told" for a coordinator that caught up or whose rules changed again since.
-    fn forget_caught_up(&mut self) {
-        let behind: Vec<String> = self
-            .view
-            .as_ref()
-            .and_then(|view| view["coordinators"].as_array())
-            .into_iter()
-            .flatten()
-            .filter(|coordinator| text(&coordinator["rules"], "state") != "current")
-            .map(|coordinator| {
-                format!(
-                    "{}:{}@{}",
-                    text(coordinator, "projectId"),
-                    text(coordinator, "sessionId"),
-                    text(&coordinator["rules"], "since")
-                )
-            })
-            .collect();
-        self.told.retain(|key| behind.contains(key));
-    }
-
-    /// Sends the coordinator a message to re-read its rules.
-    fn tell_reread(
-        &mut self,
-        project_id: String,
-        session_id: String,
-        told_key: String,
-        cx: &mut Context<Self>,
-    ) {
-        let key = told_key;
-        let this = cx.weak_entity();
-        store_gxserver_rpc(
-            &self.store.clone(),
-            "/api/tellCoordinatorReread",
-            json!({ "projectId": project_id, "sessionId": session_id }),
-            CALL_TIMEOUT,
-            move |result, cx| {
-                let _ = this.update(cx, |page, cx| {
-                    match result {
-                        Ok(_) => page.told.push(key),
-                        Err(error) => page.error = Some(error),
                     }
                     cx.notify();
                 });
@@ -741,124 +684,9 @@ impl CoordinatorsTab {
                 cx,
             ));
         }
-        // CDXC:Coordinators 2026-12-06 DECISION: User (Q639 Option A, work-items review Card 3).
-        if visible("coordinatorAnswersAsLivePages") {
-            rows.push(toggle_field(
-                self,
-                p,
-                "coordinatorAnswersAsLivePages",
-                RowSpec::new("Answers as Live pages")
-                    .description("Remind coordinators to put long replies and status reports on a Live page instead of writing walls of text in chat.")
-                    .keyed(&values, "coordinatorAnswersAsLivePages"),
-                values.bool("coordinatorAnswersAsLivePages"),
-                cx,
-            ));
-        }
         settings_section(p, "Playbook", None, None, rows)
             .map(|section| PageBlock::section("playbook", section))
     }
-
-    fn coordinators_section(
-        &mut self,
-        p: &SettingsPalette,
-        cx: &mut Context<Self>,
-    ) -> Option<PageBlock> {
-        let view = self.view.clone()?;
-        let coordinators = view["coordinators"].as_array().cloned().unwrap_or_default();
-        if coordinators.is_empty() {
-            return settings_section(
-                p,
-                "Your coordinators",
-                None,
-                None,
-                vec![static_note(
-                    p,
-                    "No coordinators yet. Start one from a project's New menu.",
-                    false,
-                )],
-            )
-            .map(|section| PageBlock::section("coordinators", section));
-        }
-        let mut rows = Vec::new();
-        for coordinator in coordinators {
-            let project_id = text(&coordinator, "projectId").to_string();
-            let session_id = text(&coordinator, "sessionId").to_string();
-            let key = format!("{project_id}:{session_id}");
-            let title = match text(&coordinator, "title") {
-                "" => "Coordinator",
-                title => title,
-            }
-            .to_string();
-            let rules = &coordinator["rules"];
-            let behind = text(rules, "state") != "current";
-            let state = if !behind {
-                "Rules up to date".to_string()
-            } else {
-                let since = text(rules, "since");
-                match (text(rules, "state"), when(since)) {
-                    ("unread", _) => "Has not read its rules yet".to_string(),
-                    (_, Some(day)) => format!("Rules changed {day}, not read yet"),
-                    _ => "Rules changed, not read yet".to_string(),
-                }
-            };
-            // The version is answered by gxserver from 2026-12-07 on (coordinators/versions.rs).
-            let state = match text(&coordinator, "version") {
-                "" => state,
-                version => format!("Coordinator {version} · {state}"),
-            };
-            let told_key = format!("{key}@{}", text(rules, "since"));
-            let told = self.told.contains(&told_key);
-            let id = SharedString::from(format!("coordinator-rules-{key}"));
-            let mut control = h_flex().gap(px(10.0)).items_center().child(
-                div()
-                    .text_size(px(12.0))
-                    .text_color(hsla(p.muted))
-                    .child(state),
-            );
-            if behind {
-                control = control.child(settings_button(
-                    p,
-                    SharedString::from(format!("{id}-tell")),
-                    if told { "Told" } else { "Tell it to re-read" },
-                    None,
-                    ButtonVariant::Outline,
-                    told,
-                    None,
-                    move |page: &mut Self, _window, cx| {
-                        page.tell_reread(
-                            project_id.clone(),
-                            session_id.clone(),
-                            told_key.clone(),
-                            cx,
-                        )
-                    },
-                    cx,
-                ));
-            }
-            rows.push(setting_row(
-                p,
-                id,
-                RowSpec::new(title).readout(text(&coordinator, "project").to_string()),
-                None,
-                control.into_any_element(),
-                cx,
-            ));
-        }
-        settings_section(p, "Your coordinators", None, None, rows)
-            .map(|section| PageBlock::section("coordinators", section))
-    }
-}
-
-/// "2 Dec" for an ISO time.
-fn when(iso: &str) -> Option<String> {
-    let date = iso.get(..10)?;
-    let mut parts = date.split('-');
-    let (_, month, day) = (parts.next()?, parts.next()?, parts.next()?);
-    let month = [
-        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-    ]
-    .get(month.parse::<usize>().ok()?.checked_sub(1)?)?;
-    Some(format!("{} {month}", day.parse::<u32>().ok()?))
 }
 
 impl Render for CoordinatorsTab {
@@ -938,9 +766,6 @@ impl Render for CoordinatorsTab {
         }
         if shown("playbook") {
             blocks.extend(self.playbook_section(&p, cx));
-        }
-        if self.view.is_some() && shown("coordinators") {
-            blocks.extend(self.coordinators_section(&p, cx));
         }
         let instructions = render_playbook_sheet(self, &p, window, cx);
         let playbook_view = render_playbook_view_sheet(self, &p, window, cx);

@@ -5660,9 +5660,13 @@ version of the Projects features in Cursor and Claude Code.
   in your own words, which thread (or the coordinator itself) is making it, when
   you asked and how far along it is (Almost ready once its thread handed it in,
   or Stopped when its thread ended first, with **Restart**, which asks the
-  coordinator to start it again on the same brief, and **Drop**). On the computer
-  and the web, **Read message** shows the whole message you asked for the page in,
-  with the pictures you sent, as the chat shows it. A page
+  coordinator to start it again on the same brief, and **Drop**). **Read message**
+  opens the whole message you asked for the page in, with the pictures you sent at
+  a size that reads, in the Inbox's floating panel (a sheet on the phone). At its
+  bottom right, **Mention** opens the Reply box with that message mentioned before
+  your words, **Jump to message** scrolls the chat to it, and the ⋯ holds the same
+  rows as a History card (Copy reference, Reference in chat, Put back in the chat
+  box, Rewind to here, Fork from here). A page
   leaves the list when it is shown and then waits in the Inbox like any Live page
   (under Statuses when it asks nothing).
   A coordinator adds a thread's page with `ghostex coordinator start-thread
@@ -5860,9 +5864,8 @@ version of the Projects features in Cursor and Claude Code.
   request and per-ask checklist rows, optional one-level parent grouping
   (`--parent W<n>`) nested inside expanded parent cards, one "what can move now"
   queue (`item ready`) listing unblocked items with no open waits, asks or
-  running threads, and a Playbook switch
-  in Settings > Coordinators (**Answers as Live pages**) that reminds
-  coordinators when a reply is long with no Live page. Coordinators can build a
+  running threads. A coordinator always puts a long report on a Live page and
+  keeps its chat reply short; there is no setting for it. Coordinators can build a
   v2 Live page directly from work items with `item page` (one card per item with
   your words, what changed, links and questions); finished work shows in the
   Inbox's Done area. `ghostex coordinator remember` supports `--replaces <n>` and lists
@@ -5997,9 +6000,7 @@ version of the Projects features in Cursor and Claude Code.
   Accounts). **Playbook** holds the coordinator playbook, **How coordinators
   work** (a short page about working with a coordinator, opened in your
   browser), every effort level in pickers, how the board opens and Quiet View
-  for coordinators. **Your coordinators** lists each one with whether it
-  follows the newest rules; **Tell it to re-read** sends one that is behind a
-  message to read them again. A change reaches every coordinator at once. To
+  for coordinators. A change reaches every coordinator at once. To
   have one coordinator work differently ("use Codex for this project"), tell
   it; it keeps that as a note. From a terminal: `ghostex coordinator setup
   show` prints the setup and `ghostex coordinator start-thread --work
@@ -6016,8 +6017,8 @@ version of the Projects features in Cursor and Claude Code.
   (its goal, memory, standing instructions, open work or chat). When an update brings a newer version of the same generation (2.1
   to 2.2), each coordinator gets a short "What changed" message the next time
   it is idle and moves to it by itself; a new generation (3.0) waits for you to
-  press Upgrade. **Your coordinators** and `ghostex coordinator status` show the
-  version each one is on. From a terminal: `ghostex settings set
+  press Upgrade. `ghostex coordinator status` shows the version each one is
+  on. From a terminal: `ghostex settings set
   coordinatorUseV2 true`.
 - **A new coordinator's first message**: one line naming the models its threads
   use and where to change them, then it gets on with what you asked. There

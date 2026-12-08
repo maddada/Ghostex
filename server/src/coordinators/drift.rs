@@ -232,12 +232,6 @@ fn asks_in_text(reply: &str) -> bool {
     line.trim_end_matches(['*', '_', '`', ' ']).ends_with('?') && !names_ask_tag(last)
 }
 
-/// Whether `reply` is a long text wall (over a few lines or carrying a multi-row Markdown table)
-/// with no Live page or question form attached. Shared with `stop_guard.rs`.
-fn is_long_reply_without_page(reply: &str) -> bool {
-    super::stop_guard::is_long_reply_without_page(reply, super::stop_guard::StopRole::Coordinator)
-}
-
 /// The reply goes without the marked sections it owes.
 fn misses_marked_sections(reply: &str) -> bool {
     reply.chars().count() >= MIN_UNMARKED_REPLY_CHARS
@@ -1015,18 +1009,6 @@ pub fn coordinator_drift_delivery(
                 ) {
                     notes.push(leftover);
                 }
-            }
-            if due
-                && crate::session_chat_catch_up::chat_setting_enabled(
-                    paths,
-                    "coordinatorAnswersAsLivePages",
-                )
-                && is_long_reply_without_page(&reply)
-            {
-                notes.push(
-                    "Reminder: \"Answers as Live pages\" is on and your last reply was long with no Live page. Build a page from your items with `ghostex coordinator item page` or publish one with `ghostex show <file.html>`.".to_string(),
-                );
-                record.reminded_at_turn = Some(record.turns);
             }
         }
     }

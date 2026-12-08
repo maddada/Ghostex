@@ -49,7 +49,7 @@ use std::rc::Rc;
 
 /// The command a pick in the panel's ⋯ menu is wrapped in, so the panel closes as it goes
 /// (`unwrap_dock_ask_command`, from `invoke`).
-const THEN_CLOSE: &str = "dockAskModalThen";
+pub(super) const THEN_CLOSE: &str = "dockAskModalThen";
 
 /// The panel's width, and the height it opens at before it has measured its text.
 const PANEL_WIDTH: f32 = 680.0;
@@ -70,7 +70,7 @@ const PAGE_TOP_DARK: u32 = 0x131313;
 const PAGE_TOP_LIGHT: u32 = 0xf0f0f0;
 
 /// A menu's rows with each command wrapped in `THEN_CLOSE`, a submenu's (Snooze's lengths) too.
-fn wrap_menu_rows(rows: Vec<Value>) -> Vec<Value> {
+pub(super) fn wrap_menu_rows(rows: Vec<Value>) -> Vec<Value> {
     rows.into_iter()
         .map(|mut row| {
             if row["command"].is_object() {
@@ -156,6 +156,8 @@ fn estimated_panel_height(row: &Value, width: f32, scale: f32, main_height: f32)
     {
         body_unscaled += 2.0 + wrapped_lines(line, 6.8, body_col) * PROSE_LINE_HEIGHT;
     }
+    // Read message's pictures, one strip per line of them (being_built_panel.rs).
+    body_unscaled += row["pictureLines"].as_f64().unwrap_or(0.0) as f32 * 290.0;
     let text_height = if body_unscaled > 0.0 {
         (body_unscaled + 16.0) * scale
     } else {
@@ -461,6 +463,7 @@ impl NativeChatView {
                 self.open_dock_ask_modal_cx(&key, cx);
             }
         }
+        self.open_asked_being_built_panel(cx);
         let Some(key) = self.board.dock_modal.clone() else {
             return;
         };
@@ -473,6 +476,14 @@ impl NativeChatView {
         }
         // The history window stays while Recent changes under it (recent_panel.rs).
         if key == super::recent_panel::RECENT_HISTORY_KEY {
+            return;
+        }
+        // A page's message goes, quietly, once the core closed it (Mention sent, Jump to message)
+        // or the page left Being built.
+        if let Some(id) = key.strip_prefix(super::being_built_panel::BEING_BUILT_PANEL_PREFIX) {
+            if self.being_built_reading(id).is_none() {
+                self.close_dock_ask_modal(cx);
+            }
             return;
         }
         match self.dock_ask_row() {
@@ -529,7 +540,10 @@ impl NativeChatView {
         self.board.dock_modal_opening = true;
         let pane = self.bounds.get();
         let scale = ChatAppearance::current(&self.snapshot).scale;
-        let initial_row = self.dock_ask_row();
+        let initial_row = self.dock_ask_row().or_else(|| {
+            key.strip_prefix(super::being_built_panel::BEING_BUILT_PANEL_PREFIX)
+                .and_then(|id| self.being_built_estimate_row(id))
+        });
         let parent_native_view = self.child_window_parent(cx);
         let chat = cx.entity();
         #[cfg(target_os = "linux")]
@@ -701,7 +715,14 @@ impl NativeChatView {
 
     /// Closes the panel, back to the dock; the chat box takes the keyboard back.
     pub(super) fn close_dock_ask_modal(&mut self, cx: &mut Context<Self>) {
-        let shown = self.board.dock_modal.take().is_some();
+        let shown = self.board.dock_modal.take();
+        if let Some(id) = shown
+            .as_deref()
+            .and_then(|key| key.strip_prefix(super::being_built_panel::BEING_BUILT_PANEL_PREFIX))
+        {
+            self.close_being_built_reading(id, cx);
+        }
+        let shown = shown.is_some();
         self.board.recent_search = None;
         self.board.recent_back = false;
         self.board.dock_modal_closed = None;
@@ -881,6 +902,9 @@ impl NativeChatView {
         }
         if key == super::recent_panel::RECENT_HISTORY_KEY {
             return self.recent_history_panel(p, measured, window, cx);
+        }
+        if let Some(id) = key.strip_prefix(super::being_built_panel::BEING_BUILT_PANEL_PREFIX) {
+            return self.being_built_panel(id, p, measured, cx);
         }
         let row = self.dock_ask_row();
         let replied = row.as_ref().map(|row| text(row, "replied"));

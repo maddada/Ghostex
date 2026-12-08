@@ -1467,12 +1467,10 @@ pub fn record_shipped_guide_read(
 /// Coordinators can say since when a coordinator is behind.
 const GUIDE_SINCE_METADATA_KEY: &str = "coordinatorGuideSince";
 
-/// Whether a coordinator follows the newest rules, for Settings > Coordinators:
-/// `{ state: "current" | "changed" | "unread", since? }` (`since`: when the guide it has not read
-/// yet first appeared).
+/// Whether a coordinator follows the newest rules: `{ state: "current" | "changed" | "unread",
+/// since? }` (`since`: when the guide it has not read yet first appeared).
 ///
-/// CDXC:Coordinators 2026-12-04 DECISION:
-/// User (Q400 "Show you who is behind", Q402 "Coordinator list"): the Coordinators page lists every coordinator with "Rules up to date" or "Rules changed <date>, not read yet" and a Tell it to re-read button.
+/// CDXC:Coordinators 2026-12-08 WHY: The desktop's Settings > Coordinators no longer lists coordinators with Tell it to re-read (user: "remove this section please", superseding Q400/Q402), but `/api/readCoordinatorSettings` keeps answering `rules` and `/api/tellCoordinatorReread` keeps working because phone apps already installed still show that list.
 pub fn guide_read_state(
     db: &Connection,
     repository: &DomainRepository<'_>,

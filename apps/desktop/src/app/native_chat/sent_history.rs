@@ -941,6 +941,28 @@ impl NativeChatView {
         rows
     }
 
+    /// A card's ⋯ rows as the chat's own menu rows (`{label, iconPath, command}`, a line between
+    /// groups as `{separator: true}`), for the Read message panel's ⋯ (being_built_panel.rs), which
+    /// shows the chat's menu instead of drawing this one inside History's window.
+    pub(super) fn sent_card_menu_values(&self, item: &Value) -> Vec<Value> {
+        self.sent_card_menu_rows(item)
+            .into_iter()
+            .map(|row| match row {
+                CardMenuRow::Separator => json!({ "separator": true }),
+                CardMenuRow::Action(label, icon, command) => {
+                    // The chat's menu sends Fork from here through the host, as the ⋯ under a
+                    // message does (message_actions.rs `fork_from_here_row`).
+                    let command = if command["type"] == "forkFromMessage" {
+                        json!({"type": "host", "action": "forkFromMessage", "messageId": command["messageId"]})
+                    } else {
+                        command
+                    };
+                    json!({ "label": label, "iconPath": icon, "command": command })
+                }
+            })
+            .collect()
+    }
+
     /// The ⋯ menu's height (unscaled).
     fn sent_card_menu_height(&self, item: &Value) -> f32 {
         CARD_MENU_PADDING * 2.0

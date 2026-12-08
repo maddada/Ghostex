@@ -831,7 +831,7 @@ fn draft(card: &SentCard, words: &str) -> String {
     content
 }
 
-fn item(card: &SentCard, context: &ChatContext) -> SentItem {
+pub fn item(card: &SentCard, context: &ChatContext) -> SentItem {
     let (answers, words) = split_all_page_answers(&card.text);
     let answered: Vec<SentAnswered> = answers
         .iter()
