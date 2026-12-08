@@ -250,7 +250,10 @@ fn is_bare_url(candidate: &str) -> bool {
         .unwrap_or(candidate.len());
     let host = &candidate[..host_end];
     let mut tail = &candidate[host_end..];
-    let www = host.len() >= 4 && host[..4].eq_ignore_ascii_case("www.");
+    let www = host
+        .as_bytes()
+        .get(..4)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"www."));
     let valid_host = if www {
         is_domain(&host.to_ascii_lowercase())
     } else {
