@@ -94,12 +94,15 @@ How to use this file:
 - **Show computer icons only on hover** `hideComputerIconUntilHover` (boolean, default true) [power user flag]: Hide each computer's icon on sidebar project and session rows until you point at the row. Turn off to always show computer icons on rows while more than one computer is connected.
 - **Mark the computer you're on** `markComputerYouAreOn` (boolean, default false) [power user flag]: Show a small faint dot under the icon of the computer you're on, like the macOS Dock's, wherever computer icons show (the sidebar's computer tiles, session rows and project headers, the chat's where pill, Session details and Settings > Remote), while another computer is connected. Turn off to show none.
 - **Allow subproject session groups** `allowSubprojectSessionGroups` (boolean, default false) [power user flag]: Let a session's menu put it in a group of sessions inside its project (Move to New Group, Move to Group). Off: those rows are gone; sessions already in a group stay there, and their menu offers Remove from Group.
-## Sidebar & Sessions (tab `sidebar`)
+- **Session tooltips** `showSidebarSessionTooltips` (boolean, default true) [power user flag]: Show a tooltip with the full session name when you hover a session in the sidebar. Turn off to show none; other sidebar tooltips stay.
+- **Session tooltips delay (set with Session tooltips)** `sidebarTooltipDelayMs` (number 0 to 2000 step 100 default 600) [power user flag]: Set how long sidebar hover labels wait before appearing. Set to 0 to show them immediately.
+- **Dim sleeping sessions** `dimSleepingSessions` (boolean, default false) [power user flag]: Fade sleeping sessions in the sidebar so they stand apart from awake ones.
+- **Dim inactive projects** `dimInactiveProjects` (boolean, default false) [power user flag]: Fade a project in the sidebar when all its sessions are asleep or closed, none is working and none waits on you, so projects you are not using stand apart. A project with no sessions counts as inactive.
+## Sessions (tab `sidebar`)
 
 ### Sidebar
 
 - **Remember sidebar per view** `sidebarVisibilityMemory` (one of shared | perView; default shared) [power user flag]: Off: hiding the sidebar hides it everywhere. On: Agents and the wide views (Browser, VS Code, Files and other side views) each keep their own open or hidden sidebar; the Commands pane follows the same split. Option labels: shared = Same in every view, perView = Remembered per view.
-- **Session tooltips delay (set with Session tooltips)** `sidebarTooltipDelayMs` (number 0 to 2000 step 100 default 600) [power user flag]: Set how long sidebar hover labels wait before appearing. Set to 0 to show them immediately.
 - **Worktree sessions** `worktreeSessionsInProject` (boolean, default true) [power user flag]: In their repository: a session started in a worktree is listed under its repository's project, with the worktree's branch on its row; the session still works in the worktree's folder. Own project: each worktree shows as its own project under its repository. Shown while the Project sidebar is selected.
 - **Pinned order** `pinnedSessionOrder` (one of manual | recent; default manual) [power user flag]: Keep pinned sessions in the order you drag them into, or put the pinned session that came back to you last (started, sent a message, or finished a turn) first. With Most recently updated, pinned sessions can't be dragged to rearrange them. Applies to both sidebars and the phone. Also in the sidebar's Sort & Filter menu. Option labels: manual = Manual (drag to rearrange), recent = Most recently updated.
 - **Double-click empty sidebar space to create a session** `createSessionOnSidebarDoubleClick` (boolean, default false) [power user flag]: Create a session from empty sidebar space.
@@ -124,14 +127,11 @@ How to use this file:
 - **Offer Clean up when a PR merges** `offerCleanupWhenPrMerges` (boolean, default true): When a session's pull request is merged, its card asks once whether to clean up (remove the session's worktree and park the session; a worktree with uncommitted changes is kept) or keep it.
 - **Clean up merged threads by themselves** `cleanUpMergedThreads` (boolean, default false): A coordinator's thread whose pull request is merged has its worktree removed and goes to sleep by itself, but only when the worktree has no uncommitted or unpushed changes and the thread neither works nor waits on you. The coordinator's Links pop-out (hover the coordinator; Links sheet on the phone) lists which ones were cleaned up, with Undo; the rest wait under Merged worktrees for Clean up or Keep.
 - **Hover buttons also in context menu** `showSessionCardHoverButtonsInContextMenu` (boolean, default true) [power user flag]: Also list the enabled hover buttons in the session right-click menu, in their usual place in the menu. Close is never listed while it is on the card. Turn off to leave every button out of the menu once it is on the card.
-- **Session tooltips** `showSidebarSessionTooltips` (boolean, default true) [power user flag]: Show a tooltip with the full session name when you hover a session in the sidebar. Turn off to show none; other sidebar tooltips stay.
 ### Session Tags
 
 - **Tag filter list** `sidebarSessionTagListItems` (structured value; change it in Settings, not with `ghostex settings set`): Add your own tags, then reorder, hide, disable, or delete tags and their separators for the sidebar and the Tag as menu. While Group sessions by tags is on, the list also holds the six status entries (Needs you, Question, Error, Finished (not yet read), Working and Idle), which follow each agent and are never offered in Tag as; the first enabled entry that applies sets a session's group.
 ### Sleeping Sessions
 
-- **Dim sleeping sessions** `dimSleepingSessions` (boolean, default false) [power user flag]: Fade sleeping sessions in the sidebar so they stand apart from awake ones.
-- **Dim inactive projects** `dimInactiveProjects` (boolean, default false) [power user flag]: Fade a project in the sidebar when all its sessions are asleep or closed, none is working and none waits on you, so projects you are not using stand apart. A project with no sessions counts as inactive.
 - **Selecting a sleeping session** `wakeSleepingSessionsOnSelect` (boolean, default true) [power user flag]: Wakes it: a sleeping session wakes as soon as you select it. Shows Resume: it opens with a Resume button instead, so switching sessions does not wake it by accident.
 ## Terminal (tab `terminal`)
 
@@ -547,7 +547,7 @@ How to use this file:
 ### What it did
 
 - **Summary and log** `autopilotLog` (Settings UI row without a settings key; use `ghostex settings open`): Every decision Autopilot made, newest first: the session, what it saw, what it did, and what happened. Kept 30 days. Also ghostex autopilot log.
-## Collab (tab `collab`)
+## Shared Chats (tab `collab`)
 
 ### Ghostex Collab
 
@@ -764,7 +764,7 @@ How to use this file:
 - **Cloud Boxes** `cloudBoxes` (Settings UI row without a settings key; use `ghostex settings open`): Run agent sessions on a Cloud Box: a Linux machine on your Instabox or Boat account, started from a new chat, with more providers through agentbox.
 - **Workspaces** `workspaces` (Settings UI row without a settings key; use `ghostex settings open`): Keep each company's projects, Spaces, browser sign-ins, Linear key and Claude account in its own workspace, pick each one's primary tracker, and share a team backend for your team's Slack flow.
 - **Connectors** `connectors` (Settings UI row without a settings key; use `ghostex settings open`): Connect Gmail, Slack, Linear and more apps to a workspace so its agents can use them, from the Connectors page and the ghostex connectors commands.
-- **OS Integration** `osIntegration` (Settings UI row without a settings key; use `ghostex settings open`): Make Ghostex your default editor, terminal-link handler and script runner, and check how this computer opens its files and links.
+- **Default Apps** `osIntegration` (Settings UI row without a settings key; use `ghostex settings open`): Make Ghostex your default editor, terminal-link handler and script runner, and check how this computer opens its files and links.
 - **Debugging** `debugging` (Settings UI row without a settings key; use `ghostex settings open`): The Debugging page in Settings: debug UI controls and the diagnostic logs you turn on while reproducing an issue.
 - **Extensions** `extensionsButton` (Settings UI row without a settings key; use `ghostex settings open`): An entry under Tools in the sidebar's menu that lists your installed extensions.
 - **Hide Bots** `botsHidden` (boolean, default true): Stop offering Bots, the sidebar mode with one row per Hermes profile. Hidden by default; offered only where the Hermes CLI is installed.
@@ -776,7 +776,7 @@ How to use this file:
 - **Turn off Workspaces** `workspacesHidden` (boolean, default true): Turn off Workspaces everywhere: the workspace button, Move to workspace, the Workspaces page in Settings, the team backend and Slack, and the workspace, team and slack commands. Issues Workflow stays on without it. Experimental, off by default; your workspaces, keys and team connections are kept.
 - **Turn off Read aloud** `readAloudHidden` (boolean, default true): Turn off Read aloud everywhere: Read aloud on replies, Auto-read in the chat's ⋯ menu, the Read aloud rows on Settings > Chat and the Read aloud hotkeys, on this computer and in the phone app and browser connected to it. Experimental, off by default; your Voice and Speed are kept.
 - **Turn off Session notes** `sessionNotesHidden` (boolean, default true): Turn off Session notes: Note in a session's menus and hover buttons, the note dot on its card, the Session: Note hotkey and the ghostex session-note command, here and in the phone app. Off by default; notes you wrote are kept and come back when you turn it on.
-- **Session Tags** `sessionTagsEnabled` (boolean, default false): Turn Session Tags on or off: Tag As in a session's menus and hover buttons, a tag's icon on its card, Show only tagged in the sidebar's Sort & Filter menu, the All tags filter in Quick Access and the Session Tags section of Settings > Sidebar & Sessions, here and in the phone app. Off by default; Favorites keep working, and tags you set are kept.
+- **Session Tags** `sessionTagsEnabled` (boolean, default false): Turn Session Tags on or off: Tag As in a session's menus and hover buttons, a tag's icon on its card, Show only tagged in the sidebar's Sort & Filter menu, the All tags filter in Quick Access and the Session Tags section of Settings > Sessions, here and in the phone app. Off by default; Favorites keep working, and tags you set are kept.
 - **Delayed Send** `delayedSendEnabled` (boolean, default false): Turn Delayed Send on or off: Delayed Send in a session's menus and the chat's More actions, its hotkey and the ghostex delayed-send command, here and in the phone app. Off by default; a message already scheduled still goes out, and you can still postpone or cancel it.
 - **Close After Done** `closeAfterDoneEnabled` (boolean, default false): Turn Close After Done on or off: Close After Done in a session's menus and hover buttons, the Delayed Send dialog's switch, its hotkey and the ghostex close-after-done command, here and in the phone app. Off by default; a session already set to close still closes, and you can still turn that off.
 - **Chat Status Line** `chatStatusLineEnabled` (boolean, default false): Turn the Chat Status Line on or off: the line under the chat box with the details you pin to it, such as your plan limits, context or account. Off by default; the details you pinned are kept while it is off.
@@ -786,7 +786,7 @@ How to use this file:
 - **Turn off Grok Bot Embed** `grokWebHidden` (boolean, default true): Turn off Grok Bot Embed: the Grok Bot button in the header and the Grok Bot view, which shows grok.com with a bar to switch between your Grok logins, each signed in on its own. Off by default; every login's sign-in is kept. Its start page and logins are on Settings > Files & Links > Browser.
 - **CLIProxyAPI** `cliProxyApiEnabled` (boolean, default false) [not agent-writable]: Turn CLIProxyAPI on or off: hubs in Settings > Accounts, the usage of the accounts each hub pools, and On the hub when a Claude or Codex session starts. Ghostex only points at a hub you run yourself. Off by default; saved hubs are kept while it is off.
 - **Turn off Connectors** `connectorsHidden` (boolean, default true): Turn off Connectors everywhere: the Connectors page in Settings, the apps your agents get and the ghostex connectors commands. Experimental, off by default; your sign-ins and connected apps are kept.
-- **Turn off OS Integration** `osIntegrationHidden` (boolean, default true): Leave the OS Integration page out of Settings. Experimental, off by default.
+- **Turn off Default Apps** `osIntegrationHidden` (boolean, default true): Leave the Default Apps page out of Settings. Experimental, off by default.
 - **Floating Capture** `ghostexCaptureEnabled` (boolean, default false): Turn Floating Capture on or off: the button over every app with agent counts, screenshots of an area, an app or the whole screen, and quick prompts without switching to Ghostex, its capture hotkeys and its section on Settings > Integrations. Experimental, off by default.
 - **Keep Awake** `keepAwakeEnabled` (boolean, default false): Turn Keep Awake on or off: Keep Awake in the sidebar's menu, its button at the top of the window and the Power settings. macOS only. Experimental, off by default. Only on macOS.
 - **All Automations** `allAutomationsEnabled` (boolean, default false): Turn All Automations on or off: automations that belong to no project, in Automate's All Automations board, which shows that it is coming soon while this is off. Experimental, off by default.
@@ -843,7 +843,7 @@ How to use this file:
 
 - **Global ticket key** `globalBeadsDisplayKey` (text, default (empty)): Default three-letter ticket prefix shown on Beads cards for every project unless the project sets its own key.
 - **Global Beads directory** `globalBeadsDirectory` (text, default (empty)): Absolute path every project reads its Beads workspace (.beads) from unless the project sets its own directory. Leave blank to keep using each project root.
-## OS Integration (tab `osIntegration`)
+## Default Apps (tab `osIntegration`)
 
 ### Defaults
 
@@ -957,9 +957,9 @@ How to use this file:
 
 - **Export settings** `settingsExport` (Settings UI row without a settings key; use `ghostex settings open`): Save your Ghostex settings to a JSON file to bring them to another computer. Secrets, sign-ins and settings that belong to this computer (folders, the glass picture, interface scale and zoom, these sync switches) stay out. Keyboard shortcuts come along for a computer of the same system.
 - **Import settings** `settingsImport` (Settings UI row without a settings key; use `ghostex settings open`): Apply a settings file exported on another computer. Ghostex shows how many settings change, and which, before anything is saved; settings this version doesn't have and values it can't use are skipped.
-## Sharing (tab `sharing`)
+## Share Links (tab `sharing`)
 
-### Sharing
+### Share Links
 
 - **Enable sharing** `sharingEnabled` (Settings UI row without a settings key; use `ghostex settings open`): Share individual Live pages or local dev server ports over temporary encrypted links. Turning this off stops every active share immediately.
 ### Tunnel provider

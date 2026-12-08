@@ -110,7 +110,7 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
     }
     /*
     CDXC:Sidebar 2026-11-07 DECISION:
-    User, of Settings > Sidebar & Sessions > Advanced > Pinned order: "works. pls add this setting to sort and filter menu". Both sidebars' Sort & Filter pages list it under a Pinned order heading as two ticked choices, Manual (drag to rearrange) and Most recently updated, written to `pinnedSessionOrder`, the setting the Advanced row picks (one setting, two places; CDXC:Sidebar 2026-11-07 DECISION in sidebar_view/inputs.rs). They go at the end of the page's switches, before the tag rows.
+    User, of Settings > Sessions > Advanced > Pinned order: "works. pls add this setting to sort and filter menu". Both sidebars' Sort & Filter pages list it under a Pinned order heading as two ticked choices, Manual (drag to rearrange) and Most recently updated, written to `pinnedSessionOrder`, the setting the Advanced row picks (one setting, two places; CDXC:Sidebar 2026-11-07 DECISION in sidebar_view/inputs.rs). They go at the end of the page's switches, before the tag rows.
     */
     let pinned_order = |sort: &mut Vec<MenuItem>| {
         let recent =

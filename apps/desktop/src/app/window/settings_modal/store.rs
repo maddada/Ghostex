@@ -1053,7 +1053,7 @@ impl SettingsStore {
     }
 
     /// CDXC:Collab 2026-11-08 DECISION:
-    /// User (#495, Q1732): Collab is an extension; Settings > Collab shows only once it is installed on this computer (Settings > Extensions installs it).
+    /// User (#495, Q1732): Collab is an extension; Settings > Shared Chats shows only once it is installed on this computer (Settings > Extensions installs it).
     pub(crate) fn collab_installed(&self) -> bool {
         self.collab_component()["installed"] == true
     }
@@ -1688,7 +1688,7 @@ pub(crate) fn new_settings_store(
         ),
         cx,
     );
-    // The rail lists Settings > Collab only while Collab is installed.
+    // The rail lists Settings > Shared Chats only while Collab is installed.
     refresh_collab_component(&store, cx);
     // The rows' "From <primary>" line (fields/primary_line.rs).
     super::fields::primary_line::refresh_followed_settings(&store, cx);

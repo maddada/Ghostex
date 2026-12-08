@@ -5,7 +5,7 @@
 //! an app update brought, and Uninstall ends every share and removes it (it never asks).
 //!
 //! The card reads `/api/extensionComponents` (kept in the store, `refresh_collab_component`, which
-//! the rail also uses to show Settings > Collab only while Collab is installed), every 2 seconds
+//! the rail also uses to show Settings > Shared Chats only while Collab is installed), every 2 seconds
 //! while an install waits or runs and every 15 otherwise.
 //!
 //! SEE-ALSO: server/src/collab_shim/install.rs (install, update, uninstall), server/collab (the

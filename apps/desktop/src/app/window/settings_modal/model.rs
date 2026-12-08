@@ -22,7 +22,7 @@ pub(crate) enum SettingsTabId {
     Experience,
     Chat,
     /// Sidebar (id `sidebarLook`): how the sidebar looks, beside a preview of it
-    /// (tabs/general/sidebar_look/), right before Sidebar & Sessions.
+    /// (tabs/general/sidebar_look/), right before Sessions.
     SidebarLook,
     Sidebar,
     Terminal,
@@ -422,13 +422,16 @@ impl SettingsTabId {
     }
 
     /// The rail label.
+    ///
+    /// CDXC:Settings 2026-12-08 DECISION:
+    /// The user picked new page names on the Settings page names review (thread G44xk): Sidebar & Sessions is Sessions, Collab is Shared Chats, Sharing is Share Links and OS Integration is Default Apps. Only the names changed: the stored ids (`sidebar`, `collab`, `sharing`, `osIntegration`) stay, so saved navigation, `ghostex settings open --tab <id>`, deep links and older phones keep working.
     pub(crate) fn title(self) -> &'static str {
         match self {
             SettingsTabId::Updates => "Updates",
             SettingsTabId::Experience => "Experience",
             SettingsTabId::Chat => "Chat",
             SettingsTabId::SidebarLook => "Sidebar",
-            SettingsTabId::Sidebar => "Sidebar & Sessions",
+            SettingsTabId::Sidebar => "Sessions",
             SettingsTabId::Terminal => "Terminal",
             SettingsTabId::Notifications => "Notifications",
             SettingsTabId::FilesLinks => "Files & Links",
@@ -444,7 +447,7 @@ impl SettingsTabId {
             SettingsTabId::GrokBot => "Grok Bot",
             SettingsTabId::CloudBoxes => "Cloud Boxes",
             SettingsTabId::Extensions => "Extensions",
-            SettingsTabId::OsIntegration => "OS Integration",
+            SettingsTabId::OsIntegration => "Default Apps",
             SettingsTabId::Remote => "Remote",
             SettingsTabId::Sync => "Sync",
             SettingsTabId::Projects => "Projects",
@@ -454,8 +457,8 @@ impl SettingsTabId {
             SettingsTabId::Permissions => "Permissions",
             SettingsTabId::Autopilot => "Autopilot",
             SettingsTabId::Boosts => "Boosts",
-            SettingsTabId::Collab => "Collab",
-            SettingsTabId::Sharing => "Sharing",
+            SettingsTabId::Collab => "Shared Chats",
+            SettingsTabId::Sharing => "Share Links",
             SettingsTabId::Secrets => "Secrets",
             SettingsTabId::Security => "Security",
             SettingsTabId::Actions => "Actions",
@@ -811,7 +814,7 @@ mod tests {
                         "Size & Zoom",
                         "Window & Layout",
                         "Sidebar",
-                        "Sidebar & Sessions"
+                        "Sessions"
                     ]
                 ),
                 (
@@ -849,7 +852,7 @@ mod tests {
                 (
                     "Connect",
                     "Connections",
-                    vec!["Remote", "Sync", "Collab", "Sharing"]
+                    vec!["Remote", "Sync", "Shared Chats", "Share Links"]
                 ),
                 (
                     "System",
@@ -867,7 +870,7 @@ mod tests {
                         "Actions",
                         "Open In",
                         "Beads",
-                        "OS Integration",
+                        "Default Apps",
                         "Debugging"
                     ]
                 ),

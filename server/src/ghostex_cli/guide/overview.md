@@ -85,12 +85,12 @@ hotkeys Every shortcut and its default binding
   selected group. **Updates** (with how many updates count) and **Experience** sit on the rail by
   themselves at the top, and **About** by itself at the bottom; each opens its page with no list
   beside it. The groups are **Interface** (Themes, Text & Fonts, Size & Zoom, Window & Layout,
-  Sidebar, Sidebar & Sessions), **Working** (Chat, Boosts, Terminal, Files & Links, Browser, Projects),
+  Sidebar, Sessions), **Working** (Chat, Boosts, Terminal, Files & Links, Browser, Projects),
   **Input** (Hotkeys, Dictation, Voice Agent), **Agents** / **Agents & accounts** (Agents, Accounts,
   Coordinators, Permissions, Autopilot, Secrets, Integrations, Grok Bot), **Connect** / **Connections** (Remote, Sync,
-  Collab, Sharing), **System** (Notifications, Power & Sleep, Security) and **Extensions** (the
+  Shared Chats, Share Links), **System** (Notifications, Power & Sleep, Security) and **Extensions** (the
   Extensions catalog first, followed by each enabled extension's page: Workspaces, Cloud Boxes,
-  Connectors, Actions, Open In, Beads, OS Integration and Debugging while each is turned on). A
+  Connectors, Actions, Open In, Beads, Default Apps and Debugging while each is turned on). A
   group icon shows only while at least one of its pages does, and one search box finds rows on
   every page. Every page starts with its title and a one-line intro saying what the page is for.
   Settings is a window of its own: drag it by its top edge anywhere, onto another screen too,

@@ -82,7 +82,7 @@ pub const CATCH_ME_UP: &str = "catchMeUp";
 /// refuses `/api/*GhostexApp*`, `/app/<id>` and `ghostex app` while it is off
 /// (server/src/ghostex_apps/feature.rs).
 pub const GHOSTEX_APPS: &str = "ghostexApps";
-/// OS Integration (Settings > OS Integration). Experimental, off by default.
+/// Default Apps (Settings > Default Apps; id `osIntegration`). Experimental, off by default.
 pub const OS_INTEGRATION: &str = "osIntegration";
 /// The Beads view (the view panel's Beads tab, Tree and Board, its Settings > Beads page, its
 /// per-project fields and its Switch to Beads hotkey). A view, not a whole feature, so it is not

@@ -11,7 +11,7 @@ use super::super::super::super::super::native_modal_kit::*;
 use super::super::super::super::catalog::{SettingOption, module, settings_catalog};
 use super::super::super::super::fields::{
     Chip, PageAction, RowSpec, SettingsPage as _, chips_field, reset_key, segmented_field,
-    settings_note_row, settings_section, toggle_field_with,
+    select_field, settings_note_row, settings_section, toggle_field_with,
 };
 use super::super::super::super::page::PageBlock;
 use super::super::super::super::palette::SettingsPalette;
@@ -307,9 +307,126 @@ fn rows(
     ) {
         rows.push(("allowSubprojectSessionGroups", row));
     }
+    // CDXC:Settings 2026-12-08 DECISION: the user picked the Settings page names review's move (thread G44xk): Session tooltips (with its delay), Dim sleeping sessions and Dim inactive projects only change how the sidebar looks, so they left Sessions (formerly Sidebar & Sessions) for this page. Keys, defaults and their Power User Flag level are unchanged.
+    if let Some(row) = session_tooltips_row(page, g, window, cx) {
+        rows.push(("showSidebarSessionTooltips", row));
+    }
+    if let Some(row) = page.toggle(
+        g,
+        s,
+        "dimSleepingSessions",
+        "Dim sleeping sessions",
+        "Fade sleeping sessions in the sidebar so they stand apart from awake ones.",
+        false,
+        cx,
+    ) {
+        rows.push(("dimSleepingSessions", row));
+    }
+    if let Some(row) = page.toggle(
+        g,
+        s,
+        "dimInactiveProjects",
+        "Dim inactive projects",
+        "Fade a project in the sidebar when all its sessions are asleep or closed, none is working and none waits on you, so projects you are not using stand apart. A project with no sessions counts as inactive.",
+        false,
+        cx,
+    ) {
+        rows.push(("dimInactiveProjects", row));
+    }
     rows.into_iter()
         .map(|(key, row)| lit_row(key, row, cx))
         .collect()
+}
+
+/// Session tooltips and their delay, one select (Off or the delay before a tooltip shows).
+fn session_tooltips_row(
+    page: &mut GeneralTab,
+    g: &GeneralCx,
+    window: &mut Window,
+    cx: &mut Context<GeneralTab>,
+) -> Option<AnyElement> {
+    // CDXC:Settings 2026-10-29 DECISION (cleanup Q13): Session tooltips and Tooltip Delay are one
+    // select: Off, or the delay before the tooltip shows.
+    if !g.any_visible(
+        SECTION,
+        &["showSidebarSessionTooltips", "sidebarTooltipDelayMs"],
+    ) {
+        return None;
+    }
+    let delay = g.values.f64("sidebarTooltipDelayMs").round().max(0.0) as i64;
+    let mut options: Vec<SettingOption> = [
+        ("Off", "off"),
+        ("Instant", "0"),
+        ("After 300 ms", "300"),
+        ("After 600 ms", "600"),
+        ("After 1 second", "1000"),
+        ("After 2 seconds", "2000"),
+    ]
+    .into_iter()
+    .map(|(label, value)| SettingOption {
+        label: label.to_string(),
+        value: value.to_string(),
+    })
+    .collect();
+    if !options
+        .iter()
+        .any(|option| option.value == delay.to_string())
+    {
+        options.insert(
+            2,
+            SettingOption {
+                label: format!("After {delay} ms"),
+                value: delay.to_string(),
+            },
+        );
+    }
+    let value = if g.values.bool("showSidebarSessionTooltips") {
+        delay.to_string()
+    } else {
+        "off".to_string()
+    };
+    let spec = g
+        .spec(
+            "showSidebarSessionTooltips",
+            "Session tooltips",
+            "Show a tooltip with the full session name when you hover a session in the sidebar, after this delay. Off shows none; the other sidebar tooltips stay and wait the same delay.",
+        )
+        .modified(
+            g.values.is_modified("showSidebarSessionTooltips")
+                || g.values.is_modified("sidebarTooltipDelayMs"),
+        );
+    let reset: PageAction<GeneralTab> = Rc::new(|page: &mut GeneralTab, _window, cx| {
+        let store = page.store.clone();
+        store.update(cx, |store, cx| {
+            store.reset_setting("showSidebarSessionTooltips", cx);
+            store.reset_setting("sidebarTooltipDelayMs", cx);
+        });
+    });
+    Some(select_field(
+        page,
+        &g.p,
+        "showSidebarSessionTooltips",
+        spec,
+        Some(reset),
+        &options,
+        &value,
+        None,
+        |page: &mut GeneralTab, next, _window, cx| {
+            let mut patch = Map::new();
+            if next == "off" {
+                patch.insert("showSidebarSessionTooltips".to_string(), json!(false));
+            } else if let Ok(delay) = next.parse::<i64>() {
+                patch.insert("showSidebarSessionTooltips".to_string(), json!(true));
+                patch.insert("sidebarTooltipDelayMs".to_string(), json!(delay));
+            }
+            let store = page.store.clone();
+            store.update(cx, |store, cx| {
+                store.apply_patch(patch, "settings:control", cx)
+            });
+        },
+        window,
+        cx,
+    ))
 }
 
 /// Which sidebar, how it groups and orders its sessions, and the computers: the rows that arrange
@@ -518,8 +635,7 @@ fn layout_rows(
         }
     }
     // The Spaces switch, then its look rows while it is on (CDXC:Spaces 2026-12-07 DECISION in
-    // packages/settings-catalog/src/spaces.rs). What switching Spaces does stays on Sidebar &
-    // Sessions.
+    // packages/settings-catalog/src/spaces.rs). What switching Spaces does stays on Sessions.
     if let Some(row) = page.toggle(
         g,
         s,

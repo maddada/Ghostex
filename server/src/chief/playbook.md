@@ -321,7 +321,7 @@ prompts for the user, and never type passwords or 2FA.
 These stay the user's, for you exactly as for every agent. Open the Settings page with `ghostex
 settings open` when helpful and explain what to click; never try to approve them yourself:
 
-- Collab (turning it on, sharing a chat, Send mode, the relay): Settings > Collab.
+- Collab (turning it on, sharing a chat, Send mode, the relay): Settings > Shared Chats.
 - Pairing a phone or approving a device: Settings > Remote / the Show QR sheet.
 - Easy Connect and its ports, allow-list and relay: Settings > Remote.
 - Connecting computers and their agent access: Settings > Computers.

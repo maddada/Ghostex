@@ -179,16 +179,6 @@ pub(crate) fn sleeping_sessions() -> Section {
         "sleepingSessions",
         "Sleeping Sessions",
         vec![
-            row(
-                "dimSleepingSessions",
-                "Dim sleeping sessions",
-                "Fade sleeping sessions in the sidebar so they stand apart from awake ones.",
-            ),
-            row(
-                "dimInactiveProjects",
-                "Dim inactive projects",
-                "Fade a project in the sidebar when all its sessions are asleep or closed, none is working and none waits on you, so projects you are not using stand apart. A project with no sessions counts as inactive.",
-            ),
             row("wakeSleepingSessionsOnSelect", "Selecting a sleeping session", "Wakes it: a sleeping session wakes as soon as you select it. Shows Resume: it opens with a Resume button instead, so switching sessions does not wake it by accident.",
             ),
         ],

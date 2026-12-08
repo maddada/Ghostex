@@ -30,7 +30,7 @@ pub(crate) const ICON_RAIL_WIDTH: f32 = 64.0;
 /// Gap between the icon rail and the sub-page list.
 pub(crate) const DUAL_NAV_GAP: f32 = 6.0;
 /// Width of the selected group's page list column (sized so full labels such as
-/// "Sidebar & Sessions" and "Window & Layout" fit without truncation).
+/// "Browser Profiles" and "Window & Layout" fit without truncation).
 pub(crate) const SUB_RAIL_WIDTH: f32 = 176.0;
 /// Total horizontal width of the dual Settings sidebar (`tabs/extensions/cards.rs` uses this to
 /// size the content column).

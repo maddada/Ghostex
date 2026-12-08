@@ -203,9 +203,9 @@ impl GhostexGpuiApp {
                             copy_text: None,
                             id: "gpui-os-integration-onboarding".to_string(),
                             level: GpuiAppToastLevel::from_raw(Some("info")),
-                            title: "OS Integration available".to_string(),
+                            title: "Default Apps available".to_string(),
                             description: Some(
-                                "Open Settings > OS Integration to set Ghostex as your editor or terminal target."
+                                "Open Settings > Default Apps to set Ghostex as your editor or terminal target."
                                     .to_string(),
                             ),
                             loading: false,

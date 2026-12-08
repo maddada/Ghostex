@@ -1,9 +1,9 @@
-//! Settings > Sharing (under Connections, beside Remote, Sync and Collab): on/off toggle,
+//! Settings > Share Links (under Connections, beside Remote, Sync and Collab): on/off toggle,
 //! tunnel provider + optional self-hosted OpenTunnel relay URL (`OPENTUNNEL_API`), default link
 //! expiry and passcode policy, and the list of active share links with Copy, Stop, and Stop all.
 //!
 //! CDXC:Sharing 2026-11-24 DECISION:
-//! User chose built-in Sharing in Settings > Sharing (under Connections): OpenTunnel by default
+//! User chose built-in Sharing in Settings > Share Links (under Connections): OpenTunnel by default
 //! with a custom relay URL setting (and a pluggable provider seam for cloudflared / Tailscale
 //! Funnel later), 24h default expiry, passcode off by default, and active shares with Stop /
 //! Stop all. Turning Sharing off hides dependent rows/sections (Settings dependent-row rule) and
