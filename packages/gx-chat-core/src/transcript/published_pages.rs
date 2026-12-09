@@ -1,16 +1,16 @@
 //! Direct worker-published Live page cards placed inside a v2 coordinator's chat transcript by
 //! time (`session/composition.rs`), without waiting on or waking the coordinator.
 //!
-//! CDXC:Coordinators 2026-12-08 WHY:
+//! CDXC:Coordinators 2026-12-09 DECISION (W151, Q1058 A):
 //! In Coordinators v2, a worker thread's `ghostex show` publishes straight to its coordinator's
-//! Inbox (`linkedFrom: "published"`, `fromThread: { ... }`) so the coordinator stays asleep. When
-//! the page carries questions, the user also expects the Live page card inside the coordinator's
-//! chat right away instead of waiting for a later coordinator reply, and republishing the same
-//! file should replace the earlier card cleanly (never duplicates, never none). Each active
-//! unpasted direct worker question page renders as a normal ` ```visual ` page card row placed by
-//! publish time; once the coordinator pastes that page id in its own reply, the synthetic row
-//! steps aside so only the pasted card renders, and retiring or republishing the same `source`
-//! removes the superseded synthetic card.
+//! Inbox (`linkedFrom: "published"`, `fromThread: { ... }`) so the coordinator stays asleep. Both
+//! question pages and status (`awaitsSeen`) pages now get a normal ` ```visual ` page card row
+//! placed inside the coordinator's chat by publish time, without waking the coordinator, and
+//! republishing the same file replaces the earlier card cleanly (never duplicates, never none).
+//! Status pages keep `"awaitsSeen": true` with NO `"questions"` key so `open_questions.rs` keeps
+//! `seen_only = true` (never turning a report into a Ping). Once the coordinator pastes that page
+//! id in its own reply, the synthetic row steps aside so only the pasted card renders, and
+//! retiring or republishing the same `source` removes the superseded synthetic card.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -28,7 +28,7 @@ pub fn is_published_page_row(message: &ChatMessage) -> bool {
     message.role == ChatRole::Assistant && message.id.starts_with(PUBLISHED_PAGE_ID_PREFIX)
 }
 
-/// One active direct worker-published question page awaiting (or answered via) the Inbox.
+/// One active direct worker-published Live page awaiting (or answered/seen via) the Inbox.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PublishedPageMark {
     pub id: String,
@@ -36,12 +36,13 @@ pub struct PublishedPageMark {
     pub url: String,
     pub source: Option<String>,
     pub tags: Vec<String>,
+    pub awaits_seen: bool,
     pub thread_title: String,
     pub at_ms: i64,
 }
 
 /// Composition memo key for synthetic direct worker-published page cards. Empty (zero allocation)
-/// for every chat without unpasted direct worker question pages.
+/// for every chat without unpasted direct worker Live pages.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PublishedPagesKey {
     pub marks: Vec<PublishedPageMark>,
@@ -63,7 +64,7 @@ impl PublishedPagesKey {
     }
 }
 
-/// The active unpasted direct worker-published question pages for this chat, deduplicated by id
+/// The active unpasted direct worker-published Live pages for this chat, deduplicated by id
 /// and by `source` (newest publish wins per file), ordered oldest first.
 pub fn published_page_marks(state: &ChatState) -> Vec<PublishedPageMark> {
     let view = state.session.resource_index.view();
@@ -83,8 +84,6 @@ pub fn published_page_marks(state: &ChatState) -> Vec<PublishedPageMark> {
         if entry.kind != "page"
             || entry.linked_from.as_deref() != Some("published")
             || entry.thread.is_some()
-            || entry.awaits_seen
-            || entry.tags.is_empty()
             || !matches!(entry.status.as_str(), "waiting" | "answered")
         {
             continue;
@@ -104,6 +103,7 @@ pub fn published_page_marks(state: &ChatState) -> Vec<PublishedPageMark> {
         if retired.contains(&lower_id) {
             continue;
         }
+        let awaits_seen = entry.awaits_seen || entry.tags.is_empty();
         let mark = PublishedPageMark {
             id: entry.id.clone(),
             title: if entry.title.trim().is_empty() {
@@ -113,7 +113,12 @@ pub fn published_page_marks(state: &ChatState) -> Vec<PublishedPageMark> {
             },
             url: url.to_string(),
             source: entry.source.clone().filter(|s| !s.trim().is_empty()),
-            tags: entry.tags.clone(),
+            tags: if awaits_seen {
+                Vec::new()
+            } else {
+                entry.tags.clone()
+            },
+            awaits_seen,
             thread_title: from_thread.title.trim().to_string(),
             at_ms: entry.at_ms.unwrap_or(0),
         };
@@ -250,7 +255,12 @@ fn published_page_row(mark: &PublishedPageMark, effective_at: i64) -> ChatRow {
     if let Some(source) = &mark.source {
         page.insert("source".to_string(), json!(source));
     }
-    page.insert("questions".to_string(), json!(mark.tags));
+    if mark.awaits_seen || mark.tags.is_empty() {
+        // Keep `questions` absent so `open_questions.rs` keeps `seen_only = true` (Statuses, not Pings).
+        page.insert("awaitsSeen".to_string(), json!(true));
+    } else {
+        page.insert("questions".to_string(), json!(mark.tags));
+    }
     let payload = serde_json::to_string(&json!({ "page": page })).unwrap_or_default();
     let header = if mark.thread_title.is_empty() {
         String::new()

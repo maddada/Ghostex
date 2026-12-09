@@ -12,8 +12,9 @@ use crate::{
 use super::{
     serve::VISUAL_PAGE_ROUTE_PREFIX,
     store::{
-        clip_chars, note_awaits_seen, note_thread_origin, read_record, write_page,
-        VISUAL_PAGE_MAX_BYTES, VISUAL_PAGE_TITLE_MAX_CHARS,
+        clip_chars, is_requested_page, note_awaits_seen, note_requested_page, note_thread_origin,
+        page_source_path, read_record, write_page, VISUAL_PAGE_MAX_BYTES,
+        VISUAL_PAGE_TITLE_MAX_CHARS,
     },
 };
 
@@ -338,7 +339,7 @@ fn publish_page_detailed(
     if awaits_seen {
         let _ = note_awaits_seen(&state.paths.root_dir, &id);
     }
-    if let Some((worker_key, worker_ref, thread_title, coord_key, _)) = &worker_origin {
+    if let Some((worker_key, worker_ref, thread_title, _, _)) = &worker_origin {
         let from_thread = json!({
             "projectId": worker_key.0,
             "sessionId": worker_key.1,
@@ -348,30 +349,9 @@ fn publish_page_detailed(
         let reply_ref = (!awaits_seen && !tags.is_empty()).then_some(worker_ref.as_str());
         let _ = note_thread_origin(&state.paths.root_dir, &id, from_thread, reply_ref);
         crate::coordinators::note_thread_page_published(worker_key, &id, title, awaits_seen, &tags);
-        if let Ok(db) = crate::storage::open_gxserver_database(&state.paths) {
-            let bucket = if awaits_seen || tags.is_empty() {
-                "Statuses".to_string()
-            } else {
-                let tag_summary = match tags.as_slice() {
-                    [only] => only.clone(),
-                    [first, .., last] if tags.len() > 3 => {
-                        format!("{first} to {last}, {} questions", tags.len())
-                    }
-                    _ => tags.join(", "),
-                };
-                format!("Pings ({tag_summary})")
-            };
-            let url = format!("http://127.0.0.1:{}/visual/{id}", state.metadata.port);
-            crate::coordinators::record_coordinator_digest(
-                &db,
-                coord_key,
-                &format!(
-                    "Thread \"{thread_title}\" published Live page \"{title}\" directly to {bucket}: {url}"
-                ),
-            );
-        }
     }
     let mut auto_surfaced_in_inbox = false;
+    let mut replaced_ids: Vec<String> = Vec::new();
     if let Some(key) = &publisher {
         let mut prior_published = Vec::new();
         if let Ok(db) = crate::storage::open_gxserver_database(&state.paths) {
@@ -391,6 +371,20 @@ fn publish_page_detailed(
             if let Some(highest) = highest_tag(&tags) {
                 let _ = crate::session_needs_you::hold_tags(&db, key, highest);
             }
+        }
+        if source.is_some() {
+            replaced_ids.extend(
+                prior_published
+                    .iter()
+                    .filter(|old_id| {
+                        old_id.as_str() != id.as_str()
+                            && same_source_file(
+                                source,
+                                page_source_path(&state.paths.root_dir, old_id).as_deref(),
+                            )
+                    })
+                    .cloned(),
+            );
         }
         // Synchronously retire any earlier copy from the same file in this session's published
         // list before announcing `id`, so republishing replaces the old Ping and card cleanly
@@ -426,6 +420,86 @@ fn publish_page_detailed(
             retired = report["retired"].as_array().cloned().unwrap_or_default();
             retire_not_found = report["notFound"].as_array().cloned().unwrap_or_default();
             retire_forbidden = report["forbidden"].as_array().cloned().unwrap_or_default();
+            for item in &retired {
+                if let Some(old_id) = item.get("id").and_then(Value::as_str) {
+                    if !replaced_ids
+                        .iter()
+                        .any(|seen| seen.eq_ignore_ascii_case(old_id))
+                    {
+                        replaced_ids.push(old_id.to_string());
+                    }
+                }
+            }
+        }
+    }
+    // A page the user was waiting for leaves In progress now that it is shown
+    // (coordinators/coming_pages.rs). Run before `session_chat_open_questions::refresh` so
+    // `requested: true` is persisted onto the page record before the frame's `ResourceEntry` is
+    // built, and preserve `requested` across same-file and `--replaces` republishes (W151 Q1059).
+    let mut requested = replaced_ids
+        .iter()
+        .any(|old_id| is_requested_page(&state.paths.root_dir, old_id));
+    if let Some(key) = &publisher {
+        if let Ok(db) = crate::storage::open_gxserver_database(&state.paths) {
+            let settled_by_worker = worker_origin.as_ref().is_some_and(|(worker_key, ..)| {
+                crate::coordinators::note_page_shown(&db, worker_key, title, source, &id)
+            });
+            let settled_by_owner = if !settled_by_worker {
+                crate::coordinators::note_page_shown(&db, key, title, source, &id)
+            } else {
+                false
+            };
+            if settled_by_worker || settled_by_owner {
+                requested = true;
+            }
+            if requested {
+                let _ = note_requested_page(&state.paths.root_dir, &id);
+            }
+            if let Some((worker_key, _, thread_title, coord_key, _)) = &worker_origin {
+                let bucket = if awaits_seen || tags.is_empty() {
+                    "Statuses".to_string()
+                } else {
+                    let tag_summary = match tags.as_slice() {
+                        [only] => only.clone(),
+                        [first, .., last] if tags.len() > 3 => {
+                            format!("{first} to {last}, {} questions", tags.len())
+                        }
+                        _ => tags.join(", "),
+                    };
+                    format!("Pings ({tag_summary})")
+                };
+                let url = format!("http://127.0.0.1:{}/visual/{id}", state.metadata.port);
+                let _ = crate::coordinators::attach_page_link_to_thread_item(
+                    &db,
+                    coord_key,
+                    worker_key,
+                    &url,
+                    &replaced_ids,
+                );
+                if !replaced_ids.is_empty() {
+                    crate::coordinators::forget_unlinked_coordinator_pages(
+                        &db,
+                        coord_key,
+                        &replaced_ids,
+                    );
+                }
+                let source_key = source.map(|path| super::source_key_of(&path.to_string_lossy()));
+                crate::coordinators::record_unlinked_coordinator_page(
+                    &db,
+                    coord_key,
+                    crate::coordinators::PendingPageLink {
+                        id: id.clone(),
+                        title: title.to_string(),
+                        thread_title: thread_title.clone(),
+                        bucket,
+                        url,
+                        source: source_key,
+                        requested,
+                        recorded_at: chrono::Utc::now()
+                            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+                    },
+                );
+            }
         }
     }
     if let Some(key) = &publisher {
@@ -452,20 +526,6 @@ fn publish_page_detailed(
     // sessions on a background thread (ordered by `createdAt` so retries never retire newer ones).
     if let Some(source) = source {
         super::retire::retire_earlier_from_same_file(state, &id, &source.to_string_lossy());
-    }
-    // A page the user was waiting for leaves In progress now that it is shown
-    // (coordinators/coming_pages.rs). For a worker page routed directly to its v2 coordinator,
-    // match the worker thread's own key first (since `coordinator_coming_pages.builder` stores the
-    // worker, not the coordinator), falling back to `key` if needed.
-    if let Some(key) = &publisher {
-        if let Ok(db) = crate::storage::open_gxserver_database(&state.paths) {
-            let settled_by_worker = worker_origin.as_ref().is_some_and(|(worker_key, ..)| {
-                crate::coordinators::note_page_shown(&db, worker_key, title, source, &id)
-            });
-            if !settled_by_worker {
-                let _ = crate::coordinators::note_page_shown(&db, key, title, source, &id);
-            }
-        }
     }
     let forwarded_to_coordinator = worker_origin.is_some();
     let coordinator_ref = worker_origin.map(|(_, _, _, _, c)| c);
@@ -752,6 +812,7 @@ pub(crate) struct PublishedPageSummary {
     pub(crate) title: String,
     pub(crate) tags: Vec<String>,
     pub(crate) awaits_seen: bool,
+    pub(crate) requested: bool,
     pub(crate) created_ms: Option<i64>,
     pub(crate) imported_ms: Option<i64>,
     pub(crate) answered: bool,
@@ -813,6 +874,7 @@ pub(crate) fn published_page_summary(
         title,
         tags,
         awaits_seen: record.get("awaitsSeen") == Some(&Value::Bool(true)),
+        requested: record.get("requested") == Some(&Value::Bool(true)),
         created_ms,
         imported_ms,
         answered: record.get("answeredAt").is_some_and(|at| !at.is_null()),

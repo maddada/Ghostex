@@ -256,6 +256,81 @@ fn print_unpasted_pages(work: &Value) {
             println!("{line}");
         }
     }
+    let unlinked: Vec<String> = work["unlinkedPages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|page| {
+            let url = agents::text(page, "url").trim();
+            if url.is_empty() {
+                return None;
+            }
+            let title = agents::text(page, "title");
+            let title = if title.is_empty() { "Live page" } else { title };
+            let bucket = agents::text(page, "bucket");
+            let thread = agents::text(page, "threadTitle");
+            let mut meta = Vec::new();
+            if !bucket.is_empty() {
+                meta.push(bucket.to_string());
+            }
+            if page["requested"] == true {
+                meta.push("requested".to_string());
+            }
+            if !thread.is_empty() {
+                meta.push(format!("from {thread}"));
+            }
+            let suffix = if meta.is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", meta.join(", "))
+            };
+            Some(format!("  - [{title}]({url}){suffix}"))
+        })
+        .collect();
+    if !unlinked.is_empty() {
+        println!("Unlinked Live pages (link in your next reply):");
+        for line in unlinked {
+            println!("{line}");
+        }
+    }
+    let recent: Vec<String> = work["recentPages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(5)
+        .filter_map(|page| {
+            let url = agents::text(page, "url").trim();
+            if url.is_empty() {
+                return None;
+            }
+            let title = agents::text(page, "title");
+            let title = if title.is_empty() { "Live page" } else { title };
+            let status = agents::text(page, "status");
+            let thread = agents::text(page, "fromThread");
+            let mut meta = Vec::new();
+            if !status.is_empty() {
+                meta.push(status.to_string());
+            }
+            if page["requested"] == true {
+                meta.push("requested".to_string());
+            }
+            if !thread.is_empty() {
+                meta.push(format!("from {thread}"));
+            }
+            let suffix = if meta.is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", meta.join(", "))
+            };
+            Some(format!("  - [{title}]({url}){suffix}"))
+        })
+        .collect();
+    if !recent.is_empty() {
+        println!("Recent Live pages:");
+        for line in recent {
+            println!("{line}");
+        }
+    }
 }
 
 /// The plain `coordinator status`: the compact snapshot (about 0.7 KB).

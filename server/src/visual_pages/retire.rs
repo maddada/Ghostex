@@ -438,6 +438,11 @@ pub(super) fn retire(state: &AppState, given: &[String]) -> Value {
         remember_retired(&id);
         let mut taken_back = 0;
         for (project_id, session_id) in &noted_chats {
+            crate::coordinators::forget_unlinked_coordinator_pages(
+                &db,
+                &(project_id.clone(), session_id.clone()),
+                std::slice::from_ref(&id),
+            );
             if let Err(error) =
                 crate::session_chat_open_questions::set_removed(state, project_id, session_id, &id)
             {

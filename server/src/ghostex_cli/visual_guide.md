@@ -774,6 +774,11 @@ works.
    Read the reply like any message from the reader. Do not add a button of
    your own for this.
 
+   **Worker threads of a v2 coordinator:** `ghostex show` delivers your page
+   straight to the coordinator's Inbox and chat without pasting a ```visual
+   block. In your final report, cite the clickable `[Title](url)` `/visual/<id>`
+   link printed on stderr, never a raw local `.html` file path.
+
 Publishing a newer version of the same file with `ghostex show` replaces its
 older cards by itself. To take back a page you replaced with another file or
 that is out of date, with its open questions, run `ghostex page retire <page>`

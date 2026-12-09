@@ -73,6 +73,18 @@ fn thread_title(state: &ChatState, id: &str) -> String {
         .unwrap_or_default()
 }
 
+/// Whether page `id` fulfilled an explicit `--page` coming-page request (`ResourceEntry.requested`,
+/// preserved across republishes; CDXC:Coordinators 2026-12-09 W151 Q1059).
+fn is_requested_page(state: &ChatState, id: &str) -> bool {
+    state
+        .session
+        .resource_index
+        .view()
+        .records()
+        .iter()
+        .any(|entry| entry.kind == "page" && entry.requested && entry.id.eq_ignore_ascii_case(id))
+}
+
 /// When a status was sent, as its row says it: the clock time today ("2:14 PM"), "Yesterday",
 /// the weekday within a week ("Mon"), else the date ("04/12", in the user's date order).
 pub fn sent_label(at: i64, context: &ChatContext) -> String {
@@ -103,6 +115,9 @@ fn status_row(state: &ChatState, context: &ChatContext, at: i64, mut row: Value)
         crate::transcript::message_time::message_time(Some(at), context)["title"].clone();
     row["at"] = json!(at);
     row["unread"] = json!(true);
+    if is_requested_page(state, &id) {
+        row["requested"] = json!(true);
+    }
     // A status asks for nothing: it never counts among the pings.
     row["needs"] = json!(false);
     // The row's own Seen (its check); no toast, Recent's Mark as unread brings it back.
@@ -497,7 +512,13 @@ pub fn split(
     let (notes_unread, notes_seen) = note_rows(state, context);
     unread.extend(notes_unread);
     opened.extend(notes_seen);
-    unread.sort_by(|left, right| right.0.cmp(&left.0));
+    // Requested `--page` status pages stay ahead of unrequested proof/done rows before "N more",
+    // ordered newest first within each group (W151 Q1059).
+    unread.sort_by(|left, right| {
+        let left_req = left.1["requested"] == true;
+        let right_req = right.1["requested"] == true;
+        right_req.cmp(&left_req).then_with(|| right.0.cmp(&left.0))
+    });
     (asks, unread, opened)
 }
 
