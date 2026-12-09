@@ -324,7 +324,16 @@ pub(crate) fn frame_index_with_digest(
         })
         .filter_map(|entry| serde_json::to_value(entry).ok())
         .collect();
-    entries.extend(thread_pages(db, project_id, session_id));
+    let own_ids: HashSet<String> = entries
+        .iter()
+        .filter_map(|entry| entry.get("id").and_then(Value::as_str))
+        .map(str::to_ascii_lowercase)
+        .collect();
+    entries.extend(
+        thread_pages(db, project_id, session_id)
+            .into_iter()
+            .filter(|entry| !is_coordinators_own(entry, &own_ids)),
+    );
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     for entry in &entries {
@@ -428,6 +437,24 @@ pub(crate) fn waiting_thread_page_ids(
 ///
 /// CDXC:Coordinators 2026-12-06 WHY:
 /// User, of two Inbox rows for one thread page ("im getting the same one twice fam and one of them is from worker so i can't even mark it seen by clicking archive"): the coordinator's index listed the thread's unpasted page next to the coordinator's copy, and the chat lifts every unpasted entry into the Inbox (gx-chat-core `resource_index::add_linked_pages`). Its Archive could not clear it: the thread's index is only rebuilt while the thread runs, and a closed thread never runs again. The copy is the one row; the thread's entry is left out when the coordinator's index is read, so rows stored before this fix go too.
+/// Whether a thread's index entry names a page the coordinator's own index already lists: a page
+/// the thread published straight to the coordinator (`ghostex show` from a thread, whose record's
+/// `sessionRef` is the coordinator) and then pasted in its own reply. The coordinator's entry is
+/// the page's state; the thread's copy is left out.
+///
+/// CDXC:Coordinators 2026-12-09 WHY:
+/// A thread's "Triage" question page showed Withdrawn in the coordinator's chat and left the Inbox
+/// a minute after it was published, though nobody withdrew or answered it. The thread had pasted
+/// the page's block in its final reply, so its own index listed the page too, as `withdrawn`
+/// (the page belongs to another session, `moved_away` in `merge_and_write_with`), and the chat settles a page
+/// withdrawn when any index entry for its id says so (gx-chat-core `settled_by_index`).
+fn is_coordinators_own(entry: &Value, own_ids: &HashSet<String>) -> bool {
+    entry
+        .get("id")
+        .and_then(Value::as_str)
+        .is_some_and(|id| own_ids.contains(&id.to_ascii_lowercase()))
+}
+
 fn is_forwarded_unpasted(entry: &ResourceEntry, forwarded: &HashSet<String>) -> bool {
     entry.kind == "page"
         && entry.linked_from.as_deref() == Some("published")
