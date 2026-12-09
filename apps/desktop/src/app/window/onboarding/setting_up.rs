@@ -5,7 +5,6 @@
 use super::super::native_modal_kit::words::tr_text;
 use super::super::native_modal_kit::{MODAL_MONO_FONT, ModalButtonTone, bind_press, hsla};
 use super::agent_cli::InstallEvent;
-use super::model::offered_agent;
 use super::{GpuiOnboardingWindow, OnboardingCommand, Screen, footer_row, ui};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{AnyElement, Context, IntoElement, ParentElement as _, Styled as _, div, px};
@@ -36,7 +35,7 @@ pub(crate) enum Phase {
 
 #[derive(Default)]
 pub(crate) struct SetupState {
-    pub(crate) agent_id: &'static str,
+    pub(crate) agent_id: String,
     pub(crate) phase: Phase,
 }
 
@@ -58,15 +57,15 @@ fn row_key(agent_id: &str) -> String {
 impl GpuiOnboardingWindow {
     /// Next on Pick your agent.
     pub(super) fn start_setup(&mut self, cx: &mut Context<Self>) {
-        let agent_id = self.picked;
+        let agent_id = self.picked.clone();
         if self.settings.default_prompt_agent_id != agent_id {
             self.update_one(
                 "defaultPromptAgentId",
-                serde_json::Value::String(agent_id.to_string()),
+                serde_json::Value::String(agent_id.clone()),
                 cx,
             );
         }
-        self.send(OnboardingCommand::EnableAgent(agent_id.to_string()), cx);
+        self.send(OnboardingCommand::EnableAgent(agent_id.clone()), cx);
         self.setup.agent_id = agent_id;
         self.setup.phase = Phase::WaitingScan;
         if !self.agents_loading {
@@ -91,10 +90,10 @@ impl GpuiOnboardingWindow {
 
     /// Decides what the picked agent still needs, from the scan and its install row.
     fn setup_step(&mut self, cx: &mut Context<Self>) {
-        let agent_id = self.setup.agent_id;
-        let name = offered_agent(agent_id).map_or(agent_id, |agent| agent.name);
-        let key = row_key(agent_id);
-        let found = self.agent(agent_id).cloned();
+        let agent_id = self.setup.agent_id.clone();
+        let name = self.face(&agent_id).name;
+        let key = row_key(&agent_id);
+        let found = self.agent(&agent_id).cloned();
         let row_installed = self.cli_rows.get(&key).is_some_and(|row| row.installed());
         let installed = found.as_ref().is_some_and(|agent| agent.installed) || row_installed;
         if !installed {
@@ -117,7 +116,7 @@ impl GpuiOnboardingWindow {
                 return;
             }
             self.setup.phase = Phase::Installing;
-            self.ensure_cli_row(&key, agent_id, cx);
+            self.ensure_cli_row(&key, &agent_id, cx);
             self.cli_install(&key, cx);
             cx.notify();
             return;
@@ -129,10 +128,7 @@ impl GpuiOnboardingWindow {
             self.setup.phase = Phase::Hooks {
                 deadline: Instant::now() + HOOKS_WAIT,
             };
-            self.send(
-                OnboardingCommand::InstallAgentHooks(vec![agent_id.to_string()]),
-                cx,
-            );
+            self.send(OnboardingCommand::InstallAgentHooks(vec![agent_id]), cx);
             cx.notify();
             return;
         }
@@ -201,7 +197,7 @@ impl GpuiOnboardingWindow {
     }
 
     fn setup_line(&self, name: &str) -> String {
-        let row = self.cli_rows.get(&row_key(self.setup.agent_id));
+        let row = self.cli_rows.get(&row_key(&self.setup.agent_id));
         match &self.setup.phase {
             Phase::Installing if row.is_some_and(|row| row.queued()) => {
                 "Waiting for another install to finish…".to_string()
@@ -216,12 +212,12 @@ impl GpuiOnboardingWindow {
 
     pub(super) fn render_setting_up(&mut self, cx: &mut Context<Self>) -> (AnyElement, AnyElement) {
         let p = self.palette;
-        let agent = offered_agent(self.setup.agent_id).unwrap_or(&super::model::OFFERED_AGENTS[0]);
+        let agent = self.face(&self.setup.agent_id);
         let failed = self.setup.failed();
         let progress = (self.setup.phase == Phase::Installing)
             .then(|| {
                 self.cli_rows
-                    .get(&row_key(agent.agent_id))
+                    .get(&row_key(&self.setup.agent_id))
                     .and_then(|row| row.progress_line())
             })
             .flatten();
@@ -243,7 +239,7 @@ impl GpuiOnboardingWindow {
                     .items_center()
                     .justify_center()
                     .gap(px(18.0))
-                    .child(ui::logo_tile(agent, 76.0, &p))
+                    .child(ui::logo_tile(&agent, 76.0, &p))
                     .child(
                         div()
                             .max_w(px(560.0))
@@ -261,7 +257,7 @@ impl GpuiOnboardingWindow {
                                 },
                                 18.0,
                             ))
-                            .child(tr_text(self.setup_line(agent.name))),
+                            .child(tr_text(self.setup_line(&agent.name))),
                     )
                     .when_some(progress, |this, line| {
                         this.child(

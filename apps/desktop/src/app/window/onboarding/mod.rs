@@ -27,7 +27,7 @@ use gpui::{
     AnyElement, App, Context, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
     KeyDownEvent, ParentElement as _, Render, Styled as _, Window, div, px,
 };
-use model::DetectedAgent;
+use model::{AgentFace, DetectedAgent, MoreAgent};
 use serde_json::{Map, Value};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -76,6 +76,8 @@ pub(crate) enum OnboardingCommand {
     UpdateSettings(Map<String, Value>),
     /// `requestAgentHookStatus`.
     RescanAgents,
+    /// `readSidebarHud { includeAgentRoster }`, for the More agents list.
+    ReadAgentRoster,
     /// `installAgentHooks`.
     InstallAgentHooks(Vec<String>),
     /// Turns the agent on for new chats (`setSidebarAgentsEnabled`), as Settings > Agents does.
@@ -169,10 +171,14 @@ pub(crate) struct GpuiOnboardingWindow {
     cli_available: bool,
     settings: OnboardingSettings,
     screen: Screen,
-    /// The agent card picked on the first screen.
-    picked: &'static str,
+    /// The agent picked on the first screen: one of the four cards or a More agent.
+    picked: String,
     /// The user picked a card: a scan landing later no longer moves the pick.
     picked_by_user: bool,
+    /// Every other agent Ghostex supports (model.rs), once gxserver's roster has answered.
+    more_agents: Option<Vec<MoreAgent>>,
+    /// The first screen shows the More agents list instead of the four cards.
+    more_open: bool,
     agents: Vec<DetectedAgent>,
     agents_loading: bool,
     /// Latches `onboarding.step` (`cli_detected`) to at most once per onboarding window open.
@@ -208,7 +214,8 @@ impl GpuiOnboardingWindow {
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
         let picked = model::offered_agent(&config.settings.default_prompt_agent_id)
-            .map_or("claude", |agent| agent.agent_id);
+            .map_or("claude", |agent| agent.agent_id)
+            .to_string();
         let mut this = Self {
             host,
             focus_handle,
@@ -221,6 +228,8 @@ impl GpuiOnboardingWindow {
             screen: Screen::Pick,
             picked,
             picked_by_user: false,
+            more_agents: None,
+            more_open: false,
             agents: Vec::new(),
             agents_loading: true,
             cli_detected_reported: false,
@@ -239,6 +248,7 @@ impl GpuiOnboardingWindow {
         }
         this.send(OnboardingCommand::TelemetryStep("started"), cx);
         this.send(OnboardingCommand::RescanAgents, cx);
+        this.send(OnboardingCommand::ReadAgentRoster, cx);
         this
     }
 
@@ -336,7 +346,14 @@ impl GpuiOnboardingWindow {
 
     fn back(&mut self, cx: &mut Context<Self>) {
         let previous = match self.screen {
-            Screen::Pick => return,
+            // The More agents list goes back to the four cards.
+            Screen::Pick => {
+                if self.more_open {
+                    self.more_open = false;
+                    cx.notify();
+                }
+                return;
+            }
             Screen::SettingUp | Screen::SignIn => Screen::Pick,
             Screen::Permissions => Screen::SignIn,
             Screen::Done => Screen::Permissions,
@@ -459,6 +476,24 @@ impl GpuiOnboardingWindow {
         cx.notify();
     }
 
+    /// A `readSidebarHud { includeAgentRoster }` answer (`None` when it failed). A default agent
+    /// that is one of the More agents becomes the pick, until the user picks one themselves, on
+    /// the same terms as a card (pick.rs `pick_installed_when_untouched`).
+    pub(crate) fn receive_agent_roster(&mut self, answer: Option<Value>, cx: &mut Context<Self>) {
+        let Some(more) = answer.as_ref().and_then(model::more_agents_from_hud_answer) else {
+            return;
+        };
+        self.more_agents = Some(more);
+        let default = self.settings.default_prompt_agent_id.clone();
+        if !self.picked_by_user
+            && self.more_agent(&default).is_some()
+            && (self.agents_loading || self.agent(&default).is_some_and(|agent| agent.installed))
+        {
+            self.picked = default;
+        }
+        cx.notify();
+    }
+
     /// Saved settings, echoed back after a write or changed elsewhere.
     pub(crate) fn receive_settings(
         &mut self,
@@ -490,6 +525,28 @@ impl GpuiOnboardingWindow {
 
     fn agent(&self, agent_id: &str) -> Option<&DetectedAgent> {
         self.agents.iter().find(|agent| agent.agent_id == agent_id)
+    }
+
+    /// The name and logo of an agent the first screen offers (a card or a More agent).
+    fn face(&self, agent_id: &str) -> AgentFace {
+        if let Some(agent) = model::offered_agent(agent_id) {
+            return AgentFace::offered(agent);
+        }
+        self.more_agent(agent_id).map_or_else(
+            || AgentFace {
+                name: agent_id.to_string(),
+                icon: "acp".to_string(),
+                brand: None,
+            },
+            AgentFace::more,
+        )
+    }
+
+    fn more_agent(&self, agent_id: &str) -> Option<&MoreAgent> {
+        self.more_agents
+            .as_deref()?
+            .iter()
+            .find(|agent| agent.agent_id == agent_id)
     }
 
     // Time ------------------------------------------------------------------------------------
@@ -721,9 +778,14 @@ impl GpuiOnboardingWindow {
         self.go(screen, cx);
     }
 
-    pub(crate) fn preview_pick(&mut self, agent_id: &'static str, cx: &mut Context<Self>) {
-        self.picked = agent_id;
+    pub(crate) fn preview_pick(&mut self, agent_id: &str, cx: &mut Context<Self>) {
+        self.picked = agent_id.to_string();
         self.picked_by_user = true;
+        cx.notify();
+    }
+
+    pub(crate) fn preview_open_more(&mut self, cx: &mut Context<Self>) {
+        self.more_open = true;
         cx.notify();
     }
 

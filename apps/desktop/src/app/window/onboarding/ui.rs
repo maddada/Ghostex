@@ -7,7 +7,7 @@ use super::super::native_modal_kit::{
     destructive_button_fills, hsla, modal_icon, neutral_button_fills, rgba_of, ui_focus_ring_inset,
 };
 use super::super::settings_modal::fields::row::wrapped_tooltip_text;
-use super::model::OfferedAgent;
+use super::model::AgentFace;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     Animation, AnimationExt as _, AnyElement, Div, FontWeight, InteractiveElement as _,
@@ -88,7 +88,7 @@ pub(super) fn info_icon_shown(
 }
 
 /// The agent's logo in its brand colour.
-pub(super) fn agent_logo(agent: &OfferedAgent, size: f32, p: &ModalPalette) -> AnyElement {
+pub(super) fn agent_logo(agent: &AgentFace, size: f32, p: &ModalPalette) -> AnyElement {
     let color = agent.brand.map(rgb).unwrap_or(p.foreground);
     svg()
         .path(SharedString::from(format!(
@@ -102,7 +102,7 @@ pub(super) fn agent_logo(agent: &OfferedAgent, size: f32, p: &ModalPalette) -> A
 }
 
 /// The square tile a logo sits on.
-pub(super) fn logo_tile(agent: &OfferedAgent, tile: f32, p: &ModalPalette) -> Div {
+pub(super) fn logo_tile(agent: &AgentFace, tile: f32, p: &ModalPalette) -> Div {
     div()
         .flex_none()
         .size(px(tile))

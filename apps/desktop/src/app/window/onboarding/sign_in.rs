@@ -14,7 +14,6 @@ use super::super::native_modal_kit::words::tr_text;
 use super::super::native_modal_kit::{
     MODAL_UI_FONT, ModalButtonTone, bind_press, hsla, modal_panel,
 };
-use super::model::offered_agent;
 use super::{GpuiOnboardingWindow, OnboardingCommand, Screen, footer_row, ui};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -475,8 +474,8 @@ impl GpuiOnboardingWindow {
         cx: &mut Context<Self>,
     ) -> (AnyElement, AnyElement) {
         let p = self.palette;
-        let agent = offered_agent(self.picked).unwrap_or(&super::model::OFFERED_AGENTS[0]);
-        let (mark, line, info, actions) = self.sign_in_status(agent.name, cx);
+        let agent = self.face(&self.picked);
+        let (mark, line, info, actions) = self.sign_in_status(&agent.name, cx);
         let state = self.sign_in.clone();
         // The box shows while a sign-in that takes a code waits for one, once its page is out.
         let code_box = state.signing_in
@@ -502,7 +501,7 @@ impl GpuiOnboardingWindow {
                     .flex()
                     .items_center()
                     .gap(px(14.0))
-                    .child(ui::logo_tile(agent, 44.0, &p))
+                    .child(ui::logo_tile(&agent, 44.0, &p))
                     .child(
                         div()
                             .flex_1()

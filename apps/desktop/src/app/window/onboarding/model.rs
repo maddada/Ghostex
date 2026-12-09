@@ -1,5 +1,5 @@
-//! What the onboarding reads and writes: the four agents it offers, what the agent scan found,
-//! and the few settings it shows.
+//! What the onboarding reads and writes: the four agents it offers, the More agents list, what the
+//! agent scan found, and the few settings it shows.
 use serde_json::{Map, Value};
 
 /// One agent card on the first screen: its id, the name on the card, its logo and what the info
@@ -58,6 +58,95 @@ pub(crate) fn offered_agent(agent_id: &str) -> Option<&'static OfferedAgent> {
     OFFERED_AGENTS
         .iter()
         .find(|agent| agent.agent_id == agent_id)
+}
+
+/// One agent of the More agents list.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct MoreAgent {
+    pub(crate) agent_id: String,
+    pub(crate) name: String,
+    pub(crate) icon: String,
+}
+
+/// Claude Code run on Anthropic's cloud: a way to run the first card's agent, with no CLI of its
+/// own for Next to install.
+const CLAUDE_CLOUD_AGENT_ID: &str = "claude-cloud";
+
+/// The More agents list: every built-in agent of gxserver's `agentRoster` (a `readSidebarHud {
+/// includeAgentRoster }` answer) that is not one of the four cards, in the roster's order. `None`
+/// when the answer has no roster.
+///
+/// CDXC:Onboarding 2026-12-09 DECISION:
+/// User, on the first onboarding page: "we need to show 'more agents' and show the user the full list of agents we support". The four cards stay up front; a More agents card under them opens every other agent Ghostex supports. The list is gxserver's own roster, the one Settings > Agents shows (it already leaves out retired Cursor CLI), so an agent added to Ghostex shows here without touching onboarding. Picking one works like a card: Next installs it when it is missing, makes it the default agent and turns it on. Custom agents and Claude (cloud), which has nothing to install, are left out.
+pub(crate) fn more_agents_from_hud_answer(answer: &Value) -> Option<Vec<MoreAgent>> {
+    let roster = answer.get("agentRoster")?.as_array()?;
+    Some(
+        roster
+            .iter()
+            .filter(|entry| {
+                entry.get("isDefault").and_then(Value::as_bool) == Some(true)
+                    && entry.get("retiredFor").is_none()
+            })
+            .filter_map(|entry| {
+                let agent_id = entry.get("agentId")?.as_str()?.trim();
+                if agent_id.is_empty()
+                    || agent_id == CLAUDE_CLOUD_AGENT_ID
+                    || offered_agent(agent_id).is_some()
+                {
+                    return None;
+                }
+                let name = entry
+                    .get("defaultName")
+                    .or_else(|| entry.get("name"))
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|name| !name.is_empty())?;
+                Some(MoreAgent {
+                    agent_id: agent_id.to_string(),
+                    name: name.to_string(),
+                    icon: entry
+                        .get("icon")
+                        .and_then(Value::as_str)
+                        .filter(|icon| ghostex_gx_core::agent_logo_svg(icon).is_some())
+                        .unwrap_or("acp")
+                        .to_string(),
+                })
+            })
+            .collect(),
+    )
+}
+
+/// The name and logo a screen draws for an agent: one of the four cards or a More agent.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct AgentFace {
+    pub(crate) name: String,
+    /// `agent-icons/<icon>.svg`.
+    pub(crate) icon: String,
+    /// The logo's own colour, or `None` for the text colour.
+    pub(crate) brand: Option<u32>,
+}
+
+impl AgentFace {
+    pub(crate) fn offered(agent: &OfferedAgent) -> Self {
+        Self {
+            name: agent.name.to_string(),
+            icon: agent.icon.to_string(),
+            brand: agent.brand,
+        }
+    }
+
+    /// A white logo takes the text colour, as Codex's and Grok Build's cards do, so it shows on a
+    /// light theme.
+    pub(crate) fn more(agent: &MoreAgent) -> Self {
+        let brand = ghostex_gx_core::agent_logo_color(&agent.icon)
+            .and_then(|hex| u32::from_str_radix(hex.trim_start_matches('#'), 16).ok())
+            .filter(|color| *color != 0xffffff);
+        Self {
+            name: agent.name.clone(),
+            icon: agent.icon.clone(),
+            brand,
+        }
+    }
 }
 
 /// The workspace views a first run turns on or off, each `<view>ViewTabHidden` in settings.

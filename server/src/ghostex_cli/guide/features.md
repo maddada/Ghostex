@@ -10314,7 +10314,9 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   runs: four short screens, with any explanation behind the info icon that
   shows when you point at a card or row. Pick your agent: big cards for
   Claude Code, Codex, Antigravity and Grok Build (marked "Formerly Cursor
-  CLI"), each saying whether it is installed. Next makes the pick your
+  CLI"), each saying whether it is installed, and a More agents card under
+  them that lists every other agent Ghostex supports (Back returns to the
+  four). Next makes the pick your
   default agent and turns it on; when it isn't installed, a "Setting your
   agents up" screen installs it (and adds it to your PATH when needed), with
   Try again and Run in terminal if the install fails. Sign in: the agent's

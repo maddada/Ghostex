@@ -1,7 +1,9 @@
 //! Preview host for the native Onboarding (v2: Pick your agent, Setting your agents up, Sign in,
 //! How should agents ask?, You're all set). States (`GHOSTEX_NATIVE_MODAL_DEMO_STATE`):
 //! `pick` (default; Claude Code and Codex installed), `pick-none-installed`, `pick-codex` (Codex
-//! picked while it isn't installed), `pick-background-notice` (the macOS first-run line),
+//! picked while it isn't installed), `pick-more` (the More agents list, Pi Agent picked),
+//! `pick-more-picked` (back on the four cards with Pi Agent picked from More agents; OpenCode is
+//! installed), `pick-background-notice` (the macOS first-run line),
 //! `setting-up` (Codex picked and Next pressed: its install runs), `setting-up-failed` (the install
 //! fails), `sign-in` (signed out: the login starts on its own), `signed-in`, `permissions`,
 //! `permissions-notice` (the Skip permissions question open), `done`, `done-no-project`.
@@ -28,13 +30,21 @@ const STORY_OUTPUT: [&str; 5] = [
     "Done.",
 ];
 
+/// The More agents the real scan has no row for (no hook definition), so their cards say nothing.
+const UNSCANNED: [&str; 5] = ["claude-cloud", "fx", "muse", "freebuff", "dsh"];
+
 fn hook_status(installed: &HashSet<String>, hooks: bool, complete: bool) -> Value {
+    let roster = agent_roster();
+    let more = roster
+        .iter()
+        .filter_map(|agent| agent.get("agentId").and_then(Value::as_str))
+        .filter(|agent_id| !AGENTS.contains(agent_id) && !UNSCANNED.contains(agent_id));
     json!({
         "type": "agentHookStatus",
         "complete": complete,
-        "agents": AGENTS.iter().map(|agent_id| {
-            let is_installed = installed.contains(*agent_id);
-            let hook_free = matches!(*agent_id, "claude" | "codex");
+        "agents": AGENTS.iter().copied().chain(more).map(|agent_id| {
+            let is_installed = installed.contains(agent_id);
+            let hook_free = matches!(agent_id, "claude" | "codex");
             let status = if !is_installed {
                 "cliMissing"
             } else if hook_free {
@@ -53,6 +63,37 @@ fn hook_status(installed: &HashSet<String>, hooks: bool, complete: bool) -> Valu
             })
         }).collect::<Vec<_>>(),
     })
+}
+
+/// gxserver's `agentRoster` for a new user: a saved `readSidebarHud { includeAgentRoster }` answer
+/// when `GHOSTEX_NATIVE_MODAL_DEMO_ROSTER` names one, otherwise the built-in agents of the
+/// Settings catalog without Cursor CLI, which gxserver leaves out (server/src/agents/retired.rs).
+fn agent_roster() -> Vec<Value> {
+    use crate::settings_modal::catalog::{module, settings_catalog};
+    if let Ok(path) = std::env::var("GHOSTEX_NATIVE_MODAL_DEMO_ROSTER")
+        && let Ok(text) = std::fs::read_to_string(path)
+        && let Ok(answer) = serde_json::from_str::<Value>(&text)
+        && let Some(roster) = answer
+            .get("result")
+            .unwrap_or(&answer)
+            .get("agentRoster")
+            .and_then(Value::as_array)
+    {
+        return roster.clone();
+    }
+    settings_catalog()
+        .module_value(module::SIDEBAR_AGENTS, "DEFAULT_SIDEBAR_AGENTS")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|agent| agent.get("agentId").and_then(Value::as_str) != Some("cursor"))
+        .map(|agent| {
+            let mut entry = agent.clone();
+            entry["isDefault"] = json!(true);
+            entry["defaultName"] = agent.get("name").cloned().unwrap_or(Value::Null);
+            entry
+        })
+        .collect()
 }
 
 struct DemoHost {
@@ -155,7 +196,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
     let state = demo.state.as_str();
     let mut installed: HashSet<String> = match state {
         "pick-none-installed" => HashSet::new(),
-        _ => ["claude", "codex"]
+        _ => ["claude", "codex", "opencode"]
             .iter()
             .map(|id| id.to_string())
             .collect(),
@@ -213,6 +254,15 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                     };
                     with_view(&host, cx, move |view, cx| {
                         view.receive_agent_hook_status(payload, cx)
+                    });
+                });
+            }
+            OnboardingCommand::ReadAgentRoster => {
+                let roster = agent_roster();
+                // After the window exists, as the first scan's answer.
+                later(cx, Duration::ZERO, move |cx| {
+                    with_view(&host, cx, move |view, cx| {
+                        view.receive_agent_roster(Some(json!({ "agentRoster": roster })), cx)
                     });
                 });
             }
@@ -342,6 +392,11 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
     later(cx, Duration::from_millis(200), move |cx| {
         with_view(&host, cx, move |view, cx| match state.as_str() {
             "pick-codex" => view.preview_pick("codex", cx),
+            "pick-more" => {
+                view.preview_pick("pi", cx);
+                view.preview_open_more(cx);
+            }
+            "pick-more-picked" => view.preview_pick("pi", cx),
             "setting-up" | "setting-up-failed" => {
                 view.preview_pick("codex", cx);
                 view.preview_next(cx);

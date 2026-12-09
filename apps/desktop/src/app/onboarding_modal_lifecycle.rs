@@ -195,6 +195,28 @@ impl GhostexGpuiApp {
             OnboardingCommand::RescanAgents => {
                 self.run_gpui_progressive_agent_hook_status_task(None, cx);
             }
+            OnboardingCommand::ReadAgentRoster => {
+                let background = cx.background_executor().clone();
+                cx.spawn(async move |this, cx| {
+                    let answer = background
+                        .spawn(async move {
+                            // At first launch gxserver may still be starting.
+                            gpui_gxserver_rpc_result_waiting_out_restart(
+                                "/api/readSidebarHud",
+                                &serde_json::json!({ "includeAgentRoster": true }),
+                                Duration::from_secs(15),
+                            )
+                            .ok()
+                        })
+                        .await;
+                    let _ = this.update(cx, |app, cx| {
+                        app.update_gpui_onboarding(cx, |view, cx| {
+                            view.receive_agent_roster(answer, cx)
+                        });
+                    });
+                })
+                .detach();
+            }
             OnboardingCommand::InstallAgentHooks(agent_ids) => {
                 let agent_ids: HashSet<String> = agent_ids.into_iter().collect();
                 self.run_gpui_app_modal_sidebar_status_task(
