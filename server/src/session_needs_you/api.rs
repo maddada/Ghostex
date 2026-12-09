@@ -1079,6 +1079,7 @@ pub(crate) fn route_board_answer(
             drop(_lock);
             if restored {
                 crate::accounts::usage_warning::note_todo_restored(
+                    state,
                     db,
                     &project_id,
                     &session_id,
