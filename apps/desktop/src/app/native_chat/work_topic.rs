@@ -37,7 +37,7 @@ const TOPIC_BOTTOM_GAP: f32 = 6.0;
 /// top row, and the Topic's words when it has some. An older gxserver's Board has its own title
 /// row, so only a Topic it keeps adds anything.
 pub(super) fn topic_height(board: &Value) -> f32 {
-    let editable = board["topicEditable"] == true;
+    let editable = board["topicEditable"] == true && topics_shown();
     if !editable && board["title"] != "Work" {
         return 0.0;
     }
@@ -48,6 +48,18 @@ pub(super) fn topic_height(board: &Value) -> f32 {
             .trim()
             .is_empty();
     TOPIC_TOP_HEIGHT + TOPIC_BOTTOM_GAP + if words { TOPIC_TEXT_HEIGHT } else { 0.0 }
+}
+
+/// Settings > Chat > Work item topics (`workItemTopics`); a missing key reads as its default, off.
+///
+/// CDXC:Coordinators 2026-12-09 DECISION:
+/// User: "Remove the topic button and text field from the work items sidebar on desktop and phone pls except if user enables a toggle (on his main machine affects phone) to see it under power use features." Off by default, a Power User Flag on the Chat page; it syncs to the phone, which has no switch of its own (apps/mobile/app/src/chat/native/cards/CoordinatorBoard.tsx).
+pub(super) fn topics_shown() -> bool {
+    crate::shared_settings::shared_sidebar_settings_snapshot()
+        .object()
+        .get("workItemTopics")
+        .and_then(serde_json::Value::as_bool)
+        == Some(true)
 }
 
 impl NativeChatView {
@@ -64,8 +76,8 @@ impl NativeChatView {
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        // Only where gxserver keeps a Topic (the core's `topicEditable`).
-        let editable = board["topicEditable"] == true;
+        // Only where gxserver keeps a Topic (the core's `topicEditable`) and the flag shows it.
+        let editable = board["topicEditable"] == true && topics_shown();
         if !editable && trailing.is_empty() {
             return None;
         }

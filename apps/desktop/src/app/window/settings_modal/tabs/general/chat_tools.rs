@@ -213,6 +213,7 @@ fn chat_section(
     rows.extend(page.bool_choice(g, s, "sessionChatConfirmEscapeInterrupt", "Interrupt with", "While the agent is working, One Escape interrupts it at once. Two Escapes: the first Escape asks you to press Escape again within 2 seconds before it interrupts.", [("One Escape", false), ("Two Escapes", true)], false, cx));
     rows.extend(page.toggle(g, s, "chatTabQueues", "Tab to queue", "Tab with text in the chat box queues it to send after the agent's turn. Off, Tab never queues: it picks a suggestion or moves on, as in an empty chat box. Holding Send still queues.", false, cx));
     rows.extend(page.toggle(g, s, "chatAutoList", "Auto List", "On a numbered (1. or 1)) or bulleted (-, *, •) line in the chat box, the key that adds a new line (Shift+Enter, or Enter when Cmd+Enter sends) starts the next item. On an empty item it ends the list. The phone's return key does the same.", false, cx));
+    rows.extend(page.toggle(g, s, "workItemTopics", "Work item topics", "Shows the Topic line at the top of the Work items panel, where you write what the chat is about. Your phone follows this switch.", false, cx));
     #[cfg(ghostex_web)]
     let mac_keys = crate::terminal_element::uses_macos_text_editing();
     #[cfg(not(ghostex_web))]

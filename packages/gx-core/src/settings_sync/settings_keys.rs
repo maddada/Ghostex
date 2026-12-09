@@ -89,6 +89,7 @@ pub const ALWAYS_SYNCED_KEYS: &[&str] = &[
     "chatPageKeepOpen",
     "chatEnterSends",
     "chatAutoList",
+    "workItemTopics",
     "agentSignIns",
     "readChatsOutsideGhostex",
     "quietPhoneWhileActive",

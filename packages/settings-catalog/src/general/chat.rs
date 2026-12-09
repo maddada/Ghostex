@@ -34,6 +34,7 @@ pub(crate) fn chat() -> Section {
             // CDXC:SessionChat 2026-11-28 SEE-ALSO: the user's words on Tab to queue are on `tab_queues` in apps/desktop/src/app/native_chat/keyboard.rs.
             row("chatTabQueues", "Tab to queue", "Tab with text in the chat box queues it to send after the agent's turn. Off, Tab never queues: it picks a suggestion or moves on, as in an empty chat box. Holding Send still queues."),
             // CDXC:SessionChat 2026-12-09 SEE-ALSO: the user's words on Auto List are in packages/gx-chat-core/src/composer/auto_list.rs.
+            row("workItemTopics", "Work item topics", "Shows the Topic line at the top of the Work items panel, where you write what the chat is about. Your phone follows this switch."),
             row("chatAutoList", "Auto List", "On a numbered (1. or 1)) or bulleted (-, *, •) line in the chat box, the key that adds a new line (Shift+Enter, or Enter when Cmd+Enter sends) starts the next item. On an empty item it ends the list. The phone's return key does the same."),
             // CDXC:SessionChat 2026-12-03 DECISION: User picked Build now for "Return sends on a hardware keyboard, on the
             // phone" (ghostex-mobile#74): the phone's chat box follows this same Send with setting when a hardware

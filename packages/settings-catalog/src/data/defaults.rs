@@ -656,6 +656,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("chatTabQueues", J::Bool(true)),
     // CDXC:SessionChat 2026-12-09 SEE-ALSO: Auto List, off by default (the user's words are in packages/gx-chat-core/src/composer/auto_list.rs).
     ("chatAutoList", J::Bool(false)),
+    // CDXC:Coordinators 2026-12-09 SEE-ALSO: Work item topics, off by default (the user's words are in apps/desktop/src/app/native_chat/work_topic.rs).
+    ("workItemTopics", J::Bool(false)),
     // CDXC:SessionChat 2026-11-28 DECISION: User (Q5424, Q5440): one Chat setting chooses whether
     // Enter sends (default, Shift+Enter adds a new line) or Cmd+Enter (Ctrl+Enter on Linux and
     // Windows) sends while Enter adds a new line. Syncs across devices (`ALWAYS_SYNCED_KEYS`) so
