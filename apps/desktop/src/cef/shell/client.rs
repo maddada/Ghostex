@@ -459,9 +459,31 @@ wrap_render_process_handler! {
     pub(crate) struct GhostexGpuiRenderProcessHandler;
 
     impl RenderProcessHandler {
+        // Chat extension slot pages (cef/offscreen_slot_bridge.rs); the helper binary does the same.
+        fn on_browser_created(
+            &self,
+            browser: Option<&mut cef::Browser>,
+            extra_info: Option<&mut DictionaryValue>,
+        ) {
+            super::super::offscreen_slot_bridge::slot_browser_created(browser, extra_info);
+        }
+
+        fn on_browser_destroyed(&self, browser: Option<&mut cef::Browser>) {
+            super::super::offscreen_slot_bridge::slot_browser_destroyed(browser);
+        }
+
+        fn on_context_created(
+            &self,
+            browser: Option<&mut cef::Browser>,
+            frame: Option<&mut Frame>,
+            context: Option<&mut cef::V8Context>,
+        ) {
+            super::super::offscreen_slot_bridge::slot_context_created(browser, frame, context);
+        }
+
         fn on_process_message_received(
             &self,
-            _browser: Option<&mut cef::Browser>,
+            browser: Option<&mut cef::Browser>,
             frame: Option<&mut Frame>,
             source_process: ProcessId,
             message: Option<&mut ProcessMessage>,
@@ -472,6 +494,9 @@ wrap_render_process_handler! {
             let Some(message) = message else {
                 return 0;
             };
+            if super::super::offscreen_slot_bridge::slot_render_process_message(browser, message) {
+                return 1;
+            }
             let message_name = CefString::from(&message.name()).to_string();
             let is_project_workarea_install_message =
                 message_name == PROJECT_WORKAREA_BRIDGE_INSTALL_MESSAGE_NAME;
