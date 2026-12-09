@@ -7,6 +7,7 @@
 pub mod actions;
 pub mod activity;
 pub mod agent_fleet;
+pub mod agent_message_bubbles;
 pub mod agent_tasks;
 pub mod agents;
 pub mod autopilot;

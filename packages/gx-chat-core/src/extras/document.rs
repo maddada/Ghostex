@@ -145,6 +145,11 @@ pub fn document_with_board(
     // settle in the dock too (`dock_approvals`).
     into.approval_in_dock = crate::extras::dock_approvals::in_dock(state);
     into.inbox_reply_in_chat = state.core.inbox_reply_in_chat;
+    into.agent_message_bubbles = crate::extras::agent_message_bubbles::is_worker_thread(
+        &state.transcript_view.session_directory,
+        &state.identity.project_id,
+        &state.identity.session_id,
+    );
     into.side_chat_of = Tri::Value(side_chats::bar(
         state.session.side_chat_of.as_ref(),
         &state.identity.project_id,

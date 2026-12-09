@@ -375,6 +375,10 @@ pub struct Document {
     /// Family f.
     #[serde(default)]
     pub inbox_reply_in_chat: bool,
+    /// This chat is a coordinator's worker thread (`extras::agent_message_bubbles`): messages from
+    /// and to other agents draw as open bubbles, and thread reports start opened. Family f.
+    #[serde(default)]
+    pub agent_message_bubbles: bool,
     /// A coordinator's work item cards (`extras::work_cards::project`), an array, empty when none:
     /// drawn under the reply each sits under (`anchorId`), the item's newest card in full and its
     /// earlier ones folded to one line. Family f.

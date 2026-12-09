@@ -673,6 +673,15 @@ fn coordinator(state: &ChatState) -> bool {
     crate::extras::coordinator_threads::is_coordinator(state.session.coordinator_threads.as_deref())
 }
 
+/// The chat is a coordinator's worker thread (`extras::agent_message_bubbles`).
+fn worker(state: &ChatState) -> bool {
+    crate::extras::agent_message_bubbles::is_worker_thread(
+        &state.transcript_view.session_directory,
+        &state.identity.project_id,
+        &state.identity.session_id,
+    )
+}
+
 /// What the chat would be in without a choice of its own; `None` where Quiet View is unavailable.
 fn default_on(state: &ChatState) -> Option<bool> {
     let settings = state.transcript_view.quiet_view_settings?;
@@ -793,6 +802,7 @@ pub fn document_kept(
         let items = crate::transcript::rows::rows_shared(state, context);
         let inputs = Inputs {
             coordinator: coordinator(state),
+            worker: worker(state),
             working: crate::transcript::foreign::is_working(state),
             expand_last: state
                 .transcript_view
@@ -847,6 +857,9 @@ pub fn document_kept(
 #[derive(Clone, Debug, PartialEq)]
 struct Inputs {
     coordinator: bool,
+    /// A coordinator's worker thread (`extras::agent_message_bubbles`): its messages from other
+    /// agents and its own sends are the conversation, so they stay in view.
+    worker: bool,
     working: bool,
     expand_last: bool,
     /// Calm Quiet View ([`QuietViewSettings::calm`]).
@@ -929,7 +942,7 @@ fn reads(row: &Value, inputs: &Inputs) -> bool {
         || has(row, "questions")
         || asks_or_pages(row);
     if is_report(row) {
-        return waits;
+        return waits || (inputs.worker && is_agents_message(row));
     }
     if waits
         || has(row, "images")
@@ -939,6 +952,7 @@ fn reads(row: &Value, inputs: &Inputs) -> bool {
             .iter()
             .any(|key| row[*key].is_object())
         || not_sent(row).next().is_some()
+        || (inputs.worker && sent_count(list(row, "sentMessages")) > 0)
     {
         return true;
     }
@@ -950,6 +964,26 @@ fn reads(row: &Value, inputs: &Inputs) -> bool {
         Some("reasoning" | "tool") => false,
         _ => true,
     }
+}
+
+/// A message another session's agent sent this one (not a subagent's reply): what a worker
+/// thread keeps in view.
+///
+/// CDXC:SessionChat 2026-12-09 DECISION:
+/// User, on a coordinator's worker threads: "we need to expand these messages and reports expanded by default so we can see the convo since no user messages there. for regular threads and coordinator threads then we don't do expand them by default we keep same behavor as now exactly pls". In a worker thread's Quiet View a message from another agent (a thread report too) and every message the thread sent stay in view like the user's own messages instead of folding into the counted line; every other chat folds them as before (the decision is on `extras::agent_message_bubbles`).
+fn is_agents_message(row: &Value) -> bool {
+    row["role"] == "user"
+        && row["interAgentMessage"].is_object()
+        && row["interAgentMessage"]["subagent"] != true
+}
+
+/// The places of the messages a list sent that drew a card.
+fn drawn_sends(cards: &[Value]) -> impl Iterator<Item = usize> + '_ {
+    cards
+        .iter()
+        .enumerate()
+        .filter(|(_, card)| card["card"].is_object())
+        .map(|(at, _)| at)
 }
 
 /// The places of a row's messages that were not sent.
@@ -1086,7 +1120,11 @@ impl Counts {
             helpers: workflows
                 .iter()
                 .any(crate::transcript::workflow_card::is_helpers_card_id),
-            sends: failed_sends(sent).collect(),
+            sends: if inputs.worker {
+                drawn_sends(sent).collect()
+            } else {
+                failed_sends(sent).collect()
+            },
             reply: reply.is_some(),
         };
         (!tail.artifacts.is_empty()
@@ -1361,6 +1399,7 @@ pub(crate) fn summary_work_lines(
 ) -> Vec<QuietStretch> {
     let inputs = Inputs {
         coordinator,
+        worker: false,
         working,
         expand_last,
         calm: false,
@@ -1591,6 +1630,7 @@ pub fn closed_rows(
     let items = crate::transcript::rows::rows_shared(state, context);
     let inputs = Inputs {
         coordinator: coordinator(state),
+        worker: worker(state),
         working: crate::transcript::foreign::is_working(state),
         expand_last: state
             .transcript_view

@@ -223,6 +223,14 @@ pub(crate) fn publish(store: &PresentationStore, tabs: &[MachineTabInput]) {
                 // The same test as the sidebar's crown (`is_coordinator` in gx-core's rows).
                 coordinator: session.coordinator_role.as_deref() == Some("coordinator"),
                 main_coordinator: session.is_main_coordinator,
+                // The phone's `isCoordinatorWorker`: started or linked by a coordinator, and no
+                // coordinator itself (gx-chat-core `extras::agent_message_bubbles`).
+                coordinator_worker: session.coordinator_role.as_deref() != Some("coordinator")
+                    && (session.started_by_coordinator
+                        || session
+                            .coordinator_session_id
+                            .as_deref()
+                            .is_some_and(|id| !id.trim().is_empty())),
                 // The composer's `+` picker shows each session's state, newest first.
                 activity: session.activity.as_str().to_string(),
                 // A released Native chat reads like any idle chat (CDXC:SessionSleep 2026-11-27 in gx-core selectors.rs).

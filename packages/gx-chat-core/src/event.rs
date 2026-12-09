@@ -134,6 +134,10 @@ pub struct KnownSession {
     /// The coordinator is its project's main one on its computer (gxserver's
     /// `isMainCoordinator`): the `+` picker draws its crown gold. Not a name.
     pub main_coordinator: bool,
+    /// A coordinator started or linked it as one of its worker threads, and it is no coordinator
+    /// itself (the phone's `isCoordinatorWorker`). Its own chat draws messages between agents as
+    /// bubbles (the document's `agentMessageBubbles`). Not a name.
+    pub coordinator_worker: bool,
     /// `working`, `idle` or `attention`, for the composer's `+` picker. Not a name: a change to it
     /// alone does not rebuild the transcript ([`KnownSession::same_names`]).
     pub activity: String,

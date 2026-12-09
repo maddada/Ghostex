@@ -299,8 +299,25 @@ impl NativeChatView {
             body,
             references,
         } = input;
+        // A coordinator's worker thread draws messages between agents as bubbles, and its thread
+        // reports start opened (gx-chat-core `extras::agent_message_bubbles`, the user's pick).
+        let bubbles = self.snapshot["agentMessageBubbles"] == true;
+        let report = card["report"] == true;
+        if bubbles && !report {
+            match card["direction"].as_str() {
+                Some("received") => {
+                    return self.agent_message_bubble(&key, card, body, references, false, p, cx);
+                }
+                Some("sent") => {
+                    return self.agent_message_bubble(&key, card, body, references, true, p, cx);
+                }
+                _ => {}
+            }
+        }
         let expandable = !body.is_empty();
-        let expanded = expandable && self.expanded.contains(&key);
+        let expanded = expandable
+            && (self.expanded.contains(&key)
+                || (bubbles && report && !self.collapsed.contains(&key)));
         let motion = self.disclosure_frame(&key, expanded, cx);
         let opened = (expanded || motion.is_some()).then(|| {
             let message = div()
@@ -725,7 +742,12 @@ impl NativeChatView {
 
     /// A pill (`SINGLE_LINE_CARD`, cards.rs) with its glyph and word: Delivered in green, like
     /// Answered; Queued, Waiting for agent and Not sent in their colour.
-    fn agent_card_status(&self, key: &str, status: &Value, p: &ChatAppearance) -> AnyElement {
+    pub(super) fn agent_card_status(
+        &self,
+        key: &str,
+        status: &Value,
+        p: &ChatAppearance,
+    ) -> AnyElement {
         let color = tone_color(&text(status, "tone"), p);
         let glyph = match text(status, "icon").as_str() {
             "alert" => "titlebar/alert-triangle.svg",
@@ -771,8 +793,18 @@ impl NativeChatView {
         } else {
             gpui::Hsla::from(rgb(0x161616))
         };
+        let logo = self.agent_logo(card, mark, p);
+        shape
+            .tile_box(p)
+            .child(logo)
+            .child(shape.badge(badge, arrow, arrow_ink, p))
+            .into_any_element()
+    }
+
+    /// The other session's mark at `mark` px: a coordinator's crown, else its agent's logo.
+    pub(super) fn agent_logo(&self, card: &Value, mark: f32, p: &ChatAppearance) -> AnyElement {
         let agent = text(card, "agentIcon");
-        let logo = match workspace_tab_agent_icon_path(&agent) {
+        match workspace_tab_agent_icon_path(&agent) {
             // The sidebar's coordinator crown and colours (`coordinator_icon` in native_sidebar/threads.rs).
             _ if card["coordinator"] == true => icon(
                 "titlebar/coordinator-crown-points.svg",
@@ -791,15 +823,12 @@ impl NativeChatView {
                 .text_color(brand_logo_color(&agent, p))
                 .into_any_element(),
             None => icon("titlebar/robot.svg", mark, p.foreground),
-        };
-        shape
-            .tile_box(p)
-            .child(logo)
-            .child(shape.badge(badge, arrow, arrow_ink, p))
-            .into_any_element()
+        }
     }
 
     /// A message that did not go out: why, with Retry and Remove when it is this chat's own send.
+    /// A message still waiting says why instead, once gxserver has held it a minute, with Remove
+    /// (`removePromptId`); Retry is only for one that failed (`retryPromptId`).
     fn agent_card_failure(
         &self,
         key: &str,
@@ -807,9 +836,30 @@ impl NativeChatView {
         p: &ChatAppearance,
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
+        let s = p.scale;
+        // The card's own text reads from its left edge, so its note does too (`delivery_note`).
+        Some(
+            div()
+                .map(|body| SINGLE_LINE_CARD.open_body(body, p))
+                .px(px(12.0 * s))
+                .py(px(8.0 * s))
+                .min_w_0()
+                .child(self.agent_card_failure_note(key, card, false, p, cx)?)
+                .into_any_element(),
+        )
+    }
+
+    /// Why a message did not go out (or still waits), with Retry and Remove, on the message's
+    /// side (`end` for a message on the right).
+    pub(super) fn agent_card_failure_note(
+        &self,
+        key: &str,
+        card: &Value,
+        end: bool,
+        p: &ChatAppearance,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
         let failure = text(card, "failure");
-        // A message still waiting says why instead, once gxserver has held it a minute, with Remove
-        // (`removePromptId`); Retry is only for one that failed (`retryPromptId`).
         let failure = if failure.is_empty() {
             text(card, "waitReason")
         } else {
@@ -818,7 +868,6 @@ impl NativeChatView {
         if failure.is_empty() {
             return None;
         }
-        let s = p.scale;
         let retry = card["retryPromptId"].clone();
         let remove = card["removePromptId"].clone();
         let mut actions = Vec::new();
@@ -841,27 +890,21 @@ impl NativeChatView {
                 command: json!({"type":"removeQueue","promptId":remove}),
             });
         }
-        // The card's own text reads from its left edge, so its note does too (`delivery_note`).
         Some(
-            div()
-                .map(|body| SINGLE_LINE_CARD.open_body(body, p))
-                .px(px(12.0 * s))
-                .py(px(8.0 * s))
-                .min_w_0()
-                .child(self.delivery_note(
-                    DeliveryNote {
-                        id: format!("{key}:delivery").into(),
-                        role: gpui::Role::Status,
-                        lead: None,
-                        status: failure.into(),
-                        color: p.muted,
-                        actions,
-                        end: false,
-                    },
-                    p,
-                    cx,
-                ))
-                .into_any_element(),
+            self.delivery_note(
+                DeliveryNote {
+                    id: format!("{key}:delivery").into(),
+                    role: gpui::Role::Status,
+                    lead: None,
+                    status: failure.into(),
+                    color: p.muted,
+                    actions,
+                    end,
+                },
+                p,
+                cx,
+            )
+            .into_any_element(),
         )
     }
 }
