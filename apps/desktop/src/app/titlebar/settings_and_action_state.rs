@@ -151,7 +151,7 @@ impl GhostexGpuiApp {
         self.open_gpui_app_modal_window(modal, open_message, sidebar_state_message, window, cx);
     }
 
-    /// Settings > Permissions scrolled to its security log, unfolded (the bell's security rows).
+    /// Settings > Permissions with its activity log open (the bell's security rows).
     pub(crate) fn open_gpui_settings_security_log(&mut self, cx: &mut gpui::Context<Self>) {
         let modal = GpuiAppModalKind::Settings;
         let sidebar_state_message = self.gpui_app_modal_sidebar_state_message_for_open(modal, cx);

@@ -1314,7 +1314,7 @@ impl Render for PermissionsTab {
         }
         blocks.extend(
             self.security
-                .update(cx, |security, cx| security.blocks(&p, cx)),
+                .update(cx, |security, cx| security.blocks(&p, window, cx)),
         );
         let dialog = self.render_notice(&p, window, cx);
         let folders_dialog = self.render_allowed_folders(&p, window, cx);

@@ -20,8 +20,9 @@ use super::super::fields::notice::{
 };
 use super::super::fields::{
     ButtonVariant, CONTROL_LANE_WIDTH, FieldStates, ListItemStatus, RowSpec, SettingsPage,
-    segmented_field, setting_row, settings_button, settings_list_item, settings_note_row,
-    settings_section, settings_text_input, static_note,
+    open_log_dialog, segmented_field, setting_row, settings_button, settings_list_item,
+    settings_log_dialog, settings_log_row, settings_note_row, settings_section,
+    settings_text_input, static_note,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
@@ -29,8 +30,8 @@ use super::super::palette::SettingsPalette;
 use super::super::rail::{rail_pages, render_no_matches};
 use super::super::store::{SettingsStore, refresh_collab_component, store_gxserver_rpc};
 use gpui::{
-    AnyView, App, AppContext as _, Context, Div, Entity, IntoElement, ParentElement as _, Render,
-    Styled as _, Task, Window, div, px,
+    AnyElement, AnyView, App, AppContext as _, Context, Div, Entity, IntoElement,
+    ParentElement as _, Render, Styled as _, Task, Window, div, px,
 };
 use gpui_component::{h_flex, v_flex};
 use serde_json::{Value, json};
@@ -51,6 +52,8 @@ pub(crate) struct CollabTab {
     saving: usize,
     /// The guest messages log, newest first (`op: "audit"`).
     log: Vec<Value>,
+    /// The log's dialog while it is open.
+    log_dialog: Option<gpui::FocusHandle>,
     /// The Your name field's typing, saved once it pauses.
     name_edit: u64,
     /// Uninstalling now.
@@ -127,6 +130,7 @@ impl CollabTab {
             error: None,
             saving: 0,
             log: Vec::new(),
+            log_dialog: None,
             name_edit: 0,
             removing: false,
             was_active: true,
@@ -488,15 +492,9 @@ fn ago(at_ms: i64) -> String {
 }
 
 impl CollabTab {
-    /// Every guest message and who joined, left or was removed, newest first.
-    fn log_section(&mut self, p: &SettingsPalette) -> Option<Div> {
-        let mut rows = Vec::new();
-        if self.log.is_empty() {
-            rows.push(settings_note_row(
-                p,
-                "Nothing yet. Every guest message and what you did with it shows here.",
-            ));
-        }
+    /// Every guest message and who joined, left or was removed, newest first: title, detail, dot.
+    fn log_entries(&self) -> Vec<(String, String, ListItemStatus)> {
+        let mut out = Vec::new();
         for entry in &self.log {
             let guest = entry["guest"].as_str().unwrap_or("A guest");
             let text = entry["text"].as_str().unwrap_or_default();
@@ -542,6 +540,49 @@ impl CollabTab {
                 entry["title"].as_str().unwrap_or("A chat"),
                 ago(entry["atMs"].as_i64().unwrap_or_default())
             );
+            out.push((title, detail, status));
+        }
+        out
+    }
+
+    /// The log's row: the newest entry, and Open log for all of them (CDXC:Settings 2026-12-09 in
+    /// fields/log_dialog.rs).
+    fn log_section(&mut self, p: &SettingsPalette, cx: &mut Context<Self>) -> Option<Div> {
+        let summary = match self.log_entries().into_iter().next() {
+            Some((title, _, _)) => format!("Latest: {title}"),
+            None => "Nothing yet".to_string(),
+        };
+        let row = settings_log_row(
+            p,
+            "collab-log-open",
+            "Guest messages log",
+            summary,
+            |page: &mut Self, window, cx| {
+                page.log_dialog = Some(open_log_dialog(window, cx));
+                cx.notify();
+            },
+            cx,
+        );
+        settings_section(p, "Guest messages log", None, None, vec![row])
+    }
+
+    /// The log's dialog: every entry, newest first.
+    fn log_dialog(
+        &mut self,
+        p: &SettingsPalette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let focus = self.log_dialog.clone()?;
+        let entries = self.log_entries();
+        let mut rows: Vec<AnyElement> = Vec::new();
+        if entries.is_empty() {
+            rows.push(settings_note_row(
+                p,
+                "Nothing yet. Every guest message and what you did with it shows here.",
+            ));
+        }
+        for (title, detail, status) in entries {
             rows.push(settings_list_item(
                 p,
                 Some(status),
@@ -551,7 +592,24 @@ impl CollabTab {
                 None,
             ));
         }
-        settings_section(p, "Guest messages log", None, None, rows)
+        Some(settings_log_dialog(
+            p,
+            "collab-log-dialog",
+            &focus,
+            "Guest messages log",
+            Some(
+                "The latest 30 entries: guest messages, and who joined, left or was removed."
+                    .into(),
+            ),
+            rows,
+            None,
+            |page: &mut Self, _window, cx| {
+                page.log_dialog = None;
+                cx.notify();
+            },
+            window,
+            cx,
+        ))
     }
 }
 
@@ -660,9 +718,12 @@ impl Render for CollabTab {
             blocks.push(PageBlock::section("shared", section));
         }
         if shown("log")
-            && let Some(section) = self.log_section(&p)
+            && let Some(section) = self.log_section(&p, cx)
         {
             blocks.push(PageBlock::section("log", section));
+        }
+        if let Some(dialog) = self.log_dialog(&p, window, cx) {
+            blocks.push(PageBlock::plain(dialog));
         }
         settings_page(&self.store, SettingsTabId::Collab, &p, blocks, cx)
     }

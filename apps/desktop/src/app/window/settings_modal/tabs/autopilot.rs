@@ -49,6 +49,8 @@ pub(crate) struct AutopilotTab {
     pub(super) error: Option<String>,
     /// Log lines asked for.
     pub(super) log_limit: u64,
+    /// The log's dialog while it is open (autopilot_log.rs).
+    pub(super) log_dialog: Option<gpui::FocusHandle>,
     /// Changes not yet saved; a read that lands meanwhile keeps them.
     saving: usize,
     was_active: bool,
@@ -95,6 +97,7 @@ impl AutopilotTab {
             view: None,
             error: None,
             log_limit: LOG_PAGE,
+            log_dialog: None,
             saving: 0,
             was_active: true,
             pickers,
@@ -935,6 +938,9 @@ impl Render for AutopilotTab {
             && let Some(section) = self.log_section(&p, cx)
         {
             blocks.push(PageBlock::section("activity", section));
+        }
+        if let Some(dialog) = self.log_dialog(&p, window, cx) {
+            blocks.push(PageBlock::plain(dialog));
         }
         settings_page(&self.store, SettingsTabId::Autopilot, &p, blocks, cx)
     }
