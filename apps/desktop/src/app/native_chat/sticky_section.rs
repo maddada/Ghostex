@@ -24,6 +24,7 @@ pub(super) fn sticky_section(
         body,
         scroll,
         header_layout: None,
+        body_layouts: Vec::new(),
     }
 }
 
@@ -32,6 +33,7 @@ pub(super) struct StickySection {
     body: Vec<AnyElement>,
     scroll: ScrollHandle,
     header_layout: Option<LayoutId>,
+    body_layouts: Vec<LayoutId>,
 }
 
 impl IntoElement for StickySection {
@@ -44,7 +46,7 @@ impl IntoElement for StickySection {
 
 impl Element for StickySection {
     type RequestLayoutState = ();
-    type PrepaintState = ();
+    type PrepaintState = Vec<bool>;
 
     fn id(&self) -> Option<gpui::ElementId> {
         None
@@ -63,12 +65,15 @@ impl Element for StickySection {
     ) -> (LayoutId, ()) {
         let header = self.header.request_layout(window, cx);
         self.header_layout = Some(header);
-        let mut children = vec![header];
-        children.extend(
-            self.body
-                .iter_mut()
-                .map(|row| row.request_layout(window, cx)),
-        );
+        self.body_layouts.clear();
+        self.body_layouts.reserve(self.body.len());
+        let mut children = Vec::with_capacity(self.body.len() + 1);
+        children.push(header);
+        for row in &mut self.body {
+            let layout = row.request_layout(window, cx);
+            self.body_layouts.push(layout);
+            children.push(layout);
+        }
         let mut style = gpui::Style {
             display: gpui::Display::Flex,
             flex_direction: gpui::FlexDirection::Column,
@@ -86,9 +91,18 @@ impl Element for StickySection {
         _request_layout: &mut (),
         window: &mut Window,
         cx: &mut App,
-    ) {
-        for row in &mut self.body {
-            row.prepaint(window, cx);
+    ) -> Vec<bool> {
+        let mask = window.content_mask().bounds;
+        let offset = window.element_offset();
+        let mut visible = Vec::with_capacity(self.body.len());
+        for (row, layout_id) in self.body.iter_mut().zip(self.body_layouts.iter().copied()) {
+            let mut row_bounds = window.layout_bounds(layout_id);
+            row_bounds.origin += offset;
+            let in_view = row_bounds.bottom() >= mask.top() && row_bounds.top() <= mask.bottom();
+            visible.push(in_view);
+            if in_view {
+                row.prepaint(window, cx);
+            }
         }
         let header_height = self
             .header_layout
@@ -100,6 +114,7 @@ impl Element for StickySection {
         window.with_element_offset(point(px(0.0), lift), |window| {
             self.header.prepaint(window, cx)
         });
+        visible
     }
 
     fn paint(
@@ -108,12 +123,14 @@ impl Element for StickySection {
         _inspector_id: Option<&InspectorElementId>,
         _bounds: Bounds<Pixels>,
         _request_layout: &mut (),
-        _prepaint: &mut (),
+        visible: &mut Vec<bool>,
         window: &mut Window,
         cx: &mut App,
     ) {
-        for row in &mut self.body {
-            row.paint(window, cx);
+        for (row, &in_view) in self.body.iter_mut().zip(visible.iter()) {
+            if in_view {
+                row.paint(window, cx);
+            }
         }
         self.header.paint(window, cx);
     }

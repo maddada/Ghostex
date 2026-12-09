@@ -554,7 +554,7 @@ impl GhostexGpuiApp {
             })
             .child(
                 h_flex()
-                    .min_h(px(CARD_TITLE_LINE * scale))
+                    .h(px(CARD_TITLE_LINE * scale))
                     .gap(px(6.0 * scale))
                     // The Project sidebar's hat, at the card's start: it turns into the fold
                     // chevron on hover (CDXC:Coordinators 2026-10-06 in decorations.rs).
@@ -722,6 +722,175 @@ impl GhostexGpuiApp {
             })
             .children(threads)
             .into_any_element()
+    }
+
+    fn unified_lines_height(&self, card: &UnifiedCard) -> f32 {
+        use crate::app::native_sidebar::session_list::{
+            SESSION_HEIGHT, SESSION_SPACING, session_card_height,
+        };
+        let mut h = 0.0f32;
+        for line in &card.lines {
+            h += match line {
+                super::model::UnifiedCardLine::Thread { card: thread, .. } => {
+                    session_card_height(
+                        &thread.session,
+                        self.native_session_extra_lines(&thread.session),
+                    ) + SESSION_SPACING
+                }
+                super::model::UnifiedCardLine::Older(_) => SESSION_HEIGHT + SESSION_SPACING,
+            };
+        }
+        h
+    }
+
+    fn unified_card_height(&self, card: &UnifiedCard) -> f32 {
+        let mut h = 2.0 * CARD_PADDING_Y
+            + CARD_TITLE_LINE
+            + CARD_LINE_GAP
+            + CARD_META_LINE
+            + CARD_GAP;
+        if !card.in_group {
+            h += CARD_PROJECT_LINE + CARD_LINE_GAP;
+        }
+        h + self.unified_lines_height(card)
+    }
+
+    fn unified_slim_row_height(&self, card: &UnifiedCard) -> f32 {
+        35.0 + self.unified_lines_height(card)
+    }
+
+    /// Viewport-virtualized list of Unified cards (or slim shelf rows), matching the Project
+    /// sidebar's `render_native_session_list` (`session_list.rs`) so offscreen cards are not built,
+    /// laid out or prepainted on every scroll or 1-second timer tick.
+    pub(super) fn render_native_unified_card_list(
+        &self,
+        cards: &[UnifiedCard],
+        slim_shelf: Option<ghostex_gx_core::unified_sidebar::UnifiedShelf>,
+        hud: &Value,
+        appearance: &SidebarAppearance,
+        cx: &mut gpui::Context<Self>,
+    ) -> AnyElement {
+        if cards.is_empty() {
+            return div().into_any_element();
+        }
+        if cards.len() <= 10 {
+            let mut col = gpui_component::v_flex().w_full();
+            for card in cards {
+                col = col.child(match slim_shelf {
+                    Some(shelf) => {
+                        self.render_native_unified_slim_row(card, shelf, hud, appearance, cx)
+                    }
+                    None => self.render_native_unified_card(card, hud, appearance, cx),
+                });
+            }
+            return col.into_any_element();
+        }
+        let scale = appearance.scale;
+        let cards_rc: std::rc::Rc<[UnifiedCard]> = cards.to_vec().into();
+        let heights: std::rc::Rc<[f32]> = cards_rc
+            .iter()
+            .map(|card| match slim_shelf {
+                Some(_) => self.unified_slim_row_height(card),
+                None => self.unified_card_height(card),
+            })
+            .collect();
+        let mut tops = Vec::with_capacity(cards_rc.len() + 1);
+        let mut y = 0.0f32;
+        for h in heights.iter() {
+            tops.push(y);
+            y += *h;
+        }
+        tops.push(y);
+        let tops: std::rc::Rc<[f32]> = tops.into();
+        let total_height = px(y * scale);
+        let appearance = appearance.clone();
+        let snapshot = self.native_sidebar.snapshot.clone();
+        let view = cx.entity();
+        gpui::canvas(
+            move |bounds, window, cx| {
+                let mask = window.content_mask().bounds.intersect(&bounds);
+                let mut built: Vec<(usize, AnyElement)> = view.update(cx, |app, cx| {
+                    let Some(snapshot) = snapshot.as_deref() else {
+                        return Vec::new();
+                    };
+                    let hud = &snapshot.hud;
+                    if let Some(request) = &app.native_sidebar.pending_reveal
+                        && let Some(index) = cards_rc
+                            .iter()
+                            .position(|card| card.session.session_id == request.session_id)
+                    {
+                        let id = request.session_id.clone();
+                        app.reveal_native_session_bounds(
+                            &id,
+                            gpui::Bounds::new(
+                                bounds.origin + gpui::point(px(0.0), px(tops[index] * scale)),
+                                gpui::size(bounds.size.width, px(heights[index] * scale)),
+                            ),
+                            scale,
+                            window,
+                            cx,
+                        );
+                    }
+                    let range = if mask.size.width <= px(0.0) || mask.size.height <= px(0.0) {
+                        0..0
+                    } else {
+                        let mask_top = f32::from(mask.top() - bounds.top()) / scale;
+                        let mask_bottom = f32::from(mask.bottom() - bounds.top()) / scale;
+                        let row_tops = &tops[..cards_rc.len()];
+                        let first = row_tops
+                            .partition_point(|top| *top <= mask_top)
+                            .saturating_sub(1);
+                        let end = row_tops.partition_point(|top| *top < mask_bottom);
+                        first..end
+                    };
+                    let mut out = Vec::with_capacity(range.len());
+                    for index in range {
+                        let elem = match slim_shelf {
+                            Some(shelf) => app.render_native_unified_slim_row(
+                                &cards_rc[index],
+                                shelf,
+                                hud,
+                                &appearance,
+                                cx,
+                            ),
+                            None => app.render_native_unified_card(
+                                &cards_rc[index],
+                                hud,
+                                &appearance,
+                                cx,
+                            ),
+                        };
+                        out.push((index, elem));
+                    }
+                    out
+                });
+                for (index, row) in &mut built {
+                    row.layout_as_root(
+                        gpui::size(
+                            gpui::AvailableSpace::Definite(bounds.size.width),
+                            gpui::AvailableSpace::Definite(px(heights[*index] * scale)),
+                        ),
+                        window,
+                        cx,
+                    );
+                    row.prepaint_at(
+                        bounds.origin + gpui::point(px(0.0), px(tops[*index] * scale)),
+                        window,
+                        cx,
+                    );
+                }
+                built
+            },
+            |_, rows, window, cx| {
+                for (_, mut row) in rows {
+                    row.paint(window, cx);
+                }
+            },
+        )
+        .w_full()
+        .h(total_height)
+        .flex_shrink_0()
+        .into_any_element()
     }
 }
 

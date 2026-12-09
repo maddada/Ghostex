@@ -292,11 +292,13 @@ impl GhostexGpuiApp {
                 |column| {
                     let body = v_flex()
                         .w_full()
-                        .children(
-                            group.cards.iter().map(|card| {
-                                self.render_native_unified_card(card, hud, appearance, cx)
-                            }),
-                        )
+                        .child(self.render_native_unified_card_list(
+                            &group.cards,
+                            None,
+                            hud,
+                            appearance,
+                            cx,
+                        ))
                         .children(group.shelves.iter().map(|shelf| {
                             self.render_native_unified_shelf(shelf, Some(&key), hud, appearance, cx)
                         }));

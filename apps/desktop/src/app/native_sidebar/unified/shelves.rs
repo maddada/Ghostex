@@ -101,22 +101,24 @@ impl GhostexGpuiApp {
                     }),
             )
             .when(open, |column| {
-                column.children(shelf.cards.iter().map(|card| {
-                    if matches!(
-                        kind,
-                        UnifiedShelf::Working | UnifiedShelf::Drafts | UnifiedShelf::Pinned
-                    ) {
-                        self.render_native_unified_card(card, hud, appearance, cx)
-                    } else {
-                        self.render_native_unified_slim_row(card, kind, hud, appearance, cx)
-                    }
-                }))
+                let slim_shelf = (!matches!(
+                    kind,
+                    UnifiedShelf::Working | UnifiedShelf::Drafts | UnifiedShelf::Pinned
+                ))
+                .then_some(kind);
+                column.child(self.render_native_unified_card_list(
+                    &shelf.cards,
+                    slim_shelf,
+                    hud,
+                    appearance,
+                    cx,
+                ))
             })
             .into_any_element()
     }
 
     /// One line: the greyed project tile, the title, and when it wakes or was last active.
-    fn render_native_unified_slim_row(
+    pub(super) fn render_native_unified_slim_row(
         &self,
         card: &UnifiedCard,
         shelf: UnifiedShelf,
