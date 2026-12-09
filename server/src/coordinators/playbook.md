@@ -21,6 +21,8 @@ Chapters on demand (`ghostex coordinator guide <chapter>`): `heal`, `usage`, `as
 
 Start one thread per independent task (`ghostex coordinator start-thread --title "<3 to 6 words>" --work <large|focused|simple> --task "<brief>"` or `--body-file <path>`). Use quoted heredocs (`--body-file - <<'EOF'`) when text has backticks or `$`.
 
+**Never use your harness's built-in subagent tools** (Claude Code's `Agent`/`Task`/`Workflow`, Codex's subagents, Antigravity's `invoke_subagent`/`define_subagent`/`run_workflow`/`swarm`, or any agent's built-in subagents or swarms). Always start a Ghostex worker thread (`ghostex coordinator start-thread`) instead, even for small research, reviews, or quick checks, because worker threads integrate with the user's Inbox and work items (`W<n>`). (Worker threads themselves keep their own subagents.)
+
 Ghostex handles the bookkeeping automatically on `start-thread`:
 - Creates a `moving` work item (`W<n>`) and adds it to **In progress** (pass `--item W<n>` to attach to an existing one, `--no-item` to skip).
 - Links the newest user request (`R<n>`, override with `--from R<n>`) and any GitHub issue/PR URLs in the brief (`--link <url>` for others).

@@ -45,6 +45,11 @@ pub(crate) const LEAN_CODEX_FEATURES: [&str; 11] = [
     "skill_mcp_dependency_install",
 ];
 
+/// The Codex multi-agent features a coordinator runs without so it starts Ghostex worker threads
+/// instead of native Codex subagents (CDXC:Coordinators 2026-12-09 in coordinators/question_ping.rs).
+/// Worker threads and ordinary sessions keep them.
+pub(crate) const COORDINATOR_CODEX_SUBAGENT_FEATURES: [&str; 2] = ["multi_agent", "multi_agent_v2"];
+
 /// Settings > Agents > Lean Codex workers.
 pub(crate) const LEAN_CODEX_WORKERS_SETTING: &str = "leanCodexWorkers";
 
@@ -62,15 +67,14 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 struct KnownFeatures {
     checked_at: Instant,
     version: String,
-    flags: String,
+    known: Vec<String>,
 }
 
-/// ` --disable <feature>` for each lean feature the installed Codex knows, or an empty string when
-/// Codex can't be asked.
-pub(crate) fn lean_codex_flags() -> String {
+/// First-column feature names from `codex features list`, cached once per installed Codex version.
+fn installed_codex_feature_names() -> Vec<String> {
     // Unit tests assert exact commands, which must not depend on the Codex installed here.
     if cfg!(test) {
-        return String::new();
+        return Vec::new();
     }
     static CACHE: Mutex<Option<KnownFeatures>> = Mutex::new(None);
     let mut cache = CACHE
@@ -80,42 +84,68 @@ pub(crate) fn lean_codex_flags() -> String {
         .as_ref()
         .filter(|known| known.checked_at.elapsed() < VERSION_CHECK_INTERVAL)
     {
-        return known.flags.clone();
+        return known.known.clone();
     }
     let Some(version) = run_installed_codex(&["--version"])
         .map(|output| output.trim().to_string())
         .filter(|version| !version.is_empty())
     else {
-        return String::new();
+        return Vec::new();
     };
     if let Some(known) = cache.as_mut().filter(|known| known.version == version) {
         known.checked_at = Instant::now();
-        return known.flags.clone();
+        return known.known.clone();
     }
     let Some(listed) = run_installed_codex(&["features", "list"]) else {
-        return String::new();
+        return Vec::new();
     };
-    let flags = lean_flags_from_feature_list(&listed);
-    eprintln!("[codex-lean] {version}: background calls and lean workers run with{flags}");
+    let known = parse_codex_feature_names(&listed);
+    let lean_flags = format_disable_flags(&LEAN_CODEX_FEATURES, &known);
+    eprintln!("[codex-lean] {version}: background calls and lean workers run with{lean_flags}");
     *cache = Some(KnownFeatures {
         checked_at: Instant::now(),
         version,
-        flags: flags.clone(),
+        known: known.clone(),
     });
-    flags
+    known
 }
 
-/// The flags for the lean features `codex features list` names (its first column).
-fn lean_flags_from_feature_list(listed: &str) -> String {
-    let known = listed
+fn parse_codex_feature_names(listed: &str) -> Vec<String> {
+    listed
         .lines()
         .filter_map(|line| line.split_whitespace().next())
-        .collect::<Vec<_>>();
-    LEAN_CODEX_FEATURES
+        .map(str::to_string)
+        .collect()
+}
+
+fn matching_features(wanted: &[&str], known: &[String]) -> Vec<String> {
+    wanted
         .iter()
-        .filter(|feature| known.contains(feature))
+        .filter(|feature| known.iter().any(|name| name == **feature))
+        .map(|feature| (*feature).to_string())
+        .collect()
+}
+
+fn format_disable_flags(wanted: &[&str], known: &[String]) -> String {
+    matching_features(wanted, known)
+        .into_iter()
         .map(|feature| format!(" --disable {feature}"))
         .collect()
+}
+
+/// ` --disable <feature>` for each lean feature the installed Codex knows, or an empty string when
+/// Codex can't be asked.
+pub(crate) fn lean_codex_flags() -> String {
+    format_disable_flags(&LEAN_CODEX_FEATURES, &installed_codex_feature_names())
+}
+
+/// Feature names to pass to `--disable` for a Codex coordinator so native subagents are off at
+/// launch, filtered to features the installed Codex actually lists.
+pub(crate) fn coordinator_codex_disabled_features() -> Vec<String> {
+    matching_features(
+        &COORDINATOR_CODEX_SUBAGENT_FEATURES,
+        &installed_codex_feature_names(),
+    )
 }
 
 /// Whether "Lean Codex workers" is on (off by default).

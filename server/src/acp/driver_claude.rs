@@ -1271,11 +1271,12 @@ fn spawn_and_init_claude(
         argv.push("--prompt-suggestions".to_string());
         argv.push("true".to_string());
     }
-    // A coordinator's Claude starts without its own question tool: a question goes to the user's
-    // Needs you instead (CDXC:Coordinators 2026-12-03 in coordinators/question_ping.rs).
+    // A coordinator's Claude starts without its own question tool or built-in subagent/workflow
+    // tools: questions go to Needs you and delegated work goes to Ghostex worker threads
+    // (CDXC:Coordinators 2026-12-03 & 2026-12-09 in coordinators/question_ping.rs).
     if crate::coordinators::launched_as_coordinator() {
         argv.push("--disallowedTools".to_string());
-        argv.push(crate::coordinators::CLAUDE_QUESTION_TOOL.to_string());
+        argv.push(crate::coordinators::CLAUDE_COORDINATOR_DISALLOWED_TOOLS.to_string());
     }
     // Last: `--mcp-config` and `--allowedTools` each take several values.
     argv.extend(crate::connectors::native_connector_tool_args("claude"));

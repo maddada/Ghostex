@@ -94,6 +94,12 @@ pub(crate) fn dispatch_agent_http_blocking(
     let question_ping = (endpoint_path == "/api/ingestAgentHookEvent")
         .then(|| crate::coordinators::hook_question_ping(state, &db, &mut params))
         .flatten();
+    // A coordinator's built-in subagent tool call is refused through PreToolUse and redirected to
+    // Ghostex worker threads (CDXC:Coordinators 2026-12-09 in coordinators/question_ping.rs).
+    let subagent_refusal = (endpoint_path == "/api/ingestAgentHookEvent"
+        && question_ping.is_none())
+    .then(|| crate::coordinators::hook_subagent_refusal(state, &db, &params))
+    .flatten();
     // A hook superseded by its agent's hook-free watcher is only compared (hookless_activity/drive.rs).
     if crate::hookless_activity::hook_superseded(state, &endpoint_path, &params) {
         crate::hookless_activity::observe_hook_event(state, &endpoint_path, &params, &Value::Null);
@@ -104,6 +110,9 @@ pub(crate) fn dispatch_agent_http_blocking(
         });
         if let Some(ping) = question_ping {
             result[crate::coordinators::QUESTION_PING_RESULT_KEY] = json!(ping);
+        }
+        if let Some(reason) = subagent_refusal {
+            result[crate::coordinators::COORDINATOR_TOOL_REFUSAL_RESULT_KEY] = json!(reason);
         }
         return routed_json(
             Some(endpoint_path),
@@ -157,6 +166,14 @@ pub(crate) fn dispatch_agent_http_blocking(
                         object.insert(
                             crate::coordinators::QUESTION_PING_RESULT_KEY.to_string(),
                             json!(ping),
+                        );
+                    }
+                }
+                if let Some(reason) = subagent_refusal {
+                    if let Some(object) = result.as_object_mut() {
+                        object.insert(
+                            crate::coordinators::COORDINATOR_TOOL_REFUSAL_RESULT_KEY.to_string(),
+                            json!(reason),
                         );
                     }
                 }
