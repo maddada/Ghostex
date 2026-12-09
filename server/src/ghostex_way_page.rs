@@ -1,15 +1,17 @@
-//! The short "How Ghostex works" Live page the desktop opens once onboarding closes
-//! (`/api/openGhostexWayPage`, app/onboarding_wrap_up.rs): sessions and chat, coordinators and
-//! threads, the Inbox, Live pages, in a few plain lines each.
+//! The "How Ghostex works" Live page the desktop opens once onboarding closes
+//! (`/api/openGhostexWayPage`, app/onboarding_wrap_up.rs): six real ways to use Ghostex, each a
+//! line the user says and the README picture of what comes back. The page is
+//! server/assets/ghostex-way/page.html; its `{{img:<name>}}` marks become the pictures beside it.
 //!
 //! CDXC:Onboarding 2026-12-09 DECISION:
-//! User (onboarding v2 brief): "After onboarding closes, open a short Live page that explains the Ghostex way of working: sessions and chat, coordinators and threads, the Inbox, Live pages." Stored once per page revision like the Coordinators v2 numbers page (coordinators/v2_numbers_page.rs), with no session (so no Inbox lists it) and no `awaitsSeen` (so no Mark as read).
+//! User, on the first version (four plain text cards): "this is ugly as cancer. please look at the github page and use the images there to explain ghostex. Explain how i use it by saying live page to get a report about everything. stuff like that please. make the page more interesting please!!" So the page shows the README's own screenshots (media/readme/gx-readme-*.png, cropped to the window and kept small as webp) under what the user would type ("live page: where is everything?", "show me options"), with a typing chat box and steps that slide in, in the page kit's neutral theme. Supersedes the 2026-12-09 four-card page. Stored once per page revision like the Coordinators v2 numbers page (coordinators/v2_numbers_page.rs), with no session (so no Inbox lists it) and no `awaitsSeen` (so no Mark as read).
 //!
 //! CDXC:Onboarding 2026-12-09 WHY: not marked `openedFromFile` like the numbers page: that mark makes gxserver pin "Read-only: no agent sent this page" on it (visual_pages/serve.rs), which a new user would read as something broken.
 
 use std::path::Path;
 use std::sync::Arc;
 
+use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
 use serde_json::{json, Value};
 
 use crate::domain::DomainStateError;
@@ -17,81 +19,46 @@ use crate::server::AppState;
 
 pub const GHOSTEX_WAY_PAGE_TITLE: &str = "How Ghostex works";
 const GHOSTEX_WAY_PAGE_METADATA_KEY: &str = "ghostexWayPage";
-/// Bump whenever the page's text changes so the stored copy is replaced.
-const GHOSTEX_WAY_PAGE_REVISION: &str = "2026-12-09-v2";
+/// Bump whenever the page or its pictures change so the stored copy is replaced.
+const GHOSTEX_WAY_PAGE_REVISION: &str = "2026-12-09-v3";
 
-pub fn ghostex_way_page_html() -> &'static str {
-    r##"<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="ghostex-page" content="v2">
-  <title>How Ghostex works</title>
-  <style>
-    .way-step {
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-      min-width: 0;
-    }
-    .way-step h3 {
-      margin: 0;
-    }
-    .way-step p {
-      margin: 0;
-      line-height: 1.55;
-    }
-    .way-tip {
-      margin: 4px 0 0 0;
-      font-size: 13px;
-      color: var(--gx-muted);
-      line-height: 1.5;
-    }
-  </style>
-</head>
-<body>
-  <gx-page>
-    <header>
-      <span class="gx-eyebrow">Welcome</span>
-      <h1>How Ghostex works</h1>
-      <p class="gx-lede">Four ideas you will use every day. Each takes a minute.</p>
-    </header>
+const PAGE_TEMPLATE: &str = include_str!("../assets/ghostex-way/page.html");
 
-    <div class="gx-grid" style="--gx-grid-min:280px">
-      <div class="gx-card way-step">
-        <h3>Sessions and chat</h3>
-        <p>Every agent you start is a session in the sidebar. It keeps running in its own terminal, even when you close the window.</p>
-        <p>You talk to it in the chat. Switch to the terminal view any time to see exactly what it is doing.</p>
-        <p class="way-tip">The New session button starts one.</p>
-      </div>
-      <div class="gx-card way-step">
-        <h3>Coordinators and threads</h3>
-        <p>A coordinator is one agent you talk to about a stream of work. It hands each real task to a thread, an ordinary session it starts and briefs.</p>
-        <p>The threads work in parallel while the coordinator stays free to talk to you.</p>
-        <p class="way-tip">Turn on Coordinator in a new session's setup bar.</p>
-      </div>
-      <div class="gx-card way-step">
-        <h3>The Inbox</h3>
-        <p>Anything that needs you lands in the Inbox: a question, an approval, a finished task to look over.</p>
-        <p>Answer from there and the agent carries on. You never have to check each session.</p>
-        <p class="way-tip">It sits right above the chat box.</p>
-      </div>
-      <div class="gx-card way-step">
-        <h3>Live pages</h3>
-        <p>When words are not enough, an agent shows you a Live page like this one: a report, a mockup, or a few options to pick from.</p>
-        <p>Pages open in a floating window, and your picks go straight back to the agent.</p>
-        <p class="way-tip">Ask any agent for "a Live page" to get one.</p>
-      </div>
-    </div>
+/// The pictures the page's `{{img:<name>}}` marks stand for.
+const PICTURES: [(&str, &[u8]); 6] = [
+    (
+        "delegate",
+        include_bytes!("../assets/ghostex-way/delegate.webp"),
+    ),
+    (
+        "coordinator",
+        include_bytes!("../assets/ghostex-way/coordinator.webp"),
+    ),
+    (
+        "page-bank",
+        include_bytes!("../assets/ghostex-way/page-bank.webp"),
+    ),
+    (
+        "page-offline",
+        include_bytes!("../assets/ghostex-way/page-offline.webp"),
+    ),
+    ("inbox", include_bytes!("../assets/ghostex-way/inbox.webp")),
+    (
+        "phones",
+        include_bytes!("../assets/ghostex-way/phones.webp"),
+    ),
+];
 
-    <div class="gx-callout" style="margin-top:20px">
-      Stuck? Ask Ghostex AI from the sidebar's menu. It knows every setting and can change them for you.
-    </div>
-  </gx-page>
-</body>
-</html>
-"##
+/// The page with its pictures inlined, so it needs no network and no files beside it.
+pub fn ghostex_way_page_html() -> String {
+    PICTURES
+        .iter()
+        .fold(PAGE_TEMPLATE.to_string(), |html, (name, bytes)| {
+            html.replace(
+                &format!("{{{{img:{name}}}}}"),
+                &format!("data:image/webp;base64,{}", BASE64_STANDARD.encode(bytes)),
+            )
+        })
 }
 
 /// Stores the page once per revision and answers where it is, as the numbers page does.
@@ -117,7 +84,7 @@ pub(crate) fn open_ghostex_way_page(
         code: "internalError",
         message,
     };
-    let prepared = crate::visual_pages::prepare_page(ghostex_way_page_html(), Path::new("."))
+    let prepared = crate::visual_pages::prepare_page(&ghostex_way_page_html(), Path::new("."))
         .map_err(|error| internal(format!("Could not prepare the page: {error}")))?;
     let id = crate::visual_pages::publish_system_page(
         state,

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **A livelier How Ghostex works page:** the page that opens after first-run setup now shows six real ways to use Ghostex, each with what you'd type ("live page: where is everything?", "show me options") and a picture of what you get back, instead of four plain text cards.
 - **A Space can be just its colour:** pick Color only at the top of a Space's icon list (Edit Space) to fill its tile with the Space's colour instead of an icon, on the computer and the phone. ([#1351](https://github.com/maddada/Ghostex/issues/1351))
 
 ## 12.14.0 - 2026-12-09

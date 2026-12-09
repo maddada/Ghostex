@@ -1,0 +1,444 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="ghostex-page" content="v2">
+  <title>How Ghostex works</title>
+  <style>
+    .way-hero {
+      text-align: center;
+      padding: 26px 0 8px;
+      background: radial-gradient(60% 80% at 50% 0%, color-mix(in srgb, var(--gx-fg) 9%, transparent), transparent 72%);
+      border-radius: 28px;
+    }
+    .way-hero h1 {
+      margin: 12px 0 12px;
+      font-size: clamp(32px, 6.4vw, 50px);
+      line-height: 1.04;
+      letter-spacing: -0.035em;
+      background: linear-gradient(180deg, var(--gx-fg) 35%, color-mix(in srgb, var(--gx-fg) 55%, var(--gx-muted)));
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+    }
+    .way-hero .gx-lede {
+      max-width: 560px;
+      margin: 0 auto;
+    }
+    .way-composer {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      max-width: 560px;
+      margin: 26px auto 0;
+      padding: 14px 14px 14px 18px;
+      text-align: left;
+      border: 1px solid var(--gx-line-strong);
+      border-radius: 18px;
+      background: var(--gx-raised);
+      box-shadow: 0 18px 44px -24px rgba(0, 0, 0, 0.6);
+    }
+    .way-typed-line {
+      flex: 1;
+      min-width: 0;
+      font-size: 16px;
+      line-height: 1.4;
+      color: var(--gx-fg);
+      overflow-wrap: anywhere;
+    }
+    .way-caret {
+      display: inline-block;
+      width: 2px;
+      height: 1.1em;
+      margin-left: 2px;
+      vertical-align: -0.18em;
+      background: var(--gx-fg);
+      animation: way-blink 1.05s steps(1) infinite;
+    }
+    .way-send {
+      flex: none;
+      display: grid;
+      place-items: center;
+      width: 30px;
+      height: 30px;
+      border-radius: 9px;
+      background: var(--gx-fg);
+      color: var(--gx-bg);
+      font-size: 15px;
+      font-weight: 700;
+    }
+    .way-try {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      align-items: center;
+      gap: 8px;
+      max-width: 620px;
+      margin: 16px auto 0;
+    }
+    .way-try small {
+      flex: none;
+      color: var(--gx-muted);
+      font-size: 12.5px;
+      margin-right: 2px;
+    }
+    .way-try .gx-chip {
+      flex: none;
+      white-space: nowrap;
+    }
+    .way-step {
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+      margin-top: 64px;
+    }
+    .way-top {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+      gap: 18px 32px;
+      align-items: end;
+    }
+    .way-head {
+      display: flex;
+      gap: 14px;
+      min-width: 0;
+    }
+    .way-num {
+      flex: none;
+      display: grid;
+      place-items: center;
+      width: 34px;
+      height: 34px;
+      margin-top: 2px;
+      border-radius: 50%;
+      border: 1px solid var(--gx-line-strong);
+      background: var(--gx-surface);
+      color: var(--gx-fg);
+      font-weight: 700;
+      font-size: 15px;
+    }
+    .way-head-text {
+      min-width: 0;
+    }
+    .way-head h2 {
+      margin: 0 0 6px;
+      font-size: clamp(22px, 3.4vw, 28px);
+      line-height: 1.15;
+      letter-spacing: -0.02em;
+    }
+    .way-head p {
+      margin: 0;
+      line-height: 1.6;
+      color: var(--gx-text);
+    }
+    .way-say {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 6px;
+      min-width: 0;
+    }
+    .way-say small {
+      color: var(--gx-muted);
+      font-size: 12px;
+      letter-spacing: 0.02em;
+    }
+    .way-bubble {
+      max-width: 100%;
+      padding: 12px 16px;
+      border-radius: 18px 18px 6px 18px;
+      border: 1px solid var(--gx-line);
+      background: var(--gx-raised);
+      color: var(--gx-fg);
+      font-size: 15.5px;
+      line-height: 1.5;
+      overflow-wrap: anywhere;
+    }
+    .way-shot {
+      margin: 0;
+    }
+    .way-shot img {
+      display: block;
+      box-sizing: border-box;
+      width: 100%;
+      max-width: 100%;
+      height: auto;
+      border-radius: 16px;
+      border: 1px solid var(--gx-line-strong);
+      box-shadow: 0 30px 70px -34px rgba(0, 0, 0, 0.7);
+      transition: transform 0.5s cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 0.5s;
+    }
+    .way-shot:hover img {
+      transform: translateY(-4px);
+      box-shadow: 0 40px 80px -34px rgba(0, 0, 0, 0.8);
+    }
+    .way-shot figcaption {
+      margin-top: 10px;
+      text-align: center;
+    }
+    .way-shot.way-phones {
+      max-width: 560px;
+      margin: 0 auto;
+    }
+    .way-tip {
+      margin: 0;
+      font-size: 13px;
+      color: var(--gx-muted);
+      text-align: center;
+    }
+    .way-end {
+      margin-top: 72px;
+      padding: 28px 24px;
+      text-align: center;
+    }
+    .way-end h2 {
+      margin: 0 0 8px;
+      font-size: clamp(24px, 4vw, 32px);
+      letter-spacing: -0.02em;
+    }
+    .way-end p {
+      max-width: 560px;
+      margin: 0 auto;
+      line-height: 1.6;
+    }
+    .way-end .way-tip {
+      margin-top: 14px;
+    }
+    /* Slides in without ever being hidden, so a page captured without scrolling still shows it. */
+    .way-anim .way-step {
+      transform: translateY(28px) scale(0.985);
+      transition: transform 0.8s cubic-bezier(0.2, 0.8, 0.2, 1);
+    }
+    .way-anim .way-step.way-in {
+      opacity: 1;
+      transform: none;
+    }
+    @keyframes way-blink {
+      50% {
+        opacity: 0;
+      }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .way-caret {
+        animation: none;
+      }
+      .way-shot img {
+        transition: none;
+      }
+    }
+  </style>
+</head>
+<body>
+  <gx-page>
+    <header class="way-hero">
+      <span class="gx-eyebrow">How Ghostex works</span>
+      <h1>Just say what you want.</h1>
+      <p class="gx-lede">Ghostex turns plain words into threads, reports and real screens you can pick from. Here is how people use it every day.</p>
+      <div class="way-composer" aria-hidden="true">
+        <span class="way-typed-line"><span class="way-typed">live page: where is everything?</span><span class="way-caret"></span></span>
+        <span class="way-send">↑</span>
+      </div>
+      <div class="way-try">
+        <small>Try saying</small>
+        <span class="gx-chip">live page</span>
+        <span class="gx-chip">show me options</span>
+        <span class="gx-chip">make a plan</span>
+        <span class="gx-chip">chart it</span>
+        <span class="gx-chip">tell me when it's done</span>
+      </div>
+    </header>
+
+    <gx-wide>
+      <section class="way-step">
+        <div class="way-top">
+          <div class="way-head">
+            <span class="way-num">1</span>
+            <div class="way-head-text">
+              <h2>Run a whole project from one chat</h2>
+              <p>A coordinator splits the work into threads, each in its own worktree, on any agent and any of your computers. Their reports land back here, so you read one chat, not five.</p>
+            </div>
+          </div>
+          <div class="way-say">
+            <small>You say</small>
+            <div class="way-bubble">Juniper 3.0 goes out Friday. Run it like last time: a thread per piece, and show me choices as Live pages.</div>
+          </div>
+        </div>
+        <figure class="gx-figure way-shot">
+          <img src="{{img:delegate}}" alt="A coordinator chat that started a thread for each piece of work and reports what is done">
+          <figcaption>The coordinator starts a thread for each piece and tells you what's done.</figcaption>
+        </figure>
+        <p class="way-tip">Start one by turning on Coordinator in a new session's setup bar.</p>
+      </section>
+
+      <section class="way-step">
+        <div class="way-top">
+          <div class="way-head">
+            <span class="way-num">2</span>
+            <div class="way-head-text">
+              <h2>Get a report about everything</h2>
+              <p>Say "live page" and the agent answers with a page you can read in a minute: what's done, what's moving and what's blocked. The Work panel beside it is sorted by what needs you.</p>
+            </div>
+          </div>
+          <div class="way-say">
+            <small>You say</small>
+            <div class="way-bubble">live page: where is everything?</div>
+          </div>
+        </div>
+        <figure class="gx-figure way-shot">
+          <img src="{{img:coordinator}}" alt="A coordinator's report with its Live pages, and the Work panel listing pings, blocked work and work in progress">
+          <figcaption>A report with its Live pages, and the Work panel on the right.</figcaption>
+        </figure>
+      </section>
+
+      <section class="way-step">
+        <div class="way-top">
+          <div class="way-head">
+            <span class="way-num">3</span>
+            <div class="way-head-text">
+              <h2>Ask for options, get real screens</h2>
+              <p>Three designs drawn as the real screen, the recommended one marked, with how many taps each takes and how long it takes to build. Pick one and the agent gets your answer.</p>
+            </div>
+          </div>
+          <div class="way-say">
+            <small>You say</small>
+            <div class="way-bubble">How should linking a bank look for a new household? Show me options.</div>
+          </div>
+        </div>
+        <figure class="gx-figure way-shot">
+          <img src="{{img:page-bank}}" alt="A Live page with three ways to link a bank, each drawn as the real phone screen">
+          <figcaption>Three ways to link a bank, each drawn as the real screen.</figcaption>
+        </figure>
+      </section>
+
+      <section class="way-step">
+        <div class="way-top">
+          <div class="way-head">
+            <span class="way-num">4</span>
+            <div class="way-head-text">
+              <h2>See the plan before it runs</h2>
+              <p>Who does what, on which computer, and how long it takes. Pick a plan and the coordinator runs it.</p>
+            </div>
+          </div>
+          <div class="way-say">
+            <small>You say</small>
+            <div class="way-bubble">Make a plan for the rest of offline mode.</div>
+          </div>
+        </div>
+        <figure class="gx-figure way-shot">
+          <img src="{{img:page-offline}}" alt="A Live page with three plans for the rest of the work, each with its time and Claude use">
+          <figcaption>Three plans, each with its time and how much of your Claude week it uses.</figcaption>
+        </figure>
+      </section>
+
+      <section class="way-step">
+        <div class="way-top">
+          <div class="way-head">
+            <span class="way-num">5</span>
+            <div class="way-head-text">
+              <h2>Everything that needs you, in one Inbox</h2>
+              <p>Questions, pages to answer and to-dos wait in the Inbox above the chat box. Most take one click: Yes, No, Done or a pick.</p>
+            </div>
+          </div>
+          <div class="way-say">
+            <small>You say</small>
+            <div class="way-bubble">Ask me before anything goes public.</div>
+          </div>
+        </div>
+        <figure class="gx-figure way-shot">
+          <img src="{{img:inbox}}" alt="The Inbox above the chat box with pages, a question with Yes and No, and to-dos with Done">
+          <figcaption>Pages, questions and to-dos, answered right from the list.</figcaption>
+        </figure>
+      </section>
+
+      <section class="way-step">
+        <div class="way-top">
+          <div class="way-head">
+            <span class="way-num">6</span>
+            <div class="way-head-text">
+              <h2>Take it with you</h2>
+              <p>Pair the Ghostex phone app with one scan (Connect a Phone in the sidebar's menu). The same chats, Inbox and Live pages, and a push when an agent finishes.</p>
+            </div>
+          </div>
+          <div class="way-say">
+            <small>You say</small>
+            <div class="way-bubble">Tell me when it's done.</div>
+          </div>
+        </div>
+        <figure class="gx-figure way-shot way-phones">
+          <img src="{{img:phones}}" alt="A coordinator chat with its Inbox on one phone, and the Work panel on another">
+          <figcaption>The coordinator and its Inbox on one phone, the Work panel on the other.</figcaption>
+        </figure>
+      </section>
+    </gx-wide>
+
+    <div class="gx-card way-end">
+      <h2>Your turn</h2>
+      <p>Close this page and ask your agent for a live page about this project. Or type * in the chat box for Boosts: Live page, Chart it, Plan with workers and more, one tap each.</p>
+      <p class="way-tip">Stuck? Open Ask Ghostex AI in the sidebar. It knows every setting and can change them for you.</p>
+    </div>
+  </gx-page>
+  <script>
+    (function () {
+      var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      var typed = document.querySelector('.way-typed');
+      var phrases = [
+        'live page: where is everything?',
+        'show me options for the invite screen',
+        'split this into threads and report back',
+        'chart it',
+        "tell me when it's done"
+      ];
+      if (typed && !reduce) {
+        var phrase = 0;
+        var shown = phrases[0].length;
+        var deleting = true;
+        var tick = function () {
+          var text = phrases[phrase];
+          if (deleting) {
+            shown -= 1;
+            if (shown <= 0) {
+              deleting = false;
+              phrase = (phrase + 1) % phrases.length;
+              text = phrases[phrase];
+            }
+          } else {
+            shown += 1;
+          }
+          typed.textContent = text.slice(0, Math.max(shown, 0));
+          var wait = deleting ? 24 : 48;
+          if (!deleting && shown >= text.length) {
+            deleting = true;
+            wait = 1700;
+          }
+          window.setTimeout(tick, wait);
+        };
+        window.setTimeout(tick, 2200);
+      }
+      var steps = document.querySelectorAll('.way-step');
+      if (reduce || !('IntersectionObserver' in window) || !steps.length) {
+        return;
+      }
+      document.documentElement.classList.add('way-anim');
+      var reveal = function (step) {
+        step.classList.add('way-in');
+      };
+      var observer = new IntersectionObserver(function (entries) {
+        entries.forEach(function (entry) {
+          if (entry.isIntersecting) {
+            reveal(entry.target);
+            observer.unobserve(entry.target);
+          }
+        });
+      }, { rootMargin: '0px 0px -8% 0px', threshold: 0.08 });
+      steps.forEach(function (step) {
+        observer.observe(step);
+      });
+      // Every step settles even if the observer never fires.
+      window.setTimeout(function () {
+        steps.forEach(reveal);
+      }, 4000);
+    })();
+  </script>
+</body>
+</html>
