@@ -27,7 +27,6 @@ mod panel;
 mod pi_messages;
 mod remote_hooks;
 mod remote_machine;
-mod retired_row;
 mod roster;
 mod roster_data;
 mod select;

@@ -10,28 +10,12 @@ use super::*;
 pub fn read_sidebar_agent_roster(projects: &[Value], last_used: &HashMap<String, String>) -> Value {
     let (stored_agents, stored_order) = sidebar_agent_state_from_projects(projects);
     let order = full_sidebar_agent_order(&stored_agents, &stored_order);
-    let cursor_note = crate::agents::retired::cursor_notice_applies(last_used);
     let entries = order
         .iter()
-        // CDXC:AgentLauncher 2026-12-08: Cursor CLI's row stays only for someone who started a
-        // Cursor chat in Ghostex, switched off and marked `retiredFor`, where Settings > Agents draws
-        // "Now part of Grok Build" and Use Grok Build instead of its switch (agents/retired.rs).
-        .filter(|agent_id| !crate::agents::retired::retired_for_new_chats(agent_id) || cursor_note)
+        // CDXC:AgentLauncher 2026-12-09: Cursor CLI has no row in Settings > Agents at all
+        // (agents/retired.rs).
+        .filter(|agent_id| !crate::agents::retired::retired_for_new_chats(agent_id))
         .filter_map(|agent_id| sidebar_agent_roster_entry(&stored_agents, agent_id, last_used))
-        .map(|mut entry| {
-            let retired = entry
-                .get("agentId")
-                .and_then(Value::as_str)
-                .is_some_and(crate::agents::retired::retired_for_new_chats);
-            if let (true, Some(entry)) = (retired, entry.as_object_mut()) {
-                entry.insert("enabled".to_string(), Value::Bool(false));
-                entry.insert(
-                    "retiredFor".to_string(),
-                    Value::String(crate::agents::retired::GROK_AGENT_ID.to_string()),
-                );
-            }
-            entry
-        })
         .collect();
     Value::Array(entries)
 }
