@@ -524,11 +524,9 @@ static FIRST_KEY_SECRET: Mutex<Option<String>> = Mutex::new(None);
 /// (0600), which gxserver reads and deletes at start, and which this app keeps to send with its
 /// first owner key. Never in any environment, so no session inherits it.
 pub(crate) fn hand_first_key_secret_to_gxserver() {
-    let mut bytes = [0_u8; 32];
-    if ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut bytes).is_err() {
+    let Some(secret) = new_first_key_secret() else {
         return;
-    }
-    let secret = hex::encode(bytes);
+    };
     let path = first_key_handoff_path();
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
@@ -546,13 +544,27 @@ pub(crate) fn hand_first_key_secret_to_gxserver() {
         file.write_all(secret.as_bytes())
     });
     match written {
-        Ok(()) => {
-            *FIRST_KEY_SECRET
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(secret);
-        }
+        Ok(()) => keep_first_key_secret(Some(secret)),
         Err(error) => log::info!("first-key handoff not written: {error}"),
     }
+}
+
+/// A fresh one-time value for gxserver's first owner key, not kept yet: the caller hands it to
+/// the gxserver it starts and keeps it with [`keep_first_key_secret`] once that worked.
+pub(crate) fn new_first_key_secret() -> Option<String> {
+    let mut bytes = [0_u8; 32];
+    ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut bytes).ok()?;
+    Some(hex::encode(bytes))
+}
+
+/// The one-time value the gxserver this app started took (`Some`), to send with this app's first
+/// owner key there, or `None` once it didn't take it. The Windows app's WSL start hands it over
+/// through `wsl.exe` (windows_terminal_backend/platform/backend.rs), since that gxserver's state
+/// folder is inside the distribution, not where [`first_key_handoff_path`] points.
+pub(crate) fn keep_first_key_secret(secret: Option<String>) {
+    *FIRST_KEY_SECRET
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = secret;
 }
 
 /// Deletes a handoff file gxserver didn't take (review round 3, R3-1): gxserver reads and deletes it

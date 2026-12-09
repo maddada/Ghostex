@@ -395,10 +395,6 @@ pub(super) fn run_wsl_capture(distribution: &str, script: &str) -> Option<String
         .then(|| decode_windows_command_output(&output.stdout))
 }
 
-pub(super) fn run_wsl_checked(distribution: &str, script: &str) -> Result<(), String> {
-    run_wsl_output(distribution, script, Stdio::null()).map(|_| ())
-}
-
 pub(super) fn run_wsl_capture_checked(distribution: &str, script: &str) -> Result<String, String> {
     run_wsl_output(distribution, script, Stdio::piped())
         .map(|output| decode_windows_command_output(&output.stdout))
@@ -510,7 +506,7 @@ pub(super) fn validated_auth_token(value: &str) -> Option<String> {
     .then(|| token.to_string())
 }
 
-fn decode_windows_command_output(bytes: &[u8]) -> String {
+pub(super) fn decode_windows_command_output(bytes: &[u8]) -> String {
     if bytes.len() >= 2
         && (bytes.starts_with(&[0xff, 0xfe])
             || bytes

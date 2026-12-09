@@ -275,13 +275,14 @@ pub(in crate::windows_terminal_backend) fn prepare_gxserver(
     if let Err(error) = mirror_settings_into(distribution) {
         log::warn!("WSL settings copy before gxserver start failed: {error}");
     }
-    let start_script = format!(
-        "set -eu; gxserver={}; test -x \"$gxserver\"; \"$gxserver\" start --json >/dev/null",
-        posix_single_quote(&gxserver_path),
-    );
     // CDXC:ServerDaemon 2026-10-18 WHY:
     // Discarding startup stderr hid health-probe timeouts behind a generic WSL failure, and the unavailable token then made Chat View look like an authentication problem.
-    run_wsl_checked(distribution, &start_script).map_err(|error| {
+    start_gxserver_with_first_key_handoff(
+        distribution,
+        &gxserver_path,
+        &paths.state_path("gxserver/auth/first-key-handoff"),
+    )
+    .map_err(|error| {
         format!("gxserver could not start in WSL distribution '{distribution}': {error}")
     })?;
     progress(WindowsWslSetupPhase::Connecting);
@@ -310,6 +311,92 @@ pub(in crate::windows_terminal_backend) fn prepare_gxserver(
     }
     progress(WindowsWslSetupPhase::Ready);
     Ok(backend)
+}
+
+/// What the start script prints once gxserver answered: it took the one-time value, or the file
+/// was still there (a gxserver that was already running) and the script deleted it.
+const FIRST_KEY_TAKEN: &str = "first-key-taken";
+
+/// Starts gxserver in `distribution` with `gxserver start`, handing it this app's one-time value for
+/// its first owner key in `handoff` first, the way the macOS and Linux apps do
+/// (`gpui_spawn_local_gxserver_daemon`).
+///
+/// CDXC:Security 2026-12-09 WHY:
+/// GitHub #1488: the Windows app with the WSL backend started gxserver with `wsl.exe … gxserver
+/// start` and never wrote `auth/first-key-handoff` (the app's own copy of that file is on the
+/// Windows side, which the WSL gxserver never reads), so its first owner key was never taken and it
+/// stayed on the token file, which gxserver can't tell from an agent's. Once a phone paired, the token
+/// file no longer kept the door (CDXC:Security 2026-11-16 in server/src/security/policy.rs), so the
+/// PC could approve no new device and its own "act as you" ask waited on the phone. The value goes in
+/// through standard input (never argv or an environment a session inherits), the file is 0600, and a
+/// file gxserver didn't take is deleted at once and this app forgets the value, as on macOS (review
+/// round 3, R3-1). gxserver's rule is unchanged: the value still counts only while this computer has
+/// no owner device.
+/// SEE-ALSO: apps/desktop/src/app/owner_security/mod.rs (`keep_first_key_secret`, sent with the
+/// first key), server/src/server/foreground.rs (reads and deletes the file at start).
+fn start_gxserver_with_first_key_handoff(
+    distribution: &str,
+    gxserver_path: &str,
+    handoff: &str,
+) -> Result<(), String> {
+    use std::io::Write as _;
+
+    let secret = crate::app::owner_security::new_first_key_secret();
+    let script = format!(
+        r#"set -eu
+gxserver={gxserver}
+handoff={handoff}
+test -x "$gxserver"
+secret="$(cat)"
+umask 077
+if [ -n "$secret" ]; then
+    mkdir -p "${{handoff%/*}}"
+    rm -f "$handoff"
+    (set -C; printf '%s' "$secret" > "$handoff")
+fi
+secret=
+if ! "$gxserver" start --json >/dev/null; then
+    rm -f "$handoff"
+    exit 1
+fi
+if [ -e "$handoff" ]; then
+    rm -f "$handoff"
+else
+    printf '%s\n' {taken}
+fi"#,
+        gxserver = posix_single_quote(gxserver_path),
+        handoff = posix_single_quote(handoff),
+        taken = FIRST_KEY_TAKEN,
+    );
+    let mut child = wsl_exec_command(distribution)?
+        .args(["sh", "-lc", script.as_str()])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("Could not run wsl.exe: {error}"))?;
+    // Closing standard input ends `cat`; an empty one starts gxserver without a value.
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(secret.as_deref().unwrap_or_default().as_bytes());
+    }
+    let output = child
+        .wait_with_output()
+        .map_err(|error| format!("wsl.exe did not finish: {error}"))?;
+    if !output.status.success() {
+        crate::app::owner_security::keep_first_key_secret(None);
+        let stderr = decode_windows_command_output(&output.stderr);
+        let detail = stderr.trim().chars().take(4096).collect::<String>();
+        return Err(if detail.is_empty() {
+            format!("wsl.exe {}", output.status)
+        } else {
+            format!("wsl.exe {}: {detail}", output.status)
+        });
+    }
+    let taken = decode_windows_command_output(&output.stdout)
+        .lines()
+        .any(|line| line.trim() == FIRST_KEY_TAKEN);
+    crate::app::owner_security::keep_first_key_secret(secret.filter(|_| taken));
+    Ok(())
 }
 
 pub(in crate::windows_terminal_backend) fn terminal_invocation(

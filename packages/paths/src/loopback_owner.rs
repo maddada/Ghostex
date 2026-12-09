@@ -23,8 +23,8 @@
 //! gxserver version still works.
 //! On Windows a listener this account can't open (another account's, or one running with an
 //! administrator's full token) is refused in its own words (2026-11-08), since Windows can't say
-//! which it is; the one exception is the SSH way back of a connected computer
-//! (`check_ssh_way_back_url`).
+//! which it is; the exceptions are WSL's own localhost relay for this logon (`is_wsl_localhost_relay`,
+//! 2026-12-09) and the SSH way back of a connected computer (`check_ssh_way_back_url`).
 //! The check runs on every call (review 2026-11-05): an earlier 5-second trust let a reconnect
 //! during a gxserver restart skip it, the very moment another account can take the port. Only the
 //! pid found last time is remembered, and it is checked first (about 0.1 ms on macOS).
@@ -508,6 +508,9 @@ fn listener_owner(port: u16, _known_pid: Option<u32>) -> Owner {
     match windows::process_user(pid) {
         windows::ProcessUser::Trusted => Owner::Ours(Some(pid)),
         windows::ProcessUser::Other => Owner::Other,
+        windows::ProcessUser::Hidden if windows::is_wsl_localhost_relay(pid) => {
+            Owner::Ours(Some(pid))
+        }
         windows::ProcessUser::Hidden if windows::is_openssh_login(pid) => Owner::SshLogin,
         windows::ProcessUser::Hidden => Owner::Hidden,
     }
@@ -791,6 +794,45 @@ mod windows {
         /// its pid.
         created: i64,
         image: String,
+        /// The Windows logon session (Terminal Services session) it runs in.
+        session: u32,
+    }
+
+    /// `pid` is WSL's localhost relay for this logon's WSL 2 VM: `wslrelay.exe`, started by the
+    /// running `WSLService` (`wslservice.exe`, before it) and in this process's own logon session.
+    /// Windows' process list names all three without opening the process.
+    ///
+    /// CDXC:ServerDaemon 2026-12-09 WHY:
+    /// GitHub #1475: with gxserver in WSL 2 (NAT networking, localhost forwarding on), Windows
+    /// shows 127.0.0.1:<port> as `wslrelay.exe --mode 1`, which WSL's service creates with
+    /// CreateProcessAsUser for the signed-in user, and which a normal process of that same user
+    /// can't open (OpenProcess says access denied). So the Windows app called its own WSL gxserver
+    /// "a program Ghostex can't identify" and never sent it the token: no session worked, and the
+    /// refusal told the user to stop the listener, which ends WSL's gxserver and every agent in it.
+    /// No account but an administrator can start a process under WSL's service, and the relay of another
+    /// account's WSL runs in that account's logon session, so a relay that passes all three checks
+    /// forwards into this user's own WSL VM (whose Linux side the user owns, root included, as
+    /// Linux trusts root here). Every other hidden listener is still refused. What is left: someone
+    /// at this desktop who runs WSL as another account with `runas` puts that account's relay in
+    /// this session. Mirrored networking has no relay process (the port shows as the system's), and
+    /// is not covered.
+    pub(super) fn is_wsl_localhost_relay(pid: u32) -> bool {
+        let Some(service) = service_pid("WSLService") else {
+            return false;
+        };
+        let processes = process_list();
+        let (Some(relay), Some(own)) = (processes.get(&pid), processes.get(&std::process::id()))
+        else {
+            return false;
+        };
+        let Some(parent) = processes.get(&relay.parent) else {
+            return false;
+        };
+        relay.image.eq_ignore_ascii_case("wslrelay.exe")
+            && relay.parent == service
+            && parent.image.eq_ignore_ascii_case("wslservice.exe")
+            && parent.created <= relay.created
+            && relay.session == own.session
     }
 
     /// The OpenSSH Server's own processes: the service, and the per-login processes it starts
@@ -806,7 +848,7 @@ mod windows {
     /// its parent. Windows' process list names every process's parent and start time without
     /// opening it, and no account but an administrator can start a process under the service.
     pub(super) fn is_openssh_login(pid: u32) -> bool {
-        let Some(service) = sshd_service_pid() else {
+        let Some(service) = service_pid("sshd") else {
             return false;
         };
         let processes = process_list();
@@ -833,9 +875,9 @@ mod windows {
         false
     }
 
-    /// The pid of the running `sshd` service.
-    fn sshd_service_pid() -> Option<u32> {
-        let name: Vec<u16> = "sshd".encode_utf16().chain(std::iter::once(0)).collect();
+    /// The pid of the running service `name` (`sshd`, `WSLService`).
+    fn service_pid(name: &str) -> Option<u32> {
+        let name: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
         // SAFETY: the handles opened here are closed before returning; `status` is the size passed.
         unsafe {
             let manager = OpenSCManagerW(std::ptr::null(), std::ptr::null(), SC_MANAGER_CONNECT);
@@ -915,6 +957,7 @@ mod windows {
                         parent: entry.Reserved2 as usize as u32,
                         created,
                         image,
+                        session: entry.SessionId,
                     },
                 );
                 if entry.NextEntryOffset == 0 {
