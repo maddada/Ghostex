@@ -172,6 +172,8 @@ fn build_mentions(
 
     let sessions_out: Vec<Value> = session_choices(&known, &page_project_id, &page_session_id)
         .into_iter()
+        // A page's answers already go to the session that showed it.
+        .filter(|choice| !choice.own)
         .map(|choice| {
             json!({
                 "title": choice.title,

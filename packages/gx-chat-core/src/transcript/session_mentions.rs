@@ -5,7 +5,7 @@
 //! what was typed first.
 //!
 //! CDXC:SessionChat 2026-10-28 DECISION:
-//! User: "we need to be able to do + to mention agents in the same project", the mention "Rendered like new Agent Pill look", and then "we should use this + thing to show agent pills in all of the messages from and to different agents. clicking on this +xyz in the chat transcript should switch me to that thread please". So a link whose destination is a Global Ref is a `session` reference, and the one-line cards of messages between agents (a message from another agent or a thread report, a message sent with `ghostex agents send`, `agents create --task` or `orchestrator start-thread`) carry a `pill` for the other session: the agent's logo and `+<session title>`, the title the host's session list shows now, else the text the link or the message carried. A click switches to that session as its sidebar row would (`openAgentSession`); a session the list no longer has draws the pill muted and the click does nothing. What the agents read is unchanged: this is only how the chat draws it. Typing `+` at the start of the draft or after a space opens a picker of the agent sessions in this chat's project, newest first and filtered as you type, the chat's own session left out, and a pick writes the same mention plus a space.
+//! User: "we need to be able to do + to mention agents in the same project", the mention "Rendered like new Agent Pill look", and then "we should use this + thing to show agent pills in all of the messages from and to different agents. clicking on this +xyz in the chat transcript should switch me to that thread please". So a link whose destination is a Global Ref is a `session` reference, and the one-line cards of messages between agents (a message from another agent or a thread report, a message sent with `ghostex agents send`, `agents create --task` or `orchestrator start-thread`) carry a `pill` for the other session: the agent's logo and `+<session title>`, the title the host's session list shows now, else the text the link or the message carried. A click switches to that session as its sidebar row would (`openAgentSession`); a session the list no longer has draws the pill muted and the click does nothing. What the agents read is unchanged: this is only how the chat draws it. Typing `+` at the start of the draft or after a space opens a picker of the agent sessions in this chat's project, newest first and filtered as you type, the chat's own session left out (offered since 2026-12-09, see `session_choices`), and a pick writes the same mention plus a space.
 //! SEE-ALSO: packages/gx-protocol/src/session_ref.rs (the ref and the mention), sent_message.rs (names each pill from the host's session list), agent_message_card.rs (the cards' `pill`), composer/trigger.rs and composer/suggestions.rs (the `+` picker), apps/desktop/src/app/native_chat/markdown_links.rs and inter_agent_message.rs (desktop and web), apps/mobile/app/src/chat/native/transcript/AgentMessageCards.tsx and the phone's markdown links (phone).
 
 use serde::{Deserialize, Serialize};
@@ -127,6 +127,9 @@ pub struct SessionChoice {
     /// The project's name, for a session outside the chat's project.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub project_name: String,
+    /// The chat's own session: its row says `This chat` and sits at the end of the list.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub own: bool,
 }
 
 /// The server part of a Global Ref (`S90` of `S90:P3lv0:G7hgi`); empty for anything else.
@@ -157,12 +160,14 @@ pub(crate) fn chat_server<'a>(
         .unwrap_or_default()
 }
 
-/// The agent sessions the `+` picker offers, in one list, newest first: the other sessions of
-/// `project_id` and every session on any connected computer, whatever its project. `session_id`
-/// (the chat's own) and a computer that is not connected now are left out. Nothing is capped: the
-/// popup scrolls. Each row carries its computer's name and gxserver, which its computer icon at the
+/// The agent sessions the `+` picker offers, in one list, newest first: the sessions of
+/// `project_id` and every session on any connected computer, whatever its project, then the chat's
+/// own session (`session_id`) last. A computer that is not connected now is left out. Nothing is
+/// capped: the popup scrolls. Each row carries its computer's name and gxserver, which its computer icon at the
 /// row's end draws and names on hover.
 ///
+/// CDXC:SessionChat 2026-12-09 DECISION:
+/// User: "please let me mention the agent i'm talking to inside his own thread using + in the chat box". The chat's own session is offered too (the 2026-10-28 decision in this file's header had left it out): it reads `This chat` under its title and comes last while nothing is typed, so `+` then Enter still picks another session, and ranks like any row once you type. The pick writes the same mention as any other, so the agent reads its own title and Global Ref in the message and the pill in the transcript points back at this chat.
 /// CDXC:SessionChat 2026-12-03 DECISION:
 /// User: "please fix doing + to mention a session grouping by machines. let's remove the machine grouping, i want the most closest match to be shown first, we can show the icon of the machine on the most right of the row". The `+` list is one flat list with no section headings, not this project's agents and then one section per computer: with nothing typed it is newest first, and as you type the closest match leads ([`filter_session_choices`]). Each row ends with its computer's own icon (the sidebar's, `computer_icon` in the desktop's session_directory.rs) and that computer's name as its tooltip, whenever the list holds sessions of more than one computer. Supersedes the sections of 2026-11-19 below; who is offered stays as it says.
 /// CDXC:SessionChat 2026-11-19 DECISION:
@@ -186,8 +191,7 @@ pub fn session_choices(
                 && !session.agent_id.is_empty()
                 && !matches!(session.agent_id.as_str(), "browser" | "terminal")
                 && session.lifecycle_state != "stopped"
-                && !session.offline
-                && !(here && session.session_id == session_id);
+                && !session.offline;
             // A computer the host lists twice (a saved machine that is this one) offers each once.
             if !(offered && seen.insert(session.global_ref.as_str())) {
                 return None;
@@ -198,6 +202,7 @@ pub fn session_choices(
                 choice.computer = computer.to_string();
             }
             choice.server_id = server.to_string();
+            choice.own = here && session.session_id == session_id;
             choice.project_name = if here {
                 String::new()
             } else {
@@ -206,8 +211,12 @@ pub fn session_choices(
             Some(choice)
         })
         .collect();
-    // ISO times sort as text: the newest first, ties in the list's order.
-    choices.sort_by(|a, b| b.active_at.cmp(&a.active_at));
+    // ISO times sort as text: the newest first, ties in the list's order; the chat's own last.
+    choices.sort_by(|a, b| {
+        a.own
+            .cmp(&b.own)
+            .then_with(|| b.active_at.cmp(&a.active_at))
+    });
     choices
 }
 
@@ -276,6 +285,7 @@ fn session_choice(session: &KnownSession, elsewhere: bool) -> SessionChoice {
         computer,
         server_id: String::new(),
         project_name,
+        own: false,
     }
 }
 
@@ -438,6 +448,7 @@ pub fn filter_session_choices(choices: &[SessionChoice], query: &str) -> Vec<Ses
 /// User: "please dont' show Main for main coordinators, instead make the color of their icon gold", then "Yes, both" to the chat's `+` list following the sidebar. A main coordinator's row no longer starts its detail with "Main"; the row's `mainCoordinator` draws its crown gold instead (desktop native_chat/suggestions/render.rs, phone composer/Suggestions.tsx), in the sidebar's golds. This supersedes the "Main" word of 2026-11-10.
 pub fn choice_detail(choice: &SessionChoice) -> String {
     [
+        if choice.own { OWN_CHOICE_DETAIL } else { "" },
         choice.project_name.as_str(),
         choice.agent_name.as_str(),
         choice.state.as_str(),
@@ -447,6 +458,9 @@ pub fn choice_detail(choice: &SessionChoice) -> String {
     .collect::<Vec<_>>()
     .join(" \u{b7} ")
 }
+
+/// What the chat's own row says first under its title.
+pub const OWN_CHOICE_DETAIL: &str = "This chat";
 
 /// The mention a pick writes (without the space the picker adds after it).
 pub fn choice_mention(choice: &SessionChoice) -> String {
@@ -506,7 +520,7 @@ mod tests {
     }
 
     #[test]
-    fn the_picker_lists_this_projects_agents_newest_first_without_this_chat() {
+    fn the_picker_lists_this_projects_agents_newest_first_then_this_chat() {
         let mut terminal = known("G8", "Shell", "2026-10-28T09:00:00Z");
         terminal.agent_id = "terminal".to_string();
         let mut working = known("G2", "Fix login", "2026-10-28T08:00:00Z");
@@ -519,7 +533,8 @@ mod tests {
         ];
         let choices = session_choices(&sessions, "P3lv0", "Gme");
         let titles: Vec<&str> = choices.iter().map(|choice| choice.title.as_str()).collect();
-        assert_eq!(titles, vec!["Fix login", "Older"]);
+        assert_eq!(titles, vec!["Fix login", "Older", "This chat"]);
+        assert!(choices[2].own);
         assert_eq!(
             (choices[0].state.as_str(), choices[0].working),
             ("Working", true)
@@ -624,6 +639,11 @@ mod tests {
                     "dotfiles \u{b7} Claude \u{b7} Idle".to_string()
                 ),
                 ("Studio", "Local work", "Claude \u{b7} Idle".to_string()),
+                (
+                    "Studio",
+                    "SP Coordinator",
+                    "This chat \u{b7} Claude \u{b7} Idle".to_string()
+                ),
             ]
         );
         assert!(choices_span_computers(&choices));

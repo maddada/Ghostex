@@ -1299,7 +1299,8 @@ mod session_picker_tests {
         assert_eq!(opened.kind, SuggestionKind::Session);
         assert_eq!(opened.heading, SESSION_SUGGESTION_HEADING);
         let labels: Vec<&str> = opened.rows.iter().map(|row| row.label.as_str()).collect();
-        assert_eq!(labels, vec!["Fix login", "C++ build"]);
+        assert_eq!(labels, vec!["Fix login", "C++ build", "This chat"]);
+        assert!(opened.rows[2].detail.starts_with("This chat \u{b7} Claude"));
         assert_eq!(opened.rows[0].detail, "Claude \u{b7} Working");
         assert_eq!(opened.rows[0].agent_icon.as_deref(), Some("claude"));
         assert!(opened.rows[0].working);
