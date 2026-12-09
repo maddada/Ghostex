@@ -24,9 +24,11 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
     let json = args.iter().any(|arg| arg == "--json");
     let local = super::rpc::resolve_local_gxserver_target()?;
     let computers = connected_computers(&local);
+    let (this_name, this_server_id) = this_computer(&local);
     if json {
         super::output::print_json(&json!({
             "ok": true,
+            "thisComputer": { "name": this_name, "serverId": this_server_id },
             "computers": computers
                 .iter()
                 .map(|computer| json!({
@@ -39,6 +41,10 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
         }));
         return Ok(());
     }
+    println!(
+        "This computer: {this_name} ({})\n",
+        this_server_id.as_deref().unwrap_or("server id unknown")
+    );
     if computers.is_empty() {
         println!(
             "No computer is connected to this one. Open Settings > Remote > Remote machines (`ghostex settings open --tab remote`) so the user can connect one."
@@ -73,7 +79,8 @@ const HELP: &str = "Usage: ghostex computers [--json]
        ghostex computers remove <name> [--force]
        ghostex computers access <name> on|off
 
-Lists the computers this one is connected to (Settings > Remote > Remote machines on either
+Names this computer and its server id (the start of its session refs), then lists the computers
+this one is connected to (Settings > Remote > Remote machines on either
 computer, while the desktop app keeps the connection, or a server link). Agents on this computer
 can start, message and read sessions on each one, and its agents can do the same here, unless its
 Agent access switch is off.
@@ -103,6 +110,27 @@ approval, remove leaves it alone and says so; --force cancels it, and its code s
 Ghostex 10.44 or later; agents there can start, message, read, sleep, wake and close sessions,
 make one a coordinator, check or install Ghostex's hooks there, and read a project's git state
 there, nothing else. An agent started there from here gets its missing hook installed on its own.";
+
+/// This computer's name and server id (the one its session refs start with), as `project status`
+/// names it: gxserver's own answer first, else the name pairing uses.
+fn this_computer(local: &Target) -> (String, Option<String>) {
+    let name = request_gxserver_rpc(
+        local,
+        "/api/listConnectedComputers",
+        &json!({}),
+        &Flags::default(),
+    )
+    .ok()
+    .and_then(|answer| {
+        answer
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    })
+    .filter(|name| !name.is_empty())
+    .unwrap_or_else(crate::connected_computers::this_computer_name);
+    (name, super::rpc::local_gxserver_server_id())
+}
 
 /// A computer this one is connected to, as `listConnectedComputers` reports it.
 #[derive(Clone, Debug, PartialEq, Eq)]

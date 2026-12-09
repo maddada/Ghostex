@@ -7936,7 +7936,8 @@ agents, a connection from either side is enough.
   you run it on has no owner yet, the link works one way only until it has one.
   To approve a link on the phone, open Settings, tap the computer that asks,
   then Approvals, and approve it there when its words match. `ghostex
-  computers` lists the links, `ghostex computers access <name> on|off` turns
+  computers` names this computer and its server id (the start of its session
+  refs; `thisComputer` in `--json`) and lists the links, `ghostex computers access <name> on|off` turns
   their agents' access off or on, and `ghostex computers remove <name>` ends a
   link on both computers; while a link still waits for your approval, remove
   leaves it alone and says so, and `--force` cancels it (its code then stops
