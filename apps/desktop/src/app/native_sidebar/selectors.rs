@@ -211,15 +211,12 @@ impl GhostexGpuiApp {
                 .floor()
                 .max(2.0) as usize;
         let overflow = user_spaces.len() + 1 > capacity;
-        let mut visible: Vec<_> = user_spaces
-            .iter()
-            .copied()
-            .take(if overflow {
-                capacity - 2
-            } else {
-                user_spaces.len()
-            })
-            .collect();
+        let row_cut = if overflow {
+            capacity - 2
+        } else {
+            user_spaces.len()
+        };
+        let mut visible: Vec<_> = user_spaces.iter().copied().take(row_cut).collect();
         if let Some(selected) = user_spaces.iter().find(|space| space.selected)
             && !visible.iter().any(|space| space.id == selected.id)
             && overflow
@@ -231,10 +228,14 @@ impl GhostexGpuiApp {
         // 2026-11-26 in gx-protocol side_state.rs).
         let visible_ids: Vec<String> = visible.iter().map(|space| space.id.clone()).collect();
         let light = appearance.light;
+        // CDXC:Spaces 2026-12-09 DECISION: User: "when I open the dropdown with other spaces, instead of my current page disappearing, I want it to be still there in the dropdown but highlighted." The More menu keeps every Space past the row's cut in its own order, the selected one too (checked, like the Computers menu's current computer), even though its tile is also pulled into the row; picking it only closes the menu (actions.rs).
         let hidden: Vec<_> = user_spaces
             .iter()
-            .filter(|space| !visible.iter().any(|item| item.id == space.id))
-            .map(|space| (*space).clone())
+            .enumerate()
+            .filter(|(index, space)| {
+                *index >= row_cut || !visible.iter().any(|item| item.id == space.id)
+            })
+            .map(|(_, space)| (*space).clone())
             .collect();
         let more_owner = super::menus::MenuOwner::default();
         // From one tile's start to the next's, which a dropped Space reads to find its place: the
