@@ -73,7 +73,10 @@ pub async fn handle_automation_endpoint(
                 .ok_or_else(|| DomainStateError::bad_request("automationId is required."))?;
             let automation = read_automation(&db, &project, &automation_id)?;
             let _ = queue_automation_run(runtime, &repository, &db, &automation)?;
-            update_automation_next_run_at(&db, &automation.project_id, &automation.id)?;
+            // Run now on a paused automation runs it once and leaves it paused (issue #1460).
+            if automation.enabled {
+                update_automation_next_run_at(&db, &automation.project_id, &automation.id)?;
+            }
             read_project_automation_state(&repository, &db, &project)
                 .map(|state| json!({ "automationState": state }))
         }
