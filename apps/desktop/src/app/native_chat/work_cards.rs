@@ -770,7 +770,17 @@ impl NativeChatView {
     /// the button that opens the work items list, and the chevron; a click anywhere on it collapses
     /// the dock to that one bar or opens it again. With no rows (work still in progress, nothing to
     /// answer) the bar stays as one quiet line with no chevron. Nothing while a long message is
-    /// typed, or while the Work panel is docked beside the chat (it lists the same things).
+    /// typed. While the Work panel is docked beside the chat only what it never lists stays here.
+    ///
+    /// CDXC:Coordinators 2026-12-09 DECISION:
+    /// User, on "Docked Work panel: it hides Inbox-only sections like Snoozed, Recent and Catch up.
+    /// Show the Inbox alongside it?": "Do it". Docked beside the chat, the Work panel no longer
+    /// hides the whole Inbox: Catch up, the to-dos, forms and pages under Pings, Statuses, the
+    /// coming Live pages, Snoozed and Recent stay on the chat box, while the work items' asks and
+    /// blocked rows (`work_panel_lists`), the running tasks, finished work items
+    /// and the bar's counts (the panel's Needs you, Blocked, In progress and Finished today) are
+    /// left to the panel so nothing shows twice. An approval the agent waits on still brings the
+    /// whole Inbox back. With nothing of its own left the Inbox goes.
     ///
     /// CDXC:Coordinators 2026-11-10 DECISION:
     /// User, picking on the dock header page: layout "A. Header on the dock, pills row stays
@@ -810,20 +820,59 @@ impl NativeChatView {
             rows.iter()
                 .any(|row| row["key"].as_str() == Some(key.as_str()))
         });
+        // An approval the agent waits on (or one just answered) keeps the whole dock up: it is
+        // drawn nowhere else (gx-chat-core extras/dock_approvals.rs).
+        let stays = rows.iter().any(|row| row["stays"] == true);
+        let beside_panel = !stays && self.board.open && self.board.docked;
+        // Beside the docked Work panel the work items' asks and blocked rows are its Needs you and
+        // Blocked groups, so only what the Work panel never lists is drawn here (`beside_panel`).
+        let rows: Vec<Value> = if beside_panel {
+            rows.into_iter()
+                .filter(|row| !work_panel_lists(row))
+                .collect()
+        } else {
+            rows
+        };
         // The snoozed asks, forms, pages and to-dos, folded under one Snoozed row (`work_dock_snoozed`).
         let snoozed: Vec<Value> = dock["snoozed"].as_array().cloned().unwrap_or_default();
         // Combined Recent drawer (recently handled asks/approvals/to-dos + finished work items),
         // falling back to answered + done for older chat cores.
-        let recent: Vec<Value> = if let Some(list) = dock["recent"].as_array() {
+        let mut recent: Vec<Value> = if let Some(list) = dock["recent"].as_array() {
             list.clone()
         } else {
             let mut merged = dock["answered"].as_array().cloned().unwrap_or_default();
             merged.extend(dock["done"].as_array().cloned().unwrap_or_default());
             merged
         };
+        // Finished work items are the docked Work panel's Finished today.
+        if beside_panel {
+            recent.retain(|row| row["kind"] != "finished");
+        }
         // The Live pages the user is waiting for (gx-chat-core `being_built`), `null` for none or
         // from a core before it.
-        let being_built = dock["beingBuilt"].clone();
+        let mut being_built = dock["beingBuilt"].clone();
+        // Its running tasks are the docked Work panel's In progress: only the coming Live pages
+        // stay, and with none the section goes.
+        if beside_panel && being_built.is_object() {
+            let pages: Vec<Value> = being_built["panel"]["entries"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|entry| entry["kind"] != "work")
+                .cloned()
+                .collect();
+            if pages.is_empty() {
+                being_built = Value::Null;
+            } else {
+                let count = pages.len();
+                being_built["count"] = json!(count);
+                being_built["countLabel"] = json!(format!(
+                    "{count} {} in progress",
+                    if count == 1 { "page" } else { "pages" }
+                ));
+                being_built["panel"]["entries"] = Value::Array(pages);
+            }
+        }
         // The pages that ask nothing, in their own section under the asks (inbox_statuses.rs),
         // `null` for none or from a core before it.
         let statuses = dock["statuses"].clone();
@@ -833,7 +882,9 @@ impl NativeChatView {
             || !recent.is_empty()
             || being_built.is_object()
             || dock["catchUp"].is_object();
-        if !has_dock_content && !board.is_object() {
+        // Beside the docked Work panel a dock with nothing of its own left goes away: its bar's
+        // counts are the panel's.
+        if !has_dock_content && (!board.is_object() || beside_panel) {
             self.board.inbox_hold = None;
             return None;
         }
@@ -847,10 +898,7 @@ impl NativeChatView {
             .input
             .as_ref()
             .is_some_and(|input| input.read(cx).value().len() > DOCK_FOLDS_PAST_CHARS);
-        // An approval the agent waits on (or one just answered) keeps the dock up: it is drawn
-        // nowhere else (gx-chat-core extras/dock_approvals.rs).
-        let stays = rows.iter().any(|row| row["stays"] == true);
-        if !stays && (long_draft || (self.board.open && self.board.docked)) {
+        if !stays && long_draft {
             self.board.inbox_hold = None;
             return None;
         }
@@ -878,6 +926,7 @@ impl NativeChatView {
             hidden_in_core,
             error_shown,
             turned,
+            beside_panel,
             p,
             cx,
         );
@@ -910,6 +959,13 @@ impl NativeChatView {
             // While the pointer is over the list its rows hold their places, and the ones that
             // arrive wait behind the "N new" pill (inbox_hold.rs).
             let (rows, waiting_rows) = self.inbox_rows_shown();
+            let rows: Vec<Value> = if beside_panel {
+                rows.into_iter()
+                    .filter(|row| !work_panel_lists(row))
+                    .collect()
+            } else {
+                rows
+            };
             let (statuses, waiting_statuses) = self.inbox_statuses_shown(&statuses);
             let limit = dock["limit"].as_u64().unwrap_or(4) as usize;
             let hidden = rows.len().saturating_sub(limit);
@@ -933,7 +989,25 @@ impl NativeChatView {
             }
             // The Pings header over the asks (inbox_pings.rs), `null` from a core before it or
             // with no ping: then the rows sit straight under the Inbox bar, as before.
-            let pings = dock["pings"].clone();
+            let mut pings = if rows.is_empty() && beside_panel {
+                Value::Null
+            } else {
+                dock["pings"].clone()
+            };
+            // Its bulk actions reach only the pings drawn here; Snooze all, which names none, goes.
+            if beside_panel && pings.is_object() {
+                pings["snoozeAll"] = Value::Null;
+                let unread: Vec<Value> = rows
+                    .iter()
+                    .filter(|row| row["unread"] == true)
+                    .map(|row| row["key"].clone())
+                    .collect();
+                if unread.is_empty() || !pings["markAllRead"].is_object() {
+                    pings["markAllRead"] = Value::Null;
+                } else {
+                    pings["markAllRead"]["command"]["keys"] = Value::Array(unread);
+                }
+            }
             let pings_open = pings["folded"] != true;
             let (pings_motion, pings_turn) = if pings.is_object() {
                 self.dock_fold(super::inbox_pings::PINGS_MOTION, pings_open, cx)
@@ -1470,6 +1544,7 @@ impl NativeChatView {
         hidden_in_core: bool,
         error_shown: bool,
         turned: f32,
+        beside_panel: bool,
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -1515,7 +1590,8 @@ impl NativeChatView {
         // in a fixed order instead of overflowing: the statuses count, then the counts' words,
         // then the Inbox word, then In progress; pings and blocked always stay. Supersedes Q649 B's
         // Catch up button in the bar.
-        let counts: Vec<(&'static str, u64)> = if open {
+        // Beside the docked Work panel its header carries these counts.
+        let counts: Vec<(&'static str, u64)> = if open || beside_panel {
             Vec::new()
         } else {
             counts.into_iter().filter(|(_, count)| *count > 0).collect()
@@ -5019,5 +5095,16 @@ impl NativeChatView {
                     }))
             })
             .into_any_element()
+    }
+}
+
+/// A dock row the Work panel lists too (a work item's ask, an item waiting on the user, a blocked
+/// item), so it is left to the panel while it is docked beside the chat (`render_work_dock`). A
+/// to-do is an `ask` row too, marked `needsYou`; the panel never lists it.
+fn work_panel_lists(row: &Value) -> bool {
+    match row["kind"].as_str() {
+        Some("ask") => row["needsYou"] != true,
+        Some("item" | "blocked") => true,
+        _ => false,
     }
 }
