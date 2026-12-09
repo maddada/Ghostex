@@ -1,7 +1,11 @@
 //! Input a windowless page gets from the element that draws it: coordinates are DIPs relative to
 //! the page's top-left corner, modifiers are CEF `EVENTFLAG_*` bits (`offscreen_modifiers`).
+//! `OffscreenPageInput` is implemented by every windowless page (`OffscreenBrowser`,
+//! `CefBrowser`), so the element forwards input the same way to both.
 use super::*;
-use cef::{MouseButtonType, MouseEvent};
+use cef::{
+    CompositionUnderline, DragOperationsMask, ImplDragData as _, MouseButtonType, MouseEvent,
+};
 
 /// CEF's `cef_event_flags_t` bits (stable across CEF versions).
 const EVENTFLAG_SHIFT_DOWN: u32 = 1 << 1;
@@ -11,6 +15,8 @@ const EVENTFLAG_LEFT_MOUSE_BUTTON: u32 = 1 << 4;
 const EVENTFLAG_MIDDLE_MOUSE_BUTTON: u32 = 1 << 5;
 const EVENTFLAG_RIGHT_MOUSE_BUTTON: u32 = 1 << 6;
 const EVENTFLAG_COMMAND_DOWN: u32 = 1 << 7;
+/// Marks a wheel event as a trackpad's precise scroll (`EVENTFLAG_PRECISION_SCROLLING_DELTA`).
+const EVENTFLAG_PRECISION_SCROLLING_DELTA: u32 = 1 << 14;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OffscreenMouseButton {
@@ -61,14 +67,56 @@ pub fn offscreen_modifiers(
     flags
 }
 
-impl OffscreenBrowser {
-    pub fn mouse_move(&self, x: i32, y: i32, modifiers: u32, leave: bool) {
-        if let Some(host) = self.host() {
+/// The drag operations a page may do with what is dragged onto it from outside (files).
+fn every_drag_operation() -> DragOperationsMask {
+    cef::sys::cef_drag_operations_mask_t::DRAG_OPERATION_EVERY.into()
+}
+
+/// The edit commands macOS sends as key equivalents (Cmd+C and the rest), which Chromium does not
+/// read from a key event on macOS: the page runs them on its focused frame instead.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OffscreenEditCommand {
+    Undo,
+    Redo,
+    Cut,
+    Copy,
+    Paste,
+    SelectAll,
+}
+
+/// The macOS edit command a keystroke stands for (Cmd+Z, Cmd+Shift+Z, Cmd+X/C/V/A).
+pub fn offscreen_edit_command(keystroke: &gpui::Keystroke) -> Option<OffscreenEditCommand> {
+    let modifiers = &keystroke.modifiers;
+    if !cfg!(target_os = "macos") || !modifiers.platform || modifiers.control || modifiers.alt {
+        return None;
+    }
+    Some(match (keystroke.key.as_str(), modifiers.shift) {
+        ("z", false) => OffscreenEditCommand::Undo,
+        ("z", true) => OffscreenEditCommand::Redo,
+        ("x", false) => OffscreenEditCommand::Cut,
+        ("c", false) => OffscreenEditCommand::Copy,
+        ("v", false) => OffscreenEditCommand::Paste,
+        ("a", false) => OffscreenEditCommand::SelectAll,
+        _ => return None,
+    })
+}
+
+/// The input every windowless page takes. Only `page_browser` is per page.
+pub trait OffscreenPageInput {
+    /// The page's browser, while it lives.
+    fn page_browser(&self) -> Option<cef::Browser>;
+
+    fn page_host(&self) -> Option<cef::BrowserHost> {
+        self.page_browser().and_then(|browser| browser.host())
+    }
+
+    fn mouse_move(&self, x: i32, y: i32, modifiers: u32, leave: bool) {
+        if let Some(host) = self.page_host() {
             host.send_mouse_move_event(Some(&MouseEvent { x, y, modifiers }), c_int::from(leave));
         }
     }
 
-    pub fn mouse_click(
+    fn mouse_click(
         &self,
         x: i32,
         y: i32,
@@ -77,7 +125,7 @@ impl OffscreenBrowser {
         click_count: i32,
         modifiers: u32,
     ) {
-        if let Some(host) = self.host() {
+        if let Some(host) = self.page_host() {
             let modifiers = modifiers | button.flag();
             host.send_mouse_click_event(
                 Some(&MouseEvent { x, y, modifiers }),
@@ -89,21 +137,206 @@ impl OffscreenBrowser {
     }
 
     /// `delta_x`/`delta_y` in DIPs; positive `delta_y` scrolls the page up (towards its top).
-    pub fn mouse_wheel(&self, x: i32, y: i32, delta_x: i32, delta_y: i32, modifiers: u32) {
-        if let Some(host) = self.host() {
+    /// `precise` marks a trackpad's pixel deltas, which Chromium scrolls by exactly, without
+    /// its wheel animation.
+    fn mouse_wheel(
+        &self,
+        x: i32,
+        y: i32,
+        delta_x: i32,
+        delta_y: i32,
+        modifiers: u32,
+        precise: bool,
+    ) {
+        if delta_x == 0 && delta_y == 0 {
+            return;
+        }
+        if let Some(host) = self.page_host() {
+            let modifiers = if precise {
+                modifiers | EVENTFLAG_PRECISION_SCROLLING_DELTA
+            } else {
+                modifiers
+            };
             host.send_mouse_wheel_event(Some(&MouseEvent { x, y, modifiers }), delta_x, delta_y);
         }
     }
 
-    pub fn key(&self, event: &OffscreenKey) {
-        if let Some(host) = self.host() {
+    /// The pointer left the page while a button was held over it (another window took it).
+    fn capture_lost(&self) {
+        if let Some(host) = self.page_host() {
+            host.send_capture_lost_event();
+        }
+    }
+
+    fn key(&self, event: &OffscreenKey) {
+        if let Some(host) = self.page_host() {
             host.send_key_event(Some(&event.cef()));
         }
     }
 
-    pub fn set_focus(&self, focused: bool) {
-        if let Some(host) = self.host() {
+    /// Runs a macOS edit command on the page's focused frame.
+    fn edit_command(&self, command: OffscreenEditCommand) {
+        let Some(browser) = self.page_browser() else {
+            return;
+        };
+        let Some(frame) = browser.focused_frame().or_else(|| browser.main_frame()) else {
+            return;
+        };
+        match command {
+            OffscreenEditCommand::Undo => frame.undo(),
+            OffscreenEditCommand::Redo => frame.redo(),
+            OffscreenEditCommand::Cut => frame.cut(),
+            OffscreenEditCommand::Copy => frame.copy(),
+            OffscreenEditCommand::Paste => frame.paste(),
+            OffscreenEditCommand::SelectAll => frame.select_all(),
+        }
+    }
+
+    /// An input method's text being composed (`text`, with the caret or selection at
+    /// `selection` in UTF-16 units inside it).
+    fn ime_set_composition(&self, text: &str, selection: Option<std::ops::Range<usize>>) {
+        let Some(host) = self.page_host() else {
+            return;
+        };
+        let length = text.encode_utf16().count() as u32;
+        let selection = selection.map_or(
+            cef::Range {
+                from: length,
+                to: length,
+            },
+            |range| cef::Range {
+                from: range.start as u32,
+                to: range.end as u32,
+            },
+        );
+        let underline = CompositionUnderline {
+            size: std::mem::size_of::<cef::sys::cef_composition_underline_t>(),
+            range: cef::Range {
+                from: 0,
+                to: length,
+            },
+            color: 0xFF00_0000,
+            background_color: 0,
+            thick: 0,
+            ..Default::default()
+        };
+        // An invalid replacement range (u32::MAX) replaces the current composition.
+        let replace = cef::Range {
+            from: u32::MAX,
+            to: u32::MAX,
+        };
+        host.ime_set_composition(
+            Some(&CefString::from(text)),
+            Some(&[underline]),
+            Some(&replace),
+            Some(&selection),
+        );
+    }
+
+    /// The input method's text is final.
+    fn ime_commit(&self, text: &str) {
+        let Some(host) = self.page_host() else {
+            return;
+        };
+        let replace = cef::Range {
+            from: u32::MAX,
+            to: u32::MAX,
+        };
+        host.ime_commit_text(Some(&CefString::from(text)), Some(&replace), 0);
+    }
+
+    /// The input method kept what it composed as it is (focus left, Enter in some methods).
+    fn ime_finish(&self) {
+        if let Some(host) = self.page_host() {
+            host.ime_finish_composing_text(0);
+        }
+    }
+
+    fn ime_cancel(&self) {
+        if let Some(host) = self.page_host() {
+            host.ime_cancel_composition();
+        }
+    }
+
+    fn set_focus(&self, focused: bool) {
+        if let Some(host) = self.page_host() {
             host.set_focus(c_int::from(focused));
         }
+    }
+
+    /// Files from the system dragged over the page: `paths` on enter, then moves, then a drop or
+    /// a leave.
+    fn file_drag_enter(&self, paths: &[std::path::PathBuf], x: i32, y: i32, modifiers: u32) {
+        let (Some(host), Some(mut data)) = (self.page_host(), cef::drag_data_create()) else {
+            return;
+        };
+        for path in paths {
+            let path = path.to_string_lossy();
+            data.add_file(Some(&CefString::from(path.as_ref())), None);
+        }
+        host.drag_target_drag_enter(
+            Some(&mut data),
+            Some(&MouseEvent { x, y, modifiers }),
+            every_drag_operation(),
+        );
+    }
+
+    fn file_drag_over(&self, x: i32, y: i32, modifiers: u32) {
+        if let Some(host) = self.page_host() {
+            host.drag_target_drag_over(
+                Some(&MouseEvent { x, y, modifiers }),
+                every_drag_operation(),
+            );
+        }
+    }
+
+    fn file_drag_drop(&self, x: i32, y: i32, modifiers: u32) {
+        if let Some(host) = self.page_host() {
+            host.drag_target_drop(Some(&MouseEvent { x, y, modifiers }));
+        }
+    }
+
+    fn file_drag_leave(&self) {
+        if let Some(host) = self.page_host() {
+            host.drag_target_drag_leave();
+        }
+    }
+
+    /// A drag the page started (`OffscreenView::with_drag`) moved to `x`, `y`: the page is its
+    /// own drop target.
+    fn page_drag_move(&self, view: &OffscreenView, x: i32, y: i32, modifiers: u32) {
+        let Some(host) = self.page_host() else {
+            return;
+        };
+        let event = MouseEvent { x, y, modifiers };
+        view.with_drag(|drag| {
+            let Some(drag) = drag.as_mut() else {
+                return;
+            };
+            if !drag.entered {
+                drag.entered = true;
+                host.drag_target_drag_enter(Some(&mut drag.data), Some(&event), drag.allowed);
+            }
+            host.drag_target_drag_over(Some(&event), drag.allowed);
+        });
+    }
+
+    /// The button came up: the page's drag drops at `x`, `y` and ends.
+    fn page_drag_end(&self, view: &OffscreenView, x: i32, y: i32, modifiers: u32) {
+        let Some(drag) = view.with_drag(Option::take) else {
+            return;
+        };
+        let Some(host) = self.page_host() else {
+            return;
+        };
+        let event = MouseEvent { x, y, modifiers };
+        let mut drag = drag;
+        if !drag.entered {
+            host.drag_target_drag_enter(Some(&mut drag.data), Some(&event), drag.allowed);
+            host.drag_target_drag_over(Some(&event), drag.allowed);
+        }
+        host.drag_target_drop(Some(&event));
+        host.drag_source_ended_at(x, y, drag.operation);
+        host.drag_source_system_drag_ended();
     }
 }

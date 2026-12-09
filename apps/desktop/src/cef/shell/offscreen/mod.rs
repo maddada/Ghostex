@@ -1,244 +1,60 @@
-//! Windowless (off-screen) browsers: a page Chromium draws into a pixel buffer instead of a native
-//! child view, so GPUI can draw it as an ordinary picture inside its own layout. Used for chat
-//! extension slots (app/element/offscreen_page.rs draws one, app/native_chat/chat_extension_slots.rs
-//! puts them above the chat box).
+//! Windowless (off-screen) browsers: Chromium draws a page into a frame instead of a native child
+//! view, and GPUI draws that frame as an ordinary part of its own layout, so menus, popovers and
+//! the rest of the app draw over pages like over anything else.
+//!
+//! `OffscreenView` (render_handler.rs) is what every windowless page shares with the element that
+//! draws it: its size, the frames in its `FrameSlot` (frame_slot.rs), its cursor, IME boxes and
+//! drags. Input goes in through `OffscreenPageInput` (input.rs, keys.rs). The app's pages are
+//! `CefBrowser`s (browser.rs) drawn by app/element/cef_surface.rs; chat extension slots are the
+//! `OffscreenBrowser` below, drawn by app/element/offscreen_page.rs. Both paint their frames
+//! through app/element/page_frame.rs.
 //!
 //! CDXC:Extensions 2026-12-09 DECISION:
 //! The user asked for HTML slots above the chat drawn with windowless Chromium (the decision is quoted in packages/gx-protocol/src/chat_extension.rs), so menus and popups draw over them like any other part of the chat. This reverses the 2026-10-11 "no windowless rendering" decision for these slots only: CEF's windowless rendering is switched on for the runtime (lifecycle.rs), every other page stays a windowed child view, and pictures of pages still come from windowed browsers (page_screenshot.rs).
-//!
-//! CDXC:Extensions 2026-12-09 WHY:
-//! CEF calls the render handler on its UI thread, which is the app's main thread on every OS (the external pump on Linux and Windows, CEF's own loop inside the app's run loop on macOS), but possibly inside a gpui update, so the handlers here only copy pixels into the shared frame store and hand an event to the owner's sink; the owner (the element) wakes gpui from a task. Frames are coalesced: one Frame event is outstanding until the owner calls `frame_seen`.
-//! SEE-ALSO: cef/offscreen_slot_bridge.rs (the page's host object), app/element/offscreen_page.rs.
+//! SEE-ALSO: cef/offscreen_slot_bridge.rs (a slot page's host object), docs/2026-12-09/chat-extensions/WINDOWLESS.md.
 
+mod frame_slot;
 mod input;
 mod keys;
+mod render_handler;
 
+pub(crate) use frame_slot::*;
 pub(crate) use input::*;
 pub(crate) use keys::*;
+pub(crate) use render_handler::*;
 
 use super::*;
 use crate::cef::offscreen_slot_bridge::{
     SLOT_PAGE_EXTRA_INFO_KEY, SLOT_PAGE_MESSAGE_MAX_CHARS, SLOT_PAGE_MESSAGE_NAME,
     SLOT_RECEIVE_JS_FUNCTION, SLOT_THEME_EXTRA_INFO_KEY, SLOT_THEME_MESSAGE_NAME,
 };
-use cef::{
-    ImplRenderHandler, PaintElementType, Rect, RenderHandler, ScreenInfo, WrapRenderHandler,
-    wrap_render_handler,
-};
+use cef::{PaintElementType, Rect};
 
-/// The frame rate Chromium paints a windowless page at; the owner redraws at most once per paint.
-const OFFSCREEN_FRAME_RATE: c_int = 60;
+/// The frame rate Chromium paints a windowless page at while it is on screen, and while it is not.
+pub(crate) const OFFSCREEN_FRAME_RATE: c_int = 60;
+pub(crate) const OFFSCREEN_HIDDEN_FRAME_RATE: c_int = 1;
 /// The profile slot pages use: the app UI's durable global context.
 const OFFSCREEN_PROFILE: &str = "session-chat";
 const OFFSCREEN_SCRIPT_URL: &str = "ghostex://gpui/offscreen-slot";
 
-/// What a windowless browser tells its owner. Sent from CEF callbacks, so the sink must only queue.
+/// What a slot page tells its owner. Sent from CEF callbacks, so the sink must only queue.
 #[derive(Clone, Debug)]
 pub enum OffscreenEvent {
-    /// A new frame is in the store (`OffscreenBrowser::frame`).
+    /// Something the element draws changed: a new frame, the cursor, a drag.
     Frame,
     /// The page sent a message through `ghostexSlotHost.postMessage` (its JSON text).
     Message(String),
-    /// The page wants this cursor over it.
-    Cursor(gpui::CursorStyle),
     /// The main frame finished loading.
     LoadEnd,
 }
 
 pub type OffscreenEventSink = Arc<dyn Fn(OffscreenEvent) + Send + Sync>;
 
-/// The latest picture of the page: BGRA, top row first, `width * height * 4` bytes.
-#[derive(Clone, Default)]
-pub struct OffscreenFrame {
-    pub generation: u64,
-    pub width: u32,
-    pub height: u32,
-    pub bgra: Vec<u8>,
-}
-
-#[derive(Default)]
-struct OffscreenStore {
-    /// The view's size in DIPs and the device scale the page draws at.
-    width: i32,
-    height: i32,
-    scale: f32,
-    frame: OffscreenFrame,
-    /// Where a `<select>` popup is drawn over the view, in view pixels.
-    popup: Option<Rect>,
-}
-
 struct OffscreenShared {
-    store: Mutex<OffscreenStore>,
-    frame_pending: AtomicBool,
+    view: Arc<OffscreenView>,
     sink: OffscreenEventSink,
     /// The origin the page's messages must come from (the URL it was made or last loaded with).
     origin: Mutex<Option<String>>,
-}
-
-impl OffscreenShared {
-    fn store(&self) -> std::sync::MutexGuard<'_, OffscreenStore> {
-        self.store
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-    }
-
-    fn frame_painted(&self) {
-        if !self.frame_pending.swap(true, Ordering::AcqRel) {
-            (self.sink)(OffscreenEvent::Frame);
-        }
-    }
-}
-
-fn copy_rect(
-    target: &mut [u8],
-    target_width: usize,
-    target_height: usize,
-    source: &[u8],
-    source_width: usize,
-    source_height: usize,
-    rect: &Rect,
-    offset: (i32, i32),
-) {
-    let x0 = rect.x.max(0) as usize;
-    let y0 = rect.y.max(0) as usize;
-    let x1 = ((rect.x + rect.width).max(0) as usize).min(source_width);
-    let y1 = ((rect.y + rect.height).max(0) as usize).min(source_height);
-    for y in y0..y1 {
-        let target_y = y as i32 + offset.1;
-        if target_y < 0 || target_y as usize >= target_height {
-            continue;
-        }
-        let target_x0 = x0 as i32 + offset.0;
-        let skip = (-target_x0).max(0) as usize;
-        let start_x = x0 + skip;
-        let target_start = (target_x0.max(0)) as usize;
-        if start_x >= x1 || target_start >= target_width {
-            continue;
-        }
-        let count = (x1 - start_x).min(target_width - target_start);
-        let source_offset = (y * source_width + start_x) * 4;
-        let target_offset = (target_y as usize * target_width + target_start) * 4;
-        target[target_offset..target_offset + count * 4]
-            .copy_from_slice(&source[source_offset..source_offset + count * 4]);
-    }
-}
-
-wrap_render_handler! {
-    struct GhostexOffscreenRenderHandler {
-        shared: Arc<OffscreenShared>,
-    }
-
-    impl RenderHandler {
-        fn view_rect(&self, _browser: Option<&mut cef::Browser>, rect: Option<&mut Rect>) {
-            if let Some(rect) = rect {
-                let store = self.shared.store();
-                *rect = Rect { x: 0, y: 0, width: store.width.max(1), height: store.height.max(1) };
-            }
-        }
-
-        fn screen_info(
-            &self,
-            _browser: Option<&mut cef::Browser>,
-            screen_info: Option<&mut ScreenInfo>,
-        ) -> c_int {
-            let Some(screen_info) = screen_info else {
-                return 0;
-            };
-            let store = self.shared.store();
-            let rect = Rect { x: 0, y: 0, width: store.width.max(1), height: store.height.max(1) };
-            screen_info.device_scale_factor = if store.scale > 0.0 { store.scale } else { 1.0 };
-            screen_info.depth = 24;
-            screen_info.depth_per_component = 8;
-            screen_info.rect = rect.clone();
-            screen_info.available_rect = rect;
-            1
-        }
-
-        fn on_popup_show(&self, browser: Option<&mut cef::Browser>, show: c_int) {
-            if show == 0 {
-                self.shared.store().popup = None;
-                // Paint the view again where the popup was.
-                if let Some(host) = browser.and_then(|browser| browser.host()) {
-                    host.invalidate(PaintElementType::VIEW);
-                }
-            }
-        }
-
-        fn on_popup_size(&self, _browser: Option<&mut cef::Browser>, rect: Option<&Rect>) {
-            if let Some(rect) = rect {
-                let store = &mut *self.shared.store();
-                // The popup's rect is in DIPs; the buffer is in device pixels.
-                let scale = if store.scale > 0.0 { store.scale } else { 1.0 };
-                store.popup = Some(Rect {
-                    x: (rect.x as f32 * scale).round() as i32,
-                    y: (rect.y as f32 * scale).round() as i32,
-                    width: (rect.width as f32 * scale).round() as i32,
-                    height: (rect.height as f32 * scale).round() as i32,
-                });
-            }
-        }
-
-        fn on_paint(
-            &self,
-            _browser: Option<&mut cef::Browser>,
-            type_: PaintElementType,
-            dirty_rects: Option<&[Rect]>,
-            buffer: *const u8,
-            width: c_int,
-            height: c_int,
-        ) {
-            if buffer.is_null() || width <= 0 || height <= 0 {
-                return;
-            }
-            let (width, height) = (width as usize, height as usize);
-            // SAFETY: CEF hands a `width * height * 4` BGRA buffer that lives for this call.
-            let source = unsafe { std::slice::from_raw_parts(buffer, width * height * 4) };
-            {
-                let store = &mut *self.shared.store();
-                if type_ == PaintElementType::VIEW {
-                    let frame = &mut store.frame;
-                    let same_size = frame.width as usize == width && frame.height as usize == height;
-                    match dirty_rects.filter(|_| same_size) {
-                        Some(rects) if !rects.is_empty() => {
-                            for rect in rects {
-                                copy_rect(&mut frame.bgra, width, height, source, width, height, rect, (0, 0));
-                            }
-                        }
-                        _ => {
-                            frame.bgra.clear();
-                            frame.bgra.extend_from_slice(source);
-                            frame.width = width as u32;
-                            frame.height = height as u32;
-                        }
-                    }
-                } else {
-                    // A `<select>` popup: drawn over the view where `on_popup_size` put it, clipped to
-                    // the view (a list longer than the slot is cut off).
-                    let Some(popup) = store.popup.clone() else {
-                        return;
-                    };
-                    let frame = &mut store.frame;
-                    let (frame_width, frame_height) = (frame.width as usize, frame.height as usize);
-                    if frame.bgra.len() != frame_width * frame_height * 4 {
-                        return;
-                    }
-                    let whole = Rect { x: 0, y: 0, width: width as i32, height: height as i32 };
-                    copy_rect(
-                        &mut frame.bgra,
-                        frame_width,
-                        frame_height,
-                        source,
-                        width,
-                        height,
-                        &whole,
-                        (popup.x, popup.y),
-                    );
-                }
-                store.frame.generation += 1;
-            }
-            self.shared.frame_painted();
-        }
-    }
 }
 
 wrap_display_handler! {
@@ -254,7 +70,7 @@ wrap_display_handler! {
             type_: cef::CursorType,
             _custom_cursor_info: Option<&cef::CursorInfo>,
         ) -> c_int {
-            (self.shared.sink)(OffscreenEvent::Cursor(cursor_style_for(type_)));
+            self.shared.view.set_cursor(cursor_style_for(type_));
             1
         }
     }
@@ -350,7 +166,7 @@ wrap_load_handler! {
 wrap_client! {
     struct GhostexOffscreenClient {
         shared: Arc<OffscreenShared>,
-        render_handler: RenderHandler,
+        render_handler: cef::RenderHandler,
         display_handler: DisplayHandler,
         life_span_handler: LifeSpanHandler,
         context_menu_handler: ContextMenuHandler,
@@ -359,7 +175,7 @@ wrap_client! {
     }
 
     impl Client {
-        fn render_handler(&self) -> Option<RenderHandler> {
+        fn render_handler(&self) -> Option<cef::RenderHandler> {
             Some(self.render_handler.clone())
         }
 
@@ -433,31 +249,6 @@ wrap_client! {
     }
 }
 
-fn cursor_style_for(cursor: cef::CursorType) -> gpui::CursorStyle {
-    use cef::CursorType as C;
-    use gpui::CursorStyle as S;
-    match cursor {
-        C::HAND => S::PointingHand,
-        C::IBEAM => S::IBeam,
-        C::VERTICALTEXT => S::IBeamCursorForVerticalLayout,
-        C::CROSS | C::CELL => S::Crosshair,
-        C::MOVE | C::MIDDLEPANNING => S::ClosedHand,
-        C::EASTRESIZE | C::WESTRESIZE | C::EASTWESTRESIZE | C::COLUMNRESIZE => S::ResizeLeftRight,
-        C::NORTHRESIZE | C::SOUTHRESIZE | C::NORTHSOUTHRESIZE | C::ROWRESIZE => S::ResizeUpDown,
-        C::NORTHEASTRESIZE | C::SOUTHWESTRESIZE | C::NORTHEASTSOUTHWESTRESIZE => {
-            S::ResizeUpRightDownLeft
-        }
-        C::NORTHWESTRESIZE | C::SOUTHEASTRESIZE | C::NORTHWESTSOUTHEASTRESIZE => {
-            S::ResizeUpLeftDownRight
-        }
-        C::NOTALLOWED | C::NODROP => S::OperationNotAllowed,
-        C::COPY => S::DragCopy,
-        C::ALIAS => S::DragLink,
-        C::CONTEXTMENU => S::ContextualMenu,
-        _ => S::Arrow,
-    }
-}
-
 /// A windowless page. Dropping it closes the browser.
 pub struct OffscreenBrowser {
     browser: cef::Browser,
@@ -481,20 +272,18 @@ impl OffscreenBrowser {
         if !context_initialized() {
             return Err("The browser component is not running yet.".to_string());
         }
+        let view = OffscreenView::new(width, height, scale);
+        let frame_sink = sink.clone();
+        view.frames()
+            .set_waker(Arc::new(move || frame_sink(OffscreenEvent::Frame)));
         let shared = Arc::new(OffscreenShared {
-            store: Mutex::new(OffscreenStore {
-                width: width.max(1),
-                height: height.max(1),
-                scale,
-                ..Default::default()
-            }),
-            frame_pending: AtomicBool::new(false),
+            view: view.clone(),
             sink,
             origin: Mutex::new(cef_normalized_origin(url)),
         });
         let mut client = GhostexOffscreenClient::new(
             shared.clone(),
-            GhostexOffscreenRenderHandler::new(shared.clone()),
+            view.render_handler(),
             GhostexOffscreenDisplayHandler::new(shared.clone()),
             GhostexOffscreenLifeSpanHandler::new(),
             GhostexOffscreenContextMenuHandler::new(),
@@ -504,7 +293,7 @@ impl OffscreenBrowser {
         // SAFETY: a null parent handle (a pointer or a window id, per OS) means "no parent window";
         // CEF then uses the main screen for monitor information.
         let no_parent: cef::sys::cef_window_handle_t = unsafe { std::mem::zeroed() };
-        let window_info = WindowInfo::default().set_as_windowless(no_parent);
+        let window_info = windowless_window_info(no_parent);
         let browser_settings = BrowserSettings {
             windowless_frame_rate: OFFSCREEN_FRAME_RATE,
             background_color: background,
@@ -539,29 +328,14 @@ impl OffscreenBrowser {
         self.browser.host()
     }
 
-    /// The latest frame when it is newer than `seen` (a generation).
-    pub fn frame_since(&self, seen: u64) -> Option<OffscreenFrame> {
-        let store = self.shared.store();
-        (store.frame.generation != seen && !store.frame.bgra.is_empty())
-            .then(|| store.frame.clone())
-    }
-
-    /// The owner drew (or will draw) the latest frame: the next paint sends a new Frame event.
-    pub fn frame_seen(&self) {
-        self.shared.frame_pending.store(false, Ordering::Release);
+    /// The page's shared state: its frames, cursor and drag.
+    pub fn view(&self) -> &Arc<OffscreenView> {
+        &self.shared.view
     }
 
     /// The element's size in DIPs and the window's scale; Chromium paints again at the new size.
-    pub fn resize(&self, width: i32, height: i32, scale: f32) {
-        let (resized, rescaled) = {
-            let store = &mut *self.shared.store();
-            let resized = store.width != width.max(1) || store.height != height.max(1);
-            let rescaled = (store.scale - scale).abs() > f32::EPSILON;
-            store.width = width.max(1);
-            store.height = height.max(1);
-            store.scale = scale;
-            (resized, rescaled)
-        };
+    pub fn resize(&self, width: i32, height: i32, scale: f32, screen: (i32, i32)) {
+        let (resized, rescaled) = self.shared.view.set_geometry(width, height, scale, screen);
         let Some(host) = self.host() else {
             return;
         };
@@ -615,6 +389,12 @@ impl OffscreenBrowser {
             frame.send_process_message(ProcessId::RENDERER, Some(&mut message));
         }
         self.post_to_page(&format!(r#"{{"type":"theme","theme":{theme_json}}}"#));
+    }
+}
+
+impl OffscreenPageInput for OffscreenBrowser {
+    fn page_browser(&self) -> Option<cef::Browser> {
+        Some(self.browser.clone())
     }
 }
 
