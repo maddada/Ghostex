@@ -10,9 +10,3 @@ pub(crate) use clip_above::*;
 pub(crate) use count_badge::*;
 #[allow(unused_imports)]
 pub(crate) use work_area_frame::*;
-
-/// The desktop's page cover marker (element/page_cover.rs); the browser has no native pages to step
-/// aside, so it marks nothing.
-pub(crate) fn page_cover() -> impl gpui::IntoElement {
-    gpui::Empty
-}
