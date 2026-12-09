@@ -104,6 +104,12 @@ impl PresentationStore {
             .filter(|panels| !panels.0.is_empty());
         summary.side_state.extension_panels = side.extension_panels != panels;
         side.extension_panels = panels;
+        let chat_extensions = snapshot
+            .chat_extensions
+            .take()
+            .filter(|extensions| !extensions.0.is_empty());
+        summary.side_state.chat_extensions = side.chat_extensions != chat_extensions;
+        side.chat_extensions = chat_extensions;
 
         let mut next = LoadedPresentation::from_snapshot(server_id.to_string(), snapshot);
         match &entry.state {
@@ -384,6 +390,11 @@ impl PresentationStore {
                 let state = (!state.0.is_empty()).then_some(state);
                 summary.side_state.extension_panels = side.extension_panels != state;
                 side.extension_panels = state;
+            }
+            SideStateUpdate::ChatExtensions(state) => {
+                let state = (!state.0.is_empty()).then_some(state);
+                summary.side_state.chat_extensions = side.chat_extensions != state;
+                side.chat_extensions = state;
             }
         }
         summary

@@ -248,6 +248,7 @@ impl MachinePresentation {
             sidebar_workspaces: self.side_state().workspaces.clone(),
             custom_session_tags: self.side_state().custom_session_tags.clone(),
             extension_panels: self.side_state().extension_panels.clone(),
+            chat_extensions: self.side_state().chat_extensions.clone(),
         })
     }
 }

@@ -53,6 +53,10 @@ pub struct PresentationSnapshot {
     /// (`ExtensionPanels`), so a panel this client cannot read never fails the snapshot.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extension_panels: Option<crate::extension_panel::ExtensionPanels>,
+    /// Every enabled script extension's chat actions and slots (`chatExtensions`). Absent while
+    /// none is on and on an older daemon; read entry by entry (`ChatExtensions`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat_extensions: Option<crate::chat_extension::ChatExtensions>,
 }
 
 impl PresentationSnapshot {
