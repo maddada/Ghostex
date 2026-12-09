@@ -27,7 +27,8 @@ pub(crate) struct SpaceDragPreview {
 const SPACE_LOGO_SIZE: f32 = 20.0;
 
 /// What a Space tile shows: its uploaded logo in its own colours (CDXC:Spaces 2026-12-07 in
-/// gx-protocol side_state.rs `is_space_logo`), or its icon in the Space's colour.
+/// gx-protocol side_state.rs `is_space_logo`), a square of the Space's colour for Color only
+/// (gx-protocol `SPACE_COLOR_TILE_ICON`), or its icon in the Space's colour.
 pub(crate) fn space_tile_mark(
     icon: &str,
     logo: Option<&str>,
@@ -39,6 +40,14 @@ pub(crate) fn space_tile_mark(
         return gpui::img(image)
             .size(px(SPACE_LOGO_SIZE * scale))
             .rounded(px(4.0 * scale))
+            .opacity(opacity)
+            .into_any_element();
+    }
+    if icon == ghostex_gx_protocol::SPACE_COLOR_TILE_ICON {
+        return div()
+            .size(px(SPACE_LOGO_SIZE * scale))
+            .rounded(px(5.0 * scale))
+            .bg(color)
             .opacity(opacity)
             .into_any_element();
     }

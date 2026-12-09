@@ -1461,6 +1461,13 @@ button or a Space icon and choosing New Space, or from the More menu when
 Spaces overflow. To switch to the next or previous Space, swipe sideways over
 the sidebar list with the trackpad, or drag sideways with the mouse on an
 empty part of the list (below the last project or between projects).
+Each Space has a name, an icon and a colour; change them with Edit Space in the
+Space's right-click menu. Pick Color only at the top of the icon list to drop the
+icon and fill the Space's tile with its colour, or use Upload logo to show a
+picture (a company logo, say) in the tile instead; Remove logo goes back to the
+icon. The selected Space's colour tints the sidebar, the top of the window and
+the selected rows (not for a grey Space); turn that off with Tint the app with
+the Space's colour in Settings > Sidebar (`sidebarSpaceTint`).
 To jump straight to a Space, press Ctrl+1 to 9 on a Mac (Cmd+Option+Shift+1 to 9
 still works there too) or Ctrl+Alt+1 to 9 on Windows and Linux, for the
 first to ninth Space in the order the Space row shows them; rebind them under
