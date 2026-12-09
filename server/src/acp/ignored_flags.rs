@@ -26,13 +26,21 @@ pub(crate) const ACTION_NEVER_SHOW: &str = "neverShowIgnoredFlags";
 const METADATA_KEY: &str = "nativeIgnoredFlagsDismissed";
 
 /// The skipped flags a session's saved list still names: a bypass flag Native now reads as Full
-/// permissions (`spec::full_access_flag_width`) and Claude's `--add-dir` with its folders are
-/// left out. `None` when nothing is left.
+/// permissions (`spec::full_access_flag_width`), Claude's `--add-dir` with its folders and its
+/// `CLAUDE_CONFIG_DIR=...` are left out. `None` when nothing is left.
 pub(crate) fn still_ignored(family: &str, saved: &str) -> Option<String> {
     let tokens: Vec<&str> = saved.split_whitespace().collect();
     let mut kept = Vec::new();
     let mut i = 0;
     while i < tokens.len() {
+        // Claude's `CLAUDE_CONFIG_DIR` is honored since 2026-12-09 (claude_config_dir.rs).
+        if tokens[i]
+            .strip_suffix("=...")
+            .is_some_and(|name| super::claude_config_dir::is_honored_variable(family, name))
+        {
+            i += 1;
+            continue;
+        }
         // Claude's `--add-dir` is honored too since 2026-11-29 (claude_add_dirs.rs).
         let add_dir = if family == "claude" {
             super::claude_add_dirs::flag_width(&tokens, i)

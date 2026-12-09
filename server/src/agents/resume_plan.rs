@@ -9,7 +9,7 @@ mod hermes_profile;
 #[cfg(windows)]
 mod windows;
 use super::*;
-pub(super) use claude_add_dirs::session_claude_add_dirs;
+pub(super) use claude_add_dirs::{session_claude_add_dirs, session_claude_config_dir};
 #[cfg(not(windows))]
 use claude_background::build_claude_attach_or_resume_command;
 pub(crate) use empryo_wake::seed_empryo_wake_session;
@@ -773,6 +773,12 @@ pub(crate) fn to_agent_resume_input(
                         })
                         .flatten(),
                     claude_add_dirs: claude_add_dirs::owner_claude_add_dirs(
+                        fam,
+                        &agent_config,
+                        &launch_settings,
+                        &runtime_settings,
+                    ),
+                    claude_config_dir: claude_add_dirs::owner_claude_config_dir(
                         fam,
                         &agent_config,
                         &launch_settings,

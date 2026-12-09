@@ -30,6 +30,7 @@ mod child_lifetime;
 pub(crate) mod claude_add_dirs;
 mod claude_ask_rules;
 pub(crate) mod claude_chrome;
+pub(crate) mod claude_config_dir;
 mod claude_flagged;
 mod claude_removal;
 pub mod claude_session_start_hook;

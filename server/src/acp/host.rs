@@ -267,6 +267,14 @@ fn parse_args(args: &[String]) -> Result<HostArgs, String> {
                     profile.claude_add_dirs.push(folder.to_string());
                 }
             }
+            "--claude-config-dir" => {
+                i += 1;
+                profile.claude_config_dir = args
+                    .get(i)
+                    .map(|s| s.trim())
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string);
+            }
             "--custom-agent" => {
                 i += 1;
                 if let Some(id) = args
@@ -2315,6 +2323,15 @@ pub fn run(args: &[String]) -> i32 {
         );
         return 2;
     };
+    // The owner's Claude profile folder is this host's too, so its transcript, resume and task
+    // lookups read that profile (claude_config_dir.rs). Set before any thread starts.
+    if parsed.profile.account_wrapper.is_none() && parsed.profile.hub_id.is_none() {
+        if let Some((key, folder)) =
+            super::claude_config_dir::launch_env(&parsed.family, &parsed.profile, &[])
+        {
+            std::env::set_var(key, folder);
+        }
+    }
     let gx_paths = crate::paths::get_gxserver_paths(None);
     let _host_lock = match super::host_lock::acquire_for_current_session(&gx_paths) {
         super::host_lock::AcquireResult::NotApplicable => None,

@@ -1012,6 +1012,10 @@ pub(crate) fn create_agent_session_params_for_project(
                                 fam,
                                 owner_notice_command.as_deref(),
                             ),
+                            claude_config_dir: crate::acp::claude_config_dir::from_owner_command(
+                                fam,
+                                owner_notice_command.as_deref(),
+                            ),
                             custom_agent,
                         };
                         let acp_cmd = crate::acp::spec::build_acp_host_launch_command_with_profile(

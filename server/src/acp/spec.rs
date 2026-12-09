@@ -314,9 +314,10 @@ pub struct AcpAccountWrapper {
 /// Server-generated structured launch profile for `ghostex acp-host`. Native launches of the
 /// built-in agents build the agent subprocess argv from these Ghostex-owned fields and Ghostex's
 /// own settings, not from flags or leading env vars in a user- or agent-supplied command string.
-/// Three things are read out of the owner's saved command, by name and nothing else: a bypass
+/// Four things are read out of the owner's saved command, by name and nothing else: a bypass
 /// flag as the Full permissions choice (`owner_command_requests_full_access`), Claude's
-/// `--add-dir` folders (`claude_add_dirs`, acp/claude_add_dirs.rs) and Kiro's `--agent`
+/// `--add-dir` folders (`claude_add_dirs`, acp/claude_add_dirs.rs), Claude's leading
+/// `CLAUDE_CONFIG_DIR=` (`claude_config_dir`, acp/claude_config_dir.rs) and Kiro's `--agent`
 /// (`kiro_agent`). A saved local ACP agent (`acp-<id>`) is the exception: its whole command,
 /// variables included, is the agent, run from the ACP store (acp/local_command.rs). Only the
 /// user's own devices can save any of these (`approval::command_widens_agent_reach`,
@@ -340,6 +341,9 @@ pub struct AcpLaunchProfile {
     pub kiro_agent: Option<String>,
     /// The folders `--add-dir` names in the owner's Claude command, as typed (claude_add_dirs.rs).
     pub claude_add_dirs: Vec<String>,
+    /// The `CLAUDE_CONFIG_DIR` in front of the owner's Claude command, as typed
+    /// (claude_config_dir.rs).
+    pub claude_config_dir: Option<String>,
     /// The custom agent whose own saved Command the host runs (acp/custom_command.rs).
     pub custom_agent: Option<String>,
 }
@@ -527,6 +531,15 @@ fn build_acp_host_launch_command_for_platform(
     if family == "claude" {
         for folder in &profile.claude_add_dirs {
             parts.push("--add-dir".to_string());
+            parts.push(quote_acp_launch_arg(folder, windows));
+        }
+        if let Some(folder) = profile
+            .claude_config_dir
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            parts.push("--claude-config-dir".to_string());
             parts.push(quote_acp_launch_arg(folder, windows));
         }
     }
@@ -981,7 +994,12 @@ pub(crate) fn ignored_owner_command_tokens(
     };
     let tokens = tokenize_cli_command(raw);
     let (envs, base_tokens) = split_leading_env_assignments(tokens);
-    let mut ignored: Vec<String> = envs.into_iter().map(|(k, _)| format!("{k}=...")).collect();
+    // Claude's `CLAUDE_CONFIG_DIR` is honored as the chat's profile folder (claude_config_dir.rs).
+    let mut ignored: Vec<String> = envs
+        .into_iter()
+        .filter(|(k, _)| !super::claude_config_dir::is_honored_variable(family, k))
+        .map(|(k, _)| format!("{k}=..."))
+        .collect();
     let Some(first) = base_tokens.first() else {
         return ignored;
     };
@@ -1233,6 +1251,11 @@ pub fn build_acp_server_argv(
                 }
             }
         }
+        envs.extend(super::claude_config_dir::launch_env(
+            spec.family,
+            profile,
+            &envs,
+        ));
     }
 
     if let Some(wrapper) = wrapper {
@@ -1548,6 +1571,11 @@ pub fn build_cli_switch_argv_with_options(
                 }
             }
         }
+        envs.extend(super::claude_config_dir::launch_env(
+            spec.family,
+            profile,
+            &envs,
+        ));
     }
 
     let mut inner_args: Vec<String> = Vec::new();

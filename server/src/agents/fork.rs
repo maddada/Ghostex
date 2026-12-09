@@ -335,6 +335,10 @@ fn acp_profile_from_plan(plan: &Value, fam: &str) -> crate::acp::spec::AcpLaunch
                     .collect()
             })
             .unwrap_or_default(),
+        claude_config_dir: (fam == "claude")
+            .then(|| plan.get("acpClaudeConfigDir").and_then(Value::as_str))
+            .flatten()
+            .map(str::to_string),
         custom_agent: plan
             .get("acpCustomAgent")
             .and_then(Value::as_str)
@@ -558,6 +562,7 @@ pub(crate) fn build_agent_fork_plan(
             hermes_profile: None,
             kiro_agent: None,
             claude_add_dirs: super::resume_plan::session_claude_add_dirs(project, session, fam),
+            claude_config_dir: super::resume_plan::session_claude_config_dir(project, session, fam),
             custom_agent: read_text_value(session, "agentId").and_then(|agent_id| {
                 super::launch_plan::native_custom_agent(project, &agent_id, fam)
             }),
@@ -769,6 +774,7 @@ pub(crate) fn build_agent_fork_plan(
                 json!(profile.claude_add_dirs),
             );
         }
+        insert_optional_string(&mut plan, "acpClaudeConfigDir", profile.claude_config_dir);
         insert_optional_string(&mut plan, "acpCustomAgent", profile.custom_agent);
     }
     if let Some(command) = primary_command {
