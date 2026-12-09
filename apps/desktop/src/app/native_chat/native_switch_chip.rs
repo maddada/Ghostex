@@ -132,7 +132,7 @@ impl NativeChatView {
                     )
                 })
                 .when(!queued, |chip| {
-                    let info = ghostex_gx_chat_core::extras::native_switch::SWITCH_TO_NATIVE_INFO;
+                    let info = ghostex_gx_chat_core::extras::native_switch::SWITCH_MODES_INFO;
                     chip.child(
                         div()
                             .id("chat-native-switch-chip-info")
@@ -154,14 +154,7 @@ impl NativeChatView {
                                 cx.stop_propagation();
                             })
                             .on_click(|_, _, cx| cx.stop_propagation())
-                            .tooltip(move |window, cx| {
-                                crate::app::native_sidebar::tooltips::compact_card_tooltip(
-                                    info.to_owned(),
-                                    280.0,
-                                    window,
-                                    cx,
-                                )
-                            }),
+                            .tooltip(|window, cx| switch_modes_card(window, cx)),
                     )
                 })
                 .child(
@@ -230,4 +223,143 @@ impl NativeChatView {
                 .into_any_element(),
         )
     }
+}
+
+/// Width of the modes card, its padding included.
+const SWITCH_MODES_CARD_WIDTH: f32 = 290.0;
+/// Width of the modes card's panel beside the chat menu.
+pub(crate) const SWITCH_MODES_PANEL_WIDTH: f32 = 290.0;
+/// The card's own side padding plus a line's icon and gap: what a line's text loses of the width.
+pub(crate) const SWITCH_MODES_TEXT_INSET: f32 = 2.0 * BODY_PAD + ICON_BOX + ICON_GAP;
+const BODY_PAD: f32 = 6.0;
+const ICON_BOX: f32 = 20.0;
+const ICON_GAP: f32 = 8.0;
+const TITLE_LINE: f32 = 17.0;
+const TEXT_LINE: f32 = 16.0;
+const TEXT_SIZE: f32 = 12.0;
+const LINE_GAP: f32 = 8.0;
+const FOOTER_LINE: f32 = 15.0;
+
+/// The modes card's lines: an icon row per mode saying who it is for, then "Same conversation
+/// either way." (CDXC:AgentProviders 2026-12-09 in gx-chat-core extras/native_switch.rs; the
+/// phone's words are apps/mobile/app/src/chat/native/composer/switchInfo.ts). Drawn in the
+/// chip's tooltip and in the panel beside the chat menu.
+pub(crate) fn switch_modes_body(
+    foreground: gpui::Hsla,
+    secondary: gpui::Hsla,
+    scale: f32,
+) -> gpui::Div {
+    use ghostex_gx_chat_core::extras::native_switch::{
+        SWITCH_MODES_FOOTER, SWITCH_MODES_NATIVE, SWITCH_MODES_TERMINAL,
+    };
+    let s = scale;
+    let mode = |icon: &'static str, tint: u32, title: &'static str, text: &'static str| {
+        div()
+            .flex()
+            .items_start()
+            .gap(px(ICON_GAP * s))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .size(px(ICON_BOX * s))
+                    .rounded(px(5.0 * s))
+                    .bg(foreground.opacity(0.08))
+                    .child(
+                        svg()
+                            .path(icon)
+                            .size(px(13.0 * s))
+                            .text_color(gpui::Hsla::from(gpui::rgb(tint))),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .text_size(px(12.5 * s))
+                            .line_height(px(TITLE_LINE * s))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(foreground)
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(TEXT_SIZE * s))
+                            .line_height(px(TEXT_LINE * s))
+                            .text_color(secondary)
+                            .child(text),
+                    ),
+            )
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(LINE_GAP * s))
+        .px(px(BODY_PAD * s))
+        .py(px(BODY_PAD * s))
+        .child(mode(
+            "titlebar/bolt.svg",
+            0xf2c14e,
+            "Native",
+            SWITCH_MODES_NATIVE,
+        ))
+        .child(mode(
+            "titlebar/terminal-2.svg",
+            0x9ab4ff,
+            "Terminal-based",
+            SWITCH_MODES_TERMINAL,
+        ))
+        .child(
+            div()
+                .text_size(px(11.5 * s))
+                .line_height(px(FOOTER_LINE * s))
+                .text_color(secondary)
+                .child(SWITCH_MODES_FOOTER),
+        )
+}
+
+/// The height [`switch_modes_body`] takes at scale 1 when its text may be `text_room` wide.
+pub(crate) fn switch_modes_body_height(window: &gpui::Window, font: String, text_room: f32) -> f32 {
+    use ghostex_gx_chat_core::extras::native_switch::{SWITCH_MODES_NATIVE, SWITCH_MODES_TERMINAL};
+    let lines = |text: &str| {
+        let run = gpui::TextRun {
+            len: text.len(),
+            font: gpui::font(font.clone()),
+            ..Default::default()
+        };
+        let width = f32::from(
+            window
+                .text_system()
+                .shape_line(text.to_owned().into(), px(TEXT_SIZE), &[run], None)
+                .width,
+        );
+        // A word that does not fit moves whole to the next line, so leave a little slack.
+        (width / (text_room * 0.92).max(1.0)).ceil().max(1.0)
+    };
+    2.0 * BODY_PAD
+        + 2.0 * TITLE_LINE
+        + TEXT_LINE * (lines(SWITCH_MODES_NATIVE) + lines(SWITCH_MODES_TERMINAL))
+        + 2.0 * LINE_GAP
+        + FOOTER_LINE
+}
+
+/// The card behind the (i) of the Switch to Native chip: [`switch_modes_body`] in the app's
+/// frosted tooltip bubble.
+pub(crate) fn switch_modes_card(window: &mut gpui::Window, cx: &mut gpui::App) -> gpui::AnyView {
+    crate::app::native_sidebar::tooltips::frosted_element_tooltip(
+        move |ink, _, _| {
+            switch_modes_body(ink.foreground, ink.secondary, 1.0)
+                .px_0()
+                .py_0()
+        },
+        SWITCH_MODES_CARD_WIDTH,
+        window,
+        cx,
+    )
 }

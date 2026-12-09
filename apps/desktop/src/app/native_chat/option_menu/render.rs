@@ -5,6 +5,7 @@ use gpui::{
     Context, InteractiveElement as _, IntoElement, ParentElement as _, Render,
     StatefulInteractiveElement as _, Styled as _, Window, div, px, svg,
 };
+use gpui_component::ElementExt as _;
 
 /// The diameter of a row's count badge, unscaled.
 pub(super) const BADGE_SIZE: f32 = 14.0;
@@ -580,6 +581,14 @@ impl Render for ChatOptionMenuPanel {
                 body = body.child(self.render_pill_menu(&row["pillMenu"], window, cx));
                 continue;
             }
+            if row["switchModesCard"].is_object() {
+                body = body.child(super::super::native_switch_chip::switch_modes_body(
+                    foreground.into(),
+                    gpui::Hsla::from(foreground).opacity(0.62),
+                    scale,
+                ));
+                continue;
+            }
             if row["accounts"].is_object() {
                 body = body.child(self.render_accounts(&row["accounts"], cx));
                 continue;
@@ -842,9 +851,13 @@ impl Render for ChatOptionMenuPanel {
             // app's card tooltip on hover. A press on it stays on it, so the row does not run
             // (CDXC:AgentProviders 2026-11-26 in gx-chat-core extras/native_switch.rs).
             if let Some(info) = row["info"].as_str().map(str::to_owned) {
+                let modes_card = row["infoCard"] == "switchModes";
+                let info_bounds = std::rc::Rc::new(std::cell::Cell::new(gpui::Bounds::default()));
+                let info_bounds_writer = info_bounds.clone();
                 item = item.child(
                     div()
                         .id(format!("option-menu-row-info-{index}"))
+                        .on_prepaint(move |bounds, _, _| info_bounds_writer.set(bounds))
                         .role(gpui::Role::Button)
                         .aria_label(info.replace('\n', " "))
                         .flex_shrink_0()
@@ -860,13 +873,30 @@ impl Render for ChatOptionMenuPanel {
                         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_mouse_up(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(|_, _, cx| cx.stop_propagation())
-                        .tooltip(move |window, cx| {
-                            crate::app::native_sidebar::tooltips::compact_card_tooltip(
-                                info.clone(),
-                                280.0,
-                                window,
-                                cx,
-                            )
+                        .when(!modes_card, |button| {
+                            button.tooltip(move |window, cx| {
+                                crate::app::native_sidebar::tooltips::compact_card_tooltip(
+                                    info.clone(),
+                                    280.0,
+                                    window,
+                                    cx,
+                                )
+                            })
+                        })
+                        // The modes card opens beside the menu as its own small panel, so it
+                        // covers none of the menu's rows (CDXC:AgentProviders 2026-12-09 in
+                        // gx-chat-core extras/native_switch.rs).
+                        .when(modes_card, |button| {
+                            button.on_hover(cx.listener(
+                                move |panel, hovered: &bool, window, cx| {
+                                    panel.hover_switch_modes(
+                                        *hovered,
+                                        info_bounds.get(),
+                                        window,
+                                        cx,
+                                    );
+                                },
+                            ))
                         }),
                 );
             }

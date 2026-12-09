@@ -25,15 +25,22 @@ use crate::state::ChatState;
 
 /*
 CDXC:AgentProviders 2026-11-26 DECISION:
-User: "put a i icon next to switch to terminal based and switch to native chat to explain wtf this is. say we're going to remove switching to terminal based later". Every Switch to Terminal-based and Switch to Native row (the chat's `•••` menu on the computer, the web and the phone) and the Switch to Native chip carry an (i) whose hover (a tap on the phone) shows one of these; a click on the (i) never switches. The first line is the card's heading. The facts behind the words: Native is gxserver's ACP host, so Ghostex talks to the agent directly (the chip's old tooltip, "faster replies and live approvals"); Terminal-based runs the agent's own CLI in a terminal Ghostex reads; either switch resumes the same session (`claude --resume <id>`, the driver docs in server/src/acp), and the chat view stays in both. The phone keeps the same words in apps/mobile/app/src/chat/native/composer/switchInfo.ts.
-CDXC:AgentProviders 2026-11-26 DECISION:
-User (GitHub #773, "keep supported"): Terminal-based mode stays a supported choice, so neither card says it will be removed any more. Terminal-based is described plainly as the agent's own app in a terminal, with instant switching between Chat and Terminal; Native stays the default. Supersedes the "will be removed in a later version" line above.
+User: "put a i icon next to switch to terminal based and switch to native chat to explain wtf this is". Every Switch to Terminal-based and Switch to Native row (the chat's `•••` menu on the computer, the web and the phone) and the Switch to Native chip carry an (i) whose hover (a tap on the phone) shows the modes card; a click on the (i) never switches. Terminal-based stays a supported choice (GitHub #773, "keep supported"), so the card never says it will be removed.
+CDXC:AgentProviders 2026-12-09 DECISION:
+User (W166, options pages Q1066 "C icons" and Q1067 "C best for", "just change 'so it's the steadiest' -> 'so it's more stable'"): one card for both (i)s, an icon row per mode saying who it is for, then "Same conversation either way." The user on the facts: "native isn't faster. it's basically using ACP/SDK while terminal uses the actual cli of each tool wrapped with a chat interface (so it's less stable but more configurable and it's better if they prefer terminal)". Never call Native faster or say it alone has live approvals. Supersedes the "Native and Terminal-based" heading with "faster replies and live approvals". The phone keeps the same words in apps/mobile/app/src/chat/native/composer/switchInfo.ts.
 */
-/// The (i) beside Switch to Terminal-based.
-pub const SWITCH_TO_TERMINAL_BASED_INFO: &str = "Native and Terminal-based\nNative: Ghostex talks to this agent directly, for faster replies and live approvals.\nTerminal-based: the agent's own app runs in a terminal instead, with instant switching between Chat and Terminal. The conversation stays the same.";
+/// The modes card's Native line.
+pub const SWITCH_MODES_NATIVE: &str =
+    "Best for most people. Ghostex talks to the agent directly, so it's more stable.";
+/// The modes card's Terminal-based line.
+pub const SWITCH_MODES_TERMINAL: &str =
+    "Best if you prefer the terminal. Runs the agent's own CLI, with all its options.";
+/// The modes card's last line.
+pub const SWITCH_MODES_FOOTER: &str = "Same conversation either way.";
 
-/// The (i) beside Switch to Native.
-pub const SWITCH_TO_NATIVE_INFO: &str = "Native and Terminal-based\nNative: Ghostex talks to this agent directly, for faster replies and live approvals. The conversation stays the same.\nTerminal-based: the agent's own app runs in a terminal, with instant switching between Chat and Terminal.";
+/// The modes card as plain text (screen readers, and a row's `info`): the (i) beside Switch to
+/// Terminal-based, Switch to Native and the Switch to Native chip.
+pub const SWITCH_MODES_INFO: &str = "Native: Best for most people. Ghostex talks to the agent directly, so it's more stable.\nTerminal-based: Best if you prefer the terminal. Runs the agent's own CLI, with all its options.\nSame conversation either way.";
 
 /// Whether this Native chat offers no way to Terminal-based: the host's Experience is on Regular
 /// (`ComposerRowSettings::switch_to_terminal_based`, CDXC:Experience 2026-12-03 in

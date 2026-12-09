@@ -135,6 +135,8 @@ pub(super) struct ChatOptionMenuPanel {
     /// The row that asks "Are you sure?" in its own place (`confirm`) after its first press, and
     /// when (gx-core confirm_in_place.rs).
     pub(super) armed: Option<(usize, web_time::Instant)>,
+    /// The (i)'s modes card is open beside this menu (`hover_switch_modes`).
+    pub(super) switch_modes_open: bool,
     was_active: bool,
     _activation: Subscription,
     _press: Subscription,
@@ -980,6 +982,7 @@ impl ChatOptionMenu {
                                 card_radius,
                                 opens_animated: fade_in,
                                 armed: None,
+                                switch_modes_open: false,
                                 was_active: window.is_window_active(),
                                 _activation: activation,
                                 _press: press,

@@ -412,7 +412,8 @@ impl NativeChatView {
         Some(json!({
             "label": "Switch to Native",
             "iconPath": "titlebar/bolt.svg",
-            "info": ghostex_gx_chat_core::extras::native_switch::SWITCH_TO_NATIVE_INFO,
+            "info": ghostex_gx_chat_core::extras::native_switch::SWITCH_MODES_INFO,
+            "infoCard": "switchModes",
             "command": {
                 "type": "host",
                 "action": "switchToNative",
@@ -452,9 +453,9 @@ impl NativeChatView {
                 };
                 let mut row = json!({"label":label,"iconPath":icon,"command":{"type":"composerHost","action":action}});
                 if id == "terminal" && self.snapshot["nonCliMode"] == true {
-                    row["info"] = json!(
-                        ghostex_gx_chat_core::extras::native_switch::SWITCH_TO_TERMINAL_BASED_INFO
-                    );
+                    row["info"] =
+                        json!(ghostex_gx_chat_core::extras::native_switch::SWITCH_MODES_INFO);
+                    row["infoCard"] = json!("switchModes");
                 }
                 if id == "maximize" {
                     row["hotkeyAction"] = json!("toggleChatComposerMaximized");
@@ -765,12 +766,12 @@ impl NativeChatView {
                 "type": "sidebarMenuCommand",
                 "command": action.command["command"],
             })));
-        } else if action.command["type"] == "host" {
         } else if action.command["type"] == super::page_card::PAGE_CARD_HOST_COMMAND {
             // Share link or Export on a Live page card's ⋯ menu (page_card.rs): the app does them.
             cx.emit(super::state::NativeChatEvent::Host(
                 action.command["event"].clone(),
             ));
+        } else if action.command["type"] == "host" {
             self.host(
                 action.command["action"].as_str().unwrap_or_default(),
                 action.command.clone(),
