@@ -25,6 +25,8 @@ pub mod chat;
 /// Cards a `ghostex` command prints for the chat to draw; used module-qualified.
 pub mod chat_card;
 pub mod client_message;
+/// Script extensions' chat actions and slots; used module-qualified (`chat_extension::ChatExtensions`).
+pub mod chat_extension;
 /// Cloud Boxes; used module-qualified (`cloud_box::CloudBox`), not glob re-exported, because its
 /// param names (`ListParams`, `BoxParams`) are generic.
 pub mod cloud_box;
