@@ -10296,8 +10296,8 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
 - Welcome to Ghostex is the onboarding that opens the first time Ghostex
   runs: four short screens, with any explanation behind the info icon that
   shows when you point at a card or row. Pick your agent: big cards for
-  Claude Code, Codex, Antigravity and Grok Build (Cursor CLI is now part of
-  Grok Build), each saying whether it is installed. Next makes the pick your
+  Claude Code, Codex, Antigravity and Grok Build (marked "Formerly Cursor
+  CLI"), each saying whether it is installed. Next makes the pick your
   default agent and turns it on; when it isn't installed, a "Setting your
   agents up" screen installs it (and adds it to your PATH when needed), with
   Try again and Run in terminal if the install fails. Sign in: the agent's

@@ -94,10 +94,27 @@ impl GpuiOnboardingWindow {
                         .gap(px(4.0))
                         .child(
                             div()
-                                .text_size(px(17.0))
-                                .line_height(px(22.0))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(agent.name),
+                                .flex()
+                                .items_baseline()
+                                .gap(px(8.0))
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .text_size(px(17.0))
+                                        .line_height(px(22.0))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child(agent.name),
+                                )
+                                .children(agent.formerly.map(|formerly| {
+                                    div()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_size(px(12.0))
+                                        .line_height(px(16.0))
+                                        .text_color(hsla(p.muted))
+                                        .child(tr_text(formerly))
+                                })),
                         )
                         .child(
                             div()

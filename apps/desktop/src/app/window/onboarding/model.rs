@@ -13,10 +13,12 @@ pub(crate) struct OfferedAgent {
     /// The logo's own colour, or `None` for the text colour.
     pub(crate) brand: Option<u32>,
     pub(crate) about: &'static str,
+    /// The small line beside the name for an agent that took another's place.
+    pub(crate) formerly: Option<&'static str>,
 }
 
 /// CDXC:Onboarding 2026-12-09 DECISION:
-/// User (onboarding v2 brief): "Screen 1, pick your agent: only Claude, Codex, Antigravity and Cursor, as big nice cards." Cursor CLI is retired for new chats and Grok Build took its place (CDXC:AgentLauncher 2026-12-03 in server/src/agents/retired.rs), so the fourth card is Grok Build and its info icon says so. Supersedes the 2026-11-24 list (Claude Code, Codex, Antigravity, OpenCode, Grok Build).
+/// User (onboarding v2 brief): "Screen 1, pick your agent: only Claude, Codex, Antigravity and Cursor, as big nice cards." Cursor CLI is retired for new chats and Grok Build took its place (CDXC:AgentLauncher 2026-12-03 in server/src/agents/retired.rs), so on Q1003 the user picked "Grok Build card (formerly Cursor)": the fourth card is Grok Build with a small "Formerly Cursor CLI" line beside its name. Supersedes the 2026-11-24 list (Claude Code, Codex, Antigravity, OpenCode, Grok Build).
 pub(crate) const OFFERED_AGENTS: [OfferedAgent; 4] = [
     OfferedAgent {
         agent_id: "claude",
@@ -24,6 +26,7 @@ pub(crate) const OFFERED_AGENTS: [OfferedAgent; 4] = [
         icon: "claude",
         brand: Some(0xd97757),
         about: "Anthropic's coding agent. Signs in with your Claude account.",
+        formerly: None,
     },
     OfferedAgent {
         agent_id: "codex",
@@ -31,6 +34,7 @@ pub(crate) const OFFERED_AGENTS: [OfferedAgent; 4] = [
         icon: "codex",
         brand: None,
         about: "OpenAI's coding agent. Signs in with your ChatGPT account.",
+        formerly: None,
     },
     OfferedAgent {
         agent_id: "antigravity",
@@ -38,13 +42,15 @@ pub(crate) const OFFERED_AGENTS: [OfferedAgent; 4] = [
         icon: "antigravity-cli",
         brand: Some(0x749bff),
         about: "Google's coding agent. Signs in with your Google account.",
+        formerly: None,
     },
     OfferedAgent {
         agent_id: "grok",
         name: "Grok Build",
         icon: "grok-build",
         brand: None,
-        about: "Cursor CLI is now part of Grok Build. Signs in with your xAI account.",
+        about: "xAI's coding agent. Signs in with your xAI account.",
+        formerly: Some("Formerly Cursor CLI"),
     },
 ];
 
