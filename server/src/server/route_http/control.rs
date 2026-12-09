@@ -337,6 +337,29 @@ pub(super) async fn route_control_http(
             )
             .await
         }
+        crate::extensions::script::routes::ACTION_RPC_ENDPOINT
+        | crate::extensions::script::routes::SLOT_MESSAGE_RPC_ENDPOINT
+        | crate::extensions::script::routes::SLOT_PAGE_RPC_ENDPOINT => {
+            crate::extensions::script::routes::handle_chat_extension_rpc(
+                state.clone(),
+                &caller,
+                endpoint.path,
+                request_id,
+                body_json,
+            )
+            .await
+        }
+        crate::extensions::script::LOGS_RPC_ENDPOINT
+        | crate::extensions::script::DEV_RPC_ENDPOINT => {
+            crate::extensions::script::handle_script_cli_rpc(
+                state.clone(),
+                &caller,
+                endpoint.path,
+                request_id,
+                body_json,
+            )
+            .await
+        }
         crate::extensions::ext_api::PANEL_ACTION_RPC_ENDPOINT => {
             crate::extensions::ext_api::handle_panel_action_rpc(
                 state.clone(),

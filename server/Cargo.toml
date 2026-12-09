@@ -99,6 +99,9 @@ jsonc-parser = { version = "0.34", features = ["cst", "serde"] }
 # CDXC:Automations 2026-11-08 WHY:
 # A daily, weekly or cron automation runs at its wall time in the schedule's own zone (`local` or an IANA name the desktop writes), so gxserver reads the system tz database through jiff to resolve the zone and its DST gaps and folds (automations/schedule_zone.rs). chrono alone knows only UTC and this computer's zone.
 jiff = "1.0.3"
+# CDXC:Extensions 2026-12-09 WHY:
+# Script extensions (server/src/extensions/script/) run their JavaScript in QuickJS inside gxserver, never in the desktop app (CDXC:Extensions 2026-12-09 DECISION in packages/gx-protocol/src/chat_extension.rs). rquickjs compiles QuickJS's C sources with the cc crate, so every gxserver build (macOS, Windows, the remote Linux builds) needs a working C compiler for its target. Default features only: no std/os modules, so scripts get no files, network or processes.
+rquickjs = "0.12.2"
 
 [target.'cfg(windows)'.dependencies]
 ghostex-editor-client = { path = "../packages/editor-client" }

@@ -971,6 +971,11 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/extensionBadge"
         // A tap on a sidebar extension's panel from a client (extensions/ext_api.rs).
         | "/api/extensionPanelAction"
+        // A script extension's chat action, slot message and slot page, from a chat showing this
+        // computer's session, a phone's among them (extensions/script/routes.rs).
+        | "/api/chatExtensionAction"
+        | "/api/chatExtensionSlotMessage"
+        | "/api/chatExtensionSlotPage"
         /*
         CDXC:WorkMode 2026-10-09 WHY:
         A sidebar showing a remote machine's projects can flip their Work mode switch and set a
@@ -1047,6 +1052,9 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         "/api/themeSubmit" => full_local(path),
         // A sidebar extension's web pages call the extension API with this (extensions/ext_api.rs).
         "/api/extensionPageToken" => full_local(path),
+        // `ghostex extensions dev <folder>` and `logs <id>` (extensions/script/mod.rs): a folder on
+        // this computer and its console.
+        "/api/devExtension" | "/api/extensionLogs" => full_local(path),
         /*
         CDXC:PiChatChannel 2026-11-05 WHY:
         The Ghostex Pi and OMP extensions poll it from inside the agent process on this computer, with the same token their hook reports use; it hands them chat commands for their own session only, so no other computer has any business with it.

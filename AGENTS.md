@@ -12,7 +12,7 @@ Fix the place where the wrong decision is made, not the place where the symptom 
 4. **Renderers** (`native_chat/`, `native_sidebar/`, `native_kanban/`, `native_automate/`): layout and input only; `apps/gpui-web` compiles the same files.
 5. **Host glue** (`apps/desktop/src/app/gx_chat/`, `gx_store/`): platform I/O only.
 
-Chat rules go only into `gx-chat-core`; the TypeScript chat brain and the React chat were deleted on 2026-09-25. Kanban and Automate are native GPUI views (`native_kanban/`, `native_automate/`); the React Kanban/Automate page was deleted on 2026-09-30. The desktop runs no JavaScript outside its CEF pages: the QuickJS app runtime was deleted on 2026-09-25, so never add a JavaScript engine or service back to it. When a fix lands higher than a layer that could own it, say why in your report. Full guide with examples: `ai/where-to-fix.md`.
+Chat rules go only into `gx-chat-core`; the TypeScript chat brain and the React chat were deleted on 2026-09-25. Kanban and Automate are native GPUI views (`native_kanban/`, `native_automate/`); the React Kanban/Automate page was deleted on 2026-09-30. The desktop runs no JavaScript outside its CEF pages: the QuickJS app runtime was deleted on 2026-09-25, so never add a JavaScript engine or service back to it. Extension JavaScript (script extensions' chat actions and slots) runs only in gxserver's QuickJS, `server/src/extensions/script/`, never in the desktop app. When a fix lands higher than a layer that could own it, say why in your report. Full guide with examples: `ai/where-to-fix.md`.
 
 ### General notes
 
@@ -80,7 +80,7 @@ The full move map, per-file referencer inventory, and split log live in `docs/20
 
 ### Extensions system
 
-Ghostex extensions are separately shipped, hash-verified packages that can add full views, chat-bar panels, terminal panes, titlebar popups, and app modals. Registry, store, catalog, static serving, command lifecycle, and CLI: `server/src/extensions/`. Desktop hosting, bridge context, launch routing, runtime snapshots: `apps/desktop/src/app/extensions/`. Store and Installed UI: the native Settings Extensions page, `apps/desktop/src/app/window/settings_modal/tabs/extensions/` (the React `packages/core-ui/extensions-modal/` was deleted on 2026-10-01). Shared wire contract: `packages/shared/ghostex-extensions.ts`.
+Ghostex extensions are separately shipped, hash-verified packages that can add full views, terminal panes, titlebar popups, app modals, sidebar panels and, from script extensions (JavaScript gxserver runs in QuickJS, `server/src/extensions/script/`), chat actions in the chat box and HTML slots above it. The old `chat-bar` placement was retired on 2026-12-09 (read as `popup`). Registry, store, catalog, static serving, command lifecycle, and CLI: `server/src/extensions/`. Desktop hosting, bridge context, launch routing, runtime snapshots: `apps/desktop/src/app/extensions/`. Store and Installed UI: the native Settings Extensions page, `apps/desktop/src/app/window/settings_modal/tabs/extensions/` (the React `packages/core-ui/extensions-modal/` was deleted on 2026-10-01). Shared wire contract: `packages/shared/ghostex-extensions.ts`.
 
 Extension source, manifests, schemas, publishing tools, and example extensions live in the separate sibling checkout `/Users/madda/dev/_active/Ghostex-extensions`; do not add them to this repo or `.dependencies/`. Installed payloads are runtime data owned by gxserver, not source trees to edit in either checkout.
 

@@ -43,6 +43,8 @@ pub(crate) struct ExtensionRegistry {
     /// while a fetch runs, so Store requests that arrive together wait for one fetch and share it
     /// instead of queueing behind an install on `gate`.
     recent_catalog: Arc<Mutex<Option<(Instant, ExtensionCatalogSnapshot)>>>,
+    /// Script extensions' engines, slots and dev folders (script/).
+    scripts: super::script::ScriptHost,
 }
 
 /*
@@ -85,6 +87,7 @@ impl ExtensionRegistry {
             panels: super::PanelStore::new(&paths.extensions_dir),
             agent_home: paths.agent_config_home_dir().to_path_buf(),
             taps: Arc::default(),
+            scripts: super::script::ScriptHost::new(),
         };
         for id in super::RETIRED_OFFICIAL_EXTENSIONS {
             let payload_dir = registry.installed_dir().join(id);
@@ -829,6 +832,12 @@ impl ExtensionRegistry {
 
     pub(crate) fn stop_all(&self) {
         self.runtime.stop_all();
+        self.scripts.stop_all();
+    }
+
+    /// The running script extensions (script/host.rs).
+    pub(crate) fn scripts(&self) -> &super::script::ScriptHost {
+        &self.scripts
     }
 
     fn runtime_status(
@@ -837,7 +846,9 @@ impl ExtensionRegistry {
         manifest: &super::ExtensionManifest,
         state: &super::ExtensionStoreEntry,
     ) -> ExtensionRuntimeStatus {
-        if state.enabled {
+        if state.enabled && manifest.kind == Some(super::ExtensionKind::Script) {
+            self.scripts.status(id)
+        } else if state.enabled {
             self.runtime.status(id, manifest)
         } else {
             ExtensionRuntimeStatus::stopped()
