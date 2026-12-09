@@ -418,6 +418,9 @@ wrap_app! {
                 // behind the platform seam like every other OS-specific
                 // decision.
                 platform::append_platform_command_line_switches(command_line);
+                // Linux: ANGLE on Vulkan, only when windowless pages can take GPU frames
+                // (offscreen/gpu_frames/).
+                offscreen::gpu_frames::append_command_line_switches(command_line);
                 /*
                 CDXC:CefRuntime 2026-10-23 DECISION:
                 User: turn off Chromium's spare page process to save memory; a new site's first page may open slightly slower. Chromium otherwise keeps one idle renderer process (about 105 MB) started ahead of the next page that needs a new process. Added after the platform switches on every OS, so the features they disable (MacAppCodeSignClone on macOS) are kept. A page put to sleep by Auto Sleep (CDXC:SessionSleep in app/web_page_sleep.rs) also starts its process when it is selected again rather than taking the spare one.

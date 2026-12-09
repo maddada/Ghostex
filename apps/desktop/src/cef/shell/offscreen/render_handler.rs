@@ -154,7 +154,9 @@ impl OffscreenView {
 
     /// Whether pages are made with shared textures (`gpu_frames/` installed its hook).
     pub fn accelerated_paint() -> bool {
-        accelerated_paint_hook().is_some()
+        // Probes the GPU path the first time and installs its hook (gpu_frames/); false after a
+        // GPU frame failed, so later pages take CPU frames.
+        super::gpu_frames::install() && accelerated_paint_hook().is_some()
     }
 }
 

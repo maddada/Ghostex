@@ -1,0 +1,194 @@
+//! Windowless pages whose frames stay on the GPU: CEF's `OnAcceleratedPaint` hands the page's
+//! picture as a GPU buffer, and GPUI draws it without copying pixels through CPU memory. Plugs into
+//! the frame slot (frame_slot.rs) as its `AcceleratedPaintHook`, pushing `GpuPageFrame`s.
+//!
+//! - Linux: a dmabuf (Chromium on Ozone X11 with ANGLE on Vulkan), imported into GPUI's own wgpu
+//!   (Vulkan) device and copied on the GPU into a `WgpuDynamicTexture` before the callback returns
+//!   (linux.rs).
+//! - macOS: an IOSurface, wrapped as a BGRA `CVPixelBuffer` and drawn with `paint_surface`, which
+//!   samples it through Metal's texture cache with no copy at all (macos.rs).
+//! - Windows: CPU frames (`on_paint`) only; GPUI's D3D11 renderer has no external-texture
+//!   primitive yet.
+//!
+//! CDXC:Browser 2026-12-09 WHY:
+//! A CPU frame costs a BGRA copy out of Chromium's GPU process and an upload into GPUI every paint (about 8 MB per 1080p frame, 0.5 GB/s at 60 fps), so pages take Chromium's GPU buffer instead, as opencode-rune does (docs/2026-12-09/chat-extensions/rune-cef-gpui.txt): zero-copy on macOS, one GPU-to-GPU copy on Linux (CEF takes the dmabuf back when the callback returns). CEF calls either `OnPaint` or `OnAcceleratedPaint` for a page's whole life, chosen by `shared_texture_enabled` when it is made, so the choice is made before a page exists. On Linux a 16x16 linear ARGB buffer is allocated with GBM before CEF starts (only then does Chromium get its Vulkan switches), then imported into GPUI's device and read back before the first windowless page is made; an import that fails or reads back all zeros (drivers without dmabuf import, such as some NVIDIA ones, no X server, software Vulkan) keeps every page on CPU frames. A frame that fails later turns GPU frames off for pages made after it and is dropped. `GHOSTEX_CEF_GPU_FRAMES=0` forces CPU frames on every OS.
+//! SEE-ALSO: .dependencies/zed crates/gpui_wgpu/src/fast/external_texture.rs (the dmabuf import), crates/gpui_apple/src/metal_renderer.rs `draw_surfaces` (the BGRA surface), docs/2026-12-09/chat-extensions/WINDOWLESS.md (the seam).
+
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "macos")]
+mod macos;
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use super::{FrameSlot, GpuPageFrame, set_accelerated_paint_hook};
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use cef::{AcceleratedPaintInfo, PaintElementType, Rect};
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use std::sync::{Arc, Mutex, Weak};
+
+#[cfg(target_os = "linux")]
+use linux as platform;
+#[cfg(target_os = "macos")]
+use macos as platform;
+
+/// `GHOSTEX_CEF_GPU_FRAMES=0` (or `off`/`false`/`no`) keeps every windowless page on CPU frames.
+fn turned_off_by_environment() -> bool {
+    std::env::var("GHOSTEX_CEF_GPU_FRAMES").is_ok_and(|value| {
+        matches!(
+            value.trim().to_ascii_lowercase().as_str(),
+            "0" | "off" | "false" | "no"
+        )
+    })
+}
+
+/// Chromium switches the GPU frame path needs, added before CEF starts (Linux only: Vulkan through
+/// ANGLE). Nothing is added when the path cannot work here.
+pub(crate) fn append_command_line_switches(command_line: &mut cef::CommandLine) {
+    #[cfg(target_os = "linux")]
+    linux::append_command_line_switches(command_line);
+    #[cfg(not(target_os = "linux"))]
+    let _ = command_line;
+}
+
+/// Whether a windowless page made now should take GPU frames (`shared_texture_enabled`); installs
+/// the frame slot's hook the first time it says yes. Call on the main thread when making a page:
+/// Linux probes GPUI's GPU device the first time one exists.
+pub(crate) fn install() -> bool {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        if turned_off_by_environment() || !platform::available() {
+            return false;
+        }
+        set_accelerated_paint_hook(accelerated_paint);
+        true
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        false
+    }
+}
+
+/// The page's textures, kept from frame to frame (a new frame is copied into the same texture on
+/// Linux) and shared by the frames pushed into its slot.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+struct PageTextures {
+    slot: Weak<FrameSlot>,
+    frames: Mutex<platform::Frames>,
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+impl PageTextures {
+    fn frames(&self) -> std::sync::MutexGuard<'_, platform::Frames> {
+        self.frames
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+    }
+}
+
+/// Every live page's textures, found by its slot. Pages are few; dead ones are pruned on each look.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+static PAGES: Mutex<Vec<Arc<PageTextures>>> = Mutex::new(Vec::new());
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn page_textures(slot: &Arc<FrameSlot>) -> Arc<PageTextures> {
+    let mut pages = PAGES.lock().unwrap_or_else(|poison| poison.into_inner());
+    pages.retain(|page| page.slot.strong_count() > 0);
+    if let Some(page) = pages
+        .iter()
+        .find(|page| std::ptr::eq(page.slot.as_ptr(), Arc::as_ptr(slot)))
+    {
+        return page.clone();
+    }
+    let page = Arc::new(PageTextures {
+        slot: Arc::downgrade(slot),
+        frames: Mutex::new(platform::Frames::default()),
+    });
+    pages.push(page.clone());
+    page
+}
+
+/// The frame slot's hook: keeps the frame (CEF's buffer is valid only during the call) and pushes
+/// a `GpuPageFrame` into the slot.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn accelerated_paint(
+    slot: &Arc<FrameSlot>,
+    type_: PaintElementType,
+    _dirty_rects: Option<&[Rect]>,
+    info: &AcceleratedPaintInfo,
+) -> bool {
+    let popup = type_ == PaintElementType::POPUP;
+    if popup && slot.popup_rect().is_none() {
+        return false;
+    }
+    let page = page_textures(slot);
+    let accepted = page.frames().accept(popup, info);
+    match accepted {
+        Ok(size) => {
+            slot.push_gpu(Arc::new(PageFrame { page, size }));
+            true
+        }
+        Err(error) => {
+            log::warn!("windowless page: GPU frame failed; new pages use CPU frames: {error:#}");
+            platform::disable_for_new_pages();
+            false
+        }
+    }
+}
+
+/// What the slot hands the element: the page's current textures.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+struct PageFrame {
+    page: Arc<PageTextures>,
+    /// The view's size in pixels when this frame came.
+    size: (u32, u32),
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+impl GpuPageFrame for PageFrame {
+    fn size(&self) -> (u32, u32) {
+        self.size
+    }
+
+    fn paint(
+        &self,
+        window: &mut gpui::Window,
+        bounds: gpui::Bounds<gpui::Pixels>,
+        corner_radii: gpui::Corners<gpui::Pixels>,
+    ) -> anyhow::Result<()> {
+        // The popup's rect is in frame pixels; the view's frame fills `bounds`.
+        let popup_bounds = self
+            .page
+            .slot
+            .upgrade()
+            .and_then(|slot| slot.popup_rect())
+            .filter(|_| self.size.0 > 0 && self.size.1 > 0)
+            .map(|rect| {
+                let scale_x = f32::from(bounds.size.width) / self.size.0 as f32;
+                let scale_y = f32::from(bounds.size.height) / self.size.1 as f32;
+                gpui::Bounds::new(
+                    gpui::point(
+                        bounds.origin.x + gpui::px(rect.x as f32 * scale_x),
+                        bounds.origin.y + gpui::px(rect.y as f32 * scale_y),
+                    ),
+                    gpui::size(
+                        gpui::px(rect.width as f32 * scale_x),
+                        gpui::px(rect.height as f32 * scale_y),
+                    ),
+                )
+            });
+        let mut frames = self.page.frames();
+        if popup_bounds.is_none() {
+            frames.clear_popup();
+        }
+        frames.paint(window, bounds, corner_radii, popup_bounds)
+    }
+
+    fn read_back(&self) -> Option<super::CpuPageFrame> {
+        let (width, height, bgra) = self.page.frames().read_back()?;
+        Some(super::CpuPageFrame {
+            width,
+            height,
+            bgra: Arc::new(bgra),
+        })
+    }
+}

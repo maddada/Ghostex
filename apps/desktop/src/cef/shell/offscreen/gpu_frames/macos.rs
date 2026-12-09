@@ -1,0 +1,112 @@
+//! macOS GPU frames: Chromium hands each frame as an IOSurface. It is wrapped as a BGRA
+//! `CVPixelBuffer` (which retains the surface) and drawn with `paint_surface`; GPUI's Metal renderer
+//! samples it through its CoreVideo texture cache with no copy and keeps the wrapper alive until
+//! the GPU finished reading it. As in opencode-rune there is no release signal: Chromium's pool
+//! keeps the surface alive while the buffer holds it, and may draw the next frame into it.
+
+use anyhow::{Context as _, Result, bail};
+use cef::AcceleratedPaintInfo;
+use gpui::{Bounds, Corners, Pixels, Window};
+use objc2_core_foundation::CFRetained;
+use objc2_core_video::{
+    CVPixelBuffer, CVPixelBufferCreateWithIOSurface, CVPixelBufferGetHeight,
+    CVPixelBufferGetPixelFormatType, CVPixelBufferGetWidth, kCVPixelFormatType_32BGRA,
+    kCVReturnSuccess,
+};
+use objc2_io_surface::IOSurfaceRef;
+use std::ptr::NonNull;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+static DISABLED: AtomicBool = AtomicBool::new(false);
+
+pub(super) fn available() -> bool {
+    !DISABLED.load(Ordering::Acquire)
+}
+
+pub(super) fn disable_for_new_pages() {
+    DISABLED.store(true, Ordering::Release);
+}
+
+/// A wrapped frame. CoreVideo objects are reference counted and thread safe; the frames are only
+/// made and drawn on the main thread.
+struct Frame(CFRetained<CVPixelBuffer>);
+
+// SAFETY: CVPixelBuffer is a thread-safe CoreFoundation object.
+unsafe impl Send for Frame {}
+
+fn wrap(info: &AcceleratedPaintInfo) -> Result<Frame> {
+    let surface = NonNull::new(info.shared_texture_io_surface.cast::<IOSurfaceRef>())
+        .context("no IOSurface")?;
+    let mut buffer = std::ptr::null_mut();
+    // SAFETY: CEF's IOSurface is valid for the callback; the pixel buffer retains it.
+    let status = unsafe {
+        CVPixelBufferCreateWithIOSurface(None, surface.as_ref(), None, NonNull::from(&mut buffer))
+    };
+    if status != kCVReturnSuccess {
+        bail!("wrapping the IOSurface failed: status {status}");
+    }
+    let buffer = NonNull::new(buffer).context("no pixel buffer")?;
+    // SAFETY: the create call returned a +1 reference.
+    let buffer = unsafe { CFRetained::from_raw(buffer) };
+    let format = CVPixelBufferGetPixelFormatType(&buffer);
+    if format != kCVPixelFormatType_32BGRA {
+        bail!("unsupported IOSurface format {format:#x}");
+    }
+    Ok(Frame(buffer))
+}
+
+#[derive(Default)]
+pub(super) struct Frames {
+    view: Option<Frame>,
+    popup: Option<Frame>,
+}
+
+impl Frames {
+    /// Keeps a frame; returns the view's size in pixels.
+    pub(super) fn accept(
+        &mut self,
+        popup: bool,
+        info: &AcceleratedPaintInfo,
+    ) -> Result<(u32, u32)> {
+        let frame = wrap(info)?;
+        if popup {
+            self.popup = Some(frame);
+        } else {
+            self.view = Some(frame);
+        }
+        let view = self
+            .view
+            .as_ref()
+            .context("a popup before the page's first frame")?;
+        Ok((
+            CVPixelBufferGetWidth(&view.0) as u32,
+            CVPixelBufferGetHeight(&view.0) as u32,
+        ))
+    }
+
+    pub(super) fn clear_popup(&mut self) {
+        self.popup = None;
+    }
+
+    /// Draws the view, then the popup over it. Surfaces have no rounded corners in GPUI, so
+    /// `corner_radii` is not applied (the content mask still clips).
+    pub(super) fn paint(
+        &mut self,
+        window: &mut Window,
+        bounds: Bounds<Pixels>,
+        _corner_radii: Corners<Pixels>,
+        popup_bounds: Option<Bounds<Pixels>>,
+    ) -> Result<()> {
+        let view = self.view.as_ref().context("no frame to draw")?;
+        window.paint_surface(bounds, view.0.clone());
+        if let (Some(popup), Some(popup_bounds)) = (&self.popup, popup_bounds) {
+            window.paint_surface(popup_bounds, popup.0.clone());
+        }
+        Ok(())
+    }
+
+    /// Pictures of the page come from CPU frames on macOS.
+    pub(super) fn read_back(&self) -> Option<(u32, u32, Vec<u8>)> {
+        None
+    }
+}
