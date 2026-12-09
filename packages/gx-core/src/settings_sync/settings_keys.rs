@@ -80,12 +80,15 @@ const AGENT_DEFAULT_KEYS: &[&str] = &[
 /// CDXC:Notifications 2026-12-06 DECISION: `quietPhoneWhileActive` (W281, Q716) syncs the same
 /// way so turning it on or off on one connected computer applies across every connected computer
 /// without requiring Settings > Sync > Sounds and notifications to be enabled.
+/// CDXC:SessionChat 2026-12-09 WHY: Auto List (`chatAutoList`) syncs the same way as Send with, so
+/// the phone's return key follows the switch set on the computer (the phone has no row of its own).
 pub const ALWAYS_SYNCED_KEYS: &[&str] = &[
     "memoryGuardEnabled",
     "memoryGuardNotify",
     "grokBotSends",
     "chatPageKeepOpen",
     "chatEnterSends",
+    "chatAutoList",
     "agentSignIns",
     "readChatsOutsideGhostex",
     "quietPhoneWhileActive",

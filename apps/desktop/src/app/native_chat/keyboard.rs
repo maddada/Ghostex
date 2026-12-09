@@ -722,6 +722,18 @@ impl NativeChatView {
                 this.send(false, window, cx);
                 cx.stop_propagation();
                 window.prevent_default();
+            } else if (if enter_sends {
+                key.modifiers.shift
+                    && !key.modifiers.alt
+                    && !key.modifiers.control
+                    && !key.modifiers.platform
+            } else {
+                plain
+            }) && auto_list_on()
+                && input.update(cx, |input, cx| auto_list(input, window, cx))
+            {
+                cx.stop_propagation();
+                window.prevent_default();
             } else if !enter_sends && plain {
                 // Plain Enter adds a new line; make sure the textarea isn't holding submit_on_enter
                 // before GPUI falls through to TextareaState::enter.
@@ -961,6 +973,39 @@ pub(super) fn interrupt_send_shortcut() -> &'static str {
     } else {
         "ctrl+enter"
     }
+}
+
+/// Settings > Chat > Auto List (`chatAutoList`); a missing key reads as its default, off.
+fn auto_list_on() -> bool {
+    crate::shared_settings::shared_sidebar_settings_snapshot()
+        .object()
+        .get("chatAutoList")
+        .and_then(serde_json::Value::as_bool)
+        == Some(true)
+}
+
+/// The new-line key on a list item in the chat box while Auto List is on: the core's edit
+/// (`auto_list_newline`, gx-chat-core composer/auto_list.rs, where the user's words are) as one
+/// undoable change. False leaves the key to add a plain new line (no list item, or a selection).
+fn auto_list(
+    input: &mut gpui_component::input::TextareaState,
+    window: &mut Window,
+    cx: &mut Context<gpui_component::input::TextareaState>,
+) -> bool {
+    let selected = input.selected_range();
+    if !selected.is_empty() {
+        return false;
+    }
+    let text = input.value();
+    let Some(edit) =
+        ghostex_gx_chat_core::composer::auto_list::auto_list_newline(&text, selected.start)
+    else {
+        return false;
+    };
+    input.set_selected_range(edit.start..edit.end, cx);
+    input.replace(edit.text, window, cx);
+    input.set_selected_range(edit.caret..edit.caret, cx);
+    true
 }
 
 /// Settings > Chat > Tab to queue (`chatTabQueues`); a missing key reads as its default, on.
