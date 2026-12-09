@@ -197,7 +197,7 @@ fn rail(ink: &Ink) -> gpui::Div {
     let icons = [
         "titlebar/layout-sidebar.svg",
         "titlebar/search.svg",
-        "titlebar/ghostex-flower.svg",
+        "titlebar/ghostex.svg",
         "titlebar/users.svg",
         "titlebar/clock.svg",
         "titlebar/dots.svg",
@@ -306,7 +306,7 @@ fn project_row(name: &'static str, ghostex: bool, ink: &Ink, state: &PreviewStat
             .flex()
             .items_center()
             .justify_center()
-            .child(icon("titlebar/ghostex-flower.svg", 13.0, rgb(0xffffff)))
+            .child(icon("titlebar/ghostex.svg", 13.0, rgb(0xffffff)))
     } else {
         div()
             .size(z(18.0))

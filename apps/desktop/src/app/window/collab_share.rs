@@ -120,10 +120,12 @@ pub(crate) async fn wait_for_approval(id: String) -> Result<(), String> {
 
 async fn futures_timer_delay(duration: Duration) {
     let (sender, receiver) = futures::channel::oneshot::channel::<()>();
-    std::thread::spawn(move || {
-        std::thread::sleep(duration);
-        let _ = sender.send(());
-    });
+    let _ = std::thread::Builder::new()
+        .name("ghostex-collab-delay".into())
+        .spawn(move || {
+            std::thread::sleep(duration);
+            let _ = sender.send(());
+        });
     let _ = receiver.await;
 }
 

@@ -349,14 +349,22 @@ pub(crate) fn discover(home: &Path, provider: Provider) -> Result<Vec<Discovered
         .ok_or(COULD_NOT_READ_ACCOUNTS)?;
     // CDXC:AgentProviders 2026-10-01 WHY:
     // Each Codex account reads its usage and reset credits from chatgpt.com, and each Claude account may read its reset credits, so reading the accounts one after another made a forced refresh (Settings > Accounts on open) take about 5 seconds with eight accounts. Every account is read at the same time instead.
+    // A row whose thread cannot start (EAGAIN) is read on this thread instead of panicking.
     Ok(std::thread::scope(|scope| {
         let tasks: Vec<_> = rows
             .iter()
-            .map(|row| scope.spawn(move || discover_row(home, provider, row)))
+            .map(|row| {
+                std::thread::Builder::new()
+                    .spawn_scoped(scope, move || discover_row(home, provider, row))
+                    .map_err(|_| discover_row(home, provider, row))
+            })
             .collect();
         tasks
             .into_iter()
-            .filter_map(|task| task.join().ok().flatten())
+            .filter_map(|task| match task {
+                Ok(task) => task.join().ok().flatten(),
+                Err(inline) => inline,
+            })
             .collect()
     }))
 }
@@ -590,13 +598,16 @@ fn discover_row(home: &Path, provider: Provider, row: &Value) -> Option<Discover
         if account.status == "ready" {
             // The reset credits are read alongside the usage, and kept only when the usage answered.
             let (usage, credits) = std::thread::scope(|scope| {
-                let credits = scope.spawn(|| super::reset_credits::read(row));
-                (
-                    codex_usage(row),
-                    credits
+                let credits = std::thread::Builder::new()
+                    .spawn_scoped(scope, || super::reset_credits::read(row));
+                let usage = codex_usage(row);
+                let credits = match credits {
+                    Ok(credits) => credits
                         .join()
                         .unwrap_or_else(|_| Err("Reset expiry details are unavailable.".into())),
-                )
+                    Err(_) => super::reset_credits::read(row),
+                };
+                (usage, credits)
             });
             match usage {
                 Ok((usage, reset_credits)) => {

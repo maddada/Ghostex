@@ -728,6 +728,9 @@ pub(crate) fn register_gpui_os_integration_callback_target(
     if !pending.is_empty() {
         queue_gpui_os_integration_urls(pending);
     }
+    if GPUI_PENDING_OS_INTEGRATION_ACTIVATE.with(|pending| pending.replace(false)) {
+        queue_gpui_os_integration_activate();
+    }
 }
 
 pub(crate) fn unregister_gpui_os_integration_callback_target() {

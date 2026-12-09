@@ -62,10 +62,12 @@ fn sender() -> &'static mpsc::Sender<Command> {
     static SENDER: OnceLock<mpsc::Sender<Command>> = OnceLock::new();
     SENDER.get_or_init(|| {
         let (sender, receiver) = mpsc::channel();
-        std::thread::Builder::new()
+        if let Err(error) = std::thread::Builder::new()
             .name("browser-history".into())
             .spawn(move || run_worker(receiver))
-            .expect("start browser history worker");
+        {
+            eprintln!("Could not start browser history worker: {error}");
+        }
         sender
     })
 }
