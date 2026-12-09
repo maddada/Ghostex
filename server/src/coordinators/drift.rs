@@ -787,21 +787,28 @@ fn tags_asked_in_reply(reply: &str) -> std::collections::HashSet<String> {
     out
 }
 
-/// Q tags cited under Needs you / Blocked in `reply` that do not exist in the user's real Needs
-/// you (no open/recently-settled ask, to-do, form, or active published page holds them) (Q675).
-pub fn phantom_question_tags(
-    reply: &str,
-    written_at: Option<i64>,
+/// Whether `key` is a Ghostex-wide coordinator (Chief of Staff / Ghostex AI, or a coordinator
+/// created in the system no-project container), which legitimately relays real open `Q` tags owned
+/// by project coordinators (GitHub #1459 Part B, Q1066 `fix-relay-tag-nag`).
+fn is_wide_coordinator(db: &Connection, key: &SessionKey) -> bool {
+    if crate::chief::read_record(db).is_some_and(|record| record.key() == *key) {
+        return true;
+    }
+    crate::domain::DomainRepository::new(db, "")
+        .get_project(&key.0)
+        .ok()
+        .flatten()
+        .is_some_and(|project| crate::no_project::is_no_project_project(&project))
+}
+
+fn collect_valid_question_tags_for(
     root_dir: &std::path::Path,
     db: &Connection,
     key: &SessionKey,
-    session: &Value,
-) -> Vec<String> {
-    let cited = cited_needs_you_tags(reply);
-    if cited.is_empty() {
-        return Vec::new();
-    }
-    let mut valid: std::collections::HashSet<String> = tags_asked_in_reply(reply);
+    session: Option<&Value>,
+    written_at: Option<i64>,
+    valid: &mut std::collections::HashSet<String>,
+) {
     let settled_since = |at: &str| {
         written_at.is_some_and(|since_ms| {
             chrono::DateTime::parse_from_rfc3339(at)
@@ -819,8 +826,10 @@ pub fn phantom_question_tags(
             }
         }
     }
-    for tag in crate::session_needs_you::open_or_recent_todo_tags(session, written_at) {
-        valid.insert(tag);
+    if let Some(session) = session {
+        for tag in crate::session_needs_you::open_or_recent_todo_tags(session, written_at) {
+            valid.insert(tag);
+        }
     }
     for (tag, settled) in crate::session_chat_open_questions::asked_question_tags(&key.0, &key.1) {
         if !settled {
@@ -840,6 +849,61 @@ pub fn phantom_question_tags(
         for n in nums {
             valid.insert(format!("Q{n}"));
         }
+    }
+}
+
+fn collect_other_coordinators_valid_tags(
+    root_dir: &std::path::Path,
+    db: &Connection,
+    wide_key: &SessionKey,
+    written_at: Option<i64>,
+    valid: &mut std::collections::HashSet<String>,
+) {
+    let Ok(coordinators) = super::records::list_coordinators(db) else {
+        return;
+    };
+    let repository = crate::domain::DomainRepository::new(db, "");
+    for coord in coordinators {
+        let other_key = (coord.project_id, coord.session_id);
+        if other_key == *wide_key || super::v2_rollout::is_v1_silenced(db, &other_key) {
+            continue;
+        }
+        let other_session = repository
+            .get_session(&other_key.0, &other_key.1)
+            .ok()
+            .flatten();
+        collect_valid_question_tags_for(
+            root_dir,
+            db,
+            &other_key,
+            other_session.as_ref(),
+            written_at,
+            valid,
+        );
+    }
+}
+
+/// Q tags cited under Needs you / Blocked in `reply` that do not exist in the user's real Needs
+/// you (no open/recently-settled ask, to-do, form, or active published page holds them) (Q675).
+/// For a Ghostex-wide coordinator (Chief of Staff / Ghostex AI), real open/recent tags held by
+/// active project coordinators also count so relaying a child coordinator's tag never triggers
+/// false phantom-tag reminders (GitHub #1459 Part B, Q1066).
+pub fn phantom_question_tags(
+    reply: &str,
+    written_at: Option<i64>,
+    root_dir: &std::path::Path,
+    db: &Connection,
+    key: &SessionKey,
+    session: &Value,
+) -> Vec<String> {
+    let cited = cited_needs_you_tags(reply);
+    if cited.is_empty() {
+        return Vec::new();
+    }
+    let mut valid: std::collections::HashSet<String> = tags_asked_in_reply(reply);
+    collect_valid_question_tags_for(root_dir, db, key, Some(session), written_at, &mut valid);
+    if cited.iter().any(|tag| !valid.contains(tag)) && is_wide_coordinator(db, key) {
+        collect_other_coordinators_valid_tags(root_dir, db, key, written_at, &mut valid);
     }
     cited
         .into_iter()
@@ -881,11 +945,26 @@ fn unpinged_needs_you(
     let Some(written_at) = written_at else {
         return false;
     };
-    (ghostex_gx_chat_core::transcript::marked_sections::waits_on_reader(reply)
+    let unpinged = (ghostex_gx_chat_core::transcript::marked_sections::waits_on_reader(reply)
         || plain_waits_on_reader(reply))
         && !reply.contains("```questions")
         && !reply.contains("```visual")
-        && !had_ping_since(root_dir, db, key, session, written_at)
+        && !had_ping_since(root_dir, db, key, session, written_at);
+    if !unpinged {
+        return false;
+    }
+    // GitHub #1459 Part B (Q1066): if a Ghostex-wide coordinator cites explicit Q tags under
+    // Needs you / Blocked that all belong to real active project coordinators, do not fire an
+    // unpinged-section false positive when it relays them.
+    let cited = cited_needs_you_tags(reply);
+    if !cited.is_empty() && is_wide_coordinator(db, key) {
+        let mut child_tags = std::collections::HashSet::new();
+        collect_other_coordinators_valid_tags(root_dir, db, key, Some(written_at), &mut child_tags);
+        if cited.iter().all(|tag| child_tags.contains(tag)) {
+            return false;
+        }
+    }
+    true
 }
 
 /// Whether anything the coordinator `key` asked waited on the user at `since_ms`: an ask on one of
