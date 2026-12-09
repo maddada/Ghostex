@@ -43,6 +43,7 @@ use crate::transcript::json_text::stringify_pairs;
 use crate::transcript::jsstr::{
     ascii_lower, decode_uri, is_js_space, js_trim, split_lf, utf16_len, utf16_take,
 };
+use crate::transcript::links::plain_local_file_uri_path;
 
 /// Private-use character: never written by an agent, never rendered.
 pub const NATIVE_MARK: char = '\u{e000}';
@@ -143,6 +144,12 @@ fn image_mark(href: &str, fallback: &str, alt: &str) -> String {
         ImageRef {
             path: None,
             url: Some(destination.to_string()),
+            alt: Some(alt.to_string()),
+        }
+    } else if let Some(path) = plain_local_file_uri_path(href) {
+        ImageRef {
+            path: Some(path),
+            url: None,
             alt: Some(alt.to_string()),
         }
     } else {
