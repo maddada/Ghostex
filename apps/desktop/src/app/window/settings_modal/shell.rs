@@ -405,6 +405,7 @@ impl GpuiSettingsModalWindow {
         store.update(cx, |store, cx| store.set_search_query(next, cx));
     }
 
+    /// CDXC:DesignSystem 2026-12-09 DECISION: User: "i hate this glow you show on the search box. please make this no saturation and make it just outline around the text field when it's focused". A focused search box shows only its 1px border in a neutral colour (no ring, no glow, no accent); the Kanban search does the same.
     fn render_search(
         &self,
         p: &SettingsPalette,
@@ -437,13 +438,7 @@ impl GpuiSettingsModalWindow {
                             .items_center()
                             .rounded(px(MODAL_RADIUS_CONTROL))
                             .border_1()
-                            .border_color(hsla(if focused { p.ring } else { p.hairline }))
-                            // The UI scale's one focus ring, the chat box's (CDXC:DesignSystem).
-                            .shadow(if focused {
-                                ui_focus_ring(p.ring)
-                            } else {
-                                Vec::new()
-                            })
+                            .border_color(hsla(if focused { p.muted } else { p.hairline }))
                             .bg(hsla(p.raised))
                             .child(
                                 div().flex_1().min_w_0().child(
