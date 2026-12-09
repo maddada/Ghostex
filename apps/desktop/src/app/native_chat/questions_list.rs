@@ -206,6 +206,13 @@ fn kind_icon(kind: &str) -> &'static str {
     }
 }
 
+#[derive(Clone, Copy)]
+enum QuestionListEntry {
+    SectionHeader { section_idx: usize, folded: bool },
+    Row { section_idx: usize, row_idx: usize, headed: bool },
+    ShowMore { section_idx: usize, total: u64 },
+}
+
 impl NativeChatView {
     /// While the list is open, redraws it every 30 s: the ages on its rows are worded from the
     /// clock, not from a document change.
@@ -368,28 +375,22 @@ impl NativeChatView {
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let open = self.snapshot["openQuestions"].clone();
+        let snapshot = std::sync::Arc::clone(&self.snapshot);
+        let open = &snapshot["openQuestions"];
         if open["total"].as_u64().unwrap_or(0) == 0 {
             return None;
         }
-        let sections = open["sections"].as_array().cloned().unwrap_or_default();
         let s = p.scale;
-        let trigger = self.question_list_filter_trigger(&open, p, cx);
+        let trigger = self.question_list_filter_trigger(open, p, cx);
         let header = super::chat_pills::pill_menu_header(
             "titlebar/question-mark.svg",
             "Chat Resources",
-            text(&open, "summary"),
+            text(open, "summary"),
             Some(trigger),
             p,
         );
-        // The rows still to come in the groups that are open: what scrolling to the bottom loads.
-        let remaining: u64 = sections
-            .iter()
-            .filter(|section| !self.question_list.folded(&text(section, "id")))
-            .map(|section| section["remaining"].as_u64().unwrap_or(0))
-            .sum();
         // A new filter starts again from the top and from one page.
-        let filter = text(&open, "filter");
+        let filter = text(open, "filter");
         if *self.question_list.auto_filter.borrow() != filter {
             *self.question_list.auto_filter.borrow_mut() = filter;
             self.question_list.auto_more.set(false);
@@ -398,19 +399,49 @@ impl NativeChatView {
                 .scroll
                 .set_offset(gpui::point(px(0.0), px(0.0)));
         }
-        if self.question_list.auto_more.get()
-            && remaining > 0
-            && self.question_list.auto_asked_at.get() != Some(remaining)
-            && self.question_list_at_bottom()
-        {
-            // Scrolled to the bottom after a Show more: the next page comes by itself.
-            self.question_list.auto_asked_at.set(Some(remaining));
-            cx.spawn(async move |this, cx| {
-                let _ = this.update(cx, |this, cx| {
-                    this.invoke(json!({"type": "questionListMore"}), cx)
-                });
-            })
-            .detach();
+        let sections = open["sections"].as_array();
+        let sections_empty = sections.is_none_or(Vec::is_empty);
+        // The rows still to come in the groups that are open: what scrolling to the bottom loads.
+        let mut remaining: u64 = 0;
+        let mut entries: Vec<QuestionListEntry> = Vec::new();
+        let mut tops: Vec<f32> = Vec::new();
+        let mut heights: Vec<f32> = Vec::new();
+        let mut y = 0.0f32;
+        if let Some(sections) = sections {
+            for (section_idx, section) in sections.iter().enumerate() {
+                let id = section["id"].as_str().unwrap_or_default();
+                let folded = self.question_list.folded(id);
+                let headed = !section["title"].as_str().unwrap_or_default().is_empty();
+                if headed {
+                    entries.push(QuestionListEntry::SectionHeader { section_idx, folded });
+                    tops.push(y);
+                    heights.push(SECTION_HEIGHT);
+                    y += SECTION_HEIGHT;
+                }
+                if !folded {
+                    let row_count = section["rows"].as_array().map_or(0, Vec::len);
+                    for row_idx in 0..row_count {
+                        entries.push(QuestionListEntry::Row {
+                            section_idx,
+                            row_idx,
+                            headed,
+                        });
+                        tops.push(y);
+                        heights.push(ROW_HEIGHT);
+                        y += ROW_HEIGHT;
+                    }
+                    // This group's own Show all, under its own rows.
+                    let left = section["remaining"].as_u64().unwrap_or(0);
+                    remaining += left;
+                    if left > 0 {
+                        let total = section["count"].as_u64().unwrap_or(left);
+                        entries.push(QuestionListEntry::ShowMore { section_idx, total });
+                        tops.push(y);
+                        heights.push(ROW_HEIGHT);
+                        y += ROW_HEIGHT;
+                    }
+                }
+            }
         }
         let mut list = div()
             .id("chat-questions-list")
@@ -419,9 +450,8 @@ impl NativeChatView {
             .flex_shrink_0()
             .max_h(px(LIST_MAX * s))
             .overflow_y_scroll()
-            .track_scroll(&self.question_list.scroll)
-            .on_scroll_wheel(cx.listener(|_, _, _, cx| cx.notify()));
-        if sections.is_empty() {
+            .track_scroll(&self.question_list.scroll);
+        if sections_empty {
             list = list.child(
                 div()
                     .h(px(ROW_HEIGHT * s))
@@ -432,25 +462,125 @@ impl NativeChatView {
                     .text_color(p.card_muted)
                     .child("Nothing of this kind in this chat yet."),
             );
-        }
-        for section in &sections {
-            let id = text(section, "id");
-            let folded = self.question_list.folded(&id);
-            let headed = !text(section, "title").is_empty();
-            if headed {
-                list = list.child(self.question_section_header(section, folded, p, cx));
-            }
-            if !folded {
-                for row in section["rows"].as_array().into_iter().flatten() {
-                    list = list.child(self.question_list_row(headed, row, p, cx));
-                }
-                // This group's own Show all, under its own rows.
-                let left = section["remaining"].as_u64().unwrap_or(0);
-                if left > 0 {
-                    let total = section["count"].as_u64().unwrap_or(left);
-                    list = list.child(self.question_show_more_row(&id, total, p, cx));
-                }
-            }
+        } else {
+            let chat = cx.weak_entity();
+            let appearance = p.clone();
+            let total_height = px(y * s);
+            let virtual_rows = gpui::canvas(
+                move |bounds, window, cx| {
+                    let mask = window.content_mask().bounds.intersect(&bounds);
+                    let range = if mask.size.width <= px(0.0)
+                        || mask.size.height <= px(0.0)
+                        || entries.is_empty()
+                    {
+                        0..0
+                    } else {
+                        let mask_top = f32::from(mask.top() - bounds.top()) / s;
+                        let mask_bottom = f32::from(mask.bottom() - bounds.top()) / s;
+                        let first = tops
+                            .partition_point(|top| *top <= mask_top)
+                            .saturating_sub(1);
+                        let end = tops.partition_point(|top| *top < mask_bottom);
+                        first..end
+                    };
+                    let mut built: Vec<(usize, AnyElement)> = chat
+                        .update(cx, |this, cx| {
+                            if this.question_list.auto_more.get()
+                                && remaining > 0
+                                && this.question_list.auto_asked_at.get() != Some(remaining)
+                                && this.question_list_at_bottom()
+                            {
+                                // Scrolled to the bottom after a Show more: the next page comes by itself.
+                                this.question_list.auto_asked_at.set(Some(remaining));
+                                cx.spawn(async move |this, cx| {
+                                    let _ = this.update(cx, |this, cx| {
+                                        this.invoke(json!({"type": "questionListMore"}), cx)
+                                    });
+                                })
+                                .detach();
+                            }
+                            let Some(sections) = snapshot["openQuestions"]["sections"].as_array()
+                            else {
+                                return Vec::new();
+                            };
+                            let now_ms = crate::app::gx_chat::now_millis();
+                            let mut out = Vec::with_capacity(range.len());
+                            for index in range {
+                                let element = match entries[index] {
+                                    QuestionListEntry::SectionHeader {
+                                        section_idx,
+                                        folded,
+                                    } => sections.get(section_idx).map(|section| {
+                                        this.question_section_header(
+                                            section,
+                                            folded,
+                                            &appearance,
+                                            cx,
+                                        )
+                                    }),
+                                    QuestionListEntry::Row {
+                                        section_idx,
+                                        row_idx,
+                                        headed,
+                                    } => sections
+                                        .get(section_idx)
+                                        .and_then(|section| section["rows"].as_array())
+                                        .and_then(|rows| rows.get(row_idx))
+                                        .map(|row| {
+                                            this.question_list_row(
+                                                headed,
+                                                row,
+                                                now_ms,
+                                                &appearance,
+                                                cx,
+                                            )
+                                        }),
+                                    QuestionListEntry::ShowMore { section_idx, total } => {
+                                        sections.get(section_idx).map(|section| {
+                                            let id = text(section, "id");
+                                            this.question_show_more_row(
+                                                &id,
+                                                total,
+                                                &appearance,
+                                                cx,
+                                            )
+                                        })
+                                    }
+                                };
+                                if let Some(element) = element {
+                                    out.push((index, element));
+                                }
+                            }
+                            out
+                        })
+                        .unwrap_or_default();
+                    for (index, row) in &mut built {
+                        row.layout_as_root(
+                            gpui::size(
+                                gpui::AvailableSpace::Definite(bounds.size.width),
+                                gpui::AvailableSpace::Definite(px(heights[*index] * s)),
+                            ),
+                            window,
+                            cx,
+                        );
+                        row.prepaint_at(
+                            bounds.origin + gpui::point(px(0.0), px(tops[*index] * s)),
+                            window,
+                            cx,
+                        );
+                    }
+                    built
+                },
+                |_, rows, window, cx| {
+                    for (_, mut row) in rows {
+                        row.paint(window, cx);
+                    }
+                },
+            )
+            .w_full()
+            .h(total_height)
+            .flex_shrink_0();
+            list = list.child(virtual_rows);
         }
         Some(
             div()
@@ -700,13 +830,14 @@ impl NativeChatView {
         &self,
         headed: bool,
         row: &Value,
+        now_ms: i64,
         p: &ChatAppearance,
         cx: &Context<Self>,
     ) -> AnyElement {
         let s = p.scale;
         let id = text(row, "id");
         let title = text(row, "title");
-        let age = row_age(row, crate::app::gx_chat::now_millis());
+        let age = row_age(row, now_ms);
         let kind = text(row, "kind");
         let status = text(row, "status");
         let starred = row["starred"] == true;

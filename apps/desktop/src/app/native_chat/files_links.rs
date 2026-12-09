@@ -44,6 +44,25 @@ fn row_icon(icon: &str) -> &'static str {
     }
 }
 
+#[derive(Clone, Copy)]
+enum FilesLinksEntry {
+    SectionHeader { section_idx: usize },
+    GroupHeader { section_idx: usize, group_idx: usize },
+    Row { section_idx: usize, group_idx: usize, row_idx: usize },
+    ShowMore { section_idx: usize },
+}
+
+fn group_image_gallery(group: &Value) -> std::sync::Arc<Vec<Value>> {
+    let images = group["rows"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|row| row["image"].is_object() && row["image"]["transport"] != "none")
+        .map(|row| row["image"].clone())
+        .collect();
+    std::sync::Arc::new(images)
+}
+
 impl NativeChatView {
     /// Scrolls the transcript to the row a jump chose, once per click (the core bumps
     /// `revision`).
@@ -111,7 +130,9 @@ impl NativeChatView {
     fn files_links_row(
         &self,
         row: &Value,
-        gallery: &[Value],
+        group: &Value,
+        gallery_cache: &mut std::collections::HashMap<(usize, usize), std::sync::Arc<Vec<Value>>>,
+        gallery_key: (usize, usize),
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -121,12 +142,20 @@ impl NativeChatView {
         let detail = text(row, "detail");
         let meta = text(row, "meta");
         let open = row["open"].clone();
-        let image = row["image"].clone();
-        let gallery: Vec<Value> = gallery.to_vec();
-        let index = gallery
-            .iter()
-            .position(|other| *other == image)
-            .unwrap_or(0);
+        let is_image = row["image"].is_object() && row["image"]["transport"] != "none";
+        let (gallery, index) = if is_image {
+            let gallery = gallery_cache
+                .entry(gallery_key)
+                .or_insert_with(|| group_image_gallery(group))
+                .clone();
+            let index = gallery
+                .iter()
+                .position(|other| *other == row["image"])
+                .unwrap_or(0);
+            (Some(gallery), index)
+        } else {
+            (None, 0)
+        };
         let jumps: Vec<AnyElement> = row["jumps"]
             .as_array()
             .into_iter()
@@ -298,8 +327,8 @@ impl NativeChatView {
                 gpui_component::tooltip::Tooltip::new(detail.clone()).build(window, cx)
             })
             .on_click(cx.listener(move |this, _, _, cx| {
-                if image.is_object() && image["transport"] != "none" {
-                    this.open_image_viewer(gallery.clone(), index, cx);
+                if let Some(gallery) = &gallery {
+                    this.open_image_viewer((**gallery).clone(), index, cx);
                 } else {
                     this.invoke(open.clone(), cx);
                 }
@@ -374,14 +403,18 @@ impl NativeChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let files_links = self.snapshot["filesLinks"].clone();
+        let snapshot = std::sync::Arc::clone(&self.snapshot);
+        let files_links = &snapshot["filesLinks"];
         if files_links["open"] != true {
             return None;
         }
-        self.sync_files_links_input(files_links["filter"] == true, window, cx);
-        let s = p.scale;
+        let want_filter = files_links["filter"] == true;
         let loading = files_links["loading"] == true;
-        let caption = text(&files_links, "caption");
+        let caption = text(files_links, "caption");
+        let error = files_links["error"].as_str().map(str::to_string);
+        let empty_label = text(files_links, "emptyLabel");
+        self.sync_files_links_input(want_filter, window, cx);
+        let s = p.scale;
         let header = super::chat_pills::pill_menu_header(
             "titlebar/link.svg",
             "Files & Links",
@@ -440,10 +473,8 @@ impl NativeChatView {
                     ),
             );
         }
-        let sections = files_links["sections"]
-            .as_array()
-            .cloned()
-            .unwrap_or_default();
+        let sections = snapshot["filesLinks"]["sections"].as_array();
+        let sections_empty = sections.is_none_or(Vec::is_empty);
         let line = |child: AnyElement| {
             div()
                 .flex_shrink_0()
@@ -455,7 +486,7 @@ impl NativeChatView {
                 .child(child)
                 .into_any_element()
         };
-        if loading && sections.is_empty() {
+        if loading && sections_empty {
             column = column.child(
                 div()
                     .flex_shrink_0()
@@ -463,123 +494,261 @@ impl NativeChatView {
                     .overflow_hidden()
                     .child(answering_placeholder(p)),
             );
-        } else if let Some(error) = files_links["error"].as_str() {
+        } else if let Some(error) = error {
             column = column.child(line(
                 div()
                     .truncate()
                     .text_color(gpui::rgb(0xef9999))
-                    .child(error.to_string())
+                    .child(error)
                     .into_any_element(),
             ));
-        } else if sections.is_empty() {
+        } else if sections_empty {
             column = column.child(line(
                 div()
                     .truncate()
                     .text_color(p.muted)
-                    .child(text(&files_links, "emptyLabel"))
+                    .child(empty_label)
                     .into_any_element(),
             ));
         } else {
-            let mut list = div()
+            let mut entries: Vec<FilesLinksEntry> = Vec::new();
+            let mut tops: Vec<f32> = Vec::new();
+            let mut heights: Vec<f32> = Vec::new();
+            let mut y = 0.0f32;
+            if let Some(sections) = sections {
+                for (section_idx, section) in sections.iter().enumerate() {
+                    if section_idx > 0 {
+                        y += SECTION_GAP;
+                    }
+                    let mut in_section = false;
+                    let mut push = |entry: FilesLinksEntry, h: f32| {
+                        if in_section {
+                            y += ROW_GAP;
+                        }
+                        entries.push(entry);
+                        tops.push(y);
+                        heights.push(h);
+                        y += h;
+                        in_section = true;
+                    };
+                    push(FilesLinksEntry::SectionHeader { section_idx }, LINE_HEIGHT);
+                    if let Some(groups) = section["groups"].as_array() {
+                        for (group_idx, group) in groups.iter().enumerate() {
+                            if !group["title"].as_str().unwrap_or_default().is_empty() {
+                                push(
+                                    FilesLinksEntry::GroupHeader {
+                                        section_idx,
+                                        group_idx,
+                                    },
+                                    LINE_HEIGHT,
+                                );
+                            }
+                            let row_count = group["rows"].as_array().map_or(0, Vec::len);
+                            for row_idx in 0..row_count {
+                                push(
+                                    FilesLinksEntry::Row {
+                                        section_idx,
+                                        group_idx,
+                                        row_idx,
+                                    },
+                                    ROW_HEIGHT,
+                                );
+                            }
+                        }
+                    }
+                    if !section["moreLabel"].as_str().unwrap_or_default().is_empty() {
+                        push(FilesLinksEntry::ShowMore { section_idx }, LINE_HEIGHT);
+                    }
+                }
+            }
+            let chat = cx.weak_entity();
+            let appearance = p.clone();
+            let total_height = px(y * s);
+            let virtual_rows = gpui::canvas(
+                move |bounds, window, cx| {
+                    let mask = window.content_mask().bounds.intersect(&bounds);
+                    let range = if mask.size.width <= px(0.0)
+                        || mask.size.height <= px(0.0)
+                        || entries.is_empty()
+                    {
+                        0..0
+                    } else {
+                        let mask_top = f32::from(mask.top() - bounds.top()) / s;
+                        let mask_bottom = f32::from(mask.bottom() - bounds.top()) / s;
+                        let first = tops
+                            .partition_point(|top| *top <= mask_top)
+                            .saturating_sub(1);
+                        let end = tops.partition_point(|top| *top < mask_bottom);
+                        first..end
+                    };
+                    let mut built: Vec<(usize, AnyElement)> = chat
+                        .update(cx, |this, cx| {
+                            let Some(sections) = snapshot["filesLinks"]["sections"].as_array()
+                            else {
+                                return Vec::new();
+                            };
+                            let mut gallery_cache = std::collections::HashMap::new();
+                            let mut out = Vec::with_capacity(range.len());
+                            for index in range {
+                                let elem = match entries[index] {
+                                    FilesLinksEntry::SectionHeader { section_idx } => {
+                                        sections.get(section_idx).map(|section| {
+                                            div()
+                                                .h(px(LINE_HEIGHT * s))
+                                                .flex()
+                                                .items_center()
+                                                .gap(px(6.0 * s))
+                                                .px(px(4.0 * s))
+                                                .child(
+                                                    div()
+                                                        .text_size(px(12.0 * s))
+                                                        .font_weight(FontWeight::SEMIBOLD)
+                                                        .text_color(appearance.foreground)
+                                                        .child(text(section, "label")),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_size(px(12.0 * s))
+                                                        .text_color(appearance.muted)
+                                                        .child(
+                                                            section["count"]
+                                                                .as_u64()
+                                                                .unwrap_or(0)
+                                                                .to_string(),
+                                                        ),
+                                                )
+                                                .into_any_element()
+                                        })
+                                    }
+                                    FilesLinksEntry::GroupHeader {
+                                        section_idx,
+                                        group_idx,
+                                    } => sections
+                                        .get(section_idx)
+                                        .and_then(|s| s["groups"].as_array())
+                                        .and_then(|g| g.get(group_idx))
+                                        .map(|group| {
+                                            div()
+                                                .h(px(LINE_HEIGHT * s))
+                                                .flex()
+                                                .items_center()
+                                                .px(px(6.0 * s))
+                                                .text_size(px(11.0 * s))
+                                                .text_color(appearance.muted)
+                                                .child(div().truncate().child(text(group, "title")))
+                                                .into_any_element()
+                                        }),
+                                    FilesLinksEntry::Row {
+                                        section_idx,
+                                        group_idx,
+                                        row_idx,
+                                    } => sections
+                                        .get(section_idx)
+                                        .and_then(|s| s["groups"].as_array())
+                                        .and_then(|g| g.get(group_idx))
+                                        .and_then(|group| {
+                                            group["rows"]
+                                                .as_array()
+                                                .and_then(|rows| rows.get(row_idx))
+                                                .map(|row| {
+                                                    this.files_links_row(
+                                                        row,
+                                                        group,
+                                                        &mut gallery_cache,
+                                                        (section_idx, group_idx),
+                                                        &appearance,
+                                                        cx,
+                                                    )
+                                                })
+                                        }),
+                                    FilesLinksEntry::ShowMore { section_idx } => {
+                                        sections.get(section_idx).map(|section| {
+                                            let id = text(section, "id");
+                                            let more = text(section, "moreLabel");
+                                            let more_count = section["moreCount"]
+                                                .as_u64()
+                                                .filter(|count| *count > 0);
+                                            let aria = match more_count {
+                                                Some(count) => format!("{more}, {count}"),
+                                                None => more.clone(),
+                                            };
+                                            div()
+                                                .id(SharedString::from(format!(
+                                                    "files-links-more:{id}"
+                                                )))
+                                                .role(gpui::Role::Button)
+                                                .aria_label(aria)
+                                                .h(px(LINE_HEIGHT * s))
+                                                .flex()
+                                                .items_center()
+                                                .gap(px(6.0 * s))
+                                                .px(px(6.0 * s))
+                                                .text_size(px(12.0 * s))
+                                                .text_color(appearance.card_muted)
+                                                .chat_cursor_pointer()
+                                                .hover(|style| {
+                                                    style.text_color(appearance.foreground)
+                                                })
+                                                .child(more)
+                                                .when_some(more_count, |row, count| {
+                                                    row.child(crate::app::element::count_badge(
+                                                        count.to_string(),
+                                                        appearance.foreground,
+                                                        s,
+                                                    ))
+                                                })
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    this.invoke(
+                                                        json!({"type":"filesLinksShowAll","section":id}),
+                                                        cx,
+                                                    )
+                                                }))
+                                                .into_any_element()
+                                        })
+                                    }
+                                };
+                                if let Some(elem) = elem {
+                                    out.push((index, elem));
+                                }
+                            }
+                            out
+                        })
+                        .unwrap_or_default();
+                    for (index, row) in &mut built {
+                        row.layout_as_root(
+                            gpui::size(
+                                gpui::AvailableSpace::Definite(bounds.size.width),
+                                gpui::AvailableSpace::Definite(px(heights[*index] * s)),
+                            ),
+                            window,
+                            cx,
+                        );
+                        row.prepaint_at(
+                            bounds.origin + gpui::point(px(0.0), px(tops[*index] * s)),
+                            window,
+                            cx,
+                        );
+                    }
+                    built
+                },
+                |_, rows, window, cx| {
+                    for (_, mut row) in rows {
+                        row.paint(window, cx);
+                    }
+                },
+            )
+            .w_full()
+            .h(total_height)
+            .flex_shrink_0();
+            let list = div()
                 .id("files-links-list")
                 .flex_1()
                 .min_h_0()
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .gap(px(SECTION_GAP * s))
-                .overflow_y_scroll();
-            for section in &sections {
-                let id = text(section, "id");
-                let mut block = div()
-                    .flex_shrink_0()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap(px(ROW_GAP * s))
-                    .child(
-                        div()
-                            .h(px(LINE_HEIGHT * s))
-                            .flex()
-                            .items_center()
-                            .gap(px(6.0 * s))
-                            .px(px(4.0 * s))
-                            .child(
-                                div()
-                                    .text_size(px(12.0 * s))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(p.foreground)
-                                    .child(text(section, "label")),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(12.0 * s))
-                                    .text_color(p.muted)
-                                    .child(section["count"].as_u64().unwrap_or(0).to_string()),
-                            ),
-                    );
-                for group in section["groups"].as_array().into_iter().flatten() {
-                    let title = text(group, "title");
-                    if !title.is_empty() {
-                        block = block.child(
-                            div()
-                                .h(px(LINE_HEIGHT * s))
-                                .flex()
-                                .items_center()
-                                .px(px(6.0 * s))
-                                .text_size(px(11.0 * s))
-                                .text_color(p.muted)
-                                .child(div().truncate().child(title)),
-                        );
-                    }
-                    let rows = group["rows"].as_array().cloned().unwrap_or_default();
-                    let gallery: Vec<Value> = rows
-                        .iter()
-                        .filter(|row| {
-                            row["image"].is_object() && row["image"]["transport"] != "none"
-                        })
-                        .map(|row| row["image"].clone())
-                        .collect();
-                    for row in &rows {
-                        block = block.child(self.files_links_row(row, &gallery, p, cx));
-                    }
-                }
-                let more = text(section, "moreLabel");
-                let more_count = section["moreCount"].as_u64().filter(|count| *count > 0);
-                if !more.is_empty() {
-                    let aria = match more_count {
-                        Some(count) => format!("{more}, {count}"),
-                        None => more.clone(),
-                    };
-                    block = block.child(
-                        div()
-                            .id(SharedString::from(format!("files-links-more:{id}")))
-                            .role(gpui::Role::Button)
-                            .aria_label(aria)
-                            .h(px(LINE_HEIGHT * s))
-                            .flex()
-                            .items_center()
-                            .gap(px(6.0 * s))
-                            .px(px(6.0 * s))
-                            .text_size(px(12.0 * s))
-                            .text_color(p.card_muted)
-                            .chat_cursor_pointer()
-                            .hover(|style| style.text_color(p.foreground))
-                            .child(more)
-                            .when_some(more_count, |row, count| {
-                                row.child(crate::app::element::count_badge(
-                                    count.to_string(),
-                                    p.foreground,
-                                    s,
-                                ))
-                            })
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.invoke(json!({"type":"filesLinksShowAll","section":id}), cx)
-                            })),
-                    );
-                }
-                list = list.child(block);
-            }
+                .overflow_y_scroll()
+                .child(virtual_rows);
             column = column.child(list);
         }
         column = column.child(
