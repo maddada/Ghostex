@@ -445,6 +445,8 @@ impl GhostexGpuiApp {
             self.gx_store.core.presentation(),
             self.gx_store.remote.tabs(),
         );
+        // Script extensions' chat actions and slots, for each chat's own machine.
+        crate::app::gx_chat::chat_extensions::publish(self.gx_store.core.presentation());
         let now_ms = now_ms();
         let machine = self.gx_store.core.presentation().machine(&MachineId::Local);
         let loaded = machine.is_some_and(|machine| machine.loaded().is_some());

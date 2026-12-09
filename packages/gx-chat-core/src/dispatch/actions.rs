@@ -244,6 +244,9 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::ShowWorkDock
         | ActionKind::InsertBoardReference
         | ActionKind::ToggleAutopilot
+        | ActionKind::RunChatExtensionAction
+        | ActionKind::ApplyChatExtensionEffects
+        | ActionKind::UndoChatExtension
         | ActionKind::LeaveAutopilotCard
         | ActionKind::ToggleBoost
         | ActionKind::SetBoostTab
@@ -467,6 +470,9 @@ fn clears_error(kind: &ActionKind) -> bool {
         | ActionKind::ShowWorkDock
             | ActionKind::InsertBoardReference
         | ActionKind::ToggleAutopilot
+        | ActionKind::RunChatExtensionAction
+        | ActionKind::ApplyChatExtensionEffects
+        | ActionKind::UndoChatExtension
         | ActionKind::LeaveAutopilotCard
         | ActionKind::ToggleBoost
         | ActionKind::SetBoostTab
@@ -556,6 +562,9 @@ fn publishes_at_once(kind: &ActionKind) -> bool {
             | ActionKind::ShowWorkDock
             | ActionKind::InsertBoardReference
             | ActionKind::ToggleAutopilot
+            | ActionKind::RunChatExtensionAction
+            | ActionKind::ApplyChatExtensionEffects
+            | ActionKind::UndoChatExtension
             | ActionKind::LeaveAutopilotCard
             | ActionKind::ToggleBoost
             | ActionKind::SetBoostTab

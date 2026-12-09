@@ -78,6 +78,11 @@ async fn request_once(
             json!({"message":format!("gxserver request failed with HTTP {status}."),"endpoint":endpoint}),
         );
     }
+    // The extension API answers its own shape (`{ok, effects}` for a chat extension's action,
+    // gx-chat-core extras/chat_extensions.rs), not the `{ok, result}` envelope.
+    if endpoint.starts_with("/api/ext/") && envelope.get("result").is_none() {
+        return Ok(envelope);
+    }
     Ok(envelope["result"].take())
 }
 

@@ -137,6 +137,7 @@ fn rpc_method_name(wire: &str) -> &'static str {
         ChatRpcMethod::CoordinatorBoard => "coordinatorBoard",
         ChatRpcMethod::Autopilot => "autopilot",
         ChatRpcMethod::Boosts => "boosts",
+        ChatRpcMethod::ChatExtensionAction => "chatExtensionAction",
         ChatRpcMethod::Collab => "collab",
         ChatRpcMethod::CollabTyping => "collabTyping",
         ChatRpcMethod::StartSideChat => "startSideChat",

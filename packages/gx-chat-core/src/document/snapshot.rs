@@ -428,6 +428,19 @@ pub struct Document {
     /// Family f.
     #[serde(default)]
     pub boosts: Value,
+    /// Script extensions' HTML slots above the chat box for this session
+    /// (`extras/chat_extensions.rs`): `[{extension, id, title, height, revision, url}]`, empty when
+    /// none. Family f.
+    #[serde(default)]
+    pub chat_extension_slots: Vec<Value>,
+    /// The chat extension action waiting for its answer, `{extension, action, title}`, or `null`
+    /// (`extras/chat_extensions.rs`). Family f.
+    #[serde(default)]
+    pub chat_extension_busy: Value,
+    /// The Undo toast an extension's answer asked for, `{id, text, remainingMs, command}`, or `null`
+    /// (`extras/chat_extensions.rs`). Family f.
+    #[serde(default)]
+    pub chat_extension_undo: Value,
     /// The card of the failed API call nothing has answered yet, with gxserver's retry, or
     /// `null` (`transcript/api_errors.rs`). Family b.
     pub api_error_card: Value,
