@@ -80,6 +80,11 @@ pub enum ChatRpcMethod {
     CoordinatorBoard,
     /// Autopilot's choices (`/api/autopilot`, server/src/server/autopilot_http.rs): the pill.
     Autopilot,
+    /// A click on a chat extension's action (`/api/ext/v1/chat/action`,
+    /// server/src/extensions/script/): the Extensions pill's rows and their keys
+    /// (`extras/chat_extensions.rs`). Its answer is the bare `ChatExtensionResponse`
+    /// (`{ok, effects, message?}`), not the `{ok, result}` envelope.
+    ChatExtensionAction,
     /// The Boosts' edited prompts and one-time hint (`/api/boosts`, server/src/boosts/): the
     /// Boost pill, its prompt editor and the hint (`extras/boosts.rs`).
     Boosts,
@@ -184,6 +189,7 @@ impl ChatRpcMethod {
             Self::OpenCoordinatorThread => "openCoordinatorThread",
             Self::CoordinatorBoard => "coordinatorBoard",
             Self::Autopilot => "autopilot",
+            Self::ChatExtensionAction => "ext/v1/chat/action",
             Self::Boosts => "boosts",
             Self::Collab => "collab",
             Self::CollabTyping => "collabTyping",
@@ -258,6 +264,7 @@ impl ChatRpcMethod {
             "openCoordinatorThread" => Self::OpenCoordinatorThread,
             "coordinatorBoard" => Self::CoordinatorBoard,
             "autopilot" => Self::Autopilot,
+            "ext/v1/chat/action" => Self::ChatExtensionAction,
             "boosts" => Self::Boosts,
             "collab" => Self::Collab,
             "collabTyping" => Self::CollabTyping,

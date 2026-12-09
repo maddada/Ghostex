@@ -100,6 +100,13 @@ pub fn handle_with_ids(
             crate::extras::coordinator_board::insert_reference(&action.params)
         }
         ActionKind::ToggleAutopilot => crate::extras::autopilot::toggle(state, next_request_id()),
+        ActionKind::RunChatExtensionAction => {
+            crate::extras::chat_extensions::run(state, action, next_request_id())
+        }
+        ActionKind::ApplyChatExtensionEffects => {
+            crate::extras::chat_extensions::apply_action(state, action, context)
+        }
+        ActionKind::UndoChatExtension => crate::extras::chat_extensions::undo_action(state, action),
         // A relayed card's "Leave it" names its thread (`autopilot_card::relayed_line`).
         ActionKind::LeaveAutopilotCard if !text(action, "sessionId").is_empty() => {
             crate::extras::autopilot_card::leave_relayed(
@@ -452,6 +459,12 @@ pub fn handle_with_ids(
             crate::extras::secret_requests::answer(state, action, next_request_id())
                 .into_iter()
                 .collect()
+        }
+        ActionKind::ComposerCard
+            if action.param("card").and_then(Value::as_str)
+                == Some(crate::extras::chat_extensions::REPLACE_CARD) =>
+        {
+            crate::extras::chat_extensions::card_action(state, action, context)
         }
         ActionKind::ComposerCard => {
             crate::extras::composer_cards::act(state, action, next_request_id())

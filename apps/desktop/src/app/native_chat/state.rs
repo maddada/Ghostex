@@ -317,6 +317,8 @@ pub(crate) struct NativeChatView {
     pub(super) send_tip_open: bool,
     /// Send's popup: Send, Queue, Interrupt & Send, Compact & Send (send_popup.rs).
     pub(super) send_popup: super::send_popup::SendPopupState,
+    /// The Extensions pill's menu and the last Undo toast raised (chat_extensions.rs).
+    pub(super) chat_extensions: super::chat_extensions::ChatExtensionsView,
     /// A model pop-up asked for before this view had its first snapshot: the trigger and its window.
     pub(super) pending_model_menu: Option<(gpui::Bounds<gpui::Pixels>, gpui::AnyWindowHandle)>,
     /// The where pill's branch half was pressed and its list is being read: the list's revision
@@ -868,6 +870,7 @@ impl NativeChatView {
             composer_button_bounds: Default::default(),
             send_tip_open: false,
             send_popup: Default::default(),
+            chat_extensions: Default::default(),
             pending_model_menu: None,
             pending_branch_picker: None,
             where_branch_bounds: Default::default(),
@@ -1791,6 +1794,7 @@ impl NativeChatView {
             self.sync_dock_ask_modal(cx);
             self.sync_inbox_catch_up(cx);
             self.sync_inbox_undo_toast(&before, cx);
+            self.sync_chat_extension_undo_toast(cx);
             self.sync_announcement();
             drop_off_main_thread(before, cx);
             if ring_moved {

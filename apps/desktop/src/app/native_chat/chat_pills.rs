@@ -176,6 +176,9 @@ fn trigger_id(id: &str) -> &'static str {
         super::relayed_approval::APPROVALS_MENU => super::relayed_approval::APPROVALS_TRIGGER,
         super::where_pill::WHERE_MENU => super::where_pill::WHERE_TRIGGER,
         ghostex_gx_chat_core::extras::autopilot::AUTOPILOT_PILL => AUTOPILOT_TRIGGER,
+        ghostex_gx_chat_core::extras::chat_extensions::EXTENSIONS_PILL => {
+            super::chat_extensions::EXTENSIONS_TRIGGER
+        }
         super::boosts::BOOST_MENU => super::boosts::BOOST_TRIGGER,
         super::sent_history::SENT_MENU => super::sent_history::SENT_TRIGGER,
         _ => "chat-pill-subagents",
@@ -200,6 +203,9 @@ pub(super) fn pill_icon(id: &str) -> &'static str {
         SIDE_CHATS_PILL => "titlebar/messages.svg",
         super::relayed_approval::APPROVALS_MENU => "titlebar/shield-check.svg",
         ghostex_gx_chat_core::extras::autopilot::AUTOPILOT_PILL => "titlebar/plane.svg",
+        ghostex_gx_chat_core::extras::chat_extensions::EXTENSIONS_PILL => {
+            ghostex_gx_chat_core::extras::chat_extensions::pill_icon()
+        }
         _ => "titlebar/users.svg",
     }
 }
@@ -432,6 +438,11 @@ impl NativeChatView {
             return;
         }
         let trigger = trigger_id(id);
+        // The Extensions pill's menu draws over the chat box in this window (chat_extensions.rs).
+        if id == ghostex_gx_chat_core::extras::chat_extensions::EXTENSIONS_PILL {
+            self.toggle_chat_extensions_menu(cx);
+            return;
+        }
         if switch {
             self.open_autopilot_menu(id, None, window, cx);
             return;
@@ -481,7 +492,9 @@ impl NativeChatView {
         let id = text(pill, "id");
         let trigger = trigger_id(&id);
         let board = id == super::coordinator_board::BOARD_MENU;
+        let extensions = id == ghostex_gx_chat_core::extras::chat_extensions::EXTENSIONS_PILL;
         let open = self.chat_menu_is_open(trigger)
+            || (extensions && self.chat_extensions_menu_open())
             || (board
                 && (self.coordinator_board_docked()
                     || self.chat_menu_is_open(super::coordinator_board::BOARD_COLUMNS_TRIGGER)));
@@ -609,6 +622,10 @@ impl NativeChatView {
                     gpui::MouseButton::Right,
                     cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
                         cx.stop_propagation();
+                        if extensions {
+                            this.toggle_chat_extensions_menu(cx);
+                            return;
+                        }
                         this.open_autopilot_menu(&id, Some(event.position), window, cx);
                     }),
                 )
@@ -627,6 +644,9 @@ impl NativeChatView {
                     .absolute()
                     .inset(px(-s)),
             )
+            .when(extensions, |pill| {
+                pill.children(self.render_chat_extensions_menu(p, cx))
+            })
             .into_any_element()
     }
 

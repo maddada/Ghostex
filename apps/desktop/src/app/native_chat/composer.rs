@@ -731,8 +731,10 @@ impl NativeChatView {
         // please". The gaps stay the stack's own.
         let dock_shown = dock.is_some();
         let has_errors = !errors.is_empty();
+        let extension_slots = self.render_chat_extension_slot_strip(p, window, cx);
         footer = footer
             .children(errors)
+            .children(extension_slots)
             .children(dock)
             .children(working_card.take());
         self.sync_files_links_menu(window, cx);

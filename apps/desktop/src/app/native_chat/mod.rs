@@ -164,6 +164,7 @@ pub(crate) mod session_card;
 pub(crate) mod chat_text_look;
 pub(crate) mod markdown_style;
 // The preview half of the look is used by Settings' own include of this file.
+mod chat_extensions;
 mod hidden_work;
 #[allow(dead_code)]
 mod marked_look;

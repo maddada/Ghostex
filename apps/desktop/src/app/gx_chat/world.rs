@@ -209,6 +209,8 @@ pub(super) struct World {
     directory_sent: std::collections::HashMap<String, DirectorySent>,
     /// The computers revision each chat was last handed (`computers.rs`).
     computer_sent: std::collections::HashMap<String, u64>,
+    /// The chat extensions revision and origin each chat was last handed (`chat_extensions.rs`).
+    chat_extensions_sent: std::collections::HashMap<String, (u64, String)>,
     /// Read aloud's app-wide facts and the one speaker (`read_aloud.rs`).
     pub(super) read_aloud: ReadAloudHost,
     /// The chat whose drive took the longest this turn and how long, for the runner's slow-turn
@@ -255,6 +257,7 @@ pub(super) fn turn(world: &mut World, command: Option<HostCommand>) {
         step(world, command);
         directory_pass(world);
         computer_pass(world);
+        chat_extensions_pass(world);
         flush_broadcasts(world);
         read_aloud::flush(world);
         world.store.prune()
@@ -335,6 +338,7 @@ fn purge(world: &mut World, key: &str) {
     world.held_requests.remove(key);
     world.directory_sent.remove(key);
     world.computer_sent.remove(key);
+    world.chat_extensions_sent.remove(key);
     read_aloud::forget(world, key);
     // The chat is gone from the store, so its identity is read back from its key.
     if let Some(identity) = ChatIdentity::from_retention_key(key) {
@@ -867,6 +871,49 @@ fn computer_pass(world: &mut World) {
         let computer = super::computers::for_machine(&computers, identity.machine_id.as_deref());
         world.driving = Some(key.clone());
         drive(world, &key, vec![Event::ComputerChanged(Some(computer))]);
+    }
+    world.driving = None;
+}
+
+/// Hands every chat whose copy is older, or whose machine's gxserver moved, its own machine's chat
+/// extensions (`chat_extensions.rs`). Nothing is sent before the app published any.
+fn chat_extensions_pass(world: &mut World) {
+    let (revision, extensions) = super::chat_extensions::current();
+    if revision == 0 {
+        return;
+    }
+    let mut due = Vec::new();
+    for key in world.store.keys() {
+        let started = world
+            .store
+            .get(&key)
+            .is_some_and(|retained| retained.core.state().core.controller_started);
+        let Some(identity) = ChatIdentity::from_retention_key(&key).filter(|_| started) else {
+            continue;
+        };
+        let machine = identity
+            .machine_id
+            .clone()
+            .unwrap_or_else(|| super::LOCAL_MACHINE_ID.to_string());
+        let origin = world.transport.base_url(&machine).to_string();
+        let sent = (revision, origin.clone());
+        if world.chat_extensions_sent.get(&key) == Some(&sent) {
+            continue;
+        }
+        world.chat_extensions_sent.insert(key.clone(), sent);
+        due.push((
+            key,
+            extensions.get(&machine).cloned().unwrap_or_default(),
+            origin,
+        ));
+    }
+    for (key, extensions, origin) in due {
+        world.driving = Some(key.clone());
+        drive(
+            world,
+            &key,
+            vec![Event::ChatExtensionsChanged { extensions, origin }],
+        );
     }
     world.driving = None;
 }

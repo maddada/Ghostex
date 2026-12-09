@@ -118,6 +118,10 @@ fn route(state: &mut ChatState, event: &Event, context: &ChatContext) -> Vec<Eff
             }
             Vec::new()
         }
+        Event::ChatExtensionsChanged { extensions, origin } => {
+            crate::extras::chat_extensions::changed(state, extensions, origin);
+            Vec::new()
+        }
         Event::ChatViewChanged { chat_view } => {
             crate::transcript::view_sync::read_carried(state, Some(chat_view));
             Vec::new()

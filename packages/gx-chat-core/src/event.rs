@@ -110,6 +110,15 @@ pub enum Event {
     ChatViewChanged {
         chat_view: ghostex_gx_protocol::ChatViewPick,
     },
+    /// What script extensions add to the chat (the `chatExtensions` of the session's computer's
+    /// presentation, `chatExtensionsChanged`), and the origin of that computer's gxserver as this
+    /// host reaches it (`http://127.0.0.1:port`), which a slot's page path is joined to
+    /// (`extras/chat_extensions.rs`). A host that never sends this shows no Extensions pill and no
+    /// slots.
+    ChatExtensionsChanged {
+        extensions: ghostex_gx_protocol::chat_extension::ChatExtensions,
+        origin: String,
+    },
 }
 
 /// One session the host's session list knows (the sidebar on the desktop and the web build, the

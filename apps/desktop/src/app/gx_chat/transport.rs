@@ -72,6 +72,15 @@ impl Transport {
         }
     }
 
+    /// The origin (`http://host:port`) of the gxserver `machine` (`"local"` or a remote id) was
+    /// last given, empty before any.
+    pub(super) fn base_url(&self, machine: &str) -> &str {
+        self.endpoints
+            .get(machine)
+            .map(|endpoint| endpoint.base_url.as_str())
+            .unwrap_or_default()
+    }
+
     /// `Effect::Subscribe`: follows the chat's conversation.
     pub(super) fn follow(&mut self, key: &str, identity: &ChatIdentity, limit: u32) {
         let Some(streams) = self.streams.as_mut() else {

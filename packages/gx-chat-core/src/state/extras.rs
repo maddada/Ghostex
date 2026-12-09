@@ -44,6 +44,9 @@ pub struct ExtrasState {
     pub where_pill: crate::extras::where_pill::WherePillState,
     /// The Boosts: edited prompts, the one-time hint and the prompt editor (`extras/boosts.rs`).
     pub boosts: crate::extras::boosts::BoostsState,
+    /// Script extensions' chat actions and slots, the click in flight and its Undo
+    /// (`extras/chat_extensions.rs`).
+    pub chat_extensions: crate::extras::chat_extensions::ChatExtensionsState,
     /// A coordinator's relayed thread approval cards: answers in flight and refusals.
     pub relayed_approvals: crate::extras::relayed_approvals::RelayedApprovalsState,
     /// Whether this coordinator chat hid its model warning pill.

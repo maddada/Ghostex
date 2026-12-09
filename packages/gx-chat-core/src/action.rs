@@ -101,6 +101,10 @@ action_kinds! {
     ShowWorkDock => "showWorkDock",
     InsertBoardReference => "insertBoardReference",
     ToggleAutopilot => "toggleAutopilot",
+    // Chat extensions (extras/chat_extensions.rs): an Extensions pill row, a slot's answer, Undo.
+    RunChatExtensionAction => "runChatExtensionAction",
+    ApplyChatExtensionEffects => "applyChatExtensionEffects",
+    UndoChatExtension => "undoChatExtension",
     LeaveAutopilotCard => "leaveAutopilotCard",
     ToggleBoost => "toggleBoost",
     SetBoostTab => "setBoostTab",
