@@ -31,6 +31,12 @@ use linux as platform;
 #[cfg(target_os = "macos")]
 use macos as platform;
 
+/// `GHOSTEX_CEF_GPU_FRAMES=force` skips the driver rules (Linux: NVIDIA) to re-check a driver.
+#[cfg(target_os = "linux")]
+fn forced_by_environment() -> bool {
+    std::env::var("GHOSTEX_CEF_GPU_FRAMES").is_ok_and(|value| value.trim() == "force")
+}
+
 /// `GHOSTEX_CEF_GPU_FRAMES=0` (or `off`/`false`/`no`) keeps every windowless page on CPU frames.
 fn turned_off_by_environment() -> bool {
     std::env::var("GHOSTEX_CEF_GPU_FRAMES").is_ok_and(|value| {
@@ -39,6 +45,12 @@ fn turned_off_by_environment() -> bool {
             "0" | "off" | "false" | "no"
         )
     })
+}
+
+/// `GHOSTEX_CEF_GPU_FRAMES_TRACE=1`: one stderr line per GPU frame (diagnostics only).
+pub(super) fn trace() -> bool {
+    static TRACE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *TRACE.get_or_init(|| std::env::var_os("GHOSTEX_CEF_GPU_FRAMES_TRACE").is_some())
 }
 
 /// Chromium switches the GPU frame path needs, added before CEF starts (Linux only: Vulkan through
@@ -60,12 +72,42 @@ pub(crate) fn install() -> bool {
             return false;
         }
         set_accelerated_paint_hook(accelerated_paint);
+        start_first_frame_watchdog();
         true
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
         false
     }
+}
+
+/// No GPU frame this long after the first page that asked for one means Chromium is not sending
+/// them (its GPU process could not share buffers): pages made after that take CPU frames.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+const FIRST_FRAME_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(6);
+
+/// A GPU frame arrived and showed something: the path works on this computer.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+static PROVEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn start_first_frame_watchdog() {
+    static STARTED: std::sync::Once = std::sync::Once::new();
+    STARTED.call_once(|| {
+        let _ = std::thread::Builder::new()
+            .name("gpu-frames-watchdog".into())
+            .spawn(|| {
+                std::thread::sleep(FIRST_FRAME_TIMEOUT);
+                if !PROVEN.load(std::sync::atomic::Ordering::Acquire)
+                    && platform::disable_for_new_pages()
+                {
+                    eprintln!(
+                        "Ghostex: no GPU frame from Chromium within {}s; new web pages use CPU frames",
+                        FIRST_FRAME_TIMEOUT.as_secs()
+                    );
+                }
+            });
+    });
 }
 
 /// The page's textures, kept from frame to frame (a new frame is copied into the same texture on
@@ -121,15 +163,21 @@ fn accelerated_paint(
         return false;
     }
     let page = page_textures(slot);
-    let accepted = page.frames().accept(popup, info);
+    // The first frame is read back once: a frame that arrives empty is as broken as none.
+    let check_visible = !popup && !PROVEN.load(std::sync::atomic::Ordering::Acquire);
+    let accepted = page.frames().accept(popup, info, check_visible);
     match accepted {
         Ok(size) => {
+            if check_visible && !PROVEN.swap(true, std::sync::atomic::Ordering::AcqRel) && trace() {
+                eprintln!("[gpu-frames] first GPU frame drew");
+            }
             slot.push_gpu(Arc::new(PageFrame { page, size }));
             true
         }
         Err(error) => {
-            log::warn!("windowless page: GPU frame failed; new pages use CPU frames: {error:#}");
-            platform::disable_for_new_pages();
+            if platform::disable_for_new_pages() {
+                eprintln!("Ghostex: a GPU frame failed; new web pages use CPU frames: {error:#}");
+            }
             false
         }
     }

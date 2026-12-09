@@ -24,6 +24,8 @@ static STATE: AtomicU8 = AtomicU8::new(UNTESTED);
 static RENDER_NODE: OnceLock<PathBuf> = OnceLock::new();
 
 const PROBE_SIZE: u32 = 16;
+/// CDXC:Browser 2026-12-09 WHY: on NVIDIA's own driver (checked on an RTX 4060 under a DRI3 Xwayland) every dmabuf Chromium hands from `OnAcceleratedPaint` reads back empty, both imported into Vulkan and mapped on the CPU, with ANGLE on Vulkan, Skia on native Vulkan and ANGLE on GL alike, while the same import of a GBM buffer works; opencode-rune ends up on CPU frames there too. NVK (Mesa) is not this driver and is probed normally. `GHOSTEX_CEF_GPU_FRAMES=force` skips this rule to re-check a newer driver.
+const NVIDIA_VENDOR_ID: u32 = 0x10de;
 /// DRM_FORMAT_ARGB8888 ('AR24'): BGRA bytes in memory, wgpu's `Bgra8Unorm`.
 const GBM_FORMAT_ARGB8888: u32 = u32::from_le_bytes(*b"AR24");
 const GBM_BO_USE_RENDERING: u32 = 1 << 2;
@@ -32,8 +34,9 @@ const GBM_BO_TRANSFER_WRITE: u32 = 1 << 1;
 /// DRM_FORMAT_MOD_LINEAR.
 const MODIFIER_LINEAR: u64 = 0;
 
-pub(super) fn disable_for_new_pages() {
-    STATE.store(DISABLED, Ordering::Release);
+/// Returns whether GPU frames were on until now (so the caller logs the change once).
+pub(super) fn disable_for_new_pages() -> bool {
+    STATE.swap(DISABLED, Ordering::AcqRel) != DISABLED
 }
 
 pub(super) fn append_command_line_switches(command_line: &mut cef::CommandLine) {
@@ -41,7 +44,7 @@ pub(super) fn append_command_line_switches(command_line: &mut cef::CommandLine) 
     if STATE.load(Ordering::Acquire) == UNTESTED {
         let ready = startup_buffer_check();
         if let Err(error) = &ready {
-            log::info!("windowless pages use CPU frames: {error:#}");
+            eprintln!("Ghostex: web pages use CPU frames: {error:#}");
         }
         STATE.store(
             if ready.is_ok() { BUFFER_OK } else { DISABLED },
@@ -67,8 +70,9 @@ pub(super) fn append_command_line_switches(command_line: &mut cef::CommandLine) 
     }
 }
 
-/// Before CEF starts: an X server (Chromium's Ozone X11 is the only backend whose accelerated
-/// paint hands dmabufs) and a GBM that can make a small linear ARGB buffer on the render node.
+/// Before CEF starts: an X server with DRI3 (Chromium's Ozone X11 is the only backend whose
+/// accelerated paint hands dmabufs, and it opens its GBM device through DRI3) and a GBM that can
+/// make a small linear ARGB buffer on the render node.
 fn startup_buffer_check() -> Result<()> {
     if super::turned_off_by_environment() {
         bail!("GHOSTEX_CEF_GPU_FRAMES is off");
@@ -76,9 +80,45 @@ fn startup_buffer_check() -> Result<()> {
     if std::env::var_os("DISPLAY").is_none_or(|display| display.is_empty()) {
         bail!("no X server for Chromium's dmabuf frames");
     }
+    x_server_has_dri3()?;
     let node = first_render_node().context("no DRM render node")?;
+    // The NVIDIA rule (`NVIDIA_VENDOR_ID`), decided before Chromium gets its Vulkan switches.
+    let kernel_driver = node
+        .file_name()
+        .and_then(|name| {
+            std::fs::read_link(
+                PathBuf::from("/sys/class/drm")
+                    .join(name)
+                    .join("device/driver"),
+            )
+            .ok()
+        })
+        .and_then(|driver| {
+            driver
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+        });
+    if kernel_driver.as_deref() == Some("nvidia") && !super::forced_by_environment() {
+        bail!("NVIDIA's driver: Chromium's shared frames come out empty there");
+    }
     ProbeBuffer::create(&node)?;
     let _ = RENDER_NODE.set(node);
+    Ok(())
+}
+
+/// Chromium's X11 GPU process gets its GBM device from the X server's DRI3 extension. Without it
+/// (Xvfb, Xvnc, X forwarding) Chromium cannot allocate a single shared buffer, so `OnAcceleratedPaint`
+/// never comes and every page would stay blank.
+fn x_server_has_dri3() -> Result<()> {
+    use x11rb::connection::RequestConnection as _;
+    let (connection, _) = x11rb::connect(None).context("connecting to the X server")?;
+    let dri3 = connection
+        .extension_information("DRI3")
+        .context("asking the X server for DRI3")?;
+    anyhow::ensure!(
+        dri3.is_some(),
+        "the X server has no DRI3 (Xvfb or similar), so Chromium cannot share GPU buffers"
+    );
     Ok(())
 }
 
@@ -107,8 +147,11 @@ pub(super) fn available() -> bool {
             };
             let probed = import_probe(&context);
             match &probed {
-                Ok(()) => log::info!("windowless pages draw GPU frames (dmabuf import)"),
-                Err(error) => log::info!("windowless pages use CPU frames: {error:#}"),
+                Ok(()) => eprintln!(
+                    "Ghostex: web pages use GPU frames (dmabuf import into {:?})",
+                    context.adapter.get_info().name
+                ),
+                Err(error) => eprintln!("Ghostex: web pages use CPU frames: {error:#}"),
             }
             STATE.store(
                 if probed.is_ok() { ENABLED } else { DISABLED },
@@ -123,6 +166,17 @@ pub(super) fn available() -> bool {
 /// Imports a 16x16 linear ARGB buffer with a known pattern into GPUI's device and reads it back.
 /// All zeros or a different picture means the driver cannot share memory this way.
 fn import_probe(context: &WgpuContext) -> Result<()> {
+    let adapter = context.adapter.get_info();
+    if adapter.vendor == NVIDIA_VENDOR_ID
+        && adapter.driver.to_ascii_lowercase().contains("nvidia")
+        && !super::forced_by_environment()
+    {
+        bail!(
+            "NVIDIA's driver ({} {}): Chromium's shared frames come out empty there",
+            adapter.driver,
+            adapter.driver_info
+        );
+    }
     if !context.supports_dmabuf_import() {
         bail!("GPUI's GPU device cannot import dmabufs");
     }
@@ -339,7 +393,7 @@ struct Target {
 
 impl Target {
     /// Copies the frame in; returns its size in pixels.
-    fn accept(&mut self, info: &AcceleratedPaintInfo) -> Result<(u32, u32)> {
+    fn accept(&mut self, info: &AcceleratedPaintInfo, check_visible: bool) -> Result<(u32, u32)> {
         anyhow::ensure!(
             info.plane_count == 1,
             "{} dmabuf planes (one expected)",
@@ -388,6 +442,32 @@ impl Target {
         };
         // SAFETY: CEF describes the buffer it hands; Chromium finished drawing before the call.
         let imported = unsafe { context.import_dmabuf(&import) }?;
+        if super::trace() {
+            let nonzero = context
+                .read_texture(&imported)
+                .map(|px| px.iter().filter(|b| **b != 0).count());
+            eprintln!(
+                "[gpu-frames] frame coded={}x{} visible={}x{} fmt={:?} modifier={:#x} stride={} offset={} planes={} nonzero_bytes={:?} adapter={:?}",
+                coded.width,
+                coded.height,
+                width,
+                height,
+                format,
+                info.modifier,
+                plane.stride,
+                plane.offset,
+                info.plane_count,
+                nonzero,
+                context.adapter.get_info().name
+            );
+        }
+        if check_visible {
+            let pixels = context.read_texture(&imported)?;
+            anyhow::ensure!(
+                pixels.iter().any(|byte| *byte != 0),
+                "Chromium's first GPU frame was empty"
+            );
+        }
         let texture = self.texture.as_ref().expect("made above");
         // Waited on: CEF gives the buffer back to Chromium's pool when the callback returns.
         texture.copy_from_textures(
@@ -427,9 +507,10 @@ impl Frames {
         &mut self,
         popup: bool,
         info: &AcceleratedPaintInfo,
+        check_visible: bool,
     ) -> Result<(u32, u32)> {
         if popup {
-            self.popup.accept(info)?;
+            self.popup.accept(info, false)?;
             self.view
                 .texture
                 .as_ref()
@@ -439,7 +520,7 @@ impl Frames {
                 })
                 .context("a popup before the page's first frame")
         } else {
-            self.view.accept(info)
+            self.view.accept(info, check_visible)
         }
     }
 

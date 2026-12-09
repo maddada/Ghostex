@@ -23,8 +23,9 @@ pub(super) fn available() -> bool {
     !DISABLED.load(Ordering::Acquire)
 }
 
-pub(super) fn disable_for_new_pages() {
-    DISABLED.store(true, Ordering::Release);
+/// Returns whether GPU frames were on until now (so the caller logs the change once).
+pub(super) fn disable_for_new_pages() -> bool {
+    !DISABLED.swap(true, Ordering::AcqRel)
 }
 
 /// A wrapped frame. CoreVideo objects are reference counted and thread safe; the frames are only
@@ -63,10 +64,12 @@ pub(super) struct Frames {
 
 impl Frames {
     /// Keeps a frame; returns the view's size in pixels.
+    /// `_check_visible`: IOSurfaces are not read back; a frame that comes is trusted.
     pub(super) fn accept(
         &mut self,
         popup: bool,
         info: &AcceleratedPaintInfo,
+        _check_visible: bool,
     ) -> Result<(u32, u32)> {
         let frame = wrap(info)?;
         if popup {
