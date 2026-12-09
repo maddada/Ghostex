@@ -331,7 +331,11 @@ impl GhostexGpuiApp {
             .iter()
             .position(|space| space.id == space_id);
         match (selected, target) {
-            (Some(selected), Some(target)) if selected != target => {
+            // The Space you are already in, from its tile or the More menu (which lists it too,
+            // selectors.rs): nothing to switch, as in `go_to_native_space`. Bots and Autopilot mark
+            // no Space selected, so a click there still goes back to Projects below.
+            (Some(selected), Some(target)) if selected == target => {}
+            (Some(selected), Some(target)) => {
                 let direction = if target > selected { 1.0 } else { -1.0 };
                 self.start_native_space_transition(
                     snapshot,

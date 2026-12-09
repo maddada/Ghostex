@@ -50,20 +50,8 @@ impl GhostexGpuiApp {
             // The Active projects star's menu (active_projects.rs).
             self.remove_native_active_projects(cx);
         } else if action.command["type"] == "selectSpace" {
-            // The More menu's overflowing Spaces switch with the same slide-and-fade as the row. The
-            // Space you are in is listed there too (selectors.rs); picking it only closes the menu.
-            if let Some(id) = action.command["spaceId"].as_str()
-                && !self
-                    .native_sidebar
-                    .snapshot
-                    .as_ref()
-                    .is_some_and(|snapshot| {
-                        snapshot
-                            .spaces
-                            .iter()
-                            .any(|space| space.selected && space.id == id)
-                    })
-            {
+            // The More menu's overflowing Spaces switch with the same slide-and-fade as the row.
+            if let Some(id) = action.command["spaceId"].as_str() {
                 self.select_native_space(id, cx);
             }
         } else if action.command["type"] == "renameGroup" {
