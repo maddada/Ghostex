@@ -361,6 +361,9 @@ pub(crate) fn keep_moved_frame<T: 'static>(
     }
     let frame = shared_frame(window);
     let main = main_window_frame(cx)?;
+    if parked_off_screen(main, &Screens::now(main, false, cx)) {
+        return None;
+    }
     if !memory.keep(main, frame) {
         return None;
     }
@@ -380,6 +383,9 @@ pub(crate) fn keep_moved_frame<T: 'static>(
                     return None;
                 }
                 let main = main_window_frame(cx)?;
+                if parked_off_screen(main, &Screens::now(main, false, cx)) {
+                    return None;
+                }
                 let native = crate::app::helpers::cef_parent_native_view(window).ok()?;
                 // Left on another display, it is a window of its own there and stays
                 // (CDXC:SessionChat 2026-12-01 above).
@@ -402,6 +408,19 @@ pub(crate) fn keep_moved_frame<T: 'static>(
         }
         memory.save();
     }))
+}
+
+/// Whether the main window is parked off every display: no display shows a piece of it as wide
+/// as `GRAB_WIDTH` and as tall as the top band.
+///
+/// CDXC:SessionChat 2026-12-09 WHY:
+/// GitHub issue #1517: tiling window managers on macOS (AeroSpace, Pilot) hide the windows of another workspace by moving them to a screen corner with a pixel left on screen, the main window and the page window alike. The parked page window counted as unreachable, so half a second later `settle` put it "back" centred on the main window, which (off screen itself) clamped it into the screen's corner; the manager parked it again, and the page flashed on the other workspace about twice a second. While the main window is parked, a move of the page window is neither kept nor put back.
+fn parked_off_screen(main: Bounds<Pixels>, screens: &Screens) -> bool {
+    !screens.all.iter().any(|display| {
+        let width = main.right().min(display.right()) - main.left().max(display.left());
+        let height = main.bottom().min(display.bottom()) - main.top().max(display.top());
+        width >= px(GRAB_WIDTH) && height >= px(super::TOP_BAND_HEIGHT)
+    })
 }
 
 /// Whether the window is minimised (only Windows minimises a floating window on its own).
