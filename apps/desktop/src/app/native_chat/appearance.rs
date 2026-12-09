@@ -170,6 +170,20 @@ impl ChatAppearance {
         }
     }
 
+    /// The chat box's fill made opaque, for the box's own chrome that has to hide what scrolls under
+    /// it (the Inbox's stuck section headers and its "N new" pill).
+    ///
+    /// CDXC:Theming 2026-12-09 WHY:
+    /// Under window glass `composer_background` is a see-through wash (6% white in a dark theme, 50% white in a light one, `on_window_glass`), and a theme's Chat box role may be translucent too.
+    /// Raising that colour's alpha to 1 kept the wash's white and painted the Inbox's Pings, Recent and In progress headers as solid white bars in dark themes.
+    /// The wash is laid over the chat's own opaque background first, as the tool cards' circles do since 2026-11-06 (`tool_card.rs` `stack_colors`).
+    pub(crate) fn composer_background_opaque(&self) -> Hsla {
+        self.background
+            .alpha(1.0)
+            .blend(self.composer_background)
+            .alpha(1.0)
+    }
+
     /// The `--destructive` tone the React transcript painted failed tool results and failed writes in.
     /// The Danger theme role when it is set (helpers/theme_roles.rs).
     pub(crate) fn error(&self) -> Hsla {

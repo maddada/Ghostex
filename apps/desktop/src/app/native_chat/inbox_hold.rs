@@ -130,10 +130,7 @@ impl NativeChatView {
                         .border_1()
                         .border_color(p.composer_border)
                         // Solid, so the rows under it never read through.
-                        .bg(gpui::Hsla {
-                            a: 1.0,
-                            ..p.composer_background
-                        })
+                        .bg(p.composer_background_opaque())
                         .shadow_md()
                         .text_size(px(12.0 * s))
                         .text_color(p.primary)
