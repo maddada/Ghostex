@@ -244,9 +244,11 @@ under `## Unreleased`, which stays as an empty heading:
 **Ghostex X.Y.Z is out.** One sentence listing the headline changes in product words.
 
 ### 📂 Files
+
 - **Bold lead clause stating the change,** then the detail in plain words. Turn it off in Settings > Chat > <Row name>.
 
 ### 🩹 Fixes and polish
+
 - **...**
 ```
 
@@ -276,7 +278,10 @@ House style, from 10.7.0 through 10.9.1:
 - Don't show the section to the user first: write it, commit it, and release.
 
 Before the prepare commit, make sure generated files are current and the
-typecheck passes. The remote `gates` job runs the same checks and blocks
+typecheck passes. Run it after the section is in `CHANGELOG.md`, never
+before: its format check (oxfmt) wants a blank line after each `###` heading,
+and 12.14.0's typecheck passed on Linux only because it ran before the section
+was inserted, so the Mac smoke caught it instead. The remote `gates` job runs the same checks and blocks
 every publish stage when they fail; builds still run and can be reused.
 10.9.0 needed two extra commits regenerating
 `packages/core-ui/styles/shadcn.generated.css` before it dispatched
