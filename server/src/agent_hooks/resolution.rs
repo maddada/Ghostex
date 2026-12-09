@@ -11,8 +11,8 @@ use crate::paths::GxserverPaths;
 
 use super::config::{
     pi_extension_paths, resolve_config_directory, resolve_omp_agent_directory, HookPaths,
-    AMP_PLUGIN_MARKER, HOOK_DEFINITIONS, OMP_EXTENSION_MARKER, OPENCODE_PLUGIN_MARKER,
-    PI_EXTENSION_MARKER,
+    AMP_PLUGIN_MARKER, CHECK_ONLY_AGENTS, HOOK_DEFINITIONS, OMP_EXTENSION_MARKER,
+    OPENCODE_PLUGIN_MARKER, PI_EXTENSION_MARKER,
 };
 use super::install::read_json_object;
 use super::probing::{list_profile_hook_paths, normalize_environment_path, read_file_text};
@@ -378,7 +378,15 @@ pub(crate) fn text_contains_ghostex_owned_hook_command(text: &str) -> bool {
         || normalized.contains("ghostex-session-extension-marker")
 }
 
+/// The agents a hook call names, or every agent the check knows (the hook agents, then
+/// `CHECK_ONLY_AGENTS`) when it names none it knows.
 pub(crate) fn normalize_agent_ids(value: Option<&Value>) -> Vec<String> {
+    let known = || {
+        HOOK_DEFINITIONS
+            .iter()
+            .chain(CHECK_ONLY_AGENTS)
+            .map(|definition| definition.agent_id)
+    };
     let requested = value
         .and_then(Value::as_array)
         .map(|items| {
@@ -387,27 +395,15 @@ pub(crate) fn normalize_agent_ids(value: Option<&Value>) -> Vec<String> {
                 .filter_map(normalize_requested_agent_id)
                 .collect::<Vec<_>>()
         })
-        .unwrap_or_else(|| {
-            HOOK_DEFINITIONS
-                .iter()
-                .map(|definition| definition.agent_id.to_string())
-                .collect()
-        });
+        .unwrap_or_default();
     let mut output = Vec::new();
     for agent_id in requested {
-        if HOOK_DEFINITIONS
-            .iter()
-            .any(|definition| definition.agent_id == agent_id)
-            && !output.contains(&agent_id)
-        {
+        if known().any(|known| known == agent_id) && !output.contains(&agent_id) {
             output.push(agent_id);
         }
     }
     if output.is_empty() {
-        HOOK_DEFINITIONS
-            .iter()
-            .map(|definition| definition.agent_id.to_string())
-            .collect()
+        known().map(str::to_string).collect()
     } else {
         output
     }

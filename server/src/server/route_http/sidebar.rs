@@ -97,14 +97,27 @@ pub(super) async fn route_sidebar_http(
                         // can show "Not installed here" when its CLI is missing (CDXC:SettingsSync
                         // 2026-11-07 in gx-core settings_sync/lists.rs).
                         let synced = crate::settings_sync::agents_synced_from_elsewhere(&state, db);
+                        let home = state.paths.agent_config_home_dir().to_path_buf();
                         for entry in roster.as_array_mut().into_iter().flatten() {
-                            let from = entry
+                            let agent_id = entry
                                 .get("agentId")
                                 .and_then(Value::as_str)
-                                .and_then(|id| synced.get(id))
-                                .cloned();
-                            if let (Some(from), Some(entry)) = (from, entry.as_object_mut()) {
+                                .map(str::to_string);
+                            let from = agent_id.as_deref().and_then(|id| synced.get(id)).cloned();
+                            // Whether Ghostex can install the agent's CLI here, so setup's More
+                            // agents leaves out one it can't (CDXC:Onboarding 2026-12-09 in
+                            // apps/desktop/src/app/window/onboarding/model.rs).
+                            let can_install = agent_id
+                                .as_deref()
+                                .and_then(|id| crate::agent_cli::catalog::can_install(id, &home));
+                            let Some(entry) = entry.as_object_mut() else {
+                                continue;
+                            };
+                            if let Some(from) = from {
                                 entry.insert("syncedFrom".to_string(), json!(from));
+                            }
+                            if let Some(can_install) = can_install {
+                                entry.insert("canInstall".to_string(), json!(can_install));
                             }
                         }
                         hud.insert("agentRoster".to_string(), roster);

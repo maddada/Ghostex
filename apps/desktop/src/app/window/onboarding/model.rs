@@ -66,6 +66,8 @@ pub(crate) struct MoreAgent {
     pub(crate) agent_id: String,
     pub(crate) name: String,
     pub(crate) icon: String,
+    /// gxserver's `canInstall`: `Some(false)` when Ghostex has no way to install the CLI here.
+    pub(crate) can_install: Option<bool>,
 }
 
 /// Claude Code run on Anthropic's cloud: a way to run the first card's agent, with no CLI of its
@@ -77,7 +79,7 @@ const CLAUDE_CLOUD_AGENT_ID: &str = "claude-cloud";
 /// when the answer has no roster.
 ///
 /// CDXC:Onboarding 2026-12-09 DECISION:
-/// User, on the first onboarding page: "we need to show 'more agents' and show the user the full list of agents we support". The four cards stay up front; a More agents card under them opens every other agent Ghostex supports. The list is gxserver's own roster, the one Settings > Agents shows (it already leaves out retired Cursor CLI), so an agent added to Ghostex shows here without touching onboarding. Picking one works like a card: Next installs it when it is missing, makes it the default agent and turns it on. Custom agents and Claude (cloud), which has nothing to install, are left out.
+/// User, on the first onboarding page: "we need to show 'more agents' and show the user the full list of agents we support". The four cards stay up front; a More agents card under them opens every other agent Ghostex supports. The list is gxserver's own roster, the one Settings > Agents shows (it already leaves out retired Cursor CLI), so an agent added to Ghostex shows here without touching onboarding. Picking one works like a card: Next installs it when it is missing, makes it the default agent and turns it on. Custom agents and Claude (cloud), which has nothing to install, are left out, and so is an agent Ghostex has no way to install here (`canInstall: false`, fx today) unless the agent check finds it installed (`GpuiOnboardingWindow::more_agents_shown`).
 pub(crate) fn more_agents_from_hud_answer(answer: &Value) -> Option<Vec<MoreAgent>> {
     let roster = answer.get("agentRoster")?.as_array()?;
     Some(
@@ -110,6 +112,7 @@ pub(crate) fn more_agents_from_hud_answer(answer: &Value) -> Option<Vec<MoreAgen
                         .filter(|icon| ghostex_gx_core::agent_logo_svg(icon).is_some())
                         .unwrap_or("acp")
                         .to_string(),
+                    can_install: entry.get("canInstall").and_then(Value::as_bool),
                 })
             })
             .collect(),

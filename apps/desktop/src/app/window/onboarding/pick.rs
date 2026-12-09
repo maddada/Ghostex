@@ -5,7 +5,7 @@
 //! User (onboarding v2 brief): "If the picked agent isn't installed, Next installs it automatically. Show a loading screen that says 'Setting your agents up' while that runs." And, of the Discord report where Codex picked in onboarding never became the default: "After onboarding, the picked agent must be the default, be on, and a chat must open." Next saves the pick as `defaultPromptAgentId` and turns the agent on for new chats before anything else (setting_up.rs); Finish remembers it as the agent new chats start with (app/onboarding_modal_lifecycle.rs). Supersedes CDXC:Onboarding 2026-11-21 (Q4369), which saved whichever installed agent the old Agents step showed.
 use super::super::native_modal_kit::words::tr_text;
 use super::super::native_modal_kit::{ModalButtonTone, ModalPalette, bind_press, hsla, modal_icon};
-use super::model::{AgentFace, OFFERED_AGENTS, OfferedAgent, offered_agent};
+use super::model::{AgentFace, MoreAgent, OFFERED_AGENTS, OfferedAgent, offered_agent};
 use super::{GpuiOnboardingWindow, footer_row, ui};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -54,9 +54,8 @@ impl GpuiOnboardingWindow {
     /// The arrows move the pick around the 2x2 grid, or around the More agents list.
     pub(super) fn move_pick(&mut self, key: &str, cx: &mut Context<Self>) {
         let ids: Vec<String> = if self.more_open {
-            self.more_agents
-                .iter()
-                .flatten()
+            self.more_agents_shown()
+                .into_iter()
                 .map(|agent| agent.agent_id.clone())
                 .collect()
         } else {
@@ -78,6 +77,21 @@ impl GpuiOnboardingWindow {
             _ => index,
         };
         self.pick(&ids[next], cx);
+    }
+
+    /// The More agents the list shows: an agent Ghostex has no way to install here only once the
+    /// agent check finds it installed (CDXC:Onboarding 2026-12-09 in model.rs).
+    fn more_agents_shown(&self) -> Vec<&MoreAgent> {
+        self.more_agents
+            .iter()
+            .flatten()
+            .filter(|agent| {
+                agent.can_install != Some(false)
+                    || self
+                        .agent(&agent.agent_id)
+                        .is_some_and(|found| found.installed)
+            })
+            .collect()
     }
 
     /// What a card says under the name. Empty for an agent the scan does not cover.
@@ -192,10 +206,10 @@ impl GpuiOnboardingWindow {
     /// The card under the four that opens the More agents list. Once a More agent is picked it
     /// shows that agent, picked.
     fn render_more_card(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let more = self
-            .more_agents
-            .as_deref()
-            .filter(|more| !more.is_empty())?;
+        let more = self.more_agents_shown();
+        if more.is_empty() {
+            return None;
+        }
         let p = self.palette;
         let picked = self.more_agent(&self.picked);
         let card = ui::choice_card(
@@ -279,9 +293,8 @@ impl GpuiOnboardingWindow {
     fn render_more_list(&mut self, cx: &mut Context<Self>) -> (AnyElement, AnyElement) {
         let p = self.palette;
         let cards: Vec<AnyElement> = self
-            .more_agents
-            .iter()
-            .flatten()
+            .more_agents_shown()
+            .into_iter()
             .map(|agent| {
                 let agent_id = agent.agent_id.clone();
                 let key = format!("onboarding-more-{agent_id}");

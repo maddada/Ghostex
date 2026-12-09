@@ -2,8 +2,8 @@
 //! How should agents ask?, You're all set). States (`GHOSTEX_NATIVE_MODAL_DEMO_STATE`):
 //! `pick` (default; Claude Code and Codex installed), `pick-none-installed`, `pick-codex` (Codex
 //! picked while it isn't installed), `pick-more` (the More agents list, Pi Agent picked),
-//! `pick-more-picked` (back on the four cards with Pi Agent picked from More agents; OpenCode is
-//! installed), `pick-background-notice` (the macOS first-run line),
+//! `pick-more-picked` (back on the four cards with Pi Agent picked from More agents; OpenCode and
+//! Muse Code are installed, fx has no install method so it stays out of the list), `pick-background-notice` (the macOS first-run line),
 //! `setting-up` (Codex picked and Next pressed: its install runs), `setting-up-failed` (the install
 //! fails), `sign-in` (signed out: the login starts on its own), `signed-in`, `permissions`,
 //! `permissions-notice` (the Skip permissions question open), `done`, `done-no-project`.
@@ -30,8 +30,8 @@ const STORY_OUTPUT: [&str; 5] = [
     "Done.",
 ];
 
-/// The More agents the real scan has no row for (no hook definition), so their cards say nothing.
-const UNSCANNED: [&str; 5] = ["claude-cloud", "fx", "muse", "freebuff", "dsh"];
+/// The agent the real scan has no row for (it has no CLI of its own).
+const UNSCANNED: [&str; 1] = ["claude-cloud"];
 
 fn hook_status(installed: &HashSet<String>, hooks: bool, complete: bool) -> Value {
     let roster = agent_roster();
@@ -91,6 +91,8 @@ fn agent_roster() -> Vec<Value> {
             let mut entry = agent.clone();
             entry["isDefault"] = json!(true);
             entry["defaultName"] = agent.get("name").cloned().unwrap_or(Value::Null);
+            // fx is the agent with no install method today (packages/shared/agent-cli-catalog.json).
+            entry["canInstall"] = json!(agent.get("agentId").and_then(Value::as_str) != Some("fx"));
             entry
         })
         .collect()
@@ -196,7 +198,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
     let state = demo.state.as_str();
     let mut installed: HashSet<String> = match state {
         "pick-none-installed" => HashSet::new(),
-        _ => ["claude", "codex", "opencode"]
+        _ => ["claude", "codex", "opencode", "muse"]
             .iter()
             .map(|id| id.to_string())
             .collect(),

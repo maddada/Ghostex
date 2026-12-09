@@ -5,7 +5,9 @@ use serde_json::{json, Map, Value};
 use crate::{domain::DomainStateError, paths::GxserverPaths};
 
 use super::codex_trust::{codex_hook_trust_status_for_paths, CodexHookTrustStatus};
-use super::config::{hook_format, HookDefinition, HookFormat, HookPaths, HOOK_DEFINITIONS};
+use super::config::{
+    hook_format, HookDefinition, HookFormat, HookPaths, CHECK_ONLY_AGENTS, HOOK_DEFINITIONS,
+};
 use super::foreign_owner::hooks_belong_to_another_ghostex;
 use super::install::{
     antigravity_ghostex_hook_disabled, claude_all_hooks_disabled, inspect_agent_hook_installation,
@@ -42,6 +44,11 @@ pub fn read_agent_hook_status(
             {
                 let hook_free = super::hook_free::hook_free(paths, definition.agent_id);
                 rows.push(read_hook_status(definition, &hook_paths, hook_free)?);
+            } else if let Some(definition) = CHECK_ONLY_AGENTS
+                .iter()
+                .find(|definition| definition.agent_id == agent_id.as_str())
+            {
+                rows.push(read_check_only_status(definition, &hook_paths));
             }
         }
         Ok(rows)
@@ -573,6 +580,41 @@ fn read_hook_status(
         row["hookFree"] = json!(true);
     }
     Ok(row)
+}
+
+/// The check of an agent that takes no hook from Ghostex (`CHECK_ONLY_AGENTS`): whether its CLI is
+/// installed, and nothing to install or repair.
+fn read_check_only_status(definition: &HookDefinition, hook_paths: &HookPaths) -> Value {
+    let presence = agent_cli_presence(
+        definition.agent_id,
+        definition.cli_command,
+        &hook_paths.home_dir,
+        false,
+    );
+    let cli_installed = presence == CliPresence::Installed;
+    let installs_on_demand = presence == CliPresence::InstallsOnDemand;
+    let name = crate::sidebar_hud::default_agent_name(definition.agent_id)
+        .unwrap_or(definition.cli_command);
+    let detail = if cli_installed {
+        format!("Not needed: {name} takes no hook from Ghostex.")
+    } else if installs_on_demand {
+        format!(
+            "Not installed yet: the {} on your PATH is a launcher that installs it the first time you start it.",
+            definition.cli_command
+        )
+    } else {
+        format!("{name} isn't installed on this computer.")
+    };
+    json!({
+        "agentId": definition.agent_id,
+        "cliCommand": definition.cli_command,
+        "cliInstalled": cli_installed,
+        "cliInstallsOnDemand": installs_on_demand,
+        "detail": detail,
+        "hookInstalled": false,
+        "paths": [],
+        "status": if cli_installed { "notRequired" } else { "cliMissing" },
+    })
 }
 
 /// The name an agent Ghostex follows without hooks goes by in its status line.

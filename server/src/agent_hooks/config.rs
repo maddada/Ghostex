@@ -135,6 +135,33 @@ pub(crate) const HOOK_DEFINITIONS: &[HookDefinition] = &[
     },
 ];
 
+/// Agents Ghostex supports that take no hook from it: the agent check reports only whether their
+/// CLI is installed (`notRequired` or `cliMissing`), and hook install, repair and uninstall pass
+/// them by.
+///
+/// CDXC:AgentHooks 2026-12-09 WHY: with no row in the check, a client could not tell whether these
+/// CLIs were installed: setup's More agents showed no Installed line for them and Next installed
+/// them again, and Settings > Agents could not say they were missing. The CLI is found the same way
+/// as every other agent's (on PATH, or in its install catalog folders).
+pub(crate) const CHECK_ONLY_AGENTS: &[HookDefinition] = &[
+    HookDefinition {
+        agent_id: "fx",
+        cli_command: "fx",
+    },
+    HookDefinition {
+        agent_id: "muse",
+        cli_command: "muse",
+    },
+    HookDefinition {
+        agent_id: "freebuff",
+        cli_command: "freebuff",
+    },
+    HookDefinition {
+        agent_id: "dsh",
+        cli_command: "dsh-tui",
+    },
+];
+
 pub(crate) struct HookPaths {
     pub(crate) home_dir: PathBuf,
     pub(crate) hook_state_directory: PathBuf,

@@ -254,6 +254,15 @@ pub(crate) static CATALOG: LazyLock<Vec<Definition>> = LazyLock::new(|| {
     .expect("valid bundled CLI catalog")
 });
 
+/// Whether Ghostex has a way to install `agent_id`'s CLI on this computer (its catalog entry offers
+/// an install method here), or `None` for an agent the catalog does not list.
+pub(crate) fn can_install(agent_id: &str, home: &Path) -> Option<bool> {
+    let definition = CATALOG
+        .iter()
+        .find(|definition| definition.agent_id == agent_id)?;
+    Some(!methods(definition, None, home, None).is_empty())
+}
+
 /// CDXC:ManagedTools 2026-09-29 DECISION:
 /// User: "when they click on something, we help them install it on windows/macos/linux automatically (show a button with a tooltip explaining how we'll install) but 1 click installs it for them as much as possible". Every method carries its tooltip `plan`, and a method whose tool is missing but that Ghostex can install (npm through its own Node.js, Homebrew on a Mac, curl/unzip/git on Linux) stays available with that tool as its `prerequisite` instead of asking the user to install it first.
 pub(crate) fn methods(
