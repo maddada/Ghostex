@@ -3417,8 +3417,8 @@ header, and of the phone's page sheet (in a browser, the switch stays beside
 the page's title).
 
 **Exported pages.** Any Live page can go to someone who doesn't use Ghostex.
-Press Export on the page's card in the chat, or Export page in the ⋯ menu at the
-top of the floating page window, and your browser downloads the exported page: one
+Choose Export page in the ⋯ menu at the top right of the page's card in the chat,
+or in the ⋯ menu at the top of the floating page window, and your browser downloads the exported page: one
 HTML file with the page, its mockups and its questions, in the same look (light
 and dark), that opens in any browser and needs nothing else. Attach it to an
 email, a chat or an issue. The person answers it there (choices, Pick buttons,
@@ -8709,7 +8709,7 @@ The link's traffic goes through Ghostex's share relay, locked end to end with th
 
 Ghostex lets you share a Live page or a local development port through a public HTTPS link straight from your computer, using a built-in OpenTunnel tunnel (blind end-to-end TLS: the relay only routes by TLS hostname and never sees HTTP plaintext or cookies). Open **Settings > Share Links** (under Connections, beside Remote, Sync and Shared Chats) to turn sharing on or off, set a custom self-hosted OpenTunnel relay URL (`OPENTUNNEL_API`), choose the default link expiry (1 hour, 24 hours, 7 days, or Until stopped; default 24 hours) and whether new links ask for a 6-digit passcode (off by default), and manage active share links with Copy, Stop, and Stop all. Turning Sharing off stops every active share link immediately.
 
-To share a Live page, open its **⋯** menu in the floating page window (or on the phone, the page card's or page sheet's **⋯** menu) and choose **Share link…**, or press **Share** on the Live page card in chat. Pick an expiry and optional passcode, then press **Create share link**. On the desktop the popover closes right away and a **Creating share link** row shows at the bottom of the sidebar while the link is made; when it is ready a **Share link ready** notice offers **Copy link** (and shows the passcode, if any), and if it could not be made the row says why on hover, with **Retry** and **Dismiss**. Opening the popover again shows the active link with Copy and Stop sharing. Export page stays right alongside it whenever you want a downloadable standalone HTML file instead. Anyone with a shared Live page link can view the page and answer its open questions directly in their browser: they enter their name once (required) and send their answers, which arrive back in the posting session labeled with their name and clearly marked to the agent as outside input. The page also pings in your Inbox with **Answered by <name>**, and you can still answer or override the questions yourself at any time. Multiple visitors can each submit their own labeled answers.
+To share a Live page, open its **⋯** menu in the floating page window or at the top right of its Live page card in the chat (on the phone, the page card's or page sheet's **⋯** menu) and choose **Share link…**. Pick an expiry and optional passcode, then press **Create share link**. On the desktop the popover closes right away and a **Creating share link** row shows at the bottom of the sidebar while the link is made; when it is ready a **Share link ready** notice offers **Copy link** (and shows the passcode, if any), and if it could not be made the row says why on hover, with **Retry** and **Dismiss**. Opening the popover again shows the active link with Copy and Stop sharing. Export page stays right alongside it whenever you want a downloadable standalone HTML file instead. Anyone with a shared Live page link can view the page and answer its open questions directly in their browser: they enter their name once (required) and send their answers, which arrive back in the posting session labeled with their name and clearly marked to the agent as outside input. The page also pings in your Inbox with **Answered by <name>**, and you can still answer or override the questions yourself at any time. Multiple visitors can each submit their own labeled answers.
 
 To share a local server port, open **Dev servers** on desktop (or **Pages & ports** on your phone) and press **Share** on a detected local port. Each share runs behind its own isolated local proxy bound only to that one page or that one port: every other path (including `/api/*` and other pages) returns 404, and Ghostex blocks sharing its own server port, SSH, databases, and sensitive local services. Passcode-protected links set an HttpOnly cookie after unlocking and lock out repeated wrong guesses; expired links return 410 Gone, and **Stop sharing** tears down the tunnel route immediately. Creating a share link always requires an explicit click from you (agents cannot create public share links on their own).
 
@@ -8845,10 +8845,10 @@ closed Workers included, each with the Worker's name. They open read-only there.
 Each group (Unanswered, Earlier, Worker pages) shows its newest 30 rows at first
 (Unanswered always in full) with its own "Show all N" under them, which loads the
 rest; a folded group shows none.
-Star a page to find it again: on the computer, click the star at the right end of
-its card's window bar, the star on its row in Chat Resources (shown while the
+Star a page to find it again: on the computer, Star page in the ⋯ menu at the right end
+of its card's window bar, the star on its row in Chat Resources (shown while the
 pointer is on the row), or Star page in its window's ⋯ menu; on the phone, Star in
-the ⋯ menu of its card or of the open page. A starred page's row shows a yellow
+the ⋯ menu of its card or of the open page. A starred page's card and row show a yellow
 star and the dropdown gets Starred, which lists only starred pages. Stars belong to
 the chat they were set in, are kept by Ghostex across restarts and devices, and are
 never shown to the agent. When the agent shows a newer version of the same file,

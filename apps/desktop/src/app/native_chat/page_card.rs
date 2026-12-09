@@ -559,7 +559,15 @@ impl NativeChatView {
                         let starred = self.snapshot["starredPages"]
                             .as_array()
                             .is_some_and(|ids| ids.iter().any(|id| id == page_id.as_str()));
-                        this.child(star_button(key, &page_id, starred, p, cx))
+                        let rows = page_menu_rows(
+                            &page_id,
+                            starred,
+                            share_target.clone(),
+                            is_shared,
+                            export_url.clone(),
+                        );
+                        this.when(starred, |this| this.child(starred_mark(p)))
+                            .child(page_menu_button(key, rows, p, cx))
                     })
                     .when(collapsible, |this| {
                         let key = key.to_string();
@@ -790,27 +798,6 @@ impl NativeChatView {
                         .child("Shared"),
                 )
             })
-            .when_some(share_target, |this, (share_page_id, share_title)| {
-                #[cfg(not(ghostex_web))]
-                {
-                    this.child(share_link_button(
-                        key,
-                        share_page_id,
-                        share_title,
-                        is_shared,
-                        p,
-                        cx,
-                    ))
-                }
-                #[cfg(ghostex_web)]
-                {
-                    let _ = (share_page_id, share_title);
-                    this
-                }
-            })
-            .when_some(export_url, |this, export_url| {
-                this.child(export_button(key, export_url, p, cx))
-            })
             .child(
                 div()
                     .id(SharedString::from(format!("visual-page-open:{key}")))
@@ -977,52 +964,6 @@ fn collapse_button(
         .into_any_element()
 }
 
-/// The star at the right end of the card's window bar: yellow and filled once the page is starred,
-/// a quiet outline otherwise. Its press never opens the page behind it.
-///
-/// CDXC:SessionChat 2026-11-16 DECISION:
-/// The user picked the window bar for the card's star (Q3544 on the star-resources page); the rest
-/// of the decision is on gx-chat-core questions/later.rs `starred_page_ids`.
-fn star_button(
-    key: &str,
-    page_id: &str,
-    starred: bool,
-    p: &ChatAppearance,
-    cx: &Context<NativeChatView>,
-) -> AnyElement {
-    let s = p.scale;
-    let label = if starred { "Unstar page" } else { "Star page" };
-    let action = json!({"type": "pageStar", "id": page_id, "starred": !starred});
-    let (icon, color) = if starred {
-        (
-            "titlebar/star-filled.svg",
-            gpui::Hsla::from(gpui::rgb(STAR_YELLOW)),
-        )
-    } else {
-        ("titlebar/star.svg", p.muted)
-    };
-    let hover = p.foreground;
-    div()
-        .id(SharedString::from(format!("visual-page-star:{key}")))
-        .role(gpui::Role::Button)
-        .aria_label(label)
-        .flex_shrink_0()
-        .size(px(22.0 * s))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(5.0 * s))
-        .chat_cursor_pointer()
-        .hover(move |style| style.bg(hover.opacity(0.08)))
-        .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(label).build(window, cx))
-        .child(svg().path(icon).size(px(14.0 * s)).text_color(color))
-        .on_click(cx.listener(move |this, _, _, cx| {
-            cx.stop_propagation();
-            this.invoke(action.clone(), cx)
-        }))
-        .into_any_element()
-}
-
 /// The star yellow of a starred page (the settings' favourite star,
 /// window/settings_modal/fields/tag_list.rs).
 pub(super) const STAR_YELLOW: u32 = 0xf3cd5f;
@@ -1078,119 +1019,129 @@ fn exported_page_url(url: &str) -> String {
     format!("{}/export", url[..end].trim_end_matches('/'))
 }
 
-/// Export: downloads the page as an exported page, one HTML file anyone can open and answer in a
-/// browser; its Send gives the answers as JSON, which the chat box imports
-/// (CDXC:SessionChat 2026-11-13 DECISION in server/src/visual_pages/exported.rs). The browser
-/// downloads it, here or through a remote computer's forward, as Open in browser opens the page.
-fn export_button(
-    key: &str,
-    export_url: String,
-    p: &ChatAppearance,
-    cx: &Context<NativeChatView>,
-) -> AnyElement {
-    let s = p.scale;
-    let (rest, hover) = if p.light { (0.07, 0.11) } else { (0.10, 0.15) };
-    let hover_fill = p.foreground.opacity(hover);
-    // The desktop has its own gxserver build the file and saves it (app/visual_page_modal_lifecycle.rs
-    // `export_visual_page_to_file`), which works for a page on a computer with an older Ghostex; the
-    // web build hands the page's export address to the browser.
+/// A Live page card's ⋯ menu command that the app runs, not the chat core: Share link and the
+/// desktop's Export (`event` is the host message the old buttons sent).
+pub(super) const PAGE_CARD_HOST_COMMAND: &str = "pageCardHost";
+
+/// The toggle key of a page card's ⋯ menu (menu_toggle.rs).
+const PAGE_MENU_TRIGGER: &str = "chat-page-card-more";
+
+/// The rows of a page card's ⋯ menu: Star or Unstar, Share link (the desktop only) and Export.
+///
+/// CDXC:SessionChat 2026-12-09 DECISION:
+/// User, on the Answered Live page cards page (W167): "please move the share/export/favorite buttons to be in a 3 button menu on the top right of the card in the chat". The footer keeps Open and its state chips (Answered, Withdrawn, Shared, For later); a starred page keeps a small yellow star beside the ⋯ so the state still shows. The phone's ⋯ moved to the same corner (PageCard.tsx).
+fn page_menu_rows(
+    page_id: &str,
+    starred: bool,
+    share_target: Option<(String, String)>,
+    is_shared: bool,
+    export_url: Option<String>,
+) -> Vec<Value> {
+    let mut rows = vec![json!({
+        "label": if starred { "Unstar page" } else { "Star page" },
+        "iconPath": if starred { "titlebar/star-filled.svg" } else { "titlebar/star.svg" },
+        "command": {"type": "pageStar", "id": page_id, "starred": !starred},
+    })];
     #[cfg(not(ghostex_web))]
-    let action = json!({"type": "exportVisualPage", "url": export_url});
+    if let Some((share_page_id, title)) = share_target {
+        rows.push(json!({
+            "label": if is_shared { "Manage shared link" } else { "Share link" },
+            "iconPath": "titlebar/link.svg",
+            "command": {"type": PAGE_CARD_HOST_COMMAND, "event": {
+                "type": "shareVisualPage",
+                "pageId": share_page_id,
+                "title": title,
+            }},
+        }));
+    }
     #[cfg(ghostex_web)]
-    let action = json!({"type": "openMarkdownLink", "href": exported_page_url(&export_url), "external": true});
-    div()
-        .id(SharedString::from(format!("visual-page-export:{key}")))
-        .role(gpui::Role::Button)
-        .aria_label("Export page")
+    let _ = (share_target, is_shared);
+    if let Some(export_url) = export_url {
+        // The desktop has its own gxserver build the file and saves it
+        // (app/visual_page_modal_lifecycle.rs `export_visual_page_to_file`), which works for a page
+        // on a computer with an older Ghostex; the web build hands the page's export address to
+        // the browser. The file is one HTML page anyone can open and answer in a browser; its Send
+        // gives the answers as JSON, which the chat box imports (CDXC:SessionChat 2026-11-13
+        // DECISION in server/src/visual_pages/exported.rs).
+        #[cfg(not(ghostex_web))]
+        let command = json!({"type": PAGE_CARD_HOST_COMMAND, "event": {
+            "type": "exportVisualPage",
+            "url": export_url,
+        }});
+        #[cfg(ghostex_web)]
+        let command = json!({
+            "type": "openMarkdownLink",
+            "href": exported_page_url(&export_url),
+            "external": true,
+        });
+        rows.push(json!({
+            "label": "Export page",
+            "iconPath": "titlebar/file-down.svg",
+            "command": command,
+        }));
+    }
+    rows
+}
+
+/// The yellow star beside the ⋯ of a starred page: shows the state; Unstar is in the menu.
+fn starred_mark(p: &ChatAppearance) -> AnyElement {
+    let s = p.scale;
+    svg()
+        .path("titlebar/star-filled.svg")
+        .size(px(13.0 * s))
         .flex_shrink_0()
-        .h(px(28.0 * s))
-        .px(px(11.0 * s))
-        .flex()
-        .items_center()
-        .gap(px(5.0 * s))
-        .rounded(px(8.0 * s))
-        .bg(p.foreground.opacity(rest))
-        .text_color(p.foreground)
-        .text_size(px(12.5 * s))
-        .font_weight(FontWeight::MEDIUM)
-        .chat_cursor_pointer()
-        .hover(move |style| style.bg(hover_fill))
-        .tooltip(|window, cx| {
-            gpui_component::tooltip::Tooltip::new(
-                "Export page: one file anyone can open and answer in a browser",
-            )
-            .build(window, cx)
-        })
-        .child(
-            svg()
-                .path("titlebar/file-down.svg")
-                .size(px(13.0 * s))
-                .text_color(p.foreground),
-        )
-        .child("Export")
-        .on_click(cx.listener(move |this, _, _, cx| {
-            cx.stop_propagation();
-            #[cfg(not(ghostex_web))]
-            cx.emit(super::state::NativeChatEvent::Host(action.clone()));
-            #[cfg(ghostex_web)]
-            this.invoke(action.clone(), cx);
-            let _ = &this;
-        }))
+        .text_color(gpui::Hsla::from(gpui::rgb(STAR_YELLOW)))
         .into_any_element()
 }
 
-#[cfg(not(ghostex_web))]
-fn share_link_button(
+/// The ⋯ at the right end of the card's window bar. Its press never opens the page behind it.
+fn page_menu_button(
     key: &str,
-    page_id: String,
-    title: String,
-    is_shared: bool,
+    rows: Vec<Value>,
     p: &ChatAppearance,
     cx: &Context<NativeChatView>,
 ) -> AnyElement {
     let s = p.scale;
-    let (rest, hover) = if p.light { (0.07, 0.11) } else { (0.10, 0.15) };
-    let hover_fill = p.foreground.opacity(hover);
-    let action = json!({
-        "type": "shareVisualPage",
-        "pageId": page_id,
-        "title": title,
-    });
-    let label = if is_shared { "Shared" } else { "Share" };
-    let tip = if is_shared {
-        "Manage shared link for this Live page"
-    } else {
-        "Share link: serve this Live page over a public tunnel"
-    };
+    let hover = p.foreground;
     div()
-        .id(SharedString::from(format!("visual-page-share:{key}")))
+        .id(SharedString::from(format!("visual-page-more:{key}")))
         .role(gpui::Role::Button)
-        .aria_label(label)
+        .aria_label("More page actions")
         .flex_shrink_0()
-        .h(px(28.0 * s))
-        .px(px(11.0 * s))
+        .size(px(22.0 * s))
         .flex()
         .items_center()
-        .gap(px(5.0 * s))
-        .rounded(px(8.0 * s))
-        .bg(p.foreground.opacity(rest))
-        .text_color(p.foreground)
-        .text_size(px(12.5 * s))
-        .font_weight(FontWeight::MEDIUM)
+        .justify_center()
+        .rounded(px(5.0 * s))
         .chat_cursor_pointer()
-        .hover(move |style| style.bg(hover_fill))
-        .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(tip).build(window, cx))
+        .hover(move |style| style.bg(hover.opacity(0.08)))
+        .tooltip(|window, cx| {
+            gpui_component::tooltip::Tooltip::new("Star, share or export").build(window, cx)
+        })
         .child(
             svg()
-                .path("titlebar/link.svg")
-                .size(px(13.0 * s))
-                .text_color(p.foreground),
+                .path("titlebar/dots.svg")
+                .size(px(14.0 * s))
+                .text_color(p.muted),
         )
-        .child(label)
-        .on_click(cx.listener(move |_, _, _, cx| {
-            cx.stop_propagation();
-            cx.emit(super::state::NativeChatEvent::Host(action.clone()));
-        }))
+        .on_click(
+            cx.listener(move |chat, event: &gpui::ClickEvent, window, cx| {
+                cx.stop_propagation();
+                if chat.chat_menu_toggled_shut(PAGE_MENU_TRIGGER, cx) {
+                    return;
+                }
+                let at = event.position();
+                // A chat drawn in one of its own windows (the floating chat) keeps the menu there.
+                let in_main = chat
+                    .open_main_window(cx)
+                    .is_none_or(|main| main == window.window_handle());
+                if in_main {
+                    chat.show_chat_menu_at(rows.clone(), at, 200.0, window, cx);
+                } else {
+                    chat.show_chat_menu_in_window_at(rows.clone(), at, 200.0, window, cx);
+                }
+            }),
+        )
         .into_any_element()
 }
 
