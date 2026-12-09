@@ -1444,4 +1444,8 @@ pub const GXSERVER_STORAGE_MIGRATIONS: &[Migration] = &[
         id: "0098_coordinator_coming_page_request",
         sql: include_str!("migrations/0098_coordinator_coming_page_request.sql"),
     },
+    Migration {
+        id: "0099_agent_reminders",
+        sql: include_str!("migrations/0099_agent_reminders.sql"),
+    },
 ];

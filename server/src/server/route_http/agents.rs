@@ -20,7 +20,9 @@ pub(super) async fn route_agents_http(
         | "/api/runAutomationNow"
         | "/api/setAutomationEnabled"
         | "/api/archiveAutomationRun"
-        | "/api/markAutomationRunRead" => {
+        | "/api/markAutomationRunRead"
+        | "/api/cancelAgentReminder"
+        | "/api/agentReminders" => {
             handle_automation_http(&state, endpoint.path, request_id, &body_json).await
         }
         "/api/readComputerLoad" => routed_json(

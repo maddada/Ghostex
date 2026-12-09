@@ -401,6 +401,7 @@ impl NativeAutomateView {
             AutomateTab::Automations => self.render_automations_tab(p, cx),
             AutomateTab::Runs => self.render_runs_tab(p, false, cx),
             AutomateTab::Triage => self.render_runs_tab(p, true, cx),
+            AutomateTab::Reminders => self.render_reminders_tab(p, cx),
         }
     }
 }

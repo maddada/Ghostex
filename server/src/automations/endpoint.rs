@@ -104,6 +104,19 @@ pub async fn handle_automation_endpoint(
             read_project_automation_state(&repository, &db, &project)
                 .map(|state| json!({ "automationState": state }))
         }
+        // The Automations page's Cancel on a reminder: answers with the page's new state.
+        "/api/cancelAgentReminder" => {
+            let project = resolve_automation_project(&repository, &params)?;
+            let reminder_id = read_param_text(&params, "reminderId")
+                .or_else(|| read_param_text(&params, "automationId"))
+                .or_else(|| read_param_text(&params, "sessionId"))
+                .ok_or_else(|| DomainStateError::bad_request("reminderId is required."))?;
+            cancel_reminder(&db, &reminder_id)?;
+            read_project_automation_state(&repository, &db, &project)
+                .map(|state| json!({ "automationState": state }))
+        }
+        // `ghostex reminder add|list|cancel`, for the session the agent runs in.
+        "/api/agentReminders" => handle_agent_reminders(&repository, &db, &params),
         _ => Err(DomainStateError::not_found(format!(
             "{endpoint_path} is not a gxserver automation endpoint."
         ))),
@@ -137,7 +150,47 @@ fn read_project_automation_state(
         "projectName": project.name,
         "projectPath": project.path,
         "projects": target_projects,
+        "reminders": reminders_to_value(&read_reminders_for_project(db, &project.project_id)?),
         "runs": runs_to_value(read_runs_for_project(db, &project.project_id)?),
         "worktreeUnavailableReason": worktree.1,
     }))
+}
+
+fn handle_agent_reminders(
+    repository: &DomainRepository<'_>,
+    db: &Connection,
+    params: &serde_json::Map<String, Value>,
+) -> Result<Value, DomainStateError> {
+    let op = read_param_text(params, "op").unwrap_or_else(|| "list".to_string());
+    if op == "cancel" {
+        let reference = read_param_text(params, "reminder").ok_or_else(|| {
+            DomainStateError::bad_request("Name the reminder to cancel, like R3.")
+        })?;
+        let reminder = cancel_reminder(db, &reference)?;
+        return Ok(json!({ "reminder": reminder.to_value() }));
+    }
+    let project_id = read_param_text(params, "projectId")
+        .ok_or_else(|| DomainStateError::bad_request("projectId is required."))?;
+    let session_id = read_param_text(params, "sessionId")
+        .ok_or_else(|| DomainStateError::bad_request("sessionId is required."))?;
+    match op.as_str() {
+        "add" => {
+            let due = parse_reminder_due(
+                read_param_text(params, "at").as_deref(),
+                read_param_text(params, "in").as_deref(),
+                chrono::Local::now(),
+            )?;
+            let message = read_param_text(params, "message").unwrap_or_default();
+            let reminder = add_reminder(db, repository, &project_id, &session_id, &message, due)?;
+            Ok(json!({ "reminder": reminder.to_value() }))
+        }
+        "list" => {
+            let all = params.get("all").and_then(Value::as_bool) == Some(true);
+            let reminders = read_reminders_for_session(db, &project_id, &session_id, all)?;
+            Ok(json!({ "reminders": reminders_to_value(&reminders) }))
+        }
+        other => Err(DomainStateError::bad_request(format!(
+            "Unknown reminder op \"{other}\"."
+        ))),
+    }
 }

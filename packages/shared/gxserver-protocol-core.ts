@@ -213,6 +213,7 @@ export type GxserverEndpointPath =
   | '/api/setAutomationEnabled'
   | '/api/archiveAutomationRun'
   | '/api/markAutomationRunRead'
+  | '/api/cancelAgentReminder'
   | '/api/listPreviousSessions'
   | '/api/sessionForkBranches'
   | '/api/bringBackFork'

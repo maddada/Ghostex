@@ -138,6 +138,7 @@ impl AutomationRuntime {
         let db = open_gxserver_database(&self.paths).map_err(internal_error)?;
         let repository = DomainRepository::new(&db, self.server_id.as_str());
         recover_running_automation_runs(self, &repository, &db)?;
+        let _ = self.fire_due_reminders(&repository, &db);
         let due = read_due_automations(&db)?;
         for automation in due {
             if automation.owner_bot_id.is_some() || automation.precheck.is_some() {
@@ -357,7 +358,7 @@ impl AutomationRuntime {
     }
 
     /// Tells the session's open chats that its queue changed, and wakes the queue for it.
-    fn publish_chat_queue(&self, session_project_id: &str, session_id: &str) {
+    pub(super) fn publish_chat_queue(&self, session_project_id: &str, session_id: &str) {
         match self.app_state() {
             Some(state) => crate::session_chat_queue_runtime::broadcast_session_chat_queue_state(
                 &state,

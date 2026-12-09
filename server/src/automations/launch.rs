@@ -288,7 +288,7 @@ fn thread_prompt(prompt: &str) -> PendingPrompt {
     }
 }
 
-fn create_and_start_agent_session(
+pub(super) fn create_and_start_agent_session(
     runtime: &AutomationRuntime,
     repository: &DomainRepository<'_>,
     db: &Connection,
@@ -296,6 +296,32 @@ fn create_and_start_agent_session(
     automation: &AutomationDefinitionRecord,
     prompt: &str,
     resume_agent_session_id: Option<&str>,
+) -> Result<Value, DomainStateError> {
+    let title = format!("Automation: {}", automation.name);
+    create_and_start_titled_agent_session(
+        runtime,
+        repository,
+        db,
+        project,
+        automation,
+        prompt,
+        resume_agent_session_id,
+        &title,
+    )
+}
+
+/// [`create_and_start_agent_session`] with the new session's title chosen by the caller (a
+/// reminder resumes its closed session under that session's own title).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn create_and_start_titled_agent_session(
+    runtime: &AutomationRuntime,
+    repository: &DomainRepository<'_>,
+    db: &Connection,
+    project: &ProjectRecord,
+    automation: &AutomationDefinitionRecord,
+    prompt: &str,
+    resume_agent_session_id: Option<&str>,
+    title: &str,
 ) -> Result<Value, DomainStateError> {
     let mut params = Map::new();
     params.insert(
@@ -310,10 +336,7 @@ fn create_and_start_agent_session(
         "surface".to_string(),
         Value::String("workspace".to_string()),
     );
-    params.insert(
-        "title".to_string(),
-        Value::String(format!("Automation: {}", automation.name)),
-    );
+    params.insert("title".to_string(), Value::String(title.to_string()));
     let mut runtime_settings = json!({ "firstUserMessage": prompt });
     if let Some(agent_session_id) = resume_agent_session_id {
         runtime_settings["agentSessionId"] = Value::String(agent_session_id.to_string());

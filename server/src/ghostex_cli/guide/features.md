@@ -6770,9 +6770,21 @@ status, transcript, and an archive action; a run must end with an
   its details on the right), use Mark all read, or archive it. Selecting
   a run in the list on its own does not mark it read.
 
+- **Reminders**: an agent can remind itself to do something later with
+  `ghostex reminder add "<message>" --in 2h` (or `--at "2026-12-10 09:00"`,
+  `--at 09:00`, `--at "tomorrow 08:30"`). At that time the message arrives in
+  that agent's own chat as a new message: a busy agent gets it when its turn
+  ends, a sleeping session is woken, and a closed one is resumed on its own
+  conversation. The Reminders tab of the Automate view lists them with who set
+  each one and when it fires, with Cancel while it waits; the phone's
+  Automations screen has the same tab. Ask an agent "remind yourself to check
+  the release in an hour" and it sets one. `ghostex reminder list` and
+  `ghostex reminder cancel R<n>` list and cancel them.
+
 Everything is also scriptable: `ghostex automations --help` documents
 `automation-save`, `automation-run-now`, `automation-set-enabled`,
-`automation-state`, `automation-mark-run-read` and `automation-archive-run`.
+`automation-state`, `automation-mark-run-read`, `automation-archive-run`,
+`automation-cancel-reminder` and the `reminder` verbs.
 
 ## Bots (Hermes agents)
 

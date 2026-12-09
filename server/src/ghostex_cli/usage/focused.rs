@@ -133,6 +133,33 @@ Notes:
     .to_string()
 }
 
+pub fn reminder_usage() -> String {
+    r#"Usage:
+  ghostex reminder add "<message>" --in <delay> [--session <alias|id|title>]
+  ghostex reminder add "<message>" --at "<time>" [--session <alias|id|title>]
+  ghostex reminder list [--all] [--session <alias|id|title>]
+  ghostex reminder cancel R<n>
+
+Remind yourself to do something later. At the time you give, Ghostex puts the message into this
+session's chat as a new message, like one the user typed: "Reminder R3 (you set it on ...): <message>".
+A busy agent gets it once its turn ends; a sleeping session is woken; a closed session is
+resumed on its own conversation in a new pane. Reminders are listed on the Automations page,
+where the user can cancel them too.
+
+--in   a delay: 30m, 2h, 1h30m, 3d, "45 minutes" (at least a minute, at most 365 days).
+--at   a time on this computer's clock: "2026-12-10 09:00", "09:00" (today, or tomorrow once
+       past), "tomorrow 08:30", or an ISO 8601 date.
+Reminders fire within about 30 seconds of their time, while Ghostex runs; one that came due
+while Ghostex was closed fires when it starts again.
+
+Use it instead of a memory note when something must happen later: "start the release worker
+once 12.16.0 is out" becomes `ghostex reminder add "Check whether 12.16.0 started; if so start
+the release worker" --in 1h`. The message is all you get back, so write it for a reader who
+lost the context: name the thing, the check and the next step.
+"#
+    .to_string()
+}
+
 pub fn automations_usage() -> String {
     let commands = automation_help_commands().join("\n");
     format!(

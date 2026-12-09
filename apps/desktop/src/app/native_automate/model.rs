@@ -253,6 +253,38 @@ impl AutomationRun {
     }
 }
 
+/// A reminder an agent set for itself (`ghostex reminder add`), from gxserver's `agent_reminders`
+/// (server/src/automations/reminders.rs).
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AutomationReminder {
+    pub(crate) id: String,
+    #[serde(default)]
+    pub(crate) tag: String,
+    #[serde(default)]
+    pub(crate) project_id: String,
+    /// The session's title when the reminder was set.
+    #[serde(default)]
+    pub(crate) set_by: String,
+    #[serde(default)]
+    pub(crate) message: String,
+    #[serde(default)]
+    pub(crate) due_at: String,
+    /// `pending`, `sent`, `failed` or `cancelled`.
+    #[serde(default)]
+    pub(crate) status: String,
+    #[serde(default)]
+    pub(crate) fired_at: Option<String>,
+    #[serde(default)]
+    pub(crate) error_message: Option<String>,
+}
+
+impl AutomationReminder {
+    pub(crate) fn is_pending(&self) -> bool {
+        self.status == "pending"
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub(crate) struct AutomationState {
     pub(crate) agents: Vec<AutomationAgentOption>,
@@ -263,6 +295,8 @@ pub(crate) struct AutomationState {
     pub(crate) project_name: String,
     pub(crate) project_path: String,
     pub(crate) projects: Vec<AutomationTargetProject>,
+    /// Pending reminders soonest first, then recently fired or cancelled ones.
+    pub(crate) reminders: Vec<AutomationReminder>,
     /// Newest first (`compareAutomationRunsNewestFirst`).
     pub(crate) runs: Vec<AutomationRun>,
     pub(crate) worktree_unavailable_reason: Option<String>,
@@ -303,6 +337,19 @@ impl AutomationState {
             project_name: text(value, "projectName").unwrap_or_default(),
             project_path: text(value, "projectPath").unwrap_or_default(),
             projects: parse_list(value, "projects"),
+            reminders: {
+                let mut reminders: Vec<AutomationReminder> = parse_list(value, "reminders");
+                // All Automations joins projects' lists: keep pending first, soonest first.
+                reminders.sort_by(|left, right| {
+                    right.is_pending().cmp(&left.is_pending()).then_with(|| {
+                        match left.is_pending() {
+                            true => left.due_at.cmp(&right.due_at),
+                            false => right.fired_at.cmp(&left.fired_at),
+                        }
+                    })
+                });
+                reminders
+            },
             runs,
             worktree_unavailable_reason: text(value, "worktreeUnavailableReason"),
         }

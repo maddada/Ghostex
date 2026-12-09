@@ -47,6 +47,7 @@ Guides (read the one for the job)
 - Chrome, Edge, Electron or desktop apps: read the `cua-driver` skill.
 
 Anything else
+- To do something later: `ghostex reminder add \"<what to do>\" --in 2h` (or `--at \"<time>\"`); it arrives in your chat then.
 - `ghostex guide` explains Ghostex; `ghostex settings get|set <key> [value]` reads or changes settings; `ghostex --help` lists every command, `ghostex <command> --help` one area.
 - Still unsure: `ghostex help ask \"<question>\"` asks a Ghostex Help session.
 ";

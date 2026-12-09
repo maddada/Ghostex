@@ -71,6 +71,7 @@ mod previous_sessions;
 mod project_status;
 mod projects;
 mod question;
+mod reminders;
 pub mod resources;
 pub mod rpc;
 mod run_in_terminal;
@@ -272,6 +273,8 @@ const HELP_GATE_EXCLUDED: &[&str] = &[
     "manage-beads",
     "notify",
     "needs-you",
+    "reminder",
+    "reminders",
     "messages",
     "question",
     "questions",
@@ -605,6 +608,8 @@ fn is_known_command(name: &str) -> bool {
         "feedback",
         "notify",
         "needs-you",
+        "reminder",
+        "reminders",
         "messages",
         "question",
         "questions",
@@ -1228,6 +1233,7 @@ fn run_command(name: &str, args: &[String]) -> CliResult<()> {
         "notify" => notify::notify_command(args),
         "secret" | "secrets" => secret::secret_command(args),
         "needs-you" => needs_you::needs_you_command(args),
+        "reminder" | "reminders" => reminders::reminder_command(args),
         "work" => work::work_command(args),
         "feedback" => feedback::feedback_command(args),
         "show" => show::show_command(args),

@@ -23,7 +23,7 @@ enum AutomationParser {
     Run,
 }
 
-const AUTOMATION_COMMANDS: [(&str, &str, AutomationParser); 7] = [
+const AUTOMATION_COMMANDS: [(&str, &str, AutomationParser); 8] = [
     (
         "automation-state",
         "/api/readAutomationState",
@@ -58,6 +58,11 @@ const AUTOMATION_COMMANDS: [(&str, &str, AutomationParser); 7] = [
         "automation-mark-run-read",
         "/api/markAutomationRunRead",
         AutomationParser::Run,
+    ),
+    (
+        "automation-cancel-reminder",
+        "/api/cancelAgentReminder",
+        AutomationParser::Id,
     ),
 ];
 

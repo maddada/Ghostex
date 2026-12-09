@@ -30,6 +30,7 @@ pub(crate) fn gpui_automation_gxserver_endpoint_for_board_action(
         "automationSetEnabled" => Some("/api/setAutomationEnabled"),
         "automationArchiveRun" => Some("/api/archiveAutomationRun"),
         "automationMarkRunRead" => Some("/api/markAutomationRunRead"),
+        "automationCancelReminder" => Some("/api/cancelAgentReminder"),
         _ => None,
     }
 }
@@ -256,6 +257,16 @@ pub(crate) fn gpui_project_board_automation_result(
                 .ok_or_else(|| "No automation run id was supplied.".to_string())?;
             params.insert("runId".to_string(), serde_json::Value::String(run_id));
         }
+        "automationCancelReminder" => {
+            let reminder_id = manage_request_string(request, "sessionId")
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty())
+                .ok_or_else(|| "No reminder id was supplied.".to_string())?;
+            params.insert(
+                "reminderId".to_string(),
+                serde_json::Value::String(reminder_id),
+            );
+        }
         _ => {}
     }
     if action == "automationSetEnabled" {
@@ -341,7 +352,15 @@ pub(crate) fn gpui_automation_all_projects_state(
     let mut seen_agent_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut automations: Vec<serde_json::Value> = Vec::new();
     let mut runs: Vec<serde_json::Value> = Vec::new();
+    let mut reminders: Vec<serde_json::Value> = Vec::new();
     for state in &states {
+        reminders.extend(
+            state
+                .get("reminders")
+                .and_then(serde_json::Value::as_array)
+                .cloned()
+                .unwrap_or_default(),
+        );
         for agent in state
             .get("agents")
             .and_then(serde_json::Value::as_array)
@@ -406,6 +425,7 @@ pub(crate) fn gpui_automation_all_projects_state(
         "projectName": GPUI_QUICK_AUTOMATIONS_DISPLAY_TITLE,
         "projectPath": "",
         "projects": projects,
+        "reminders": reminders,
         "runs": runs,
         "worktreeUnavailableReason": "Choose a project before using worktree mode.",
     }))

@@ -30,16 +30,19 @@ pub(crate) enum AutomateTab {
     Automations,
     Runs,
     Triage,
+    Reminders,
 }
 
 impl AutomateTab {
-    pub(crate) const ALL: [Self; 3] = [Self::Automations, Self::Runs, Self::Triage];
+    pub(crate) const ALL: [Self; 4] =
+        [Self::Automations, Self::Runs, Self::Triage, Self::Reminders];
 
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Automations => "Automations",
             Self::Runs => "Runs",
             Self::Triage => "Triage",
+            Self::Reminders => "Reminders",
         }
     }
 }

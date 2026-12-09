@@ -121,6 +121,19 @@ pub(super) fn automation_help_commands() -> Vec<String> {
             "automation-mark-run-read --run-id id --path path",
             "Mark a gxserver run as read",
         ),
+        format_help_command(
+            "automation-cancel-reminder <reminderId|R<n>> --path path",
+            "Cancel an agent's reminder and print the automation state",
+        ),
+        format_help_command(
+            "reminder add \"<message>\" (--in 2h|--at \"2026-12-10 09:00\")",
+            "Remind yourself: at that time the message arrives in this session's chat",
+        ),
+        format_help_command(
+            "reminder list [--all]",
+            "List this session's reminders (--all adds fired and cancelled ones)",
+        ),
+        format_help_command("reminder cancel R<n>", "Cancel a reminder before it fires"),
     ]
 }
 

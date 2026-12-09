@@ -45,7 +45,7 @@ Statuses derived by Ghostex:
 - **Blocked** (`--holds` open ask): stopped on user action only.
 - **Pings** (`needs`): open non-holding ask, question page, form, or approval card.
 - **Waiting**: external target (`item wait W<n> --on <W<m>|Q<n>|release|ota|rebuild>` or `--until YYYY-MM-DD [--every 7d]`). Use `item delivered release|ota|rebuild <name>` when it ships.
-- **Later** (`--status parked`): deferred work with a date or trigger.
+- **Later** (`--status parked`): deferred work with a date or trigger. A parked item never wakes you, so also set a reminder for the moment to look again: `ghostex reminder add "<what to check and what to start>" --in 2h` (or `--at "2026-12-10 09:00"`); the message arrives in your chat then, even if you were asleep. Write it for a reader who lost the context: name the item, the check and the next step. `ghostex reminder list` / `cancel R<n>`.
 
 Worker threads update their own attached item (`item now/step/ask/wait/done`, omitting `W<n>`). Useful coordinator verbs: `item ready`, `item list --check`, `item search "<words>"`, `item page`, `item drop W<n>`, `item restore W<n>`, `item transfer <from> --all-open`, `import <from> --dry-run`. Full flags: `ghostex coordinator --help --all`.
 

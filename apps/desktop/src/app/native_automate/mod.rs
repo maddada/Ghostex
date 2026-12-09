@@ -10,6 +10,7 @@ mod drafts;
 mod host;
 mod lists;
 mod model;
+mod reminders;
 mod render;
 mod requests;
 mod style;
