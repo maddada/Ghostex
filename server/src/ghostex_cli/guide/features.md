@@ -3499,6 +3499,10 @@ started, and shows nothing, as does one that fails or prints nothing. Only you
 can turn the switch on or change the command, in Ghostex's Settings window; an
 agent or the phone can turn it off. Settings keys: `chatStatusLineCommandEnabled`,
 `chatStatusLineCommand`.
+To make the whole status line bigger or smaller, set Settings > Chat > Status
+line text size (9 to 20 pixels, 11 by default, before Chat zoom); the row grows
+with it. It shows while the Chat Status Line is on. Settings key:
+`chatStatusLineFontSize`.
 
 Codex can ask questions while it keeps working. These appear above the composer,
 so you can keep writing your next message. Choose a suggested answer or write

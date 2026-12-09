@@ -311,6 +311,21 @@
       "agentWritable": true
     },
     {
+      "key": "chatStatusLineFontSize",
+      "title": "Status line text size",
+      "subtitle": "The size of the text in the Chat Status Line under the chat box, in pixels before Chat zoom. The line grows or shrinks with it. Shown while the Chat Status Line is on.",
+      "tab": "chat",
+      "tabTitle": "Chat",
+      "section": "chat",
+      "sectionTitle": "Chat",
+      "type": "number",
+      "default": 11,
+      "min": 9,
+      "max": 20,
+      "step": 1,
+      "agentWritable": true
+    },
+    {
       "key": "chatMessageSpacing",
       "title": "Message spacing",
       "subtitle": "Compact puts messages closer together and keeps a small row under each message for its buttons, which show on hover.",

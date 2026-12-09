@@ -176,6 +176,22 @@ fn chat_section(
     if g.values.bool("sessionChatCustomTranscriptWidthEnabled") {
         rows.extend(page.toggle(g, s, "chatComposerMatchesTranscriptWidth", "Chat box matches transcript width", "When Transcript width is set to a percentage, the chat box takes the same width instead of its standard width.", false, cx));
     }
+    // Hidden while the Chat Status Line extension is off (its `settingKeys`).
+    rows.extend(page.slider(
+        g,
+        s,
+        "chatStatusLineFontSize",
+        "Status line text size (px)",
+        "The size of the text in the Chat Status Line under the chat box, in pixels before Chat zoom. The line grows or shrinks with it. Shown while the Chat Status Line is on.",
+        (
+            ghostex_settings_catalog::MIN_CHAT_STATUS_LINE_FONT_SIZE_PX,
+            ghostex_settings_catalog::MAX_CHAT_STATUS_LINE_FONT_SIZE_PX,
+            1.0,
+        ),
+        false,
+        window,
+        cx,
+    ));
     if g.visible(s, "chatMessageSpacing") {
         let spec = g.spec(
             "chatMessageSpacing",

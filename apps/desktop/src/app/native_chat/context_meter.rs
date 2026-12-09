@@ -15,6 +15,7 @@ use std::{
 /// CDXC:SessionChat 2026-09-23 DECISION:
 /// User: a loading agent chat must keep its composer and status line visible, using the existing skeleton treatment for unknown values. The pre-view shell uses this same geometry.
 pub(crate) fn status_line_skeleton(p: &ChatAppearance) -> AnyElement {
+    let scale = status_line_scale(p);
     static GEOMETRY: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| {
         serde_json::from_str(include_str!(
             "../../../../../packages/gx-chat-core/visual/status-line-skeleton.json"
@@ -25,12 +26,12 @@ pub(crate) fn status_line_skeleton(p: &ChatAppearance) -> AnyElement {
         .flex()
         .items_center()
         .justify_center()
-        .h(px(STATUS_LINE_ROW_HEIGHT * p.scale))
-        .gap(px(GEOMETRY["gap"].as_f64().unwrap() as f32 * p.scale))
+        .h(px(STATUS_LINE_ROW_HEIGHT * scale))
+        .gap(px(GEOMETRY["gap"].as_f64().unwrap() as f32 * scale))
         .children(GEOMETRY["widths"].as_array().unwrap().iter().map(|width| {
             div()
-                .w(px(width.as_f64().unwrap() as f32 * p.scale))
-                .h(px(GEOMETRY["height"].as_f64().unwrap() as f32 * p.scale))
+                .w(px(width.as_f64().unwrap() as f32 * scale))
+                .h(px(GEOMETRY["height"].as_f64().unwrap() as f32 * scale))
                 .rounded_full()
                 .bg(p.muted.opacity(0.24))
         }))
@@ -39,8 +40,17 @@ pub(crate) fn status_line_skeleton(p: &ChatAppearance) -> AnyElement {
 
 /// One status-line row: the value of `STATUS_LINE_ROW_HEIGHT_PX` in
 /// `packages/gx-chat-core/src/menus/context/meter.rs`, which React applied as the
-/// `min-height` of `.ghostex-chat-status-line.is-reserved`.
+/// `min-height` of `.ghostex-chat-status-line.is-reserved`. At the default text size; the whole
+/// row scales with Status line text size ([`status_line_scale`]).
 pub(super) const STATUS_LINE_ROW_HEIGHT: f32 = 16.0;
+
+/// Chat zoom times Status line text size (`chatStatusLineFontSize`) over its 11px default: every
+/// size in the row (text, height, separators, pen, skeleton) follows it, so the row keeps its
+/// proportions at any size.
+fn status_line_scale(p: &ChatAppearance) -> f32 {
+    p.scale * p.status_line_font_size
+        / ghostex_settings_catalog::DEFAULT_CHAT_STATUS_LINE_FONT_SIZE_PX as f32
+}
 
 /// The 16 named ANSI colours a status command's styles use, readable on a dark and on a light
 /// chat; 256-colour and RGB styles arrive as `#rrggbb` and draw as given.
@@ -234,7 +244,7 @@ impl NativeChatView {
     /// The pen at the status line's right end, outside the values it scrolls, which opens Context
     /// details: the same `contextEdit` the pen in the context meter popover sends.
     fn context_status_edit(appearance: &ChatAppearance, cx: &Context<Self>) -> AnyElement {
-        let scale = appearance.scale;
+        let scale = status_line_scale(appearance);
         div()
             .id("context-status-edit")
             .role(gpui::Role::Button)
@@ -280,7 +290,7 @@ impl NativeChatView {
         appearance: &ChatAppearance,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let scale = appearance.scale;
+        let scale = status_line_scale(appearance);
         // Drawn only while `status_line_shown`: no values yet means the chat is still loading.
         if self.snapshot["contextMeter"]["starred"]
             .as_array()

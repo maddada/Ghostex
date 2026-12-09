@@ -213,6 +213,10 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // CDXC:SessionChat 2026-11-22 DECISION: the Chat Status Line is off by default, for existing users too (official_extensions.rs).
     ("chatStatusLineEnabled", J::Bool(false)),
     ("chatStatusLineCommand", J::Str("")),
+    (
+        "chatStatusLineFontSize",
+        J::Num(super::DEFAULT_CHAT_STATUS_LINE_FONT_SIZE_PX),
+    ),
     // CDXC:Security 2026-12-05 WHY: off by default, and only the Settings window turns it on (help/mod.rs).
     ("chatStatusLineCommandEnabled", J::Bool(false)),
     // CDXC:GhostexApps 2026-11-25 DECISION: Ghostex Apps is off by default, a Beta built-in extension (official_extensions.rs).

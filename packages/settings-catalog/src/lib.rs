@@ -47,8 +47,9 @@ pub use search_keywords::{search_keywords, section_search_keywords};
 pub use data::{
     art_background_defaults, art_id_paints, artwork_by_id, artwork_file_name, clean_theme_fill,
     theme_gallery, your_image_key, Artwork, ARTWORKS, ARTWORK_RELEASE, BACKGROUNDS,
-    BACKGROUND_KEYS, DEFAULT_LOOK_ID, DEFAULT_LOOK_NAME, MAX_WINDOW_ART_BLUR, MAX_WINDOW_ART_DIM,
-    YOUR_IMAGE_ART_ID,
+    BACKGROUND_KEYS, DEFAULT_CHAT_STATUS_LINE_FONT_SIZE_PX, DEFAULT_LOOK_ID, DEFAULT_LOOK_NAME,
+    MAX_CHAT_STATUS_LINE_FONT_SIZE_PX, MAX_WINDOW_ART_BLUR, MAX_WINDOW_ART_DIM,
+    MIN_CHAT_STATUS_LINE_FONT_SIZE_PX, YOUR_IMAGE_ART_ID,
 };
 pub use hotkey_chords::{
     customized_normal_hotkey, hotkey_keystroke, platform_hotkey, terminal_hotkey,

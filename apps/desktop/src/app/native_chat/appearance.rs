@@ -41,6 +41,9 @@ pub(crate) struct ChatAppearance {
     /// The tinted menu tone the sidebar's menus use, for this chat's own theme variant.
     menu: Hsla,
     pub(crate) scale: f32,
+    /// Status line text size (`chatStatusLineFontSize`, px before Chat zoom): the Chat Status Line
+    /// row scales with it (context_meter.rs).
+    pub(crate) status_line_font_size: f32,
     pub(crate) font: String,
     pub(crate) light: bool,
     /// The Normal look (Simple renamed), which Summary shows too: tool runs and file edits fold
@@ -442,6 +445,19 @@ impl ChatAppearance {
                 lifted(0.03, 0.0)
             },
             scale: zoom_scale(super::zoom::chat_zoom_percent(settings)),
+            status_line_font_size: settings
+                .get("chatStatusLineFontSize")
+                .and_then(serde_json::Value::as_f64)
+                .filter(|size| size.is_finite())
+                .map_or(
+                    ghostex_settings_catalog::DEFAULT_CHAT_STATUS_LINE_FONT_SIZE_PX,
+                    |size| {
+                        size.clamp(
+                            ghostex_settings_catalog::MIN_CHAT_STATUS_LINE_FONT_SIZE_PX,
+                            ghostex_settings_catalog::MAX_CHAT_STATUS_LINE_FONT_SIZE_PX,
+                        )
+                    },
+                ) as f32,
             // A picked app font replaces this through `crate::ui_fonts`, and a saved font that
             // is not installed leaves the chat on it.
             font: CHAT_BODY_FONT.to_string(),
