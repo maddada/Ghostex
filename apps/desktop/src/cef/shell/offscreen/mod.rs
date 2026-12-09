@@ -337,6 +337,11 @@ impl OffscreenBrowser {
         self.browser.host()
     }
 
+    /// The page's CEF browser (for the element's `PageTarget`).
+    pub fn cef_browser(&self) -> cef::Browser {
+        self.browser.clone()
+    }
+
     /// The page's shared state: its frames, cursor and drag.
     pub fn view(&self) -> &Arc<OffscreenView> {
         &self.shared.view

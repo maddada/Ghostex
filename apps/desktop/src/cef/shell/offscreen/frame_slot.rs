@@ -73,8 +73,7 @@ pub trait GpuPageFrame: Send + Sync {
     fn size(&self) -> (u32, u32);
 
     /// Draws the frame into `bounds` (window coordinates) with `corner_radii`, during GPUI's paint
-    /// phase, on the main thread. An error makes the element ask for a CPU frame instead
-    /// (`OffscreenView::fall_back_to_cpu_frames`).
+    /// phase, on the main thread. An error leaves that frame undrawn (it is logged).
     fn paint(
         &self,
         window: &mut gpui::Window,
