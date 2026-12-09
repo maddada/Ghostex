@@ -165,13 +165,34 @@ const DISMISSED_OPENING: &str = "Dismissed by the user since your last message, 
 /// The note naming `dismissed` (each as the agent knows it: "\"Release plan\" (Q12 to Q14)",
 /// "W7 Q12 \"Which branch?\""), `None` for none.
 pub fn dismissed_note(dismissed: &[String]) -> Option<String> {
-    let named: Vec<&str> = dismissed
+    let (reopened, named): (Vec<&str>, Vec<&str>) = dismissed
         .iter()
         .map(|name| name.trim())
         .filter(|name| !name.is_empty())
+        .partition(|name| name.starts_with(REOPENED_PREFIX));
+    let reopened: Vec<&str> = reopened
+        .into_iter()
+        .map(|name| name[REOPENED_PREFIX.len()..].trim())
+        .filter(|name| !name.is_empty())
         .collect();
-    (!named.is_empty()).then(|| format!("{DISMISSED_OPENING}{}.", named.join("; ")))
+    let mut parts = Vec::new();
+    if !named.is_empty() {
+        parts.push(format!("{DISMISSED_OPENING}{}.", named.join("; ")));
+    }
+    if !reopened.is_empty() {
+        parts.push(format!("{REOPENED_OPENING}{}.", reopened.join("; ")));
+    }
+    (!parts.is_empty()).then(|| parts.join(" "))
 }
+
+/// How a dismissal the user took back (Recent's Mark as unread) is kept in gxserver's list of
+/// what the agent has not been told yet: its name after this mark
+/// (server/src/session_chat_dismissed.rs `reopen`).
+pub const REOPENED_PREFIX: &str = "open again: ";
+
+/// The note's sentence for questions dismissed earlier that the user opened again.
+const REOPENED_OPENING: &str =
+    "Open again, the user brought these back after dismissing them and will answer: ";
 
 /// Whether `paragraph` is an open questions note gxserver wrote ([`open_questions_note`]).
 fn is_open_questions_note(paragraph: &str) -> bool {

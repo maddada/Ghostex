@@ -1580,6 +1580,47 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
             }),
         ));
     }
+    // CDXC:Coordinators 2026-12-09 DECISION: User (Q1034 "Make Dismiss undoable"): a form or
+    // question page the reader dismissed waits in Recent like a Not needed to-do, with Mark as
+    // unread (`markInboxUnread {pageId}`, questions/later.rs `mark_unread`), which brings it back
+    // to the Inbox and tells the agent it is open again when it was already told of the Dismiss.
+    let removed = crate::questions::later::removed_ids(state);
+    for asker in state.transcript_view.askers.iter() {
+        if asker.answered || asker.obsolete || asker.seen_only || !removed.contains(&asker.id) {
+            continue;
+        }
+        let Some(at) = asker.at else {
+            continue;
+        };
+        if now_ms - at > super::recent_answers::RECENT_KEPT_MS {
+            continue;
+        }
+        let page = matches!(
+            asker.kind,
+            crate::transcript::open_questions::AskerKind::Page
+        );
+        let key = format!("dismissed:questions:{}", asker.id);
+        let show = if asker.message_id.is_empty() {
+            Value::Null
+        } else {
+            json!({ "type": "showInChat", "messageId": asker.message_id, "target": asker.id })
+        };
+        answered_rows.push((
+            at,
+            json!({
+                "key": key,
+                "kind": "answered",
+                "askKind": if page { "page" } else { "form" },
+                "title": if asker.title.is_empty() { "Questions" } else { asker.title.as_str() },
+                "outcome": "Dismissed",
+                "age": crate::transcript::message_time::age_label(now_ms, at),
+                "at": at,
+                "open": open_resource(state, asker),
+                "showInChat": show,
+                "markUnread": { "type": "markInboxUnread", "pageId": asker.id },
+            }),
+        ));
+    }
     // Every Needs you line of work with no open question, with its Done and Reply.
     for item in &items {
         let Some(key) = done_answer_key(item) else {

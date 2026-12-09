@@ -713,6 +713,13 @@ async fn answer_session_chat_prompt(
             .map(str::trim)
             .filter(|name| (remove || restore) && !name.is_empty())
             .map(str::to_string);
+        // A Dismiss taken back from Recent's Mark as unread: the agent hears the question is open
+        // again when it was already told of the Dismiss (session_chat_dismissed.rs `reopen`).
+        let reopened = restore
+            && params
+                .get("reopened")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
         // Seen on a coordinator flow page records its answered state and `flow_page_seen`
         // silently via `submit` (visual_pages/answers.rs `mark_flow_page_seen`).
         let dismissed = if remove
@@ -747,7 +754,16 @@ async fn answer_session_chat_prompt(
                 )?;
                 if let Some(name) = dismissed {
                     let db = crate::storage::open_gxserver_database(&worker_state.paths)?;
-                    crate::session_chat_dismissed::forget(&db, &project_id, &session_id, &[name]);
+                    if reopened {
+                        crate::session_chat_dismissed::reopen(&db, &project_id, &session_id, &name);
+                    } else {
+                        crate::session_chat_dismissed::forget(
+                            &db,
+                            &project_id,
+                            &session_id,
+                            &[name],
+                        );
+                    }
                 }
                 Ok(())
             } else {

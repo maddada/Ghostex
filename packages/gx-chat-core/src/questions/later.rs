@@ -228,6 +228,17 @@ pub fn remove(state: &mut ChatState, id: &str) -> Vec<Effect> {
 /// is the name its removal recorded for the agent (`dismissal_name`): gxserver forgets it, so an
 /// undone Seen is never told.
 pub fn restore(state: &mut ChatState, id: &str, dismissed: Option<&str>) -> Vec<Effect> {
+    restore_reopening(state, id, dismissed, false)
+}
+
+/// [`restore`]; with `reopen`, a Dismiss taken back from Recent: gxserver forgets the dismissal
+/// when the agent was not told of it yet, and tells it the question is open again when it was.
+fn restore_reopening(
+    state: &mut ChatState,
+    id: &str,
+    dismissed: Option<&str>,
+    reopen: bool,
+) -> Vec<Effect> {
     let id = id.trim();
     if id.is_empty() {
         return Vec::new();
@@ -247,6 +258,9 @@ pub fn restore(state: &mut ChatState, id: &str, dismissed: Option<&str>) -> Vec<
     });
     if let Some(name) = dismissed.map(str::trim).filter(|name| !name.is_empty()) {
         params["dismissed"] = json!(name);
+        if reopen {
+            params["reopened"] = json!(true);
+        }
     }
     vec![Effect::SendRpc {
         request_id,
@@ -532,7 +546,13 @@ pub fn mark_unread(state: &mut ChatState, id: &str) -> Vec<Effect> {
         .any(|known| known.eq_ignore_ascii_case(id))
     {
         let name = dismissal_name(state, id);
-        effects.extend(restore(state, id, Some(&name)));
+        // A question the reader dismissed (not a page that only waited to be seen) is open again.
+        let asks = state
+            .transcript_view
+            .askers
+            .iter()
+            .any(|asker| asker.id.eq_ignore_ascii_case(id) && !asker.seen_only);
+        effects.extend(restore_reopening(state, id, Some(&name), asks));
     }
     let lower = id.to_ascii_lowercase();
     if opened_page_ids(state).contains(&lower) {

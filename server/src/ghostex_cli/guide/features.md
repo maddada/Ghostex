@@ -5795,7 +5795,9 @@ version of the Projects features in Cursor and Claude Code.
   single row's Seen or Not needed shows no toast. Anything in **Recent** that was
   marked seen, read, done or not needed has **Mark as unread** in its ⋯ menu (or
   right-click it; a long press on the phone), which puts it back where it came
-  from (Statuses, Pings or Blocked), unread again, on every device. A
+  from (Statuses, Pings or Blocked), unread again, on every device. A dismissed
+  question waits in Recent too (marked Dismissed): Mark as unread brings it back,
+  and an agent already told of the Dismiss hears it's open again. A
   row's answers and Reply always stay on one line: when they don't fit, the
   answers fold into one **Choose an answer** dropdown beside Reply (the same on
   the Work panel's cards). A question that takes several answers always shows
