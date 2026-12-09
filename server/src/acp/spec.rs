@@ -1250,8 +1250,9 @@ pub fn build_acp_server_argv(
         return Some((envs, wrapper.bin, args));
     }
 
-    let program =
-        windows_batch_program(default_prog).unwrap_or_else(|| (*default_prog).to_string());
+    let program = windows_batch_program(default_prog)
+        .or_else(|| installed_off_process_path(default_prog))
+        .unwrap_or_else(|| (*default_prog).to_string());
     let mut args: Vec<String> = Vec::with_capacity(acp_args.len() + 2);
     if spec.family == "hermes" {
         if let Some(hermes_profile) = profile
@@ -1339,6 +1340,28 @@ fn xswap_real_codex_bin() -> Option<String> {
 ///
 /// CDXC:PlatformSupport 2026-11-24 WHY:
 /// GitHub #737: Rust's `Command::new("claude")` on Windows looks only for `claude.exe`, so on a PC where Claude Code came from npm (only `claude.cmd` on PATH) every Native session failed with "program not found". A batch file found this way is run by its path; Rust escapes its arguments for `cmd`, which carried Ghostex's `--settings` JSON through npm's `%*` intact (checked with Claude Code 2.1.331 on 2026-11-24).
+/// The full path of an agent CLI that gxserver's own PATH can't find but the install state does
+/// (the user's login PATH, then the folders its installer uses: `~/.local/bin`, mise and asdf
+/// shims, Homebrew), or `None` when a bare name already starts it.
+///
+/// CDXC:AgentProviders 2026-12-09 WHY:
+/// The 12.14.0 smoke: setup installed and signed in Claude Code, then its first Native chat failed with "Failed to start `claude --output-format stream-json …`" instead of the sign-in card. Setup, Settings > Agents and the sign-in find a CLI through those folders (`accounts::helpers::executable`), but a Native chat spawned the bare name from gxserver's own PATH, which a launchd or freshly installed setup does not extend with them. The chat now starts the same CLI the install state found.
+fn installed_off_process_path(name: &str) -> Option<String> {
+    if cfg!(test) || std::path::Path::new(name).components().count() != 1 {
+        return None;
+    }
+    let process_path: Vec<PathBuf> = std::env::var_os("PATH")
+        .map(|path| std::env::split_paths(&path).collect())
+        .unwrap_or_default();
+    if crate::platform::live_path::find_in(name, &process_path).is_some() {
+        return None;
+    }
+    let home = crate::accounts::launch::home().ok()?;
+    crate::accounts::helpers::executable(&home, name)
+        .filter(|path| !crate::zmx::is_codex_wrapper(path))
+        .map(|path| path.to_string_lossy().into_owned())
+}
+
 pub(super) fn windows_batch_program(name: &str) -> Option<String> {
     if !cfg!(windows) || cfg!(test) {
         return None;
