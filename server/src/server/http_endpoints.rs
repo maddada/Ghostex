@@ -554,12 +554,14 @@ pub(crate) async fn handle_automation_http(
     endpoint_path: String,
     request_id: String,
     body: &Value,
+    caller: &crate::security::Principal,
 ) -> RoutedResponse {
     /*
     CDXC:Automations 2026-06-29-15:55:
     Automation RPCs are first-class gxserver endpoints now. Route them through the modular automation runtime instead of `/api/dispatchRendererCommand` so CLI, macOS, and remote clients do not depend on a native sidebar renderer being connected.
     */
-    match handle_automation_endpoint(&state.automation_runtime, &endpoint_path, body).await {
+    match handle_automation_endpoint(&state.automation_runtime, &endpoint_path, body, caller).await
+    {
         Ok(result) => routed_json(
             Some(endpoint_path),
             StatusCode::OK,

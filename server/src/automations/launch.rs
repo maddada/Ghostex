@@ -73,14 +73,33 @@ fn launch_automation(
         .get("kind")
         .and_then(Value::as_str)
         .unwrap_or("local");
-    let prompt = build_automation_prompt(&automation.prompt);
     if let Some(bot_id) = automation.owner_bot_id.as_deref() {
+        let prompt = build_automation_prompt(&automation.prompt);
         return launch_bot_automation(runtime, repository, db, automation, bot_id, &prompt);
     }
+    let report_meta = launch_report_to_metadata(db, repository, automation);
+    let report_prompt_title = match (&report_meta, execution_kind) {
+        (Some((meta, title)), "thread") => {
+            let same_session = automation
+                .execution_mode
+                .get("sessionId")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+                == meta.get("sessionId").and_then(Value::as_str);
+            (!same_session).then_some(title.as_str())
+        }
+        (Some((_, title)), _) => Some(title.as_str()),
+        (None, _) => None,
+    };
+    let prompt = build_automation_prompt_with_target(&automation.prompt, report_prompt_title);
+    let meta_value = report_meta.as_ref().map(|(value, _)| value);
     match execution_kind {
         "thread" => launch_thread_automation(runtime, repository, db, automation, &prompt, run),
-        "worktree" => launch_worktree_automation(runtime, repository, db, automation, &prompt, run),
-        _ => launch_local_automation(runtime, repository, db, automation, &prompt),
+        "worktree" => launch_worktree_automation(
+            runtime, repository, db, automation, &prompt, run, meta_value,
+        ),
+        _ => launch_local_automation(runtime, repository, db, automation, &prompt, meta_value),
     }
 }
 
@@ -121,10 +140,18 @@ fn launch_local_automation(
     db: &Connection,
     automation: &AutomationDefinitionRecord,
     prompt: &str,
+    report_to_meta: Option<&Value>,
 ) -> Result<AutomationLaunch, DomainStateError> {
     let project = resolve_project_by_id(repository, &automation.project_id)?;
     let session = create_and_start_agent_session(
-        runtime, repository, db, &project, automation, prompt, None,
+        runtime,
+        repository,
+        db,
+        &project,
+        automation,
+        prompt,
+        None,
+        report_to_meta,
     )?;
     Ok(AutomationLaunch {
         pending_prompt: Some(startup_prompt(prompt)),
@@ -141,6 +168,7 @@ fn launch_worktree_automation(
     automation: &AutomationDefinitionRecord,
     prompt: &str,
     run: &AutomationRunRecord,
+    report_to_meta: Option<&Value>,
 ) -> Result<AutomationLaunch, DomainStateError> {
     let source_project = resolve_project_by_id(repository, &automation.project_id)?;
     let (can_use_worktrees, reason) = worktree_availability(&source_project);
@@ -174,6 +202,7 @@ fn launch_worktree_automation(
         automation,
         prompt,
         None,
+        report_to_meta,
     )?;
     Ok(AutomationLaunch {
         pending_prompt: Some(startup_prompt(prompt)),
@@ -249,6 +278,7 @@ fn launch_thread_automation(
             automation,
             prompt,
             Some(agent_session_id),
+            None,
         )?;
         return Ok(AutomationLaunch {
             pending_prompt: Some(startup_prompt(prompt)),
@@ -288,6 +318,7 @@ fn thread_prompt(prompt: &str) -> PendingPrompt {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn create_and_start_agent_session(
     runtime: &AutomationRuntime,
     repository: &DomainRepository<'_>,
@@ -296,6 +327,7 @@ pub(super) fn create_and_start_agent_session(
     automation: &AutomationDefinitionRecord,
     prompt: &str,
     resume_agent_session_id: Option<&str>,
+    report_to_meta: Option<&Value>,
 ) -> Result<Value, DomainStateError> {
     let title = format!("Automation: {}", automation.name);
     create_and_start_titled_agent_session(
@@ -307,6 +339,7 @@ pub(super) fn create_and_start_agent_session(
         prompt,
         resume_agent_session_id,
         &title,
+        report_to_meta,
     )
 }
 
@@ -322,6 +355,7 @@ pub(super) fn create_and_start_titled_agent_session(
     prompt: &str,
     resume_agent_session_id: Option<&str>,
     title: &str,
+    report_to_meta: Option<&Value>,
 ) -> Result<Value, DomainStateError> {
     let mut params = Map::new();
     params.insert(
@@ -340,6 +374,9 @@ pub(super) fn create_and_start_titled_agent_session(
     let mut runtime_settings = json!({ "firstUserMessage": prompt });
     if let Some(agent_session_id) = resume_agent_session_id {
         runtime_settings["agentSessionId"] = Value::String(agent_session_id.to_string());
+    }
+    if let Some(report_to_meta) = report_to_meta {
+        runtime_settings[AUTOMATION_REPORTS_TO_KEY] = report_to_meta.clone();
     }
     params.insert("runtimeSettings".to_string(), runtime_settings);
     params.insert("requireLaunchCommand".to_string(), Value::Bool(true));
@@ -593,8 +630,21 @@ echo cannot parse, while the line still shows the exact shape the agent must
 produce.
 */
 pub(super) fn build_automation_prompt(prompt: &str) -> String {
-    format!(
+    build_automation_prompt_with_target(prompt, None)
+}
+
+pub(super) fn build_automation_prompt_with_target(
+    prompt: &str,
+    report_to_title: Option<&str>,
+) -> String {
+    let base = format!(
         "{}\n\nWhen this automation finishes, end your final message with a line in exactly this form:\n\nAUTOMATION_RESULT: <status>\n\nReplace <status> with exactly one of these three words and nothing else: findings, no_findings, needs_attention. Put a short summary on the lines after that line.",
         prompt.trim()
+    );
+    let Some(title) = report_to_title.map(str::trim).filter(|t| !t.is_empty()) else {
+        return base;
+    };
+    format!(
+        "{base}\n\nThis automation reports to \"{title}\". If you need a decision from the user, run `ghostex needs-you add \"<short question>\" --detail \"<context>\" --answer \"<choice>\" --recommended \"<choice>\"` (or publish a Live page with `ghostex show <file.html>`), never write plain-text \"Q1\" questions in prose. Your summary is delivered automatically when the result is findings or needs_attention; pick no_findings to stay silent."
     )
 }

@@ -14,6 +14,7 @@ pub async fn handle_automation_endpoint(
     runtime: &AutomationRuntime,
     endpoint_path: &str,
     body: &Value,
+    caller: &crate::security::Principal,
 ) -> Result<Value, DomainStateError> {
     let params = read_domain_rpc_params(body)?;
     let db = open_gxserver_database(&runtime.paths).map_err(internal_error)?;
@@ -26,7 +27,8 @@ pub async fn handle_automation_endpoint(
         }
         "/api/saveAutomation" => {
             let project = resolve_automation_project(&repository, &params)?;
-            let automation = normalize_definition_payload(&project, &params)?;
+            let (mut automation, explicit_report_to) =
+                normalize_definition_payload(&project, &params, caller)?;
             if automation.model.is_some() || automation.effort.is_some() {
                 let project_value = repository
                     .get_project(&automation.project_id)?
@@ -39,6 +41,16 @@ pub async fn handle_automation_endpoint(
                     automation.effort.as_deref(),
                 )?;
             }
+            let existing = read_automation_by_id(&db, &automation.id)?;
+            automation.report_to = resolve_report_to_on_save(
+                &db,
+                &repository,
+                &automation.project_id,
+                existing.is_some(),
+                existing.as_ref().and_then(|item| item.report_to.as_ref()),
+                explicit_report_to,
+                caller,
+            );
             upsert_automation(&db, &automation)?;
             let stored = resolve_project_by_id(&repository, &automation.project_id)?;
             read_project_automation_state(&repository, &db, &stored)
@@ -141,16 +153,21 @@ fn read_project_automation_state(
     let agent_settings = read_agent_settings(db)?;
     let target_projects = read_automation_target_projects(repository)?;
     let worktree = worktree_availability(project);
+    let (default_report_to, default_report_to_source, report_to_options) =
+        report_to_state_fields(db, repository, &project.project_id);
     Ok(json!({
         "agents": agents,
         "automations": automations_to_value(read_automations_for_project(db, &project.project_id)?),
         "defaultAgentId": agent_settings.get("defaultPromptAgentId").and_then(Value::as_str).unwrap_or(crate::agents::DEFAULT_PROMPT_AGENT_ID),
+        "defaultReportTo": default_report_to,
+        "defaultReportToSource": default_report_to_source,
         "projectCanUseWorktrees": worktree.0,
         "projectId": project.project_id,
         "projectName": project.name,
         "projectPath": project.path,
         "projects": target_projects,
         "reminders": reminders_to_value(&read_reminders_for_project(db, &project.project_id)?),
+        "reportToOptions": report_to_options,
         "runs": runs_to_value(read_runs_for_project(db, &project.project_id)?),
         "worktreeUnavailableReason": worktree.1,
     }))

@@ -421,6 +421,7 @@ impl AutomationRuntime {
             deliver: None,
             model: None,
             effort: None,
+            report_to: None,
         };
         let session = create_and_start_titled_agent_session(
             self,
@@ -431,6 +432,7 @@ impl AutomationRuntime {
             &prompt,
             Some(agent_session_id),
             &reminder.set_by,
+            None,
         )?;
         let project_id = required_value_text(&session, "projectId")?;
         let session_id = required_value_text(&session, "sessionId")?;

@@ -349,7 +349,7 @@ pub(crate) fn handle_needs_you_request(
     let thread = super::thread::coordinator_of(db, &key);
     match op.as_str() {
         "add" => {
-            let new = NewItem {
+            let mut new = NewItem {
                 title: text(params, "title"),
                 detail: text(params, "detail"),
                 command: text(params, "command"),
@@ -391,25 +391,59 @@ pub(crate) fn handle_needs_you_request(
                 );
                 return Ok(added);
             }
+            let caller_session = session_of(repository, &project_id, &session_id)?;
+            let automation_target = crate::automations::automation_reports_to_of(&caller_session)
+                .filter(|target| {
+                    (target.project_id != project_id || target.session_id != session_id)
+                        && crate::automations::live_session_title(
+                            repository,
+                            &target.project_id,
+                            &target.session_id,
+                        )
+                        .is_some()
+                });
+            let (owner_pid, owner_sid) = match &automation_target {
+                Some(target) => {
+                    let prefix = format!("From automation \"{}\"", target.automation_name);
+                    if !new.detail.starts_with(&prefix) {
+                        new.detail = if new.detail.trim().is_empty() {
+                            prefix
+                        } else {
+                            format!("{prefix}. {}", new.detail.trim())
+                        };
+                    }
+                    (target.project_id.clone(), target.session_id.clone())
+                }
+                None => (project_id.clone(), session_id.clone()),
+            };
             crate::session_chat_open_questions::read_up_to_date(
-                state,
-                db,
-                repository,
-                &project_id,
-                &session_id,
+                state, db, repository, &owner_pid, &owner_sid,
             );
             let _lock = store::write_lock();
-            let session = session_of(repository, &project_id, &session_id)?;
+            let session = session_of(repository, &owner_pid, &owner_sid)?;
             let mut record = NeedsYouRecord::of(&session);
-            let floor = tag_floor(db, &project_id, &session_id);
+            let floor = tag_floor(db, &owner_pid, &owner_sid);
             let item = store::add(&mut record, new, floor, &crate::coordinators::now_iso())?;
-            store::write(db, &project_id, &session_id, &record)?;
-            changed(state, db, repository, &project_id, &session_id, &record);
-            Ok(json!({ "tag": item.tag, "title": item.title, "coordinator": false }))
+            store::write(db, &owner_pid, &owner_sid, &record)?;
+            changed(state, db, repository, &owner_pid, &owner_sid, &record);
+            if let Some(target) = automation_target {
+                Ok(json!({
+                    "tag": item.tag,
+                    "title": item.title,
+                    "coordinator": false,
+                    "reportedTo": {
+                        "projectId": target.project_id,
+                        "sessionId": target.session_id,
+                    },
+                }))
+            } else {
+                Ok(json!({ "tag": item.tag, "title": item.title, "coordinator": false }))
+            }
         }
         "status" => {
             // A to-do style status: it asks nothing, so a thread's goes straight onto its
             // coordinator's own record (named by the thread), never onto a work item as an ask.
+            // Reported automation runs forward statuses onto their live Report-to target (#1459).
             let (owner, from_thread) = match &thread {
                 Some(thread) => {
                     let name = repository
@@ -423,7 +457,27 @@ pub(crate) fn handle_needs_you_request(
                         .unwrap_or_default();
                     (thread.coordinator_key(), name)
                 }
-                None => (key.clone(), String::new()),
+                None => {
+                    let forwarded = repository
+                        .get_session(&project_id, &session_id)?
+                        .and_then(|session| crate::automations::automation_reports_to_of(&session))
+                        .filter(|target| {
+                            (target.project_id != project_id || target.session_id != session_id)
+                                && crate::automations::live_session_title(
+                                    repository,
+                                    &target.project_id,
+                                    &target.session_id,
+                                )
+                                .is_some()
+                        });
+                    match forwarded {
+                        Some(target) => (
+                            (target.project_id, target.session_id),
+                            format!("Automation: {}", target.automation_name),
+                        ),
+                        None => (key.clone(), String::new()),
+                    }
+                }
             };
             let _lock = store::write_lock();
             let session = session_of(repository, &owner.0, &owner.1)?;

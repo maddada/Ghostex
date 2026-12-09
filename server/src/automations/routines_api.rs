@@ -109,6 +109,7 @@ pub(crate) fn save_routine(
         deliver: Some(save.deliver.to_string()),
         model: None,
         effort: None,
+        report_to: None,
     };
     upsert_automation(db, &record)?;
     // A new or changed check starts from a fresh look, so it never runs on what was there before.

@@ -9,12 +9,17 @@ pub(super) fn upsert_automation(
     db: &Connection,
     automation: &AutomationDefinitionRecord,
 ) -> Result<(), DomainStateError> {
+    let report_to_json = automation
+        .report_to
+        .as_ref()
+        .map(stringify_json)
+        .transpose()?;
     db.execute(
         r#"
         INSERT INTO automations (
           automationId, projectId, agentId, name, prompt, enabled, scheduleJson,
-          executionModeJson, nextRunAt, createdAt, updatedAt, model, effort
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+          executionModeJson, nextRunAt, createdAt, updatedAt, model, effort, reportToJson
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
         ON CONFLICT(automationId) DO UPDATE SET
           model = excluded.model,
           effort = excluded.effort,
@@ -26,7 +31,8 @@ pub(super) fn upsert_automation(
           scheduleJson = excluded.scheduleJson,
           executionModeJson = excluded.executionModeJson,
           nextRunAt = excluded.nextRunAt,
-          updatedAt = excluded.updatedAt
+          updatedAt = excluded.updatedAt,
+          reportToJson = excluded.reportToJson
         "#,
         params![
             automation.id,
@@ -42,6 +48,7 @@ pub(super) fn upsert_automation(
             automation.updated_at,
             automation.model,
             automation.effort,
+            report_to_json,
         ],
     )
     .map_err(sql_error)?;
@@ -392,6 +399,11 @@ fn automation_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<AutomationDe
         deliver: row.get("deliver")?,
         model: row.get("model")?,
         effort: row.get("effort")?,
+        report_to: row
+            .get::<_, Option<String>>("reportToJson")
+            .ok()
+            .flatten()
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok()),
     })
 }
 
@@ -437,6 +449,9 @@ pub(super) fn automations_to_value(automations: Vec<AutomationDefinitionRecord>)
                 }
                 if let Some(effort) = automation.effort {
                     value["effort"] = json!(effort);
+                }
+                if let Some(report_to) = automation.report_to {
+                    value["reportTo"] = report_to;
                 }
                 // A GBot's routine says whose it is; an older client ignores the extra fields.
                 if let Some(bot_id) = automation.owner_bot_id {
