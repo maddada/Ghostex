@@ -1003,9 +1003,16 @@ fn name_recipient(directory: &Names, hosts: &HostDirectory, recipient: &mut Valu
         .or_else(|| directory.get(&directory_key(target)))
         .cloned()
         .unwrap_or_default();
+    // CDXC:SessionChat 2026-12-09 DECISION: User, of a coordinator's "Message to "<thread>"" rows that showed the generic robot and a name that opened nothing: "why not showing icon, and why i can't click on the name of the session to jump to it?". A `coordinator start-thread` whose output the agent filtered (`| grep -o '"status":…'`) leaves only the `--title` it was given, so a send that named no reference finds its thread in the host's session list by that title, which gives the card the thread's agent logo and a name that opens it.
+    let session_title = text(recipient, "sessionTitle").to_string();
     let host = directory
         .host(hosts, global_ref)
-        .or_else(|| directory.host(hosts, target));
+        .or_else(|| directory.host(hosts, target))
+        .or_else(|| {
+            (global_ref.is_empty() && target.is_empty())
+                .then(|| directory.host(hosts, &session_title))
+                .flatten()
+        });
     if known.subagent && host.is_none() {
         recipient["name"] = subagent_label(&known.agent).into();
         recipient["titled"] = false.into();
