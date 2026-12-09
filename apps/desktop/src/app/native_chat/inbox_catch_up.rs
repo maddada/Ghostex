@@ -39,6 +39,26 @@ const WINDOW_MARGIN: f32 = 28.0;
 const QUEUE_CARD_WIDTH: f32 = 188.0;
 pub(super) const ICON: &str = "titlebar/stack.svg";
 
+/// The Live page's own background (`--gx-backdrop-top`, window/visual_page_modal/glass.rs), which
+/// the whole Catch up card paints.
+#[cfg(not(ghostex_web))]
+use crate::app::window::visual_page_modal::{PAGE_TOP_DARK, PAGE_TOP_LIGHT};
+#[cfg(ghostex_web)]
+const PAGE_TOP_DARK: u32 = 0x131313;
+#[cfg(ghostex_web)]
+const PAGE_TOP_LIGHT: u32 = 0xf0f0f0;
+
+/// CDXC:Coordinators 2026-12-09 DECISION:
+/// User: "the bg for it is different from the live page bg which isn't good pls fix that too". The
+/// card painted the floating glass (the artwork's blurred copy over the composer colour) while the
+/// page inside it paints its own dusk or dawn, so the card read as two surfaces. Every Catch up
+/// card (a page, the pause and the end, so the look never jumps between cards) and the page's own
+/// place now paint the page's background colour, the way the floating page window's header does
+/// with no picture. An exception to the floating-glass rule for this card only.
+fn page_background(light: bool) -> gpui::Hsla {
+    gpui::rgb(if light { PAGE_TOP_LIGHT } else { PAGE_TOP_DARK }).into()
+}
+
 impl NativeChatView {
     fn inbox_catch_up(&self) -> &Value {
         &self.snapshot["workDock"]["catchUp"]
@@ -276,12 +296,6 @@ impl NativeChatView {
             .min(PAGE_PANEL_MAX_HEIGHT * s)
             .max(0.0);
         let radius = px(14.0 * s);
-        let light = crate::app::helpers::chrome_uses_light_appearance();
-        let backdrop = crate::app::helpers::floating_glass_backdrop(
-            gpui::Corners::all(radius),
-            p.composer_background.opacity(1.0),
-            light,
-        );
         let close = value["close"].clone();
         let header = div()
             .w_full()
@@ -332,15 +346,12 @@ impl NativeChatView {
             .rounded(radius)
             .border_1()
             .border_color(p.composer_border)
-            .when(backdrop.is_none(), |panel| {
-                panel.bg(p.composer_background.opacity(1.0))
-            })
+            .bg(page_background(p.light))
             .shadow_lg()
             .text_size(px(PROSE_SIZE * s))
             .line_height(px(PROSE_LINE_HEIGHT * s))
             .occlude()
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .when_some(backdrop, |panel, backdrop| panel.child(backdrop))
             .child(
                 div()
                     .relative()
@@ -517,7 +528,7 @@ impl NativeChatView {
             .rounded(px(8.0 * s))
             .border_1()
             .border_color(p.composer_border)
-            .bg(p.composer_background.opacity(1.0))
+            .bg(page_background(p.light))
             .child(match (page, picture) {
                 (Some(page), _) => page,
                 (None, Some((image, _))) => img(image)
