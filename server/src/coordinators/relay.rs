@@ -45,7 +45,7 @@ const AUDIT_FILE: &str = "coordinator-relayed-answers.json";
 /// Trust and Remember; since 2026-12-05 also an account wait's choices, a sign-in's or an exited
 /// agent's restart, and a key for a screen Ghostex cannot read row by row. Each goes through the
 /// same checks as on the thread's own card (answer_http.rs), with the caller who clicked.
-const RELAYED_KINDS: [&str; 13] = [
+const RELAYED_KINDS: [&str; 14] = [
     "question",
     "approval",
     "terminalChoice",
@@ -59,6 +59,9 @@ const RELAYED_KINDS: [&str; 13] = [
     "accountTurnOn",
     "restartAgent",
     "terminalKey",
+    // Switch to the other agent (`switch_agent_offer`): stops the wait like Stop, then asks the
+    // coordinator to carry the work on (session_chat_send/answer_http.rs).
+    "switchAgent",
 ];
 
 /// The answers that leave the card open: a key pressed on a screen Ghostex cannot read (the next
@@ -209,6 +212,11 @@ pub fn relay_card(session: &Value) -> Option<Value> {
             if !others.is_empty() {
                 card["switchTo"] = Value::Array(others);
             }
+            if kind == "account" {
+                if let Some(offer) = switch_agent_offer(provider) {
+                    card["switchAgent"] = offer;
+                }
+            }
         }
         // A sign-in whose card only opens the terminal ("Finish signing in") and offers no other
         // account has no button here.
@@ -236,6 +244,41 @@ pub fn relay_card(session: &Value) -> Option<Value> {
         card["agentName"] = json!(name);
     }
     Some(card)
+}
+
+/// The other agent a thread at its usage limit can move to (Codex to Claude, Claude to Codex):
+/// offered while that agent has a saved account a session could use. Picked, gxserver stops the
+/// thread's wait and asks its coordinator to carry the work on in a thread of that agent
+/// (`switch_agent_message`).
+///
+/// CDXC:Coordinators 2026-12-09 DECISION: User, about a Codex thread's limit card that offered only
+/// Turn on, Wait and Stop: "why isnt one of the options switch to claude for example or anothrr
+/// account". The coordinator starts the new thread because it owns the work item, the brief and the
+/// folder; gxserver has no way to move a running session to another agent.
+fn switch_agent_offer(provider: crate::accounts::model::Provider) -> Option<Value> {
+    use crate::accounts::model::Provider;
+    let (other, agent_id, label) = match provider {
+        Provider::Codex => (Provider::Claude, "claude", "Claude"),
+        Provider::Claude => (Provider::Codex, "codex", "Codex"),
+    };
+    (!crate::accounts::store::switchable(other).is_empty())
+        .then(|| json!({ "agentId": agent_id, "label": label }))
+}
+
+/// A thread's title as its coordinator's cards name it.
+pub fn thread_title_of(session: &Value) -> String {
+    super::endpoint::session_title_of(session)
+}
+
+/// What the coordinator is told when the user picks Switch to <agent> on a thread's limit card.
+pub fn switch_agent_message(thread_ref: &str, thread_title: &str, agent_id: &str) -> String {
+    let label = match agent_id {
+        "codex" => "Codex",
+        _ => "Claude",
+    };
+    format!(
+        "The user picked \"Switch to {label}\" on the usage limit card of thread {thread_ref} (\"{thread_title}\"): its accounts are out of room, and Ghostex stopped its wait. Carry its work on now in a new {label} thread: read what it did (`ghostex read-session-chat {thread_ref}`), then `ghostex coordinator start-thread --agent {agent_id}` with its original brief, what is already done, and the folder and branch to keep working in. Move its work item to the new thread, then close the old one with `ghostex agents close {thread_ref}`."
+    )
 }
 
 /// Whether a usage limit's notice says the thread waits it out by itself: Wait was picked, the

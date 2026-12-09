@@ -5647,6 +5647,12 @@ version of the Projects features in Cursor and Claude Code.
   Each shows the thread's name, what it asks, the command or arguments (four
   lines, "Show N more lines" for the rest) and the thread's own buttons, such
   as Approve / Always allow / Deny or Yes / Yes, and don't ask again / No.
+  A usage limit's card ("Codex is out of room") says why in one line and lists
+  its ways out as choices, each with what it does: Switch to Claude (or Codex,
+  when the other agent has an account you can use; the coordinator starts a
+  thread of that agent that picks up the work done so far and closes the old
+  one), another account (Use, or Turn on), Wait until the limit resets, and
+  Stop. The first is picked; press Continue.
   Hover a lasting choice (Always allow, "don't ask again", Trust and Remember)
   to see what it changes: Always allow on a Connectors card allows that tool
   in the thread's workspace (Settings > Connectors). Your click answers the

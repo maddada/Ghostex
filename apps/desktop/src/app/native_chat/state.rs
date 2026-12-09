@@ -621,6 +621,9 @@ pub(crate) struct NativeChatView {
     pub(super) code_wrap_default: bool,
     /// The long fenced blocks the reader expanded to their full height (keyed like `code_wrap`).
     pub(super) code_expanded: HashSet<String>,
+    /// The row picked on a usage limit card's pick list, by card key (relayed_approval.rs
+    /// `relayed_pick_list`); a card not in it has its first row picked.
+    pub(super) relay_picks: HashMap<String, usize>,
     /// Delivery-failure status rows whose Retry button was clicked in this view.
     pub(super) retried_delivery_notices: HashSet<String>,
     /// The composer's dictation session, made the first time the reader presses Dictate.
@@ -1015,6 +1018,7 @@ impl NativeChatView {
             code_wrap: HashMap::new(),
             code_wrap_default: false,
             code_expanded: HashSet::new(),
+            relay_picks: HashMap::new(),
             retried_delivery_notices: HashSet::new(),
             dictation: None,
             dictate_pressed: Default::default(),

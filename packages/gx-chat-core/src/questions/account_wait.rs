@@ -713,9 +713,15 @@ pub fn wait_words(
             [only] => format!("{only}."),
             [rest @ .., last] => format!("{} and {last}.", rest.join(", ")),
         };
+        // CDXC:AgentProviders 2026-12-09 DECISION: User, about a Codex thread whose card read "No
+        // account has room for GPT 6.2 Sol": "i don't get why it's showing me this I'm not using sol
+        // for anything". A Codex or Claude limit is the account's, so the title names the agent;
+        // only Fable, whose limit is its own, keeps the model's name.
         let title = match model {
-            Some(model) => format!("No account has room for {model}"),
-            None => format!("{provider_label} accounts at limit"),
+            Some(model) if model.to_ascii_lowercase().contains("fable") => {
+                format!("No account has room for {model}")
+            }
+            _ => format!("{provider_label} is out of room"),
         };
         return WaitWords {
             title,

@@ -89,16 +89,30 @@ impl NativeChatView {
         }
         let thread = text(card, "threadTitle");
         let header = text(card, "header");
+        // A usage limit's pick list (gx-chat-core relayed_approvals.rs `pick_list`) says why in
+        // its own wrapped line under the title, not cut off at the end of this one.
+        let pick_list = card["pickList"] == true;
+        let source = text(card, "source");
         let detail = [
             header.as_str(),
             thread.as_str(),
-            text(card, "source").as_str(),
+            if pick_list { "" } else { source.as_str() },
         ]
         .into_iter()
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
         .join(" · ");
         let mut body = Vec::new();
+        if pick_list && !source.is_empty() {
+            body.push(
+                div()
+                    .text_size(px(13.0 * s))
+                    .line_height(px(18.0 * s))
+                    .text_color(p.card_muted)
+                    .child(source.clone())
+                    .into_any_element(),
+            );
+        }
         let path = text(card, "path");
         if !path.is_empty() {
             body.push(
@@ -190,7 +204,12 @@ impl NativeChatView {
             );
         }
         let busy = card["busy"] == true;
-        let footer_end = self.relayed_buttons(card, place, busy, p, cx);
+        let footer_end = if pick_list {
+            body.push(self.relayed_pick_list(card, place, busy, p, cx));
+            vec![self.relayed_pick_continue(card, place, busy, p, cx)]
+        } else {
+            self.relayed_buttons(card, place, busy, p, cx)
+        };
         // Autopilot's line, as on the thread's own card, takes the card's buttons on its row
         // (`autopilot_card_line`), pinned at the card's bottom as the buttons were.
         let (autopilot, footer_end) = if Self::has_autopilot_line(&card["autopilot"]) {
@@ -249,7 +268,13 @@ impl NativeChatView {
         self.tone_card_with_displays(
             ToneCardParts {
                 look: super::tone_card::ToneLook {
-                    icon: "titlebar/shield-check.svg".to_string(),
+                    // A usage limit is no approval: a clock, as its wait is (Q1073 page).
+                    icon: if text(card, "kind") == "account" {
+                        "titlebar/clock.svg"
+                    } else {
+                        "titlebar/shield-check.svg"
+                    }
+                    .to_string(),
                     ..tone_look("approval", p)
                 },
                 title: text(card, "title"),
@@ -266,6 +291,146 @@ impl NativeChatView {
             None,
             p,
         )
+    }
+
+    /// The row picked on `card`'s pick list: the reader's, else the first.
+    fn relayed_pick(&self, card: &Value) -> usize {
+        let count = card["choices"].as_array().map_or(0, Vec::len);
+        self.relay_picks
+            .get(&text(card, "key"))
+            .copied()
+            .filter(|index| *index < count)
+            .unwrap_or(0)
+    }
+
+    /// A usage limit's ways out as rows, each with what it does under it; a click picks one and
+    /// Continue ([`Self::relayed_pick_continue`]) sends it (CDXC:Coordinators 2026-12-09 in the
+    /// chat core's extras/relayed_approvals.rs `pick_list`).
+    fn relayed_pick_list(
+        &self,
+        card: &Value,
+        place: &'static str,
+        busy: bool,
+        p: &ChatAppearance,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let s = p.scale;
+        let key = text(card, "key");
+        let picked = self.relayed_pick(card);
+        let rows = card["choices"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .enumerate()
+            .map(|(index, choice)| {
+                let on = index == picked;
+                let label = text(choice, "label");
+                let hint = text(choice, "hint");
+                let dot = div()
+                    .flex_none()
+                    .mt(px(2.0 * s))
+                    .size(px(16.0 * s))
+                    .rounded_full()
+                    .border_2()
+                    .border_color(if on { p.foreground } else { p.muted })
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .when(on, |dot| {
+                        dot.child(div().size(px(8.0 * s)).rounded_full().bg(p.foreground))
+                    });
+                let words = div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(1.0 * s))
+                    .child(
+                        div()
+                            .text_size(px(13.5 * s))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(if text(choice, "tone") == "deny" {
+                                gpui::rgb(0xec5357).into()
+                            } else {
+                                p.foreground
+                            })
+                            .child(label.clone()),
+                    )
+                    .when(!hint.is_empty(), |words| {
+                        words.child(
+                            div()
+                                .text_size(px(12.0 * s))
+                                .line_height(px(16.0 * s))
+                                .text_color(p.card_muted)
+                                .child(hint),
+                        )
+                    });
+                let card_key = key.clone();
+                div()
+                    .id(gpui::SharedString::from(format!(
+                        "relay-pick:{place}:{key}:{index}"
+                    )))
+                    .role(gpui::Role::RadioButton)
+                    .aria_label(gpui::SharedString::from(label))
+                    .flex()
+                    .items_start()
+                    .gap(px(10.0 * s))
+                    .px(px(10.0 * s))
+                    .py(px(8.0 * s))
+                    .rounded(px(8.0 * s))
+                    .border_1()
+                    .border_color(if on { p.foreground } else { p.border })
+                    .when(!busy, |row| {
+                        row.chat_cursor_pointer()
+                            .hover(|style| style.bg(p.card_row))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.relay_picks.insert(card_key.clone(), index);
+                                cx.notify();
+                            }))
+                    })
+                    .child(dot)
+                    .child(words)
+                    .into_any_element()
+            });
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(6.0 * s))
+            .children(rows)
+            .into_any_element()
+    }
+
+    /// The pick list's one button: sends the picked row's answer, as its own button would.
+    fn relayed_pick_continue(
+        &self,
+        card: &Value,
+        place: &'static str,
+        busy: bool,
+        p: &ChatAppearance,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let key = text(card, "key");
+        let button = self.tone_button(
+            gpui::SharedString::from(format!("relay-pick-continue:{place}:{key}")),
+            "Continue",
+            None,
+            ToneButton::Secondary,
+            None,
+            busy,
+            p,
+        );
+        if busy {
+            return button.into_any_element();
+        }
+        let action =
+            json!({"type": "answerRelayedApproval", "key": key, "choice": self.relayed_pick(card)});
+        button
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.invoke(action.clone(), cx);
+            }))
+            .into_any_element()
     }
 
     /// The card's buttons, in the thread card's order, each with its tooltip.

@@ -254,11 +254,22 @@ pub(crate) async fn handle_answer_session_chat_prompt_http(
     // A relayed answer goes to the thread it was picked for, not to the coordinator's chat the
     // host stamped on the call (coordinators/relay.rs `relayed_thread`), naming the card it was
     // clicked on when it names none (`name_clicked_approval`).
+    // Switch to <agent> on a limit card (coordinators/relay.rs `switch_agent_offer`) is Stop on the
+    // thread, here or on its computer, and then a note to the coordinator below.
+    let switch_agent = relayed
+        .as_ref()
+        .and_then(|_| body.pointer("/params"))
+        .filter(|params| params["kind"] == "switchAgent")
+        .map(|params| params["agentId"].as_str().unwrap_or("claude").to_string());
     let rerouted = relayed.as_ref().map(|relayed| {
         let mut body = body.clone();
         if let Some(params) = body.get_mut("params").and_then(Value::as_object_mut) {
             params.insert("projectId".into(), Value::String(relayed.thread.0.clone()));
             params.insert("sessionId".into(), Value::String(relayed.thread.1.clone()));
+            if switch_agent.is_some() {
+                params.insert("kind".into(), json!("stopRecovery"));
+                params.remove("agentId");
+            }
             relayed.name_clicked_approval(params);
         }
         body
@@ -335,6 +346,43 @@ pub(crate) async fn handle_answer_session_chat_prompt_http(
             .await
         }
     };
+    if let (Some(relayed), Some(agent_id)) = (relayed.as_ref(), switch_agent.as_deref()) {
+        if response.response.status().is_success() {
+            let server_id = relayed
+                .server_id
+                .clone()
+                .unwrap_or_else(|| state.metadata.server_id.to_string());
+            let thread_ref = crate::ids::create_global_session_ref(
+                &server_id,
+                &relayed.thread.0,
+                &relayed.thread.1,
+            );
+            let worker_state = state.clone();
+            let thread = relayed.thread.clone();
+            let title = tokio::task::spawn_blocking(move || {
+                let db = open_gxserver_database(&worker_state.paths).ok()?;
+                let repository =
+                    DomainRepository::new(&db, worker_state.metadata.server_id.as_str());
+                repository
+                    .get_session(&thread.0, &thread.1)
+                    .ok()
+                    .flatten()
+                    .map(|session| crate::coordinators::thread_title_of(&session))
+            })
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+            let message = crate::coordinators::switch_agent_message(&thread_ref, &title, agent_id);
+            let send_id = format!("switch-agent-{}-{}", relayed.thread.1, relayed.key);
+            if let Err(error) =
+                crate::server::send_to_coordinator(state, &relayed.coordinator, &message, &send_id)
+                    .await
+            {
+                eprintln!("could not ask the coordinator to switch the thread's agent: {error}");
+            }
+        }
+    }
     if let Some(relayed) = relayed {
         let applied = response.response.status().is_success();
         // A terminal key or Turn on leaves the card open (`non_final`): the thread still shows it.

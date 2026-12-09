@@ -238,6 +238,33 @@ fn account_choices(card: &Value, view: CardView) -> Vec<Choice> {
     let (ends, mut keep): (Vec<Choice>, Vec<Choice>) = out.into_iter().partition(|choice| {
         choice.answer["kind"] == "stopRecovery" || choice.answer["actionId"] == "dismissUsageLimit"
     });
+    // Switch to the other agent (gxserver relay.rs `switch_agent_offer`): after a same-agent
+    // model with room (Fable to Opus), ahead of the other accounts.
+    if let Some(offer) = card["switchAgent"].as_object() {
+        let label = offer
+            .get("label")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let agent = offer
+            .get("agentId")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if !label.trim().is_empty() && !agent.is_empty() {
+            let at = keep
+                .iter()
+                .take_while(|choice| choice.answer["kind"] == "continueWithModel")
+                .count();
+            keep.insert(
+                at,
+                Choice {
+                    label: format!("Switch to {}", label.trim()),
+                    tone: "secondary",
+                    tooltip: String::new(),
+                    answer: json!({ "kind": "switchAgent", "agentId": agent }),
+                },
+            );
+        }
+    }
     keep.extend(ends);
     for (index, choice) in keep.iter_mut().enumerate() {
         choice.tone = if choice.answer["kind"] == "stopRecovery" {
@@ -883,6 +910,7 @@ pub fn project(state: &ChatState, context: &crate::state::ChatContext) -> Value 
                     )
                 })
                 .flatten();
+            let choices = choices_in(card, view);
             let (settled_tone, settled_lead, settled_text) = if status == "open" {
                 ("", String::new(), String::new())
             } else {
@@ -918,14 +946,18 @@ pub fn project(state: &ChatState, context: &crate::state::ChatContext) -> Value 
                 "reasonDisplay": reason_display.filter(|d| d.has_hidden),
                 // When Claude Code blocks it by itself (server/src/session_chat_claude_permission.rs).
                 "autoBlockAt": card["notice"]["autoBlockAt"].clone(),
-                "choices": choices_in(card, view)
-                    .into_iter()
+                "choices": choices
+                    .iter()
                     .map(|choice| json!({
                         "label": crate::questions::approval_text::plain_visible(&choice.label),
                         "tone": choice.tone,
                         "tooltip": crate::questions::approval_text::plain_visible(&choice.tooltip),
+                        "hint": choice_hint(card, choice),
                     }))
                     .collect::<Vec<_>>(),
+                // A usage limit's ways out are drawn as one pick list with Continue
+                // (`pick_list`); older renderers ignore it and draw the buttons.
+                "pickList": pick_list(card, &choices),
                 "note": if autopilot.is_some() { "" } else { ONLY_YOU },
                 "autopilot": autopilot,
                 "busy": busy,
@@ -940,6 +972,47 @@ pub fn project(state: &ChatState, context: &crate::state::ChatContext) -> Value 
         })
         .collect();
     Value::Array(cards)
+}
+
+/// Whether a card's choices are drawn as one pick list with a Continue button: a usage limit
+/// with more than one way out.
+///
+/// CDXC:Coordinators 2026-12-09 DECISION: User, picking D ("Pick, then Continue", Q1073) on the
+/// "Usage limit card: 4 options" page: a usage limit's ways out (switch to the other agent, another
+/// account, wait, stop) are rows with a short line each, the first one picked, and one Continue
+/// button acts; "change the width to be wider so that it's better looking on mobile screens".
+/// SEE-ALSO: apps/desktop/src/app/native_chat/relayed_approval.rs, apps/mobile/app/src/chat/native/cards/RelayedApprovalCard.tsx, server/src/coordinators/relay.rs (`switch_agent_offer`).
+fn pick_list(card: &Value, choices: &[Choice]) -> bool {
+    text(card, "kind") == "account" && choices.len() > 1
+}
+
+/// The short line under a pick-list row: what the choice does.
+fn choice_hint(card: &Value, choice: &Choice) -> String {
+    if text(card, "kind") != "account" {
+        return String::new();
+    }
+    let agent = match card["notice"]["accountWait"]["provider"].as_str() {
+        Some("claude") => "Claude",
+        Some("codex") => "Codex",
+        _ => "",
+    };
+    let label = choice.label.to_lowercase();
+    match choice.answer["kind"].as_str().unwrap_or_default() {
+        "switchAgent" => format!(
+            "A new {} thread picks up the work done so far",
+            card["switchAgent"]["label"].as_str().unwrap_or("agent")
+        ),
+        "continueWithModel" => "Same thread, on a model that has room".to_string(),
+        "accountUse" if agent.is_empty() => "Moves this thread to that account".to_string(),
+        "accountUse" => format!("Moves this thread to another {agent} account"),
+        "accountTurnOn" if agent.is_empty() => "Turns that account back on here".to_string(),
+        "accountTurnOn" => format!("Turns that {agent} account back on here"),
+        "acknowledgeLimitWait" => "Continues by itself when the limit resets".to_string(),
+        "stopRecovery" if label.contains("myself") => String::new(),
+        "stopRecovery" => "You continue it yourself".to_string(),
+        "resumeRecovery" => "Tries again now".to_string(),
+        _ => String::new(),
+    }
 }
 
 /// How many cards wait on the user, which the Needs you pill counts.
