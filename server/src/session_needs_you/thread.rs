@@ -256,28 +256,35 @@ pub(crate) fn thread_ask_of(
     })
 }
 
-/// After the answer request went through: routes the user's answer directly to an open,
-/// unresolved worker thread ("Q61: Done") without waking its coordinator, recording a passive
-/// digest note and echo-suppression token on the coordinator. A dismiss (`cancel`) stays silent
-/// for both coordinator and worker thread (`session_chat_dismissed::record`).
-/// Returns `Some(thread_key)` only when the answer was actively forwarded to an open worker thread.
+/// After the answer request went through: routes the user's answer directly to the worker thread
+/// that asked (`"Q61: Done"`) without waking its coordinator, reopening the thread when it was
+/// already resolved (matching Live page answers in `visual_pages/delivery.rs`), and recording a
+/// passive digest note and echo-suppression token on the coordinator. A dismiss (`cancel`) stays
+/// silent for both coordinator and worker thread (`session_chat_dismissed::record`) without
+/// reopening it. Returns `Some((thread_key, reopened))` when the answer was forwarded to a
+/// deliverable worker thread (GitHub #1499, Q1064 `reopen-and-keep-open`).
 pub(crate) fn forward_answer(
     db: &Connection,
+    repository: &crate::domain::DomainRepository<'_>,
     ask: &ThreadAsk,
     params: &Map<String, Value>,
-) -> Option<SessionKey> {
-    // Only route directly while the worker thread is still open and unresolved; once resolved,
-    // the coordinator handles the answer as usual.
-    let active = crate::coordinators::read_thread(db, &ask.thread.0, &ask.thread.1)
+) -> Option<(SessionKey, bool)> {
+    let record = crate::coordinators::read_thread(db, &ask.thread.0, &ask.thread.1)
         .ok()
-        .flatten()
-        .is_some_and(|record| !record.is_resolved());
-    if !active {
+        .flatten()?;
+    // A deleted session or cleaned-up worktree cannot take messages; fall back to the coordinator
+    // the same way Live page answers do (`visual_pages/thread_answers.rs`).
+    let session = repository
+        .get_session(&ask.thread.0, &ask.thread.1)
+        .ok()
+        .flatten()?;
+    if crate::work_mode::cleaned_thread_wake_refusal(&session).is_some() {
         return None;
     }
     let text = |key: &str| params.get(key).and_then(Value::as_str).unwrap_or_default();
     if text("op") == "cancel" {
-        // Silent dismiss for the worker thread too: delivered on its next message instead of waking it.
+        // Silent dismiss for the worker thread too: delivered on its next message instead of waking
+        // or reopening it.
         crate::session_chat_dismissed::record(
             db,
             &ask.thread.0,
@@ -290,6 +297,14 @@ pub(crate) fn forward_answer(
     if answer.is_empty() {
         return None;
     }
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let reopen_plan = if record.is_resolved() {
+        crate::coordinators::prepare_reopen(db, repository, &ask.thread, now_ms, |_| true)
+            .ok()
+            .flatten()
+    } else {
+        None
+    };
     let message = format!("{}: {answer}", ask.tag);
     crate::session_chat_queue::enqueue_session_chat_prompt(
         db,
@@ -299,19 +314,24 @@ pub(crate) fn forward_answer(
         false,
     )
     .ok()?;
+    let reopened = reopen_plan.is_some_and(|plan| {
+        crate::coordinators::apply_reopen(db, repository, &plan, Some((&message, None, now_ms)))
+            .unwrap_or(false)
+    });
     crate::coordinators::record_forwarded_ask_echo(
         &ask.coordinator,
         &ask.item_ref,
         &ask.tag,
         answer,
     );
+    let reopened_note = if reopened { ", which it reopened" } else { "" };
     crate::coordinators::record_coordinator_digest(
         db,
         &ask.coordinator,
         &format!(
-            "User answered {} {} (\"{answer}\"), routed directly to thread {}",
+            "User answered {} {} (\"{answer}\"), routed directly to thread {}{reopened_note}",
             ask.item_ref, ask.tag, ask.thread.1
         ),
     );
-    Some(ask.thread.clone())
+    Some((ask.thread.clone(), reopened))
 }

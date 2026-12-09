@@ -2623,7 +2623,7 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                                 )),
                             )
                             } else if let Some(ref done_ref) = action.item_done_ref {
-                                let (has_waiter, has_unshown_page) = {
+                                let (has_waiter, has_unshown_page, open_ask_tags) = {
                                     let wait_state = state.clone();
                                     let coord_key = coordinator.clone();
                                     let th_key = report.thread.key();
@@ -2631,46 +2631,73 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                                     tokio::task::spawn_blocking(move || {
                                         let Ok(db) = open_gxserver_database(&wait_state.paths)
                                         else {
-                                            return (false, false);
+                                            return (false, false, Vec::new());
                                         };
-                                        let waiter = coordinators::list_work_items(&db, &coord_key)
-                                            .ok()
-                                            .is_some_and(|items| {
-                                                items.iter().any(|it| {
-                                                    it.dropped_at.is_none()
-                                                        && it.finished_at.is_none()
-                                                        && it.waits.iter().any(|w| {
-                                                            w.on.trim()
-                                                                .eq_ignore_ascii_case(&target_ref)
-                                                        })
+                                        let items = coordinators::list_work_items(&db, &coord_key)
+                                            .unwrap_or_default();
+                                        let waiter = items.iter().any(|it| {
+                                            it.dropped_at.is_none()
+                                                && it.finished_at.is_none()
+                                                && it.waits.iter().any(|w| {
+                                                    w.on.trim().eq_ignore_ascii_case(&target_ref)
                                                 })
-                                            });
+                                        });
+                                        // GitHub #1499 (Q1064): keep a worker thread open while an
+                                        // ask it posted (`needs-you add`) is still unanswered,
+                                        // including on the work item it just finished.
+                                        let open_asks: Vec<String> = items
+                                            .iter()
+                                            .filter(|it| it.dropped_at.is_none())
+                                            .flat_map(|it| it.asks.iter())
+                                            .filter(|ask| {
+                                                ask.is_open()
+                                                    && ask.from_thread.as_ref().is_some_and(|ft| {
+                                                        ft.project_id == th_key.0
+                                                            && ft.session_id == th_key.1
+                                                    })
+                                            })
+                                            .map(|ask| ask.tag.trim().to_string())
+                                            .filter(|tag| !tag.is_empty())
+                                            .collect();
                                         let unshown = coordinators::unshown_page_title_for_thread(
                                             &db, &coord_key, &th_key,
                                         )
                                         .is_some();
-                                        (waiter, unshown)
+                                        (waiter, unshown, open_asks)
                                     })
                                     .await
-                                    .unwrap_or((false, false))
+                                    .unwrap_or((
+                                        false,
+                                        false,
+                                        Vec::new(),
+                                    ))
                                 };
                                 let quiet_done = !action.wake_requested
                                     && !has_waiter
                                     && !has_unshown_page
                                     && !needs_coord
                                     && !had_page_failure;
+                                let auto_resolve = open_ask_tags.is_empty();
                                 let summary =
                                     action.item_done_summary.as_deref().unwrap_or_default();
-                                (
-                                quiet_done,
-                                true,
-                                quiet_done.then(|| {
+                                let state_note = if auto_resolve {
+                                    "status posted, auto-resolved".to_string()
+                                } else {
                                     format!(
-                                        "Thread \"{}\" completed {done_ref} (status posted, auto-resolved): {summary}",
-                                        report.sender.title
+                                        "status posted, kept open for {}",
+                                        open_ask_tags.join(", ")
                                     )
-                                }),
-                            )
+                                };
+                                (
+                                    quiet_done,
+                                    auto_resolve,
+                                    quiet_done.then(|| {
+                                        format!(
+                                            "Thread \"{}\" completed {done_ref} ({state_note}): {summary}",
+                                            report.sender.title
+                                        )
+                                    }),
+                                )
                             } else {
                                 (false, false, None)
                             }
@@ -3683,12 +3710,29 @@ pub(crate) fn handle_coordinator_http(
     let mut output =
         coordinators::handle_coordinator_endpoint(endpoint_path, db, repository, params)?;
     if let Some(ask) = thread_ask {
-        if let Some((project_id, session_id)) =
-            crate::session_needs_you::forward_answer(db, &ask, params)
+        if let Some(((project_id, session_id), reopened)) =
+            crate::session_needs_you::forward_answer(db, repository, &ask, params)
         {
+            if reopened {
+                crate::session_chat_queue_runtime::broadcast_session_chat_queue_state(
+                    state,
+                    &project_id,
+                    &session_id,
+                );
+                let _ = crate::server::schedule_presentation_session_delta(
+                    state,
+                    db,
+                    repository,
+                    &project_id,
+                    &session_id,
+                );
+            }
             republish_session_chat(state, &project_id, &session_id);
             if let Some(obj) = output.result.as_object_mut() {
                 obj.insert("forwardedToThread".to_string(), json!(true));
+                if reopened {
+                    obj.insert("reopenedThread".to_string(), json!(true));
+                }
             }
         }
     }
