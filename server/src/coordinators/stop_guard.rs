@@ -280,6 +280,24 @@ fn check_long_reply_without_page(ctx: &StopCheckContext<'_>) -> Option<String> {
     {
         return None;
     }
+    if published_page_this_turn(
+        ctx.state,
+        ctx.db,
+        ctx.project_id,
+        ctx.session_id,
+        ctx.session,
+        ctx.role,
+    ) || reply_links_own_published_page(
+        ctx.state,
+        ctx.db,
+        ctx.project_id,
+        ctx.session_id,
+        ctx.session,
+        ctx.role,
+        ctx.reply,
+    ) {
+        return None;
+    }
     let lines = prose_line_count(&without_code(ctx.reply));
     Some(match ctx.role {
         StopRole::Coordinator => {
@@ -331,16 +349,19 @@ pub(crate) fn maybe_auto_convert_long_reply(state: &AppState, project_id: &str, 
     if !is_long_reply_without_page(&reply, role) {
         return;
     }
-    // If this session already handled Statuses during this turn (worker `item done` auto-status,
-    // `needs-you status`, or a direct-published Live page), do not wrap its reply into a duplicate
-    // fallback report page.
+    // If this session already handled Inbox delivery during this turn (worker `item done`
+    // auto-status, `needs-you status`, or a direct-published status or question Live page), do not
+    // wrap its reply into a duplicate fallback status page (CDXC:Coordinators 2026-12-09 below).
     let worker_already_handled = role == StopRole::Thread
         && super::digest::peek_thread_handled_status(&(
             project_id.to_string(),
             session_id.to_string(),
         ));
     if worker_already_handled
-        || published_page_this_turn(state, &db, project_id, session_id, &session)
+        || published_page_this_turn(state, &db, project_id, session_id, &session, role)
+        || reply_links_own_published_page(
+            state, &db, project_id, session_id, &session, role, &reply,
+        )
     {
         record_converted_identity(&db, project_id, session_id, &identity);
         return;
@@ -613,26 +634,101 @@ fn newest_reply_from_session(session: &Value) -> Option<(String, String)> {
         .then(|| (format!("{}:{}", message.id, text.len()), text))
 }
 
+/// CDXC:Coordinators 2026-12-09 DECISION:
+/// User (W186, after triage thread G130d published its "Triage" question Live page into Needs you
+/// and Ghostex then also created a separate Statuses page "Triage (GitHub)" wrapping the worker's
+/// reply): "you already sent me, as a ping, as needs you, the triage live page. In that case, you
+/// do not need to send me again the status that you finished creating the live page. This doesn't
+/// make any sense. I can already see the live page, so you don't need to say it again."
+/// Worker threads under Coordinator v2 publish Live pages under their coordinator's session ref
+/// (with `fromThread` set to the worker), and `take_thread_self_actions` can clear the in-memory
+/// turn record before `maybe_auto_convert_long_reply` runs. So both the Stop guard and fallback
+/// check the coordinator's published pages matching `fromThread` (as well as any own open Live
+/// page linked in the reply), and `item done` skips posting a duplicate `Done:` card when no code
+/// landed and an open question Live page Ping for the task is already in Needs you
+/// (server/src/server/coordinator_runtime.rs).
+fn turn_publish_floor_ms(session: &Value) -> i64 {
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let recent_floor = now_ms.saturating_sub(RECENT_PUBLISH_WINDOW_MS);
+    session
+        .pointer("/runtimeSettings/workingStartedAt")
+        .and_then(Value::as_str)
+        .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+        .map(|at| at.timestamp_millis().min(recent_floor))
+        .unwrap_or(recent_floor)
+}
+
+pub(crate) fn from_thread_matches(
+    from_thread: Option<&Value>,
+    project_id: &str,
+    session_id: &str,
+) -> bool {
+    let Some(obj) = from_thread.and_then(Value::as_object) else {
+        return false;
+    };
+    obj.get("projectId").and_then(Value::as_str) == Some(project_id)
+        && obj.get("sessionId").and_then(Value::as_str) == Some(session_id)
+}
+
+/// Extracts distinct `/visual/<id>` Live page ids mentioned anywhere in `text`.
+pub(crate) fn extract_visual_page_ids(text: &str) -> Vec<String> {
+    let mut ids = Vec::new();
+    for raw in text.split(|c: char| {
+        c.is_whitespace() || matches!(c, '(' | ')' | '[' | ']' | '"' | '\'' | '`' | '<' | '>')
+    }) {
+        if !raw.contains("/visual/") {
+            continue;
+        }
+        let cleaned = raw.trim_end_matches([',', '.', ';', ':']);
+        if let Some(id) = crate::visual_pages::page_id_of(cleaned) {
+            if !ids.iter().any(|existing| existing == &id) {
+                ids.push(id);
+            }
+        }
+    }
+    ids
+}
+
+/// Whether `page_id` is currently an active, unanswered, unretired question Live page sitting in
+/// `(project_id, session_id)`'s Inbox Pings / Needs you (with at least one unwithdrawn tag).
+pub(crate) fn is_open_question_page_ping(
+    root_dir: &Path,
+    db: &Connection,
+    project_id: &str,
+    session_id: &str,
+    page_id: &str,
+) -> bool {
+    let Some(summary) =
+        crate::visual_pages::published_page_summary(root_dir, page_id, project_id, session_id)
+    else {
+        return false;
+    };
+    if summary.retired || summary.answered || summary.tags.is_empty() {
+        return false;
+    }
+    let anchor_ms = summary.imported_ms.or(summary.created_ms).unwrap_or(0);
+    let withdrawn =
+        crate::session_chat_open_questions::read_withdrawn_tags(db, project_id, session_id);
+    summary.tags.iter().any(|tag| {
+        let upper = tag.to_ascii_uppercase();
+        !withdrawn
+            .get(&upper)
+            .is_some_and(|withdrawn_at| *withdrawn_at >= anchor_ms)
+    })
+}
+
 fn published_page_this_turn(
     state: &AppState,
     db: &Connection,
     project_id: &str,
     session_id: &str,
     session: &Value,
+    role: StopRole,
 ) -> bool {
+    let floor_ms = turn_publish_floor_ms(session);
     let ids =
         crate::session_chat_open_questions::read_published_page_ids(db, project_id, session_id);
-    if ids.is_empty() {
-        return false;
-    }
-    let now_ms = chrono::Utc::now().timestamp_millis();
-    let floor_ms = session
-        .pointer("/runtimeSettings/workingStartedAt")
-        .and_then(Value::as_str)
-        .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
-        .map(|at| at.timestamp_millis())
-        .unwrap_or_else(|| now_ms.saturating_sub(RECENT_PUBLISH_WINDOW_MS));
-    ids.iter().rev().take(10).any(|id| {
+    if ids.iter().rev().take(10).any(|id| {
         crate::visual_pages::published_page_summary(
             &state.paths.root_dir,
             id,
@@ -645,6 +741,109 @@ fn published_page_this_turn(
                     .created_ms
                     .is_some_and(|created| created >= floor_ms)
         })
+    }) {
+        return true;
+    }
+    if role == StopRole::Thread {
+        if let Ok(Some(thread)) = read_thread(db, project_id, session_id) {
+            let coord_ids = crate::session_chat_open_questions::read_published_page_ids(
+                db,
+                &thread.coordinator_project_id,
+                &thread.coordinator_session_id,
+            );
+            if coord_ids.iter().rev().take(25).any(|id| {
+                crate::visual_pages::published_page_summary(
+                    &state.paths.root_dir,
+                    id,
+                    &thread.coordinator_project_id,
+                    &thread.coordinator_session_id,
+                )
+                .is_some_and(|summary| {
+                    !summary.retired
+                        && from_thread_matches(summary.from_thread.as_ref(), project_id, session_id)
+                        && summary
+                            .created_ms
+                            .is_some_and(|created| created >= floor_ms)
+                })
+            }) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// True when `reply` links an unretired Live page published by this session (or by this thread
+/// under its coordinator) that is either an open question page in Pings or was created this turn.
+fn reply_links_own_published_page(
+    state: &AppState,
+    db: &Connection,
+    project_id: &str,
+    session_id: &str,
+    session: &Value,
+    role: StopRole,
+    reply: &str,
+) -> bool {
+    let linked_ids = extract_visual_page_ids(reply);
+    if linked_ids.is_empty() {
+        return false;
+    }
+    let floor_ms = turn_publish_floor_ms(session);
+    let coord_key = if role == StopRole::Thread {
+        read_thread(db, project_id, session_id)
+            .ok()
+            .flatten()
+            .map(|thread| (thread.coordinator_project_id, thread.coordinator_session_id))
+    } else {
+        None
+    };
+    linked_ids.iter().any(|id| {
+        if let Some(summary) = crate::visual_pages::published_page_summary(
+            &state.paths.root_dir,
+            id,
+            project_id,
+            session_id,
+        ) {
+            if !summary.retired
+                && (summary
+                    .created_ms
+                    .is_some_and(|created| created >= floor_ms)
+                    || is_open_question_page_ping(
+                        &state.paths.root_dir,
+                        db,
+                        project_id,
+                        session_id,
+                        id,
+                    ))
+            {
+                return true;
+            }
+        }
+        if let Some((ref coord_pid, ref coord_sid)) = coord_key {
+            if let Some(summary) = crate::visual_pages::published_page_summary(
+                &state.paths.root_dir,
+                id,
+                coord_pid,
+                coord_sid,
+            ) {
+                if !summary.retired
+                    && from_thread_matches(summary.from_thread.as_ref(), project_id, session_id)
+                    && (summary
+                        .created_ms
+                        .is_some_and(|created| created >= floor_ms)
+                        || is_open_question_page_ping(
+                            &state.paths.root_dir,
+                            db,
+                            coord_pid,
+                            coord_sid,
+                            id,
+                        ))
+                {
+                    return true;
+                }
+            }
+        }
+        false
     })
 }
 

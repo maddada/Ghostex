@@ -3738,8 +3738,19 @@ pub(crate) fn handle_coordinator_http(
     }
     // Coordinators v2: whenever a work item moves to `done` (by a worker thread or the
     // coordinator), post a silent status note (`S<n>`) into the coordinator's Statuses Inbox
-    // automatically unless already done, explicitly suppressed (`noStatus: true`), or the worker
-    // already published a status Live page this turn.
+    // automatically unless already done, explicitly suppressed (`noStatus: true`), the worker
+    // already published a status Live page this turn, or the task only produced an open question
+    // Live page that is already sitting in the user's Pings / Needs you.
+    //
+    // CDXC:Coordinators 2026-12-09 DECISION:
+    // User (W186): "you already sent me, as a ping, as needs you, the triage live page. In that
+    // case, you do not need to send me again the status that you finished creating the live page.
+    // This doesn't make any sense. I can already see the live page, so you don't need to say it
+    // again."
+    // When `landed` is `none` (or omitted) and the work item or worker already has an active,
+    // unanswered, unretired question Live page in Needs you for this task, skip the redundant
+    // `Done:` status card. Real outcomes (`landed` = `main`/`app`/`release`/`phone`, work after
+    // the page was answered, or items without an open question Live page Ping) still post.
     if endpoint_path == "/api/coordinatorWork"
         && params.get("op").and_then(Value::as_str) == Some("done")
         && output.result.get("alreadyDone") != Some(&Value::Bool(true))
@@ -3759,34 +3770,43 @@ pub(crate) fn handle_coordinator_http(
                 .unwrap_or_default()
                 .to_string(),
         );
-        let skip_dup_page =
-            worker_scoped && coordinators::peek_thread_published_status_page(&caller_key);
+        let (coord_pid, coord_sid) = if worker_scoped {
+            (
+                output.result["coordinatorProjectId"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string(),
+                output.result["coordinatorSessionId"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string(),
+            )
+        } else {
+            caller_key.clone()
+        };
+        let landed = output.result["landed"].as_str().unwrap_or_default().trim();
+        let summary = output.result["now"]
+            .as_str()
+            .or_else(|| params.get("text").and_then(Value::as_str))
+            .map(str::trim)
+            .unwrap_or_default();
+        let skip_dup_page = should_skip_done_status_for_live_page(
+            state,
+            db,
+            worker_scoped,
+            &caller_key,
+            &coord_pid,
+            &coord_sid,
+            landed,
+            summary,
+            &output.result,
+        );
         if !skip_dup_page {
-            let (coord_pid, coord_sid) = if worker_scoped {
-                (
-                    output.result["coordinatorProjectId"]
-                        .as_str()
-                        .unwrap_or_default()
-                        .to_string(),
-                    output.result["coordinatorSessionId"]
-                        .as_str()
-                        .unwrap_or_default()
-                        .to_string(),
-                )
-            } else {
-                caller_key
-            };
             let title = output.result["title"]
                 .as_str()
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .unwrap_or("Completed task");
-            let summary = output.result["now"]
-                .as_str()
-                .or_else(|| params.get("text").and_then(Value::as_str))
-                .map(str::trim)
-                .unwrap_or_default();
-            let landed = output.result["landed"].as_str().unwrap_or_default();
             let mut detail_parts = Vec::new();
             if !summary.is_empty() {
                 detail_parts.push(summary.to_string());
@@ -3875,6 +3895,100 @@ pub(crate) fn handle_coordinator_http(
         }
     }
     Ok(output.result)
+}
+
+/// True when an `item done` call should skip posting a separate `Done:` status note because the
+/// user already has the task's Live page in their Inbox: either a status Live page the worker
+/// published this turn, or (when nothing landed to `main`/`app`/`release`/`phone`) an active,
+/// unanswered question Live page sitting in Pings / Needs you for this task (W186).
+#[allow(clippy::too_many_arguments)]
+fn should_skip_done_status_for_live_page(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    worker_scoped: bool,
+    caller_key: &(String, String),
+    coord_pid: &str,
+    coord_sid: &str,
+    landed: &str,
+    summary: &str,
+    result: &Value,
+) -> bool {
+    if worker_scoped && coordinators::peek_thread_published_status_page(caller_key) {
+        return true;
+    }
+    if !landed.is_empty() && !landed.eq_ignore_ascii_case("none") {
+        return false;
+    }
+    if coord_pid.is_empty() || coord_sid.is_empty() {
+        return false;
+    }
+    let mut candidate_ids: Vec<String> = Vec::new();
+    let mut push_unique = |id: String| {
+        if !candidate_ids.iter().any(|existing| existing == &id) {
+            candidate_ids.push(id);
+        }
+    };
+    if worker_scoped {
+        for id in coordinators::peek_thread_published_question_page_ids(caller_key) {
+            push_unique(id);
+        }
+    }
+    if let Some(links) = result.get("links").and_then(Value::as_array) {
+        for link in links.iter().filter_map(Value::as_str) {
+            for id in coordinators::extract_visual_page_ids(link) {
+                push_unique(id);
+            }
+        }
+    }
+    if let Some(link) = result.get("link").and_then(Value::as_str) {
+        for id in coordinators::extract_visual_page_ids(link) {
+            push_unique(id);
+        }
+    }
+    for id in coordinators::extract_visual_page_ids(summary) {
+        push_unique(id);
+    }
+    if worker_scoped {
+        let floor_ms = result
+            .get("createdAt")
+            .and_then(Value::as_str)
+            .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+            .map(|at| at.timestamp_millis())
+            .unwrap_or_else(|| {
+                chrono::Utc::now()
+                    .timestamp_millis()
+                    .saturating_sub(3 * 60 * 1_000)
+            });
+        let published =
+            crate::session_chat_open_questions::read_published_page_ids(db, coord_pid, coord_sid);
+        for id in published.into_iter().rev().take(20) {
+            let Some(page) = crate::visual_pages::published_page_summary(
+                &state.paths.root_dir,
+                &id,
+                coord_pid,
+                coord_sid,
+            ) else {
+                continue;
+            };
+            if coordinators::from_thread_matches(
+                page.from_thread.as_ref(),
+                &caller_key.0,
+                &caller_key.1,
+            ) && page.created_ms.is_some_and(|created| created >= floor_ms)
+            {
+                push_unique(id);
+            }
+        }
+    }
+    candidate_ids.iter().any(|id| {
+        coordinators::is_open_question_page_ping(
+            &state.paths.root_dir,
+            db,
+            coord_pid,
+            coord_sid,
+            id,
+        )
+    })
 }
 
 /// `/api/importCoordinatorWork`: imports a source coordinator's open work (items, active threads,
