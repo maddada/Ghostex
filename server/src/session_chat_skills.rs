@@ -647,7 +647,7 @@ fn is_ignored_directory(name: &str) -> bool {
 /// and its name is the one in its manifest, falling back to the `installed_plugins.json` key.
 ///
 /// CDXC:AgentSkills 2026-10-29 WHY:
-/// Claude Code loads a plugin's skills and commands only from the `installPath` of an enabled plugin and names them `/plugin:name`. Walking all of `plugins/cache` listed superseded versions, disabled plugins and leftover clone folders under bare names that two plugins can share, and never listed `commands/*.md`. Plugins are installed per config folder (`CLAUDE_CONFIG_DIR`), so the session's own folder is read. Checked against Claude Code 2.1.312's own list: a plugin missing from `enabledPlugins` stays unloaded even when its manifest says `defaultEnabled` (that key only matters when it is installed), and `/key-name:skill` for a plugin whose manifest names it differently reaches the model as plain text, so neither may be listed.
+/// Claude Code loads a plugin's skills and commands only from the `installPath` of an enabled plugin and names them `/plugin:name`. Walking all of `plugins/cache` listed superseded versions, disabled plugins and leftover clone folders under bare names that two plugins can share, and never listed `commands/*.md`. Plugins are installed per config folder (`CLAUDE_CONFIG_DIR`), so the session's own folder is read, unless its `settings.json` `env` moves the plugins root with `CLAUDE_CODE_PLUGIN_CACHE_DIR`. Checked against Claude Code 2.1.312's own list: a plugin missing from `enabledPlugins` stays unloaded even when its manifest says `defaultEnabled` (that key only matters when it is installed), and `/key-name:skill` for a plugin whose manifest names it differently reaches the model as plain text, so neither may be listed.
 fn enabled_claude_plugins(
     claude_home: &Path,
     project_path: Option<&Path>,
@@ -657,10 +657,22 @@ fn enabled_claude_plugins(
             .ok()
             .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
     };
-    let Some(installed) = read(claude_home.join("plugins").join("installed_plugins.json")) else {
+    let user_settings = read(claude_home.join("settings.json"));
+    // CDXC:AgentSkills 2026-12-09 WHY: Claude Code's documented `CLAUDE_CODE_PLUGIN_CACHE_DIR`
+    // moves the whole plugins root (`installed_plugins.json` included) out of the config folder;
+    // account switchers set it in each account's `settings.json` `env` so every account shares one
+    // plugins folder. Reading only `<config>/plugins` then listed no plugins, or a stale copy.
+    let plugins_root = user_settings
+        .as_ref()
+        .and_then(|settings| settings["env"]["CLAUDE_CODE_PLUGIN_CACHE_DIR"].as_str())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(crate::resume_lookup::expand_home)
+        .unwrap_or_else(|| claude_home.join("plugins"));
+    let Some(installed) = read(plugins_root.join("installed_plugins.json")) else {
         return Vec::new();
     };
-    let mut settings = vec![read(claude_home.join("settings.json"))];
+    let mut settings = vec![user_settings];
     if let Some(folder) = project_path {
         settings.push(read(folder.join(".claude").join("settings.json")));
         settings.push(read(folder.join(".claude").join("settings.local.json")));
