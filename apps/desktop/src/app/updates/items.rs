@@ -10,6 +10,41 @@ use crate::app::remote_conn::app_update::{
 };
 use crate::{GhostexGpuiApp, SourceCodeServerRuntimeLaunchState, TitlebarMode};
 
+/// This app's release version, which a server-only machine's gxserver is compared with.
+const APP_VERSION: &str = env!("GHOSTEX_BUILD_MARKETING_VERSION");
+
+/// Whether dotted release `version` is `floor` or newer (numbers compared part by part; a part
+/// that is not a number, such as a build suffix, ends the comparison there).
+///
+/// CDXC:Updates 2026-12-09 WHY: GitHub #1519. A headless Linux server runs gxserver without the
+/// app, so its status never carries `appVersion` and its phase is `appNotRunning`; the machine row
+/// read that as "can't tell its version". Its gxserver version is the one that matters there: it
+/// shows as up to date when it is this app's version or newer, otherwise it names its version and
+/// Settings > Remote's Update gxserver, which is how such a server updates.
+fn version_at_least(version: &str, floor: &str) -> bool {
+    let parts = |text: &str| -> Vec<u64> {
+        text.trim()
+            .trim_start_matches('v')
+            .split(['.', '-', '+'])
+            .map_while(|part| part.parse::<u64>().ok())
+            .collect()
+    };
+    let (version, floor) = (parts(version), parts(floor));
+    if version.is_empty() || floor.is_empty() {
+        return false;
+    }
+    for index in 0..version.len().max(floor.len()) {
+        let (a, b) = (
+            version.get(index).copied().unwrap_or(0),
+            floor.get(index).copied().unwrap_or(0),
+        );
+        if a != b {
+            return a > b;
+        }
+    }
+    true
+}
+
 fn item(id: String, kind: &str, name: String, icon: &str, detail: &str) -> Map<String, Value> {
     let mut item = Map::new();
     item.insert("id".into(), json!(id));
@@ -72,6 +107,14 @@ impl GhostexGpuiApp {
                     "Remote machine",
                 );
                 let phase = text(status, "phase").unwrap_or_default();
+                let server_version = text(status, "version");
+                let server_only = phase == "appNotRunning"
+                    && text(status, "platform").as_deref() == Some("linux")
+                    && text(status, "appVersion").is_none();
+                let server_current = server_only
+                    && server_version
+                        .as_deref()
+                        .is_some_and(|version| version_at_least(version, APP_VERSION));
                 let available = view["updateAvailable"] == true;
                 let busy = view["busy"] == true
                     || matches!(phase.as_str(), "downloading" | "installing" | "restarting");
@@ -81,6 +124,8 @@ impl GhostexGpuiApp {
                     "failed"
                 } else if available {
                     "available"
+                } else if server_current {
+                    "upToDate"
                 } else if phase == "appNotRunning" {
                     "unknown"
                 } else {
@@ -93,6 +138,17 @@ impl GhostexGpuiApp {
                 item.insert("latest".into(), json!(text(status, "availableVersion")));
                 if busy {
                     item.insert("progress".into(), json!(text(&view, "detail")));
+                } else if state == "unknown" && server_only {
+                    item.insert(
+                        "note".into(),
+                        json!(match server_version.as_deref() {
+                            Some(version) => format!(
+                                "Server only, on {version}. Update it with Update gxserver in Settings > Remote."
+                            ),
+                            None => "Server only. Update it with Update gxserver in Settings > Remote."
+                                .to_string(),
+                        }),
+                    );
                 } else if state == "failed" || state == "unknown" {
                     item.insert("error".into(), json!(text(&view, "detail")));
                 } else if available && status["linuxUpdate"].is_object() {
