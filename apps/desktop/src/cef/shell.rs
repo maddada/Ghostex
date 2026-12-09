@@ -65,11 +65,6 @@ use std::{
     time::Instant,
 };
 
-fn cef_resize_diagnostics_enabled() -> bool {
-    static ENABLED: OnceLock<bool> = OnceLock::new();
-    *ENABLED.get_or_init(|| std::env::var_os("GHOSTEX_GPUI_CEF_RESIZE_DIAGNOSTICS").is_some())
-}
-
 /*
 CDXC:CefRuntime 2026-07-04:
 This module owns every platform-independent piece of the windowed-CEF

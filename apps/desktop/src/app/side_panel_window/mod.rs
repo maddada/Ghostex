@@ -84,7 +84,6 @@ pub(crate) struct SidePanelWindow {
 pub(super) struct OpenedWindow {
     pub(super) handle: AnyWindowHandle,
     pub(super) native: Option<platform::NativeWindow>,
-    pub(super) main_native_parent: usize,
 }
 
 /// The slot a project's panel app keeps its saved state in while the panel is out: one per
@@ -545,23 +544,11 @@ impl GhostexGpuiApp {
             cx,
         );
         let app = cx.entity();
-        let main = self.main_window_handle;
         cx.defer(move |cx| {
             if !still_wanted(app.read(cx)) {
                 done(None, cx);
                 return;
             }
-            let main_native_parent = main
-                .and_then(|main| {
-                    main.update(cx, |_, window, _| {
-                        crate::app::helpers::cef_parent_native_view(window)
-                            .ok()
-                            .map(|view| view as usize)
-                    })
-                    .ok()
-                    .flatten()
-                })
-                .unwrap_or_default();
             let observed = app.clone();
             let on_close = app.downgrade();
             let opened = cx.open_window(options, move |window, cx| {
@@ -591,14 +578,7 @@ impl GhostexGpuiApp {
                 })
                 .ok()
                 .flatten();
-            done(
-                Some(OpenedWindow {
-                    handle,
-                    native,
-                    main_native_parent,
-                }),
-                cx,
-            );
+            done(Some(OpenedWindow { handle, native }), cx);
         });
     }
 

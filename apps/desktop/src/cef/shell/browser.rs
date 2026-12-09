@@ -399,11 +399,6 @@ impl CefBrowser {
         Ok(created)
     }
 
-    /// The view is on screen (`set_visible(true)` was its last change).
-    pub fn is_shown(&self) -> bool {
-        self.last_visible.get() == Some(true)
-    }
-
     pub fn extension_bridge_installed(&self) -> bool {
         self.extension_bridge_installed
     }
@@ -502,28 +497,11 @@ impl CefBrowser {
         browser.host().map(|host| host_view_key(&host))
     }
 
-    /// Windowless pages have no native view (`view_key` names them in the registries).
-    pub fn native_view(&self) -> Option<*mut c_void> {
-        None
-    }
-
     /// The top-left corner of the page in the window, where GPUI last drew it.
     pub fn view_origin(&self) -> Option<gpui::Point<Pixels>> {
         self.last_bounds
             .borrow()
             .map(|(x, y, ..)| gpui::point(gpui::px(x), gpui::px(y)))
-    }
-
-    /// Whether `bounds` differs from the frame the page last took.
-    pub fn bounds_differ(&self, bounds: Bounds<Pixels>, scale_factor: f32) -> bool {
-        let raw_bounds = (
-            bounds.origin.x.as_f32(),
-            bounds.origin.y.as_f32(),
-            bounds.size.width.as_f32().max(0.0),
-            bounds.size.height.as_f32().max(0.0),
-            scale_factor,
-        );
-        self.last_bounds.borrow().as_ref() != Some(&raw_bounds)
     }
 
     /// Whether the page is on screen (`set_visible`) and its frames may be drawn: not before its
@@ -593,11 +571,6 @@ impl CefBrowser {
         self.docked_dev_tools.is_open()
     }
 
-    /// Where GPUI last placed DevTools beside the page, while it is open.
-    pub fn dev_tools_bounds(&self) -> Option<Bounds<Pixels>> {
-        self.docked_dev_tools.bounds()
-    }
-
     /// Places DevTools beside the page, in window coordinates (`set_bounds`'s).
     pub fn place_dev_tools(&self, bounds: Bounds<Pixels>, scale_factor: f32) {
         self.docked_dev_tools.place(bounds, scale_factor);
@@ -612,12 +585,6 @@ impl CefBrowser {
     /// Runs `handler` when DevTools opens or closes beside the page, on the main thread.
     pub fn on_dev_tools_change(&self, handler: StdRc<dyn Fn()>) {
         self.docked_dev_tools.on_change(handler);
-    }
-
-    /// The page's window moved to another GPUI window (the side panel's own window): CEF's
-    /// menus and dialogs take the new one as their parent from the next page made.
-    pub(crate) fn reparent_native_view(&self, _parent: *mut c_void, _from: *mut c_void) {
-        *self.last_bounds.borrow_mut() = None;
     }
 
     /// Gives the page the keyboard: the element that draws it has GPUI focus.
@@ -1101,8 +1068,6 @@ pub(crate) fn unregister_native_view_browser(native_view: *mut c_void) {
     if native_view.is_null() {
         return;
     }
-    #[cfg(target_os = "linux")]
-    remove_pointer_focus_handler(native_view);
     remove_page_focus_handler(native_view);
     remove_page_pointer_down_handler(native_view);
 

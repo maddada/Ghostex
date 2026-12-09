@@ -34,8 +34,6 @@ pub(crate) struct TabWindows {
 pub(crate) struct TabWindow {
     window: AnyWindowHandle,
     native: Option<platform::NativeWindow>,
-    native_parent: usize,
-    main_native_parent: usize,
     pub(crate) pinned: bool,
     /// The tab whose page the window shows.
     pub(crate) selected: Option<BrowserTabId>,
@@ -354,10 +352,6 @@ impl GhostexGpuiApp {
         let Some(open) = self.side_panel_windows.tabs.open.remove(project) else {
             return;
         };
-        crate::cef::move_native_views_between_windows(
-            open.native_parent as *mut std::ffi::c_void,
-            open.main_native_parent as *mut std::ffi::c_void,
-        );
         crate::app::helpers::set_own_glass_window(open.window.window_id(), false);
         let handle = open.window;
         cx.defer(move |cx| {
@@ -383,10 +377,6 @@ impl GhostexGpuiApp {
             return;
         };
         if let Some(open) = self.side_panel_windows.tabs.open.remove(&project) {
-            crate::cef::move_native_views_between_windows(
-                open.native_parent as *mut std::ffi::c_void,
-                open.main_native_parent as *mut std::ffi::c_void,
-            );
             crate::app::helpers::set_own_glass_window(open.window.window_id(), false);
         }
         let app = cx.entity().downgrade();
@@ -500,8 +490,6 @@ impl GhostexGpuiApp {
                         TabWindow {
                             window: opened.handle,
                             native: opened.native,
-                            native_parent: opened.native.unwrap_or_default(),
-                            main_native_parent: opened.main_native_parent,
                             pinned,
                             selected,
                         },

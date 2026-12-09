@@ -360,23 +360,6 @@ pub(super) fn append_platform_command_line_switches(command_line: &mut cef::Comm
     super::shell::append_chromium_feature(command_line, "enable-features", "OverlayScrollbar");
 }
 
-pub(super) fn child_window_info(
-    parent_native_view: *mut c_void,
-    bounds: &cef::Rect,
-) -> cef::WindowInfo {
-    /*
-    CEF's default runtime style is Chrome when the Chrome runtime is enabled.
-    On Windows that style ignores the client-provided child HWND contract and
-    creates a separate top-level Chromium window with browser chrome. Embedded
-    Ghostex panes are Alloy child windows, so select that style explicitly
-    rather than relying on CEF's platform-dependent default.
-    */
-    let mut window_info =
-        cef::WindowInfo::default().set_as_child(cef::sys::HWND(parent_native_view.cast()), bounds);
-    window_info.runtime_style = cef::RuntimeStyle::ALLOY;
-    window_info
-}
-
 /// The handle a windowless page names as its parent (CEF's own menus and dialogs).
 pub(super) fn parent_window_handle(
     parent_native_view: *mut c_void,
@@ -396,45 +379,6 @@ pub(super) fn prepare_native_view_for_focus(_native_view: *mut c_void) {
     // needed here.
 }
 
-pub(super) fn set_native_view_frame(
-    native_view: *mut c_void,
-    x: f64,
-    y: f64,
-    width: f64,
-    height: f64,
-    _scale_factor: f32,
-) {
-    let hwnd: HWND = native_view.cast();
-    if hwnd.is_null() {
-        return;
-    }
-    /*
-    The shared shell passes gpui logical pixels with a top-left origin. Child
-    HWND placement is physical pixels (also top-left origin), so scale by the
-    window's DPI; the browser HWND inherits its parent window's DPI. The
-    GPUI-provided scale factor is intentionally unused: GetDpiForWindow is
-    the authoritative per-window value on Windows and gpui derives its own
-    scale from the same source.
-    */
-    ensure_child_composited_by_dwm(hwnd);
-    let scale = unsafe { GetDpiForWindow(hwnd) } as f64 / USER_DEFAULT_SCREEN_DPI as f64;
-    let scale = if scale > 0.0 { scale } else { 1.0 };
-    let physical_width = (width * scale).round().max(0.0) as i32;
-    let physical_height = (height * scale).round().max(0.0) as i32;
-    unsafe {
-        SetWindowPos(
-            hwnd,
-            std::ptr::null_mut(),
-            (x * scale).round() as i32,
-            (y * scale).round() as i32,
-            physical_width,
-            physical_height,
-            SWP_NOZORDER | SWP_NOACTIVATE,
-        );
-    }
-    reshape_corners_for_frame(hwnd, physical_width, physical_height);
-}
-
 /// A CEF window's rounded corners: physical radii (top-left, top-right, bottom-right, bottom-left)
 /// and the frame size they were last cut for.
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -446,41 +390,6 @@ struct CornerShape {
 
 /// Each CEF window's frame size and corner radii, by HWND, from its first frame until it closes.
 static CORNER_SHAPES: Mutex<Option<HashMap<usize, CornerShape>>> = Mutex::new(None);
-
-/// CDXC:Workarea 2026-11-15 WHY:
-/// A page is a child HWND over the GPUI window, so nothing GPUI paints can round it; with the work area frame on, its square corners would sit over the card's rounded ones. The page's HWND takes a window region cut to the card's inner corners (its child windows are clipped by it), so the card's corner and border show through and clicks there reach the card. The region is recut whenever the page's frame changes size. Written without Windows hardware.
-/// SEE-ALSO: app/element/work_area_frame.rs (`clip_native_view_to_work_area_frame`), cef/linux_x11.rs (`set_native_view_corner_radii`), native/macos/GpuiWindowCorners.h (the macOS clip).
-pub(super) fn set_native_view_corner_radii(
-    native_view: *mut c_void,
-    radii: [f32; 4],
-    _scale_factor: f32,
-) {
-    let hwnd: HWND = native_view.cast();
-    if hwnd.is_null() {
-        return;
-    }
-    // Physical pixels at the window's own DPI, as `set_native_view_frame` places it.
-    let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / USER_DEFAULT_SCREEN_DPI as f32;
-    let scale = if scale > 0.0 { scale } else { 1.0 };
-    let radii = radii.map(|radius| (radius.max(0.0) * scale).round() as i32);
-    let shape = {
-        let mut shapes = CORNER_SHAPES
-            .lock()
-            .expect("CEF corner-shape mutex should not be poisoned");
-        let shape = shapes
-            .get_or_insert_with(HashMap::new)
-            .entry(hwnd as usize)
-            .or_default();
-        if shape.radii == radii {
-            return;
-        }
-        shape.radii = radii;
-        *shape
-    };
-    if shape.width > 0 && shape.height > 0 {
-        apply_corner_shape(hwnd, shape);
-    }
-}
 
 /// Records a CEF window's new frame size and recuts its region when it has rounded corners.
 fn reshape_corners_for_frame(hwnd: HWND, width: i32, height: i32) {
@@ -598,31 +507,6 @@ fn ensure_child_composited_by_dwm(hwnd: HWND) {
     }
 }
 
-/// CDXC:CefRuntime 2026-10-26 WHY:
-/// The layered surface `ensure_child_composited_by_dwm` gives a CEF host is seeded with whatever is on screen under the window each time it grows, and CEF never paints its host (`CefBrowserWindow` has no class brush and answers WM_ERASEBKGND with 0), so on window glass a new Browser tab showed those stale screen pixels (a stray frame over an empty area) until Chromium's first frame covered it (seen 2026-10-26 on Windows). The host paints itself in the page's own background colour (the colour Chromium starts from, `background_color` in `CefBrowser::new`) after every size change. It paints on WM_SIZE with a DC that ignores child windows because Chromium's widget covers the whole host: WM_ERASEBKGND never reaches the host, and a style-clipped DC would paint nothing. Chromium's own frames stay above this surface. Hosts of an opaque main window draw into the window's own surface and are left alone.
-pub(super) fn set_native_view_background_color(native_view: *mut c_void, argb: u32) {
-    let hwnd: HWND = native_view.cast();
-    if hwnd.is_null() {
-        return;
-    }
-    let colorref = ((argb >> 16) & 0xff) | (argb & 0xff00) | ((argb & 0xff) << 16);
-    unsafe {
-        let brush = CreateSolidBrush(colorref);
-        if brush.is_null() {
-            return;
-        }
-        if SetWindowSubclass(
-            hwnd,
-            Some(host_background_subclass_proc),
-            HOST_BACKGROUND_SUBCLASS_ID,
-            brush as usize,
-        ) == 0
-        {
-            DeleteObject(brush);
-        }
-    }
-}
-
 unsafe extern "system" fn host_background_subclass_proc(
     hwnd: HWND,
     message: u32,
@@ -669,106 +553,6 @@ fn paint_host_background(hwnd: HWND, brush: HBRUSH) {
         }
         FillRect(dc, &rect, brush);
         ReleaseDC(hwnd, dc);
-    }
-}
-
-pub(super) fn log_resize_diagnostic(
-    _browser_id: i32,
-    _width: i32,
-    _height: i32,
-    _frame_us: u64,
-    _was_resized_us: u64,
-    _total_us: u64,
-) {
-}
-
-/// Makes the page's host window see-through (`held`) or opaque again, keeping it shown so Chromium
-/// keeps drawing into it (CDXC:CefRuntime 2026-12-03 in cef/shell/page_first_paint.rs). The host
-/// becomes a layered window if `ensure_child_composited_by_dwm` did not already make it one, and
-/// at zero alpha DWM leaves it out, the host's own background fill and Chromium's first frames
-/// included.
-pub(super) fn set_native_view_paint_held(native_view: *mut c_void, held: bool) -> bool {
-    let hwnd: HWND = native_view.cast();
-    if hwnd.is_null() {
-        return false;
-    }
-    unsafe {
-        let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
-        if style & WS_EX_LAYERED == 0 {
-            if !held {
-                return true;
-            }
-            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, (style | WS_EX_LAYERED) as isize);
-        }
-        SetLayeredWindowAttributes(hwnd, 0, if held { 0 } else { 255 }, LWA_ALPHA) != 0
-    }
-}
-
-/// A panel slide only needs the page out of sight for its few frames; it comes back without a fade.
-pub(super) fn set_native_view_motion_hidden(
-    native_view: *mut c_void,
-    hidden: bool,
-    _fade_in_seconds: f64,
-) {
-    set_native_view_visible(native_view, !hidden);
-}
-
-pub(super) fn set_native_view_visible(native_view: *mut c_void, visible: bool) {
-    let hwnd: HWND = native_view.cast();
-    if hwnd.is_null() {
-        return;
-    }
-    // SW_SHOWNA mirrors NSView.hidden = NO: reveal without stealing
-    // activation or keyboard focus from GPUI chrome.
-    unsafe {
-        ShowWindow(hwnd, if visible { SW_SHOWNA } else { SW_HIDE });
-    }
-}
-
-/// Not read on Windows: a Code window switch there waits out its fixed hold.
-pub(super) fn native_view_content_identity(_native_view: *mut c_void) -> u64 {
-    0
-}
-
-/// Moves the page's child window into `parent` (another Ghostex window's HWND), keeping the page
-/// running: the side panel's own window (app/side_panel_window/). With `from`, only a page that is
-/// in `from`'s window moves.
-pub(super) fn reparent_pane_native_view(
-    view: *mut c_void,
-    parent: *mut c_void,
-    from: *mut c_void,
-) -> bool {
-    let hwnd: HWND = view.cast();
-    let parent: HWND = parent.cast();
-    if hwnd.is_null() || parent.is_null() {
-        return false;
-    }
-    let current = unsafe { GetParent(hwnd) };
-    if current == parent || (!from.is_null() && current != from as HWND) {
-        return false;
-    }
-    unsafe { SetParent(hwnd, parent) };
-    true
-}
-
-pub(super) fn order_native_view_front(native_view: *mut c_void) {
-    let hwnd: HWND = native_view.cast();
-    if hwnd.is_null() {
-        return;
-    }
-    // Mirrors the macOS reorder above all current siblings: dropdown CEF
-    // panels are reused across opens while other child windows keep being
-    // created, so showing one must re-assert its top position.
-    unsafe {
-        SetWindowPos(
-            hwnd,
-            HWND_TOP,
-            0,
-            0,
-            0,
-            0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-        );
     }
 }
 

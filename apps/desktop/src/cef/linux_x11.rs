@@ -1,59 +1,33 @@
 /*
-CDXC:CefRuntime 2026-07-04:
-Linux (X11) platform adapter for the shared windowed-CEF backend
-(cef/shell.rs). This module owns only the truly per-OS pieces: turning CEF's
-on_schedule_message_pump_work callbacks into main-thread
-cef::do_message_loop_work() steps via gpui's foreground executor, child
-X11-window frame/visibility/focus operations through x11rb, the helper-exe
-subprocess path, and the `--ozone-platform=x11` Chromium switch. All
-browser/bridge/runtime logic stays OS-agnostic in cef/shell.rs. Handles
-cross this seam as opaque `*mut c_void`; only this file treats them as X11
-window ids.
+CDXC:CefRuntime 2026-12-09 WHY:
+Linux (X11) platform adapter for the shared CEF backend (cef/shell.rs). Every page is windowless
+(cef/shell/offscreen/), so this module no longer places child X11 windows: it owns turning
+CEF's on_schedule_message_pump_work callbacks into main-thread cef::do_message_loop_work()
+steps via gpui's foreground executor, the helper-exe subprocess path, the parent handle CEF's
+own menus and dialogs take, and the `--ozone-platform=x11` Chromium switch. Supersedes the
+2026-07-04 note about child X11 windows and the 2026-07-05 embed-host window.
 
-X11 is an app-wide constraint on Linux, not a per-pane choice: CEF child
-windows can only be reparented into an X11 window, so the GPUI shell itself
-must run gpui's X11 backend (forced in main.rs before Application creation)
-and Chromium's Ozone layer must match. Under Wayland desktops everything
-runs through XWayland, which trades away fractional-scaling sharpness and
-some IME fidelity — accepted v1 trade-offs until browser OSR unlocks a
-native-Wayland shell (plan Phase 4).
+The shell still forces gpui's X11 backend (main.rs) and Chromium's Ozone X11 layer: CEF's
+own context menus, the DevTools fallback window and the sign-in popup are real X11 windows,
+and the GPU frame path (offscreen/gpu_frames/linux.rs) was proven under X11/XWayland only.
+Moving the shell to native Wayland is its own piece of work.
 
-x11rb is the deliberate X library choice: gpui's own X11 backend already
-pulls it into the Linux dependency tree (same 0.13 major), it speaks the X
-protocol directly over its own connection (no libX11/libxcb link-time
-dependency), and its window placement and focus requests are core protocol.
-
-Written without Linux hardware (P3 best-effort bring-up): the pump-state
-machine mirrors apps/desktop/native/macos/GpuiCefAppKitHooks.m semantics 1:1 except
-that a gpui foreground task with a cancellable deadline replaces the
-uncancellable dispatch_after generation counter.
-
-CDXC:PlatformSupport 2026-07-05: device-verified on Ubuntu 26.04
-(XWayland/KDE). Two Linux-only requirements surfaced and live in this file:
-CEF child browsers need a depth-matched intermediate embed-host window under
-gpui's 32-bit ARGB window (see child_window_info), and the external message
-pump must dispatch the default GMainContext because Chromium's UI-thread X11
-event source is glib-hosted (see dispatch_pending_glib_main_context_sources).
+x11rb is the X library because gpui's X11 backend already pulls it in and it speaks the
+protocol over its own connection. The external message pump must dispatch the default
+GMainContext because Chromium's UI-thread X11 event source is glib-hosted (see
+dispatch_pending_glib_main_context_sources).
 */
 
 use anyhow::{Context as _, Result};
 use futures::{FutureExt as _, StreamExt as _, channel::mpsc};
-use std::collections::HashMap;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use x11rb::connection::Connection as _;
-use x11rb::protocol::shape::{ConnectionExt as _, SK, SO};
-use x11rb::protocol::xproto::{
-    ClipOrdering, ColormapAlloc, ConfigureWindowAux, ConnectionExt as _, CreateWindowAux,
-    InputFocus, Rectangle, StackMode, Window as X11Window, WindowClass,
-};
+use x11rb::protocol::xproto::{ConnectionExt as _, InputFocus, Window as X11Window};
 use x11rb::rust_connection::RustConnection;
-
-#[path = "linux_x11_pointer_focus.rs"]
-mod pointer_focus;
 
 /// Matches GhostexGpuiCEFMessagePumpPlaceholderDelayMs in the macOS shim.
 const PUMP_PLACEHOLDER_DELAY_MS: i64 = i32::MAX as i64;
@@ -135,7 +109,6 @@ pub(super) fn install_message_pump(cx: &gpui::App) {
     reinstall after invalidate just re-arms the flags.
     */
     if PUMP_SENDER.get().is_none() {
-        pointer_focus::install(cx);
         let (sender, receiver) = mpsc::unbounded();
         let _ = PUMP_SENDER.set(sender);
         let background_executor = cx.background_executor().clone();
@@ -419,33 +392,6 @@ pub(super) fn append_platform_command_line_switches(command_line: &mut cef::Comm
     super::shell::append_chromium_feature(command_line, "disable-features", "NativeNotifications");
 }
 
-/*
-CDXC:PlatformSupport 2026-07-05 (device-verified root cause):
-gpui's X11 windows use a 32-bit ARGB visual, but CEF's CefWindowX11 creates
-its child at the server default depth (24) with the default visual and no
-colormap. X11 requires an explicit colormap (and border pixel) whenever a
-child's depth differs from its parent's, so CEF's CreateWindow fails with
-BadMatch — silently, because with the external message pump Chromium's UI
-thread never dispatches its X error queue. Verified on device: an identical
-CreateWindow without a colormap under the GPUI window fails with error code
-8 (BadMatch); with an explicit colormap it succeeds.
-
-The adapter therefore owns one real intermediate "embed host" X11 window per
-CEF surface: default visual, default depth, explicit colormap, created as a
-child of the GPUI window. CEF parents into that depth-matched host, so its
-own default-visual CreateWindow is valid again. The host is normal layout
-ownership (the actual container for the browser region), not an overlay or
-hit-test shim: frame operations move/size the host and keep the CEF window
-at the host's full size; visibility maps/unmaps the host; focus still goes
-to the CEF window itself.
-
-The host id is recorded against the CEF window right after synchronous
-browser creation (prepare_native_view_for_focus, which runs on the single
-creating thread) and destroyed after CEF finishes closing the browser.
-*/
-static PENDING_EMBED_HOST: Mutex<Option<X11Window>> = Mutex::new(None);
-static EMBED_HOST_BY_CEF_WINDOW: Mutex<Option<HashMap<X11Window, X11Window>>> = Mutex::new(None);
-
 /// CDXC:FocusRouting 2026-09-18 WHY:
 /// GPUI owns and reads this keyboard-only child because X11 key events stop propagating at the focus window; an adapter-owned child drops input instead of forwarding it to GPUI.
 /// SEE-ALSO: .dependencies/zed/crates/gpui_linux/src/linux/x11/window.rs publishes the child, and client.rs dispatches its events to the owning window.
@@ -477,119 +423,6 @@ fn gpui_keyboard_focus_window(parent: X11Window) -> X11Window {
         .expect("GPUI must publish its keyboard-focus window before embedding CEF")
 }
 
-fn embed_host_colormap(
-    connection: &RustConnection,
-    screen: &x11rb::protocol::xproto::Screen,
-) -> u32 {
-    static COLORMAP: OnceLock<u32> = OnceLock::new();
-    *COLORMAP.get_or_init(|| {
-        let colormap = connection
-            .generate_id()
-            .expect("failed to allocate an X11 colormap id for CEF embed hosts");
-        let _ = connection.create_colormap(
-            ColormapAlloc::NONE,
-            colormap,
-            screen.root,
-            screen.root_visual,
-        );
-        colormap
-    })
-}
-
-fn create_embed_host_window(parent: X11Window, bounds: &cef::Rect) -> X11Window {
-    let (connection, screen_index) = x11_connection();
-    let screen = &connection.setup().roots[*screen_index];
-    let host = connection
-        .generate_id()
-        .expect("failed to allocate an X11 window id for the CEF embed host");
-    let values = CreateWindowAux::new()
-        .background_pixel(0)
-        .border_pixel(0)
-        .colormap(embed_host_colormap(connection, screen));
-    let _ = connection.create_window(
-        screen.root_depth,
-        host,
-        parent,
-        bounds.x as i16,
-        bounds.y as i16,
-        (bounds.width.max(1)) as u16,
-        (bounds.height.max(1)) as u16,
-        0,
-        WindowClass::INPUT_OUTPUT,
-        screen.root_visual,
-        &values,
-    );
-    // Mapped immediately to match the macOS adapter, where the CEF child
-    // NSView starts visible; the shared shell hides collapsed surfaces
-    // through set_native_view_visible.
-    let _ = connection.map_window(host);
-    // CEF creates its browser window on a separate X connection with this
-    // host as the parent. A flush only hands the requests to the socket, so
-    // the server can still process CEF's CreateWindow first and fail it with
-    // BadWindow (observed under XWayland: the browser then has no X window at
-    // all and stays at a 1x1 viewport). A round-trip guarantees the host
-    // exists before CEF's request is issued.
-    if let Ok(cookie) = connection.get_input_focus() {
-        let _ = cookie.reply();
-    }
-    host
-}
-
-fn embed_host_for_cef_window(cef_window: X11Window) -> Option<X11Window> {
-    let registry = EMBED_HOST_BY_CEF_WINDOW
-        .lock()
-        .expect("CEF embed-host registry mutex should not be poisoned");
-    registry
-        .as_ref()
-        .and_then(|hosts| hosts.get(&cef_window).copied())
-}
-
-pub(super) fn child_window_info(
-    parent_native_view: *mut c_void,
-    bounds: &cef::Rect,
-) -> cef::WindowInfo {
-    // cef_window_handle_t is the X11 window id (c_ulong) on Linux; the
-    // opaque pointer from cef_parent_native_view carries that id.
-    let Some(parent) = x11_window(parent_native_view) else {
-        return cef::WindowInfo::default().set_as_child(
-            parent_native_view as usize as cef::sys::cef_window_handle_t,
-            bounds,
-        );
-    };
-    let host = create_embed_host_window(parent, bounds);
-    *PENDING_EMBED_HOST
-        .lock()
-        .expect("pending CEF embed-host mutex should not be poisoned") = Some(host);
-    // The CEF window fills the embed host; the host carries the surface
-    // position within the GPUI window.
-    /*
-    CDXC:PlatformSupport 2026-11-14 WHY:
-    `bounds` is in physical pixels (the embed host's), but CEF on Linux reads a child's bounds as DIPs and makes Chromium's own window that size times its device scale. A Ghostex page, the one surface created at its real frame (cef/shell/browser.rs `initial_frame`), got a Chromium window 1.6x (or GDK_SCALE 2x) its host on Omarchy, laid out for that width and ran off the window's right edge; the host's later resize to the same pixels gave CEF no size change to correct it. CEF gets the frame in DIPs at the scale Chromium draws at (the one passed as --force-device-scale-factor).
-    */
-    let chromium_scale = crate::linux_x11_scale::pinned_scale_factor()
-        .or_else(|| {
-            crate::linux_x11_scale::detected_scale().and_then(|detected| detected.automatic)
-        })
-        .filter(|scale| scale.is_finite() && *scale > 0.0)
-        .unwrap_or(1.0) as f64;
-    let cef_bounds = cef::Rect {
-        x: 0,
-        y: 0,
-        width: ((bounds.width as f64 / chromium_scale).round() as i32).max(1),
-        height: ((bounds.height as f64 / chromium_scale).round() as i32).max(1),
-    };
-    /*
-    CEF's default runtime style is platform-dependent and can select Chrome
-    style, which owns a separate top-level Chromium window instead of the
-    client-provided X11 child. Ghostex surfaces are embedded Alloy browsers,
-    so make that ownership contract explicit just as the Windows adapter does.
-    */
-    let mut window_info =
-        cef::WindowInfo::default().set_as_child(host as cef::sys::cef_window_handle_t, &cef_bounds);
-    window_info.runtime_style = cef::RuntimeStyle::ALLOY;
-    window_info
-}
-
 /// The handle a windowless page names as its parent (CEF's own menus and dialogs): the GPUI
 /// window's X11 id, which `cef_parent_native_view` carries.
 pub(super) fn parent_window_handle(
@@ -602,139 +435,9 @@ pub(super) fn native_view_ptr(handle: cef::sys::cef_window_handle_t) -> *mut c_v
     handle as usize as *mut c_void
 }
 
-pub(super) fn prepare_native_view_for_focus(native_view: *mut c_void) {
-    // The macOS focus subclass exists to route AppKit first-responder and
-    // command-key dispatch into the exact CEF NSView. On X11 keyboard focus
-    // follows SetInputFocus/click on the Chromium child window, and
-    // select-all runs inside Chromium's own accelerator handling. The only
-    // per-view setup is adopting the embed host created for this browser:
-    // creation is synchronous on this thread, so the pending host is the one
-    // this CEF window was just parented into.
-    let pending = PENDING_EMBED_HOST
-        .lock()
-        .expect("pending CEF embed-host mutex should not be poisoned")
-        .take();
-    let (Some(cef_window), Some(host)) = (x11_window(native_view), pending) else {
-        return;
-    };
-    EMBED_HOST_BY_CEF_WINDOW
-        .lock()
-        .expect("CEF embed-host registry mutex should not be poisoned")
-        .get_or_insert_with(HashMap::new)
-        .insert(cef_window, host);
-    pointer_focus::observe(cef_window);
-}
-
-/// CDXC:CefRuntime 2026-09-27 WHY:
-/// Destroying the embed host before CloseBrowser races Chromium's GPU surface creation: the Linux crash dump shows ANGLE's WindowSurfaceGLX dereferencing a null visual after XGetWindowAttributes fails, and three GPU crashes disable WebGL for every tab.
-/// Detach the unmapped host from the GPUI window so that closing its owner cannot destroy Chromium's children while CEF completes its native close; on_before_close releases the container.
-pub(super) fn release_native_view(native_view: *mut c_void) {
-    let Some(cef_window) = x11_window(native_view) else {
-        return;
-    };
-    pointer_focus::forget(cef_window);
-    let Some(host) = embed_host_for_cef_window(cef_window) else {
-        return;
-    };
-    let (connection, screen_index) = x11_connection();
-    let root = connection.setup().roots[*screen_index].root;
-    let _ = connection.unmap_window(host);
-    let _ = connection.reparent_window(host, root, 0, 0);
-    // The GPUI owner may be destroyed on another connection immediately after
-    // Drop returns, so finish the reparent before allowing that destruction.
-    if let Ok(cookie) = connection.get_input_focus() {
-        let _ = cookie.reply();
-    }
-}
-
-/// Detaches every embed host still inside the GPUI window `parent`, the same way
-/// `release_native_view` detaches one, before GPUI destroys that window.
-pub(super) fn detach_native_views_from_parent(parent: *mut c_void) {
-    let Some(parent) = x11_window(parent) else {
-        return;
-    };
-    let hosts: Vec<X11Window> = EMBED_HOST_BY_CEF_WINDOW
-        .lock()
-        .expect("CEF embed-host registry mutex should not be poisoned")
-        .as_ref()
-        .map(|hosts| hosts.values().copied().collect())
-        .unwrap_or_default();
-    if hosts.is_empty() {
-        return;
-    }
-    let (connection, screen_index) = x11_connection();
-    let root = connection.setup().roots[*screen_index].root;
-    let mut detached = false;
-    for host in hosts {
-        let host_parent = connection
-            .query_tree(host)
-            .ok()
-            .and_then(|cookie| cookie.reply().ok())
-            .map(|tree| tree.parent);
-        if host_parent != Some(parent) {
-            continue;
-        }
-        let _ = connection.unmap_window(host);
-        let _ = connection.reparent_window(host, root, 0, 0);
-        detached = true;
-    }
-    // GPUI destroys the parent on its own connection as soon as the observers return.
-    if detached && let Ok(cookie) = connection.get_input_focus() {
-        let _ = cookie.reply();
-    }
-}
-
-/// Moves the page's embed host into `parent` (another Ghostex window's X11 window), keeping the
-/// page running: the side panel's own window (app/side_panel_window/). With `from`, only a page
-/// whose host is in `from` moves. The host keeps its mapped state; the next frame places it.
-pub(super) fn reparent_pane_native_view(
-    view: *mut c_void,
-    parent: *mut c_void,
-    from: *mut c_void,
-) -> bool {
-    let (Some(cef_window), Some(parent)) = (x11_window(view), x11_window(parent)) else {
-        return false;
-    };
-    let Some(host) = embed_host_for_cef_window(cef_window) else {
-        return false;
-    };
-    let (connection, _) = x11_connection();
-    let current = connection
-        .query_tree(host)
-        .ok()
-        .and_then(|cookie| cookie.reply().ok())
-        .map(|tree| tree.parent);
-    if current == Some(parent) {
-        return false;
-    }
-    if let Some(from) = x11_window(from)
-        && current != Some(from)
-    {
-        return false;
-    }
-    let _ = connection.reparent_window(host, parent, 0, 0);
-    let _ = connection.flush();
-    true
-}
-
-pub(super) fn browser_native_close_finished(native_view: *mut c_void) {
-    let Some(cef_window) = x11_window(native_view) else {
-        return;
-    };
-    pointer_focus::forget(cef_window);
-    forget_corner_shape(cef_window);
-    let host = EMBED_HOST_BY_CEF_WINDOW
-        .lock()
-        .expect("CEF embed-host registry mutex should not be poisoned")
-        .as_mut()
-        .and_then(|hosts| hosts.remove(&cef_window));
-    let Some(host) = host else {
-        return;
-    };
-    let (connection, _) = x11_connection();
-    let _ = connection.destroy_window(host);
-    let _ = connection.flush();
-}
+/// Only DevTools' own window (a top-level X11 window) still has a native view: keyboard focus
+/// follows SetInputFocus or a click on it, so it needs no setup.
+pub(super) fn prepare_native_view_for_focus(_native_view: *mut c_void) {}
 
 /// Adapter-owned X connection for child-window placement. CEF and gpui each
 /// hold their own display connections; requests on separate connections are
@@ -759,288 +462,6 @@ fn x11_window(native_view: *mut c_void) -> Option<X11Window> {
     // X11 window ids are 32-bit resource ids even though the C handle type
     // is c_ulong.
     Some(id as X11Window)
-}
-
-pub(super) fn set_native_view_frame(
-    native_view: *mut c_void,
-    x: f64,
-    y: f64,
-    width: f64,
-    height: f64,
-    scale_factor: f32,
-) {
-    let Some(window) = x11_window(native_view) else {
-        return;
-    };
-    /*
-    The shared shell passes gpui logical pixels with a top-left origin. X11
-    child-window placement is physical pixels relative to the parent's
-    top-left, and X11 has no per-window scale query, so the conversion uses
-    the scale factor GPUI computed for the parent window. Zero extents are
-    clamped to 1: a zero-size X window is a BadValue protocol error, and the
-    shared shell hides collapsed surfaces via set_native_view_visible rather
-    than zero-sizing them.
-    */
-    let scale = if scale_factor > 0.0 {
-        scale_factor as f64
-    } else {
-        1.0
-    };
-    pointer_focus::note_scale(window, scale);
-    let scaled_x = (x * scale).round() as i32;
-    let scaled_y = (y * scale).round() as i32;
-    let scaled_width = (width * scale).round().max(1.0) as u32;
-    let scaled_height = (height * scale).round().max(1.0) as u32;
-    let (connection, _) = x11_connection();
-    // The embed host carries the position inside the GPUI window; the CEF
-    // window stays pinned at the host's origin with the host's full size so
-    // CefWindowX11's ConfigureNotify handling resizes the browser widget.
-    if let Some(host) = embed_host_for_cef_window(window) {
-        let host_values = ConfigureWindowAux::new()
-            .x(scaled_x)
-            .y(scaled_y)
-            .width(scaled_width)
-            .height(scaled_height);
-        let _ = connection.configure_window(host, &host_values);
-        let cef_values = ConfigureWindowAux::new()
-            .x(0)
-            .y(0)
-            .width(scaled_width)
-            .height(scaled_height);
-        let _ = connection.configure_window(window, &cef_values);
-    } else {
-        let values = ConfigureWindowAux::new()
-            .x(scaled_x)
-            .y(scaled_y)
-            .width(scaled_width)
-            .height(scaled_height);
-        let _ = connection.configure_window(window, &values);
-    }
-    reshape_corners_for_frame(window, scaled_width, scaled_height);
-    let _ = connection.flush();
-}
-
-/// A CEF window's rounded corners: physical radii (top-left, top-right, bottom-right, bottom-left)
-/// and the frame size they were last cut for.
-#[derive(Clone, Copy, Default, PartialEq)]
-struct CornerShape {
-    radii: [u32; 4],
-    width: u32,
-    height: u32,
-}
-
-/// Each CEF window's frame size and corner radii, by CEF window id, from its first frame until it
-/// closes.
-static CORNER_SHAPES: Mutex<Option<HashMap<X11Window, CornerShape>>> = Mutex::new(None);
-
-/// CDXC:Workarea 2026-11-15 WHY:
-/// A page is an X11 child window over the GPUI window, so nothing GPUI paints can round it; with the work area frame on, its square corners sat over the card's rounded ones. The page's embed host takes an XShape bounding and input shape cut to the card's inner corners (the CEF window inside it is clipped by its parent), so the card's corner and border show through and clicks there reach the card. The shape is recut whenever the page's frame changes size. XShape has no partial coverage, so the arc is whole pixels.
-/// SEE-ALSO: app/element/work_area_frame.rs (`clip_native_view_to_work_area_frame`), cef/windows.rs (`set_native_view_corner_radii`), native/macos/GpuiWindowCorners.h (the macOS clip).
-pub(super) fn set_native_view_corner_radii(
-    native_view: *mut c_void,
-    radii: [f32; 4],
-    scale_factor: f32,
-) {
-    let Some(window) = x11_window(native_view) else {
-        return;
-    };
-    let scale = if scale_factor > 0.0 {
-        scale_factor
-    } else {
-        1.0
-    };
-    let radii = radii.map(|radius| (radius.max(0.0) * scale).round() as u32);
-    let shape = {
-        let mut shapes = CORNER_SHAPES
-            .lock()
-            .expect("CEF corner-shape mutex should not be poisoned");
-        let shape = shapes
-            .get_or_insert_with(HashMap::new)
-            .entry(window)
-            .or_default();
-        if shape.radii == radii {
-            return;
-        }
-        shape.radii = radii;
-        *shape
-    };
-    if shape.width > 0 && shape.height > 0 {
-        apply_corner_shape(window, shape);
-        let _ = x11_connection().0.flush();
-    }
-}
-
-/// Records a CEF window's new frame size and recuts its shape when it has rounded corners.
-fn reshape_corners_for_frame(window: X11Window, width: u32, height: u32) {
-    let shape = {
-        let mut shapes = CORNER_SHAPES
-            .lock()
-            .expect("CEF corner-shape mutex should not be poisoned");
-        let shape = shapes
-            .get_or_insert_with(HashMap::new)
-            .entry(window)
-            .or_default();
-        if shape.width == width && shape.height == height {
-            return;
-        }
-        shape.width = width;
-        shape.height = height;
-        *shape
-    };
-    if shape.radii != [0; 4] {
-        apply_corner_shape(window, shape);
-    }
-}
-
-fn forget_corner_shape(window: X11Window) {
-    if let Some(shapes) = CORNER_SHAPES
-        .lock()
-        .expect("CEF corner-shape mutex should not be poisoned")
-        .as_mut()
-    {
-        shapes.remove(&window);
-    }
-}
-
-/// Sets the embed host's bounding and input shapes to `shape`, or removes them when every corner
-/// is square.
-fn apply_corner_shape(window: X11Window, shape: CornerShape) {
-    let (connection, _) = x11_connection();
-    let target = embed_host_for_cef_window(window).unwrap_or(window);
-    if shape.radii == [0; 4] {
-        for kind in [SK::BOUNDING, SK::INPUT] {
-            let _ = connection.shape_mask(SO::SET, kind, target, 0, 0, x11rb::NONE);
-        }
-        return;
-    }
-    let rectangles = rounded_rectangle_bands(shape);
-    for kind in [SK::BOUNDING, SK::INPUT] {
-        let _ = connection.shape_rectangles(
-            SO::SET,
-            kind,
-            ClipOrdering::UNSORTED,
-            target,
-            0,
-            0,
-            &rectangles,
-        );
-    }
-}
-
-/// How far a corner of radius `radius` cuts into pixel row `row`, counted from that corner's edge.
-fn corner_inset(radius: u32, row: u32) -> u32 {
-    if row >= radius {
-        return 0;
-    }
-    let radius = f64::from(radius);
-    let from_centre = radius - (f64::from(row) + 0.5);
-    let reach = (radius * radius - from_centre * from_centre)
-        .max(0.0)
-        .sqrt();
-    (radius - reach).round() as u32
-}
-
-/// `shape`'s rounded rectangle as horizontal bands, one rectangle per run of rows with the same
-/// insets.
-fn rounded_rectangle_bands(shape: CornerShape) -> Vec<Rectangle> {
-    let CornerShape {
-        radii,
-        width,
-        height,
-    } = shape;
-    let limit = width.min(height) / 2;
-    let [top_left, top_right, bottom_right, bottom_left] = radii.map(|radius| radius.min(limit));
-    let insets = |row: u32| {
-        let from_bottom = height - 1 - row;
-        let left = corner_inset(top_left, row).max(corner_inset(bottom_left, from_bottom));
-        let right = corner_inset(top_right, row).max(corner_inset(bottom_right, from_bottom));
-        (left, right)
-    };
-    let mut bands: Vec<Rectangle> = Vec::new();
-    let mut start = 0;
-    while start < height {
-        let current = insets(start);
-        let mut end = start + 1;
-        while end < height && insets(end) == current {
-            end += 1;
-        }
-        let (left, right) = current;
-        let band_width = width.saturating_sub(left + right);
-        if band_width > 0 {
-            bands.push(Rectangle {
-                x: left.min(i16::MAX as u32) as i16,
-                y: start.min(i16::MAX as u32) as i16,
-                width: band_width.min(u16::MAX as u32) as u16,
-                height: (end - start).min(u16::MAX as u32) as u16,
-            });
-        }
-        start = end;
-    }
-    bands
-}
-
-pub(super) fn log_resize_diagnostic(
-    _browser_id: i32,
-    _width: i32,
-    _height: i32,
-    _frame_us: u64,
-    _was_resized_us: u64,
-    _total_us: u64,
-) {
-}
-
-/// A panel slide only needs the page out of sight for its few frames; it comes back without a fade.
-pub(super) fn set_native_view_motion_hidden(
-    native_view: *mut c_void,
-    hidden: bool,
-    _fade_in_seconds: f64,
-) {
-    set_native_view_visible(native_view, !hidden);
-}
-
-/// A child X window cannot be made see-through, and an unmapped one is one Chromium may stop
-/// drawing, so a page is never held out of sight until it paints here (CDXC:CefRuntime 2026-12-03
-/// in cef/shell/page_first_paint.rs).
-pub(super) fn set_native_view_paint_held(_native_view: *mut c_void, _held: bool) -> bool {
-    false
-}
-
-pub(super) fn set_native_view_visible(native_view: *mut c_void, visible: bool) {
-    let Some(window) = x11_window(native_view) else {
-        return;
-    };
-    // Map/unmap mirrors NSView.hidden: the window keeps its geometry and
-    // browser state, it just stops being composited. Neither request moves
-    // keyboard focus; the shared shell's blur() handles focus release.
-    // With an embed host the host is the mapped/unmapped unit so the CEF
-    // window's own mapped state (owned by CefWindowX11) stays untouched.
-    let (connection, _) = x11_connection();
-    let target = embed_host_for_cef_window(window).unwrap_or(window);
-    if visible {
-        let _ = connection.map_window(target);
-    } else {
-        let _ = connection.unmap_window(target);
-    }
-    let _ = connection.flush();
-}
-
-/// Not read on Linux: a Code window switch there waits out its fixed hold.
-pub(super) fn native_view_content_identity(_native_view: *mut c_void) -> u64 {
-    0
-}
-
-pub(super) fn order_native_view_front(native_view: *mut c_void) {
-    let Some(window) = x11_window(native_view) else {
-        return;
-    };
-    // Mirrors the macOS reorder above all current siblings: dropdown CEF
-    // panels are reused across opens while other child windows keep being
-    // created, so showing one must re-assert its top stacking position.
-    let (connection, _) = x11_connection();
-    let target = embed_host_for_cef_window(window).unwrap_or(window);
-    let values = ConfigureWindowAux::new().stack_mode(StackMode::ABOVE);
-    let _ = connection.configure_window(target, &values);
-    let _ = connection.flush();
 }
 
 fn x11_window_net_wm_pid(connection: &RustConnection, window: X11Window) -> Option<u32> {

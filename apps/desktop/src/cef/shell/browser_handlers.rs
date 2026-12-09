@@ -774,10 +774,6 @@ wrap_life_span_handler! {
             };
             let native_view = host_view_key(&host);
             unregister_native_view_browser(native_view);
-            #[cfg(target_os = "linux")]
-            if !is_windowless_view_key(native_view) {
-                platform::browser_native_close_finished(native_view);
-            }
         }
 
         fn on_before_popup(

@@ -31,9 +31,6 @@ mod platform;
 // libcef.so is loaded by full path when CEF starts (the app does not link it).
 #[cfg(target_os = "linux")]
 pub(crate) mod linux_libcef_loader;
-// Pure bookkeeping for the X11 adapter, also compiled into tests on every OS.
-#[cfg(any(target_os = "linux", test))]
-mod linux_x11_lost_scroll;
 
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub use shell::*;

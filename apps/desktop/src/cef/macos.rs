@@ -73,18 +73,6 @@ unsafe extern "C" {
     fn GhostexGpuiCEFRefreshSidebarPointerInside();
 }
 
-pub(super) fn reparent_pane_native_view(
-    view: *mut c_void,
-    parent: *mut c_void,
-    from: *mut c_void,
-) -> bool {
-    unsafe { GhostexGpuiReparentPaneNativeView(view, parent, from) }
-}
-
-pub(super) fn dispose_sidebar_hover_reveal(sidebar: *mut c_void) {
-    unsafe { GhostexGpuiSidebarRevealDispose(sidebar) }
-}
-
 /// Keeps the CEF framework loaded for the lifetime of the CEF runtime.
 pub(super) struct PlatformCefRuntime {
     path: PathBuf,
@@ -252,13 +240,6 @@ pub(super) fn append_platform_command_line_switches(command_line: &mut cef::Comm
     );
 }
 
-pub(super) fn child_window_info(
-    parent_native_view: *mut c_void,
-    bounds: &cef::Rect,
-) -> cef::WindowInfo {
-    cef::WindowInfo::default().set_as_child(parent_native_view.cast(), bounds)
-}
-
 /// The handle a windowless page names as its parent (CEF's own menus and dialogs).
 pub(super) fn parent_window_handle(
     parent_native_view: *mut c_void,
@@ -274,83 +255,6 @@ pub(super) fn prepare_native_view_for_focus(native_view: *mut c_void) {
     unsafe {
         GhostexGpuiCEFPrepareNativeViewForFocus(native_view);
     }
-}
-
-pub(super) fn set_native_view_pinch_zoom_disabled(native_view: *mut c_void, disabled: bool) {
-    unsafe {
-        GhostexGpuiCEFSetNativeViewPinchZoomDisabled(native_view, disabled);
-    }
-}
-
-pub(super) fn set_native_view_frame(
-    native_view: *mut c_void,
-    x: f64,
-    y: f64,
-    width: f64,
-    height: f64,
-    _scale_factor: f32,
-) {
-    // AppKit child views are positioned in points (logical pixels); the
-    // backing scale is AppKit's own concern, so the GPUI scale factor from
-    // the shared shell is intentionally unused here.
-    unsafe {
-        GhostexGpuiCEFSetNativeViewFrame(
-            native_view,
-            x as c_double,
-            y as c_double,
-            width as c_double,
-            height as c_double,
-        );
-    }
-}
-
-pub(super) fn log_resize_diagnostic(
-    browser_id: i32,
-    width: i32,
-    height: i32,
-    frame_us: u64,
-    was_resized_us: u64,
-    total_us: u64,
-) {
-    unsafe {
-        GhostexGpuiCEFLogResizeDiagnostic(
-            browser_id,
-            width,
-            height,
-            frame_us,
-            was_resized_us,
-            total_us,
-        );
-    }
-}
-
-pub(super) fn set_native_view_visible(native_view: *mut c_void, visible: bool) {
-    unsafe {
-        GhostexGpuiCEFSetNativeViewVisible(native_view, visible);
-    }
-}
-
-pub(super) fn set_native_view_motion_hidden(
-    native_view: *mut c_void,
-    hidden: bool,
-    fade_in_seconds: f64,
-) {
-    unsafe {
-        GhostexGpuiCEFSetNativeViewMotionHidden(native_view, hidden, fade_in_seconds);
-    }
-}
-
-/// Makes the page's view see-through (`held`) or opaque again, keeping it shown so Chromium keeps
-/// drawing into it (CDXC:CefRuntime 2026-12-03 in cef/shell/page_first_paint.rs): the same alpha a
-/// panel slide uses, which `CefBrowser` keeps from lifting the other's hold.
-pub(super) fn set_native_view_paint_held(native_view: *mut c_void, held: bool) -> bool {
-    if native_view.is_null() {
-        return false;
-    }
-    unsafe {
-        GhostexGpuiCEFSetNativeViewMotionHidden(native_view, held, 0.0);
-    }
-    true
 }
 
 pub(super) fn focus_native_view(native_view: *mut c_void) -> bool {
@@ -379,25 +283,6 @@ pub(super) fn refresh_sidebar_pointer_inside() {
 
 pub(super) fn native_view_owns_first_responder(native_view: *mut c_void) -> bool {
     unsafe { GhostexGpuiCEFNativeViewOwnsFirstResponder(native_view) }
-}
-
-pub(super) fn order_native_view_front(native_view: *mut c_void) {
-    unsafe {
-        GhostexGpuiCEFOrderNativeViewFront(native_view);
-    }
-}
-
-pub(super) fn native_view_content_identity(native_view: *mut c_void) -> u64 {
-    if native_view.is_null() {
-        return 0;
-    }
-    unsafe { GhostexGpuiCEFNativeViewContentIdentity(native_view) }
-}
-
-/// Takes the browser's own reference to CEF's child view (CDXC:CefRuntime 2026-11-13 WHY in
-/// GpuiCefAppKitHooks.m); null when there is no view. `release_native_view` gives it back.
-pub(super) fn retain_native_view(native_view: *mut c_void) -> *mut c_void {
-    unsafe { GhostexGpuiCEFRetainNativeView(native_view) }
 }
 
 /// Hides and removes CEF's child view from its window while keeping the retained reference alive

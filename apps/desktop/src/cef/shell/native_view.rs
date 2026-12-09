@@ -5,104 +5,6 @@
 // docs/2026-08-22/repo-restructure/SPLITS.md C4.
 use super::*;
 
-#[cfg(target_os = "linux")]
-thread_local! {
-    static POINTER_FOCUS_HANDLERS: RefCell<HashMap<usize, StdRc<dyn Fn()>>> = RefCell::new(HashMap::new());
-}
-
-#[cfg(target_os = "linux")]
-pub(crate) fn receive_native_pointer_focus(native_view: *mut c_void) {
-    let browser = CEF_BROWSERS_BY_NATIVE_VIEW
-        .with(|browsers| browsers.borrow().get(&(native_view as usize)).cloned());
-    let Some(browser) = browser else {
-        return;
-    };
-    set_active_cef_native_view(native_view as usize);
-    if let Some(host) = browser.host() {
-        host.set_focus(1);
-    }
-    let handler = POINTER_FOCUS_HANDLERS
-        .with(|handlers| handlers.borrow().get(&(native_view as usize)).cloned());
-    if let Some(handler) = handler {
-        handler();
-    }
-}
-
-/// Delivers a wheel scroll to the browser shown in `native_view` at view coordinates `x`, `y`
-/// (the X11 adapter's lost-scroll delivery, CDXC:PlatformSupport 2026-10-27 in
-/// cef/linux_x11_lost_scroll.rs).
-#[cfg(target_os = "linux")]
-pub(crate) fn send_native_view_mouse_wheel(
-    native_view: *mut c_void,
-    x: i32,
-    y: i32,
-    modifiers: u32,
-    delta_x: i32,
-    delta_y: i32,
-) {
-    let browser = CEF_BROWSERS_BY_NATIVE_VIEW
-        .with(|browsers| browsers.borrow().get(&(native_view as usize)).cloned());
-    if let Some(host) = browser.and_then(|browser| browser.host()) {
-        host.send_mouse_wheel_event(Some(&cef::MouseEvent { x, y, modifiers }), delta_x, delta_y);
-    }
-}
-
-#[cfg(target_os = "linux")]
-thread_local! {
-    static NATIVE_PARENT_BY_GPUI_WINDOW: RefCell<HashMap<gpui::WindowId, usize>> = RefCell::new(HashMap::new());
-}
-
-/// Records the X11 window that CEF children of `window_id` are parented on, so
-/// `detach_native_views_of_closing_window` can find them once GPUI no longer can.
-#[cfg(target_os = "linux")]
-pub(crate) fn note_gpui_window_native_parent(window_id: gpui::WindowId, native_view: *mut c_void) {
-    NATIVE_PARENT_BY_GPUI_WINDOW.with(|parents| {
-        parents.borrow_mut().insert(window_id, native_view as usize);
-    });
-}
-
-/// The GPUI window whose X11 window is `native_parent` (the parent CEF children were placed on).
-#[cfg(target_os = "linux")]
-pub(crate) fn gpui_window_of_native_parent(native_parent: usize) -> Option<gpui::WindowId> {
-    NATIVE_PARENT_BY_GPUI_WINDOW.with(|parents| {
-        parents
-            .borrow()
-            .iter()
-            .find_map(|(window, parent)| (*parent == native_parent).then_some(*window))
-    })
-}
-
-/// CDXC:CefRuntime 2026-09-30 WHY:
-/// GPUI destroys a removed window's X11 window (and with it every embed host and Chromium child inside it) before it releases the window's entities, so `CefBrowser::drop` detaches the embed host too late: opening Settings on Linux dropped the React modal window while Chromium's GPU process was still creating that page's surface, and ANGLE's WindowSurfaceGLX crashed on the vanished window. GPUI's `on_window_closed` observers run while the X11 window still exists, so the embed hosts leave it there and the browser then closes through the same path as a browser dropped from a live window.
-#[cfg(target_os = "linux")]
-pub(crate) fn detach_native_views_of_closing_window(window_id: gpui::WindowId) {
-    let parent =
-        NATIVE_PARENT_BY_GPUI_WINDOW.with(|parents| parents.borrow_mut().remove(&window_id));
-    if let Some(parent) = parent {
-        platform::detach_native_views_from_parent(parent as *mut c_void);
-    }
-}
-
-/// CDXC:CefRuntime 2026-11-19 WHY:
-/// Quitting skips the `on_window_closed` detach above: GPUI's `App::shutdown` drops every remaining window (destroying its X11 window and every embed host and Chromium child inside it) without calling the window-closed observers, and the browsers close only afterwards. On 2026-11-19 a Linux quit that way left Chromium's GPU process recreating a page's output surface on a vanished window; ANGLE's WindowSurfaceGLX read the null visual of the failed XGetWindowAttributes and the GPU helper crashed (SIGSEGV, a desktop crash notice) as the app was closing. Quit observers run before GPUI drops the windows, so every embed host leaves its GPUI window there, as it does when one window closes.
-#[cfg(target_os = "linux")]
-pub(crate) fn register_linux_quit_detach(cx: &gpui::App) {
-    cx.on_app_quit(|_| {
-        let parents: Vec<usize> = NATIVE_PARENT_BY_GPUI_WINDOW.with(|parents| {
-            parents
-                .borrow_mut()
-                .drain()
-                .map(|(_, parent)| parent)
-                .collect()
-        });
-        for parent in parents {
-            platform::detach_native_views_from_parent(parent as *mut c_void);
-        }
-        async {}
-    })
-    .detach();
-}
-
 thread_local! {
     /// What each page does when Chromium tells it the page took focus (`on_got_focus`), by native
     /// view. Only Windows calls these (`receive_native_page_focus`).
@@ -159,39 +61,6 @@ pub(crate) fn receive_native_page_pointer_down(native_view: *mut c_void) {
 pub(crate) fn remove_page_pointer_down_handler(native_view: *mut c_void) {
     PAGE_POINTER_DOWN_HANDLERS
         .with(|handlers| handlers.borrow_mut().remove(&(native_view as usize)));
-}
-
-impl CefBrowser {
-    /// Runs `handler` on every real press in this page (macOS only; Linux reports presses through
-    /// `on_native_pointer_focus` and popup_dismissal::PagePointerPress).
-    pub(crate) fn on_native_page_pointer_down(&self, handler: StdRc<dyn Fn()>) {
-        if let Some(native_view) = self.native_view() {
-            PAGE_POINTER_DOWN_HANDLERS
-                .with(|handlers| handlers.borrow_mut().insert(native_view as usize, handler));
-        }
-    }
-
-    pub(crate) fn on_native_page_focus(&self, handler: StdRc<dyn Fn()>) {
-        if let Some(native_view) = self.native_view() {
-            PAGE_FOCUS_HANDLERS
-                .with(|handlers| handlers.borrow_mut().insert(native_view as usize, handler));
-        }
-    }
-}
-
-#[cfg(target_os = "linux")]
-pub(crate) fn remove_pointer_focus_handler(native_view: *mut c_void) {
-    POINTER_FOCUS_HANDLERS.with(|handlers| handlers.borrow_mut().remove(&(native_view as usize)));
-}
-
-#[cfg(target_os = "linux")]
-impl CefBrowser {
-    pub(crate) fn on_native_pointer_focus(&self, handler: StdRc<dyn Fn()>) {
-        if let Some(native_view) = self.native_view() {
-            POINTER_FOCUS_HANDLERS
-                .with(|handlers| handlers.borrow_mut().insert(native_view as usize, handler));
-        }
-    }
 }
 
 impl CefBrowser {
@@ -544,21 +413,4 @@ pub(crate) fn log_native_mouse_down(
 
 pub(crate) fn clear_active_native_view_registry() {
     clear_active_native_view();
-}
-
-/// Moves every page whose native view sits in the Ghostex window `from` (its native parent) into
-/// `to`, still running: the side panel's own window hands its pages back to the main window before
-/// it closes (app/side_panel_window/), because closing a window takes its child views with it on
-/// Windows. The next frame of `to` places and shows the pages it draws.
-pub(crate) fn move_native_views_between_windows(from: *mut c_void, to: *mut c_void) {
-    if from.is_null() || to.is_null() || from == to {
-        return;
-    }
-    let views: Vec<usize> =
-        CEF_BROWSERS_BY_NATIVE_VIEW.with(|browsers| browsers.borrow().keys().copied().collect());
-    for view in views {
-        if !is_windowless_view_key(view as *mut c_void) {
-            platform::reparent_pane_native_view(view as *mut c_void, to, from);
-        }
-    }
 }

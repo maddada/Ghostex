@@ -101,13 +101,6 @@ impl DockedDevTools {
         Some((browser, view))
     }
 
-    /// Where GPUI last placed DevTools, while it is open.
-    pub(crate) fn bounds(&self) -> Option<Bounds<Pixels>> {
-        self.is_open()
-            .then(|| self.last_bounds.get().map(|(bounds, _)| bounds))
-            .flatten()
-    }
-
     /// Opens DevTools beside `page`, inspecting the element at `inspect_at` when given. Returns
     /// false when DevTools could not be made beside the page, so the caller opens the window
     /// instead.
