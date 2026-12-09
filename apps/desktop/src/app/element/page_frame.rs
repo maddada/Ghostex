@@ -1,0 +1,725 @@
+//! Draws a windowless page's frames and hands it the input GPUI sees, for every element that shows
+//! a page: the app's pages (cef_surface.rs) and chat extension slots (offscreen_page.rs).
+//!
+//! The owner keeps a `SharedPageFrame` beside its browser, points it at the page
+//! (`PageFrame::set_target`), and from its element's paint calls `paint_page_frame` with the
+//! element's hitbox and focus handle. Keys come from the focused element's own key listeners
+//! (`page_key_down` / `page_key_up`), and file drops from the system through `page_file_drops` on
+//! the element's div.
+//!
+//! CDXC:Browser 2026-12-09 WHY:
+//! CPU frames go into a dynamic texture updated by dirty rect where the platform has one (Metal); elsewhere (Linux wgpu, Windows) each new frame is a `RenderImage` and the previous one leaves the sprite atlas. A texture updated while a frame is drawing shows on the next one, so the element asks for one more frame after an upload. GPU frames draw themselves (`GpuPageFrame::paint`). A frame whose size is not the element's yet (a resize in flight) draws at its own size from the top-left corner instead of stretching.
+//! SEE-ALSO: cef/shell/offscreen/ (the slot, render handler and input), docs/2026-12-09/chat-extensions/WINDOWLESS.md.
+
+use crate::cef::{
+    self, CpuPageFrame, FrameRect, FrameUpdate, GpuPageFrame, OffscreenMouseButton,
+    OffscreenPageInput, OffscreenView,
+};
+use gpui::{
+    App, Bounds, Corners, CursorStyle, DevicePixels, DispatchPhase, DynamicTexture, ExternalPaths,
+    FocusHandle, Hitbox, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, Point, RenderImage, ScrollDelta, ScrollEvent, UTF16Selection, Window,
+    point, px, size,
+};
+use std::cell::RefCell;
+use std::ops::Range;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// A page the element talks to: its browser and what it shares with the render handler.
+#[derive(Clone)]
+pub(crate) struct PageTarget {
+    browser: ::cef::Browser,
+    view: Arc<OffscreenView>,
+}
+
+impl PageTarget {
+    pub(crate) fn new(browser: ::cef::Browser, view: Arc<OffscreenView>) -> Self {
+        Self { browser, view }
+    }
+
+    pub(crate) fn view(&self) -> &Arc<OffscreenView> {
+        &self.view
+    }
+}
+
+impl OffscreenPageInput for PageTarget {
+    fn page_browser(&self) -> Option<::cef::Browser> {
+        Some(self.browser.clone())
+    }
+}
+
+/// What is on screen for the page.
+enum Picture {
+    Texture {
+        texture: DynamicTexture,
+        width: u32,
+        height: u32,
+    },
+    Image {
+        image: Arc<RenderImage>,
+        width: u32,
+        height: u32,
+    },
+    Gpu(Arc<dyn GpuPageFrame>),
+}
+
+impl Picture {
+    fn size(&self) -> (u32, u32) {
+        match self {
+            Picture::Texture { width, height, .. } | Picture::Image { width, height, .. } => {
+                (*width, *height)
+            }
+            Picture::Gpu(frame) => frame.size(),
+        }
+    }
+}
+
+/// Set once creating a dynamic texture failed: this platform has no CPU dynamic textures.
+static NO_DYNAMIC_TEXTURES: AtomicBool = AtomicBool::new(false);
+
+thread_local! {
+    /// Textures of pictures dropped outside a paint, removed by the next paint (removing one needs
+    /// a `Window`, though textures are not tied to one).
+    static RETIRED_TEXTURES: RefCell<Vec<DynamicTexture>> = const { RefCell::new(Vec::new()) };
+}
+
+/// One page's element state between frames.
+#[derive(Default)]
+pub(crate) struct PageFrame {
+    target: Option<PageTarget>,
+    /// Where the page was drawn last, in window coordinates.
+    bounds: Bounds<Pixels>,
+    picture: Option<Picture>,
+    pressed: Option<OffscreenMouseButton>,
+    click_count: i32,
+    hovered: bool,
+    /// What the page was last told about keyboard focus.
+    focused: bool,
+    /// An input method's text being composed.
+    composing: Option<String>,
+    /// Files from the system over the page: where they were last.
+    file_drag: Option<Point<Pixels>>,
+}
+
+pub(crate) type SharedPageFrame = Rc<RefCell<PageFrame>>;
+
+impl PageFrame {
+    pub(crate) fn shared() -> SharedPageFrame {
+        Rc::new(RefCell::new(Self::default()))
+    }
+
+    /// The page this element draws; a new page starts from a blank picture.
+    pub(crate) fn set_target(&mut self, target: Option<PageTarget>) {
+        let same = match (&self.target, &target) {
+            (Some(old), Some(new)) => Arc::ptr_eq(&old.view, &new.view),
+            (None, None) => true,
+            _ => false,
+        };
+        if same {
+            return;
+        }
+        self.target = target;
+        self.retire_picture();
+        self.pressed = None;
+        self.hovered = false;
+        self.focused = false;
+        self.composing = None;
+        self.file_drag = None;
+    }
+
+    pub(crate) fn target(&self) -> Option<&PageTarget> {
+        self.target.as_ref()
+    }
+
+    /// Drops the picture (the page went off screen for good, or the element is going away).
+    pub(crate) fn retire_picture(&mut self) {
+        match self.picture.take() {
+            Some(Picture::Texture { texture, .. }) => {
+                RETIRED_TEXTURES.with(|retired| retired.borrow_mut().push(texture));
+            }
+            Some(Picture::Image { image, .. }) => retire_image(image),
+            Some(Picture::Gpu(_)) | None => {}
+        }
+    }
+
+    /// Tells the page whether it has the keyboard, when that changed.
+    pub(crate) fn sync_focus(&mut self, focused: bool) {
+        if self.focused == focused {
+            return;
+        }
+        self.focused = focused;
+        if let Some(target) = self.target.as_ref() {
+            if !focused && self.composing.take().is_some() {
+                target.ime_finish();
+            }
+            target.set_focus(focused);
+        }
+    }
+
+    /// Takes the newest frame from the page's slot into the picture. True when something was
+    /// uploaded that shows only on the next drawn frame.
+    fn upload(&mut self, window: &mut Window) -> bool {
+        let Some(target) = self.target.as_ref() else {
+            return false;
+        };
+        let frames = target.view.frames().clone();
+        frames.woken_seen();
+        let whole = !matches!(self.picture, Some(Picture::Texture { .. }));
+        match frames.take(whole) {
+            None => false,
+            Some(FrameUpdate::Gpu(frame)) => {
+                self.retire_picture();
+                self.picture = Some(Picture::Gpu(frame));
+                false
+            }
+            Some(FrameUpdate::Cpu { frame, dirty }) => self.upload_cpu(frame, dirty, window),
+        }
+    }
+
+    fn upload_cpu(
+        &mut self,
+        frame: CpuPageFrame,
+        dirty: Option<Vec<FrameRect>>,
+        window: &mut Window,
+    ) -> bool {
+        let stride = frame.width * 4;
+        if let Some(Picture::Texture {
+            texture,
+            width,
+            height,
+        }) = self.picture.as_ref()
+            && (*width, *height) == (frame.width, frame.height)
+        {
+            let texture = *texture;
+            let rects = dirty.unwrap_or_else(|| {
+                vec![FrameRect {
+                    x: 0,
+                    y: 0,
+                    width: frame.width,
+                    height: frame.height,
+                }]
+            });
+            let mut uploaded = false;
+            for rect in rects {
+                if rect.width == 0 || rect.height == 0 {
+                    continue;
+                }
+                let start = (rect.y * stride + rect.x * 4) as usize;
+                let region = Bounds::new(
+                    point(DevicePixels(rect.x as i32), DevicePixels(rect.y as i32)),
+                    size(
+                        DevicePixels(rect.width as i32),
+                        DevicePixels(rect.height as i32),
+                    ),
+                );
+                match window.update_dynamic_texture(texture, region, &frame.bgra[start..], stride) {
+                    Ok(()) => uploaded = true,
+                    // The platform still holds earlier uploads; take the whole frame next time.
+                    Err(_) => {
+                        self.retire_picture();
+                        return true;
+                    }
+                }
+            }
+            return uploaded;
+        }
+        self.retire_picture();
+        if !NO_DYNAMIC_TEXTURES.load(Ordering::Relaxed) {
+            let texture_size = size(
+                DevicePixels(frame.width as i32),
+                DevicePixels(frame.height as i32),
+            );
+            match window.create_dynamic_texture(texture_size, &frame.bgra, stride) {
+                Ok(texture) => {
+                    self.picture = Some(Picture::Texture {
+                        texture,
+                        width: frame.width,
+                        height: frame.height,
+                    });
+                    return true;
+                }
+                Err(_) => NO_DYNAMIC_TEXTURES.store(true, Ordering::Relaxed),
+            }
+        }
+        // RenderImage holds BGRA, which is what CEF paints.
+        if let Some(buffer) =
+            image::RgbaImage::from_raw(frame.width, frame.height, frame.bgra.to_vec())
+        {
+            self.picture = Some(Picture::Image {
+                image: Arc::new(RenderImage::new(vec![image::Frame::new(buffer)])),
+                width: frame.width,
+                height: frame.height,
+            });
+        }
+        false
+    }
+}
+
+impl Drop for PageFrame {
+    fn drop(&mut self) {
+        self.retire_picture();
+    }
+}
+
+thread_local! {
+    static RETIRED_IMAGES: RefCell<Vec<Arc<RenderImage>>> = const { RefCell::new(Vec::new()) };
+}
+
+fn retire_image(image: Arc<RenderImage>) {
+    RETIRED_IMAGES.with(|retired| retired.borrow_mut().push(image));
+}
+
+/// Removes pictures dropped since the last paint.
+fn sweep_retired(window: &mut Window, cx: &mut App) {
+    for texture in RETIRED_TEXTURES.with(|retired| std::mem::take(&mut *retired.borrow_mut())) {
+        window.remove_dynamic_texture(texture);
+    }
+    for image in RETIRED_IMAGES.with(|retired| std::mem::take(&mut *retired.borrow_mut())) {
+        cx.drop_image(image, Some(window));
+    }
+}
+
+/// What the owner of a page element hears from it.
+#[derive(Clone, Default)]
+pub(crate) struct PageFrameHooks {
+    /// A button went down on the page (after it took focus).
+    pub(crate) on_press: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
+}
+
+/// Draws the page's latest frame into `bounds` and hands it the pointer, its cursor and the
+/// input method. Call from the element's paint.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn paint_page_frame(
+    frame: &SharedPageFrame,
+    bounds: Bounds<Pixels>,
+    hitbox: &Hitbox,
+    corner_radii: Corners<Pixels>,
+    focus: &FocusHandle,
+    hooks: PageFrameHooks,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    sweep_retired(window, cx);
+    let focused = focus.is_focused(window);
+    let (target, cursor, needs_frame) = {
+        let mut state = frame.borrow_mut();
+        state.bounds = bounds;
+        state.sync_focus(focused);
+        if state.file_drag.is_some() && !cx.has_active_drag() {
+            state.file_drag = None;
+            if let Some(target) = state.target.as_ref() {
+                target.file_drag_leave();
+            }
+        }
+        let needs_frame = state.upload(window);
+        (
+            state.target.clone(),
+            state
+                .target
+                .as_ref()
+                .map_or(CursorStyle::Arrow, |target| target.view.cursor()),
+            needs_frame,
+        )
+    };
+    if needs_frame {
+        window.request_animation_frame();
+    }
+    paint_picture(frame, bounds, corner_radii, window);
+    let Some(target) = target else {
+        return;
+    };
+    window.set_cursor_style(cursor, hitbox);
+    window.handle_input(
+        focus,
+        PageInputHandler {
+            frame: frame.clone(),
+        },
+        cx,
+    );
+    register_pointer(frame, target, bounds, hitbox, focus, hooks, window);
+}
+
+fn paint_picture(
+    frame: &SharedPageFrame,
+    bounds: Bounds<Pixels>,
+    corner_radii: Corners<Pixels>,
+    window: &mut Window,
+) {
+    let state = frame.borrow();
+    let Some(picture) = state.picture.as_ref() else {
+        return;
+    };
+    let scale = window.scale_factor();
+    let (width, height) = picture.size();
+    let frame_size = size(px(width as f32 / scale), px(height as f32 / scale));
+    // A frame for an older size draws at its own size; a matching one fills the element exactly.
+    let close = (frame_size.width - bounds.size.width).abs() < px(1.0)
+        && (frame_size.height - bounds.size.height).abs() < px(1.0);
+    let (draw_bounds, corners) = if close {
+        (bounds, corner_radii)
+    } else {
+        (Bounds::new(bounds.origin, frame_size), Corners::default())
+    };
+    window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
+        let painted = match picture {
+            Picture::Texture { texture, .. } => {
+                window.paint_dynamic_texture_with_corners(draw_bounds, *texture, corners)
+            }
+            Picture::Image { image, .. } => {
+                window.paint_image(draw_bounds, draw_bounds, corners, image.clone(), 0, false)
+            }
+            Picture::Gpu(gpu) => gpu.paint(window, draw_bounds, corners),
+        };
+        if let Err(error) = painted {
+            log::debug!("windowless page: frame not drawn: {error:#}");
+        }
+    });
+}
+
+/// The page's own coordinates (DIPs from its top-left corner) for a window position.
+fn page_point(bounds: Bounds<Pixels>, position: Point<Pixels>) -> (i32, i32) {
+    (
+        (position.x - bounds.origin.x).as_f32().round() as i32,
+        (position.y - bounds.origin.y).as_f32().round() as i32,
+    )
+}
+
+fn offscreen_button(button: MouseButton) -> Option<OffscreenMouseButton> {
+    match button {
+        MouseButton::Left => Some(OffscreenMouseButton::Left),
+        MouseButton::Middle => Some(OffscreenMouseButton::Middle),
+        MouseButton::Right => Some(OffscreenMouseButton::Right),
+        MouseButton::Navigate(_) => None,
+    }
+}
+
+fn register_pointer(
+    frame: &SharedPageFrame,
+    target: PageTarget,
+    bounds: Bounds<Pixels>,
+    hitbox: &Hitbox,
+    focus: &FocusHandle,
+    hooks: PageFrameHooks,
+    window: &mut Window,
+) {
+    {
+        let frame = frame.clone();
+        let target = target.clone();
+        let hitbox = hitbox.clone();
+        window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+            if phase != DispatchPhase::Bubble {
+                return;
+            }
+            let hovered = hitbox.is_hovered(window);
+            let mut state = frame.borrow_mut();
+            let (x, y) = page_point(bounds, event.position);
+            let modifiers = cef::offscreen_modifiers(&event.modifiers, state.pressed);
+            if target.view.with_drag(|drag| drag.is_some()) {
+                // A drag the page started: the page is its own drop target until the button
+                // comes up.
+                target.page_drag_move(&target.view, x, y, modifiers);
+                return;
+            }
+            // Files from the system are being dragged (handled by `page_file_drops`).
+            if state.file_drag.is_some() || (cx.has_active_drag() && state.pressed.is_none()) {
+                return;
+            }
+            if hovered || state.pressed.is_some() {
+                target.mouse_move(x, y, modifiers, false);
+            } else if state.hovered {
+                target.mouse_move(x, y, modifiers, true);
+            }
+            state.hovered = hovered;
+        });
+    }
+    {
+        let frame = frame.clone();
+        let target = target.clone();
+        let hitbox = hitbox.clone();
+        let focus = focus.clone();
+        window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+            if phase != DispatchPhase::Bubble || !hitbox.is_hovered(window) {
+                return;
+            }
+            let Some(button) = offscreen_button(event.button) else {
+                return;
+            };
+            // A click focuses the page, as in a browser.
+            window.focus(&focus, cx);
+            {
+                let mut state = frame.borrow_mut();
+                state.sync_focus(true);
+                let (x, y) = page_point(bounds, event.position);
+                let modifiers = cef::offscreen_modifiers(&event.modifiers, None);
+                target.mouse_click(x, y, button, false, event.click_count as i32, modifiers);
+                state.pressed = Some(button);
+                state.click_count = event.click_count as i32;
+            }
+            if let Some(on_press) = hooks.on_press.as_ref() {
+                on_press(window, cx);
+            }
+            cx.stop_propagation();
+        });
+    }
+    {
+        let frame = frame.clone();
+        let target = target.clone();
+        window.on_mouse_event(move |event: &MouseUpEvent, phase, _, _| {
+            if phase != DispatchPhase::Bubble {
+                return;
+            }
+            let Some(button) = offscreen_button(event.button) else {
+                return;
+            };
+            let mut state = frame.borrow_mut();
+            if state.pressed != Some(button) {
+                return;
+            }
+            state.pressed = None;
+            let (x, y) = page_point(bounds, event.position);
+            let modifiers = cef::offscreen_modifiers(&event.modifiers, None);
+            if target.view.with_drag(|drag| drag.is_some()) {
+                target.page_drag_end(&target.view, x, y, modifiers);
+                return;
+            }
+            target.mouse_click(x, y, button, true, state.click_count, modifiers);
+        });
+    }
+    {
+        let hitbox = hitbox.clone();
+        window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+            if phase != DispatchPhase::Bubble || !hitbox.should_handle_scroll(window) {
+                return;
+            }
+            let (x, y) = page_point(bounds, event.position);
+            let modifiers = cef::offscreen_modifiers(&event.modifiers, None);
+            // A trackpad's pixel deltas scroll by exactly that; a wheel's lines by 40 DIPs each,
+            // Chromium's own step.
+            let (delta, precise) = match event.delta {
+                ScrollDelta::Pixels(delta) => (delta, true),
+                ScrollDelta::Lines(_) => (event.delta.pixel_delta(px(40.0)), false),
+            };
+            target.mouse_wheel(
+                x,
+                y,
+                delta.x.as_f32().round() as i32,
+                delta.y.as_f32().round() as i32,
+                modifiers,
+                precise,
+            );
+            cx.stop_propagation();
+        });
+    }
+}
+
+/// A key went down while the page's element has focus. Returns whether the page took it (stop
+/// propagation then); Ghostex's own shortcuts already ran as key bindings before this.
+pub(crate) fn page_key_down(frame: &SharedPageFrame, event: &KeyDownEvent) -> bool {
+    let state = frame.borrow();
+    let Some(target) = state.target.as_ref() else {
+        return false;
+    };
+    // macOS: Blink reads no Command shortcuts from key events; edit commands run on the frame.
+    if let Some(command) = cef::offscreen_edit_command(&event.keystroke) {
+        target.edit_command(command);
+        return true;
+    }
+    for key in cef::offscreen_key_events(&event.keystroke, true) {
+        target.key(&key);
+    }
+    // Command (Super elsewhere) chords not bound by Ghostex still reach the window's menus.
+    !event.keystroke.modifiers.platform
+}
+
+pub(crate) fn page_key_up(frame: &SharedPageFrame, event: &KeyUpEvent) {
+    let state = frame.borrow();
+    if let Some(target) = state.target.as_ref() {
+        for key in cef::offscreen_key_events(&event.keystroke, false) {
+            target.key(&key);
+        }
+    }
+}
+
+/// Lets files dragged in from the system drop on the page (CEF's drag target).
+pub(crate) fn page_file_drops<E>(element: E, frame: &SharedPageFrame) -> E
+where
+    E: gpui::InteractiveElement,
+{
+    let moved = frame.clone();
+    let dropped = frame.clone();
+    element
+        .on_drag_move::<ExternalPaths>(move |event, _, cx| {
+            let position = event.event.position;
+            let inside = event.bounds.contains(&position);
+            let mut state = moved.borrow_mut();
+            let bounds = state.bounds;
+            let entered = state.file_drag.is_some();
+            let Some(target) = state.target.clone() else {
+                return;
+            };
+            let (x, y) = page_point(bounds, position);
+            let modifiers = cef::offscreen_modifiers(&event.event.modifiers, None);
+            match (entered, inside) {
+                (false, true) => {
+                    target.file_drag_enter(event.drag(cx).paths(), x, y, modifiers);
+                    target.file_drag_over(x, y, modifiers);
+                    state.file_drag = Some(position);
+                }
+                (true, true) => {
+                    target.file_drag_over(x, y, modifiers);
+                    state.file_drag = Some(position);
+                }
+                (true, false) => {
+                    target.file_drag_leave();
+                    state.file_drag = None;
+                }
+                (false, false) => {}
+            }
+        })
+        .on_drop::<ExternalPaths>(move |_, _, _| {
+            let mut state = dropped.borrow_mut();
+            let bounds = state.bounds;
+            let (Some(position), Some(target)) = (state.file_drag.take(), state.target.clone())
+            else {
+                return;
+            };
+            let (x, y) = page_point(bounds, position);
+            target.file_drag_drop(x, y, 0);
+        })
+}
+
+/// The page's side of the platform's text input: what an input method composes goes to the page
+/// as a composition, what it commits as text. Positions come from the page's IME boxes.
+struct PageInputHandler {
+    frame: SharedPageFrame,
+}
+
+impl PageInputHandler {
+    fn composing_len(&self) -> usize {
+        self.frame
+            .borrow()
+            .composing
+            .as_ref()
+            .map_or(0, |text| text.encode_utf16().count())
+    }
+}
+
+impl gpui::InputHandler for PageInputHandler {
+    fn selected_text_range(
+        &mut self,
+        _ignore_disabled_input: bool,
+        _window: &mut Window,
+        _cx: &mut App,
+    ) -> Option<UTF16Selection> {
+        let end = self.composing_len();
+        Some(UTF16Selection {
+            range: end..end,
+            reversed: false,
+        })
+    }
+
+    fn marked_text_range(&mut self, _window: &mut Window, _cx: &mut App) -> Option<Range<usize>> {
+        let state = self.frame.borrow();
+        state
+            .composing
+            .as_ref()
+            .map(|text| 0..text.encode_utf16().count())
+    }
+
+    fn text_for_range(
+        &mut self,
+        range_utf16: Range<usize>,
+        adjusted_range: &mut Option<Range<usize>>,
+        _window: &mut Window,
+        _cx: &mut App,
+    ) -> Option<String> {
+        let state = self.frame.borrow();
+        let units: Vec<u16> = state.composing.as_ref()?.encode_utf16().collect();
+        let start = range_utf16.start.min(units.len());
+        let end = range_utf16.end.clamp(start, units.len());
+        *adjusted_range = Some(start..end);
+        String::from_utf16(&units[start..end]).ok()
+    }
+
+    fn replace_text_in_range(
+        &mut self,
+        _replacement_range: Option<Range<usize>>,
+        text: &str,
+        _window: &mut Window,
+        _cx: &mut App,
+    ) {
+        let mut state = self.frame.borrow_mut();
+        state.composing = None;
+        if let Some(target) = state.target.as_ref() {
+            target.ime_commit(text);
+        }
+    }
+
+    fn replace_and_mark_text_in_range(
+        &mut self,
+        _range_utf16: Option<Range<usize>>,
+        new_text: &str,
+        new_selected_range: Option<Range<usize>>,
+        _window: &mut Window,
+        _cx: &mut App,
+    ) {
+        let mut state = self.frame.borrow_mut();
+        let Some(target) = state.target.clone() else {
+            return;
+        };
+        if new_text.is_empty() {
+            state.composing = None;
+            target.ime_cancel();
+        } else {
+            state.composing = Some(new_text.to_string());
+            target.ime_set_composition(new_text, new_selected_range);
+        }
+    }
+
+    fn unmark_text(&mut self, _window: &mut Window, _cx: &mut App) {
+        let mut state = self.frame.borrow_mut();
+        if state.composing.take().is_some()
+            && let Some(target) = state.target.as_ref()
+        {
+            target.ime_finish();
+        }
+    }
+
+    /// Where the candidate window goes: the composed character's box on the page, else the caret.
+    fn bounds_for_range(
+        &mut self,
+        range_utf16: Range<usize>,
+        _window: &mut Window,
+        _cx: &mut App,
+    ) -> Option<Bounds<Pixels>> {
+        let state = self.frame.borrow();
+        let target = state.target.as_ref()?;
+        let ime = target.view.ime();
+        let rect = ime
+            .character_bounds
+            .get(range_utf16.start)
+            .or_else(|| ime.character_bounds.last())
+            .or(ime.selection_bounds.as_ref())
+            .cloned()?;
+        let origin = state.bounds.origin;
+        Some(Bounds::new(
+            point(origin.x + px(rect.x as f32), origin.y + px(rect.y as f32)),
+            size(px(rect.width.max(1) as f32), px(rect.height.max(1) as f32)),
+        ))
+    }
+
+    fn character_index_for_point(
+        &mut self,
+        _point: Point<Pixels>,
+        _window: &mut Window,
+        _cx: &mut App,
+    ) -> Option<usize> {
+        None
+    }
+
+    fn prefers_ime_for_printable_keys(&mut self, _window: &mut Window, _cx: &mut App) -> bool {
+        true
+    }
+}
