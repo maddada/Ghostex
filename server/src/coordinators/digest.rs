@@ -593,9 +593,27 @@ pub fn peek_thread_published_any_page(thread: &SessionKey) -> bool {
     })
 }
 
-/// True when the worker already updated the user's Statuses Inbox this turn (called `item done`,
-/// posted a `StatusNote`, or published a status Live page) so the Stop guard should neither force
-/// an extra worker turn nor wrap the final reply into a duplicate fallback status page.
+/// Question Live page ids the worker published directly this turn (still inside `SELF_ACTION_TTL`).
+pub fn peek_thread_published_question_page_ids(thread: &SessionKey) -> Vec<String> {
+    let map = self_actions_map()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    map.get(thread)
+        .filter(|entry| Instant::now().duration_since(entry.updated_at) < SELF_ACTION_TTL)
+        .map(|entry| {
+            entry
+                .question_pages
+                .iter()
+                .map(|(id, _, _)| id.clone())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// True when the worker already updated the user's Inbox this turn (called `item done`, posted a
+/// `StatusNote`, or published any status or question Live page) so the Stop guard should neither
+/// force an extra worker turn nor wrap the final reply into a duplicate fallback status page
+/// (CDXC:Coordinators 2026-12-09 in stop_guard.rs).
 pub fn peek_thread_handled_status(thread: &SessionKey) -> bool {
     let map = self_actions_map()
         .lock()
@@ -604,6 +622,7 @@ pub fn peek_thread_handled_status(thread: &SessionKey) -> bool {
         Instant::now().duration_since(entry.updated_at) < SELF_ACTION_TTL
             && (entry.item_done_ref.is_some()
                 || !entry.status_pages.is_empty()
+                || !entry.question_pages.is_empty()
                 || !entry.status_notes.is_empty())
     })
 }
