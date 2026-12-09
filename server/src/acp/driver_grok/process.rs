@@ -27,6 +27,7 @@ pub(super) fn spawn_and_initialize_grok(
     parsed: &HostArgs,
     launch_mode: GrokLaunchMode,
     resume_session_id: Option<&str>,
+    fork: bool,
     cwd: &str,
     spool_session_id: &str,
     record_target: Option<&crate::acp::child_lifetime::ChildRecordTarget>,
@@ -238,6 +239,19 @@ pub(super) fn spawn_and_initialize_grok(
         }
     }
 
+    // A fork (side chat or Fork) copies the conversation first and opens the copy.
+    let forked_id = match resume_session_id.filter(|id| fork && !id.trim().is_empty()) {
+        Some(source_id) => match fork_grok_conversation(&transport, source_id, cwd) {
+            Ok(id) => Some(id),
+            Err(err) => {
+                cleanup_on_err(&transport, &mut child, &mut child_lifetime, child_pid);
+                return Err(format!("Grok Native fork failed: {err}"));
+            }
+        },
+        None => None,
+    };
+    let resume_session_id = forked_id.as_deref().or(resume_session_id);
+
     // 3. Open or resume session (with replay-idle readiness for `session/load`).
     // Ghostex's connector tools (connectors/agent/launch.rs).
     let mcp_servers = crate::connectors::acp_connector_mcp_servers("grok");
@@ -397,4 +411,26 @@ pub(super) fn stop_grok_process(
             }
         }
     }
+}
+
+/// CDXC:SideChats 2026-12-09 WHY:
+/// `grok agent stdio` (1.0.100) advertises no ACP `session/fork`; its own `_x.ai/session/fork` copies a conversation (`sourceSessionId`, `sourceCwd`, `newCwd`, all required) and answers `newSessionId`, which `session/load` then opens like any saved conversation. The terminal fork (`--resume <id> --fork-session`) needs the terminal UI, so a Native Grok side chat or Fork uses this call instead.
+/// SEE-ALSO: server/src/agents/fork.rs (the Native Grok arm), acp/host.rs (`fork_conversation`, ACP `session/fork`).
+fn fork_grok_conversation(
+    transport: &GrokTransport,
+    source_id: &str,
+    cwd: &str,
+) -> Result<String, String> {
+    let result = transport.call(
+        "_x.ai/session/fork",
+        json!({ "sourceSessionId": source_id, "sourceCwd": cwd, "newCwd": cwd }),
+        GROK_LOAD_TIMEOUT,
+    )?;
+    result
+        .get("newSessionId")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|id| !id.is_empty() && *id != source_id)
+        .map(str::to_string)
+        .ok_or_else(|| "Grok did not return the forked conversation's id.".to_string())
 }

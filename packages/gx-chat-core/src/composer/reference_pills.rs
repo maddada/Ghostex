@@ -797,17 +797,14 @@ fn path_without_coordinates(value: &str) -> &str {
 pub fn composer_references(text: &str) -> Vec<ComposerReference> {
     let indexed = Utf16Text::new(text);
     let mut references = Vec::new();
-    if text.starts_with(crate::composer::side_chat::SIDE_CHAT_PREFIX) {
+    if let Some(len) = crate::composer::side_chat::side_chat_prefix_len(text) {
+        let prefix = &text[..len];
         references.push(ComposerReference {
-            end: crate::composer::side_chat::SIDE_CHAT_PREFIX
-                .encode_utf16()
-                .count(),
+            end: prefix.encode_utf16().count(),
             identity: format!("sideChat:{}", crate::composer::side_chat::SIDE_CHAT_LABEL),
             kind: ReferenceKind::SideChat,
             label: crate::composer::side_chat::SIDE_CHAT_LABEL.to_string(),
-            path: crate::composer::side_chat::SIDE_CHAT_PREFIX
-                .trim_end()
-                .to_string(),
+            path: prefix.trim_end().to_string(),
             start: 0,
         });
     }

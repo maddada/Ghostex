@@ -324,6 +324,36 @@ fn parse_args(args: &[String]) -> Result<HostArgs, String> {
     })
 }
 
+/// CDXC:SideChats 2026-12-09 WHY:
+/// A fork (a side chat or Fork) of a Native chat on the generic host opens a copy of the conversation through ACP `session/fork` (Antigravity 1.5 advertises `sessionCapabilities.fork`), which answers with the copy's id, ready for prompts. An agent without it is refused, never resumed in place: the side chat's questions would land in the main conversation.
+/// SEE-ALSO: server/src/agents/fork.rs (the Antigravity arm), acp/driver_grok/process.rs (Grok's own fork call).
+fn fork_conversation(
+    transport: &AcpTransport,
+    supported: bool,
+    source_id: &str,
+    cwd: &str,
+    params: Value,
+) -> Result<Value, String> {
+    if !supported {
+        return Err(
+            "This agent can't copy a conversation, so the side chat or fork could not start."
+                .to_string(),
+        );
+    }
+    let result = transport.call("session/fork", params, ACP_LOAD_TIMEOUT)?;
+    let fork_id = result
+        .get("sessionId")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|id| !id.is_empty() && *id != source_id);
+    if fork_id.is_none() {
+        return Err(format!(
+            "The agent did not return a new conversation for the fork of {source_id} in {cwd}."
+        ));
+    }
+    Ok(result)
+}
+
 pub(super) fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -3110,7 +3140,20 @@ pub fn run(args: &[String]) -> i32 {
     };
     // Ghostex's connector tools (connectors/agent/launch.rs); none for other families.
     let mcp_servers = crate::connectors::acp_connector_mcp_servers(spec.family);
-    let session_result = if let Some(resume_id) = parsed.resume_session_id.as_deref() {
+    let supports_session_fork = init_result
+        .pointer("/agentCapabilities/sessionCapabilities/fork")
+        .is_some_and(|v| !v.is_null() && v.as_bool() != Some(false));
+    let session_result = if let (Some(source_id), true) =
+        (parsed.resume_session_id.as_deref(), parsed.fork_session)
+    {
+        fork_conversation(
+            &transport,
+            supports_session_fork,
+            source_id,
+            &cwd,
+            with_meta(json!({ "sessionId": source_id, "cwd": cwd, "mcpServers": mcp_servers.clone() })),
+        )
+    } else if let Some(resume_id) = parsed.resume_session_id.as_deref() {
         let load_params = with_meta(json!({
             "sessionId": resume_id,
             "cwd": cwd,

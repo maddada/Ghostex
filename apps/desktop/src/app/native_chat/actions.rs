@@ -339,9 +339,10 @@ impl NativeChatView {
             // Side chat: the core offers it only for agents that take `/btw` (composer/side_chat.rs).
             "sideChat" => self.snapshot["sideChat"]
                 .as_str()
-                .map(|prefix| {
+                .map(|_| {
                     named(json!({
-                        "checked": self.draft.starts_with(prefix),
+                        // `/btw ` or `/side ` (gx-chat-core composer/side_chat.rs).
+                        "checked": ghostex_gx_chat_core::composer::side_chat::has_side_chat_prefix(&self.draft),
                         "command": {"type":"toggleSideChat","text":self.draft},
                     }))
                 })

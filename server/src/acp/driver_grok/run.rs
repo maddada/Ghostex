@@ -86,6 +86,7 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
         &parsed,
         initial_launch_mode,
         parsed.resume_session_id.as_deref(),
+        parsed.fork_session,
         &cwd,
         &spool_session_id,
         record_target.as_ref(),
@@ -205,6 +206,8 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
             &parsed,
             target_launch_mode,
             sid.as_deref(),
+            // A restart reopens the conversation this host already runs (the fork, if it was one).
+            false,
             &cwd,
             &spool_session_id,
             record_target.as_ref(),
