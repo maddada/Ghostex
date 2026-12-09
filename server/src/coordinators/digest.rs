@@ -9,21 +9,32 @@
 //! natural wake-up (`session_chat_queue_runtime/send.rs`), the same passive pattern used by
 //! `session_chat_dismissed.rs`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use rusqlite::Connection;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use super::records::{now_iso, SessionKey};
 
 const DIGEST_KEY_PREFIX: &str = "coordinatorDigest";
 const DIGEST_MAX_LINES: usize = 40;
-const DIGEST_LINE_MAX_CHARS: usize = 240;
+/// Raised from 240 to 420 so direct page-answer digests can carry compact `Qtag: pick` summaries
+/// without truncating them mid-pair (CDXC:Coordinators 2026-12-09, W151 Q1061 A).
+const DIGEST_LINE_MAX_CHARS: usize = 420;
+const UNLINKED_PAGES_KEY_PREFIX: &str = "coordinatorUnlinkedPages";
+const UNLINKED_PAGES_MAX: usize = 25;
+const UNLINKED_PAGE_TTL_SECS: i64 = 24 * 3600;
+const UNLINKED_THREAD_TITLE_MAX_CHARS: usize = 50;
+const UNLINKED_PAGE_TITLE_MAX_CHARS: usize = 90;
 const SELF_ACTION_TTL: Duration = Duration::from_secs(6 * 3600);
 const FORWARDED_ECHO_TTL: Duration = Duration::from_secs(120);
 
 static DIGEST_LOCK: Mutex<()> = Mutex::new(());
+static UNLINKED_PAGES_LOCK: Mutex<()> = Mutex::new(());
 
 fn digest_key(coordinator: &SessionKey) -> String {
     format!("{DIGEST_KEY_PREFIX}:{}:{}", coordinator.0, coordinator.1)
@@ -132,6 +143,311 @@ pub fn format_coordinator_digest(lines: &[String]) -> Option<String> {
         out.push_str(line);
     }
     Some(out)
+}
+
+/// One direct worker-published Live page waiting for the v2 coordinator to link in a chat reply.
+///
+/// CDXC:Coordinators 2026-12-09 DECISION (W151, Q1060):
+/// Direct worker Live pages previously rode inside the one-shot "Handled automatically (no action
+/// needed)" digest and disappeared as soon as any message was sent (even if compaction dropped the
+/// note or a 240-char clip cut off the `/visual/<id>` URL). They now live here as a separate
+/// sticky `<ghostex-system>` block that never wakes an idle coordinator, never clips the URL, and
+/// clears only once an assistant reply cites the page id, the page is answered/seen/retired, a
+/// same-file publish supersedes it, or 24 hours pass.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingPageLink {
+    pub id: String,
+    pub title: String,
+    pub thread_title: String,
+    pub bucket: String,
+    pub url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub requested: bool,
+    pub recorded_at: String,
+}
+
+fn unlinked_pages_key(coordinator: &SessionKey) -> String {
+    format!(
+        "{UNLINKED_PAGES_KEY_PREFIX}:{}:{}",
+        coordinator.0, coordinator.1
+    )
+}
+
+fn clip_safe_label(text: &str, max_chars: usize) -> String {
+    let collapsed = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let safe = super::thread_words(&collapsed);
+    let mut out = String::new();
+    for (idx, ch) in safe.chars().enumerate() {
+        if idx >= max_chars {
+            out.push('\u{2026}');
+            break;
+        }
+        out.push(ch);
+    }
+    out
+}
+
+fn read_unlinked_pages(db: &Connection, coordinator: &SessionKey) -> Vec<PendingPageLink> {
+    db.query_row(
+        "SELECT value FROM metadata WHERE key = ?1",
+        [unlinked_pages_key(coordinator)],
+        |row| row.get::<_, String>(0),
+    )
+    .ok()
+    .and_then(|text| serde_json::from_str::<Vec<PendingPageLink>>(&text).ok())
+    .unwrap_or_default()
+}
+
+fn write_unlinked_pages(db: &Connection, coordinator: &SessionKey, entries: &[PendingPageLink]) {
+    let key = unlinked_pages_key(coordinator);
+    let _ = if entries.is_empty() {
+        db.execute("DELETE FROM metadata WHERE key = ?1", [key])
+    } else {
+        db.execute(
+            "INSERT INTO metadata (key, value, updatedAt) VALUES (?1, ?2, ?3) \
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value, updatedAt = excluded.updatedAt",
+            rusqlite::params![
+                key,
+                serde_json::to_string(entries).unwrap_or_else(|_| "[]".to_string()),
+                now_iso()
+            ],
+        )
+    };
+}
+
+/// Records a direct worker-published Live page as pending a `[Title](url)` link in `coordinator`'s
+/// next chat reply, replacing any earlier entry with the same `id` or non-empty `source`.
+pub fn record_unlinked_coordinator_page(
+    db: &Connection,
+    coordinator: &SessionKey,
+    mut entry: PendingPageLink,
+) {
+    let id = entry.id.trim().to_ascii_lowercase();
+    let url = entry.url.trim().to_string();
+    if id.is_empty() || url.is_empty() {
+        return;
+    }
+    entry.id = id.clone();
+    entry.url = url;
+    entry.title = clip_safe_label(&entry.title, UNLINKED_PAGE_TITLE_MAX_CHARS);
+    if entry.title.is_empty() {
+        entry.title = "Live page".to_string();
+    }
+    entry.thread_title = clip_safe_label(&entry.thread_title, UNLINKED_THREAD_TITLE_MAX_CHARS);
+    entry.bucket = clip_safe_label(&entry.bucket, 64);
+    entry.source = entry
+        .source
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    if entry.recorded_at.trim().is_empty() {
+        entry.recorded_at = now_iso();
+    }
+    let _lock = UNLINKED_PAGES_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut entries = read_unlinked_pages(db, coordinator);
+    entries.retain(|existing| {
+        if existing.id.eq_ignore_ascii_case(&id) {
+            return false;
+        }
+        if let (Some(new_src), Some(old_src)) =
+            (entry.source.as_deref(), existing.source.as_deref())
+        {
+            if old_src == new_src {
+                return false;
+            }
+        }
+        true
+    });
+    entries.push(entry);
+    if entries.len() > UNLINKED_PAGES_MAX {
+        entries.drain(..entries.len() - UNLINKED_PAGES_MAX);
+    }
+    write_unlinked_pages(db, coordinator, &entries);
+}
+
+/// Removes `ids` from `coordinator`'s sticky unlinked Live pages list (called when a page is
+/// retired, replaced, or answered directly).
+pub fn forget_unlinked_coordinator_pages(
+    db: &Connection,
+    coordinator: &SessionKey,
+    ids: &[String],
+) {
+    if ids.is_empty() {
+        return;
+    }
+    let drop_set: HashSet<String> = ids
+        .iter()
+        .map(|id| id.trim().to_ascii_lowercase())
+        .filter(|id| !id.is_empty())
+        .collect();
+    if drop_set.is_empty() {
+        return;
+    }
+    let _lock = UNLINKED_PAGES_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut entries = read_unlinked_pages(db, coordinator);
+    if entries.is_empty() {
+        return;
+    }
+    let before = entries.len();
+    entries.retain(|entry| !drop_set.contains(&entry.id.to_ascii_lowercase()));
+    if entries.len() != before {
+        write_unlinked_pages(db, coordinator, &entries);
+    }
+}
+
+fn unlinked_page_expired(recorded_at: &str, now: chrono::DateTime<chrono::Utc>) -> bool {
+    chrono::DateTime::parse_from_rfc3339(recorded_at)
+        .ok()
+        .is_some_and(|at| {
+            now.signed_duration_since(at.with_timezone(&chrono::Utc))
+                .num_seconds()
+                > UNLINKED_PAGE_TTL_SECS
+        })
+}
+
+/// Returns active sticky unlinked worker Live pages for `coordinator`, pruning any that are
+/// retired, answered, dismissed/seen, non-waiting in `session_chat_resources`, older than 24h, or
+/// (when `session` is provided) already cited by page id in an assistant reply in the transcript.
+fn prune_unlinked_pages_inner(
+    gxserver_state_dir: &Path,
+    db: &Connection,
+    coordinator: &SessionKey,
+    session: Option<&Value>,
+) -> Vec<PendingPageLink> {
+    let entries = {
+        let _lock = UNLINKED_PAGES_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        read_unlinked_pages(db, coordinator)
+    };
+    if entries.is_empty() {
+        return Vec::new();
+    }
+    let resource_status: HashMap<String, String> =
+        crate::session_chat_resources::read_entries(db, &coordinator.0, &coordinator.1)
+            .into_iter()
+            .filter(|entry| entry.kind == "page" && entry.thread.is_none())
+            .map(|entry| (entry.id.to_ascii_lowercase(), entry.status))
+            .collect();
+    let removed_ids: HashSet<String> = crate::session_chat_open_questions::read_removed_page_ids(
+        db,
+        &coordinator.0,
+        &coordinator.1,
+    )
+    .into_iter()
+    .map(|id| id.to_ascii_lowercase())
+    .collect();
+    let assistant_texts: Vec<String> = session
+        .and_then(super::drift::transcript_tail)
+        .map(|messages| {
+            messages
+                .iter()
+                .filter(|message| {
+                    !message.queued
+                        && message.role == crate::session_chat::SessionChatRole::Assistant
+                })
+                .map(|message| super::drift::text_of(message).to_ascii_lowercase())
+                .filter(|text| !text.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    let now = chrono::Utc::now();
+    let mut drop_ids: Vec<String> = Vec::new();
+    let mut kept: Vec<PendingPageLink> = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let lower_id = entry.id.to_ascii_lowercase();
+        let settled = crate::visual_pages::is_page_retired(gxserver_state_dir, &entry.id)
+            || crate::visual_pages::page_answered(gxserver_state_dir, &entry.id)
+            || removed_ids.contains(&lower_id)
+            || resource_status
+                .get(&lower_id)
+                .is_some_and(|status| status != "waiting")
+            || assistant_texts
+                .iter()
+                .any(|reply| reply.contains(&lower_id))
+            || unlinked_page_expired(&entry.recorded_at, now);
+        if settled {
+            drop_ids.push(entry.id);
+        } else {
+            kept.push(entry);
+        }
+    }
+    if !drop_ids.is_empty() {
+        forget_unlinked_coordinator_pages(db, coordinator, &drop_ids);
+    }
+    kept
+}
+
+/// Active unlinked direct worker Live pages for `status` and `compaction_summary` (pruned of
+/// retired, answered, seen/removed, non-waiting, and expired pages).
+pub fn list_unlinked_coordinator_pages(
+    gxserver_state_dir: &Path,
+    db: &Connection,
+    coordinator: &SessionKey,
+) -> Vec<PendingPageLink> {
+    prune_unlinked_pages_inner(gxserver_state_dir, db, coordinator, None)
+}
+
+/// Formats active sticky unlinked worker Live pages into a dedicated `<ghostex-system>` block.
+/// Clips only thread and page titles; never truncates the `/visual/<id>` URL.
+pub fn format_unlinked_pages_note(entries: &[PendingPageLink]) -> Option<String> {
+    if entries.is_empty() {
+        return None;
+    }
+    let mut out = String::from(
+        "Unlinked Live pages from your threads (include each [Title](url) link on one line in your next reply; never re-publish the file):",
+    );
+    for entry in entries {
+        let thread = if entry.thread_title.trim().is_empty() {
+            "worker".to_string()
+        } else {
+            clip_safe_label(&entry.thread_title, UNLINKED_THREAD_TITLE_MAX_CHARS)
+        };
+        let title = {
+            let clipped = clip_safe_label(&entry.title, UNLINKED_PAGE_TITLE_MAX_CHARS);
+            if clipped.is_empty() {
+                "Live page".to_string()
+            } else {
+                clipped
+            }
+        };
+        let bucket = clip_safe_label(&entry.bucket, 64);
+        let meta = match (bucket.is_empty(), entry.requested) {
+            (true, true) => "requested".to_string(),
+            (true, false) => String::new(),
+            (false, true) => format!("{bucket}, requested"),
+            (false, false) => bucket,
+        };
+        let meta_part = if meta.is_empty() {
+            String::new()
+        } else {
+            format!(" ({meta})")
+        };
+        out.push_str(&format!(
+            "\n- Thread \"{thread}\" published \"{title}\"{meta_part}: {}",
+            entry.url.trim()
+        ));
+    }
+    Some(out)
+}
+
+/// Sticky `<ghostex-system>` note listing direct worker Live pages that `coordinator` has not yet
+/// linked in a reply. Never cleared on send; clears only when cited in an assistant reply,
+/// settled/retired, superseded by a republish, or older than 24h.
+pub(crate) fn pending_unlinked_pages_note(
+    state: &crate::server::AppState,
+    db: &Connection,
+    coordinator: &SessionKey,
+    session: Option<&Value>,
+) -> Option<String> {
+    let entries = prune_unlinked_pages_inner(&state.paths.root_dir, db, coordinator, session);
+    format_unlinked_pages_note(&entries)
 }
 
 /// Inbox-facing actions a worker thread performed directly during its current turn.

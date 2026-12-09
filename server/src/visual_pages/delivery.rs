@@ -381,6 +381,7 @@ async fn send_to_thread(
     if let Some(error) = error {
         return Err(plain_reason(&error));
     }
+    let (pick_summary, autopilot) = summarize_answer_picks(&job.message);
     let reopened = match plan {
         Some(plan) => {
             crate::session_chat_send::apply_page_answer_reopen(state, plan, job.message, request_id)
@@ -394,25 +395,140 @@ async fn send_to_thread(
         started.elapsed(),
         json!({"pageId": id, "reopenedThread": reopened}),
     );
-    let (state, page_title) = (
+    let (state, page_id, page_title) = (
         state.clone(),
+        id.to_string(),
         record["title"].as_str().unwrap_or("Live page").to_string(),
     );
     let _ = tokio::task::spawn_blocking(move || {
         if let Ok(db) = crate::storage::open_gxserver_database(&state.paths) {
+            crate::coordinators::forget_unlinked_coordinator_pages(
+                &db,
+                &target.coordinator,
+                std::slice::from_ref(&page_id),
+            );
+            let source_note = if autopilot { ", autopilot" } else { "" };
+            let reopened_note = if reopened { ", which it reopened" } else { "" };
+            let summary_suffix = match pick_summary {
+                Some(summary) => format!(": {summary}"),
+                None => String::new(),
+            };
             crate::coordinators::record_coordinator_digest(
                 &db,
                 &target.coordinator,
                 &format!(
-                    "User answered Live page \"{page_title}\" (sent straight to thread \"{}\"{})",
+                    "User answered Live page \"{page_title}\" (sent straight to thread \"{}\"{reopened_note}{source_note}){summary_suffix}",
                     target.title,
-                    if reopened { ", which it reopened" } else { "" }
                 ),
             );
         }
     })
     .await;
     Ok(())
+}
+
+/// Builds a compact `Qtag: pick; ...` summary from a `<ghostex-page-answers>` message so the
+/// coordinator's passive digest shows what the user chose without waking it
+/// (CDXC:Coordinators 2026-12-09, W151 Q1061 A).
+fn summarize_answer_picks(message: &str) -> (Option<String>, bool) {
+    const MAX_PAIRS: usize = 6;
+    const MAX_KEY_CHARS: usize = 24;
+    const MAX_VAL_CHARS: usize = 36;
+    const MAX_ARRAY_CHARS: usize = 40;
+    const MAX_TOTAL_CHARS: usize = 240;
+
+    let clip = |raw: &str, max_chars: usize| -> String {
+        let collapsed = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+        let mut out = String::new();
+        for (idx, ch) in collapsed.chars().enumerate() {
+            if idx >= max_chars {
+                out.push('\u{2026}');
+                break;
+            }
+            out.push(ch);
+        }
+        out
+    };
+
+    let (pages, _) =
+        ghostex_gx_chat_core::transcript::page_answers::split_all_page_answers(message);
+    let Some(page) = pages.first() else {
+        return (None, false);
+    };
+    let Some(obj) = page.answers.as_object() else {
+        return (None, page.autopilot);
+    };
+    let mut pairs: Vec<String> = Vec::new();
+    for (idx, (key, value)) in obj.iter().enumerate() {
+        let key_trimmed = key.trim();
+        if key_trimmed.eq_ignore_ascii_case("seen") && value.is_boolean() {
+            continue;
+        }
+        let formatted_val = match value {
+            Value::String(s) => {
+                let c = clip(s, MAX_VAL_CHARS);
+                if c.is_empty() || c.eq_ignore_ascii_case("skipped") {
+                    continue;
+                }
+                c
+            }
+            Value::Array(items) => {
+                let parts: Vec<String> = items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "))
+                    .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("skipped"))
+                    .collect();
+                if parts.is_empty() {
+                    continue;
+                }
+                clip(&parts.join("+"), MAX_ARRAY_CHARS)
+            }
+            Value::Bool(b) => {
+                if *b {
+                    "yes".to_string()
+                } else {
+                    "no".to_string()
+                }
+            }
+            Value::Number(n) => n.to_string(),
+            Value::Null | Value::Object(_) => continue,
+        };
+        let label = page
+            .tags
+            .get(idx)
+            .map(|tag| tag.trim())
+            .filter(|tag| !tag.is_empty() && *tag != "-")
+            .map(str::to_string)
+            .unwrap_or_else(|| clip(key_trimmed, MAX_KEY_CHARS));
+        if label.is_empty() {
+            continue;
+        }
+        pairs.push(format!("{label}: {formatted_val}"));
+    }
+    if pairs.is_empty() {
+        return (None, page.autopilot);
+    }
+    let mut out = String::new();
+    let mut shown = 0usize;
+    for pair in &pairs {
+        if shown >= MAX_PAIRS {
+            break;
+        }
+        let sep = if out.is_empty() { "" } else { "; " };
+        let next_len = out.chars().count() + sep.len() + pair.chars().count();
+        if !out.is_empty() && next_len > MAX_TOTAL_CHARS {
+            break;
+        }
+        out.push_str(sep);
+        out.push_str(pair);
+        shown += 1;
+    }
+    let hidden = pairs.len().saturating_sub(shown);
+    if hidden > 0 {
+        out.push_str(&format!("; +{hidden} more"));
+    }
+    (Some(out), page.autopilot)
 }
 
 pub(crate) fn plain_reason(error: &str) -> String {

@@ -1542,6 +1542,7 @@ fn unpasted_published_pages(
                 from_thread: thread_ref,
                 linked_from: Some(UNPASTED_LINKED_MARKER.to_string()),
                 awaits_seen: summary.awaits_seen,
+                requested: summary.requested,
                 ..ResourceEntry::default()
             });
             continue;
@@ -1566,6 +1567,7 @@ fn unpasted_published_pages(
                 from_thread: thread_ref,
                 linked_from: Some(UNPASTED_LINKED_MARKER.to_string()),
                 awaits_seen: summary.awaits_seen,
+                requested: summary.requested,
                 ..ResourceEntry::default()
             });
             continue;
@@ -1623,6 +1625,7 @@ fn unpasted_published_pages(
             from_thread: thread_ref,
             linked_from: Some(UNPASTED_LINKED_MARKER.to_string()),
             awaits_seen: summary.awaits_seen,
+            requested: summary.requested,
             ..ResourceEntry::default()
         });
     }

@@ -110,7 +110,7 @@ pub fn record_coordinator_drift(db: &Connection, key: &SessionKey, delivery: &Dr
     );
 }
 
-fn text_of(message: &SessionChatMessage) -> String {
+pub(super) fn text_of(message: &SessionChatMessage) -> String {
     message
         .blocks
         .iter()
@@ -124,7 +124,7 @@ fn text_of(message: &SessionChatMessage) -> String {
 }
 
 /// The transcript tail of a session, newest last; `None` when it cannot be read.
-fn transcript_tail(session: &Value) -> Option<Vec<SessionChatMessage>> {
+pub(super) fn transcript_tail(session: &Value) -> Option<Vec<SessionChatMessage>> {
     use crate::presentation::read_runtime_text;
     let agent = crate::session_chat::resolve_session_chat_transcript_agent(
         crate::session_chat_follower::session_chat_agent_for_session(session).as_deref(),

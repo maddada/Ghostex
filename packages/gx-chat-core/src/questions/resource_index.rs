@@ -87,6 +87,12 @@ pub struct ResourceEntry {
     /// [`linked_from`](Self::linked_from) entry, whose block the chat never reads.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub awaits_seen: bool,
+    /// Set on a page that fulfilled an explicit coming-page request (`start-thread --page`),
+    /// preserved across same-file and `--replaces` republishes so Inbox `Statuses` sorts it above
+    /// unrequested proof pages (`CDXC:Coordinators 2026-12-09`, W151 Q1059). Older clients ignore
+    /// this optional field.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub requested: bool,
 }
 
 /// The forms (`kind` `form`) or question pages (`page`) the index (the chat's `resourceIndex`)

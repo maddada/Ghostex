@@ -175,9 +175,13 @@ struct CoordinatorNotes {
     /// The questions the user dismissed since the agent's last note, as the note names them, and
     /// the note (`crate::session_chat_dismissed`). Any session, not only a coordinator.
     dismissed: Option<(Vec<String>, String)>,
+    /// Sticky list of direct worker-published Live pages that a v2 coordinator has not yet linked
+    /// in an assistant reply (`coordinators/digest.rs`). Never wakes an idle coordinator and is
+    /// NOT deleted on send; pruned lazily once cited, settled/retired, superseded, or 24h old.
+    unlinked_pages: Option<String>,
     /// Passive background updates handled automatically since the coordinator's last turn
-    /// (`coordinators/digest.rs`): push notes, worker self-updates, direct page publishes, and
-    /// user answers routed directly to worker threads. Info-only: never wakes an idle agent.
+    /// (`coordinators/digest.rs`): push notes, worker self-updates, and user answers routed
+    /// directly to worker threads. Info-only: never wakes an idle agent.
     digest: Option<(Vec<String>, String)>,
 }
 
@@ -216,6 +220,7 @@ impl CoordinatorNotes {
             .chain(self.standing_role.as_ref().map(|role| role.note.as_str()))
             .chain(self.open_questions.as_deref())
             .chain(self.dismissed.as_ref().map(|(_, note)| note.as_str()))
+            .chain(self.unlinked_pages.as_deref())
             .chain(self.digest.as_ref().map(|(_, note)| note.as_str()))
             .collect()
     }
@@ -280,6 +285,11 @@ fn coordinator_playbook_note(
     let open_questions = session
         .as_ref()
         .and_then(|session| open_questions_note(state, &db, &key, session, text));
+    let unlinked_pages = crate::coordinators::is_coordinator_v2(&db, &key)
+        .then(|| {
+            crate::coordinators::pending_unlinked_pages_note(state, &db, &key, session.as_ref())
+        })
+        .flatten();
     let digest = {
         let lines = crate::coordinators::untold_coordinator_digest(&db, &key);
         crate::coordinators::format_coordinator_digest(&lines).map(|note| (lines, note))
@@ -289,6 +299,7 @@ fn coordinator_playbook_note(
         || standing_role.is_some()
         || open_questions.is_some()
         || dismissed.is_some()
+        || unlinked_pages.is_some()
         || digest.is_some())
     .then_some(CoordinatorNotes {
         playbook,
@@ -296,6 +307,7 @@ fn coordinator_playbook_note(
         standing_role,
         open_questions,
         dismissed,
+        unlinked_pages,
         digest,
     })
 }

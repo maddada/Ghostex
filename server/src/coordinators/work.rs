@@ -3015,14 +3015,186 @@ pub fn next_free_question_tag(db: &Connection, key: &SessionKey, items: &[WorkIt
 /// while idle, reported by `turn_problems`, `item list --check` and automatic `<ghostex-system>`
 /// notes) and `work["pendingPastePages"]` (published in the current working turn, shown in
 /// `ghostex coordinator status`). Older clients ignore these optional keys.
+/// Attaches `url` (a Live page `/visual/<id>` address published directly by `worker`) to
+/// `worker`'s active open work item on `coordinator`, replacing any older `/visual/<old_id>` link
+/// listed in `replaced_ids` so `Done:` cards and work-item detail always carry the current Live
+/// page link without stale superseded URLs (CDXC:Coordinators 2026-12-09, W151 Q1059).
+pub fn attach_page_link_to_thread_item(
+    db: &Connection,
+    coordinator: &SessionKey,
+    worker: &SessionKey,
+    url: &str,
+    replaced_ids: &[String],
+) -> bool {
+    let url = url.trim();
+    if url.is_empty() {
+        return false;
+    }
+    let Ok(items) = list_work_items(db, coordinator) else {
+        return false;
+    };
+    let mut candidate: Option<WorkItem> = items
+        .into_iter()
+        .filter(|item| {
+            !item.for_thread
+                && item.dropped_at.is_none()
+                && item.finished_at.is_none()
+                && item.status != "finished"
+                && item.has_thread(&worker.0, &worker.1)
+        })
+        .max_by(|left, right| {
+            let left_moving = left.status == "moving";
+            let right_moving = right.status == "moving";
+            left_moving
+                .cmp(&right_moving)
+                .then_with(|| left.updated_at.cmp(&right.updated_at))
+                .then_with(|| left.number.cmp(&right.number))
+        });
+    let Some(item) = candidate.as_mut() else {
+        return false;
+    };
+    let replaced_suffixes: Vec<String> = replaced_ids
+        .iter()
+        .map(|old_id| format!("/visual/{}", old_id.trim().to_ascii_lowercase()))
+        .filter(|suffix| suffix.len() > "/visual/".len())
+        .collect();
+    let matches_replaced = |link: &str| {
+        if replaced_suffixes.is_empty() {
+            return false;
+        }
+        let path = link
+            .trim()
+            .split(['?', '#'])
+            .next()
+            .unwrap_or_default()
+            .trim_end_matches('/')
+            .to_ascii_lowercase();
+        replaced_suffixes
+            .iter()
+            .any(|suffix| path.ends_with(suffix.as_str()))
+    };
+    let mut links: Vec<String> = super::work_requests::normalized_links(item)
+        .into_iter()
+        .filter(|existing| !matches_replaced(existing))
+        .collect();
+    if !links
+        .iter()
+        .any(|existing| existing.eq_ignore_ascii_case(url))
+    {
+        links.push(url.to_string());
+    }
+    let first_link = links.first().cloned().unwrap_or_default();
+    if item.links == links && item.link == first_link {
+        return false;
+    }
+    item.link = first_link;
+    item.links = links;
+    item.updated_at = now_iso();
+    write_work_item(db, coordinator, item).is_ok()
+}
+
+/// Recent non-withdrawn Live pages owned by `key`, newest first, for v2 coordinator `status` and
+/// post-compaction context reset summaries (CDXC:Coordinators 2026-12-09, W151 Q1060).
+pub fn recent_live_pages_summary(
+    gxserver_state_dir: &std::path::Path,
+    db: &Connection,
+    key: &SessionKey,
+    limit: usize,
+) -> Vec<Value> {
+    if limit == 0 {
+        return Vec::new();
+    }
+    let entries = crate::session_chat_resources::read_entries(db, &key.0, &key.1);
+    let mut by_id: HashMap<String, ghostex_gx_chat_core::questions::resource_index::ResourceEntry> =
+        HashMap::new();
+    for entry in entries {
+        if entry.kind != "page" || entry.status == "withdrawn" || entry.id.trim().is_empty() {
+            continue;
+        }
+        if crate::visual_pages::is_page_retired(gxserver_state_dir, &entry.id) {
+            continue;
+        }
+        let lower_id = entry.id.to_ascii_lowercase();
+        let replace = match by_id.get(&lower_id) {
+            None => true,
+            Some(existing) => {
+                (existing.thread.is_some() && entry.thread.is_none())
+                    || (existing.thread.is_some() == entry.thread.is_some()
+                        && entry.at_ms.unwrap_or(0) >= existing.at_ms.unwrap_or(0))
+            }
+        };
+        if replace {
+            by_id.insert(lower_id, entry);
+        }
+    }
+    let mut pages: Vec<_> = by_id.into_values().collect();
+    pages.sort_by(|left, right| {
+        right
+            .at_ms
+            .unwrap_or(0)
+            .cmp(&left.at_ms.unwrap_or(0))
+            .then_with(|| left.id.cmp(&right.id))
+    });
+    pages
+        .into_iter()
+        .take(limit)
+        .map(|entry| {
+            let url = entry
+                .url
+                .as_deref()
+                .map(str::trim)
+                .filter(|u| !u.is_empty())
+                .map(str::to_string)
+                .unwrap_or_else(|| format!("/visual/{}", entry.id));
+            let bucket = if entry.awaits_seen || entry.tags.is_empty() {
+                "Statuses"
+            } else {
+                "Pings"
+            };
+            let from_thread = entry
+                .from_thread
+                .as_ref()
+                .or(entry.thread.as_ref())
+                .map(|t| t.title.trim().to_string())
+                .filter(|t| !t.is_empty());
+            let mut row = json!({
+                "id": entry.id,
+                "title": if entry.title.trim().is_empty() { "Live page" } else { entry.title.trim() },
+                "url": url,
+                "status": if entry.status.is_empty() { "other" } else { entry.status.as_str() },
+                "bucket": bucket,
+                "tags": entry.tags,
+            });
+            if entry.requested {
+                row["requested"] = json!(true);
+            }
+            if let Some(thread) = from_thread {
+                row["fromThread"] = json!(thread);
+            }
+            row
+        })
+        .collect()
+}
+
+/// Attaches `work["unpastedPages"]` (v1 coordinators) or `work["unlinkedPages"]` +
+/// `work["recentPages"]` (v2 coordinators). Older clients ignore these optional keys.
 pub(super) fn attach_unpasted_pages(work: &mut Value, db: &Connection, key: &SessionKey) {
+    let root = crate::paths::get_gxserver_paths(None).root_dir;
     // Coordinators v2: `ghostex show` pages surface straight into the Inbox (both direct worker
     // publishes and the coordinator's own pages on turn end), so nagging the coordinator to paste
-    // ```visual blocks bloats chat replies for nothing.
+    // ```visual blocks bloats chat replies for nothing. Expose additive `unlinkedPages` and
+    // `recentPages` instead so `coordinator status` and compaction always have full URLs.
     if super::v2_rollout::is_coordinator_v2(db, key) {
+        let unlinked = super::digest::list_unlinked_coordinator_pages(&root, db, key);
+        if !unlinked.is_empty() {
+            work["unlinkedPages"] = json!(unlinked);
+        }
+        let recent = recent_live_pages_summary(&root, db, key, 8);
+        if !recent.is_empty() {
+            work["recentPages"] = json!(recent);
+        }
         return;
     }
-    let root = crate::paths::get_gxserver_paths(None).root_dir;
     let pages = crate::session_chat_open_questions::list_unpasted_pages(&root, db, key);
     if pages.is_empty() {
         return;
@@ -3150,6 +3322,63 @@ pub fn compaction_summary(db: &Connection, key: &SessionKey) -> Option<(String, 
         ));
         Some(problems_fingerprint(&problems))
     };
+    let clip_title = |raw: &str| -> String {
+        let collapsed = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+        let mut out = String::new();
+        for (idx, ch) in collapsed.chars().enumerate() {
+            if idx >= 50 {
+                out.push('\u{2026}');
+                break;
+            }
+            out.push(ch);
+        }
+        if out.is_empty() {
+            "Live page".to_string()
+        } else {
+            out
+        }
+    };
+    if let Some(unlinked) = work["unlinkedPages"]
+        .as_array()
+        .filter(|arr| !arr.is_empty())
+    {
+        let refs: Vec<String> = unlinked
+            .iter()
+            .filter_map(|page| {
+                let url = page["url"].as_str()?.trim();
+                if url.is_empty() {
+                    return None;
+                }
+                let title = clip_title(page["title"].as_str().unwrap_or("Live page"));
+                Some(format!("[{title}]({url})"))
+            })
+            .collect();
+        if !refs.is_empty() {
+            lines.push(format!(
+                "- Unlinked Live pages (link in your next reply): {}.",
+                refs.join(", ")
+            ));
+        }
+    }
+    let root = crate::paths::get_gxserver_paths(None).root_dir;
+    let recent = recent_live_pages_summary(&root, db, key, 6);
+    if !recent.is_empty() {
+        let refs: Vec<String> = recent
+            .iter()
+            .filter_map(|page| {
+                let url = page["url"].as_str()?.trim();
+                if url.is_empty() {
+                    return None;
+                }
+                let title = clip_title(page["title"].as_str().unwrap_or("Live page"));
+                let status = page["status"].as_str().unwrap_or("other");
+                Some(format!("[{title}]({url}) ({status})"))
+            })
+            .collect();
+        if !refs.is_empty() {
+            lines.push(format!("- Recent Live pages: {}.", refs.join(", ")));
+        }
+    }
     Some((lines.join("\n"), digest))
 }
 

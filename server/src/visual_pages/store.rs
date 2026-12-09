@@ -528,6 +528,27 @@ pub(super) fn note_awaits_seen(
     write_record(gxserver_state_dir, id, &record).map_err(StoreAnswersError::Io)
 }
 
+/// Marks a page as fulfilling an explicit coming-page request (`start-thread --page`), preserved
+/// across same-file and `--replaces` republishes so Inbox `Statuses` prioritizes it above auto
+/// proof pages (CDXC:Coordinators 2026-12-09, W151 Q1059).
+pub(super) fn note_requested_page(
+    gxserver_state_dir: &Path,
+    id: &str,
+) -> Result<(), StoreAnswersError> {
+    let _guard = RECORD_WRITE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut record = read_record(gxserver_state_dir, id).ok_or(StoreAnswersError::NotFound)?;
+    record["requested"] = json!(true);
+    write_record(gxserver_state_dir, id, &record).map_err(StoreAnswersError::Io)
+}
+
+/// Whether stored page `id` was marked as fulfilling an explicit coming-page request.
+pub(super) fn is_requested_page(gxserver_state_dir: &Path, id: &str) -> bool {
+    read_record(gxserver_state_dir, id)
+        .is_some_and(|record| record.get("requested") == Some(&serde_json::Value::Bool(true)))
+}
+
 /// Records additive worker-thread origin metadata on a page published directly into its parent
 /// coordinator's Inbox (Coordinators v2). Older clients ignore both keys.
 pub(super) fn note_thread_origin(
