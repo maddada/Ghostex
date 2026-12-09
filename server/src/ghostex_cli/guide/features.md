@@ -3571,7 +3571,7 @@ the same for the newest queued message, like Up in the agent's own input. Prompt
 queue stay in the list above the input. Tab in the chat box queues what you typed (holding Send and Queue in Send's popup do too);
 Settings > Chat > Tab to queue off (`chatTabQueues`, a Power User Flag) stops Tab from queueing, and the
 placeholder and Send's popup stop naming Tab. This also applies when reopening the chat
-or continuing on another device. A message that has waited about a minute says why under it, for
+or continuing on another device. Settings > Chat > Auto List (`chatAutoList`, a Power User Flag, off by default) continues lists as you write: a new line (Shift+Enter, or Enter when Cmd+Enter sends; the return key on the phone) on a line that starts with `1. `, `- ` or `* ` starts the next item, and on an empty item it removes the marker and ends the list. A message that has waited about a minute says why under it, for
 example that the agent is still working, is waiting for your answer, or that its input box can't
 be read yet; in that last case Ghostex keeps trying on its own and, if it still can't deliver after
 a few minutes, marks the message Not sent with Retry. When the agent is idle and its input box still

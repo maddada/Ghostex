@@ -7,6 +7,7 @@
 pub mod actions;
 pub mod attaching;
 pub mod attachment_moves;
+pub mod auto_list;
 pub mod catch_up;
 pub mod clear_arm;
 pub mod code_blocks;

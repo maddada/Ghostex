@@ -91,6 +91,7 @@ pub const PAGES: &[PageFlags] = &[
             "sessionChatKeepComposerExpanded",
             "sessionChatConfirmEscapeInterrupt",
             "chatTabQueues",
+            "chatAutoList",
             "chatSendOnPick",
             "chatAnswersWaitForIdle",
             "chatInboxReplyArrow",

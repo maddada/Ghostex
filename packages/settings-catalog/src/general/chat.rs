@@ -35,6 +35,8 @@ pub(crate) fn chat() -> Section {
             // phone" (ghostex-mobile#74): the phone's chat box follows this same Send with setting when a hardware
             // keyboard is attached, so the row says so.
             row("chatEnterSends", "Send with", "Enter: Enter sends your message and Shift+Enter adds a new line. Cmd+Enter (Ctrl+Enter on Linux and Windows): Cmd+Enter sends and Enter adds a new line. Also applies to a hardware keyboard on the phone."),
+            // CDXC:SessionChat 2026-12-09 SEE-ALSO: the user's words on Auto List are in packages/gx-chat-core/src/composer/auto_list.rs.
+            row("chatAutoList", "Auto List", "In the chat box, a new line (Shift+Enter, or Enter when Cmd+Enter sends) on a list item that starts with 1., - or * starts the next item. On an empty item it removes the marker and ends the list. The phone does the same with its return key."),
             // CDXC:CatchMeUp 2026-11-27 SEE-ALSO: Catch Me Up moved to Settings > Extensions (the catchMeUp entry in data/official_extensions.rs has the user's words).
             row("newChatTips", "Tips on new chats", "Show a card of short tips about Ghostex under a new chat's headline. Got it on a tip hides that tip for good; Hide tips on the card turns this off."),
             row("newChatTipsReset", "Show tips again", "Bring back every tip you marked Got it, so the new chat card shows them again."),

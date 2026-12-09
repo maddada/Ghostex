@@ -482,6 +482,19 @@
       "agentWritable": true
     },
     {
+      "key": "chatAutoList",
+      "title": "Auto List",
+      "subtitle": "In the chat box, a new line (Shift+Enter, or Enter when Cmd+Enter sends) on a list item that starts with 1., - or * starts the next item. On an empty item it removes the marker and ends the list. The phone does the same with its return key.",
+      "tab": "chat",
+      "tabTitle": "Chat",
+      "section": "chat",
+      "sectionTitle": "Chat",
+      "type": "boolean",
+      "default": false,
+      "powerUserFlag": true,
+      "agentWritable": true
+    },
+    {
       "key": "newChatTips",
       "title": "Tips on new chats",
       "subtitle": "Show a card of short tips about Ghostex under a new chat's headline. Got it on a tip hides that tip for good; Hide tips on the card turns this off.",

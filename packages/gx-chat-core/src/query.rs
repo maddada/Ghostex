@@ -164,6 +164,14 @@ pub fn answer_query(
                 text, caret, &sources, index,
             ))
         }
+        // `autoListNewline(text, caret)`: what the new-line key does on a list item while Auto List
+        // is on (`composer/auto_list.rs`), as `{text, start, end, insert, caret}` in UTF-16 code
+        // units, or `null` when the line is not a list item and the key adds a plain line.
+        Query::AutoListNewline => {
+            let text = first.and_then(Value::as_str)?;
+            let caret = usize_argument(arguments, 1)?;
+            to_json(&crate::composer::auto_list::newline_edit_utf16(text, caret))
+        }
     })
 }
 
@@ -274,6 +282,8 @@ pub enum Query {
     ReplyMentions,
     /// `completeReplyMention(text, caret, index)`: inserts the picked reply mention token.
     CompleteReplyMention,
+    /// `autoListNewline(text, caret)`: Auto List's new line on a list item (`composer/auto_list.rs`).
+    AutoListNewline,
 }
 
 impl Query {
@@ -299,6 +309,7 @@ impl Query {
             Self::ToolAppLogo => "toolAppLogo",
             Self::ReplyMentions => "replyMentions",
             Self::CompleteReplyMention => "completeReplyMention",
+            Self::AutoListNewline => "autoListNewline",
         }
     }
 
@@ -324,6 +335,7 @@ impl Query {
             "toolAppLogo" => Self::ToolAppLogo,
             "replyMentions" => Self::ReplyMentions,
             "completeReplyMention" => Self::CompleteReplyMention,
+            "autoListNewline" => Self::AutoListNewline,
             _ => return None,
         })
     }

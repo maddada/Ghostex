@@ -226,6 +226,8 @@ fn chat_section(
         false,
         cx,
     ));
+    // CDXC:SessionChat 2026-12-09 SEE-ALSO: the user's words on Auto List are in packages/gx-chat-core/src/composer/auto_list.rs.
+    rows.extend(page.toggle(g, s, "chatAutoList", "Auto List", "In the chat box, a new line (Shift+Enter, or Enter when Cmd+Enter sends) on a list item that starts with 1., - or * starts the next item. On an empty item it removes the marker and ends the list. The phone does the same with its return key.", false, cx));
     // CDXC:Settings 2026-11-02 SEE-ALSO: the user's words on Default to Detailed view (an Advanced row) are in packages/settings-catalog/src/general/chat.rs.
     rows.extend(page.bool_choice(g, s, "sessionChatDetailedView", "New chats open in", "Normal view, or Detailed view: Quiet View with every line open, so all the work between replies shows. More actions > View in a chat picks Summary, Normal or Detailed for that chat.", [("Normal view", false), ("Detailed view", true)], false, cx));
     // CDXC:CatchMeUp 2026-11-27 SEE-ALSO: Catch Me Up's switch moved to Settings > Extensions (packages/settings-catalog/src/data/official_extensions.rs has the user's words).

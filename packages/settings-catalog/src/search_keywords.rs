@@ -114,6 +114,13 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
             "todo",
             "reply form",
         ],
+        "chatAutoList" => &[
+            "list",
+            "bullet",
+            "numbered list",
+            "markdown list",
+            "shift+enter",
+        ],
         "chatEnterSends" => &[
             "enter sends",
             "return sends",

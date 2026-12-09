@@ -503,6 +503,13 @@ impl NativeChatView {
             window.prevent_default();
             return;
         }
+        // Auto List (gx-chat-core composer/auto_list.rs): the key that adds a line continues or
+        // ends a list item while Settings > Chat > Auto List is on.
+        if newline_key(key) && auto_list_on() && this.auto_list_newline(&input, window, cx) {
+            cx.stop_propagation();
+            window.prevent_default();
+            return;
+        }
         let primary = key.key == "enter"
             && !key.modifiers.shift
             && !key.modifiers.alt
@@ -998,4 +1005,59 @@ fn confirm_escape_interrupt() -> bool {
         .get("sessionChatConfirmEscapeInterrupt")
         .and_then(serde_json::Value::as_bool)
         != Some(false)
+}
+
+/// Settings > Chat > Auto List (`chatAutoList`); a missing key reads as its default, off
+/// (gx-chat-core composer/auto_list.rs has the user's words).
+fn auto_list_on() -> bool {
+    crate::shared_settings::shared_sidebar_settings_snapshot()
+        .object()
+        .get("chatAutoList")
+        .and_then(serde_json::Value::as_bool)
+        == Some(true)
+}
+
+/// The key that adds a line in the chat box: Shift+Enter, or a plain Enter while Cmd+Enter
+/// (Ctrl+Enter) sends.
+fn newline_key(key: &gpui::Keystroke) -> bool {
+    key.key == "enter"
+        && !key.modifiers.alt
+        && !key.modifiers.control
+        && !key.modifiers.platform
+        && (key.modifiers.shift || !enter_sends())
+}
+
+impl NativeChatView {
+    /// Auto List's new line in the chat box: continues or ends the list item the caret is on.
+    /// `false` when the line is not a list item (or text is selected), so the key adds a line.
+    fn auto_list_newline(
+        &mut self,
+        input: &gpui::Entity<gpui_component::input::TextareaState>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let (text, selection) = {
+            let input = input.read(cx);
+            (input.value().to_string(), input.selected_range())
+        };
+        if selection.start != selection.end {
+            return false;
+        }
+        let Some(edit) =
+            ghostex_gx_chat_core::composer::auto_list::newline_edit(&text, selection.end)
+        else {
+            return false;
+        };
+        input.update(cx, |input, cx| {
+            let utf16 = |offset: usize| text[..offset].encode_utf16().count();
+            input.replace_text_in_range(
+                Some(utf16(edit.start)..utf16(edit.end)),
+                &edit.insert,
+                window,
+                cx,
+            );
+            input.set_selected_range(edit.caret..edit.caret, cx);
+        });
+        true
+    }
 }
