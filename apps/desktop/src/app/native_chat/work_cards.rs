@@ -1201,12 +1201,9 @@ impl NativeChatView {
             .min_w_0()
             .mx(px(-DOCK_LIST_PAD * s))
             .px(px(DOCK_LIST_PAD * s))
-            // The chat box's fill is see-through over an art theme; the stuck header takes it
-            // solid so the rows scrolling under it never show.
-            .bg(gpui::Hsla {
-                a: 1.0,
-                ..p.composer_background
-            })
+            // The chat box's fill is see-through under glass and over an art theme; the stuck
+            // header takes it solid so the rows scrolling under it never show.
+            .bg(p.composer_background_opaque())
             .child(parts.remove(0))
             .into_any_element();
         super::sticky_section::sticky_section(header, parts, self.board.dock_scroll.clone())

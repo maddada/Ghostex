@@ -129,11 +129,10 @@ impl NativeChatView {
                         .rounded_full()
                         .border_1()
                         .border_color(p.composer_border)
-                        // Solid, so the rows under it never read through.
-                        .bg(gpui::Hsla {
-                            a: 1.0,
-                            ..p.composer_background
-                        })
+                        // Solid, so the rows under it never read through. It floats over the
+                        // list, so under glass it takes the lifted fill of the chat's other
+                        // floating surfaces (CDXC:Theming 2026-11-20 on `over_content_fill`).
+                        .bg(p.over_content_fill(p.composer_background_opaque()))
                         .shadow_md()
                         .text_size(px(12.0 * s))
                         .text_color(p.primary)
