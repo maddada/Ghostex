@@ -10,7 +10,7 @@ use std::{
     time::Duration,
 };
 
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 
 use super::engine::{Command, Outgoing};
 use crate::extensions::{
@@ -277,9 +277,12 @@ pub(crate) fn render_extension(state: &AppState, id: &str) -> bool {
     changed
 }
 
-/// New and renamed sessions get their slots; removed ones lose them.
+/// New and renamed sessions get their slots; removed ones lose them; a session whose agent stops
+/// working ends a turn (`reply.done`).
 async fn watch_sessions(state: Arc<AppState>) {
     let mut hub = state.event_hub.subscribe();
+    let mut activities: std::collections::HashMap<String, String> =
+        std::collections::HashMap::new();
     loop {
         let frame = match hub.recv().await {
             Ok(frame) => frame,
@@ -287,10 +290,30 @@ async fn watch_sessions(state: Arc<AppState>) {
             Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
         };
         let frame: &Value = &frame;
-        if frame["type"] != "presentationDelta" || !host(&state).any_running() {
+        if frame["type"] != "presentationDelta" {
             continue;
         }
         let delta = &frame["delta"];
+        // Each session's last published activity, kept even while no extension runs, so the first
+        // turn end after one starts is heard.
+        if delta["type"] == "sessionPresentationChanged" {
+            if let Some(reference) = session_ref(&delta["session"]) {
+                let activity = delta["session"]["activity"].as_str().unwrap_or("idle");
+                let previous = activities.insert(reference.clone(), activity.to_string());
+                if ends_turn(previous.as_deref(), &delta["session"]) && host(&state).any_running() {
+                    emit_reply_done(&state, reference);
+                }
+            }
+        } else if delta["type"] == "sessionRemoved" {
+            activities.remove(&format!(
+                "{}:{}",
+                delta["projectId"].as_str().unwrap_or_default(),
+                delta["sessionId"].as_str().unwrap_or_default()
+            ));
+        }
+        if !host(&state).any_running() {
+            continue;
+        }
         match delta["type"].as_str() {
             Some("sessionPresentationChanged") => {
                 let session = &delta["session"];
@@ -355,39 +378,35 @@ fn emit_to_readers(state: &AppState, name: &'static str, payload: Value) {
     }
 }
 
-/// `reply.done` after each finished agent turn, with the agent's last reply (agent_http.rs calls
-/// this beside the other turn-end observers).
-pub(crate) fn observe_turn_end(state: &AppState, params: &Map<String, Value>, result: &Value) {
-    let previous = result.get("previousActivity").and_then(Value::as_str);
-    let next = result.pointer("/activity/activity").and_then(Value::as_str);
-    let ended = crate::session_status::result_ended_turn(result)
-        || (previous == Some("working") && next == Some("idle"));
-    if !ended || !host(state).any_running() {
-        return;
-    }
-    let id = |key: &str| {
-        result
-            .pointer(&format!("/session/{key}"))
-            .and_then(Value::as_str)
-            .or_else(|| params.get(key).and_then(Value::as_str))
-            .map(str::to_string)
-    };
-    let (Some(project_id), Some(session_id)) = (id("projectId"), id("sessionId")) else {
-        return;
-    };
+/// Whether a published session change ends its agent's turn: it was working and now isn't, and it
+/// isn't stopping to ask (an approval or a question waits on the user).
+///
+/// CDXC:Extensions 2026-12-09 WHY:
+/// `reply.done` first came from the hook route (agent_http.rs), but native chat sessions (the native hosts, ACP, Codex app-server) and hook-free watchers end turns elsewhere, so Follow-ups never heard a native session's reply. Every source's activity change reaches clients through one sessionPresentationChanged delta, so the turn end is read there, once per working-to-not-working step, whatever recorded it, and a hook and a native host reporting the same turn give one event.
+fn ends_turn(previous: Option<&str>, session: &Value) -> bool {
+    previous == Some("working")
+        && session["activity"].as_str() != Some("working")
+        && session["awaitingApproval"].as_bool() != Some(true)
+        && session["pendingQuestionCount"].as_u64().unwrap_or(0) == 0
+}
+
+/// `reply.done` with the agent's last reply, to the extensions allowed to read chats.
+fn emit_reply_done(state: &AppState, reference: String) {
     let state = state.clone();
     std::thread::spawn(move || {
-        // The turn-end hook can arrive just before the reply is read from the transcript.
+        // The turn can end just before the reply is read from the transcript.
         std::thread::sleep(Duration::from_millis(1_500));
-        let Some(session) =
-            crate::switch_requests::lookup_session(&state, &project_id, &session_id)
+        let Some((project_id, session_id)) = reference.split_once(':') else {
+            return;
+        };
+        let Some(session) = crate::switch_requests::lookup_session(&state, project_id, session_id)
         else {
             return;
         };
         emit_to_readers(
             &state,
             "reply.done",
-            json!({ "session": format!("{project_id}:{session_id}"), "reply": last_reply(&session) }),
+            json!({ "session": reference, "reply": last_reply(&session) }),
         );
     });
 }
