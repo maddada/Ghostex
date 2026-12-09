@@ -4968,7 +4968,10 @@ permission handling. A custom agent that works like OMP runs its own Command in
 Native mode too (`omp --profile work` starts `omp --profile work acp`), and it starts
 on the model its command picks, not the last one picked for OMP; other agents use
 their own Native start, so keep a custom agent with a wrapper or extra flags on
-Terminal-based. In a remote computer's project, a custom agent starts as
+Terminal-based. A custom Claude agent keeps the `CLAUDE_CONFIG_DIR` its command
+sets in Native mode too (`CLAUDE_CONFIG_DIR=~/.claude-profiles/work claude`), so a
+separate Claude profile, with its own login, rules, hooks, skills and memory, runs
+Native; other variables in front of the command are still skipped there. In a remote computer's project, a custom agent starts as
 the built-in agent it works like (or whose command it runs), with that
 computer's own command; a custom command that is no built-in agent runs only on
 this computer. Custom agents can be turned off, or deleted from their
@@ -10244,8 +10247,13 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   Workspaces is off, everything belongs to Personal. The sign-in stays on this
   computer, sealed with a key kept in the system keychain; if it can't be read
   anymore, Settings › Connectors and `ghostex connectors status` say so, and you
-  sign in again. `ghostex connectors
-  status` shows every workspace's sign-in and apps, `ghostex connectors tools`
+  sign in again. To drop one app without signing the workspace out, press
+  Disconnect next to it in Settings › Connectors or run `ghostex connectors
+  disconnect <app>`, for example `linear`; the workspace's other apps stay
+  connected. `ghostex connectors status` shows every workspace's sign-in and
+  apps, asking Composio first, so an app connected or disconnected on
+  Composio's own dashboard shows up there, and when Settings › Connectors
+  opens, without a refresh. `ghostex connectors tools`
   lists the Composio tools, and `ghostex connectors call <tool> --args
   '<json>'` runs a tool that only reads, such as `GMAIL_FETCH_EMAILS`;
   anything that would send, post, create, edit or delete is refused.

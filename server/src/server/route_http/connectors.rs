@@ -1,5 +1,5 @@
 //! Connectors routes (crate::connectors): read every workspace's connectors, sign a workspace in
-//! to and out of Composio, list its tools again, connect one of its apps and call one of its tools;
+//! to and out of Composio, list its tools again, connect or disconnect one of its apps and call one of its tools;
 //! install the Executor CLI, sign it in or out and remove the old built-in Executor's data; give agent sessions their
 //! connector tools and run their calls; read and change a workspace's Ask/Allow/Never rules.
 
@@ -9,10 +9,11 @@ use crate::connectors::{
     bind_connector_agent_caller, broadcast_connectors_changed, call_composio_tool,
     call_connector_agent_tool, cancel_connector_agent_tool_call, cancel_connector_cli_sign_in,
     cancel_executor_cli_sign_in, connect_composio_app, connectors_enabled, connectors_off_message,
-    install_executor_cli, list_composio_tools, list_connector_agent_tools, read_connector_rules,
-    read_connectors, refresh_composio, remove_old_executor, set_connector_cli_client,
-    set_connector_rule, sign_in_composio, sign_in_connector_cli, sign_in_executor_cli,
-    sign_out_composio, sign_out_connector_cli, sign_out_executor_cli, wait_connector_agent_tools,
+    disconnect_composio_app, install_executor_cli, list_composio_tools, list_connector_agent_tools,
+    read_connector_rules, read_connectors, refresh_composio, remove_old_executor,
+    set_connector_cli_client, set_connector_rule, sign_in_composio, sign_in_connector_cli,
+    sign_in_executor_cli, sign_out_composio, sign_out_connector_cli, sign_out_executor_cli,
+    wait_connector_agent_tools,
 };
 use crate::domain::DomainStateError;
 use crate::protocol::rpc_success;
@@ -44,6 +45,7 @@ pub(super) async fn route_connectors_http(
         "/api/signOutComposio" => Some(sign_out_composio),
         "/api/refreshComposio" => Some(refresh_composio),
         "/api/connectComposioApp" => Some(connect_composio_app),
+        "/api/disconnectComposioApp" => Some(disconnect_composio_app),
         "/api/listComposioTools" => Some(list_composio_tools),
         "/api/callComposioTool" => Some(call_composio_tool),
         "/api/installExecutorCli" => Some(install_executor_cli),

@@ -34,7 +34,7 @@ fn hidden(name: &str) -> bool {
 
 /// The apps whose connection a refresh asks about: the suggestions, the ones remembered and the
 /// ones this process saw connected.
-fn candidate_apps(paths: &GxserverPaths, workspace: &str) -> Vec<String> {
+pub(super) fn candidate_apps(paths: &GxserverPaths, workspace: &str) -> Vec<String> {
     let mut candidates: Vec<String> = SUGGESTED_APPS.iter().map(|slug| slug.to_string()).collect();
     let known = account::remembered_apps(paths, workspace)
         .into_iter()
@@ -49,9 +49,12 @@ fn candidate_apps(paths: &GxserverPaths, workspace: &str) -> Vec<String> {
 
 /// The connected app slugs: what this process last heard from Composio, plus the ones remembered
 /// from before when it hasn't asked yet.
-fn connected_apps(paths: &GxserverPaths, workspace: &str) -> Vec<String> {
+pub(super) fn connected_apps(paths: &GxserverPaths, workspace: &str) -> Vec<String> {
     let (asked, mut connected) = with_live(paths, workspace, |live| {
-        (live.listed, live.connected.clone())
+        (
+            live.listed || live.connections_known,
+            live.connected.clone(),
+        )
     });
     if !asked {
         for slug in account::remembered_apps(paths, workspace) {
@@ -105,8 +108,12 @@ pub(crate) fn refresh(paths: &GxserverPaths, workspace: &str) -> Result<(), Stri
     with_live(paths, workspace, |live| {
         live.tools = visible;
         live.listed = true;
+        live.connections_checked_at = Some(Instant::now());
         match &connected {
-            Some(connected) => live.connected = connected.clone(),
+            Some(connected) => {
+                live.connected = connected.clone();
+                live.connections_known = true;
+            }
             None => {
                 for slug in remembered {
                     if !live.connected.contains(&slug) {

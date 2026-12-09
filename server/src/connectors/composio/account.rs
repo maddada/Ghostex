@@ -73,6 +73,12 @@ pub(super) struct Live {
     /// When `tools/list` was last tried, so a Composio outage isn't retried on every read.
     pub(super) list_attempted_at: Option<std::time::Instant>,
     pub(super) background_refresh_running: bool,
+    /// `connected` came from Composio's own list in this process (a refresh or a recheck), so the
+    /// remembered apps no longer fill in for it.
+    pub(super) connections_known: bool,
+    /// When the connected apps were last asked about, so a burst of reads asks Composio once.
+    pub(super) connections_checked_at: Option<std::time::Instant>,
+    pub(super) connections_check_running: bool,
 }
 
 /// The live state of every workspace, for one gxserver root (a different root starts clean).

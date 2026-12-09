@@ -1,4 +1,5 @@
-//! The Composio section of a workspace: its sign-in, and the apps connected or suggested there.
+//! The Composio section of a workspace: its sign-in, and the apps connected or suggested there,
+//! each with Connect or Disconnect.
 use super::super::super::fields::{
     ButtonVariant, ListItemStatus, settings_button, settings_list_item, settings_section,
 };
@@ -27,9 +28,28 @@ impl ConnectorsTab {
             for app in list(composio, "apps") {
                 let slug = text(&app, "slug");
                 let connected = flag(&app, "connected");
-                let busy = self.is_busy(&id, &format!("composio-connect-{slug}"));
-                let control = (!connected).then(|| {
-                    let (workspace, slug) = (id.clone(), slug.clone());
+                let (workspace, app_slug) = (id.clone(), slug.clone());
+                let control = Some(if connected {
+                    let busy = self.is_busy(&id, &format!("composio-disconnect-{slug}"));
+                    settings_button(
+                        p,
+                        format!("connectors-{id}-composio-disconnect-{slug}"),
+                        if busy {
+                            "Disconnecting…"
+                        } else {
+                            "Disconnect"
+                        },
+                        None,
+                        ButtonVariant::Outline,
+                        offline || busy,
+                        None,
+                        move |page: &mut Self, _window, cx| {
+                            page.composio_disconnect(&workspace, &app_slug, cx)
+                        },
+                        cx,
+                    )
+                } else {
+                    let busy = self.is_busy(&id, &format!("composio-connect-{slug}"));
                     settings_button(
                         p,
                         format!("connectors-{id}-composio-connect-{slug}"),
@@ -39,7 +59,7 @@ impl ConnectorsTab {
                         offline || busy,
                         None,
                         move |page: &mut Self, _window, cx| {
-                            page.composio_connect(&workspace, &slug, cx)
+                            page.composio_connect(&workspace, &app_slug, cx)
                         },
                         cx,
                     )

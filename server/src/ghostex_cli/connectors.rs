@@ -32,7 +32,7 @@ pub(super) fn require_connectors() -> CliResult<()> {
 }
 
 /// `ghostex connectors [status] | sign-in [--no-open] | sign-out | refresh | connect <app>
-/// [--no-open] | tools | call <tool> [--args <json>] | rules | rule <tool|all> <ask|allow|never|default>
+/// [--no-open] | disconnect <app> | tools | call <tool> [--args <json>] | rules | rule <tool|all> <ask|allow|never|default>
 /// | executor …`, each with `[--workspace name|id]`, and the hidden `mcp` that agent sessions
 /// start.
 pub(super) fn connectors_command(args: &[String]) -> CliResult<()> {
@@ -50,7 +50,12 @@ pub(super) fn connectors_command(args: &[String]) -> CliResult<()> {
     }
     let open = !flags.contains("no-open");
     match subcommand {
-        "status" | "list" | "ls" => call_and_print("/api/readConnectors", params, flags),
+        "status" | "list" | "ls" => {
+            // Asks Composio which apps are connected first, so one disconnected on its dashboard
+            // reads as disconnected without a refresh.
+            params.insert("recheckApps".to_string(), json!("wait"));
+            call_and_print("/api/readConnectors", params, &slow(flags))
+        }
         "sign-in" | "signin" | "login" => {
             let result = rpc::call_gxserver_rpc("/api/signInComposio", &Value::Object(params), flags)?;
             match result.get("signInUrl").and_then(Value::as_str) {
@@ -86,6 +91,28 @@ pub(super) fn connectors_command(args: &[String]) -> CliResult<()> {
                 if open {
                     open_in_browser(url)?;
                 }
+            }
+            Ok(())
+        }
+        "disconnect" => {
+            let app = rest.join(" ");
+            let app = app.trim();
+            if app.is_empty() {
+                return Err(CliError::Other(
+                    "Name the app: ghostex connectors disconnect <app>, like gmail or linear.".to_string(),
+                ));
+            }
+            params.insert("app".to_string(), json!(app));
+            let result = rpc::call_gxserver_rpc(
+                "/api/disconnectComposioApp",
+                &Value::Object(params),
+                &slow(flags),
+            )?;
+            let name = result.get("name").and_then(Value::as_str).unwrap_or(app);
+            if result.get("wasConnected").and_then(Value::as_bool) == Some(false) {
+                println!("{name} wasn't connected.");
+            } else {
+                println!("Disconnected {name}. The workspace's other apps stay connected.");
             }
             Ok(())
         }
@@ -144,7 +171,7 @@ pub(super) fn connectors_command(args: &[String]) -> CliResult<()> {
         "executor" => super::connectors_executor::executor_command(rest, params, flags, open_in_browser),
         "mcp" => super::connectors_mcp::run(),
         other => Err(CliError::Other(format!(
-            "Unknown connectors command \"{other}\". Use status, sign-in, sign-out, refresh, connect, tools, call, rules, rule, gh, gws or executor."
+            "Unknown connectors command \"{other}\". Use status, sign-in, sign-out, refresh, connect, disconnect, tools, call, rules, rule, gh, gws or executor."
         ))),
     }
 }

@@ -77,6 +77,7 @@ const LONG_BY_DESIGN: &[&str] = &[
     "/api/setVoiceAgentKey",
     "/api/agentAccounts",
     "/api/connectComposioApp",
+    "/api/disconnectComposioApp",
     "/api/signInComposio",
     "/api/refreshComposio",
     "/api/signInConnectorCli",

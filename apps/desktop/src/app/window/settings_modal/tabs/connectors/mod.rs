@@ -79,7 +79,7 @@ impl ConnectorsTab {
         cx.observe(&store, |page: &mut Self, store, cx| {
             let active = store.read(cx).active_tab() == SettingsTabId::Connectors;
             if active && !page.was_active {
-                page.reload(cx);
+                page.reload_and_recheck(cx);
             }
             page.was_active = active;
             cx.notify();
@@ -96,7 +96,7 @@ impl ConnectorsTab {
         )
         .detach();
         cx.spawn(async move |page, cx| {
-            let _ = page.update(cx, |page, cx| page.reload(cx));
+            let _ = page.update(cx, |page, cx| page.reload_and_recheck(cx));
         })
         .detach();
         Self {

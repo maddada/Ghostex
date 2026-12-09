@@ -21,6 +21,17 @@ const PENDING_REREAD: Duration = Duration::from_secs(3);
 impl ConnectorsTab {
     /// Reads every workspace's connectors.
     pub(super) fn reload(&mut self, cx: &mut Context<Self>) {
+        self.read_connectors(false, cx);
+    }
+
+    /// Reads every workspace's connectors and has gxserver ask Composio again which apps are
+    /// connected (an app disconnected on Composio's dashboard); a change comes back as
+    /// `connectorsChanged`. Used when the page opens.
+    pub(super) fn reload_and_recheck(&mut self, cx: &mut Context<Self>) {
+        self.read_connectors(true, cx);
+    }
+
+    fn read_connectors(&mut self, recheck: bool, cx: &mut Context<Self>) {
         if !self.rpc_available(cx) {
             self.error = Some("Ghostex's background service is not reachable.".to_string());
             cx.notify();
@@ -32,7 +43,11 @@ impl ConnectorsTab {
         store_gxserver_rpc(
             &self.store.clone(),
             "/api/readConnectors",
-            json!({}),
+            if recheck {
+                json!({ "recheckApps": "background" })
+            } else {
+                json!({})
+            },
             READ_TIMEOUT,
             move |result, cx| {
                 let _ = this.update(cx, |page, cx| {
@@ -235,6 +250,24 @@ impl ConnectorsTab {
             move |page, workspace, result, cx| {
                 page.open_answer(workspace, "composio", &result, &app_name, cx)
             },
+            cx,
+        );
+    }
+
+    pub(super) fn composio_disconnect(
+        &mut self,
+        workspace: &str,
+        app: &str,
+        cx: &mut Context<Self>,
+    ) {
+        self.act(
+            workspace,
+            &format!("composio-disconnect-{app}"),
+            "/api/disconnectComposioApp",
+            json!({ "app": app }),
+            COMPOSIO_TIMEOUT,
+            "Couldn't disconnect the app",
+            |page, workspace, _, _| page.clear_note(workspace, "composio"),
             cx,
         );
     }

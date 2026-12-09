@@ -687,8 +687,8 @@ pub fn usage() -> String {
             "List this computer's workspaces and their projects, read a workspace's instructions, or change workspaces. Creating, renaming, deleting, moving projects, and setting or clearing instructions only work in Settings > Workspaces, on your phone, or from a terminal outside Ghostex (agent sessions and Ghostex terminal panes are refused); a workspace is named by id or name",
         ),
         format_help_command(
-            "connectors [status] | sign-in | sign-out | refresh | connect <app> | tools | call <tool> [--args <json>]  (each takes --workspace name|id; sign-in and connect take --no-open)",
-            "A workspace's connectors: sign it in to Composio in your browser, connect one of its apps (gmail, slack, discordbot to read a Discord server…), list the apps and tools its agents get, and run a tool that only reads",
+            "connectors [status] | sign-in | sign-out | refresh | connect <app> | disconnect <app> | tools | call <tool> [--args <json>]  (each takes --workspace name|id; sign-in and connect take --no-open)",
+            "A workspace's connectors: sign it in to Composio in your browser, connect one of its apps (gmail, slack, discordbot to read a Discord server…) or disconnect one, list the apps and tools its agents get, and run a tool that only reads",
         ),
         format_help_command(
             "connectors gh|gws [status] | sign-in | sign-out | gws client <client_secret.json>|default  (each takes --workspace name|id; sign-in takes --no-open)",

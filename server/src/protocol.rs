@@ -1183,6 +1183,7 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/signOutComposio"
         | "/api/refreshComposio"
         | "/api/connectComposioApp"
+        | "/api/disconnectComposioApp"
         | "/api/listComposioTools"
         | "/api/callComposioTool"
         | "/api/installExecutorCli"
