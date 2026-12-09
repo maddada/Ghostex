@@ -5,7 +5,7 @@
 
 use super::{
     fit::{FIT_SCRIPT, FIT_STYLE},
-    kit::{KIT_SCRIPT, KIT_STYLE},
+    kit::{KIT_REFERENCE_VISUAL, KIT_SCRIPT, KIT_STYLE},
     media::MEDIA_SCRIPT,
     prepare::{read_prologue, PAGE_CONTENT_SECURITY_POLICY},
     theme::{PAGE_API, PAGE_BOOTSTRAP, PAGE_STATE_MARKER, THEME_STYLE},
@@ -43,6 +43,7 @@ pub(super) fn block_len_hint(policy: &str) -> usize {
         + PAGE_API.len()
         + KIT_STYLE.len()
         + KIT_SCRIPT.len()
+        + KIT_REFERENCE_VISUAL.len()
         + FIT_STYLE.len()
         + FIT_SCRIPT.len()
         + MEDIA_SCRIPT.len()
@@ -64,6 +65,7 @@ pub(super) fn push_block(out: &mut String, policy: &str, at_state: &str) {
     out.push_str(PAGE_API);
     out.push_str(at_state);
     out.push_str(KIT_STYLE);
+    out.push_str(&KIT_REFERENCE_VISUAL);
     out.push_str(KIT_SCRIPT);
     out.push_str(FIT_STYLE);
     out.push_str(FIT_SCRIPT);
