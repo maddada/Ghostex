@@ -9,6 +9,10 @@ child WindowInfo construction). Each supported OS provides that module via
 adapter keep the explicit `unsupported` stub instead of a fallback backend.
 */
 pub(crate) mod sidebar_bridge_manifest;
+// The chat extension slot bridge's renderer half and shared names (shell/offscreen/ is the
+// browser half); the helper binary includes the same file.
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+pub(crate) mod offscreen_slot_bridge;
 
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub(crate) mod shell;
