@@ -1,7 +1,7 @@
 //! Layout of the create/edit automation dialog, field for field the React `AutomationDialog`.
 
 use super::dialog::{AutomationDialog, DialogField, DialogSelect};
-use super::drafts::{ExecutionKind, ScheduleMode, SchedulePreset};
+use super::drafts::{ExecutionKind, ReportToKind, ScheduleMode, SchedulePreset};
 use crate::app::window::{
     ModalButtonTone, ModalSegmentedItem, SwitchRowExt as _, bind_press, capture_child_bounds,
     hide_hosted_modal_popover, hsla, modal_action_button, modal_error, modal_footer, modal_header,
@@ -225,6 +225,43 @@ impl AutomationDialog {
         self.section("Execution", children)
     }
 
+    fn render_report_to(&self, cx: &mut Context<Self>) -> AnyElement {
+        let mut fields = vec![self.select_field(
+            "Report to",
+            DialogSelect::ReportTo,
+            "Just me (sidebar)",
+            false,
+            cx,
+        )];
+        if self.draft.report_to_kind == ReportToKind::Session {
+            let placeholder = if self.sessions.is_empty() {
+                "No chats in this project"
+            } else {
+                "Choose chat"
+            };
+            fields.push(self.select_field(
+                "Chat",
+                DialogSelect::ReportToSession,
+                placeholder,
+                false,
+                cx,
+            ));
+        }
+        let hint = if self.draft.id.is_none() && self.draft.report_to_remembered {
+            "Remembered from last time. Quiet when nothing is found."
+        } else if self.draft.report_to_kind == ReportToKind::User {
+            "Runs stay in the sidebar and Automations view without waking another chat."
+        } else {
+            "Reports findings, errors, and questions there. Quiet when nothing is found."
+        };
+        v_flex()
+            .w_full()
+            .gap(px(8.0))
+            .child(Self::grid(fields))
+            .child(modal_hint(&self.palette, hint))
+            .into_any_element()
+    }
+
     fn render_enabled(&self, cx: &mut Context<Self>) -> AnyElement {
         h_flex()
             .id("automation-dialog-enabled")
@@ -284,6 +321,7 @@ impl AutomationDialog {
             .children(launch_choice)
             .child(self.render_timing(window, cx))
             .child(self.render_execution(window, cx))
+            .child(self.render_report_to(cx))
             .child(self.field(
                 "Prompt",
                 modal_text_area(&self.palette, &self.prompt, Some(120.0), false, window, cx),

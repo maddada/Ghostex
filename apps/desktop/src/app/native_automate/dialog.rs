@@ -4,7 +4,8 @@
 //! controls do; dialog_render.rs lays it out.
 
 use super::drafts::{
-    AutomationDraft, ExecutionKind, SCHEDULE_PRESETS, ScheduleMode, TIMER_UNITS, WEEKDAYS,
+    AutomationDraft, ExecutionKind, ReportToKind, SCHEDULE_PRESETS, ScheduleMode, TIMER_UNITS,
+    WEEKDAYS,
 };
 use super::model::{AutomationSessionOption, AutomationState};
 use super::view::NativeAutomateView;
@@ -34,10 +35,12 @@ pub(crate) enum DialogSelect {
     Weekday,
     TimerUnit,
     Session,
+    ReportTo,
+    ReportToSession,
 }
 
 impl DialogSelect {
-    pub(crate) const ALL: [Self; 8] = [
+    pub(crate) const ALL: [Self; 10] = [
         Self::Project,
         Self::Agent,
         Self::Model,
@@ -46,6 +49,8 @@ impl DialogSelect {
         Self::Weekday,
         Self::TimerUnit,
         Self::Session,
+        Self::ReportTo,
+        Self::ReportToSession,
     ];
 
     fn index(self) -> usize {
@@ -62,6 +67,8 @@ impl DialogSelect {
             Self::Weekday => "automation-dialog-weekday",
             Self::TimerUnit => "automation-dialog-timer-unit",
             Self::Session => "automation-dialog-session",
+            Self::ReportTo => "automation-dialog-report-to",
+            Self::ReportToSession => "automation-dialog-report-to-session",
         }
     }
 
@@ -75,6 +82,8 @@ impl DialogSelect {
             Self::Weekday => "automation-dialog-weekday-menu",
             Self::TimerUnit => "automation-dialog-timer-unit-menu",
             Self::Session => "automation-dialog-session-menu",
+            Self::ReportTo => "automation-dialog-report-to-menu",
+            Self::ReportToSession => "automation-dialog-report-to-session-menu",
         }
     }
 }
@@ -395,6 +404,58 @@ impl AutomationDialog {
         }
     }
 
+    fn report_to_choices(&self) -> Vec<(ReportToKind, String)> {
+        let options = self.state.report_to_options_for(&self.draft.project_id);
+        let mut choices = Vec::new();
+        if options.chief.is_some() || self.draft.report_to_kind == ReportToKind::Chief {
+            choices.push((ReportToKind::Chief, "Ghostex AI".to_string()));
+        }
+        if let Some(coord) = options.project_coordinator.as_ref() {
+            let title = coord.title.trim();
+            let label = if title.is_empty() {
+                "Project coordinator".to_string()
+            } else {
+                format!("Project coordinator ({title})")
+            };
+            choices.push((ReportToKind::ProjectCoordinator, label));
+        } else if self.draft.report_to_kind == ReportToKind::ProjectCoordinator {
+            choices.push((
+                ReportToKind::ProjectCoordinator,
+                "Project coordinator".to_string(),
+            ));
+        }
+        choices.push((ReportToKind::Session, "Specific chat...".to_string()));
+        choices.push((ReportToKind::User, "Just me (sidebar)".to_string()));
+        choices
+    }
+
+    fn report_to_session_choices(&self) -> Vec<(String, String, String)> {
+        let mut choices: Vec<(String, String, String)> = self
+            .sessions
+            .iter()
+            .map(|session| {
+                (
+                    self.draft.project_id.clone(),
+                    session.session_id.clone(),
+                    session.label.clone(),
+                )
+            })
+            .collect();
+        let saved_id = self.draft.report_to_session_id.trim();
+        if !saved_id.is_empty() && !choices.iter().any(|(_, sid, _)| sid == saved_id) {
+            let label = Some(self.draft.report_to_session_title.trim())
+                .filter(|value| !value.is_empty())
+                .unwrap_or(saved_id)
+                .to_string();
+            let saved_pid = Some(self.draft.report_to_project_id.trim())
+                .filter(|value| !value.is_empty())
+                .unwrap_or(&self.draft.project_id)
+                .to_string();
+            choices.push((saved_pid, saved_id.to_string(), label));
+        }
+        choices
+    }
+
     pub(crate) fn items(&self, kind: DialogSelect) -> Vec<String> {
         match kind {
             DialogSelect::Project => self
@@ -427,6 +488,16 @@ impl AutomationDialog {
                 .sessions
                 .iter()
                 .map(|session| session.label.clone())
+                .collect(),
+            DialogSelect::ReportTo => self
+                .report_to_choices()
+                .into_iter()
+                .map(|(_, label)| label)
+                .collect(),
+            DialogSelect::ReportToSession => self
+                .report_to_session_choices()
+                .into_iter()
+                .map(|(_, _, label)| label)
                 .collect(),
         }
     }
@@ -477,6 +548,14 @@ impl AutomationDialog {
                 .sessions
                 .iter()
                 .position(|session| session.session_id == draft.thread_session_id),
+            DialogSelect::ReportTo => self
+                .report_to_choices()
+                .iter()
+                .position(|(choice, _)| *choice == draft.report_to_kind),
+            DialogSelect::ReportToSession => self
+                .report_to_session_choices()
+                .iter()
+                .position(|(_, sid, _)| sid == draft.report_to_session_id.trim()),
         }
     }
 
@@ -521,6 +600,19 @@ impl AutomationDialog {
                     self.draft.project_id = project_id.clone();
                     self.draft.thread_session_id.clear();
                     self.draft.thread_agent_session_id.clear();
+                    if self.draft.id.is_none() && !self.draft.report_to_touched {
+                        let (default_target, source) =
+                            self.state.report_to_defaults_for(&project_id);
+                        self.draft
+                            .apply_report_to(&default_target, source == Some("remembered"));
+                    } else if self.draft.id.is_none()
+                        && self.draft.report_to_kind == ReportToKind::Session
+                        && self.draft.report_to_project_id != project_id
+                    {
+                        self.draft.report_to_project_id = project_id.clone();
+                        self.draft.report_to_session_id.clear();
+                        self.draft.report_to_session_title.clear();
+                    }
                     self.sessions.clear();
                     let _ = self.view.update(cx, |view, cx| {
                         view.request_sessions(&project_id, cx);
@@ -576,6 +668,36 @@ impl AutomationDialog {
                     if let Some(agent_id) = session.agent_id.clone() {
                         self.draft.agent_id = agent_id;
                     }
+                }
+            }
+            DialogSelect::ReportTo => {
+                if let Some((choice, _)) = self.report_to_choices().into_iter().nth(index) {
+                    self.draft.report_to_kind = choice;
+                    self.draft.report_to_remembered = false;
+                    self.draft.report_to_touched = true;
+                    if choice != ReportToKind::Session {
+                        self.draft.report_to_project_id.clear();
+                        self.draft.report_to_session_id.clear();
+                        self.draft.report_to_session_title.clear();
+                    } else if self.draft.report_to_session_id.trim().is_empty()
+                        && let Some(first) = self.sessions.first()
+                    {
+                        self.draft.report_to_project_id = self.draft.project_id.clone();
+                        self.draft.report_to_session_id = first.session_id.clone();
+                        self.draft.report_to_session_title = first.label.clone();
+                    }
+                }
+            }
+            DialogSelect::ReportToSession => {
+                if let Some((pid, sid, label)) =
+                    self.report_to_session_choices().into_iter().nth(index)
+                {
+                    self.draft.report_to_kind = ReportToKind::Session;
+                    self.draft.report_to_project_id = pid;
+                    self.draft.report_to_session_id = sid;
+                    self.draft.report_to_session_title = label;
+                    self.draft.report_to_remembered = false;
+                    self.draft.report_to_touched = true;
                 }
             }
         }

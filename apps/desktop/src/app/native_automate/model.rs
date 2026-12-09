@@ -3,6 +3,8 @@
 //! packages/shared/automations.ts, in git history). Entries that do not parse are dropped one by
 //! one, the way those TypeScript normalizers dropped them, instead of failing the whole state.
 
+use std::collections::HashMap;
+
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -150,6 +152,77 @@ impl AutomationExecutionMode {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub(crate) enum AutomationReportTo {
+    User,
+    Chief,
+    ProjectCoordinator,
+    Session {
+        #[serde(default, rename = "projectId")]
+        project_id: String,
+        #[serde(rename = "sessionId")]
+        session_id: String,
+        #[serde(default)]
+        title: Option<String>,
+    },
+}
+
+impl AutomationReportTo {
+    pub(crate) fn to_json(&self) -> Value {
+        match self {
+            Self::User => serde_json::json!({ "kind": "user" }),
+            Self::Chief => serde_json::json!({ "kind": "chief" }),
+            Self::ProjectCoordinator => serde_json::json!({ "kind": "projectCoordinator" }),
+            Self::Session {
+                project_id,
+                session_id,
+                title,
+            } => {
+                let mut object = serde_json::Map::new();
+                object.insert("kind".to_string(), Value::String("session".to_string()));
+                if !project_id.trim().is_empty() {
+                    object.insert(
+                        "projectId".to_string(),
+                        Value::String(project_id.trim().to_string()),
+                    );
+                }
+                object.insert(
+                    "sessionId".to_string(),
+                    Value::String(session_id.trim().to_string()),
+                );
+                if let Some(title) = title.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+                    object.insert("title".to_string(), Value::String(title.to_string()));
+                }
+                Value::Object(object)
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AutomationReportToTargetOption {
+    #[serde(default)]
+    pub(crate) title: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AutomationReportToOptions {
+    #[serde(default)]
+    pub(crate) chief: Option<AutomationReportToTargetOption>,
+    #[serde(default)]
+    pub(crate) project_coordinator: Option<AutomationReportToTargetOption>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ProjectReportToDefaults {
+    pub(crate) default_report_to: Option<AutomationReportTo>,
+    pub(crate) default_report_to_source: Option<String>,
+    pub(crate) options: AutomationReportToOptions,
+}
+
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct AutomationDefinition {
@@ -164,9 +237,13 @@ pub(crate) struct AutomationDefinition {
     #[serde(default)]
     pub(crate) next_run_at: Option<String>,
     #[serde(default)]
+    pub(crate) owner_bot_id: Option<String>,
+    #[serde(default)]
     pub(crate) project_ids: Vec<String>,
     #[serde(default)]
     pub(crate) prompt: String,
+    #[serde(default)]
+    pub(crate) report_to: Option<AutomationReportTo>,
     pub(crate) schedule: AutomationSchedule,
     /// The model each run's new session starts on; `None` keeps the agent's own.
     #[serde(default)]
@@ -290,6 +367,8 @@ pub(crate) struct AutomationState {
     pub(crate) agents: Vec<AutomationAgentOption>,
     pub(crate) automations: Vec<AutomationDefinition>,
     pub(crate) default_agent_id: Option<String>,
+    pub(crate) default_report_to: Option<AutomationReportTo>,
+    pub(crate) default_report_to_source: Option<String>,
     pub(crate) project_can_use_worktrees: bool,
     pub(crate) project_id: String,
     pub(crate) project_name: String,
@@ -297,6 +376,8 @@ pub(crate) struct AutomationState {
     pub(crate) projects: Vec<AutomationTargetProject>,
     /// Pending reminders soonest first, then recently fired or cancelled ones.
     pub(crate) reminders: Vec<AutomationReminder>,
+    pub(crate) report_to_options: AutomationReportToOptions,
+    pub(crate) report_to_by_project: HashMap<String, ProjectReportToDefaults>,
     /// Newest first (`compareAutomationRunsNewestFirst`).
     pub(crate) runs: Vec<AutomationRun>,
     pub(crate) worktree_unavailable_reason: Option<String>,
@@ -325,10 +406,38 @@ impl AutomationState {
     pub(crate) fn from_json(value: &Value) -> Self {
         let mut runs: Vec<AutomationRun> = parse_list(value, "runs");
         runs.sort_by_key(|run| std::cmp::Reverse(run.sort_time()));
+        let default_report_to = value
+            .get("defaultReportTo")
+            .and_then(|raw| serde_json::from_value(raw.clone()).ok());
+        let default_report_to_source = text(value, "defaultReportToSource");
+        let report_to_options = value
+            .get("reportToOptions")
+            .and_then(|raw| serde_json::from_value(raw.clone()).ok())
+            .unwrap_or_default();
+        let mut report_to_by_project = HashMap::new();
+        if let Some(map) = value.get("reportToByProject").and_then(Value::as_object) {
+            for (pid, entry) in map {
+                report_to_by_project.insert(
+                    pid.clone(),
+                    ProjectReportToDefaults {
+                        default_report_to: entry
+                            .get("defaultReportTo")
+                            .and_then(|raw| serde_json::from_value(raw.clone()).ok()),
+                        default_report_to_source: text(entry, "defaultReportToSource"),
+                        options: entry
+                            .get("reportToOptions")
+                            .and_then(|raw| serde_json::from_value(raw.clone()).ok())
+                            .unwrap_or_default(),
+                    },
+                );
+            }
+        }
         Self {
             agents: parse_list(value, "agents"),
             automations: parse_list(value, "automations"),
             default_agent_id: text(value, "defaultAgentId"),
+            default_report_to,
+            default_report_to_source,
             project_can_use_worktrees: value
                 .get("projectCanUseWorktrees")
                 .and_then(Value::as_bool)
@@ -350,9 +459,39 @@ impl AutomationState {
                 });
                 reminders
             },
+            report_to_options,
+            report_to_by_project,
             runs,
             worktree_unavailable_reason: text(value, "worktreeUnavailableReason"),
         }
+    }
+
+    pub(crate) fn report_to_options_for(&self, project_id: &str) -> &AutomationReportToOptions {
+        self.report_to_by_project
+            .get(project_id)
+            .map(|entry| &entry.options)
+            .unwrap_or(&self.report_to_options)
+    }
+
+    pub(crate) fn report_to_defaults_for(
+        &self,
+        project_id: &str,
+    ) -> (AutomationReportTo, Option<&str>) {
+        if let Some(entry) = self.report_to_by_project.get(project_id) {
+            return (
+                entry
+                    .default_report_to
+                    .clone()
+                    .unwrap_or(AutomationReportTo::User),
+                entry.default_report_to_source.as_deref(),
+            );
+        }
+        (
+            self.default_report_to
+                .clone()
+                .unwrap_or(AutomationReportTo::User),
+            self.default_report_to_source.as_deref(),
+        )
     }
 
     pub(crate) fn agent(&self, agent_id: &str) -> Option<&AutomationAgentOption> {

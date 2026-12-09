@@ -2,7 +2,10 @@
 //! apps/desktop/views/project-board/automations-drafts.ts (in git history) so the native dialog
 //! builds the same definition the React dialog saved.
 
-use super::model::{AutomationDefinition, AutomationExecutionMode, AutomationSchedule};
+use super::model::{
+    AutomationDefinition, AutomationExecutionMode, AutomationReportTo, AutomationReportToOptions,
+    AutomationSchedule,
+};
 use chrono::{DateTime, Datelike as _, Local, NaiveDateTime, TimeZone as _, Timelike as _, Utc};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -110,6 +113,14 @@ pub(crate) enum ExecutionKind {
     Thread,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ReportToKind {
+    Chief,
+    ProjectCoordinator,
+    Session,
+    User,
+}
+
 /// `AUTOMATION_WEEKDAY_OPTIONS`, Sunday first (the index is the schedule's day number).
 pub(crate) const WEEKDAYS: [&str; 7] = [
     "Sunday",
@@ -139,6 +150,12 @@ pub(crate) struct AutomationDraft {
     pub(crate) name: String,
     pub(crate) prompt: String,
     pub(crate) project_id: String,
+    pub(crate) report_to_kind: ReportToKind,
+    pub(crate) report_to_project_id: String,
+    pub(crate) report_to_session_id: String,
+    pub(crate) report_to_session_title: String,
+    pub(crate) report_to_remembered: bool,
+    pub(crate) report_to_touched: bool,
     pub(crate) run_at: String,
     pub(crate) schedule_mode: ScheduleMode,
     pub(crate) schedule_preset: SchedulePreset,
@@ -171,6 +188,12 @@ impl AutomationDraft {
             name: String::new(),
             prompt: String::new(),
             project_id,
+            report_to_kind: ReportToKind::User,
+            report_to_project_id: String::new(),
+            report_to_session_id: String::new(),
+            report_to_session_title: String::new(),
+            report_to_remembered: false,
+            report_to_touched: false,
             run_at: String::new(),
             schedule_mode: ScheduleMode::Repeat,
             schedule_preset: SchedulePreset::Every15m,
@@ -184,9 +207,77 @@ impl AutomationDraft {
         }
     }
 
+    pub(crate) fn apply_report_to(&mut self, target: &AutomationReportTo, remembered: bool) {
+        self.report_to_remembered = remembered;
+        match target {
+            AutomationReportTo::User => {
+                self.report_to_kind = ReportToKind::User;
+                self.report_to_project_id.clear();
+                self.report_to_session_id.clear();
+                self.report_to_session_title.clear();
+            }
+            AutomationReportTo::Chief => {
+                self.report_to_kind = ReportToKind::Chief;
+                self.report_to_project_id.clear();
+                self.report_to_session_id.clear();
+                self.report_to_session_title.clear();
+            }
+            AutomationReportTo::ProjectCoordinator => {
+                self.report_to_kind = ReportToKind::ProjectCoordinator;
+                self.report_to_project_id.clear();
+                self.report_to_session_id.clear();
+                self.report_to_session_title.clear();
+            }
+            AutomationReportTo::Session {
+                project_id,
+                session_id,
+                title,
+            } => {
+                self.report_to_kind = ReportToKind::Session;
+                self.report_to_project_id = project_id.clone();
+                self.report_to_session_id = session_id.clone();
+                self.report_to_session_title = title.clone().unwrap_or_default();
+            }
+        }
+    }
+
+    pub(crate) fn report_to_value(&self, fallback_project_id: &str) -> Option<AutomationReportTo> {
+        match self.report_to_kind {
+            ReportToKind::User => Some(AutomationReportTo::User),
+            ReportToKind::Chief => Some(AutomationReportTo::Chief),
+            ReportToKind::ProjectCoordinator => Some(AutomationReportTo::ProjectCoordinator),
+            ReportToKind::Session => {
+                let session_id = self.report_to_session_id.trim();
+                if session_id.is_empty() {
+                    return None;
+                }
+                let project_id = Some(self.report_to_project_id.trim())
+                    .filter(|value| !value.is_empty())
+                    .unwrap_or(fallback_project_id)
+                    .to_string();
+                let title = Some(self.report_to_session_title.trim())
+                    .filter(|value| !value.is_empty())
+                    .map(str::to_string);
+                Some(AutomationReportTo::Session {
+                    project_id,
+                    session_id: session_id.to_string(),
+                    title,
+                })
+            }
+        }
+    }
+
     /// `createAutomationDraftFromDefinition`.
     pub(crate) fn from_definition(definition: &AutomationDefinition, project_id: String) -> Self {
         let mut draft = Self::new(definition.agent_id.clone(), project_id, true);
+        draft.apply_report_to(
+            definition
+                .report_to
+                .as_ref()
+                .unwrap_or(&AutomationReportTo::User),
+            false,
+        );
+        draft.report_to_touched = true;
         draft.id = Some(definition.id.clone());
         draft.created_at = definition.created_at.clone();
         draft.enabled = definition.enabled;
@@ -326,6 +417,7 @@ impl AutomationDraft {
         {
             return None;
         }
+        let report_to = self.report_to_value(project_id)?;
         let now = iso_string(Utc::now());
         let mut definition = serde_json::json!({
             "agentId": agent_id,
@@ -339,6 +431,7 @@ impl AutomationDraft {
             "name": name,
             "projectIds": [project_id],
             "prompt": prompt,
+            "reportTo": report_to.to_json(),
             "schedule": schedule.to_json(),
             "updatedAt": now,
         });
@@ -427,6 +520,33 @@ pub(crate) fn describe_schedule(schedule: &AutomationSchedule) -> String {
                 .unwrap_or("Weekly")
         ),
         AutomationSchedule::Cron { expression, .. } => expression.clone(),
+    }
+}
+
+pub(crate) fn describe_report_to(
+    target: Option<&AutomationReportTo>,
+    options: &AutomationReportToOptions,
+) -> String {
+    match target.unwrap_or(&AutomationReportTo::User) {
+        AutomationReportTo::User => "Just me (sidebar)".to_string(),
+        AutomationReportTo::Chief => "Ghostex AI".to_string(),
+        AutomationReportTo::ProjectCoordinator => match options
+            .project_coordinator
+            .as_ref()
+            .map(|item| item.title.trim())
+            .filter(|title| !title.is_empty())
+        {
+            Some(title) => format!("Project coordinator ({title})"),
+            None => "Project coordinator".to_string(),
+        },
+        AutomationReportTo::Session {
+            session_id, title, ..
+        } => title
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .unwrap_or(session_id)
+            .to_string(),
     }
 }
 
