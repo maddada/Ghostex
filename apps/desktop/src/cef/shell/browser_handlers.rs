@@ -58,6 +58,7 @@ fn show_browser_dev_tools_window(
         None,
         None,
         StdRc::new(Cell::new(false)),
+        None,
     ));
     host.show_dev_tools(
         Some(&window_info),
@@ -419,10 +420,11 @@ fn run_browser_context_menu_command(
     };
     // Editing and navigation act on the page, which gave its keyboard to the menu.
     let focus_page = || {
-        if let Some(host) = browser.host()
-            && platform::focus_native_view(platform::native_view_ptr(host.window_handle()))
-        {
-            host.set_focus(1);
+        if let Some(host) = browser.host() {
+            let view = host_view_key(&host);
+            if is_windowless_view_key(view) || platform::focus_native_view(view) {
+                host.set_focus(1);
+            }
         }
     };
     let edit = |command: fn(&Frame)| -> bool {
@@ -685,7 +687,24 @@ wrap_life_span_handler! {
             post_task(ThreadId::UI, Some(&mut task));
         }
 
-        fn do_close(&self, _browser: Option<&mut cef::Browser>) -> c_int {
+        fn do_close(&self, browser: Option<&mut cef::Browser>) -> c_int {
+            /*
+            CDXC:CefRuntime 2026-12-09 WHY:
+            A windowless page has no window for CEF to close: returning 0 lets the close finish (the renderer exits), which is what `CefBrowser::drop` asks for. A close the page or DevTools asks for itself goes to the tab model first and is held (1), as below; the tab model then drops the page, which closes it for real.
+            */
+            let windowless = browser
+                .as_ref()
+                .and_then(|browser| browser.host())
+                .is_some_and(|host| host.is_window_rendering_disabled() != 0);
+            if windowless {
+                if self.app_initiated_close.get() {
+                    return 0;
+                }
+                if let Some(handler) = self.page_metadata_handler.as_ref() {
+                    handler(BrowserPageMetadataEvent::CloseRequested);
+                }
+                return 1;
+            }
             /*
             CDXC:Resources 2026-07-09:
             All GPUI CEF browsers are child NSViews inside app-owned GPUI
@@ -753,10 +772,12 @@ wrap_life_span_handler! {
             let Some(host) = browser.host() else {
                 return;
             };
-            let native_view = platform::native_view_ptr(host.window_handle());
+            let native_view = host_view_key(&host);
             unregister_native_view_browser(native_view);
             #[cfg(target_os = "linux")]
-            platform::browser_native_close_finished(native_view);
+            if !is_windowless_view_key(native_view) {
+                platform::browser_native_close_finished(native_view);
+            }
         }
 
         fn on_before_popup(
@@ -834,12 +855,26 @@ wrap_life_span_handler! {
 
 wrap_display_handler! {
     pub(crate) struct GhostexGpuiDisplayHandler {
-        page_metadata_handler: BrowserPageMetadataHandler,
+        // Browser pages' address, title and icon; other pages have none.
+        page_metadata_handler: Option<BrowserPageMetadataHandler>,
         suppress_initial_about_blank: Cell<bool>,
         app_initiated_close: StdRc<Cell<bool>>,
+        // The windowless page whose cursor the element shows.
+        view: Arc<OffscreenView>,
     }
 
     impl DisplayHandler {
+        fn on_cursor_change(
+            &self,
+            _browser: Option<&mut cef::Browser>,
+            _cursor: cef::sys::cef_cursor_handle_t,
+            type_: cef::CursorType,
+            _custom_cursor_info: Option<&cef::CursorInfo>,
+        ) -> c_int {
+            self.view.set_cursor(cursor_style_for(type_));
+            1
+        }
+
         fn on_address_change(
             &self,
             _browser: Option<&mut cef::Browser>,
@@ -866,7 +901,9 @@ wrap_display_handler! {
                 }
                 self.suppress_initial_about_blank.set(false);
             }
-            (self.page_metadata_handler)(BrowserPageMetadataEvent::AddressChanged(url));
+            if let Some(handler) = self.page_metadata_handler.as_ref() {
+                handler(BrowserPageMetadataEvent::AddressChanged(url));
+            }
         }
 
         fn on_title_change(&self, _browser: Option<&mut cef::Browser>, title: Option<&CefString>) {
@@ -878,7 +915,9 @@ wrap_display_handler! {
             Page titles may contain user-owned content, so CEF title callbacks may update only runtime tab-strip presentation. The GPUI shell-state writer must continue deriving restored titles from sanitized URLs instead of storing raw page titles.
             */
             let title = title.map(CefString::to_string).unwrap_or_default();
-            (self.page_metadata_handler)(BrowserPageMetadataEvent::TitleChanged(title));
+            if let Some(handler) = self.page_metadata_handler.as_ref() {
+                handler(BrowserPageMetadataEvent::TitleChanged(title));
+            }
         }
 
         fn on_favicon_urlchange(
@@ -916,9 +955,11 @@ wrap_display_handler! {
                     .or_else(|| urls.first())
                     .cloned()
             });
-            (self.page_metadata_handler)(BrowserPageMetadataEvent::FaviconUrlChanged(
-                representative_url,
-            ));
+            if let Some(handler) = self.page_metadata_handler.as_ref() {
+                handler(BrowserPageMetadataEvent::FaviconUrlChanged(
+                    representative_url,
+                ));
+            }
         }
     }
 }

@@ -259,6 +259,13 @@ pub(super) fn child_window_info(
     cef::WindowInfo::default().set_as_child(parent_native_view.cast(), bounds)
 }
 
+/// The handle a windowless page names as its parent (CEF's own menus and dialogs).
+pub(super) fn parent_window_handle(
+    parent_native_view: *mut c_void,
+) -> cef::sys::cef_window_handle_t {
+    parent_native_view.cast()
+}
+
 pub(super) fn native_view_ptr(handle: cef::sys::cef_window_handle_t) -> *mut c_void {
     handle.cast()
 }

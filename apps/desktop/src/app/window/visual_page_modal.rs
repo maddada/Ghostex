@@ -92,9 +92,9 @@ pub(crate) const FLUSH_ON_QUIT_WAIT: Duration = Duration::from_millis(150);
 /// Whether the page's view stays off screen until the page has loaded, with the window's opening
 /// message showing in its place.
 ///
-/// CDXC:SessionChat 2026-12-07 WHY:
-/// User, on the Linux desktop while gxserver was overloaded: "wtf is this status page? it's completely blank". Linux cannot hold the page's view see-through until the page paints (cef/shell/page_first_paint.rs), so the view went on screen at once, filled with the top colour of the page's own dusk or dawn, and stayed that way for as long as gxserver took to send the page: a window that looked exactly like a page with nothing on it, with only a small spinner in its band. There the view now stays off screen until the page's HTML is in (`html_arrived`, since 2026-12-08; before that until the whole load ended) or it has loaded (an unmapped X host window keeps loading, `set_native_view_visible` in cef/linux_x11.rs), and the window says "Opening the page…", then why it waits (`busy_screen.rs`). On macOS and Windows the view is see-through until the page paints, so the same message shows through it.
-const VIEW_WAITS_FOR_LOAD: bool = cfg!(target_os = "linux");
+/// CDXC:SessionChat 2026-12-09 WHY:
+/// User, on the Linux desktop while gxserver was overloaded: "wtf is this status page? it's completely blank". Linux used to show a windowed page at once, filled with the page's top colour until gxserver sent it, so it held the view off screen until the HTML was in. Pages are windowless on every OS now and none is drawn before its first paint (`hold_until_first_paint`), so the window's opening message shows until the page appears, as on macOS and Windows. Supersedes the 2026-12-07 Linux rule; kept as a switch for the reveal path below.
+const VIEW_WAITS_FOR_LOAD: bool = false;
 /// How long a page may take to arrive before the window says why it waits and offers a way out.
 const SLOW_OPEN_AFTER: Duration = Duration::from_secs(4);
 /// The waits between asking for a page that has not arrived again, the last one repeating. They
@@ -631,9 +631,8 @@ impl GpuiVisualPageModalWindow {
         } else {
             glass::PAGE_TOP_DARK
         };
-        // CDXC:SessionChat 2026-11-11 WHY: the page is made at the area under the band, with the
-        // window's scale, instead of 1x1 (cef/shell/browser.rs `initial_frame`), and hidden until a
-        // paint has placed it there (element/cef_surface.rs `show_when_placed`), so no frame from
+        // The page is made at the area under the band, with the window's scale, instead of 1x1
+        // (CDXC:SessionChat 2026-12-09 in cef/shell/browser.rs `initial_frame`), so no frame from
         // before its real size or scale is ever seen: the "collapsed to the top left" flash.
         let viewport = window.viewport_size();
         let initial_frame = (
@@ -698,12 +697,9 @@ impl GpuiVisualPageModalWindow {
                     })
                 };
                 self.install_page_bridge(&surface, shown, window, cx);
-                surface.update(cx, |surface, _| {
-                    surface.show_when_placed();
-                    if !VIEW_WAITS_FOR_LOAD {
-                        surface.set_visible(true);
-                    }
-                });
+                if !VIEW_WAITS_FOR_LOAD {
+                    surface.update(cx, |surface, _| surface.set_visible(true));
+                }
                 self.surface = Some(surface);
                 self.start_slow_open_timer(cx);
                 self.follow_page_glass(window, cx);
@@ -1311,17 +1307,19 @@ fn report_page_presses(
     let own_window = gpui::Window::window_handle(window).window_id();
     let async_cx = cx.to_async();
     let foreground = cx.foreground_executor().clone();
-    surface.read(cx).on_page_pointer_down(Rc::new(move || {
-        let async_cx = async_cx.clone();
-        // Inside AppKit's event: record it once the app is free.
-        foreground
-            .spawn(async move {
-                async_cx.update(|cx| {
-                    super::popup_dismissal::note_page_focus(own_window, cx);
-                });
-            })
-            .detach();
-    }));
+    surface.update(cx, |surface, _| {
+        surface.on_page_pointer_down(Rc::new(move || {
+            let async_cx = async_cx.clone();
+            // Inside AppKit's event: record it once the app is free.
+            foreground
+                .spawn(async move {
+                    async_cx.update(|cx| {
+                        super::popup_dismissal::note_page_focus(own_window, cx);
+                    });
+                })
+                .detach();
+        }))
+    });
 }
 
 /// Closes the page's right-click menu on a press in this window's page made after it opened, and

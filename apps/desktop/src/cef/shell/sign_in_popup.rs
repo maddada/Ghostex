@@ -72,6 +72,7 @@ pub(crate) fn prepare_sign_in_popup(
         None,
         None,
         StdRc::new(Cell::new(false)),
+        None,
     ));
 }
 

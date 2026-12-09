@@ -87,7 +87,6 @@ impl GhostexGpuiApp {
                     .child(
                         crate::app::native_sidebar::tooltips::main_hub_card(1.0, glass, art)
                             .w(px(width))
-                            .child(crate::app::element::page_cover())
                             .child(watch),
                     ),
             )

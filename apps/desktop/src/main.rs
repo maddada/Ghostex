@@ -424,8 +424,6 @@ fn main() {
         // A session pill's tooltip is its hover card (native_chat/session_card.rs).
         crate::app::native_chat::session_card::install(cx);
         crate::app::helpers::install_tooltip_backdrop(cx);
-        // A tooltip with no room beside a web page covers it (element/page_cover.rs).
-        crate::app::element::page_cover::install_tooltip_cover(cx);
         // An agent resizing a page on screen hides it behind its picture (cef/shell/agent_page_size.rs).
         #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
         {

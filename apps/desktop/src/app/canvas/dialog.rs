@@ -194,7 +194,6 @@ impl GhostexGpuiApp {
                     .id("canvas-dialog-backdrop")
                     .absolute()
                     .inset_0()
-                    .child(crate::app::element::page_cover())
                     .flex()
                     .items_center()
                     .justify_center()

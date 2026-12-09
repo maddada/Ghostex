@@ -222,7 +222,6 @@ impl GhostexGpuiApp {
                             .occlude()
                             .w(px(GPUI_APP_TOAST_WINDOW_WIDTH))
                             .h(px(gpui_app_toast_stack_height(&self.app_toasts)))
-                            .child(crate::app::element::page_cover())
                             .child(view),
                     ),
             )

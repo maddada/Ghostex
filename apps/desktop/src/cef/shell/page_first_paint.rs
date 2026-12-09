@@ -1,9 +1,9 @@
-//! Keeps a page's view out of sight, while Chromium still draws it, until Chromium reports that the
-//! page painted its first frame, so the window behind the view shows until the page itself does.
+//! Keeps a page's frames off screen, while Chromium still draws it, until Chromium reports that the
+//! page painted its first frame, so what GPUI draws behind the page shows until the page itself does.
 //!
-//! CDXC:CefRuntime 2026-12-03 WHY:
-//! A windowed CEF browser fills its view with its default background colour from the moment the view is on screen until the renderer's first frame arrives, which on Windows took about half a second for a Live page: an opaque grey box over the page window's glass (reported 2026-12-03). That colour cannot be made see-through (CEF takes a windowed browser's background alpha as "use the global colour"), and a view that is hidden outright is one Chromium may stop drawing, so the view stays on screen at zero opacity instead (an NSView's alpha on macOS, the layered host window's alpha on Windows) and is made opaque on the DevTools `Page.lifecycleEvent` named `firstPaint`, which Blink sends once the page's first frame was presented. No timer guesses when the page is ready. Linux cannot make a child X window see-through, so there the Live page window keeps the view off screen until the page has loaded instead (`VIEW_WAITS_FOR_LOAD` in app/window/visual_page_modal.rs).
-//! SEE-ALSO: app/element/cef_surface.rs (`hold_until_first_paint`), app/window/visual_page_modal.rs (the Live page window, its only caller), cef/windows.rs and cef/macos.rs (`set_native_view_paint_held`).
+//! CDXC:CefRuntime 2026-12-09 WHY:
+//! A page fills its frames with the browser's background colour from its first frame until the renderer's first real frame, which on Windows took about half a second for a Live page: an opaque grey box over the page window's glass (reported 2026-12-03). The element draws no frame of a held page until the DevTools `Page.lifecycleEvent` named `firstPaint`, which Blink sends once the page's first frame was presented. No timer guesses when the page is ready. Windowless pages hold the same way on every OS, Linux included (supersedes the 2026-12-03 note about view opacity).
+//! SEE-ALSO: app/element/cef_surface.rs (`hold_until_first_paint`), app/window/visual_page_modal.rs (the Live page window, its only caller).
 use super::*;
 use cef::{
     DevToolsMessageObserver, ImplDevToolsMessageObserver, WrapDevToolsMessageObserver,
@@ -71,19 +71,14 @@ pub(crate) fn forget_first_paint_hold(browser_id: c_int) {
 }
 
 impl CefBrowser {
-    /// Puts the page's view at zero opacity until the page paints its first frame, then runs
+    /// Keeps the page's frames off screen until the page paints its first frame, then runs
     /// `painted`, which ends the hold with `end_first_paint_hold`. Call it right after the browser
-    /// is made, before its page can paint. Nothing is held where the view cannot be made
-    /// see-through (Linux).
+    /// is made, before its page can paint.
     pub fn hold_until_first_paint(&self, painted: PageFirstPaintHandler) {
         let browser = self.browser.borrow().clone();
         let Some(host) = browser.host() else {
             return;
         };
-        let native_view = platform::native_view_ptr(host.window_handle());
-        if !platform::set_native_view_paint_held(native_view, true) {
-            return;
-        }
         self.first_paint_held.set(true);
         let mut observer = FirstPaintObserver::new();
         let registration = host.add_dev_tools_message_observer(Some(&mut observer));
@@ -113,18 +108,12 @@ impl CefBrowser {
         );
     }
 
-    /// Makes the page's view opaque again once it painted (`hold_until_first_paint`).
+    /// Lets the page's frames show once it painted (`hold_until_first_paint`).
     pub fn end_first_paint_hold(&self) {
         if !self.first_paint_held.replace(false) {
             return;
         }
         forget_first_paint_hold(self.identifier());
-        // On macOS a panel slide uses the same opacity, and shows the page when it settles.
-        if cfg!(target_os = "macos") && self.motion_hidden.get() {
-            return;
-        }
-        if let Some(native_view) = self.native_view() {
-            platform::set_native_view_paint_held(native_view, false);
-        }
+        self.offscreen_view().frames().wake();
     }
 }

@@ -585,63 +585,6 @@ pub(crate) fn work_area_frame_sidebar_card_marker(
     .size_full()
 }
 
-/// Clips a web page's native view to the card's inner corners in `window`; nothing before the
-/// window has drawn its card.
-/// SEE-ALSO: native/macos/GpuiWindowCorners.h (`GhostexGpuiClipNativeViewToWorkAreaCard`).
-#[cfg(target_os = "macos")]
-pub(crate) fn refresh_native_work_area_frame_clip(
-    native_view: *mut std::ffi::c_void,
-    window: &Window,
-) {
-    unsafe extern "C" {
-        fn GhostexGpuiCEFRefreshNativeViewWorkAreaCardCorners(
-            native_view: *mut std::ffi::c_void,
-            x: f64,
-            y: f64,
-            width: f64,
-            height: f64,
-            radius: f64,
-        );
-        fn GhostexGpuiCEFClearNativeViewWorkAreaCardCorners(native_view: *mut std::ffi::c_void);
-    }
-    // A window with no card (a popped-out side panel, the Floating layout) clears the clip: one
-    // made in the window the page was last drawn in would cut it to that window's card.
-    let Some(inner) = work_area_frame_inner_bounds(window) else {
-        unsafe { GhostexGpuiCEFClearNativeViewWorkAreaCardCorners(native_view) };
-        return;
-    };
-    unsafe {
-        GhostexGpuiCEFRefreshNativeViewWorkAreaCardCorners(
-            native_view,
-            f64::from(inner.left().as_f32()),
-            f64::from(inner.top().as_f32()),
-            f64::from(inner.size.width.as_f32()),
-            f64::from(inner.size.height.as_f32()),
-            f64::from(WORK_AREA_FRAME_INNER_RADIUS),
-        )
-    }
-}
-
-/// Rounds a web page's native window on Windows and Linux to the card's inner corners in `window`
-/// where it meets them; square where it does not and before the window has drawn its card.
-/// SEE-ALSO: cef/linux_x11.rs and cef/windows.rs (`set_native_view_corner_radii`).
-#[cfg(any(target_os = "windows", target_os = "linux"))]
-pub(crate) fn clip_native_view_to_work_area_frame(
-    browser: &crate::cef::CefBrowser,
-    bounds: Bounds<Pixels>,
-    window: &Window,
-) {
-    let radii = work_area_frame_corner_radii(bounds, window).map_or([0.0; 4], |corners| {
-        [
-            corners.top_left.as_f32(),
-            corners.top_right.as_f32(),
-            corners.bottom_right.as_f32(),
-            corners.bottom_left.as_f32(),
-        ]
-    });
-    browser.set_corner_radii(radii, window.scale_factor());
-}
-
 /// Forgets what the frame recorded for a window that closed.
 pub(crate) fn forget_work_area_frame_window(window_id: gpui::WindowId) {
     let key = window_id.as_u64();

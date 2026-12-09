@@ -25,14 +25,15 @@ pub struct CefBrowser {
     pub(crate) _request_context: cef::RequestContext,
     pub(crate) last_bounds: RefCell<Option<(f32, f32, f32, f32, f32)>>,
     pub(crate) last_visible: Cell<Option<bool>>,
-    pub(crate) motion_hidden: Cell<bool>,
-    /// The view is see-through until the page paints (`hold_until_first_paint`).
+    /// The window's content origin on screen (`set_screen_origin`).
+    screen_origin: Cell<(i32, i32)>,
+    /// The page's frames stay off screen until it paints (`hold_until_first_paint`).
     pub(crate) first_paint_held: Cell<bool>,
-    /// Something GPUI draws covers the page (`set_covered`).
-    covered: Cell<bool>,
-    /// The corner radii the native view was last clipped to (`set_corner_radii`).
-    #[cfg(any(target_os = "windows", target_os = "linux"))]
-    corner_radii: Cell<([f32; 4], f32)>,
+    /// What the page shares with the element that draws it: size, frames, cursor, IME boxes and
+    /// drags (offscreen/render_handler.rs).
+    view: Arc<OffscreenView>,
+    /// A trackpad pinch reaches the page (CDXC:CefRuntime 2026-10-01 in `new`).
+    pinch_zoom: bool,
     pub(crate) uses_system_page_appearance: bool,
     pub(crate) extension_bridge_installed: bool,
     /// The surface the bridge was installed for, so outbound messages can check that the main
@@ -41,17 +42,11 @@ pub struct CefBrowser {
     /// CDXC:Browser 2026-09-23 WHY:
     /// Remote reconnect disposes CEF surfaces while retaining their tabs. Mark app-owned disposal before releasing the native view so synchronous or deferred DoClose callbacks cannot turn that teardown into a user-requested tab close.
     app_initiated_close: StdRc<Cell<bool>>,
-    /// CEF's child view, with this browser's own reference to it (`platform::retain_native_view`),
-    /// so it cannot go with a window the surface is no longer in (CDXC:CefRuntime 2026-11-13 WHY
-    /// in native/macos/GpuiCefAppKitHooks.m). `Drop` takes it out and gives it back once.
-    #[cfg(target_os = "macos")]
-    retained_native_view: Cell<*mut c_void>,
     /// DevTools, docked beside the page while open (`docked_devtools.rs`).
     docked_dev_tools: StdRc<DockedDevTools>,
 }
 
 /// The Files embed page (`manage.html?embed=1&path=…`) showing an Excalidraw drawing.
-#[cfg(target_os = "macos")]
 fn files_embed_shows_drawing(url: &str) -> bool {
     url::Url::parse(url).is_ok_and(|url| {
         url.query_pairs()
@@ -118,7 +113,6 @@ impl CefBrowser {
         CDXC:CefRuntime 2026-10-01 DECISION:
         User: disable two-finger zoom in every built-in CEF view and modal, including Code, but preserve it in browser pages and custom views (2026-09-09); and "please allow me to pinch zoom in/out in Excalidraw" (2026-10-01). The Files embed showing a drawing lets the pinch reach the page, which cancels the browser's page zoom and leaves the pinch to Excalidraw's own canvas zoom (apps/desktop/views/manage/embed.tsx). Browser pages and custom views use system page appearance; extension payloads also keep their own gesture behavior.
         */
-        #[cfg(target_os = "macos")]
         let pinch_zoom_disabled = !uses_system_page_appearance
             && extension_bridge_surface.is_none()
             && !(manage_docs_resource_scope.is_some() && files_embed_shows_drawing(url));
@@ -135,31 +129,20 @@ impl CefBrowser {
         reconcile once the context finishes initializing.
         */
         /*
-        CDXC:SessionChat 2026-11-11 WHY:
-        User: "after i open a inline html (ghsotex page) i see it show as collpased to the top left for a split second then return to normal size". A browser made at 1x1 and resized afterwards can hand Chromium a frame from before its real size, which Chromium draws in the view's top-left corner until the next one. A caller that knows where the page goes (the floating page window) passes that frame with the window's scale (`initial_frame`), so Chromium's view starts at its real size; `set_bounds` below then places it exactly, as a paint would. The frame is in points on macOS and in physical pixels on Windows and Linux, as each adapter's `set_native_view_frame` takes it.
+        CDXC:SessionChat 2026-12-09 WHY:
+        User: "after i open a inline html (ghsotex page) i see it show as collpased to the top left for a split second then return to normal size". A page made at 1x1 and resized afterwards paints frames for a size it no longer has. A caller that knows where the page goes (the floating page window) passes that frame with the window's scale (`initial_frame`), so the page's first frames are already its real size; the element draws no frame until one matches its size (app/element/page_frame.rs). Supersedes the 2026-11-11 note about placing a windowed child view.
         */
-        let initial_bounds = initial_frame.map_or(
-            cef::Rect {
-                x: 0,
-                y: 0,
-                width: 1,
-                height: 1,
-            },
-            |(bounds, scale_factor)| {
-                let scale = if cfg!(target_os = "macos") {
-                    1.0
-                } else {
-                    scale_factor.max(1.0)
-                };
-                cef::Rect {
-                    x: (bounds.origin.x.as_f32() * scale).round() as i32,
-                    y: (bounds.origin.y.as_f32() * scale).round() as i32,
-                    width: ((bounds.size.width.as_f32() * scale).round() as i32).max(1),
-                    height: ((bounds.size.height.as_f32() * scale).round() as i32).max(1),
-                }
-            },
-        );
-        let window_info = platform::child_window_info(parent_native_view, &initial_bounds);
+        let (view_width, view_height, view_scale) =
+            initial_frame.map_or((1, 1, 1.0), |(bounds, scale_factor)| {
+                (
+                    (bounds.size.width.as_f32().round() as i32).max(1),
+                    (bounds.size.height.as_f32().round() as i32).max(1),
+                    scale_factor.max(0.5),
+                )
+            });
+        let view = OffscreenView::new(view_width, view_height, view_scale);
+        let window_info =
+            windowless_window_info(platform::parent_window_handle(parent_native_view));
         /*
         macOS `createBrowserIfNeeded` trusted-clipboard parity: only surfaces
         constructed with a trusted clipboard origin (the code-server editor)
@@ -236,13 +219,12 @@ impl CefBrowser {
             .as_ref()
             .map(|_| GhostexGpuiDownloadHandler::new());
         let app_initiated_close = StdRc::new(Cell::new(false));
-        let display_handler = page_metadata_handler.as_ref().map(|handler| {
-            GhostexGpuiDisplayHandler::new(
-                handler.clone(),
-                Cell::new(uses_system_page_appearance),
-                app_initiated_close.clone(),
-            )
-        });
+        let display_handler = Some(GhostexGpuiDisplayHandler::new(
+            page_metadata_handler.clone(),
+            Cell::new(uses_system_page_appearance),
+            app_initiated_close.clone(),
+            view.clone(),
+        ));
         let find_handler = page_metadata_handler
             .as_ref()
             .map(|handler| GhostexGpuiFindHandler::new(handler.clone()));
@@ -340,6 +322,7 @@ impl CefBrowser {
             download_handler,
             jsdialog_handler,
             app_initiated_close.clone(),
+            Some(view.render_handler()),
         ));
         let mut request_context = cef_request_context_for_profile(profile)
             .map_err(|error| format!("failed to create GPUI CEF request context: {error}"))?;
@@ -364,22 +347,9 @@ impl CefBrowser {
             "cef-rs child browser creation returned null (request context still initializing)"
                 .to_string()
         })?;
-        #[cfg(target_os = "macos")]
-        let mut retained_native_view = std::ptr::null_mut();
         if let Some(host) = browser.host() {
-            let native_view = platform::native_view_ptr(host.window_handle());
-            #[cfg(target_os = "macos")]
-            {
-                retained_native_view = platform::retain_native_view(native_view);
-            }
-            platform::prepare_native_view_for_focus(native_view);
-            #[cfg(target_os = "macos")]
-            platform::set_native_view_pinch_zoom_disabled(native_view, pinch_zoom_disabled);
-            #[cfg(target_os = "windows")]
-            platform::set_native_view_background_color(
-                native_view,
-                browser_settings.background_color,
-            );
+            let native_view = host_view_key(&host);
+            host.set_windowless_frame_rate(OFFSCREEN_FRAME_RATE);
             register_native_view_browser(
                 native_view,
                 &browser,
@@ -412,18 +382,15 @@ impl CefBrowser {
             _request_context: request_context,
             last_bounds: RefCell::new(None),
             last_visible: Cell::new(None),
-            motion_hidden: Cell::new(false),
+            screen_origin: Cell::new((0, 0)),
             first_paint_held: Cell::new(false),
-            covered: Cell::new(false),
-            #[cfg(any(target_os = "windows", target_os = "linux"))]
-            corner_radii: Cell::new(([0.0; 4], 0.0)),
             uses_system_page_appearance,
             extension_bridge_installed,
             extension_bridge_surface: extension_bridge_surface
                 .filter(|_| extension_bridge_installed),
             app_initiated_close,
-            #[cfg(target_os = "macos")]
-            retained_native_view: Cell::new(retained_native_view),
+            view,
+            pinch_zoom: !pinch_zoom_disabled,
             docked_dev_tools,
         };
         if let Some((bounds, scale_factor)) = initial_frame {
@@ -459,14 +426,11 @@ impl CefBrowser {
         self.browser.borrow().identifier()
     }
 
+    /// The element's frame in the window (GPUI logical pixels) and the window's scale: the page
+    /// lays out at that size and paints at that scale. `screen_origin` is the window's content
+    /// origin on screen, so CEF can place what it shows outside the page (its own menus, the
+    /// input method's window).
     pub fn set_bounds(&self, bounds: Bounds<Pixels>, scale_factor: f32) {
-        /*
-        `scale_factor` is the GPUI window's logical-to-physical ratio at the
-        call site. AppKit children are positioned in points and Win32 queries
-        per-window DPI itself, but X11 has no per-window scale query at all,
-        so the only correct source for the Linux adapter is the value GPUI
-        already computed for the parent window.
-        */
         let x = bounds.origin.x.as_f32();
         let y = bounds.origin.y.as_f32();
         let width = bounds.size.width.as_f32().max(0.0);
@@ -480,70 +444,77 @@ impl CefBrowser {
             }
             *last_bounds = Some(raw_bounds);
         }
-
-        let rect = cef::Rect {
-            x: x.round() as i32,
-            y: y.round() as i32,
-            width: width.round() as i32,
-            height: height.round() as i32,
-        };
-
+        let screen = self.screen_origin.get();
+        let (resized, rescaled) = self.view.set_geometry(
+            (width.round() as i32).max(1),
+            (height.round() as i32).max(1),
+            scale_factor,
+            (screen.0 + x.round() as i32, screen.1 + y.round() as i32),
+        );
         let browser = self.browser.borrow();
         let Some(host) = browser.host() else {
             return;
         };
-        let native_view = platform::native_view_ptr(host.window_handle());
-        /*
-        CDXC:CefRuntime 2026-06-14-15:25:
-        Match Tauri's CEF child-view model: cef-rs owns the browser host while a thin platform adapter positions the native child view inside the GPUI-owned parent. The adapter respects the parent's coordinate/scale conventions (flipped NSView points on macOS, DPI-scaled physical pixels on Windows) so CEF never overlaps GPUI chrome or sibling surfaces.
-
-        GPUI layout can place a surface on a half logical pixel. Preserve that
-        raw rectangle through the platform seam: AppKit can position child
-        views in fractional points, while the Windows and X11 adapters round
-        only after converting to physical pixels. Rounding here shifted a
-        half-point Browser origin by one backing pixel on Retina displays and
-        exposed the surface background as a vertical seam.
-        */
-        let started_at = Instant::now();
-        platform::set_native_view_frame(
-            native_view,
-            x as f64,
-            y as f64,
-            width as f64,
-            height as f64,
-            scale_factor,
-        );
-        let frame_elapsed = started_at.elapsed();
-        let resize_started_at = Instant::now();
-        host.was_resized();
-        let resize_elapsed = resize_started_at.elapsed();
-        if cef_resize_diagnostics_enabled() {
-            platform::log_resize_diagnostic(
-                browser.identifier(),
-                rect.width,
-                rect.height,
-                frame_elapsed.as_micros() as u64,
-                resize_elapsed.as_micros() as u64,
-                started_at.elapsed().as_micros() as u64,
-            );
+        if rescaled {
+            host.notify_screen_info_changed();
+        }
+        if resized || rescaled {
+            host.was_resized();
         }
     }
 
-    pub fn native_view(&self) -> Option<*mut c_void> {
-        let browser = self.browser.borrow();
-        browser
-            .host()
-            .map(|host| platform::native_view_ptr(host.window_handle()))
+    /// Where the window's content starts on screen, in logical pixels (`set_bounds`).
+    pub fn set_screen_origin(&self, origin: gpui::Point<Pixels>) {
+        let origin = (
+            origin.x.as_f32().round() as i32,
+            origin.y.as_f32().round() as i32,
+        );
+        if self.screen_origin.replace(origin) != origin {
+            *self.last_bounds.borrow_mut() = None;
+        }
     }
 
-    /// The top-left corner of the page's view in the window, where GPUI last placed it.
+    /// What the element that draws the page reads: its frames, cursor, IME boxes and drags.
+    pub fn offscreen_view(&self) -> &Arc<OffscreenView> {
+        &self.view
+    }
+
+    /// The page's CEF browser, for the element's input.
+    pub fn cef_browser(&self) -> cef::Browser {
+        self.browser.borrow().clone()
+    }
+
+    /// Runs `waker` (from any thread) when the page has something new to draw.
+    pub fn set_frame_waker(&self, waker: Arc<dyn Fn() + Send + Sync>) {
+        self.view.frames().set_waker(waker.clone());
+        self.docked_dev_tools.set_waker(waker);
+    }
+
+    /// Whether a trackpad pinch reaches the page (CDXC:CefRuntime 2026-10-01 in `new`).
+    pub fn pinch_zoom(&self) -> bool {
+        self.pinch_zoom
+    }
+
+    /// The key this page is registered under in the registries kept by native view (a windowless
+    /// page has no view of its own; `host_view_key`).
+    pub fn view_key(&self) -> Option<*mut c_void> {
+        let browser = self.browser.borrow();
+        browser.host().map(|host| host_view_key(&host))
+    }
+
+    /// Windowless pages have no native view (`view_key` names them in the registries).
+    pub fn native_view(&self) -> Option<*mut c_void> {
+        None
+    }
+
+    /// The top-left corner of the page in the window, where GPUI last drew it.
     pub fn view_origin(&self) -> Option<gpui::Point<Pixels>> {
         self.last_bounds
             .borrow()
             .map(|(x, y, ..)| gpui::point(gpui::px(x), gpui::px(y)))
     }
 
-    /// Whether `bounds` differs from the frame the native view last took.
+    /// Whether `bounds` differs from the frame the page last took.
     pub fn bounds_differ(&self, bounds: Bounds<Pixels>, scale_factor: f32) -> bool {
         let raw_bounds = (
             bounds.origin.x.as_f32(),
@@ -555,95 +526,10 @@ impl CefBrowser {
         self.last_bounds.borrow().as_ref() != Some(&raw_bounds)
     }
 
-    /// Rounds the native view's corners: `radii` is top-left, top-right, bottom-right, bottom-left in
-    /// GPUI logical pixels (0 keeps a corner square), `scale_factor` the window's, as `set_bounds`
-    /// takes it. The platform adapter keeps the shape across later frame changes.
-    /// SEE-ALSO: app/element/work_area_frame.rs (`clip_native_view_to_work_area_frame`), which asks
-    /// for the card's inner corners.
-    #[cfg(any(target_os = "windows", target_os = "linux"))]
-    pub fn set_corner_radii(&self, radii: [f32; 4], scale_factor: f32) {
-        let (last_radii, last_scale) = self.corner_radii.get();
-        let square = |radii: [f32; 4]| radii.iter().all(|radius| *radius <= 0.0);
-        if last_radii == radii && (last_scale == scale_factor || square(radii)) {
-            return;
-        }
-        let browser = self.browser.borrow();
-        let Some(host) = browser.host() else {
-            return;
-        };
-        self.corner_radii.set((radii, scale_factor));
-        platform::set_native_view_corner_radii(
-            platform::native_view_ptr(host.window_handle()),
-            radii,
-            scale_factor,
-        );
-    }
-
-    /// Makes the page transparent for the frames a panel slides (app/panel_motion.rs), keeping its
-    /// last frame. Unlike `set_visible(false)` this neither blurs the page nor hides its view, which
-    /// would hand the window's keyboard focus elsewhere. Coming back, the page fades in over
-    /// `fade_in` (macOS), so it arrives the way the panel's other content does.
-    pub fn set_motion_hidden(&self, hidden: bool, fade_in: std::time::Duration) {
-        // DevTools beside the page slides with it; a covered page keeps it off screen anyway.
-        if cfg!(target_os = "macos") || hidden || !self.covered.get() {
-            self.docked_dev_tools.set_motion_hidden(hidden, fade_in);
-        }
-        if self.motion_hidden.get() == hidden {
-            return;
-        }
-        self.motion_hidden.set(hidden);
-        // macOS holds an unpainted page with the same opacity (`hold_until_first_paint`), which
-        // the slide's end must not lift.
-        if cfg!(target_os = "macos") && self.first_paint_held.get() {
-            return;
-        }
-        // Outside macOS the slide's end would show a view that something still covers.
-        if cfg!(not(target_os = "macos")) && !hidden && self.covered.get() {
-            return;
-        }
-        let browser = self.browser.borrow();
-        let Some(host) = browser.host() else {
-            return;
-        };
-        platform::set_native_view_motion_hidden(
-            platform::native_view_ptr(host.window_handle()),
-            hidden,
-            fade_in.as_secs_f64(),
-        );
-    }
-
-    /// Whether the page's view is off screen for a cover (`set_covered`).
-    pub fn is_covered(&self) -> bool {
-        self.covered.get()
-    }
-
-    /// Takes the page's view off screen while something GPUI draws covers it, and puts it back
-    /// after (`app/element/page_cover.rs`; the picture standing in for it is GPUI's). Unlike
-    /// `set_visible(false)` the page is neither blurred nor counted as hidden: it stays the page
-    /// on screen, only out of the way.
-    pub fn set_covered(&self, covered: bool) {
-        if self.covered.get() == covered {
-            return;
-        }
-        self.covered.set(covered);
-        note_page_view_on_screen(
-            self.identifier(),
-            !covered && self.last_visible.get() == Some(true),
-        );
-        self.sync_dev_tools_shown();
-        // Off screen anyway: `set_visible(true)` shows it unless it is still covered.
-        if self.last_visible.get() != Some(true) {
-            return;
-        }
-        // Outside macOS a panel slide hides the view itself (`set_motion_hidden`) and shows it
-        // when the slide settles.
-        if cfg!(not(target_os = "macos")) && self.motion_hidden.get() {
-            return;
-        }
-        let Some(native_view) = self.native_view() else {
-            return;
-        };
-        platform::set_native_view_visible(native_view, !covered);
+    /// Whether the page is on screen (`set_visible`) and its frames may be drawn: not before its
+    /// first paint while held (`hold_until_first_paint`).
+    pub fn frames_shown(&self) -> bool {
+        self.last_visible.get() == Some(true) && !self.first_paint_held.get()
     }
 
     pub fn set_visible(&self, visible: bool) {
@@ -674,22 +560,32 @@ impl CefBrowser {
         let Some(host) = browser.host() else {
             return;
         };
-        let native_view = platform::native_view_ptr(host.window_handle());
-        set_cef_native_view_hidden(native_view, !visible);
-        platform::set_native_view_visible(native_view, visible && !self.covered.get());
-        self.last_visible.set(Some(visible));
-        note_page_view_on_screen(self.identifier(), visible && !self.covered.get());
+        let view_key = host_view_key(&host);
+        set_cef_native_view_hidden(view_key, !visible);
+        // A page off screen paints at most once a second (timers and animations keep running, as
+        // in a background tab), and Chromium knows it is hidden.
+        host.set_windowless_frame_rate(if visible {
+            OFFSCREEN_FRAME_RATE
+        } else {
+            OFFSCREEN_HIDDEN_FRAME_RATE
+        });
+        host.was_hidden(c_int::from(!visible));
         if visible {
-            release_held_download(native_view);
+            host.invalidate(cef::PaintElementType::VIEW);
+        }
+        self.last_visible.set(Some(visible));
+        note_page_view_on_screen(self.identifier(), visible);
+        if visible {
+            release_held_download(view_key);
         }
         drop(browser);
         self.sync_dev_tools_shown();
     }
 
-    /// DevTools beside the page is on screen exactly while the page is, and not covered.
+    /// DevTools beside the page is on screen exactly while the page is.
     pub(crate) fn sync_dev_tools_shown(&self) {
         self.docked_dev_tools
-            .set_shown(self.last_visible.get() == Some(true) && !self.covered.get());
+            .set_shown(self.last_visible.get() == Some(true));
     }
 
     /// Whether DevTools is open beside the page.
@@ -708,23 +604,9 @@ impl CefBrowser {
         self.sync_dev_tools_shown();
     }
 
-    pub fn dev_tools_bounds_differ(&self, bounds: Bounds<Pixels>, scale_factor: f32) -> bool {
-        self.docked_dev_tools.bounds_differ(bounds, scale_factor)
-    }
-
-    pub fn set_dev_tools_motion_hidden(&self, hidden: bool, fade_in: std::time::Duration) {
-        self.docked_dev_tools.set_motion_hidden(hidden, fade_in);
-    }
-
-    /// DevTools' own view, while it is open beside the page.
-    pub fn dev_tools_native_view(&self) -> Option<*mut c_void> {
-        self.docked_dev_tools.native_view()
-    }
-
-    /// See `set_corner_radii`, for DevTools beside the page.
-    #[cfg(any(target_os = "windows", target_os = "linux"))]
-    pub fn set_dev_tools_corner_radii(&self, radii: [f32; 4], scale_factor: f32) {
-        self.docked_dev_tools.set_corner_radii(radii, scale_factor);
+    /// DevTools' own windowless page, while it is open beside the page.
+    pub fn dev_tools_page(&self) -> Option<(cef::Browser, Arc<OffscreenView>)> {
+        self.docked_dev_tools.page()
     }
 
     /// Runs `handler` when DevTools opens or closes beside the page, on the main thread.
@@ -732,56 +614,22 @@ impl CefBrowser {
         self.docked_dev_tools.on_change(handler);
     }
 
-    pub(crate) fn reparent_native_view(&self, parent: *mut c_void, from: *mut c_void) {
-        self.docked_dev_tools.set_parent(parent, from);
-        if self
-            .native_view()
-            .is_some_and(|view| platform::reparent_pane_native_view(view, parent, from))
-        {
-            *self.last_bounds.borrow_mut() = None;
-        }
+    /// The page's window moved to another GPUI window (the side panel's own window): CEF's
+    /// menus and dialogs take the new one as their parent from the next page made.
+    pub(crate) fn reparent_native_view(&self, _parent: *mut c_void, _from: *mut c_void) {
+        *self.last_bounds.borrow_mut() = None;
     }
 
-    pub fn order_front(&self) {
-        /*
-        CDXC:Titlebar 2026-07-09:
-        Native child views stack in creation order, and terminal host views
-        keep being appended as sessions mount. Reused overlay CEF surfaces
-        (titlebar dropdown panels) must re-assert their top sibling position
-        when shown, or they reappear underneath newer terminal views. Only
-        intentional overlay surfaces may call this; normal laid-out surfaces
-        rely on non-overlapping frames instead of z-order.
-        */
-        let browser = self.browser.borrow();
-        let Some(host) = browser.host() else {
-            return;
-        };
-        platform::order_native_view_front(platform::native_view_ptr(host.window_handle()));
-        self.docked_dev_tools.order_front();
-    }
-
-    /// What the page's view shows right now, as an identity that changes when its compositor hands
-    /// it a new surface; 0 when it shows nothing or the platform cannot tell.
-    pub fn content_identity(&self) -> u64 {
-        let browser = self.browser.borrow();
-        let Some(host) = browser.host() else {
-            return 0;
-        };
-        platform::native_view_content_identity(platform::native_view_ptr(host.window_handle()))
-    }
-
+    /// Gives the page the keyboard: the element that draws it has GPUI focus.
     pub fn focus(&self) {
         let browser = self.browser.borrow();
         let Some(host) = browser.host() else {
             return;
         };
-        /*
-        CDXC:FocusRouting 2026-06-14-16:31:
-        Web-page text fields inside CEF must regain both native focus ownership (AppKit first responder / Win32 keyboard focus) and Chromium browser focus after GPUI chrome has been focused. Without this handoff, command shortcuts such as Cmd+A can stay routed to GPUI instead of selecting text in the active page input.
-        */
-        if platform::focus_native_view(platform::native_view_ptr(host.window_handle())) {
-            host.set_focus(1);
-        }
+        let view_key = host_view_key(&host);
+        set_active_cef_native_view(view_key as usize);
+        note_windowless_page_focus(browser.identifier(), true);
+        host.set_focus(1);
     }
 
     pub fn blur(&self) {
@@ -793,9 +641,9 @@ impl CefBrowser {
         CDXC:Browser 2026-06-23-11:32:
         Hiding a GPUI Browser CEF child view for sleep, mode switch, or tab drag must also release Chromium focus and runtime active-view bookkeeping so hidden pages cannot keep command-dispatch ownership. This is a narrow native-view boundary blur; it does not destroy the CEF browser, change layout, persist data, log content, or synthesize native hit routing.
         */
-        let native_view = platform::native_view_ptr(host.window_handle());
+        note_windowless_page_focus(browser.identifier(), false);
         host.set_focus(0);
-        clear_active_native_view_if_matching(native_view);
+        clear_active_native_view_if_matching(host_view_key(&host));
     }
 
     #[allow(dead_code)] // no caller: Select All goes through select_all_in_browser; kept to mirror cef/unsupported.rs
@@ -975,36 +823,26 @@ impl Drop for CefBrowser {
         forget_first_paint_hold(self.identifier());
         forget_page_bridge_wait(self.identifier());
         site_prompts_browser_closed(self.identifier());
-        #[cfg(target_os = "macos")]
-        if let Some(view) = self.native_view() {
-            platform::dispose_sidebar_hover_reveal(view);
+        let view_key = self.view_key();
+        if let Some(view_key) = view_key {
+            unregister_native_view_browser(view_key);
         }
-        // The view this browser holds (macOS), never one read back from CEF now: CEF's handle is
-        // a plain pointer that outlived its view before the browser held one.
-        // On macOS, defer releasing the view and calling close_browser(1) until a cross-host blank
-        // navigation closes any Chromium web-modal dialog while AlloyWebContentsDialogHelper is
-        // still alive (GitHub #1357, `macos_deferred_close.rs`).
+        self.view.frames().clear();
+        // On macOS, defer close_browser(1) until a cross-host blank navigation closes any
+        // Chromium web-modal dialog while AlloyWebContentsDialogHelper is still alive (GitHub
+        // #1357, `macos_deferred_close.rs`). A windowless page has no view to hold on to.
         #[cfg(target_os = "macos")]
         {
-            let retained = self.retained_native_view.replace(std::ptr::null_mut());
-            if !retained.is_null() {
-                unregister_native_view_browser(retained);
-                begin_macos_deferred_close(
-                    self.browser.borrow().clone(),
-                    self._client.take(),
-                    self._request_context.clone(),
-                    retained,
-                );
-                return;
-            }
+            begin_macos_deferred_close(
+                self.browser.borrow().clone(),
+                self._client.take(),
+                self._request_context.clone(),
+                std::ptr::null_mut(),
+            );
+            return;
         }
+        #[cfg(not(target_os = "macos"))]
         if let Some(host) = self.browser.borrow().host() {
-            #[cfg(not(target_os = "macos"))]
-            {
-                let native_view = platform::native_view_ptr(host.window_handle());
-                unregister_native_view_browser(native_view);
-                platform::release_native_view(native_view);
-            }
             host.close_browser(1);
             /*
             CDXC:CefRuntime 2026-07-11:
@@ -1022,15 +860,8 @@ impl Drop for CefBrowser {
             BrowserProcessHandler::on_schedule_message_pump_work uses) to
             run soon and let CEF process the close on later runloop turns.
 
-            CDXC:CefRuntime 2026-08-24:
-            release_native_view above destroys the CEF child view/window
-            (removeFromSuperview on macOS, DestroyWindow on Windows), which can complete the whole browser close
-            synchronously before close_browser(1) even runs — in that case CEF
-            skips DoClose and close_browser is a no-op backstop. Callbacks that
-            can fire synchronously in that window (on_before_close) touch only
-            thread-local registries, never the gpui App.
-            On Linux release_native_view only unmaps and reparents the embed
-            host; CEF closes its child before on_before_close removes the host.
+            A windowless page has no view to release first: close_browser(1) runs DoClose, which
+            lets a windowless page close at once (`GhostexGpuiLifeSpanHandler::do_close`).
             */
             platform::schedule_message_pump_work(0);
         }
@@ -1199,6 +1030,46 @@ pub(crate) fn remote_debugging_port() -> i32 {
     .unwrap_or(0)
 }
 
+/// Marks the registry keys of windowless pages (`host_view_key`); no real view pointer has them.
+const WINDOWLESS_VIEW_KEY_TAG: usize = 0x7EC0_0000_0000_0000;
+
+/// The key a page is registered under in the registries kept by native view. A windowless page's
+/// host answers its parent window's handle, which every page in that window shares, so it is
+/// named by its browser id instead.
+pub(crate) fn host_view_key(host: &cef::BrowserHost) -> *mut c_void {
+    if host.is_window_rendering_disabled() != 0 {
+        return host.browser().map_or(std::ptr::null_mut(), |browser| {
+            (WINDOWLESS_VIEW_KEY_TAG | browser.identifier() as u32 as usize) as *mut c_void
+        });
+    }
+    platform::native_view_ptr(host.window_handle())
+}
+
+/// Whether `view` is a windowless page's registry key, never to be handed to the platform.
+pub(crate) fn is_windowless_view_key(view: *mut c_void) -> bool {
+    (view as usize) & WINDOWLESS_VIEW_KEY_TAG == WINDOWLESS_VIEW_KEY_TAG
+}
+
+thread_local! {
+    /// Windowless pages whose element has GPUI's keyboard focus, by browser id: the only pages
+    /// that may take Chromium's focus (`GhostexGpuiCefFocusHandler`).
+    static FOCUSED_WINDOWLESS_PAGES: RefCell<HashSet<c_int>> = RefCell::new(HashSet::new());
+}
+
+pub(crate) fn note_windowless_page_focus(browser_id: c_int, focused: bool) {
+    FOCUSED_WINDOWLESS_PAGES.with(|pages| {
+        if focused {
+            pages.borrow_mut().insert(browser_id);
+        } else {
+            pages.borrow_mut().remove(&browser_id);
+        }
+    });
+}
+
+pub(crate) fn windowless_page_has_focus(browser_id: c_int) -> bool {
+    FOCUSED_WINDOWLESS_PAGES.with(|pages| pages.borrow().contains(&browser_id))
+}
+
 pub(crate) fn register_native_view_browser(
     native_view: *mut c_void,
     browser: &cef::Browser,
@@ -1238,6 +1109,7 @@ pub(crate) fn unregister_native_view_browser(native_view: *mut c_void) {
     let closed = CEF_BROWSERS_BY_NATIVE_VIEW
         .with(|browsers| browsers.borrow_mut().remove(&(native_view as usize)));
     if let Some(closed) = closed {
+        note_windowless_page_focus(closed.identifier(), false);
         cef_devtools_relay_browser_closed(closed.identifier());
         forget_browser_page_colours(closed.identifier());
     }

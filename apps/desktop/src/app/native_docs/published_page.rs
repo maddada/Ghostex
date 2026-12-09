@@ -234,9 +234,8 @@ impl GhostexGpuiApp {
                     .detach();
             })
         };
-        // Made hidden and shown only by a paint that placed it, so no frame from before its real
-        // size is seen (CDXC:SessionChat 2026-11-11 WHY in element/cef_surface.rs
-        // `show_when_placed`). The Files view shows it once it loaded, through `set_visible`.
+        // Made hidden; the Files view shows it once it loaded, through `set_visible`. No frame
+        // from before its real size is drawn (app/element/page_frame.rs).
         let surface = CefSurface::try_new(
             surface_id,
             parent_ns_view,
@@ -258,7 +257,6 @@ impl GhostexGpuiApp {
             None,
             cx,
         )?;
-        surface.update(cx, |surface, _| surface.show_when_placed());
         self.native_docs.page_surface = Some(surface.downgrade());
         self.native_docs_watch_page_drafts(&surface, cx);
         // Dictate starts only while this browser shows a page in the Files view, in a Ghostex

@@ -101,6 +101,11 @@ pub(crate) struct PageFrame {
     composing: Option<String>,
     /// Files from the system over the page: where they were last.
     file_drag: Option<Point<Pixels>>,
+    /// The owner keeps the page's frames off screen (a page held until its first paint).
+    held: bool,
+    /// A frame of the element's own size was drawn: until then frames of another size (the page
+    /// was made at a size it no longer has) are not drawn at all.
+    matched: bool,
 }
 
 pub(crate) type SharedPageFrame = Rc<RefCell<PageFrame>>;
@@ -127,6 +132,7 @@ impl PageFrame {
         self.focused = false;
         self.composing = None;
         self.file_drag = None;
+        self.matched = false;
     }
 
     pub(crate) fn target(&self) -> Option<&PageTarget> {
@@ -142,6 +148,11 @@ impl PageFrame {
             Some(Picture::Image { image, .. }) => retire_image(image),
             Some(Picture::Gpu(_)) | None => {}
         }
+    }
+
+    /// Keeps the page's frames off screen while `held`.
+    pub(crate) fn set_held(&mut self, held: bool) {
+        self.held = held;
     }
 
     /// Tells the page whether it has the keyboard, when that changed.
@@ -347,20 +358,31 @@ fn paint_picture(
     corner_radii: Corners<Pixels>,
     window: &mut Window,
 ) {
-    let state = frame.borrow();
-    let Some(picture) = state.picture.as_ref() else {
+    let mut state = frame.borrow_mut();
+    if state.held {
+        return;
+    }
+    let Some((width, height)) = state.picture.as_ref().map(Picture::size) else {
         return;
     };
     let scale = window.scale_factor();
-    let (width, height) = picture.size();
     let frame_size = size(px(width as f32 / scale), px(height as f32 / scale));
-    // A frame for an older size draws at its own size; a matching one fills the element exactly.
+    // A frame for an older size draws at its own size (a live resize); a matching one fills the
+    // element exactly. Until one has matched, none is drawn.
     let close = (frame_size.width - bounds.size.width).abs() < px(1.0)
         && (frame_size.height - bounds.size.height).abs() < px(1.0);
+    if close {
+        state.matched = true;
+    } else if !state.matched {
+        return;
+    }
     let (draw_bounds, corners) = if close {
         (bounds, corner_radii)
     } else {
         (Bounds::new(bounds.origin, frame_size), Corners::default())
+    };
+    let Some(picture) = state.picture.as_ref() else {
+        return;
     };
     window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
         let painted = match picture {
@@ -540,6 +562,34 @@ pub(crate) fn page_key_up(frame: &SharedPageFrame, event: &KeyUpEvent) {
             target.key(&key);
         }
     }
+}
+
+/// Lets a trackpad pinch reach the page as Chromium's own pinch does: a Control wheel, which
+/// pages that zoom themselves (Excalidraw, maps) read as zoom.
+pub(crate) fn page_pinch<E>(element: E, frame: &SharedPageFrame) -> E
+where
+    E: gpui::InteractiveElement,
+{
+    let frame = frame.clone();
+    element.on_pinch(move |event, _, cx| {
+        let state = frame.borrow();
+        let Some(target) = state.target.as_ref() else {
+            return;
+        };
+        let (x, y) = page_point(state.bounds, event.position);
+        let mut modifiers = event.modifiers;
+        modifiers.control = true;
+        let modifiers = cef::offscreen_modifiers(&modifiers, None);
+        target.mouse_wheel(
+            x,
+            y,
+            0,
+            (event.delta * 100.0).round() as i32,
+            modifiers,
+            true,
+        );
+        cx.stop_propagation();
+    })
 }
 
 /// Lets files dragged in from the system drop on the page (CEF's drag target).

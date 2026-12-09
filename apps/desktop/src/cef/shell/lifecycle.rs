@@ -514,9 +514,11 @@ wrap_focus_handler! {
 
     impl FocusHandler {
         fn on_got_focus(&self, browser: Option<&mut cef::Browser>) {
+            // A windowless page takes focus only from the element GPUI focused.
             let native_view = browser
                 .and_then(|browser| browser.host())
-                .map(|host| platform::native_view_ptr(host.window_handle()));
+                .map(|host| host_view_key(&host))
+                .filter(|view| !is_windowless_view_key(*view));
             if let Some(native_view) = native_view {
                 receive_native_page_focus(native_view);
             }
@@ -556,14 +558,24 @@ wrap_focus_handler! {
             let (native_view, browser_id) = browser
                 .map(|browser| {
                     (
-                        browser
-                            .host()
-                            .map(|host| platform::native_view_ptr(host.window_handle())),
+                        browser.host().map(|host| host_view_key(&host)),
                         Some(browser.identifier()),
                     )
                 })
                 .unwrap_or((None, None));
             let hidden = native_view.is_some_and(cef_native_view_is_hidden);
+            /*
+            CDXC:FocusRouting 2026-12-09 WHY:
+            A windowless page owns no native view, so the rules below cannot apply to it. Its element knows: a page takes Chromium's focus only while the element drawing it has GPUI's keyboard focus (`note_windowless_page_focus`, set by a click in the page or an explicit `CefBrowser::focus`), so a hidden or background page's own `focus()` calls never pull the keyboard away from a terminal or the chat.
+            */
+            if let (Some(view), Some(browser_id)) = (native_view, browser_id)
+                && is_windowless_view_key(view)
+            {
+                let cancel = hidden
+                    || source == FocusSource::NAVIGATION
+                    || !windowless_page_has_focus(browser_id);
+                return cancel as c_int;
+            }
             let responder_outside = native_view
                 .is_some_and(|native_view| !platform::native_view_owns_first_responder(native_view));
             /*

@@ -211,10 +211,7 @@ impl NativeChatView {
                 ) {
                     Ok(surface) => {
                         CefSurface::hold_until_first_paint(&surface, cx);
-                        surface.update(cx, |surface, _| {
-                            surface.show_when_placed();
-                            surface.set_visible(true);
-                        });
+                        surface.update(cx, |surface, _| surface.set_visible(true));
                         this.board.catch_up_page.surface = Some(surface);
                     }
                     Err(error) => {

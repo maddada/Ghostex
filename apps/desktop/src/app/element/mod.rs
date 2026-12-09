@@ -7,7 +7,6 @@ pub(crate) mod count_badge;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub(crate) mod offscreen_page;
 // Draws a windowless page's frames and forwards input to it (offscreen_page.rs, cef_surface.rs).
-pub(crate) mod page_cover;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub(crate) mod page_frame;
 pub(crate) mod window_corner_pane;
@@ -16,6 +15,5 @@ pub(crate) mod work_area_frame;
 pub(crate) use cef_surface::*;
 pub(crate) use clip_above::*;
 pub(crate) use count_badge::*;
-pub(crate) use page_cover::page_cover;
 pub(crate) use window_corner_pane::*;
 pub(crate) use work_area_frame::*;

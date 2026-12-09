@@ -130,6 +130,8 @@ pub struct FrameSlot {
     /// A wake is outstanding: the element has not taken the frame that sent it.
     woken: AtomicBool,
     waker: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
+    /// Counts the frames pushed, so a reader can tell a new frame came (`generation`).
+    pushed: std::sync::atomic::AtomicU64,
 }
 
 impl FrameSlot {
@@ -168,8 +170,14 @@ impl FrameSlot {
         self.woken.store(false, Ordering::Release);
     }
 
+    /// Changes with every frame pushed.
+    pub fn generation(&self) -> u64 {
+        self.pushed.load(Ordering::Relaxed)
+    }
+
     /// A GPU frame from `gpu_frames/` (any thread). Latest wins: an untaken one is dropped.
     pub fn push_gpu(&self, frame: Arc<dyn GpuPageFrame>) {
+        self.pushed.fetch_add(1, Ordering::Relaxed);
         {
             let mut state = self.state();
             state.gpu = Some(frame);
@@ -202,6 +210,7 @@ impl FrameSlot {
         width: u32,
         height: u32,
     ) {
+        self.pushed.fetch_add(1, Ordering::Relaxed);
         {
             let mut state = self.state();
             if type_ == PaintElementType::VIEW {

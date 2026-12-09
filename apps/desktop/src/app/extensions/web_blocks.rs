@@ -323,7 +323,6 @@ impl GhostexGpuiApp {
             );
             match result {
                 Ok(surface) => {
-                    surface.update(cx, |surface, _| surface.show_when_placed());
                     self.extension_web_blocks.failed.remove(&key);
                     self.extension_web_blocks
                         .frame
