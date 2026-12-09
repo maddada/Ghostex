@@ -3535,6 +3535,20 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
             argv.push(feat);
         }
     }
+    // A coordinator's Codex starts without native subagents (multi_agent / multi_agent_v2) so it
+    // starts Ghostex worker threads instead; worker threads keep their subagents
+    // (CDXC:Coordinators 2026-12-09 in coordinators/question_ping.rs).
+    if crate::coordinators::launched_as_coordinator() {
+        for feat in crate::agents::coordinator_codex_disabled_features() {
+            if !argv
+                .windows(2)
+                .any(|pair| pair[0] == "--disable" && pair[1] == feat)
+            {
+                argv.push("--disable".to_string());
+                argv.push(feat);
+            }
+        }
+    }
     argv.extend(crate::connectors::native_connector_tool_args("codex"));
 
     let use_cli_default = parsed.approval_level.is_none() && !parsed.read_only;

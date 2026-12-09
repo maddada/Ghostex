@@ -139,6 +139,11 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         instructions: "5e2c2661fa34435f",
         changes: "- **Reminders for Later items:** a parked (Later) item never wakes you, so when you park one also set a reminder for when to look again: `ghostex reminder add \"<what to check and what to start>\" --in 2h` (or `--at \"2026-12-10 09:00\"`). The message arrives in your chat at that time, even if you were asleep. Write it for a reader who lost the context (the item, the check, the next step). `ghostex reminder list` / `cancel R<n>`.",
     },
+    CoordinatorRelease {
+        version: "2.16",
+        instructions: "e6ad6401969600a6",
+        changes: "- **Never use built-in subagent tools:** as a coordinator, never call your harness's built-in subagents (Claude Code's `Agent`/`Task`/`Workflow`, Codex's subagents, Antigravity's `invoke_subagent`/`define_subagent`/`run_workflow`/`swarm`, or any agent's built-in subagents or swarms). Start a Ghostex worker thread (`ghostex coordinator start-thread`) instead, even for small research, reviews, or quick checks, because worker threads integrate with the user's Inbox and work items (`W<n>`). Worker threads themselves keep their own subagents.",
+    },
 ];
 
 /// A `major.minor` coordinator version.

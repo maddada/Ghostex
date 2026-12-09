@@ -46,9 +46,25 @@ use crate::session_chat::{SessionChatInteractivePrompt, SessionChatQuestion};
 /// The key of `/api/ingestAgentHookEvent`'s result that carries the ping for the hook to print.
 pub(crate) const QUESTION_PING_RESULT_KEY: &str = "questionPing";
 
+/// The key of `/api/ingestAgentHookEvent`'s result that carries a PreToolUse denial reason for a
+/// coordinator tool blocked at runtime (for example, built-in subagent tools).
+pub(crate) const COORDINATOR_TOOL_REFUSAL_RESULT_KEY: &str = "coordinatorToolRefusal";
+
+/// The reason returned when a coordinator calls a built-in harness subagent tool instead of
+/// starting a Ghostex worker thread.
+pub(crate) const COORDINATOR_SUBAGENT_REFUSAL_REASON: &str = "Coordinators never use built-in subagent tools. Start a Ghostex worker thread with `ghostex coordinator start-thread` instead so the work stays tracked in the user's Inbox and work items.";
+
 /// The hook agents whose PreToolUse answer can refuse a tool with a reason the agent reads
 /// (Claude's hook contract, which OpenClaude ships verbatim).
 const DENYING_HOOK_AGENTS: &[&str] = &["claude", "openclaude"];
+
+/// Claude and OpenClaude built-in subagent/workflow tools forbidden for coordinators.
+const CLAUDE_SUBAGENT_TOOLS: &[&str] = &["Agent", "Task", "Workflow"];
+
+/// Antigravity built-in subagent/workflow tools forbidden for coordinators. `swarm` is also
+/// blocked for any action other than `status` or `kill` (so a newly promoted coordinator can
+/// still inspect or shut down an existing swarm).
+const ANTIGRAVITY_SUBAGENT_TOOLS: &[&str] = &["invoke_subagent", "define_subagent", "run_workflow"];
 
 /// How long a question is remembered once filed, so the same call reported again (a Native host
 /// reports its waiting request on every sync, a hook and a watcher may both see it, and a later
@@ -65,6 +81,14 @@ const RECOMMENDED_SUFFIX: &str = "(recommended)";
 
 /// The Claude tool a coordinator starts without, where its agent lets it be turned off at launch.
 pub(crate) const CLAUDE_QUESTION_TOOL: &str = "AskUserQuestion";
+
+/// All Claude tools a coordinator starts without: its built-in question tool plus its built-in
+/// subagent/workflow tools (`AskUserQuestion,Agent,Task,Workflow`). Passed as a single
+/// comma-separated value to `--disallowedTools` so the variadic option never eats later args.
+pub(crate) const CLAUDE_COORDINATOR_DISALLOWED_TOOLS: &str = "AskUserQuestion,Agent,Task,Workflow";
+
+const CLAUDE_COORDINATOR_DISALLOWED_TOOL_LIST: &[&str] =
+    &[CLAUDE_QUESTION_TOOL, "Agent", "Task", "Workflow"];
 
 /// Each remembered question's key, with when it is forgotten and what the tool was answered.
 fn seen() -> &'static Mutex<HashMap<String, (Instant, String)>> {
@@ -438,27 +462,138 @@ pub(crate) fn observe_question_card(state: &AppState, result: &Value) {
     });
 }
 
-/// `command` with the coordinator's question tool turned off at launch, where its agent lets a
-/// tool be turned off: Claude's `--disallowedTools AskUserQuestion`. A Native Chat's
-/// `ghostex acp-host` command takes no Claude flags; its host turns the tool off itself
-/// (acp/driver_claude.rs). Every other command, agent and session as it is.
+/// For a coordinator's built-in subagent tool call reaching a PreToolUse hook (Claude, OpenClaude,
+/// or Antigravity): returns the refusal reason so the hook blocks the call before it runs and
+/// points the coordinator at `ghostex coordinator start-thread`. Returns `None` for worker threads,
+/// ordinary sessions, observer events, and non-subagent tools.
 ///
-/// CDXC:Coordinators 2026-12-03 WHY: B of the fix above. Codex has no flag that removes
-/// `request_user_input` (Plan mode always offers it; `default_mode_request_user_input` is already
-/// off by default), and no other agent a coordinator runs on has a launch flag to disallow one
-/// tool, so they rely on the ping.
-pub(crate) fn coordinator_question_tool_off(family: Option<&str>, command: &str) -> String {
+/// CDXC:Coordinators 2026-12-09 DECISION:
+/// User (W185): "Please tell the coordinator to never use the native subagents that come with its
+/// harness, like Claude Code, Codex, or Antigravity, for example. They come with subagents. We
+/// should not use those if we are the coordinator thread. We should use the worker threads in case
+/// we need something like this, because worker threads work better with our inbox and with the
+/// work items paradigm that we have here."
+/// Launch flags block them up front where the harness offers a flag (Claude `--disallowedTools`,
+/// Codex `--disable multi_agent` / `multi_agent_v2` via `codex features list`); this PreToolUse
+/// guard enforces the same rule for Antigravity (which has no CLI flag to disable subagents, in
+/// default profile where Ghostex's hooks run) and for promoted or already-running Claude and
+/// OpenClaude coordinators. Worker threads and ordinary sessions keep their subagents.
+pub(crate) fn hook_subagent_refusal(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    params: &Map<String, Value>,
+) -> Option<&'static str> {
+    if params.contains_key(crate::hookless_activity::OBSERVER_MARK) {
+        return None;
+    }
+    let event = read_text(params, "eventName")?;
+    if !event.eq_ignore_ascii_case("PreToolUse") {
+        return None;
+    }
+    let agent = crate::agent_hooks::event_mapping::normalized_hook_agent_key(
+        read_text(params, "agentName").unwrap_or_default(),
+    );
+    let blocked_tool = match agent.as_str() {
+        "claude" | "openclaude" => read_text(params, "toolName")
+            .filter(|tool| CLAUDE_SUBAGENT_TOOLS.contains(tool))
+            .map(str::to_string),
+        "antigravity" => {
+            let tool_call = params.get("toolCall").and_then(Value::as_object);
+            let tool = tool_call
+                .and_then(|call| call.get("name"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .or_else(|| read_text(params, "toolName"));
+            match tool {
+                Some(name) if ANTIGRAVITY_SUBAGENT_TOOLS.contains(&name) => Some(name.to_string()),
+                Some("swarm") => {
+                    let action = tool_call
+                        .and_then(|call| call.get("action"))
+                        .and_then(Value::as_str)
+                        .map(str::trim);
+                    (!matches!(action, Some("kill" | "status"))).then(|| "swarm".to_string())
+                }
+                _ => None,
+            }
+        }
+        _ => None,
+    }?;
+    let project_id = read_text(params, "projectId")?;
+    let session_id = read_text(params, "sessionId")?;
+    if !is_coordinator(db, project_id, session_id) {
+        return None;
+    }
+    log(
+        state,
+        "coordinator.subagentToolRefused",
+        json!({
+            "projectId": project_id,
+            "sessionId": session_id,
+            "agent": agent,
+            "tool": blocked_tool,
+        }),
+    );
+    Some(COORDINATOR_SUBAGENT_REFUSAL_REASON)
+}
+
+/// `command` with the coordinator's disallowed tools turned off at launch, where its agent lets
+/// them be turned off:
+/// - Claude: `--disallowedTools AskUserQuestion,Agent,Task,Workflow` (only tools not already
+///   present in `command`).
+/// - Codex: `--disable multi_agent` / `--disable multi_agent_v2` for each feature listed by the
+///   installed `codex features list` (only features not already disabled in `command`).
+/// A Native Chat's `ghostex acp-host` command takes no agent flags; its host turns the same tools
+/// and features off itself (`acp/driver_claude.rs`, `acp/driver_codex.rs`, `acp/spec.rs`).
+/// Every other command, agent, worker thread, and ordinary session is left as it is.
+///
+/// CDXC:Coordinators 2026-12-03 WHY: B of the question-ping fix above. Codex has no flag that
+/// removes `request_user_input`, so Codex relies on the ping for questions.
+/// CDXC:Coordinators 2026-12-09 WHY: W185 extends the same launch hook to disable native subagents
+/// for Claude (`Agent`, `Task`, `Workflow`) and Codex (`multi_agent`, `multi_agent_v2`).
+/// Antigravity (`agy` / `agy acp`) has no launch flag to disable subagents, so it relies on the
+/// playbook rule and `hook_subagent_refusal` above (when Ghostex hooks are active).
+pub(crate) fn coordinator_launch_tools_off(family: Option<&str>, command: &str) -> String {
     let trimmed = command.trim_end();
-    if family != Some("claude")
-        || trimmed.is_empty()
-        || crate::acp::acp_family_from_launch_command(trimmed).is_some()
-        || trimmed
-            .split_whitespace()
-            .any(|word| word.trim_matches(['\'', '"']) == CLAUDE_QUESTION_TOOL)
-    {
+    if trimmed.is_empty() || crate::acp::acp_family_from_launch_command(trimmed).is_some() {
         return command.to_string();
     }
-    format!("{trimmed} --disallowedTools {CLAUDE_QUESTION_TOOL}")
+    match family {
+        Some("claude") => {
+            let missing: Vec<&str> = CLAUDE_COORDINATOR_DISALLOWED_TOOL_LIST
+                .iter()
+                .copied()
+                .filter(|tool| {
+                    !trimmed.split_whitespace().any(|word| {
+                        word.trim_matches(['\'', '"'])
+                            .split(',')
+                            .any(|item| item == *tool)
+                    })
+                })
+                .collect();
+            if missing.is_empty() {
+                command.to_string()
+            } else {
+                format!("{trimmed} --disallowedTools {}", missing.join(","))
+            }
+        }
+        Some("codex") => {
+            let features = crate::agents::coordinator_codex_disabled_features();
+            let tokens: Vec<&str> = trimmed.split_whitespace().collect();
+            let mut out = trimmed.to_string();
+            for feature in features {
+                let already_disabled = tokens.windows(2).any(|pair| {
+                    pair[0] == "--disable" && pair[1].trim_matches(['\'', '"']) == feature
+                }) || trimmed.contains(&format!("features.{feature}=false"));
+                if !already_disabled {
+                    out.push_str(" --disable ");
+                    out.push_str(&feature);
+                }
+            }
+            out
+        }
+        _ => command.to_string(),
+    }
 }
 
 /// Whether this process runs as a coordinator's agent (or its Native host): the role Ghostex

@@ -1627,11 +1627,11 @@ pub fn build_cli_switch_argv_with_options(
         if let Some(flag) = super::claude_chrome::cli_switch_flag(profile) {
             inner_args.push(flag.to_string());
         }
-        // A coordinator switched to its terminal stays without its question tool
-        // (coordinators/question_ping.rs).
+        // A coordinator switched to its terminal stays without its question tool and built-in
+        // subagent/workflow tools (coordinators/question_ping.rs).
         if crate::coordinators::launched_as_coordinator() {
             inner_args.push("--disallowedTools".to_string());
-            inner_args.push(crate::coordinators::CLAUDE_QUESTION_TOOL.to_string());
+            inner_args.push(crate::coordinators::CLAUDE_COORDINATOR_DISALLOWED_TOOLS.to_string());
         }
     } else if spec.family == "codex" {
         if let Some(m) = model {
@@ -1668,6 +1668,19 @@ pub fn build_cli_switch_argv_with_options(
             for feat in crate::agents::lean_codex_disabled_features_if_enabled() {
                 inner_args.push("--disable".to_string());
                 inner_args.push(feat);
+            }
+        }
+        // A Codex coordinator switched to its terminal stays without native subagents
+        // (CDXC:Coordinators 2026-12-09 in coordinators/question_ping.rs).
+        if crate::coordinators::launched_as_coordinator() {
+            for feat in crate::agents::coordinator_codex_disabled_features() {
+                if !inner_args
+                    .windows(2)
+                    .any(|pair| pair[0] == "--disable" && pair[1] == feat)
+                {
+                    inner_args.push("--disable".to_string());
+                    inner_args.push(feat);
+                }
             }
         }
         if let Some(instr) = profile

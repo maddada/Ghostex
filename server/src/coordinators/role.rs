@@ -46,6 +46,9 @@ use ghostex_settings_catalog::MarkedHandovers;
 ///
 /// CDXC:AgentSkills 2026-11-20 DECISION:
 /// User (Q4262 "B"): Ghostex's own skills are retired for CLI help. The pointer skill is gone: every coordinator's first line sends it to `ghostex coordinator guide` itself (gx-chat-core `COORDINATOR_GUIDE_LINE`), nothing installs `ghostex-coordinator` any more, and the startup pass removes the copies Ghostex shipped (agent_skills.rs `RETIRED_GHOSTEX_AGENT_SKILL_NAMES`). An app from before this keeps its own copy, since the signed skill list no longer has it.
+///
+/// CDXC:Coordinators 2026-12-09 DECISION:
+/// User (W185): "Please tell the coordinator to never use the native subagents that come with its harness, like Claude Code, Codex, or Antigravity, for example. They come with subagents. We should not use those if we are the coordinator thread. We should use the worker threads in case we need something like this, because worker threads work better with our inbox and with the work items paradigm that we have here." Coordinator 2.16 forbids built-in subagent tools in `playbook.md`, and Ghostex also blocks them at launch and via PreToolUse for coordinators while leaving worker threads and ordinary sessions untouched (coordinators/question_ping.rs).
 /// SEE-ALSO: apps/desktop/src/bin/native_modal_demo/new_coordinator.rs (`demo_guide`).
 pub const COORDINATOR_PLAYBOOK_MD: &str = include_str!("playbook.md");
 /// Verbatim Coordinators v1 playbook kept for existing coordinators until they convert to v2.
