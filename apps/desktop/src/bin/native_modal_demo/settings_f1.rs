@@ -248,7 +248,6 @@ pub(super) fn rpc(state: &str, path: &str, params: &Value) -> Answer {
                 "manifest": entry,
                 "runtime": { "state": "stopped" },
                 "state": {
-                    "chatBarAutoOpen": false,
                     "enabled": true,
                     "grantedPermissions": entry["permissions"],
                     "pinned": false,
