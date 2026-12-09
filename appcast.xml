@@ -8,6 +8,112 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
         <link>https://github.com/maddada/Ghostex/releases</link>
         <description>Sparkle appcast for Ghostex macOS releases.</description>
         <item>
+            <title>12.14.0</title>
+            <pubDate>Wed, 09 Dec 2026 04:02:46 +0000</pubDate>
+            <sparkle:fullReleaseNotesLink>https://github.com/maddada/Ghostex/releases/tag/v12.14.0</sparkle:fullReleaseNotesLink>
+            <sparkle:version>121400</sparkle:version>
+            <sparkle:shortVersionString>12.14.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <description sparkle:format="markdown"><![CDATA[# Ghostex 12.14.0
+
+## 12.14.0 - 2026-12-09
+
+**Ghostex 12.14.0 is out.** A calmer four-screen first-run setup, a bug and feedback bar in the sidebar, agent replies in a bubble, a new Catch up, Autopilot's own setting for Live pages, Browser Use and Computer Use pages in Settings, faster Live pages and one look for corners, hover and focus across the app.
+
+### 👋 First run
+
+- **A calmer first-run setup:** setup is now four short screens with big buttons: pick Claude Code, Codex, Antigravity or Grok Build (formerly Cursor CLI), sign in, choose how agents should ask, and you're all set. A missing agent is installed for you, the one you pick becomes your default, and Start chatting opens a chat with it.
+- **After setup:** Ghostex offers to change how it looks in the Theme Editor, then opens a short "How Ghostex works" page.
+- **A missing agent is one click away:** the "<agent> isn't installed" notice has Install <agent>, which installs it and opens the chat, and Pick another agent.
+- **Setup explains the macOS background notice:** on a Mac, the first screen says macOS will show that Ghostex can run in the background, that this is Ghostex's server keeping agents running, and that it can be turned off in Login Items.
+
+### 🤖 Autopilot and Live pages
+
+- **Autopilot has its own setting for Live pages:** Settings > Autopilot > When it shows a Live page is separate from normal questions: Wait for me (the default), Right away, or after 5, 10 or 15 minutes it picks each Live page question's recommended choice, and the answer carries an Autopilot badge.
+- **Live pages open much faster:** a page opens in one pass without waiting on the sidebar or saved notes, its large pictures load as their own cached files, and while the computer is busy the page shows a spinner and retries on its own.
+- **Questions keep what you picked:** Skip all is gone, Ghostex asks before dropping answers you already picked, and typed notes on a page are never cleared.
+- **Catch up keeps one size:** Catch up opens in the middle of the window with a list of everything it goes through on the left and the current card on the right, on the Live page's own background. Every question shows inside the card, and a bar at the bottom holds Later, Snooze, Not needed, Pop out and the next step, on the computer, the web and the phone.
+- **Catch up works across computers:** it loads Live pages from the computer that holds them, instead of showing a not-found screen.
+- **Statuses say Seen:** a Live page's footer in Statuses says Seen instead of Archive.
+- **Inbox headers stay in view:** each Inbox section's header sticks to the top while you scroll its cards, on the computer, the web and the phone.
+- **Mark as unread from Recent:** a Recent row in the Inbox can go back to Statuses, Pings or Blocked as unread, from its ⋯ menu on the computer or a long press on the phone. Marking one card Seen or Not needed no longer shows a toast.
+
+### 🌐 Browser and computer use
+
+- **Browser Use and Computer Use pages in Settings:** Computer Use holds Fast Computer Use and SpaceO with their install, update and permissions; Browser Use sets up agents in your own Chrome (OpenCode Browse) and Ghostex's Browser.
+- **Fast Computer & Browser Use is now Fast Computer Use:** every screen, message and language uses the shorter name, and an info icon beside it explains how to start it with the Computer use Boost and that it uses many more tokens than reading a page.
+- **Cua Driver no longer pops up on its own:** installing Fast Computer Use no longer adds Cua Driver to Claude Code, Codex and Cursor as a tool server, so a new chat doesn't open its setup window.
+- **Agents' pages open in the background:** a page an agent opens in Ghostex's Browser never switches your view; a toast names the site with Show. Agents can take screenshots at a set size without resizing the page you see.
+- **Lend a Browser tab to an agent:** the robot button in the Browser toolbar hands the tab you're looking at to one of the project's agents, which works in it with your logins. A row under the toolbar says who is using it, and Take back ends it.
+- **Pages match Ghostex's theme:** a Browser page's Appearance is Match theme (the new default), Light or Dark.
+- **DevTools opens beside the page:** Toggle DevTools and Inspect element open DevTools on the right of the page in the same pane; drag the line between them to resize.
+- **Browser settings hide while the browser is uninstalled:** with the built-in browser removed, its views and settings stay out of the way until you install it again.
+
+### ⚙️ Settings and agents
+
+- **Warnings sit inside their setting:** a warning or error about one setting shows as a card inside that setting's row instead of a separate row, on the computer and the phone. Dismiss folds it into a yellow i beside the setting.
+- **Quick tasks model:** Title Generation Agent is now called Quick tasks model and sits at the top of Settings > Agents. It opens the same picker as a new chat (agent, model and effort), has an Off choice, and reads Unavailable when its agent is switched off.
+- **Pick models like a chat model:** an agent's Default model and Settings > Coordinators > Thread models open the same picker as a new chat, with model and effort together, on the computer, the web and the phone.
+- **Skills per agent:** each agent in Settings > Agents has a Skills button in its open panel that shows every skill it has and fixes what's missing, and Settings > Integrations shows which agents can see each installed skill. Install CLI and Update CLI are now just Install and Update.
+- **Memory notice says why:** the Claude memory and Codex memories warning explains in one line why Ghostex suggests turning memory off, with a Turn off button next to Dismiss.
+- **Use VS Code settings says what it linked:** a line under the switch lists what the code view takes from VS Code and that no sign-in is needed; when VS Code isn't found, a yellow i says so. Linux now finds VS Code.
+- **Keep Awake is out of Experimental:** Mac users see Keep Awake in Settings > Power & Sleep and the sidebar's menu by default.
+- **Settings search finds pages of extensions that are off:** a match shows the extension with a Turn on button, as Settings > Extensions has.
+- **Clearer Connectors:** GitHub CLI sign-in says what it is waiting for, with Cancel and Try again, and the Executor and Composio sections say plainly what they are for.
+- **Failed installs say why:** a failed setup step or Settings install gives the reason in plain words, with Retry and Copy details, also in first-run setup.
+
+### 💬 Chat
+
+- **Agent replies in a bubble:** turn on Settings > Chat > Agent replies in a bubble to show each finished reply in a grey bubble shaped like yours, while thinking, tool calls and cards stay outside it, on the computer, the web and the phone.
+- **Sign in from the chat:** a new Claude Code only asks you to sign in, and every Native agent shows a sign-in card when it needs one (Grok Build signs in right from the card; the others say what to run, with Try again).
+- **Auto List:** turn on Settings > Chat > Auto List (a Power User Flag) and Shift+Enter on a numbered or bulleted line starts the next item; on an empty item it ends the list, on the computer, the web and the phone.
+- **Mention a whole folder with @:** the @ list offers folders as well as files, on the computer, the web and the phone.
+- **Worktrees in the project picker:** the project picker above a new chat lists each project's worktrees under it with their branch, so one click runs the chat in a worktree, on the computer and the phone.
+- **Retry on the missing-folder card:** when a project's folder comes back, Retry takes the card off and starts the chat.
+- **Fewer false "Couldn't reach" cards:** the card waits until calls have failed for 20 seconds and 3 tries, so a short restart no longer flashes it.
+- **Hover explains the chat box:** pointing at Autopilot, Boost, Workers, Resources, Subagents or Background says what each does.
+- **Shell startup warnings stay out of titles:** lines like `[oh-my-zsh]` warnings no longer replace a chat's title, on the computer, the web and the phone.
+
+### 🧭 Coordinators
+
+- **One-step upgrade to v2:** Upgrade to v2 (or `ghostex coordinator upgrade`) starts a v2 coordinator in the same project and moves the open work, threads and Live pages over in one go; `ghostex coordinator import` takes over another coordinator's open work.
+- **Work item topics are a Power User Flag:** the Topic button and field in the Work items panel show only with Settings > Chat > Work item topics on, on the computer and the phone.
+- **Steadier coordinators:** imported page questions are withdrawn when their page is replaced, finished items ignore threads that moved on, and very long coordinator chats no longer slow the computer down.
+
+### 🎨 Look and feel
+
+- **One look across the app:** corners, the hover wash, the focus ring, dialog text sizes and picked or filled cards now match everywhere: the sidebar, tabs, menus, tooltips, Settings, dialogs, the Board, Quick Access and the chat, on the computer, the web and the phone.
+- **Calmer colours:** the Boosts hint, the voice panel and Settings > Agents warnings use the app's greys, so red and amber mean something again.
+- **One colour for the window's frame lines:** the line round the work area, the floating sidebar and the rail are one solid grey, and on a Mac the window's top, left, right and bottom edges match it.
+- **Plain words in toasts:** chat, Git, remote and terminal toasts say what happened and what to do, without internal names, on the computer and the phone. On Linux, toasts sit at the bottom centre of the window.
+
+### ⚡ Speed
+
+- **A lighter, quicker server:** Ghostex's server answers more calls at once, keeps connections open, runs slow requests off its main workers, caches smarter and uses less memory on Linux.
+
+### 🌍 Web
+
+- **The web build looks like the desktop:** it draws the desktop's window layout and opens Settings, and draws the title mark and Pop out label properly.
+
+### 🐞 Bugs and feedback
+
+- **Report a bug from the sidebar:** a slim "Report a bug or send feedback" bar at the bottom of the sidebar opens Send Bug / Feedback; its × hides it for good and points at the same row in the sidebar's menu.
+- **Reports with agent details get fixed faster:** Send Bug / Feedback now has "Collect more data with an agent" on from the start, with a note that reports with details an agent gathered get fixed within a day, on the computer and the phone.
+
+### 🩹 Fixes and polish
+
+- **The Ghostex in one minute tour is gone:** the hover hints on the chat box's pills stay.
+- **Cursor CLI leaves Settings > Agents:** Cursor CLI is now part of Grok Build, so its row and the one-time note about it are gone. Your old Cursor chats stay where they are.
+- **Settings stays still on hover:** nothing in Settings grows or shifts when you point at it.
+- **Rail menus open above the hover sidebar,** and a project dragged below the last one shows its drop line.
+- **Linear and Jira home page buttons fit:** Cancel and Save share the row in equal halves.
+
+If anything goes wrong after updating, you can go back to the version you have now in Settings › Updates, or download any older version from [GitHub](https://github.com/maddada/Ghostex/releases).
+]]></description>
+            <enclosure url="https://github.com/maddada/Ghostex/releases/download/v12.14.0/ghostex-12.14.0-arm64.dmg" length="75782576" type="application/octet-stream" sparkle:edSignature="1jioFxODhxAyTxVsP5GWYtxz57RBANwPhxAHGNDnAIqgSWkN9ux9AiuKWa1L+3wqlikqVHMSdOeZ4bHzSXGnBg=="/>
+        </item>
+        <item>
             <title>12.13.0</title>
             <pubDate>Tue, 08 Dec 2026 06:05:16 +0000</pubDate>
             <sparkle:fullReleaseNotesLink>https://github.com/maddada/Ghostex/releases/tag/v12.13.0</sparkle:fullReleaseNotesLink>
@@ -458,94 +564,6 @@ If anything goes wrong after updating, you can go back to the version you have n
             <enclosure url="https://github.com/maddada/Ghostex/releases/download/v12.10.0/ghostex-12.10.0-arm64.dmg" length="73872572" type="application/octet-stream" sparkle:edSignature="hJy0CbZdqgjUSK0t7zlIoyf6tLotqfnXTaQg6RKVW4mflQ+WsQusqUAQogvvMu0qsKaMm5AnsJnEu1XTAvIaDA=="/>
         </item>
         <item>
-            <title>12.9.0</title>
-            <pubDate>Fri, 04 Dec 2026 00:28:16 +0000</pubDate>
-            <sparkle:fullReleaseNotesLink>https://github.com/maddada/Ghostex/releases/tag/v12.9.0</sparkle:fullReleaseNotesLink>
-            <sparkle:version>120900</sparkle:version>
-            <sparkle:shortVersionString>12.9.0</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
-            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <description sparkle:format="markdown"><![CDATA[# Ghostex 12.9.0
-
-## 12.9.0 - 2026-12-03
-
-**Ghostex 12.9.0 is out.** Ghostex speaks 10 more languages, Themes gets separate Dark and Light setups, a new Usage window adds up cost and tokens from all your computers, the chat box suggests your next message and mentions models and pull requests, Grok Build usage shows in the sidebar, and a round of chat, terminal and Windows fixes.
-
-### 🌍 Languages
-
-- **Ghostex in 10 more languages:** pick Bahasa Indonesia, Русский, 简体中文, 日本語, Français, Deutsch, Português (Brasil), Español, Polski or Türkçe in Settings > Experience > Language, on the computer, the browser build and the phone. Ghostex starts in English until you pick one; chats and what agents write stay as they are. Only English is built in: a language downloads when you pick it (about 150 to 200 KB), with a status line under the row and Try again if it fails.
-
-### 🎨 Themes
-
-- **Themes has separate Dark and Light setups:** "Ghostex uses" (Dark, Light or Auto) sits at the top of Settings > Themes, and each setup keeps its own themes, colours, transparency and artwork, so a change to one no longer moves the other. With Auto, a sun or moon button switches which setup you edit and shows it live while you do.
-
-### 📊 Usage and accounts
-
-- **A new Usage window shows cost and tokens from all your computers:** what your agents used and what it would cost at API prices, for today, 7, 30 or 90 days, by computer and agent. Open it from the Usage button in the left rail or Open Usage in Commands.
-- **Grok Build usage shows in the sidebar meters,** the usage popup and Settings > Accounts > Add account > Grok Build, read from the sign-in the Grok Build CLI already has.
-- **Account warnings name each account by its short name and count only the model the chat uses,** and a signed-in account whose usage can't be read right now gets a Switch to it item.
-
-### 💬 Chat
-
-- **Native Claude chats suggest your next message:** after a reply, the empty chat box shows Claude's guess in faint text; Tab puts it in the box to edit or send, and Esc dismisses it. Turn it off with Suggested prompts in Claude Code's settings under Settings > Agents.
-- **Type @ to mention a model:** the @ list shows your project's files, then the models of every agent you turned on, and a pick adds a model pill that the agent reads as plain words.
-- **Type # to pick a pull request:** the chat box lists the project's open and recently closed pull requests, and the agent gets the pull request's link.
-- **Copy a table for chat apps or as a picture, and see maths typeset:** a ... button under a table copies it as lined-up columns for Slack, Discord or Teams, or as a picture, and LaTeX formulas in Native chats are typeset.
-- **History shows "Answered" cards for Live pages and question forms:** a message that answered a page reads Answered "Receipt layout" page with the Inbox's page or form icon instead of the raw answers, pressing it opens that page or form again, search finds it by its title, and every other card shows a gray chat bubble.
-- **Save as Boost shows only on your own words,** not when you select text in an agent's reply, on the computer and the phone.
-- **On the Regular experience, a Native chat no longer offers Switch to Terminal-based;** a Terminal-based chat still offers Switch to Native, on the computer and the phone.
-- **Videos and audio on Live pages and in Ghostex Apps never play on their own:** press play to start them.
-
-### 🗂️ Chat list and projects
-
-- **Chat list actions have Undo:** pinning, parking, snoozing or closing a chat shows an Undo toast.
-- **Idle chats park themselves:** Settings > Session parking gets Park idle sessions after (Never, 3, 7, 14 or 30 days, 7 by default) and Park a session when its pull request merges. Pinned, snoozed, working and coordinator chats are skipped.
-- **Drop files onto a chat in the list:** the row shows a drop ring, and letting go opens that chat with the files in its chat box.
-- **Snooze until a date and time you pick.**
-- **Session details has a Related card** listing the chats this one was forked from, its side chats and forks, and the chat it was handed over from.
-- **Collapsed project rows show overlapping status dots instead of counts,** as coordinator rows do, on the computer and the phone.
-- **New worktrees run the setup commands from a repo's Cursor or Conductor file,** after you trust that project once, and Conductor's archive script runs before a worktree is deleted.
-- **Code colouring for ten heavier languages downloads on first use:** SQL, Kotlin, C#, Swift, Scala, C++, Ruby, PHP, Elixir and PowerShell download in the background the first time a file, a chat or a diff needs one.
-
-### 🤖 Agents
-
-- **Cursor CLI is no longer offered for new chats,** because Cursor's terminal agent is now part of Grok Build. Open Cursor sessions keep working. It will be removed in the next release.
-- **A custom agent that works like OMP runs its own Command (#1091):** in Native mode too, and it starts on the model its command picks instead of the last one picked for OMP.
-- **Autopilot never approves changes to any Claude config folder on its own,** including Claude Swap account profiles and a `CLAUDE_CONFIG_DIR`, as it already did for `~/.claude`.
-- **A new Native Claude chat shows its reply** instead of a "Not confirmed" card with no answer.
-
-### 🧭 Coordinators
-
-- **Sessions that report to a lead (GitHub #985):** a Native Codex that hides Ghostex's variables can tell which session it is again, the answer a background job brings back after the session said it was waiting now reaches the lead, and `ghostex agents unlink` works on a closed session.
-- **Threads that another computer's coordinator starts on this computer sit under that coordinator** in the project list that shows every computer.
-- **A finished Grok Build turn no longer reads as "Approval needed"** to its coordinator and in the phone's inbox.
-
-### 🌐 Browser and Live pages
-
-- **The browser component downloads by itself:** when it is missing, Ghostex fetches it in the background at launch, while first-run setup is on screen, on macOS, Windows and Linux.
-- **Ghostex says when the browser component could not be downloaded:** the Browser, Live pages and other web views show "Couldn't download the browser component" (or that you're offline) with a Try again link instead of loading forever, and show how far the download is while it runs.
-- **Windows: a Live page opened in its pop-up window no longer flashes a grey box** before the page draws.
-
-### 📱 On the phone
-
-- **Dictate on the phone itself:** Settings > Voice > This phone > Dictate on this phone (off by default) uses the phone's own speech recognizer, and when the computer can't transcribe, the microphone offers a dictation app, the phone, or setting up Hex on the computer.
-
-### 🩹 Fixes and polish
-
-- **Paste in terminal types the command at the prompt without running it,** so you can edit it and press Enter yourself, and a terminal's right-click menu has Select All.
-- **Windows: clearing a PowerShell prompt line no longer types ^U or presses Escape:** Paste in terminal and messages sent to a plain PowerShell terminal clear the line cleanly first.
-- **Typing right after switching chats no longer loses letters:** keys typed while the chat you left still held the keyboard now land in the chat you switched to. Diagnostic logs also note once why they are empty when an area is on but Show debug UI controls is off.
-- **Quick Access never cuts off its footer tabs,** and its Sessions search reads "Search sessions and messages...".
-- **`ghostex sessions` works inside Codex's sandbox.** It printed "Access is denied" instead of the list when Codex ran it; now it lists the sessions as usual.
-- **Main Hub no longer shows another project's Git state:** the Git button in a chat in your home folder showed the branch, changes and behind count of projects inside it, and its Push failed. A home folder that is not a git checkout now shows no Git state ([#1103](https://github.com/maddada/Ghostex/issues/1103)).
-- **A project on a network share comes back once the share is mounted (#1130):** its "drive isn't connected" mark used to stay until Ghostex's background service restarted; now it clears within about 15 seconds of the share being mounted.
-- **Linux: Update in Settings > Updates finds a pacman-installed Codex** instead of failing with "Could not detect the Codex installation method" when Ghostex was started from inside a session.
-
-If anything goes wrong after updating, you can go back to the version you have now in Settings › Updates, or download any older version from [GitHub](https://github.com/maddada/Ghostex/releases).
-]]></description>
-            <enclosure url="https://github.com/maddada/Ghostex/releases/download/v12.9.0/ghostex-12.9.0-arm64.dmg" length="73207400" type="application/octet-stream" sparkle:edSignature="yecDRG1XX1zKDX83CBbHRq8ZRtH/RxV7WfkqWAU71ZnfRgzBiVbkEuAQE+0Z3wqzY/sJos6iWe/gpVJVAwfLBw=="/>
-        </item>
-        <item>
             <title>12.4.0</title>
             <pubDate>Fri, 27 Nov 2026 00:32:14 +0000</pubDate>
             <sparkle:fullReleaseNotesLink>https://github.com/maddada/Ghostex/releases/tag/v12.4.0</sparkle:fullReleaseNotesLink>
@@ -988,6 +1006,6 @@ If anything goes wrong after updating, you can go back to the version you have n
     </channel>
 </rss>
 <!-- sparkle-signatures:
-edSignature: 0A6vA877Kdl/nmUngAwi3c3kg+n78jhFIdTeVbU9czU2ZNf1Z2irRlSmCIUceJQ2lv83nVP3QER2luGA6WZtDA==
-length: 131658
+edSignature: USJxGx+I77o6R/+qbb1frcWLRLTPfv+wOguQqtk1m5q+iCLrGx1GyBMKAsBT+OyHqzZCdhBZFy8vQLpcHy2zAA==
+length: 134288
 -->
