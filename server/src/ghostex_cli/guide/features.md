@@ -11146,7 +11146,7 @@ then stays off until it stops. A `gxserver` you run yourself
 ## Sending feedback
 
 Send Bug / Feedback, in the sidebar's menu right under Join Discord, or the
-"Report a bug or send feedback" bar at the bottom of the sidebar (above the
+"Report a bug or feedback" bar at the bottom of the sidebar (above the
 account usage), opens the feedback pop-up. The bar's × hides it for good on that
 computer and opens the sidebar's menu once with its Send Bug / Feedback row
 pointed out. Enter your GitHub username first ("name" or "@name");

@@ -201,15 +201,21 @@ impl GpuiOnboardingWindow {
                         .child(tr_text(level.label())),
                 )
                 .when(level == PermissionLevel::AskRisky, |this| {
+                    // The Agents Hub's `pill` shape (hairline chip, 11px medium) in the full
+                    // foreground: muted text on a wash vanished on the picked card's fill.
                     this.child(
                         div()
-                            .px(px(8.0))
+                            .flex_shrink_0()
+                            .px(px(7.0))
                             .py(px(1.0))
-                            .rounded_full()
-                            .bg(hsla(p.chip_background()))
-                            .text_size(px(12.0))
-                            .line_height(px(17.0))
-                            .text_color(hsla(p.muted))
+                            .rounded(px(6.0))
+                            .border_1()
+                            .border_color(hsla(rgba_of(p.foreground, 0.28)))
+                            .text_size(px(11.0))
+                            .line_height(px(16.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(hsla(p.foreground))
+                            .whitespace_nowrap()
                             .child(tr_text("Recommended")),
                     )
                 })

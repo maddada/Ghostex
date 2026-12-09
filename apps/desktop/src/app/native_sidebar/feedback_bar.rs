@@ -1,4 +1,4 @@
-//! The sidebar's slim "Report a bug or send feedback" bar, docked at its bottom above the usage
+//! The sidebar's slim "Report a bug or feedback" bar, docked at its bottom above the usage
 //! meters, below the one card that may show there (phone_card.rs, github_star.rs).
 //!
 //! CDXC:Feedback 2026-12-09 DECISION:
@@ -94,7 +94,7 @@ impl GhostexGpuiApp {
                 .hover(|row| row.bg(appearance.hover))
                 .occlude()
                 .role(gpui::Role::Button)
-                .aria_label("Report a bug or send feedback")
+                .aria_label("Report a bug or feedback")
                 .on_click(cx.listener(|app, _, _, cx| {
                     cx.stop_propagation();
                     // The same `feedback` action the ☰ menu's Send Bug / Feedback row runs.
@@ -114,7 +114,7 @@ impl GhostexGpuiApp {
                         .min_w_0()
                         .truncate()
                         .font_weight(FontWeight::MEDIUM)
-                        .child("Report a bug or send feedback"),
+                        .child("Report a bug or feedback"),
                 )
                 .child(
                     div()
