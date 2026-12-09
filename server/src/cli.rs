@@ -1378,6 +1378,7 @@ mod tests {
                 Value::from("pushSessionNames"),
                 Value::from("liveActivityPush"),
                 Value::from("pushAlertChoices"),
+                Value::from("permissionLevels"),
                 Value::from("pushSounds"),
                 Value::from("pushSeparateNeedsYou"),
                 Value::from("nativeModeSwitch"),

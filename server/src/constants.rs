@@ -226,4 +226,11 @@ pub const GXSERVER_MIGRATION_IDS: &[&str] = &[
     "0091_lead_links_reported_turn",
     "0092_chat_import_receipts",
     "0093_coordinator_remote_close_threads",
+    "0094_coordinator_coming_pages",
+    "0095_coordinator_work_items_landed",
+    "0096_coordinator_work_requests_archive",
+    "0097_coordinator_work_seen_and_parent",
+    "0098_coordinator_coming_page_request",
+    "0099_agent_reminders",
+    "0100_automation_report_to",
 ];

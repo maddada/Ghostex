@@ -528,14 +528,16 @@ fn base64_images_render_as_a_pasted_image_chip() {
     )
     .expect("base64 image decodes");
     assert_eq!(pasted.role, SessionChatRole::User);
-    assert_eq!(
-        pasted.blocks,
-        vec![SessionChatBlock::ImageRef {
-            path: None,
-            url: None,
-            alt: Some("Pasted image".to_string()),
-        }]
-    );
+    // Since 12.14.0 the bytes are kept once as a `ghostex-paste-…` file and the turn carries the
+    // `[Image #N](path)` reference a Ghostex paste does, so every client draws the same chip.
+    match pasted.blocks.as_slice() {
+        [SessionChatBlock::Text { text }] => {
+            assert!(text.starts_with("[Image #1]("), "{text}");
+            assert!(text.contains("ghostex-paste-"), "{text}");
+            assert!(text.ends_with(".png)"), "{text}");
+        }
+        other => panic!("expected one pasted image reference, got {other:?}"),
+    }
     // Bytes must never ride the wire.
     let serialized = serde_json::to_string(&pasted).expect("serialize");
     assert!(!serialized.contains("iVBORw0KGgo"));
