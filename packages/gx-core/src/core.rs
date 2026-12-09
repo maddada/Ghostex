@@ -579,6 +579,16 @@ impl Core {
                     output,
                 )
             }
+            ServerEvent::ChatExtensionsChanged(frame) => {
+                let frame = *frame;
+                self.handle_side_state(
+                    machine,
+                    &frame.header.server_id,
+                    None,
+                    SideStateUpdate::ChatExtensions(frame.chat_extensions),
+                    output,
+                )
+            }
             ServerEvent::CustomSessionTagsChanged(frame) => self.handle_side_state(
                 machine,
                 &frame.header.server_id,

@@ -31,6 +31,9 @@ pub struct SideState {
     /// Sidebar extensions' panels (`extensionPanels`); `None` while none is on, and from an older
     /// daemon. Only this computer's are drawn.
     pub extension_panels: Option<ghostex_gx_protocol::extension_panel::ExtensionPanels>,
+    /// Script extensions' chat actions and slots (`chatExtensions`); `None` while none is on, and
+    /// from an older daemon. The chat host hands each chat its own machine's.
+    pub chat_extensions: Option<ghostex_gx_protocol::chat_extension::ChatExtensions>,
 }
 
 /// One side-state replacement, from a change frame or from a local edit of a client-owned
@@ -44,6 +47,7 @@ pub enum SideStateUpdate {
     CustomSessionTags(CustomSessionTagsState),
     Workspaces(SidebarWorkspacesState),
     ExtensionPanels(ghostex_gx_protocol::extension_panel::ExtensionPanels),
+    ChatExtensions(ghostex_gx_protocol::chat_extension::ChatExtensions),
 }
 
 /// Whether a machine's presentation has arrived.

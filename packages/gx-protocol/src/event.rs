@@ -265,6 +265,8 @@ pub enum ServerEvent {
     CustomSessionTagsChanged(CustomSessionTagsChangedFrame),
     /// The whole `extensionPanels` map after a sidebar extension's panel changed.
     ExtensionPanelsChanged(Box<crate::extension_panel::ExtensionPanelsChangedFrame>),
+    /// The whole `chatExtensions` map after a script extension's chat actions or slots changed.
+    ChatExtensionsChanged(Box<crate::chat_extension::ChatExtensionsChangedFrame>),
     GlobalSidebarCommandsChanged(GlobalSidebarCommandsChangedFrame),
     /// No payload and no revision: refetch `/api/readNotificationFeed`.
     NotificationFeedChanged(EventHeader),
@@ -347,6 +349,9 @@ impl ServerEvent {
             Self::ExtensionPanelsChanged(_) => {
                 crate::extension_panel::EXTENSION_PANELS_CHANGED_EVENT_TYPE
             }
+            Self::ChatExtensionsChanged(_) => {
+                crate::chat_extension::CHAT_EXTENSIONS_CHANGED_EVENT_TYPE
+            }
             Self::GlobalSidebarCommandsChanged(_) => "globalSidebarCommandsChanged",
             Self::NotificationFeedChanged(_) => "notificationFeedChanged",
             Self::ConnectorsChanged(_) => "connectorsChanged",
@@ -385,6 +390,7 @@ impl ServerEvent {
             Self::SidebarWorkspacesChanged(frame) => &frame.header,
             Self::CustomSessionTagsChanged(frame) => &frame.header,
             Self::ExtensionPanelsChanged(frame) => &frame.header,
+            Self::ChatExtensionsChanged(frame) => &frame.header,
             Self::GlobalSidebarCommandsChanged(frame) => &frame.header,
             Self::ConnectorsChanged(frame) => &frame.header,
             Self::SettingsSyncNote(frame) => &frame.header,
@@ -444,6 +450,9 @@ impl ServerEvent {
             "customSessionTagsChanged" => source.read().map(Self::CustomSessionTagsChanged),
             crate::extension_panel::EXTENSION_PANELS_CHANGED_EVENT_TYPE => {
                 source.read().map(Self::ExtensionPanelsChanged)
+            }
+            crate::chat_extension::CHAT_EXTENSIONS_CHANGED_EVENT_TYPE => {
+                source.read().map(Self::ChatExtensionsChanged)
             }
             "globalSidebarCommandsChanged" => source.read().map(Self::GlobalSidebarCommandsChanged),
             "notificationFeedChanged" => source.read().map(Self::NotificationFeedChanged),
