@@ -1276,7 +1276,7 @@ fn key_button(
     id: &'static str,
     label: &str,
     key: &str,
-    key_first: bool,
+    later: bool,
     command: Value,
     fills: super::appearance::ChatButtonFills,
     p: &ChatAppearance,
@@ -1296,9 +1296,18 @@ fn key_button(
         .text_color(p.foreground)
         .chat_filled(fills, true)
         .chat_cursor_pointer()
-        .when(key_first, |button| button.child(key_cap(key, p)))
+        // Later leads with a clock, as Inbox rows mark what waits; its key follows the label.
+        .when(later, |button| {
+            button.child(
+                svg()
+                    .path("titlebar/clock.svg")
+                    .size(px(13.0 * s))
+                    .flex_shrink_0()
+                    .text_color(p.card_muted),
+            )
+        })
         .child(label.to_string())
-        .when(!key_first, |button| button.child(key_cap(key, p)))
+        .child(key_cap(key, p))
         .on_click(cx.listener(move |this, _, _, cx| this.invoke(command.clone(), cx)))
         .into_any_element()
 }
