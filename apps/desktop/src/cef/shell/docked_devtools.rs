@@ -269,12 +269,11 @@ impl DockedDevTools {
         };
         self.shown.set(Some(shown));
         set_cef_native_view_hidden(host_view_key(&host), !shown);
-        host.set_windowless_frame_rate(if shown {
-            OFFSCREEN_FRAME_RATE
-        } else {
-            OFFSCREEN_HIDDEN_FRAME_RATE
-        });
+        // Hidden only, at its full frame rate (CDXC:CefRuntime 2026-12-09 in browser.rs `set_visible`).
         host.was_hidden(c_int::from(!shown));
+        if shown {
+            host.invalidate(cef::PaintElementType::VIEW);
+        }
     }
 
     /// The page is going: DevTools goes with it, quietly (the pane is going too).

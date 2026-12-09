@@ -540,13 +540,10 @@ impl CefBrowser {
         };
         let view_key = host_view_key(&host);
         set_cef_native_view_hidden(view_key, !visible);
-        // A page off screen paints at most once a second (timers and animations keep running, as
-        // in a background tab), and Chromium knows it is hidden.
-        host.set_windowless_frame_rate(if visible {
-            OFFSCREEN_FRAME_RATE
-        } else {
-            OFFSCREEN_HIDDEN_FRAME_RATE
-        });
+        /*
+        CDXC:CefRuntime 2026-12-09 WHY:
+        A hidden page is only marked hidden (`was_hidden`), which stops its painting the way a background tab's stops; its frame rate stays 60. A page off screen used to drop to one frame a second, and Chromium kept that slow tick after the page came back, so a page opened while its project was off screen stayed blank for about two seconds after the switch and its first dropdown click opened nothing until a later frame. Coming back it is told it is shown, then asked for a fresh frame at once.
+        */
         host.was_hidden(c_int::from(!visible));
         if visible {
             host.invalidate(cef::PaintElementType::VIEW);

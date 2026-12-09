@@ -930,9 +930,11 @@ impl Element for CefElement {
             self.browser.set_visible(false);
             return None;
         }
-        self.browser.set_visible(true);
+        // Sized first, so the frame Chromium paints when the page comes back on screen is
+        // already the element's size (a frame of another size is not drawn).
         self.browser.set_screen_origin(window.bounds().origin);
         self.browser.set_bounds(bounds, window.scale_factor());
+        self.browser.set_visible(true);
         Some(window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal))
     }
 

@@ -31,9 +31,8 @@ use crate::cef::offscreen_slot_bridge::{
 };
 use cef::{PaintElementType, Rect};
 
-/// The frame rate Chromium paints a windowless page at while it is on screen, and while it is not.
+/// The frame rate Chromium paints a windowless page at (a hidden page is only marked hidden).
 pub(crate) const OFFSCREEN_FRAME_RATE: c_int = 60;
-pub(crate) const OFFSCREEN_HIDDEN_FRAME_RATE: c_int = 1;
 /// The profile slot pages use: the app UI's durable global context.
 const OFFSCREEN_PROFILE: &str = "session-chat";
 const OFFSCREEN_SCRIPT_URL: &str = "ghostex://gpui/offscreen-slot";

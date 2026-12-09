@@ -167,7 +167,15 @@ impl PageFrame {
 
     /// Tells the page whether it has the keyboard, when that changed.
     pub(crate) fn sync_focus(&mut self, focused: bool) {
-        if self.focused == focused {
+        // A page hidden while it had the keyboard was blurred (`CefBrowser::set_visible`) behind
+        // the element's back; shown again with GPUI's focus still on it, it gets Chromium's back.
+        let page_lost_focus = focused
+            && self.target.as_ref().is_some_and(|target| {
+                !crate::cef::windowless_page_has_focus(::cef::ImplBrowser::identifier(
+                    &target.browser,
+                ))
+            });
+        if self.focused == focused && !page_lost_focus {
             return;
         }
         self.focused = focused;
