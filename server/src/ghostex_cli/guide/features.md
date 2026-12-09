@@ -11155,8 +11155,11 @@ then stays off until it stops. A `gxserver` you run yourself
 
 ## Sending feedback
 
-Send Bug / Feedback, in the sidebar's menu right under Join Discord,
-opens the feedback pop-up. Enter your GitHub username first ("name" or "@name");
+Send Bug / Feedback, in the sidebar's menu right under Join Discord, or the
+"Report a bug or send feedback" bar at the bottom of the sidebar (above the
+account usage), opens the feedback pop-up. The bar's × hides it for good on that
+computer and opens the sidebar's menu once with its Send Bug / Feedback row
+pointed out. Enter your GitHub username first ("name" or "@name");
 it is required, the issue starts with "Reported by @name" so GitHub tells you
 when it is fixed, and Ghostex remembers it for next time. Then write what is
 broken, confusing or missing and paste screenshots into the text box with Cmd+V
@@ -11169,7 +11172,10 @@ system. The issue is public on the Ghostex GitHub, and after it is sent Open
 Issue takes you to it. Cmd+Enter (Ctrl+Enter) moves to the next step and Escape
 closes the pop-up. It works in the desktop app and in the web app.
 
-Turn on "Collect more data with an agent" and the button becomes Start Agent: it
+"Collect more data with an agent" is on each time the pop-up opens, with a note
+that reports whose details an agent gathered with a good model get fixed within
+1 day; turn it off for one report to review and send it yourself. While it is on
+the button is Start Agent: it
 opens a new session with your default agent in the Ghostex config folder
 (`~/.config/ghostex`, shown in the sidebar as its own project, "Ghostex config"
 unless you already had one there), which Ghostex trusts for every agent so no
@@ -11233,8 +11239,9 @@ screen, under Settings. It has the same form: your GitHub username (required,
 remembered), the message, up to five screenshots from your photo library or
 pasted with Paste Image, and the same Review step. The phone posts the issue
 itself, so it works even when it cannot reach your computer. While a computer is
-connected, "Collect more data with an agent" is there too: Start Agent starts
-the agent on that computer and opens its chat on the phone.
+connected, "Collect more data with an agent" is there too, on by default with
+the same note: Start Agent starts the agent on that computer and opens its chat
+on the phone.
 
 If the phone app closes unexpectedly, it can save a crash report on the phone
 (what went wrong, the app version, the phone model and the screen, when known);

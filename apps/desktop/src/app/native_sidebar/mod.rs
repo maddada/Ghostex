@@ -39,6 +39,7 @@ mod menu_tile_fit;
 mod move_to_project;
 /// The sidebar menu's row metrics, which the coordinator board's card menu takes too.
 pub(crate) use menu_state::{SIDEBAR_MENU_ROW_HEIGHT, SIDEBAR_MENU_SEPARATOR_HEIGHT};
+mod feedback_bar;
 pub(crate) mod menus;
 pub(crate) mod model;
 pub(crate) mod navigation;

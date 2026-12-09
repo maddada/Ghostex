@@ -518,6 +518,8 @@ impl GhostexGpuiApp {
                     .or_else(|| self.render_native_sidebar_star_request(appearance, cx))
                     .or_else(|| self.render_native_sidebar_connect_phone_entry(appearance, cx)),
             )
+            // Report a bug or send feedback, until its × hides it (feedback_bar.rs).
+            .children(self.render_native_sidebar_feedback_bar(appearance, cx))
             .children(self.render_native_sidebar_usage(appearance, pinned_meters, window, cx))
             // Where the account tiles were, while screenshot mode hides them.
             .children(self.render_native_sidebar_screenshot_chip(appearance, cx))

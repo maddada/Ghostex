@@ -438,7 +438,7 @@ impl GhostexGpuiApp {
                 self.open_gpui_theme_editor_modal(open_message, cx);
             }
             GpuiAppModalKind::Feedback => {
-                self.open_gpui_feedback_modal(false, cx);
+                self.open_gpui_feedback_modal(true, cx);
             }
             GpuiAppModalKind::ImportChats => {
                 self.open_gpui_import_chats_modal(cx);

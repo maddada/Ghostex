@@ -107,6 +107,7 @@ impl GpuiFeedbackModalWindow {
                     }),
                 ),
             )
+            .child(self.render_fix_speed_note())
             .into_any_element();
         let subtitle = if self.collect_with_agent {
             "Tell us what is broken, confusing or missing. Start Agent opens a session where an \
@@ -119,6 +120,43 @@ impl GpuiFeedbackModalWindow {
         content.extend(self.render_newer_version(cx));
         content.extend([github, message, agent]);
         content
+    }
+
+    /// CDXC:Feedback 2026-12-09 DECISION:
+    /// User: "please make the agent collecting more details enabled by default and say in a warning that issues that have agent details gathered by a good model will get fixed within 1 day". "Collect more data with an agent" is on whenever the pop-up opens (the ☰ row, the sidebar's feedback bar, Copy Report), and this amber note sits under the switch. Supersedes the switch starting off.
+    fn render_fix_speed_note(&self) -> AnyElement {
+        let p = self.palette;
+        let amber = gpui::rgb(0xD2A024);
+        gpui_component::h_flex()
+            .id("feedback-fix-speed-note")
+            .mx(px(12.0))
+            .mb(px(12.0))
+            .px(px(10.0))
+            .py(px(8.0))
+            .gap(px(8.0))
+            .items_start()
+            .rounded(px(8.0))
+            .bg(rgba_of(amber, 0.12))
+            .border_1()
+            .border_color(rgba_of(amber, 0.35))
+            .child(div().pt(px(2.0)).child(modal_icon(
+                "modals/settings/alert-triangle.svg",
+                14.0,
+                amber,
+            )))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(px(12.0))
+                    .line_height(px(17.0))
+                    .text_color(hsla(p.foreground))
+                    .child(
+                        "Reports with details gathered by an agent on a good model get fixed \
+                         within 1 day.",
+                    ),
+            )
+            .into_any_element()
     }
 
     /// The line that asks for the update first (CDXC:Feedback 2026-11-20 on `FeedbackNewerVersion`).

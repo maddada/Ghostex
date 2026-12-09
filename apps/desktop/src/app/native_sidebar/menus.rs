@@ -1461,6 +1461,13 @@ impl GhostexGpuiApp {
                         .gap(px(8.0 * scale))
                         .rounded(px(6.0 * scale))
                         .when(selected, |row| row.bg(hover))
+                        .when(item["callout"] == true, |row| {
+                            let amber = gpui::rgb(0xD2A024);
+                            row.py(px(8.0 * scale))
+                                .bg(gpui::Rgba { a: 0.14, ..amber })
+                                .border_1()
+                                .border_color(gpui::Rgba { a: 0.45, ..amber })
+                        })
                         .when(!disabled && !heading, |row| row.hover(|row| row.bg(hover)))
                         .when(disabled, |row| row.opacity(0.42))
                         .when(heading, |row| row.text_size(px(11.0 * scale)).opacity(0.6))
@@ -1553,14 +1560,23 @@ impl GhostexGpuiApp {
                                 .when_some(
                                     item["detail"].as_str().filter(|detail| !detail.is_empty()),
                                     |column, detail| {
+                                        let callout = item["callout"] == true;
                                         column.child(
                                             div()
                                                 .min_w_0()
                                                 .overflow_hidden()
-                                                .whitespace_nowrap()
-                                                .text_ellipsis()
-                                                .text_size(px(10.0 * scale))
-                                                .opacity(0.6)
+                                                .when(callout, |note| {
+                                                    note.line_clamp(2)
+                                                        .text_size(px(11.0 * scale))
+                                                        .line_height(px(15.0 * scale))
+                                                        .opacity(0.85)
+                                                })
+                                                .when(!callout, |note| {
+                                                    note.whitespace_nowrap()
+                                                        .text_ellipsis()
+                                                        .text_size(px(10.0 * scale))
+                                                        .opacity(0.6)
+                                                })
                                                 .child(ghostex_i18n::tr(detail).to_owned()),
                                         )
                                     },
