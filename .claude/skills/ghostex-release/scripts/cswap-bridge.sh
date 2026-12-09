@@ -132,10 +132,19 @@ write_bridge() { # write_bridge <slot or "" for list only>
 export HOME=$(q "$HOME") XDG_CONFIG_HOME=$(q "$XDG_CONFIG_HOME") XDG_DATA_HOME=$(q "$XDG_DATA_HOME")
 export XDG_STATE_HOME=$(q "$XDG_STATE_HOME") XDG_CACHE_HOME=$(q "$XDG_CACHE_HOME")
 export PATH="\${CSWAP_BRIDGE_PATH:-\$PATH}"; unset CSWAP_BRIDGE_PATH
+# Marks everything this Claude starts, so \`cswap-bridge.sh remove\` can end it all.
+export CSWAP_BRIDGE_MARK=$(q "$GHOSTEX_HOME")
+# No MCP servers: the account's own (PostHog and the like) opened sign-in pages in the user's
+# browser during the 12.15.0 smoke and outlived the test server. Plugins' and claude.ai's too.
+export ENABLE_CLAUDEAI_MCP_SERVERS=false
 printf '%s claude CLAUDE_CONFIG_DIR=%s\n' "\$(date '+%FT%T')" "\${CLAUDE_CONFIG_DIR:-<unset: refused>}" >> $(q "$log")
 # Never the default login: cswap's fast path for the default account unsets CLAUDE_CONFIG_DIR.
 [ -n "\${CLAUDE_CONFIG_DIR:-}" ] || { echo "cswap-bridge: no account profile; refused" >&2; exit 3; }
-exec $(q "$claude_bin") "\$@"
+# Subcommands (cswap's \`auth status\` check, mcp, update, ...) take no session flags.
+case "\${1:-}" in
+  auth|mcp|update|install|doctor|config|plugin|setup-token|migrate-installer|--version|-v|--help|-h) exec $(q "$claude_bin") "\$@" ;;
+esac
+exec $(q "$claude_bin") --strict-mcp-config --mcp-config '{"mcpServers":{}}' "\$@"
 EOF
   cat > "$BIN_DIR/cswap" <<EOF
 #!/bin/sh
@@ -199,8 +208,26 @@ clear_swap_root() {
   return 0
 }
 
+# Ends every process the bridge's Claude started (it and whatever it spawned, daemonized or not),
+# found by the CSWAP_BRIDGE_MARK the shim exports. Matched by that exact value, never by name.
+end_marked() {
+  local mark="CSWAP_BRIDGE_MARK=$GHOSTEX_HOME" pids="" pid f round
+  for round in 1 2; do
+    pids=""
+    for f in /proc/[0-9]*/environ; do
+      pid="${f#/proc/}"; pid="${pid%/environ}"
+      [ "$pid" = "$$" ] && continue
+      { tr '\0' '\n' < "$f"; } 2>/dev/null | grep -qxF "$mark" && pids="$pids $pid"
+    done
+    [ -n "$pids" ] || return 0
+    if [ $round = 1 ]; then echo "ending bridge processes:$pids"; kill $pids 2>/dev/null; sleep 2
+    else kill -9 $pids 2>/dev/null; fi
+  done
+}
+
 cmd_remove() {
   require_test_server
+  end_marked
   rm -f "$BIN_DIR/cswap" "$BIN_DIR/cswap-bridge-claude/claude" "$GHOSTEX_HOME/cswap-bridge.slot"
   rmdir "$BIN_DIR/cswap-bridge-claude" 2>/dev/null
   clear_swap_root
