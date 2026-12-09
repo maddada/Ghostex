@@ -31,6 +31,7 @@
 - **Recent follows what you handled:** Seen Live pages sit in Recent by when you marked them, not when they were published.
 - **Tidier Inbox rows:** In progress rows keep their title and description to one line each, with the full text on hover, and Catch up's buttons say what they do on hover.
 - **Pages stay in Pings:** a thread that pastes its own Live page no longer makes it look withdrawn in the coordinator's Inbox.
+- **Messages between agents read like a conversation:** in a coordinator's thread, a message from another agent is a bubble on the left with the sender's icon and name, the thread's own messages sit on the right, and a long one shows five lines with Show more, on the computer and the phone.
 
 ### 💬 Chat
 
