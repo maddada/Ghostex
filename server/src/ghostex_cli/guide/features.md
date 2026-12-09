@@ -9824,6 +9824,21 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   changes it. Settings: `sidebarModeHidden`, `sidebarSectionsHidden` (extension
   state); CLI: `ghostex extensions panel get|set|patch|events`, and inside an
   agent's session `ghostex extensions message <id> <name>`.
+  **Chat extensions** (such as Prompt Enhancer and Follow-ups) add to the chat
+  box: actions in its Extensions pill (Enhance prompt, for example, which
+  rewrites your draft; some have a shortcut, and some show only while the draft
+  has text) and small strips above the chat box (follow-up suggestions after a
+  reply, for example; click one to put it in the chat box). They run inside
+  Ghostex on your computer and get only what you allowed when you installed
+  them: Read your draft, Change your draft, Ask your Quick tasks model (it uses
+  the model set for Quick tasks and says so when Quick tasks are Off), and Read
+  your chats (a chat's title and its last reply). One whose code keeps failing
+  is switched off, and its page in Settings > Extensions says why; turn it back
+  on there. The phone shows the same actions and strips. Extension authors run
+  a folder in place with `ghostex extensions dev <folder>` from their own
+  terminal (it shows as Dev and reloads when they save; a change that fails to
+  load keeps the last good version; `--stop <id>` ends it) and read its console
+  with `ghostex extensions logs <id> [--follow]`.
   The Edit (pencil) button on a tile chooses where that view, header button, or
   extension appears. Pick **Everywhere** or **Only in selected places**, then
   choose projects and spaces from the dropdown next to **Except in** (or

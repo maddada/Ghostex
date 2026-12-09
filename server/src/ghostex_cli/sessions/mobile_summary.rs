@@ -472,6 +472,8 @@ pub(super) fn to_mobile_session_list(result: &Value, settings: &Map<String, Valu
     }
     // Already checked by gxserver (extensions/panel.rs); the phone draws them from phase 3.
     insert_present(&mut map, "extensionPanels", result.get("extensionPanels"));
+    // Built by gxserver (extensions/script/host.rs); the phone draws the chat's actions and slots.
+    insert_present(&mut map, "chatExtensions", result.get("chatExtensions"));
     // Already normalized by gxserver (`SidebarWorkspacesState`); the phone re-narrows it on parse.
     if crate::workspaces::workspaces_feature_enabled() {
         insert_present(

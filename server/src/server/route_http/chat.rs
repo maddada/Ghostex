@@ -258,6 +258,8 @@ pub(super) async fn route_chat_http(
             // Who the text is from is the caller's to say, never the text's
             // (session_chat_send/sender_mark.rs).
             let mut body_json = body_json;
+            // The text as sent, before the sender mark is added (for `message.sent` below).
+            let sent_body = body_json.clone();
             let as_user_log = crate::session_chat_send::sender_mark::prepare(
                 &state.paths,
                 state.metadata.server_id.as_str(),
@@ -276,6 +278,8 @@ pub(super) async fn route_chat_http(
             crate::session_chat_send::sender_mark::record_as_user_log(as_user_log, &response);
             if response.response.status().is_success() {
                 log_chat_form_send_if_answers(&state, &caller, &body_json);
+                // Script extensions hear it (`message.sent`, extensions/script/service.rs).
+                crate::extensions::script::service::observe_message_sent(&state, &sent_body);
             }
             crate::session_chat_send_diagnostics::record_response(
                 &state,

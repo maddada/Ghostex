@@ -1,4 +1,4 @@
-export type GhostexExtensionPlacement = 'view' | 'chat-bar' | 'popup' | 'modal';
+export type GhostexExtensionPlacement = 'view' | 'popup' | 'modal';
 
 export interface GhostexSessionDetails {
   title?: string;
@@ -63,7 +63,11 @@ export interface GhostexBridgeError extends Error {
     | 'agents.message'
     | 'sessions.message'
     | 'agents.note'
-    | 'views.open';
+    | 'views.open'
+    | 'composer.read'
+    | 'composer.write'
+    | 'ai.quick'
+    | 'chat.read';
 }
 
 export interface GhostexExtensionApi {

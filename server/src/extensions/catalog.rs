@@ -12,7 +12,13 @@ use super::{
 ///
 /// CDXC:Extensions 2026-11-19 DECISION:
 /// Coordinator, after a review of the Work items change: an extension that draws nothing in the sidebar (Work items 0.3.1) fails `validate` in every gxserver from 11.8.0 to 11.11.0, and those read the whole catalog in one piece, so one such entry would drop `catalog-v2.json` for them and they would fall back to `catalog.json`, where Work items and Workbench vanish silently. Extensions that draw nothing are published only in `catalog-v3.json`, which this gxserver reads first; `catalog-v2.json` keeps the last version those gxservers can read, and `catalog.json` stays for 11.7 and older. `tooling/build-catalog.mjs` in the extensions repo writes all three.
+///
+/// CDXC:Extensions 2026-12-09 DECISION:
+/// Coordinator (chat extensions, #1335): every gxserver before this one rejects a whole catalog file over one `kind: "script"` entry, so script extensions are published only in `catalog-v4.json`, which this gxserver reads first, falling back to v3, v2 and `catalog.json` while v4 is missing.
 pub(crate) const DEFAULT_EXTENSIONS_CATALOG_URL: &str =
+    "https://github.com/maddada/Ghostex-extensions/releases/download/store/catalog-v4.json";
+/// The catalog of the gxservers before script extensions (11.12 to 12.13): extensions that draw nothing.
+const V3_EXTENSIONS_CATALOG_URL: &str =
     "https://github.com/maddada/Ghostex-extensions/releases/download/store/catalog-v3.json";
 /// The catalog of 11.8.0 to 11.11.0: sidebar extensions, none that draws nothing.
 const V2_EXTENSIONS_CATALOG_URL: &str =
@@ -34,6 +40,7 @@ const OFFICIAL_EXTENSIONS_SOURCE_BASE: &str =
 /// User: "for all community extensions we have to have a small github logo on their card that takes you to their folder in the github repo for ghostex-extensions". build-catalog.mjs writes `sourceUrl`; the published catalogs built before it get the same address here, so every Community card links its folder as soon as this Ghostex runs. A catalog from another address (GHOSTEX_EXTENSIONS_CATALOG_URL) gets a link only when it says where its source is.
 fn fill_source_urls(catalog: &mut super::ExtensionCatalog, url: &str) {
     let official = url == DEFAULT_EXTENSIONS_CATALOG_URL
+        || url == V3_EXTENSIONS_CATALOG_URL
         || url == V2_EXTENSIONS_CATALOG_URL
         || url == PREVIOUS_EXTENSIONS_CATALOG_URL;
     for entry in &mut catalog.extensions {
@@ -72,8 +79,16 @@ fn fill_source_urls(catalog: &mut super::ExtensionCatalog, url: &str) {
 /// which "leaves the catalog, the way Storybook did". It is not in this list: an installed copy
 /// is removed only after its boards are written out as drawings (canvas_migration.rs), and keeps
 /// working until then. The Store and installs drop it through `is_canvas_extension`.
-pub(crate) const RETIRED_OFFICIAL_EXTENSIONS: [&str; 4] =
-    ["storybook", "git", "claude-usage", "codex-usage"];
+///
+/// CDXC:Extensions 2026-12-09 DECISION:
+/// User (#1335): the `chat-bar` placement is retired and its code removed. Session Scratchpad was the only chat-bar extension and leaves the Store and the extensions repo with it.
+pub(crate) const RETIRED_OFFICIAL_EXTENSIONS: [&str; 5] = [
+    "storybook",
+    "git",
+    "claude-usage",
+    "codex-usage",
+    "session-scratchpad",
+];
 
 /// Whether the extension `id` by `author` is one of [`RETIRED_OFFICIAL_EXTENSIONS`]: Storybook
 /// whoever made it (as before), the others only as Ghostex published them, so a user's own
@@ -95,7 +110,11 @@ pub(crate) fn fetch_catalog(extensions_dir: &Path) -> ExtensionResult<ExtensionC
     let mut fetched = fetch_remote_catalog(&url);
     // The official address falls back catalog by catalog, newest first, until one can be read.
     if url == DEFAULT_EXTENSIONS_CATALOG_URL {
-        for older in [V2_EXTENSIONS_CATALOG_URL, PREVIOUS_EXTENSIONS_CATALOG_URL] {
+        for older in [
+            V3_EXTENSIONS_CATALOG_URL,
+            V2_EXTENSIONS_CATALOG_URL,
+            PREVIOUS_EXTENSIONS_CATALOG_URL,
+        ] {
             if fetched.is_ok() {
                 break;
             }
@@ -208,7 +227,7 @@ fn fetch_remote_catalog(url: &str) -> ExtensionResult<ExtensionCatalog> {
 }
 
 /// CDXC:Extensions 2026-11-14 WHY:
-/// The catalog used to be read in one piece, so one entry this build could not read (a newer `kind` such as `sidebar`, a newer permission) made the whole store fail. Entries are now read one by one and an unreadable one is left out, and (2026-11-19) so is one that reads but fails `validate`; the other checks (sha256, store metadata, duplicate ids) still fail the catalog. gxservers up to 11.7 still read the catalog in one piece, so a `kind: "sidebar"` entry must not reach the catalog they fetch until those are gone (Ghostex-extensions `tooling/build-catalog.mjs`).
+/// The catalog used to be read in one piece, so one entry this build could not read (a newer `kind` such as `sidebar`, a newer permission) made the whole store fail. Entries are now read one by one and an unreadable one is left out, and (2026-11-19) so is one that reads but fails `validate`, and (2026-12-09) one with a bad sha256 or missing store metadata, or a repeated id: no single entry fails the catalog. gxservers up to 11.7 still read the catalog in one piece, so a `kind: "sidebar"` entry must not reach the catalog they fetch until those are gone (Ghostex-extensions `tooling/build-catalog.mjs`).
 fn parse_catalog(bytes: &[u8]) -> ExtensionResult<ExtensionCatalog> {
     #[derive(serde::Deserialize)]
     #[serde(rename_all = "camelCase")]
@@ -240,25 +259,16 @@ fn parse_catalog(bytes: &[u8]) -> ExtensionResult<ExtensionCatalog> {
     catalog
         .extensions
         .retain(|entry| entry.manifest.validate(None, None).is_ok());
+    // An entry with a bad hash or missing store metadata is left out too (2026-12-09), so no
+    // single entry fails the file; a repeated id keeps the first entry.
     let mut ids = std::collections::BTreeSet::new();
-    for entry in &catalog.extensions {
-        if !ids.insert(entry.manifest.name.as_str()) {
-            return Err(ExtensionError::bad_request(format!(
-                "Extension catalog contains duplicate id {:?}.",
-                entry.manifest.name
-            )));
-        }
-        validate_sha256(&entry.sha256)?;
-        if entry.zip.trim().is_empty()
-            || entry.readme.trim().is_empty()
-            || entry.changelog.trim().is_empty()
-        {
-            return Err(ExtensionError::bad_request(format!(
-                "Extension catalog entry {} is missing store metadata.",
-                entry.manifest.name
-            )));
-        }
-    }
+    catalog.extensions.retain(|entry| {
+        validate_sha256(&entry.sha256).is_ok()
+            && !entry.zip.trim().is_empty()
+            && !entry.readme.trim().is_empty()
+            && !entry.changelog.trim().is_empty()
+            && ids.insert(entry.manifest.name.clone())
+    });
     catalog.extensions.retain(|entry| {
         !is_retired_official_extension(&entry.manifest.name, &entry.manifest.author)
             && !super::canvas_migration::is_canvas_extension(

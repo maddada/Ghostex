@@ -251,6 +251,7 @@ async fn catch_up(state: &AppState, body: &Value) -> Result<Value, DomainStateEr
         stdin,
         &agent_label(&agent),
         &command,
+        "Catch Me Up",
     )
     .await?;
     let summary = clean_summary(&output);
@@ -320,7 +321,7 @@ pub(crate) fn summary_agent(
     ))
 }
 
-fn agent_label(agent: &str) -> String {
+pub(crate) fn agent_label(agent: &str) -> String {
     match agent {
         "codex" => "Codex",
         "cursor" => "Cursor CLI",
@@ -462,13 +463,16 @@ pub(crate) fn quote_prompt_argument(prompt: &str) -> String {
     }
 }
 
-async fn run_agent(
+/// Runs a Quick tasks command and returns what it printed. `feature` names what asked, for the
+/// message when the agent isn't installed (script extensions' `ctx.ai.quick` runs here too).
+pub(crate) async fn run_agent(
     state: &AppState,
     cwd: Option<&str>,
     shell_command: &str,
     stdin: Option<String>,
     label: &str,
     command: &str,
+    feature: &str,
 ) -> Result<String, DomainStateError> {
     let shell = crate::platform::shell::command_shell();
     let (shell_args, stdout_marker) = shell.interactive_command_output_args(shell_command);
@@ -499,7 +503,7 @@ async fn run_agent(
     let missing = || {
         failure(
             "agentUnavailable",
-            format!("Catch Me Up uses {label} (`{binary}`), which isn't installed on this computer. Install it, or pick another Quick tasks model in Settings > Agents."),
+            format!("{feature} uses {label} (`{binary}`), which isn't installed on this computer. Install it, or pick another Quick tasks model in Settings > Agents."),
         )
     };
     let mut process = child.spawn().map_err(|_| missing())?;

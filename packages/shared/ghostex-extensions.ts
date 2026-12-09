@@ -1,4 +1,8 @@
-export const GHOSTEX_EXTENSION_PLACEMENTS = ['view', 'chat-bar', 'popup', 'modal'] as const;
+/**
+ * The old `chat-bar` placement was retired on 2026-12-09: gxserver reads it as `popup` in old
+ * manifests and saved state. Chat actions and slots come from script extensions instead.
+ */
+export const GHOSTEX_EXTENSION_PLACEMENTS = ['view', 'popup', 'modal'] as const;
 
 export type GhostexExtensionPlacement = (typeof GHOSTEX_EXTENSION_PLACEMENTS)[number];
 
@@ -21,6 +25,14 @@ export const GHOSTEX_EXTENSION_PERMISSIONS = [
   'sessions.message',
   'agents.note',
   'views.open',
+  /** Script extensions: the draft rides on clicks. */
+  'composer.read',
+  /** Script extensions: replace or insert the draft. */
+  'composer.write',
+  /** Script extensions: one answer from the user's Quick tasks model. */
+  'ai.quick',
+  /** Script extensions: a session's title and last reply, and the `reply.done` / `message.sent` events. */
+  'chat.read',
 ] as const;
 
 export type GhostexExtensionPermission = (typeof GHOSTEX_EXTENSION_PERMISSIONS)[number];
@@ -168,10 +180,118 @@ export interface GhostexSidebarExtensionManifest extends GhostexExtensionManifes
   popup?: never;
 }
 
+export interface GhostexExtensionActionContribution {
+  id: string;
+  title: string;
+  /** A Lucide icon name. */
+  icon?: string;
+  /** A desktop shortcut such as `mod+e`. */
+  key?: string;
+  /** Shown only while the draft has text. */
+  needsDraft?: boolean;
+}
+
+export interface GhostexExtensionSlotContribution {
+  id: string;
+  title: string;
+  /** Points, 24 to 320 (40 when absent). */
+  height?: number;
+}
+
+/**
+ * JavaScript gxserver runs in QuickJS (server/src/extensions/script/): actions in the chat box and
+ * HTML slots above it (`chatExtensions` below).
+ */
+export interface GhostexScriptExtensionManifest extends GhostexExtensionManifestBase {
+  kind: 'script';
+  /** The entry file, relative to the folder (`.js` or `.cjs`). */
+  main: string;
+  contributes: {
+    actions?: GhostexExtensionActionContribution[];
+    slots?: GhostexExtensionSlotContribution[];
+  };
+  placements?: never;
+  defaultPlacement?: never;
+  server?: never;
+  terminal?: never;
+  modal?: never;
+  popup?: never;
+}
+
 export type GhostexExtensionManifest =
   | GhostexWebExtensionManifest
   | GhostexTerminalExtensionManifest
-  | GhostexSidebarExtensionManifest;
+  | GhostexSidebarExtensionManifest
+  | GhostexScriptExtensionManifest;
+
+// ---- chat extensions (packages/gx-protocol/src/chat_extension.rs) -----------------------------------
+
+/** The `chatExtensionsChanged` event's type; the event carries the whole `chatExtensions` map. */
+export const GHOSTEX_CHAT_EXTENSIONS_CHANGED_EVENT_TYPE = 'chatExtensionsChanged';
+
+export interface GhostexChatExtensionAction {
+  id: string;
+  title: string;
+  icon?: string;
+  key?: string;
+  needsDraft: boolean;
+}
+
+export interface GhostexChatExtensionSlot {
+  id: string;
+  title: string;
+  height: number;
+  /** Bumped whenever the slot's HTML changes; reload the page when it moves. */
+  revision: number;
+  /** `/api/ext/v1/chat/slot?extension=…&session=…&slot=…&revision=…&token=…`, relative to gxserver. */
+  path: string;
+}
+
+export interface GhostexChatExtensionEntry {
+  title: string;
+  icon?: string;
+  actions: GhostexChatExtensionAction[];
+  /** By session ref `<projectId>:<sessionId>`. */
+  slots: Record<string, GhostexChatExtensionSlot[]>;
+}
+
+/** The presentation snapshot's optional `chatExtensions` field, by extension id. */
+export type GhostexChatExtensions = Record<string, GhostexChatExtensionEntry>;
+
+export interface GhostexChatExtensionDraft {
+  text: string;
+  /** UTF-16 code units. */
+  caret: number;
+  revision: number;
+}
+
+/** `POST /api/ext/v1/chat/action` (or the `/api/chatExtensionAction` RPC). */
+export interface GhostexChatExtensionActionRequest {
+  extension: string;
+  action: string;
+  session: string;
+  draft: GhostexChatExtensionDraft;
+}
+
+/** `POST /api/ext/v1/chat/slotMessage` (or the `/api/chatExtensionSlotMessage` RPC). */
+export interface GhostexChatExtensionSlotMessageRequest {
+  extension: string;
+  slot: string;
+  session: string;
+  data: unknown;
+  draft: GhostexChatExtensionDraft;
+}
+
+export type GhostexChatExtensionEffect =
+  | { type: 'replaceDraft'; text: string; revision: number }
+  | { type: 'insertDraft'; text: string }
+  | { type: 'toast'; text: string; undo: boolean };
+
+export interface GhostexChatExtensionResponse {
+  ok: boolean;
+  effects: GhostexChatExtensionEffect[];
+  message?: string;
+}
 
 // ---- sidebar and side panel panels (packages/gx-protocol/src/extension_panel.rs) ----------------
 
@@ -315,26 +435,20 @@ export type GhostexExtensionApiEvent =
 export interface GhostexExtensionStoreEntry {
   enabled: boolean;
   pinned: boolean;
-  chatBarAutoOpen: boolean;
   placement?: GhostexExtensionPlacement;
   terminalPlacement: GhostexExtensionTerminalPlacement;
   preferences: Record<string, GhostexExtensionPreferenceValue>;
   storage: Record<string, unknown>;
   version: string;
   grantedPermissions: GhostexExtensionPermission[];
+  /** Why Ghostex switched a script extension off (its code kept failing); cleared when turned back on. */
+  disabledReason?: string;
 }
 
 export type GhostexExtensionStatePatch = Partial<
   Pick<
     GhostexExtensionStoreEntry,
-    | 'enabled'
-    | 'pinned'
-    | 'chatBarAutoOpen'
-    | 'placement'
-    | 'terminalPlacement'
-    | 'preferences'
-    | 'storage'
-    | 'grantedPermissions'
+    'enabled' | 'pinned' | 'placement' | 'terminalPlacement' | 'preferences' | 'storage' | 'grantedPermissions'
   >
 >;
 
@@ -467,87 +581,3 @@ export interface GhostexSetExtensionBadgeResult {
   id: string;
   badge: GhostexExtensionBadge;
 }
-
-/*
-Chat-bar pages are CEF subframes, while the native extension bridge is
-main-frame-only. A proxy-aware vendored SDK posts only these typed messages to
-its parent; the chat panel verifies the frame window and loopback origin before
-answering. This protocol deliberately has no generic script/eval message.
-*/
-export const GHOSTEX_CHAT_BAR_PANEL_STORAGE_KEY = 'ghostex.chatBar.panelSessions';
-export const GHOSTEX_CHAT_BAR_BRIDGE_VERSION = 1 as const;
-
-export interface GhostexChatBarPanelSessionState {
-  open: boolean;
-  minimized: boolean;
-  activeExtensionId?: string;
-}
-
-export type GhostexChatBarPanelSessions = Record<string, GhostexChatBarPanelSessionState>;
-
-export interface GhostexChatBarPanelToggleMessage {
-  type: 'ghostexChatBarPanelToggle';
-  extensionId: string;
-}
-
-export interface GhostexChatBarPanelStateMessage {
-  type: 'ghostexChatBarPanelState';
-  sessionKey: string;
-  state: GhostexChatBarPanelSessionState;
-}
-
-export type GhostexChatBarBridgeMethod =
-  | 'context'
-  | 'cli'
-  | 'exec'
-  | 'settings.get'
-  | 'settings.set'
-  | 'storage.get'
-  | 'storage.set'
-  | 'ui.toast'
-  | 'ui.close'
-  | 'ui.setBadge';
-
-export interface GhostexChatBarBridgeRequestMessage {
-  type: 'ghostexChatBarBridgeRequest';
-  bridgeVersion: typeof GHOSTEX_CHAT_BAR_BRIDGE_VERSION;
-  requestId: string;
-  method: GhostexChatBarBridgeMethod;
-  params?: Record<string, unknown>;
-}
-
-export interface GhostexChatBarBridgeResponseMessage {
-  type: 'ghostexChatBarBridgeResponse';
-  bridgeVersion: typeof GHOSTEX_CHAT_BAR_BRIDGE_VERSION;
-  requestId: string;
-  ok: boolean;
-  result?: unknown;
-  error?: {
-    code: 'invalidRequest' | 'notFound' | 'permissionDenied' | 'operationFailed';
-    message: string;
-    permission?: GhostexExtensionPermission;
-  };
-}
-
-export interface GhostexChatBarBridgeChunkMessage {
-  type: 'ghostexChatBarBridgeChunk';
-  bridgeVersion: typeof GHOSTEX_CHAT_BAR_BRIDGE_VERSION;
-  requestId: string;
-  chunk: {
-    stream: 'stdout' | 'stderr';
-    text: string;
-  };
-}
-
-export interface GhostexChatBarBridgeContextChangedMessage {
-  type: 'ghostexChatBarBridgeContextChanged';
-  bridgeVersion: typeof GHOSTEX_CHAT_BAR_BRIDGE_VERSION;
-  context: import('./ghostex-extension-sdk').GhostexExtensionContext;
-}
-
-export interface GhostexChatBarBridgeReadyMessage {
-  type: 'ghostexChatBarBridgeReady';
-  bridgeVersion: typeof GHOSTEX_CHAT_BAR_BRIDGE_VERSION;
-}
-
-export const GHOSTEX_CHAT_BAR_CONTEXT_CHANGED_EVENT = 'ghostex:chat-bar-extension-context-changed';

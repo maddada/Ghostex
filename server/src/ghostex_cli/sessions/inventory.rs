@@ -409,6 +409,13 @@ fn cli_session_list_from(
         "extensionPanels",
         snapshot.and_then(|snapshot| snapshot.get("extensionPanels")),
     );
+    // Script extensions' chat actions and slots ride the same way; absent while none is on, and
+    // older phones ignore the key like extensionPanels.
+    insert_present(
+        &mut result,
+        "chatExtensions",
+        snapshot.and_then(|snapshot| snapshot.get("chatExtensions")),
+    );
     /*
      * CDXC:StateSync 2026-07-29-00:00:
      * Machine-scoped capability flags travel with the inventory so a client

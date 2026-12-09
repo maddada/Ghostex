@@ -202,6 +202,10 @@ pub(crate) fn read_presentation_snapshot_in_sequence(
         sessions,
     )?;
     crate::extensions::ext_api::insert_extension_panels_presentation_payload(&mut snapshot, state);
+    crate::extensions::script::service::insert_chat_extensions_presentation_payload(
+        &mut snapshot,
+        state,
+    );
     Ok(snapshot)
 }
 
