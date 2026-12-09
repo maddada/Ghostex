@@ -11,7 +11,7 @@
 //! SEE-ALSO: cef/shell/offscreen/ (the browser), cef/offscreen_slot_bridge.rs (the page's host object).
 
 use crate::cef;
-use crate::cef::{OffscreenBrowser, OffscreenEvent, OffscreenMouseButton};
+use crate::cef::{OffscreenBrowser, OffscreenEvent, OffscreenMouseButton, OffscreenPageInput as _};
 use futures::StreamExt as _;
 use gpui::{
     App, Bounds, Context, CursorStyle, DispatchPhase, ElementId, Entity, FocusHandle, Hitbox,
@@ -269,6 +269,7 @@ fn paint_page(
                     delta.x.as_f32().round() as i32,
                     delta.y.as_f32().round() as i32,
                     modifiers,
+                    false,
                 );
             }
         });
@@ -434,7 +435,7 @@ impl OffscreenPageState {
         }
         if let Some(browser) = self.browser.as_ref() {
             if self.size != Some((width, height, scale)) {
-                browser.resize(width, height, scale);
+                browser.resize(width, height, scale, (0, 0));
                 self.size = Some((width, height, scale));
             }
             return;
@@ -492,12 +493,6 @@ impl OffscreenPageState {
     fn event(&mut self, event: OffscreenEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
             OffscreenEvent::Frame => cx.notify(),
-            OffscreenEvent::Cursor(cursor) => {
-                if self.cursor != cursor {
-                    self.cursor = cursor;
-                    cx.notify();
-                }
-            }
             OffscreenEvent::LoadEnd => {
                 // The theme the page started with may be older than the chat's now.
                 if let Some(browser) = self.browser.as_ref() {
@@ -529,17 +524,23 @@ impl OffscreenPageState {
     /// old one leaves the sprite atlas), otherwise the last one.
     fn upload(&mut self, window: &mut Window) -> Option<Arc<RenderImage>> {
         let browser = self.browser.as_ref()?;
-        let seen = self
-            .texture
-            .as_ref()
-            .map_or(0, |(generation, _)| *generation);
-        if let Some(frame) = browser.frame_since(seen) {
-            browser.frame_seen();
-            if let Some(buffer) = image::RgbaImage::from_raw(frame.width, frame.height, frame.bgra)
+        let view = browser.view();
+        view.frames().woken_seen();
+        self.cursor = view.cursor();
+        if let Some(cef::FrameUpdate::Cpu { frame, .. }) =
+            view.frames().take(self.texture.is_none())
+        {
+            let generation = self
+                .texture
+                .as_ref()
+                .map_or(0, |(generation, _)| *generation)
+                + 1;
+            if let Some(buffer) =
+                image::RgbaImage::from_raw(frame.width, frame.height, frame.bgra.to_vec())
             {
                 // RenderImage holds BGRA, which is what CEF paints.
                 let image = Arc::new(RenderImage::new(vec![image::Frame::new(buffer)]));
-                if let Some((_, previous)) = self.texture.replace((frame.generation, image)) {
+                if let Some((_, previous)) = self.texture.replace((generation, image)) {
                     let _ = window.drop_image(previous);
                 }
             }
