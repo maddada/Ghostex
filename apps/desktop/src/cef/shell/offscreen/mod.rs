@@ -9,8 +9,8 @@
 //! `OffscreenBrowser` below, drawn by app/element/offscreen_page.rs. Both paint their frames
 //! through app/element/page_frame.rs.
 //!
-//! CDXC:Extensions 2026-12-09 DECISION:
-//! The user asked for HTML slots above the chat drawn with windowless Chromium (the decision is quoted in packages/gx-protocol/src/chat_extension.rs), so menus and popups draw over them like any other part of the chat. This reverses the 2026-10-11 "no windowless rendering" decision for these slots only: CEF's windowless rendering is switched on for the runtime (lifecycle.rs), every other page stays a windowed child view, and pictures of pages still come from windowed browsers (page_screenshot.rs).
+//! CDXC:CefRuntime 2026-12-09 DECISION:
+//! Every CEF page the app shows renders windowless and GPUI draws it in paint order, on every OS: the user asked for "the full thing running on the rune style windowless approach and tested on linux and on macos" after the chat extension slots (quoted in packages/gx-protocol/src/chat_extension.rs) showed menus and popups drawing over windowless pages like over anything else. This reverses the 2026-10-11 "no windowless rendering" decision and supersedes the same day's note that kept it to the slots: the Browser view, work area pages, extension pages and modals, sidebar pages, visual pages and docked DevTools are all windowless (`CefBrowser`, browser.rs), so there are no child views to place, clip, cover with pictures or hide behind menus. Only top-level windows stay windowed: the sign-in popup and the DevTools fallback window.
 //! SEE-ALSO: cef/offscreen_slot_bridge.rs (a slot page's host object), docs/2026-12-09/chat-extensions/WINDOWLESS.md.
 
 mod frame_slot;

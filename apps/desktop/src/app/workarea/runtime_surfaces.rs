@@ -99,8 +99,7 @@ impl GhostexGpuiApp {
     }
 
     /// Whether the view a page belongs to may show a page at all: it is the active, awake view and
-    /// no tab drag is under way. Menus and dialogs drawn over a page leave it mounted and show its
-    /// picture in its place (`app/element/page_cover.rs`).
+    /// no tab drag is under way. Menus and dialogs draw over a page and leave it mounted.
     ///
     /// CDXC:CodeEditor 2026-10-25 WHY:
     /// A switch between Code windows keeps the outgoing window's page on screen for a few frames (`code_window_handoff_keeps_visible`), but only in place of the selected-window rule below. It once bypassed this whole gate, so a tab drag that began mid-switch showed the old page over the drag.

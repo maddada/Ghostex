@@ -7,8 +7,8 @@
 //!
 //! CDXC:SessionChat 2026-11-02 SEE-ALSO:
 //! The user's decision is on server/src/visual_pages/thumbnail.rs (which also marks new pages, with store.rs). The card asks from apps/desktop/src/app/native_chat/page_card.rs (`pictureUnopenedPage`), the core passes gxserver's mark on in packages/gx-chat-core/src/transcript/page_thumbnails.rs, and the screenshot is apps/desktop/src/cef/shell/page_screenshot.rs.
-//! CDXC:CefRuntime 2026-11-02 WHY:
-//! The page's browser is an ordinary windowed CEF browser of the main window, created hidden and given a frame the size the floating page window would have (`set_background_bounds`, as background Browser pages get), so it never shows, takes no input and needs no windowless rendering. DevTools pictures a hidden page the way it pictures a background Browser tab.
+//! CDXC:CefRuntime 2026-12-09 WHY:
+//! The page's browser is an ordinary (windowless, like every page) CEF browser of the main window, created hidden and given a frame the size the floating page window would have (`set_background_bounds`, as background Browser pages get), so it never shows and takes no input. DevTools pictures a hidden page the way it pictures a background Browser tab. Supersedes the 2026-11-02 note that it was windowed.
 
 use std::{
     cell::RefCell,

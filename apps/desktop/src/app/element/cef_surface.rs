@@ -955,6 +955,16 @@ impl Element for CefElement {
         self.frame
             .borrow_mut()
             .set_held(!self.browser.frames_shown());
+        /*
+        CDXC:Browser 2026-12-09 WHY:
+        While an agent resizes a page the user can see (CDXC:Browser 2026-12-09 DECISION in cef/shell/agent_page_size.rs), the page keeps showing its last frame at its own size and tells the relay it is off screen, so the held size change goes to the page. Supersedes covering the windowed page with its picture (the deleted element/cef_surface_picture.rs).
+        */
+        let shown = self.browser.frames_shown();
+        let page_id = self.browser.identifier();
+        let frozen = shown && crate::cef::agent_holds_page_size(page_id);
+        if self.frame.borrow_mut().set_frozen(frozen) && shown {
+            crate::cef::note_page_view_on_screen(page_id, !frozen);
+        }
         let browser = self.browser.clone();
         let parent = self.parent.downgrade();
         let surface_id = self.surface_id.clone();

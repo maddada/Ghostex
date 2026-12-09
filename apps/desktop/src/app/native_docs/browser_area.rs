@@ -82,8 +82,7 @@ impl GhostexGpuiApp {
     }
 
     /// Creates, replaces or hides the page after the open file changed. The notes list, the
-    /// composer and the rename dialog draw over the page, which shows its picture under them
-    /// meanwhile (`app/element/page_cover.rs`).
+    /// composer and the rename dialog draw over the page like over anything else.
     pub(crate) fn native_docs_sync_browser_area(&mut self, cx: &mut Context<Self>) {
         let key = self
             .native_docs

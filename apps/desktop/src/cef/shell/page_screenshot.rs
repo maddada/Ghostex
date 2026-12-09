@@ -1,10 +1,9 @@
-//! A screenshot of the top of a page a windowed browser is showing, taken over the DevTools
-//! protocol (`Page.captureScreenshot`) the appearance and keep-awake code already drive, and the
-//! wait before it until the page has laid itself out. Used for the chat's page card pictures
-//! (`app/visual_page_thumbnails.rs`) and the picture a covered page shows (`capture_viewport`).
+//! A screenshot of the top of a page, taken over the DevTools protocol (`Page.captureScreenshot`)
+//! the appearance and keep-awake code already drive, and the wait before it until the page has
+//! laid itself out. Used for the chat's page card pictures (`app/visual_page_thumbnails.rs`).
 //!
 //! CDXC:CefRuntime 2026-12-09 WHY:
-//! The picture comes from a windowed browser: the floating page window the user opened, or, for a page published since 2026-11-02, a hidden browser made only to picture it (`app/visual_page_background_pictures.rs`, the user's decision is on server/src/visual_pages/thumbnail.rs). The user rejected CEF's windowless rendering on 2026-10-11; on 2026-12-09 they asked for it for chat extension slots only (the decision is quoted in packages/gx-protocol/src/chat_extension.rs), so the runtime now has it switched on and the slots draw through `shell/offscreen/`. Picture-taking keeps using windowed browsers, and every other page stays a windowed child view. The answers arrive on the observer while CEF's message pump runs, which can be inside a gpui update, so it only fills a channel. Supersedes the 2026-11-02 note that windowless rendering stays off.
+//! The picture comes from the floating page window the user opened, or, for a page published since 2026-11-02, a hidden browser made only to picture it (`app/visual_page_background_pictures.rs`, the user's decision is on server/src/visual_pages/thumbnail.rs). Every page is windowless since 2026-12-09 (CDXC:CefRuntime 2026-12-09 DECISION in shell/offscreen/mod.rs), and the DevTools screenshot works the same on a windowless page, so picture-taking did not change. The answers arrive on the observer while CEF's message pump runs, which can be inside a gpui update, so it only fills a channel. Supersedes the 2026-11-02 note that windowless rendering stays off.
 use super::*;
 use cef::{
     DevToolsMessageObserver, ImplDevToolsMessageObserver, WrapDevToolsMessageObserver,
@@ -119,25 +118,6 @@ impl CefBrowser {
             Some(&CefString::from("png")),
         );
         params.set_dictionary(Some(&CefString::from("clip")), Some(&mut clip));
-        let (picture, registration) =
-            self.ask_dev_tools("Page.captureScreenshot", params, AnswerKind::ScreenshotData)?;
-        Some(PageScreenshot {
-            picture,
-            _registration: registration,
-        })
-    }
-
-    /// Asks the page for a PNG of what its view shows now, at the view's own size and scale: the
-    /// picture that stands in for the page while something covers it (`app/element/page_cover.rs`).
-    /// Encoded for speed, since it is taken every few seconds and read only in memory. `None` when
-    /// the request could not be sent.
-    pub fn capture_viewport(&self) -> Option<PageScreenshot> {
-        let params = cef::dictionary_value_create()?;
-        params.set_string(
-            Some(&CefString::from("format")),
-            Some(&CefString::from("png")),
-        );
-        params.set_bool(Some(&CefString::from("optimizeForSpeed")), 1);
         let (picture, registration) =
             self.ask_dev_tools("Page.captureScreenshot", params, AnswerKind::ScreenshotData)?;
         Some(PageScreenshot {

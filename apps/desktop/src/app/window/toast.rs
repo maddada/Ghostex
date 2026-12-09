@@ -1427,10 +1427,10 @@ pub(crate) use super::round_close_button::{
 };
 
 /// Whether the app's toasts are drawn inside the main window (bottom centre, over everything, web
-/// pages stepping aside through `page_cover`) instead of in a pop-up window of their own.
+/// pages included) instead of in a pop-up window of their own.
 ///
 /// CDXC:AppModal 2026-12-08 DECISION:
-/// User, of a red toast that showed in the middle of the chat on Omarchy: "wtf why we show the toast here on linux??? ... make sure they appear bottom center like they're supposed to appear". On Linux the toast window is an override-redirect X11 window that Hyprland's open rules can place and size before Ghostex puts it back, so it landed away from the bottom centre. Linux terminals are drawn by GPUI and web pages hide behind their picture under an in-window piece (CDXC:CefRuntime 2026-11-29 in element/page_cover.rs), so the stack is drawn inside the main window there, as the GPUI web build draws it. macOS keeps the pop-up window because its terminals are native views above everything GPUI draws; Windows keeps its frosted pop-up (CDXC:Theming 2026-09-27 below).
+/// User, of a red toast that showed in the middle of the chat on Omarchy: "wtf why we show the toast here on linux??? ... make sure they appear bottom center like they're supposed to appear". On Linux the toast window is an override-redirect X11 window that Hyprland's open rules can place and size before Ghostex puts it back, so it landed away from the bottom centre. Linux terminals are drawn by GPUI and web pages are windowless (CDXC:CefRuntime 2026-12-09 DECISION in cef/shell/offscreen/mod.rs), so the stack is drawn inside the main window there, as the GPUI web build draws it. macOS keeps the pop-up window because its terminals are native views above everything GPUI draws; Windows keeps its frosted pop-up (CDXC:Theming 2026-09-27 below).
 pub(crate) fn app_toasts_draw_in_window() -> bool {
     cfg!(all(target_os = "linux", not(ghostex_web)))
 }

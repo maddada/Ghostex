@@ -198,8 +198,8 @@ impl GhostexGpuiApp {
     }
 
     /// The in-window toast stack, bottom centre over everything in the window; nothing while there
-    /// is no toast. Its frame covers any web page under it (`page_cover`), which shows its picture
-    /// meanwhile, and takes the pointer so a click on a toast never reaches the pane below.
+    /// is no toast. It draws over any web page under it and takes the pointer, so a click on a
+    /// toast never reaches the pane below.
     pub(crate) fn render_in_window_app_toasts(&self) -> Option<gpui::AnyElement> {
         use gpui::{InteractiveElement as _, IntoElement as _, ParentElement as _, Styled as _};
         if self.app_toasts.is_empty() {

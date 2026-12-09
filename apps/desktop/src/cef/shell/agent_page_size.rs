@@ -1,17 +1,17 @@
 //! An agent's DevTools session that resizes a page the user can see (`Emulation.setDeviceMetricsOverride`,
 //! as `ghostex_screenshot` with a width and height does, or an agent's own DevTools script) works on
-//! the page only once the page is hidden behind its latest picture, and the page comes back after
+//! the page only once the page's element shows its last frame instead of new ones, and the page comes back after
 //! the agent clears the size or hangs up.
 //!
 //! CDXC:Browser 2026-12-09 DECISION:
-//! User (Q997 = "Screenshot tool takes a size", with the note "for a page that's shown on screen then we can resize it to any size agent wants then take screenshot but hide it from ghostex when doing this and show a screenshot of it (as it was when it was small size)", W115): agents forced pages to 1650×962 for their screenshots, and a page on screen drew past its box and out of the window, which looked broken. Now the size change is held in the relay (devtools_relay.rs) while the page's paint covers it with the picture it keeps for menus (app/element/cef_surface_picture.rs, CDXC:CefRuntime 2026-11-29); once the page's view is off screen the held commands go to the page. A page that is not on screen (a background tab, a parked project) is resized at once, since nobody sees it. If no paint hides the page within `COVER_GIVE_UP` (a minimized window draws nothing) the commands go anyway. Clearing the size, or the session ending (Chromium drops the size then), lets the page come back after `UNCOVER_AFTER`, so it has laid itself out at its own size again.
-//! SEE-ALSO: apps/desktop/src/cef/shell/devtools_relay.rs (`send_to_page`, `detach_session`), apps/desktop/src/cef/shell/browser.rs (`set_visible`, `set_covered`), apps/desktop/src/app/element/cef_surface_picture.rs (`paint_page_picture`), server/src/ghostex_cli/browser_mcp/mcp_tools.rs (`browser_mcp_screenshot`).
+//! User (Q997 = "Screenshot tool takes a size", with the note "for a page that's shown on screen then we can resize it to any size agent wants then take screenshot but hide it from ghostex when doing this and show a screenshot of it (as it was when it was small size)", W115): agents forced pages to 1650×962 for their screenshots, and a page on screen drew past its box and out of the window, which looked broken. Now the size change is held in the relay (devtools_relay.rs) while the page's element keeps showing its last frame (every page is windowless since 2026-12-09, app/element/page_frame.rs `set_frozen`); once the element froze it the held commands go to the page. A page that is not on screen (a background tab, a parked project) is resized at once, since nobody sees it. If no paint freezes the page within `COVER_GIVE_UP` (a minimized window draws nothing) the commands go anyway. Clearing the size, or the session ending (Chromium drops the size then), lets the page come back after `UNCOVER_AFTER`, so it has laid itself out at its own size again.
+//! SEE-ALSO: apps/desktop/src/cef/shell/devtools_relay.rs (`send_to_page`, `detach_session`), apps/desktop/src/cef/shell/browser.rs (`set_visible`), apps/desktop/src/app/element/cef_surface.rs (the paint that freezes the page), server/src/ghostex_cli/browser_mcp/mcp_tools.rs (`browser_mcp_screenshot`).
 use super::*;
 use cef::post_delayed_task;
 
 /// How long a size change waits for the page to be hidden before it goes anyway.
 const COVER_GIVE_UP_MS: i64 = 1_000;
-/// How long after the size is cleared the page stays behind its picture.
+/// How long after the size is cleared the page keeps its last frame.
 const UNCOVER_AFTER_MS: i64 = 400;
 
 /// A page an agent's session is resizing.
@@ -25,7 +25,7 @@ struct HeldPage {
 }
 
 thread_local! {
-    /// Pages whose native view is on screen and not covered.
+    /// Pages on screen whose frames are drawn as they come.
     static ON_SCREEN: RefCell<HashSet<c_int>> = RefCell::new(HashSet::new());
     static HELD: RefCell<HashMap<c_int, HeldPage>> = RefCell::new(HashMap::new());
     static NEXT_GENERATION: Cell<u64> = const { Cell::new(1) };
@@ -55,12 +55,12 @@ fn next_generation() -> u64 {
     })
 }
 
-/// Whether the page's paint should hide it behind its picture for an agent's size change.
+/// Whether the page's paint should keep its last frame for an agent's size change.
 pub fn agent_holds_page_size(browser_id: c_int) -> bool {
     HELD.with(|held| held.borrow().contains_key(&browser_id))
 }
 
-/// `CefBrowser` reports where its native view is: on screen and uncovered, or not.
+/// `CefBrowser` and the element that draws it report whether the page's new frames are seen.
 pub(crate) fn note_page_view_on_screen(browser_id: c_int, on_screen: bool) {
     ON_SCREEN.with(|pages| {
         let mut pages = pages.borrow_mut();

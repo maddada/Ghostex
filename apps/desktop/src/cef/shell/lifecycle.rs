@@ -100,8 +100,8 @@ pub fn initialize(cx: &gpui::App) -> Result<()> {
         persist_session_cookies: 1,
         log_severity: cef::LogSeverity::DISABLE,
         remote_debugging_port: remote_debugging_port(),
-        // Chat extension slots are windowless browsers (shell/offscreen/, CDXC:Extensions
-        // 2026-12-09 there); every other page is still a windowed child view.
+        // Every page the app shows is windowless (CDXC:CefRuntime 2026-12-09 DECISION in
+        // shell/offscreen/mod.rs).
         windowless_rendering_enabled: 1,
         ..Default::default()
     };

@@ -103,6 +103,9 @@ pub(crate) struct PageFrame {
     file_drag: Option<Point<Pixels>>,
     /// The owner keeps the page's frames off screen (a page held until its first paint).
     held: bool,
+    /// The picture stays as it is while the page draws frames nobody should see (an agent's
+    /// size change, `agent_holds_page_size`).
+    frozen: bool,
     /// A frame of the element's own size was drawn: until then frames of another size (the page
     /// was made at a size it no longer has) are not drawn at all.
     matched: bool,
@@ -155,6 +158,13 @@ impl PageFrame {
         self.held = held;
     }
 
+    /// Keeps the picture as it is, taking no new frames, while `frozen`. True when that changed.
+    pub(crate) fn set_frozen(&mut self, frozen: bool) -> bool {
+        let changed = self.frozen != frozen;
+        self.frozen = frozen;
+        changed
+    }
+
     /// Tells the page whether it has the keyboard, when that changed.
     pub(crate) fn sync_focus(&mut self, focused: bool) {
         if self.focused == focused {
@@ -175,6 +185,9 @@ impl PageFrame {
         let Some(target) = self.target.as_ref() else {
             return false;
         };
+        if self.frozen {
+            return false;
+        }
         let frames = target.view.frames().clone();
         frames.woken_seen();
         let whole = !matches!(self.picture, Some(Picture::Texture { .. }));
