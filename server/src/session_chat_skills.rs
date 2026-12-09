@@ -111,6 +111,13 @@ pub fn read_session_chat_skills(
             || ghostex_paths::agent_homes::claude_default_home(&paths.home_dir),
             Path::to_path_buf,
         );
+        discover_claude_commands(
+            &claude_home,
+            project_path,
+            &paths.home_dir,
+            &mut seen_skill_paths,
+            &mut skills,
+        );
         let plugins = enabled_claude_plugins(&claude_home, project_path);
         for (plugin, install) in &plugins {
             discover_claude_plugin_skills(plugin, install, &mut skills);
@@ -639,6 +646,54 @@ fn is_ignored_directory(name: &str) -> bool {
             | "tmp"
             | ".tmp"
     )
+}
+
+/// The user's and the project's own commands as Claude Code's `/` menu lists them, under bare
+/// names: every `.md` file in `<config folder>/commands` and in `.claude/commands` of each project
+/// folder Claude reads skills from, named by its path (`frontend/component.md` is
+/// `frontend:component`), read as a plugin's `commands/` is ([`claude_command_folder`]). A skill of
+/// the same name wins, and `user-invocable: false` hides a command.
+///
+/// CDXC:AgentSkills 2026-12-09 WHY:
+/// GitHub #1516: the picker read command files only inside plugins, so `~/.claude/commands/*.md` and a project's `.claude/commands` never listed, though Claude Code's own `/` menu offers them and typing them works. The user folder is the session's config folder (`CLAUDE_CONFIG_DIR`), where Claude Code reads it, not the default `~/.claude` the skills root uses.
+fn discover_claude_commands(
+    claude_home: &Path,
+    project_path: Option<&Path>,
+    home_dir: &Path,
+    seen_skill_paths: &mut HashSet<PathBuf>,
+    skills: &mut Vec<SessionChatSkill>,
+) {
+    let skill_names = skills
+        .iter()
+        .map(|skill| skill.name.clone())
+        .collect::<HashSet<_>>();
+    let mut folders = Vec::new();
+    if let Some(project_path) = project_path.filter(|path| path.is_absolute()) {
+        let (_, walk) = project_skill_roots("claude");
+        for folder in project_skill_folders(project_path, walk, home_dir) {
+            folders.push((folder.join(".claude").join("commands"), "repository"));
+        }
+    }
+    folders.push((claude_home.join("commands"), "global"));
+    for (folder, source_kind) in folders {
+        for (root, path, name) in claude_command_folder(&folder) {
+            let identity = fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+            if skill_names.contains(&name)
+                || !user_invocable(&path)
+                || !seen_skill_paths.insert(identity)
+            {
+                continue;
+            }
+            skills.push(SessionChatSkill {
+                directory_path: path.clone(),
+                skill_file_path: path,
+                name,
+                source_kind,
+                root_path: root,
+                variant_label: None,
+            });
+        }
+    }
 }
 
 /// The plugins the session's Claude Code loads, `(plugin name, install folder)`: each entry of
