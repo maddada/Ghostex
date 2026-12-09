@@ -493,15 +493,8 @@ impl HotkeysTab {
                 let id = definition.id.clone();
                 let title = definition.title.clone();
                 let description = definition.description.clone();
-                let recorder = hotkey_recorder_field(
-                    self,
-                    p,
-                    row_id.clone(),
-                    value,
-                    original,
-                    *duplicate,
-                    cx,
-                );
+                let recorder =
+                    hotkey_recorder_field(self, p, row_id.clone(), value, original, *duplicate, cx);
                 let control = div()
                     .w(px(CONTROL_LANE_WIDTH))
                     .max_w_full()
@@ -524,7 +517,14 @@ impl HotkeysTab {
                         row_card_reopen(&self.store, INPUT_SOURCE_CARD),
                     );
                 }
-                let row = setting_row(p, format!("hotkey-row-{row_id}"), row_spec, None, control, cx);
+                let row = setting_row(
+                    p,
+                    format!("hotkey-row-{row_id}"),
+                    row_spec,
+                    None,
+                    control,
+                    cx,
+                );
                 let card = (input_source_conflict && !folded).then(|| {
                     let fallback = super::super::fields::format_hotkey_label("ctrl+alt+d");
                     row_card(
@@ -596,7 +596,10 @@ impl HotkeysTab {
                                 .into_any_element()
                         });
                         let sz = el.layout_as_root(
-                            size(AvailableSpace::Definite(bounds.size.width), AvailableSpace::MinContent),
+                            size(
+                                AvailableSpace::Definite(bounds.size.width),
+                                AvailableSpace::MinContent,
+                            ),
                             window,
                             cx,
                         );
@@ -672,8 +675,7 @@ impl HotkeysTab {
         .w_full()
         .h(px(estimated_total))
         .flex_shrink_0();
-        let heading = (!title.is_empty())
-            .then(|| settings_section_heading(p, title, None, None));
+        let heading = (!title.is_empty()).then(|| settings_section_heading(p, title, None, None));
         v_flex()
             .w_full()
             .gap(px(12.0))
@@ -720,8 +722,10 @@ impl Render for HotkeysTab {
         let defaults = self.normal_defaults();
         let defaults_map: HashMap<String, String> = defaults.iter().cloned().collect();
         let duplicates: HashSet<String> = {
-            let list: Vec<(String, String)> =
-                hotkeys.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+            let list: Vec<(String, String)> = hotkeys
+                .iter()
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
             duplicate_ids(&list).into_iter().collect()
         };
         // CDXC:Hotkeys 2026-10-27 WHY:

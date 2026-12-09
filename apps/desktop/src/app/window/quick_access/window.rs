@@ -330,7 +330,8 @@ impl GpuiQuickAccessWindow {
         self.flat_items.clear();
         if let Some(snapshot) = self.snapshot.as_deref() {
             for notice_idx in 0..snapshot.notices.len() {
-                self.flat_items.push(QuickAccessListItem::Notice(notice_idx));
+                self.flat_items
+                    .push(QuickAccessListItem::Notice(notice_idx));
             }
             let notices = self.flat_items.len();
             let mut row_index = 0usize;
@@ -339,7 +340,8 @@ impl GpuiQuickAccessWindow {
                     self.flat_items.push(QuickAccessListItem::Separator);
                 }
                 if !group.heading.is_empty() {
-                    self.flat_items.push(QuickAccessListItem::Heading(group_idx));
+                    self.flat_items
+                        .push(QuickAccessListItem::Heading(group_idx));
                 }
                 for row_idx in 0..group.rows.len() {
                     self.flat_items.push(QuickAccessListItem::Row {

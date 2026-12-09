@@ -744,11 +744,8 @@ impl GhostexGpuiApp {
     }
 
     fn unified_card_height(&self, card: &UnifiedCard) -> f32 {
-        let mut h = 2.0 * CARD_PADDING_Y
-            + CARD_TITLE_LINE
-            + CARD_LINE_GAP
-            + CARD_META_LINE
-            + CARD_GAP;
+        let mut h =
+            2.0 * CARD_PADDING_Y + CARD_TITLE_LINE + CARD_LINE_GAP + CARD_META_LINE + CARD_GAP;
         if !card.in_group {
             h += CARD_PROJECT_LINE + CARD_LINE_GAP;
         }

@@ -54,9 +54,15 @@ enum BrowserHistoryScope {
 }
 
 enum BrowserHistoryListItem {
-    Heading { label: SharedString, first: bool },
+    Heading {
+        label: SharedString,
+        first: bool,
+    },
     Entry(usize),
-    Status { text: SharedString, destructive: bool },
+    Status {
+        text: SharedString,
+        destructive: bool,
+    },
     LoadMore,
 }
 
@@ -538,9 +544,7 @@ impl GpuiBrowserHistoryModalWindow {
             .min_h_0()
             .w_full()
             .child(rows_list)
-            .child(
-                app_vertical_scrollbar(&self.list).id("browser-history-list-scrollbar"),
-            )
+            .child(app_vertical_scrollbar(&self.list).id("browser-history-list-scrollbar"))
             .into_any_element()
     }
 

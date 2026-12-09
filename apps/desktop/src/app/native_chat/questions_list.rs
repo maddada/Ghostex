@@ -208,9 +208,19 @@ fn kind_icon(kind: &str) -> &'static str {
 
 #[derive(Clone, Copy)]
 enum QuestionListEntry {
-    SectionHeader { section_idx: usize, folded: bool },
-    Row { section_idx: usize, row_idx: usize, headed: bool },
-    ShowMore { section_idx: usize, total: u64 },
+    SectionHeader {
+        section_idx: usize,
+        folded: bool,
+    },
+    Row {
+        section_idx: usize,
+        row_idx: usize,
+        headed: bool,
+    },
+    ShowMore {
+        section_idx: usize,
+        total: u64,
+    },
 }
 
 impl NativeChatView {
@@ -413,7 +423,10 @@ impl NativeChatView {
                 let folded = self.question_list.folded(id);
                 let headed = !section["title"].as_str().unwrap_or_default().is_empty();
                 if headed {
-                    entries.push(QuestionListEntry::SectionHeader { section_idx, folded });
+                    entries.push(QuestionListEntry::SectionHeader {
+                        section_idx,
+                        folded,
+                    });
                     tops.push(y);
                     heights.push(SECTION_HEIGHT);
                     y += SECTION_HEIGHT;
@@ -538,12 +551,7 @@ impl NativeChatView {
                                     QuestionListEntry::ShowMore { section_idx, total } => {
                                         sections.get(section_idx).map(|section| {
                                             let id = text(section, "id");
-                                            this.question_show_more_row(
-                                                &id,
-                                                total,
-                                                &appearance,
-                                                cx,
-                                            )
+                                            this.question_show_more_row(&id, total, &appearance, cx)
                                         })
                                     }
                                 };

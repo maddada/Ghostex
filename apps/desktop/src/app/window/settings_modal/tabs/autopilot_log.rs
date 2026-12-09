@@ -185,7 +185,11 @@ impl AutopilotTab {
                 let detail = v_flex()
                     .gap(px(2.0))
                     .child(div().child(text(entry, "saw")))
-                    .child(div().text_color(palette.foreground).child(text(entry, "did")))
+                    .child(
+                        div()
+                            .text_color(palette.foreground)
+                            .child(text(entry, "did")),
+                    )
                     .child(div().child(format!(
                         "{} · {}",
                         text(entry, "project"),

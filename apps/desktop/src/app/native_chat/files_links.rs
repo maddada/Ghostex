@@ -46,10 +46,21 @@ fn row_icon(icon: &str) -> &'static str {
 
 #[derive(Clone, Copy)]
 enum FilesLinksEntry {
-    SectionHeader { section_idx: usize },
-    GroupHeader { section_idx: usize, group_idx: usize },
-    Row { section_idx: usize, group_idx: usize, row_idx: usize },
-    ShowMore { section_idx: usize },
+    SectionHeader {
+        section_idx: usize,
+    },
+    GroupHeader {
+        section_idx: usize,
+        group_idx: usize,
+    },
+    Row {
+        section_idx: usize,
+        group_idx: usize,
+        row_idx: usize,
+    },
+    ShowMore {
+        section_idx: usize,
+    },
 }
 
 fn group_image_gallery(group: &Value) -> std::sync::Arc<Vec<Value>> {

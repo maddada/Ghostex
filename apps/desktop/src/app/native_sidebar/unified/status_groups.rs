@@ -117,13 +117,7 @@ impl GhostexGpuiApp {
             .pt(px(8.0 * scale))
             .pb(px(4.0 * scale))
             .child(header)
-            .child(self.render_native_unified_card_list(
-                &group.cards,
-                None,
-                hud,
-                appearance,
-                cx,
-            ))
+            .child(self.render_native_unified_card_list(&group.cards, None, hud, appearance, cx))
             .children(group.projects.iter().map(|project| {
                 self.render_native_unified_status_project(project, &key, hud, appearance, cx)
             }))
@@ -227,13 +221,7 @@ impl GhostexGpuiApp {
         v_flex()
             .w_full()
             .child(heading)
-            .child(self.render_native_unified_card_list(
-                &project.cards,
-                None,
-                hud,
-                appearance,
-                cx,
-            ))
+            .child(self.render_native_unified_card_list(&project.cards, None, hud, appearance, cx))
             .into_any_element()
     }
 }

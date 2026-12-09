@@ -87,13 +87,7 @@ impl GhostexGpuiApp {
                     .iter()
                     .map(|group| self.render_native_unified_group(group, hud, appearance, cx)),
             )
-            .child(self.render_native_unified_card_list(
-                &unified.list,
-                None,
-                hud,
-                appearance,
-                cx,
-            ))
+            .child(self.render_native_unified_card_list(&unified.list, None, hud, appearance, cx))
             .when(!unified.shelves.is_empty(), |column| {
                 column.child(div().h(px(10.0 * scale)))
             })
