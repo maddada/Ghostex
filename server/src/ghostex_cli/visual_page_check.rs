@@ -2606,7 +2606,7 @@ mod tests {
     const SENT: &str = r#"(function(){var sent=null;ghostex.submit=function(out){sent=out;return Promise.resolve({});};
       document.querySelector(".gx-send-button").click();return JSON.stringify({sent:sent,keys:sent?Object.keys(sent):[],notes:document.querySelectorAll(".gx-notes").length});})()"#;
 
-    /// Every question page ends with the kit's "Anything else?" box just above the send bar; its
+    /// Every question page ends with the kit's "Anything else?" box just above the send bar (only the hidden skip and send confirmations sit between); its
     /// text arrives last under "Additional notes", and an empty box sends nothing extra
     /// (CDXC:SessionChat 2026-11-04 DECISION on KIT_SCRIPT).
     #[test]
@@ -2616,7 +2616,7 @@ mod tests {
             question("Q1", "Which layout?", &["Tabs", "One long page"])
         );
         let expression = format!(
-            r#"(function(){{var card=document.querySelector(".gx-notes"),next=card&&card.nextElementSibling;
+            r#"(function(){{var card=document.querySelector(".gx-notes"),next=card&&card.nextElementSibling;while(next&&next.hidden)next=next.nextElementSibling;
               var empty=JSON.parse({SENT});
               return {{order:next&&next.className,title:card&&card.querySelector(".gx-q-title").textContent,empty:empty}};}})()"#
         );
