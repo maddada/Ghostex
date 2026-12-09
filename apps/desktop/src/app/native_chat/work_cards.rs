@@ -777,7 +777,7 @@ impl NativeChatView {
     /// Show the Inbox alongside it?": "Do it". Docked beside the chat, the Work panel no longer
     /// hides the whole Inbox: Catch up, the to-dos, forms and pages under Pings, Statuses, the
     /// coming Live pages, Snoozed and Recent stay on the chat box, while the work items' asks and
-    /// blocked rows (`work_panel_lists`), the running tasks, finished work items
+    /// blocked rows (gx-chat-core `work_panel::lists_inbox_row`), the running tasks, finished work items
     /// and the bar's counts (the panel's Needs you, Blocked, In progress and Finished today) are
     /// left to the panel so nothing shows twice. An approval the agent waits on still brings the
     /// whole Inbox back. With nothing of its own left the Inbox goes.
@@ -823,12 +823,12 @@ impl NativeChatView {
         // An approval the agent waits on (or one just answered) keeps the whole dock up: it is
         // drawn nowhere else (gx-chat-core extras/dock_approvals.rs).
         let stays = rows.iter().any(|row| row["stays"] == true);
-        let beside_panel = !stays && self.board.open && self.board.docked;
+        let beside_panel = self.inbox_beside_work_panel();
         // Beside the docked Work panel the work items' asks and blocked rows are its Needs you and
         // Blocked groups, so only what the Work panel never lists is drawn here (`beside_panel`).
         let rows: Vec<Value> = if beside_panel {
             rows.into_iter()
-                .filter(|row| !work_panel_lists(row))
+                .filter(|row| !ghostex_gx_chat_core::extras::work_panel::lists_inbox_row(row))
                 .collect()
         } else {
             rows
@@ -958,14 +958,8 @@ impl NativeChatView {
         if open || motion.is_some() {
             // While the pointer is over the list its rows hold their places, and the ones that
             // arrive wait behind the "N new" pill (inbox_hold.rs).
+            // Beside the docked Work panel these leave out the rows it lists (inbox_hold.rs).
             let (rows, waiting_rows) = self.inbox_rows_shown();
-            let rows: Vec<Value> = if beside_panel {
-                rows.into_iter()
-                    .filter(|row| !work_panel_lists(row))
-                    .collect()
-            } else {
-                rows
-            };
             let (statuses, waiting_statuses) = self.inbox_statuses_shown(&statuses);
             let limit = dock["limit"].as_u64().unwrap_or(4) as usize;
             let hidden = rows.len().saturating_sub(limit);
@@ -983,7 +977,7 @@ impl NativeChatView {
                 .flex_col()
                 .p(px(4.0 * s));
             // Catch up opens the Inbox's list (inbox_catch_up.rs, Q776 C on `work_dock_header`).
-            let catch_up = dock["catchUpButton"].clone();
+            let catch_up = catch_up_button(dock, beside_panel);
             if catch_up.is_object() {
                 list = list.child(self.work_dock_catch_up_row(&catch_up, p, cx));
             }
@@ -1612,7 +1606,7 @@ impl NativeChatView {
             _ => "in progress",
         };
         let has_menu = self.snapshot["workDock"]["clearInbox"].is_object()
-            || self.snapshot["workDock"]["catchUpButton"].is_object();
+            || catch_up_button(&self.snapshot["workDock"], beside_panel).is_object();
         let bar_font = crate::assets::chat_working::VISUAL.font_size;
         // CDXC:Coordinators 2026-11-26 DECISION:
         // User, of the Inbox bar above the chat box: "keep inbox on the right side of the bar and
@@ -1999,7 +1993,7 @@ impl NativeChatView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let clear = self.snapshot["workDock"]["clearInbox"].clone();
-        let catch_up = self.snapshot["workDock"]["catchUpButton"].clone();
+        let catch_up = catch_up_button(&self.snapshot["workDock"], self.inbox_beside_work_panel());
         if !clear.is_object() && !catch_up.is_object() {
             return None;
         }
@@ -5098,13 +5092,13 @@ impl NativeChatView {
     }
 }
 
-/// A dock row the Work panel lists too (a work item's ask, an item waiting on the user, a blocked
-/// item), so it is left to the panel while it is docked beside the chat (`render_work_dock`). A
-/// to-do is an `ask` row too, marked `needsYou`; the panel never lists it.
-fn work_panel_lists(row: &Value) -> bool {
-    match row["kind"].as_str() {
-        Some("ask") => row["needsYou"] != true,
-        Some("item" | "blocked") => true,
-        _ => false,
+/// The Inbox's Catch up button: beside the docked Work panel its `besidePanel` variant, which
+/// counts and walks only the asks the Inbox shows there (gx-chat-core `inbox_catch_up::button`).
+fn catch_up_button(dock: &Value, beside_panel: bool) -> Value {
+    let button = &dock["catchUpButton"];
+    if beside_panel && button.get("besidePanel").is_some() {
+        button["besidePanel"].clone()
+    } else {
+        button.clone()
     }
 }

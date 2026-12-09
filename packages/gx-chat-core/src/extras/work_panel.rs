@@ -31,6 +31,19 @@ pub const ASKS_GROUP_PLURAL: &str = "pings";
 pub const INBOX_NAME: &str = "Inbox";
 pub const INBOX_FULL_NAME: &str = "Session Inbox";
 
+/// An Inbox row (`work_cards::dock`'s `rows`) the Work panel lists too: a work item's ask, an item
+/// waiting on the user, a blocked item. While the panel is docked beside the chat the Inbox leaves
+/// these to it, and Catch up and the Inbox's keys skip them (CDXC:Coordinators 2026-12-09 in
+/// apps/desktop/src/app/native_chat/work_cards.rs `render_work_dock`). A to-do is an `ask` row too,
+/// marked `needsYou`; the panel never lists it.
+pub fn lists_inbox_row(row: &Value) -> bool {
+    match row.get("kind").and_then(Value::as_str) {
+        Some("ask") => row["needsYou"] != true,
+        Some("item" | "blocked") => true,
+        _ => false,
+    }
+}
+
 /// Count label for the Pings group: "1 ping", "2 pings".
 pub fn asks_count_label(count: usize) -> String {
     if count == 1 {

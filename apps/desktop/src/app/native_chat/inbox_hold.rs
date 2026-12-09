@@ -22,11 +22,29 @@ pub(super) struct InboxHold {
 }
 
 impl NativeChatView {
+    /// The Work panel is docked beside the chat and no approval keeps the whole Inbox up: the Inbox
+    /// leaves the rows the panel lists to it (work_cards.rs `render_work_dock`).
+    pub(super) fn inbox_beside_work_panel(&self) -> bool {
+        self.board.open
+            && self.board.docked
+            && !self.snapshot["workDock"]["rows"]
+                .as_array()
+                .is_some_and(|rows| rows.iter().any(|row| row["stays"] == true))
+    }
+
+    /// The pings the Inbox draws: beside the docked Work panel, without the ones it lists
+    /// (gx-chat-core `work_panel::lists_inbox_row`), so the keys and the "N new" pill skip them too.
     fn live_inbox_rows(&self) -> Vec<Value> {
+        let beside_panel = self.inbox_beside_work_panel();
         self.snapshot["workDock"]["rows"]
             .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|row| {
+                !beside_panel || !ghostex_gx_chat_core::extras::work_panel::lists_inbox_row(row)
+            })
             .cloned()
-            .unwrap_or_default()
+            .collect()
     }
 
     fn live_inbox_statuses(&self) -> Vec<Value> {

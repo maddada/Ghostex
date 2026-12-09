@@ -182,7 +182,8 @@ impl NativeChatView {
         cx: &mut Context<Self>,
     ) -> bool {
         let dock = &self.snapshot["workDock"];
-        let has_rows = dock["rows"].as_array().is_some_and(|rows| !rows.is_empty());
+        // The pings the Inbox draws: beside the docked Work panel, not the ones it lists.
+        let has_rows = !self.inbox_rows_shown().0.is_empty();
         if !has_rows {
             return false;
         }

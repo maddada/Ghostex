@@ -100,12 +100,33 @@ fn ask_rows(rows: &[Value]) -> Vec<&Value> {
         .collect()
 }
 
-/// The Inbox header's Catch up button, `null` when there is nothing to go through.
+/// The Inbox header's Catch up button, `null` when there is nothing to go through. Its
+/// `besidePanel` is the same button for an Inbox beside the docked Work panel: it counts and walks
+/// only the asks the panel does not list (`work_panel::lists_inbox_row`), `null` when that leaves
+/// nothing; a renderer without a docked panel ignores it.
 pub fn button(rows: &[Value], statuses: &[Value]) -> Value {
+    let mut out = button_for(rows, statuses, false);
+    if out.is_object() {
+        let own: Vec<Value> = rows
+            .iter()
+            .filter(|row| !super::work_panel::lists_inbox_row(row))
+            .cloned()
+            .collect();
+        out["besidePanel"] = button_for(&own, statuses, true);
+    }
+    out
+}
+
+fn button_for(rows: &[Value], statuses: &[Value], beside_panel: bool) -> Value {
     let asks = ask_rows(rows).len();
     if asks == 0 && statuses.is_empty() {
         return Value::Null;
     }
+    let command = if beside_panel {
+        json!({ "type": "inboxCatchUp", "op": "start", "besidePanel": true })
+    } else {
+        json!({ "type": "inboxCatchUp", "op": "start" })
+    };
     json!({
         "label": "Catch up",
         "hint": match (statuses.len(), asks) {
@@ -113,7 +134,7 @@ pub fn button(rows: &[Value], statuses: &[Value]) -> Value {
             (statuses, 0) => plural(statuses, "status", "statuses"),
             (statuses, asks) => format!("{}, {}", plural(statuses, "status", "statuses"), plural(asks, "ask", "asks")),
         },
-        "command": { "type": "inboxCatchUp", "op": "start" },
+        "command": command,
     })
 }
 
@@ -496,8 +517,14 @@ pub fn handle(
                 )
             })
             .collect();
-        let asks: Vec<String> = ask_rows(&rows)
+        // Started beside the docked Work panel, it walks only the asks the Inbox shows there.
+        let beside_panel = params.get("besidePanel").and_then(Value::as_bool) == Some(true);
+        let walked: Vec<&Value> = ask_rows(&rows)
             .into_iter()
+            .filter(|row| !beside_panel || !super::work_panel::lists_inbox_row(row))
+            .collect();
+        let asks: Vec<String> = walked
+            .iter()
             .map(|row| text(row, "key").to_string())
             .collect();
         let status_rows: Vec<Value> = dock["statuses"]["rows"]
@@ -521,7 +548,7 @@ pub fn handle(
                 )
             })
             .collect();
-        order.extend(ask_rows(&rows).into_iter().map(|row| {
+        order.extend(walked.iter().map(|row| {
             (
                 text(row, "key").to_string(),
                 "ask".to_string(),
