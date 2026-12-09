@@ -200,10 +200,20 @@ impl OffscreenPageState {
         });
         let events = cx.spawn_in(window, async move |this, cx| {
             while let Some(event) = receiver.next().await {
-                if this
-                    .update_in(cx, |state, window, cx| state.event(event, window, cx))
-                    .is_err()
-                {
+                let mut event = Some(event);
+                let delivered = crate::app::element::page_frame::retry_while_app_borrowed(
+                    cx.background_executor().clone(),
+                    || {
+                        this.update_in(cx, |state, window, cx| {
+                            if let Some(event) = event.take() {
+                                state.event(event, window, cx);
+                            }
+                        })
+                        .is_ok()
+                    },
+                )
+                .await;
+                if !delivered {
                     break;
                 }
             }

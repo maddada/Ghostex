@@ -183,7 +183,12 @@ impl CefSurface {
         let frame_wake = cx.spawn(async move |surface, cx| {
             use futures::StreamExt as _;
             while woken.next().await.is_some() {
-                if surface.update(cx, |_, cx| cx.notify()).is_err() {
+                if !crate::app::element::page_frame::retry_while_app_borrowed(
+                    cx.background_executor().clone(),
+                    || surface.update(cx, |_, cx| cx.notify()).is_ok(),
+                )
+                .await
+                {
                     break;
                 }
             }

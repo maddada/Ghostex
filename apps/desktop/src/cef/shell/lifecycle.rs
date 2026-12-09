@@ -571,9 +571,9 @@ wrap_focus_handler! {
             if let (Some(view), Some(browser_id)) = (native_view, browser_id)
                 && is_windowless_view_key(view)
             {
-                let cancel = hidden
-                    || source == FocusSource::NAVIGATION
-                    || !windowless_page_has_focus(browser_id);
+                // A navigation's focus is taken only by the page the user has in front (the
+                // registry), so a page loaded by its URL keeps the keyboard it had.
+                let cancel = hidden || !windowless_page_has_focus(browser_id);
                 return cancel as c_int;
             }
             let responder_outside = native_view

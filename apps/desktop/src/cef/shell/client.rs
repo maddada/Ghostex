@@ -240,6 +240,14 @@ wrap_load_handler! {
                 && frame.is_main() != 0
             {
                 reapply_browser_page_backdrop_after_navigation(browser);
+                // A navigation can swap the page's renderer for one that starts unfocused; the
+                // page the user has in front gets Chromium's focus back (CDXC:FocusRouting
+                // 2026-12-09 in app/element/page_frame.rs).
+                if windowless_page_has_focus(browser.identifier())
+                    && let Some(host) = browser.host()
+                {
+                    host.set_focus(1);
+                }
             }
         }
 

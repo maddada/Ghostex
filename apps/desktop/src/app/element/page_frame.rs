@@ -315,6 +315,24 @@ pub(crate) struct PageFrameHooks {
     pub(crate) on_press: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
 }
 
+/// Runs `attempt` until it reaches the app, for a task that tells an element about its page.
+/// False when it never did (the element or its window is gone).
+///
+/// CDXC:CefRuntime 2026-12-09 WHY:
+/// A foreground task can be polled while an app update is still running (a nested run loop such as a macOS live resize), and then every update from it fails with "RefCell already borrowed". The page's frame and event tasks used to stop for good on the first failure, so the page stopped drawing; they try again a frame later instead.
+pub(crate) async fn retry_while_app_borrowed(
+    executor: gpui::BackgroundExecutor,
+    mut attempt: impl FnMut() -> bool,
+) -> bool {
+    for _ in 0..60 {
+        if attempt() {
+            return true;
+        }
+        executor.timer(std::time::Duration::from_millis(16)).await;
+    }
+    false
+}
+
 /// Draws the page's latest frame into `bounds` and hands it the pointer, its cursor and the
 /// input method. Call from the element's paint.
 #[allow(clippy::too_many_arguments)]
@@ -495,7 +513,12 @@ fn register_pointer(
             window.focus(&focus, cx);
             {
                 let mut state = frame.borrow_mut();
-                state.sync_focus(true);
+                /*
+                CDXC:FocusRouting 2026-12-09 WHY:
+                Chromium's focus is given again before every press, not only when GPUI's focus changes: a navigation swaps the page's renderer for one that starts unfocused while the element keeps GPUI's focus, and a press into an unfocused page only focused it, so a `<select>` on a Live page loaded by its URL in the Browser opened on the second click.
+                */
+                state.focused = true;
+                target.set_focus(true);
                 let (x, y) = page_point(bounds, event.position);
                 let modifiers = cef::offscreen_modifiers(&event.modifiers, None);
                 target.mouse_click(x, y, button, false, event.click_count as i32, modifiers);
