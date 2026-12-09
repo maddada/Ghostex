@@ -4,7 +4,7 @@
 //! "Let m7-arch connect to M7-Desktop?"), `approval-link` (a server link, "Let m7-arch link its
 //! agents with this Mac?", opening with Deny focused; `GHOSTEX_NATIVE_MODAL_DEMO_KEYS=tab` shows
 //! Approve focused), `approval-phone` ("Add iPhone 17 to this Mac?"), `account`,
-//! `setup-failed` (a failed install: Retry and Copy details), `views-off`, `files-off`, `sync-undo`, `chief-undo`, `homebrew`, `remote-copy-path`,
+//! `setup-failed` (a failed install: Retry and Copy details), `agent-not-installed` (Pick another agent and Install Codex), `change-look` (Not now and Yes, after onboarding), `views-off`, `files-off`, `sync-undo`, `chief-undo`, `homebrew`, `remote-copy-path`,
 //! `file-too-big`, `display-scale`, `linux-update`, `terminal-error`, `terminal-folder-missing`, `terminal-gone`,
 //! `terminal-unreachable`, `git-error`, `gxserver-failed`, `queue`
 //! (three waiting: "1 of 3"), `copied` (Copy details just pressed). Every click is printed and the
@@ -170,14 +170,31 @@ fn case(state: &str) -> NoticeModalItem {
             Some("Open Accounts"),
             None,
         ),
-        "agent-not-installed" => item(
-            "agent-not-installed",
-            Warning,
-            "Codex isn't installed",
-            "Codex isn't installed on this computer. Install it in Settings > Agents, or pick another agent.",
-            Some("Install or pick another agent"),
-            None,
-        ),
+        // What notice_modal_host.rs makes of the missing agent's notice (CDXC:AgentLauncher
+        // 2026-12-09): Pick another agent beside Install Codex, no Close.
+        "agent-not-installed" => NoticeModalItem {
+            middle_label: Some("Pick another agent".to_string()),
+            ..item(
+                "agent-not-installed",
+                Warning,
+                "Codex isn't installed",
+                "Install it now, or pick another agent.",
+                Some("Install Codex"),
+                None,
+            )
+        },
+        // Asked once onboarding closes (app/onboarding_wrap_up.rs).
+        "change-look" => NoticeModalItem {
+            deny_label: Some("Not now".to_string()),
+            ..item(
+                "change-look",
+                Info,
+                "Change how Ghostex looks?",
+                "Pick a theme and watch the window change.",
+                Some("Yes"),
+                None,
+            )
+        },
         "views-off" => item(
             "views-off",
             Info,

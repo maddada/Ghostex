@@ -31,7 +31,7 @@ use serde_json::{Value, json};
 /// clean starter tasks again. Only the chips come back; the queue hint and the inline settings
 /// pills removed on 2026-11-24 stay gone. The tasks work in any folder (Main Hub is the home
 /// folder, often not a code project), and the chips hide once the composer has text.
-/// SEE-ALSO: apps/desktop/src/app/window/onboarding/first_chat.rs (Start chatting opens this chat).
+/// SEE-ALSO: apps/desktop/src/app/window/onboarding/finish_step.rs (Start chatting opens this chat).
 const STARTER_TASKS: [(&str, &str, &str); 3] = [
     (
         "starter-explore",

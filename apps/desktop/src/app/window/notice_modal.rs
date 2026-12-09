@@ -65,10 +65,11 @@ pub(crate) struct NoticeModalItem {
     /// approval.
     pub(crate) action_label: Option<String>,
     /// An approval's other button when it is not Deny ("Not now" on the project file question,
-    /// app/project_file_trust.rs).
+    /// app/project_file_trust.rs); on any other notice, the word on its Close button ("Not now").
     pub(crate) deny_label: Option<String>,
     /// An approval's third button, between Deny and Approve ("Allow once" on the Remote screen
-    /// ask, app/remote_screen_state.rs); it sends [`NoticeModalCommand::Middle`].
+    /// ask, app/remote_screen_state.rs), or a notice's second answer in place of Close ("Pick
+    /// another agent"); it sends [`NoticeModalCommand::Middle`].
     pub(crate) middle_label: Option<String>,
     /// The raw error behind Copy details.
     pub(crate) copy_text: Option<String>,
@@ -632,20 +633,37 @@ impl GpuiNoticeModalWindow {
             .copy_details_button(item, item.action_label.is_some(), cx)
             .into_iter()
             .collect();
-        buttons.push(modal_action_button(
-            &p,
-            "notice-modal-close",
-            "Close",
-            None,
-            if item.action_label.is_some() {
-                ModalButtonTone::Neutral
-            } else {
-                ModalButtonTone::Primary
-            },
-            false,
-            |this: &mut Self, _, cx| this.close_current(cx),
-            cx,
-        ));
+        // A notice that names its dismiss button ("Not now") shows that word on Close. One with a
+        // second answer (Pick another agent beside Install) drops Close: the corner X and Escape
+        // still close it, and the row keeps two buttons.
+        if item.middle_label.is_none() {
+            buttons.push(modal_action_button(
+                &p,
+                "notice-modal-close",
+                item.deny_label.clone().unwrap_or_else(|| "Close".into()),
+                None,
+                if item.action_label.is_some() {
+                    ModalButtonTone::Neutral
+                } else {
+                    ModalButtonTone::Primary
+                },
+                false,
+                |this: &mut Self, _, cx| this.close_current(cx),
+                cx,
+            ));
+        }
+        if let Some(label) = item.middle_label.clone() {
+            buttons.push(modal_action_button(
+                &p,
+                "notice-modal-middle",
+                label,
+                None,
+                ModalButtonTone::Neutral,
+                false,
+                |this: &mut Self, _, cx| this.send(|id| NoticeModalCommand::Middle { id }, cx),
+                cx,
+            ));
+        }
         if let Some(label) = item.action_label.clone() {
             buttons.push(modal_action_button(
                 &p,

@@ -107,6 +107,39 @@ fn notice_item(toast: &GpuiAppToast) -> NoticeModalItem {
             pairing: None,
         };
     }
+    // "Codex isn't installed": Pick another agent (Settings > Agents) and Install Codex, which
+    // installs it and starts the chat (CDXC:AgentLauncher 2026-12-09 in gx_store/create/agent.rs).
+    if let Some(GpuiAppToastAction::InstallAgent { name, .. }) = &toast.action {
+        return NoticeModalItem {
+            id: toast.id.clone(),
+            tone: NoticeModalTone::Warning,
+            title: toast.title.clone(),
+            message: toast.description.clone(),
+            source: Vec::new(),
+            action_label: Some(format!("Install {name}")),
+            deny_label: None,
+            copy_text: None,
+            hint: None,
+            middle_label: Some("Pick another agent".to_string()),
+            pairing: None,
+        };
+    }
+    // "Change how Ghostex looks?" once onboarding closes (app/onboarding_wrap_up.rs): Not now, Yes.
+    if let Some(GpuiAppToastAction::ChangeLook) = &toast.action {
+        return NoticeModalItem {
+            id: toast.id.clone(),
+            tone: NoticeModalTone::Info,
+            title: toast.title.clone(),
+            message: toast.description.clone(),
+            source: Vec::new(),
+            action_label: Some("Yes".to_string()),
+            deny_label: Some("Not now".to_string()),
+            copy_text: None,
+            hint: None,
+            middle_label: None,
+            pairing: None,
+        };
+    }
     // "Allow screen control?" (app/remote_screen_state.rs): Decline, Allow once, Always allow,
     // the words and choices the user approved (Q666).
     if let Some(GpuiAppToastAction::RemoteScreenApproval { .. }) = &toast.action {
@@ -270,6 +303,7 @@ impl GhostexGpuiApp {
                 toast.action,
                 Some(
                     GpuiAppToastAction::OpenAgentSettings
+                        | GpuiAppToastAction::InstallAgent { .. }
                         | GpuiAppToastAction::ProjectFileTrust { .. }
                 )
             );
@@ -417,6 +451,9 @@ impl GhostexGpuiApp {
             } else {
                 RemoteScreenDecision::Always
             };
+        } else if middle && matches!(action, GpuiAppToastAction::InstallAgent { .. }) {
+            // The missing agent's other button, Pick another agent.
+            action = GpuiAppToastAction::OpenAgentSettings;
         } else if deny || middle {
             return;
         }

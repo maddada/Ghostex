@@ -763,7 +763,7 @@ pub const PINNED_SESSION_ORDER_OPTIONS: &[Opt] = &[
 ];
 
 /// CDXC:Sidebar 2026-10-30 DECISION:
-/// User: keep today's sidebar exactly as it is and call it "Project sidebar"; the new one is "Unified sidebar". They switch in Settings › Sidebar, and the Project sidebar is the default. On 2026-11-11 the user also asked for it in first-run setup ("add unified sidebar as an optoin", the Workspace panel's Unified sidebar switch, apps/desktop/src/app/window/onboarding/workspace.rs), which writes the same key; the default is unchanged.
+/// User: keep today's sidebar exactly as it is and call it "Project sidebar"; the new one is "Unified sidebar". They switch in Settings › Sidebar, and the Project sidebar is the default. On 2026-11-11 the user also asked for it in first-run setup ("add unified sidebar as an optoin"); the onboarding v2 brief (2026-12-09, "only what's needed") removed that Workspace panel, so only Settings › Sidebar switches it now. The default is unchanged.
 pub const SIDEBAR_VIEW_OPTIONS: &[Opt] = &[
     opt("Project sidebar", "project"),
     opt("Unified sidebar", "unified"),

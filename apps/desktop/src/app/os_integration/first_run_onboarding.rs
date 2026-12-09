@@ -179,8 +179,8 @@ impl GhostexGpuiApp {
                     User (approved `trim_onboarding`): the automatic first run no longer opens on
                     the intro video; setup starts on the Agents step, so a new user reaches a
                     chat in three short steps. Supersedes the 2026-11-11 "keep the vid" note
-                    below (the toast part of it still holds). The video page itself stays
-                    (window/onboarding/intro_video.rs) for the preview and a later link.
+                    below (the toast part of it still holds). Onboarding v2 (2026-12-09) removed
+                    the video page itself.
                     */
                     let show_intro_video = false;
                     let first_launch_setup_sidebar_state =
@@ -632,11 +632,9 @@ impl GhostexGpuiApp {
         &mut self,
         after: crate::app::window::onboarding::AfterSetup,
     ) {
+        // Onboarding v2 has no Add another computer switch; one an older setup saved still opens.
         if after.pair_phone {
             set_connect_device_after_first_reply(true);
-        }
-        if after.add_computer {
-            set_add_computer_after_first_reply(true);
         }
     }
 
@@ -766,6 +764,7 @@ impl GhostexGpuiApp {
         if self.has_open_app_modal() {
             return true;
         }
+        self.maybe_run_onboarding_wrap_up(cx);
         if CONNECT_DEVICE_HELD.load(std::sync::atomic::Ordering::Relaxed) {
             self.open_queued_connect_device_after_reply(1, cx);
             if self.has_open_app_modal() {
@@ -796,48 +795,7 @@ impl GhostexGpuiApp {
             cx,
         );
     }
-
-    /// CDXC:Onboarding 2026-11-11 WHY:
-    /// The hands-on check of the new setup: "More theme options" (and "Advanced settings later") with no project ended setup in Settings, and closing Settings left an empty app. Setup must never end there: leaving it for Settings with no project queues Add Project, which opens when Settings closes, as "Open Ghostex" opens it at once.
-    pub(crate) fn queue_add_project_after_settings(&mut self) {
-        ADD_PROJECT_AFTER_SETTINGS.store(true, std::sync::atomic::Ordering::Relaxed);
-    }
-
-    /// Settings just closed: Add Project, when setup queued it.
-    pub(crate) fn open_add_project_queued_after_settings(&mut self, cx: &mut gpui::Context<Self>) {
-        if ADD_PROJECT_AFTER_SETTINGS.swap(false, std::sync::atomic::Ordering::Relaxed) {
-            self.open_app_modal_from_bridge(GpuiAppModalKind::AddProject.open_message(), cx);
-        }
-    }
-
-    /// Setup ended on first run with no project and "All options" toggled: open the compact
-    /// floating Theme Editor once Add Project completes or closes.
-    pub(crate) fn queue_theme_editor_after_add_project(&mut self) {
-        THEME_EDITOR_AFTER_ADD_PROJECT.store(true, std::sync::atomic::Ordering::Relaxed);
-    }
-
-    pub(crate) fn clear_theme_editor_queued_after_add_project(&mut self) {
-        THEME_EDITOR_AFTER_ADD_PROJECT.store(false, std::sync::atomic::Ordering::Relaxed);
-    }
-
-    /// Add Project just closed: open the floating Theme Editor, when setup queued it.
-    pub(crate) fn open_theme_editor_queued_after_add_project(
-        &mut self,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        if THEME_EDITOR_AFTER_ADD_PROJECT.swap(false, std::sync::atomic::Ordering::Relaxed) {
-            self.open_gpui_theme_editor_modal(&serde_json::Value::Null, cx);
-        }
-    }
 }
-
-/// Setup ended in Settings with no project: Add Project follows when Settings closes.
-static ADD_PROJECT_AFTER_SETTINGS: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
-
-/// First-run setup ended with "All options" queued while Add Project opened first.
-static THEME_EDITOR_AFTER_ADD_PROJECT: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
 
 thread_local! {
     /// First-run onboarding that finished reading disk while another app was frontmost.

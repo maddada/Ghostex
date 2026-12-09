@@ -9,8 +9,6 @@ mod chat_message_actions;
 pub(crate) mod chat_references;
 #[path = "assets/chat_working.rs"]
 pub(crate) mod chat_working;
-#[path = "assets/onboarding.rs"]
-mod onboarding;
 
 #[derive(RustEmbed)]
 #[folder = "assets"]
@@ -27,9 +25,9 @@ pub(crate) static APP_ICON_PNG: &[u8] =
     include_bytes!("../resources/AppIcon.appiconset/icon_256x256.png");
 
 /// DM Sans's static 400, 500, 600 and 700 faces, embedded once for the chat (`native_chat/fonts.rs`)
-/// and the onboarding (`window/onboarding/fonts.rs`), which both register them. They live here
-/// because every build that compiles either file (the app, apps/gpui-web and the modal demo) has
-/// this module.
+/// and the Theme page's chat preview (`settings_modal/tabs/theme/chat_preview.rs`), which both
+/// register them. They live here because every build that compiles either file (the app,
+/// apps/gpui-web and the modal demo) has this module.
 pub(crate) static DM_SANS_UPRIGHT_FACES: [&[u8]; 4] = [
     include_bytes!("../../../.dependencies/app-fonts/dm-sans/static/400.ttf"),
     include_bytes!("../../../.dependencies/app-fonts/dm-sans/static/500.ttf"),
@@ -62,11 +60,6 @@ impl AssetSource for GhostexAssets {
         // CDXC:Settings 2026-10-07 DECISION: The user said "yes show real icon": Settings > About draws the real Ghostex app icon (the same PNG the window and Dock use), not a "G" placeholder tile.
         if path == "app-icon.png" {
             return Ok(Some(Cow::Borrowed(APP_ICON_PNG)));
-        }
-        if let Some(key) = path.strip_prefix("onboarding/") {
-            return onboarding::asset(key)
-                .map(Some)
-                .ok_or_else(|| anyhow!("unknown onboarding asset {key:?}"));
         }
         if path.starts_with("titlebar/")
             || path.starts_with("modals/")

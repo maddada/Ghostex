@@ -95,8 +95,11 @@ impl GhostexGpuiApp {
         let settings = kind.is_settings_modal_entry();
         self.remove_gpui_app_modal_window_without_focus_restore(cx);
         // A Ghostex page is put aside rather than closed, so opening a second page (or any other
-        // modal) over it loses nothing (app/visual_page_hidden.rs).
-        if !self.hide_visual_page_modal(cx) {
+        // modal) over it loses nothing (app/visual_page_hidden.rs). Onboarding steps aside for
+        // Settings the same way and comes back when it closes (app/onboarding_wrap_up.rs).
+        if settings && self.native_app_modal_kind() == Some(GpuiAppModalKind::Onboarding) {
+            self.hide_onboarding_for_settings(cx);
+        } else if !self.hide_visual_page_modal(cx) {
             self.remove_native_app_modal_window(cx);
         }
         if settings {
@@ -581,6 +584,9 @@ impl GhostexGpuiApp {
         if kind.is_settings_modal_entry() {
             self.settings_window = None;
             self.sync_app_modal_over_chat(cx);
+            if self.show_onboarding_hidden_for_settings(cx) {
+                return;
+            }
             // Settings closing while another dialog is up leaves the keyboard with that dialog.
             if self.native_app_modal.is_none() && self.app_modal_window.is_none() {
                 self.restore_keyboard_focus_after_app_modal(cx);
@@ -637,6 +643,9 @@ impl GhostexGpuiApp {
         let Some(modal) = self.native_app_modal.take() else {
             return false;
         };
+        if modal.kind == GpuiAppModalKind::Onboarding {
+            crate::app::onboarding_wrap_up::forget_onboarding_hidden_for_settings();
+        }
         self.sync_app_modal_over_chat(cx);
         self.app_modal_command_return_focus_target = None;
         if modal.kind == GpuiAppModalKind::ExportTranscriptResult {

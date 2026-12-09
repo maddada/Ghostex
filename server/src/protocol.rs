@@ -448,6 +448,9 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         "/api/moveProjectFolder" => remote_blocked(path),
         // The GPUI web build's settings (server/shared_settings_watch.rs): this computer's own clients.
         "/api/readSharedSettings" => full_local(path),
+        // The "How Ghostex works" Live page this computer's app opens after onboarding
+        // (ghostex_way_page.rs).
+        "/api/openGhostexWayPage" => full_local(path),
         // The tray icon's status and its rows for connected computers' sessions (server/src/tray/):
         // only this computer's tray helper.
         crate::tray::TRAY_STATUS_ENDPOINT | crate::tray::TRAY_SHOW_SESSION_ENDPOINT => {

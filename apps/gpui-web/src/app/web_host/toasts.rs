@@ -182,12 +182,16 @@ impl GhostexGpuiApp {
             GpuiAppToastAction::OpenCanvas => {}
             // Desktop only: the web build answers chat file links with its own toast.
             GpuiAppToastAction::OpenChatFileInCode { .. } => {}
-            GpuiAppToastAction::OpenAgentSettings => self.dispatch_gpui_workspace_action_toast(
-                "info",
-                "Not in the browser",
-                "Agents are installed in the Ghostex app's Settings > Agents.",
-                cx,
-            ),
+            // Raised only by the app's onboarding (app/onboarding_wrap_up.rs), which a page does
+            // not run.
+            GpuiAppToastAction::ChangeLook => {}
+            GpuiAppToastAction::OpenAgentSettings | GpuiAppToastAction::InstallAgent { .. } => self
+                .dispatch_gpui_workspace_action_toast(
+                    "info",
+                    "Not in the browser",
+                    "Agents are installed in the Ghostex app's Settings > Agents.",
+                    cx,
+                ),
             GpuiAppToastAction::NativeProjectPathAction { payload, .. } => {
                 self.receive_sidebar_native_project_path_action_payload(&payload.to_string(), cx);
             }

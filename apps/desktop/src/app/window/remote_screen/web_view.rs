@@ -103,8 +103,8 @@ mod backend {
 
     pub(super) const SUPPORTED: bool = true;
 
-    /// WebView2's profile, a cache beside the intro video's (CDXC:Onboarding 2026-10-07 WHY on
-    /// window/onboarding/intro_web_view.rs: next to the executable it is not writable).
+    /// WebView2's profile, in Ghostex's cache folder: WebView2's default, next to the executable,
+    /// is not writable.
     fn data_directory() -> std::path::PathBuf {
         ghostex_paths::GhostexPaths::resolve()
             .cache_dir

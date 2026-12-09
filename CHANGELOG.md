@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **A new, shorter first-run setup:** four calm screens with big buttons: pick Claude Code, Codex, Antigravity or Grok Build (Next installs it if needed), sign in (it starts by itself), how agents should ask, and You're all set. Explanations sit behind an info icon, More settings no longer closes setup, and afterwards Ghostex asks whether to change its look and opens a short page on how Ghostex works. The agent you pick is now your default and switched on, and the "isn't installed" notice has Install and Pick another agent buttons.
 - **Settings warnings:** a warning or error about one setting now shows as a card inside that setting's row, right under it, instead of as a separate row that looked like another setting, on the computer and the phone. Dismiss folds a warning into a yellow i beside the setting; click the i to see it again.
 - **Fast Computer & Browser Use is now Fast Computer Use:** Settings > Computer Use, first-run setup, the Help guide, update and install messages, a computer's tool list on the phone and every language now use the shorter name. Browser work has its own Browser Use page.
 - **Computer use's how-to moves into a popup:** in Settings > Integrations, Fast Computer & Browser Use is one line again; click the info icon beside its name to read what it does, how to start it with the Computer use Boost, and that it uses many tokens.

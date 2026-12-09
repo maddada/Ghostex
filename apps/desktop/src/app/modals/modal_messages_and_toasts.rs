@@ -259,6 +259,21 @@ impl GhostexGpuiApp {
             GpuiAppToastAction::OpenAgentSettings => {
                 self.open_gpui_settings_tab("agents", None, cx);
             }
+            GpuiAppToastAction::InstallAgent {
+                agent_id,
+                name,
+                group_id,
+            } => {
+                self.install_missing_agent_from_notice(
+                    agent_id.clone(),
+                    name.clone(),
+                    group_id.clone(),
+                    cx,
+                );
+            }
+            GpuiAppToastAction::ChangeLook => {
+                self.open_gpui_theme_editor_modal(&serde_json::Value::Null, cx);
+            }
             GpuiAppToastAction::OpenUpdateDownloadPage => {
                 #[cfg(target_os = "linux")]
                 self.open_linux_update_download_page(cx);

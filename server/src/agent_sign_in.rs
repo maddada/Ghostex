@@ -4,7 +4,7 @@
 //! CDXC:Onboarding 2026-11-11 DECISION:
 //! User, on the first-run page (step 15, the agent is missing or signed out), picked "Check install and sign-in during setup": the Agents panel checks that the chosen agent is installed and signed in, says so, and offers the sign-in when it is not, so the first message does not end on a "Sign in to Claude" card. This reads the CLI's own status command (`claude auth status --json`, `codex login status`, `cursor-agent status`, `agy models`) and runs its own login command (`claude auth login`, `codex login`, `cursor-agent login`, `agy acp --login`), whose sign-in page the panel opens; Ghostex never keeps the credential, and a code the page shows goes straight into the login (`send_code`). Agents without a status command answer `signedIn: null` (unknown) and the panel says nothing about them.
 //! WHY: the status read is its own call, not a field of `/api/readAgentHookStatus`: that read runs before every agent launch and takes milliseconds, while a CLI status command can take seconds.
-//! SEE-ALSO: apps/desktop/src/app/window/onboarding/agents.rs (the panel), accounts/default_login.rs (the same `claude auth status` read for cswap's default login), accounts/setup.rs (Settings > Accounts' sign-in of a saved account, which this does not touch).
+//! SEE-ALSO: apps/desktop/src/app/window/onboarding/sign_in.rs (the panel), accounts/default_login.rs (the same `claude auth status` read for cswap's default login), accounts/setup.rs (Settings > Accounts' sign-in of a saved account, which this does not touch).
 
 use std::{
     collections::HashMap,

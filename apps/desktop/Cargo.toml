@@ -225,7 +225,7 @@ liblzma = { version = "0.4", default-features = false, features = ["static", "pa
 zip = { version = "9.8.1", default-features = false, features = ["deflate"] }
 sysinfo = "0.40"
 velopack = { version = "1.2.0", features = ["public-utils"] }
-# CDXC:Onboarding 2026-10-01 WHY: WebView2 for the first-run intro video only (window/onboarding/intro_web_view.rs; macOS uses its own WKWebView shim). The version the GhostexEditor helper already ships (apps/editor/desktop); without default features it pulls no GTK or X11 crates.
+# CDXC:RemoteScreen 2026-12-09 WHY: WebView2 for the remote screen viewer (window/remote_screen/web_view.rs; macOS uses its own WKWebView shim). The version the GhostexEditor helper already ships (apps/editor/desktop); without default features it pulls no GTK or X11 crates. Supersedes the 2026-10-01 note: the first-run intro video that first needed it was removed with onboarding v2.
 wry = { version = "0.57", default-features = false }
 # CDXC:Notifications 2026-10-05 WHY: Windows toasts (app/helpers/os_cli/windows_notifications.rs) are WinRT. The same major WebView2 already builds through wry, so this adds features, not a second copy.
 windows = { version = "0.62", features = [

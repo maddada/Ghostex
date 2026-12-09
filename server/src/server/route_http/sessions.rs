@@ -1133,6 +1133,17 @@ pub(super) async fn route_sessions_http(
                 },
             )
         }
+        // The "How Ghostex works" Live page the desktop opens once onboarding closes.
+        "/api/openGhostexWayPage" => {
+            let state_clone = state.clone();
+            handle_domain_http(
+                &state,
+                endpoint.path,
+                request_id,
+                &body_json,
+                |_, db, _, _| crate::ghostex_way_page::open_ghostex_way_page(&state_clone, db),
+            )
+        }
         "/api/openCoordinatorsV2NumbersPage" => {
             let state_clone = state.clone();
             handle_domain_http(

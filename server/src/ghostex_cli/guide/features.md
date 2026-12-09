@@ -1592,9 +1592,9 @@ Starting a new chat from New session or a project header's chat menu keeps your
 current view open, including Code, Browser, Beads, Automate, and Files. Select
 Agents when you want to open the new agent there. An agent whose CLI isn't
 installed on that computer doesn't start: a notice names it ("Codex isn't
-installed") with a button to Settings > Agents, where you install it or pick
-another agent. First-run setup saves the default agent its Agents step shows
-when you go on, so a new chat never starts on an agent you don't have.
+installed") with Install Codex, which installs it and then opens the chat, and
+Pick another agent, which opens Settings > Agents. First-run setup makes the
+agent you pick your default and turns it on, so a new chat starts on it.
 Opening a view puts it beside your sessions rather than over them: the whole grid of
 terminal panes and chats stays on the left, the view takes the right half, and a
 divider separates them. Drag the divider to change the balance and double-click it to
@@ -10294,43 +10294,30 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   in the menu. Settings at the end of the menu reaches that page too. There is
   no ⋯ button above the chat.
 - Welcome to Ghostex is the onboarding that opens the first time Ghostex
-  runs. It has three steps. Agents: the agents found on this computer, with
-  Install buttons for Claude Code, Codex, Antigravity, Cursor Agent and Grok
-  Build (an Add to PATH button when an installed CLI is not on PATH; a command
-  that is only a launcher installing the agent the first time it runs, like
-  Omarchy's, shows as not installed yet), an Install guide that installs any
-  other supported agent, the default agent (click a row), and how Ghostex
-  follows each agent: Built in for Claude Code, Codex and OpenCode (read from
-  their own transcripts), and a small Ghostex helper for agents that need one,
-  like Cursor Agent, which setup adds when you go on (the button names it,
-  "Connect Cursor Agent & continue"; it says Next when nothing needs a
-  helper). If an agent can't be connected (an outdated CLI, for example), the
-  button becomes "Continue without <agent>" next to Try again, and you can
-  connect it later in Settings > Agents. A line checks the chosen agent is
-  signed in (Claude Code, Codex, Antigravity and Cursor; a saved account in
-  Settings > Accounts counts) with a Sign in button that opens the agent's own
-  sign-in in your browser (Google's for Antigravity; an Antigravity CLI older
-  than 1.5.1, or one whose version can't be read, asks you to update it to
-  1.5.1 or newer and try again instead) (starting an agent that needs a helper
-  and was installed after setup asks once to connect it, and Not now there is
-  remembered for that agent). Preferences: the chat experience, Agent
-  approvals (Keep default or Full permissions, the same setting as Settings >
-  Agents, `agentAcceptAllEnabled`), Pair my phone after my first reply (on by
-  default; it opens Connect a Phone once an agent first replies), a small
-  Native Chat preview, and the look: Appearance, the theme colour squares
-  (Dark and Light tabs), Colourfulness, one Transparency row and Window art,
-  with a "More theme options in Settings → Themes" link (turning transparency
-  on also switches Appearance to Dark), plus the anonymous usage analytics
-  switch (see "Usage analytics" below). Start chatting: Start chatting closes
-  setup and opens a new chat with your default agent (in Main Hub on a new
-  computer), ready to type in, with three starter tasks under its headline (Explore this folder,
-  Plan something new, Fix a bug) that fill in the message box; with no project
-  yet the button is Add a project and Add Project opens. Closing the window
+  runs: four short screens, with any explanation behind the info icon that
+  shows when you point at a card or row. Pick your agent: big cards for
+  Claude Code, Codex, Antigravity and Grok Build (Cursor CLI is now part of
+  Grok Build), each saying whether it is installed. Next makes the pick your
+  default agent and turns it on; when it isn't installed, a "Setting your
+  agents up" screen installs it (and adds it to your PATH when needed), with
+  Try again and Run in terminal if the install fails. Sign in: the agent's
+  own sign-in starts by itself in your browser (a box takes the code when the
+  page shows one), with Check again, Open the page again and Skip for now; a
+  saved account in Settings > Accounts counts as signed in. How should agents
+  ask: Ask for everything, Ask for risky things (recommended) or Skip
+  permissions, the same choice as Settings > Permissions. You're all set: Pair
+  my phone after my first reply (it opens Connect a Phone once an agent first
+  replies), the anonymous usage data switch (see "Usage analytics" below),
+  More settings and Start chatting. More settings opens Settings and setup
+  comes back where you were when you close it. Start chatting closes setup and
+  opens a new chat with your agent (in Main Hub on a new computer), ready to
+  type in; with no project yet the button is Add a project and Add Project
+  opens. Then Ghostex asks "Change how Ghostex looks?" (Yes opens the Theme
+  Editor) and opens a short How Ghostex works page about sessions and chat,
+  coordinators and threads, the Inbox and Live pages. Closing the window
   instead (with no project yet) leaves setup unfinished and opens Add Project;
   it comes back on the next launch only if there is still no project. Reopen
-  the setup any time from Quick Access > Commands > Setup; there it also shows
-  Import chats as step 2 when Claude Code or T3 Code has chats on this
-  computer.
+  the setup any time from Quick Access > Commands > Setup.
 - The `ghostex` and `gx` commands are linked into a folder on your PATH, or
   into `~/.local/bin` when no other folder is writable (the usual case on
   Linux; never into a mise, asdf or other version-manager shims folder,
@@ -11056,8 +11043,8 @@ Ghostex has three telemetry states:
 1. **Full anonymous analytics (default ON):** Shares anonymous usage counts,
    OS/version, and closed-enum feature usage, plus `install.weekly_count`
    (`analytics_enabled: true`).
-2. **Settings switch OFF (`analyticsEnabled: false`, on Onboarding Step 2 or in
-   Settings > About):** Stops all usage and feature tracking immediately, drops
+2. **Settings switch OFF (`analyticsEnabled: false`, on onboarding's last screen
+   or in Settings > About):** Stops all usage and feature tracking immediately, drops
    queued product events, and wipes `analytics.state.v1` detail fields (retaining
    only `lastWeeklyCountAt`). Ghostex discards the full analytics ID and creates
    a fresh random UUIDv4 for the weekly count. The ID stays stable while the
@@ -11133,7 +11120,8 @@ To turn usage tracking off or stop all events completely:
 
 - **Settings switch (stops usage tracking; keeps 1 anonymous weekly count):**
   Turn off **Share 100% Fully Anonymous Usage Analytics to Support Ghostex
-  Development** on Onboarding Step 2 or in **Settings > About** (sets
+  Development** in **Settings > About**, or Share anonymous usage data on
+  onboarding's last screen (sets
   `"analyticsEnabled": false` in `native-sidebar-settings.json`).
 - **Complete opt-out (0 events ever, stops even the weekly count):** Start
   Ghostex or `gxserver` with `DO_NOT_TRACK=1`, `GHOSTEX_TELEMETRY_DISABLED=1`,

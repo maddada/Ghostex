@@ -1,24 +1,25 @@
-//! The Agents panel's sign-in line: whether the chosen agent is installed and signed in, and its own
-//! browser sign-in when it is not (gxserver `/api/agentSignIn`, server/src/agent_sign_in.rs).
+//! Screen 2, Sign in: whether the picked agent is signed in, and its own browser sign-in when it is
+//! not (gxserver `/api/agentSignIn`, server/src/agent_sign_in.rs).
 //!
-//! CDXC:Onboarding 2026-11-11 DECISION:
-//! User, on the first-run page (step 15), picked "Check install and sign-in during setup": setup checks that the chosen agent is installed and signed in, says so, and offers the sign-in when it is not, so the first message goes through instead of meeting a "Sign in to Claude" card. Agents whose CLI cannot say (anything but Claude Code, Codex and Cursor) only read as installed.
+//! CDXC:Onboarding 2026-12-09 DECISION:
+//! User (onboarding v2 brief): "Screen 2, sign in: sign in to the picked agent automatically (start its login for them)." The screen reads the agent's sign-in, and when it says signed out, starts the agent's own login once by itself (its browser page opens); Try again and Skip for now stay. Supersedes the 2026-11-11 decision's Sign in button as the only way to start it ("Check install and sign-in during setup" still holds: setup checks and says so).
 //! SEE-ALSO: server/src/agent_sign_in.rs (the status and login commands), apps/desktop/src/app/onboarding_modal_lifecycle.rs (`AgentSignIn`).
 //!
 //! CDXC:Onboarding 2026-12-01 DECISION in packages/gx-chat-core/src/questions/sign_in.rs (Q215,
 //! "Build it", in the chat card and in first-run setup): an agent whose sign-in page ends on a code
-//! (Antigravity, and Claude Code when its printed link is used) gets a box for that code here, in
-//! place of Check again. Setup opens Antigravity's page itself, since `agy acp --login` opens no
-//! browser. The code stays in the box until Finish sign-in sends it once to `/api/agentSignInCode`.
-use super::interact;
-use super::model::{default_agent_id, installed_agents};
-use super::primitives::*;
-use super::stage::*;
-use super::{GpuiOnboardingWindow, OnboardingCommand};
+//! (Antigravity, and Claude Code when its printed link is used) gets a box for that code here.
+//! Setup opens Antigravity's page itself, since `agy acp --login` opens no browser. The code stays
+//! in the box until Finish sign-in sends it once to `/api/agentSignInCode`.
+use super::super::native_modal_kit::words::tr_text;
+use super::super::native_modal_kit::{
+    MODAL_UI_FONT, ModalButtonTone, bind_press, hsla, modal_panel,
+};
+use super::model::offered_agent;
+use super::{GpuiOnboardingWindow, OnboardingCommand, Screen, footer_row, ui};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, AppContext as _, Context, Entity, Focusable as _, IntoElement, ParentElement as _,
-    Styled as _, Subscription, Window, div,
+    AnyElement, AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _,
+    IntoElement, ParentElement as _, Styled as _, Subscription, Window, div, px,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
 use serde_json::Value;
@@ -54,7 +55,7 @@ pub(crate) struct SignInCodeField(Option<(Entity<InputState>, Subscription)>);
 /// 30 s (server/src/agent_sign_in.rs `reading`).
 const SIGN_IN_POLL: Duration = Duration::from_secs(2);
 
-/// What the panel knows about the chosen agent's sign-in.
+/// What the screen knows about the picked agent's sign-in.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct SignInState {
     pub(crate) agent_id: String,
@@ -84,22 +85,14 @@ pub(crate) struct SignInState {
     pub(crate) code_sending: bool,
     /// Why gxserver refused the last code before the agent saw it.
     pub(crate) code_error: Option<String>,
-    /// Setup's own Sign in started this sign-in, so the page it brings opens once.
+    /// Setup's own sign-in started this one, so the page it brings opens once.
     pub(crate) started_here: bool,
     pub(crate) opened_url: Option<String>,
+    /// The login was started by itself once on this screen; only Try again starts another.
+    pub(crate) auto_started: bool,
 }
 
 impl GpuiOnboardingWindow {
-    /// The agent the first session starts with: the default when it is installed, else the first
-    /// installed one (the radio the panel shows as chosen).
-    fn chosen_agent(&self) -> Option<(String, String)> {
-        let id = default_agent_id(&self.settings, &self.agents)?;
-        installed_agents(&self.agents)
-            .into_iter()
-            .find(|agent| agent.agent_id == id)
-            .map(|agent| (agent.agent_id.clone(), agent.name.clone()))
-    }
-
     fn ask_sign_in(&mut self, agent_id: String, operation: &'static str, cx: &mut Context<Self>) {
         self.sign_in.checking = true;
         self.send(
@@ -111,36 +104,36 @@ impl GpuiOnboardingWindow {
         );
     }
 
-    /// Reads the chosen agent's sign-in once the scan settles, again whenever the choice changes,
-    /// and every two seconds while a browser sign-in runs.
-    pub(super) fn tick_sign_in(&mut self, now: Instant, cx: &mut Context<Self>) {
-        if self.agents_loading {
-            return;
-        }
-        let Some((agent_id, _)) = self.chosen_agent() else {
-            self.sign_in = SignInState::default();
-            return;
-        };
+    /// The screen opens: read the picked agent's sign-in (a new agent starts over).
+    pub(super) fn enter_sign_in(&mut self, cx: &mut Context<Self>) {
+        let agent_id = self.picked.to_string();
         if self.sign_in.agent_id != agent_id {
-            let previous = std::mem::take(&mut self.sign_in);
-            if previous.signing_in && !previous.agent_id.is_empty() {
-                self.send(
-                    OnboardingCommand::AgentSignIn {
-                        agent_id: previous.agent_id,
-                        operation: "cancel",
-                    },
-                    cx,
-                );
-            }
-            self.sign_in.agent_id = agent_id.clone();
-            self.ask_sign_in(agent_id, "status", cx);
-            return;
+            self.sign_in = SignInState {
+                agent_id: agent_id.clone(),
+                ..Default::default()
+            };
+            self.sign_in_code.0 = None;
         }
+        if !self.sign_in.signing_in {
+            self.ask_sign_in(agent_id, "status", cx);
+        }
+    }
+
+    /// The screen closes: a login still running in the browser is cancelled.
+    pub(super) fn leave_sign_in(&mut self, cx: &mut Context<Self>) {
+        if self.sign_in.signing_in && self.sign_in.signed_in != Some(true) {
+            self.cancel_sign_in(cx);
+        }
+    }
+
+    /// Asks again every two seconds while a browser sign-in runs.
+    pub(super) fn tick_sign_in(&mut self, now: Instant, cx: &mut Context<Self>) {
         if !self.sign_in.checking
             && self.sign_in.signing_in
             && self.sign_in.next_poll.is_some_and(|at| now >= at)
         {
             self.sign_in.next_poll = None;
+            let agent_id = self.sign_in.agent_id.clone();
             self.ask_sign_in(agent_id, "status", cx);
         }
     }
@@ -196,12 +189,14 @@ impl GpuiOnboardingWindow {
                 state.needs_update = None;
             }
         }
+        let state = &mut self.sign_in;
         state.next_poll = state.signing_in.then(|| Instant::now() + SIGN_IN_POLL);
         if !state.signing_in {
             state.started_here = false;
             self.sign_in_code.0 = None;
         }
-        // `agy acp --login` opens no browser: the page setup's Sign in brought opens once.
+        // `agy acp --login` opens no browser: the page setup's sign-in brought opens once.
+        let state = &self.sign_in;
         let open = (state.started_here
             && state.signing_in
             && !state.code_sent
@@ -212,6 +207,20 @@ impl GpuiOnboardingWindow {
         if let Some(url) = open {
             self.sign_in.opened_url = Some(url.clone());
             self.send(OnboardingCommand::OpenExternalUrl(url), cx);
+        }
+        // Signed out, on this screen: the login starts by itself, once.
+        let state = &self.sign_in;
+        if self.screen == Screen::SignIn
+            && state.signed_in == Some(false)
+            && !state.signing_in
+            && !state.auto_started
+            && !state.failed
+            && !state.code_refused
+            && state.sign_in_error.is_none()
+            && state.needs_update.is_none()
+        {
+            self.sign_in.auto_started = true;
+            self.start_sign_in(cx);
         }
         cx.notify();
     }
@@ -321,12 +330,6 @@ impl GpuiOnboardingWindow {
         cx.notify();
     }
 
-    /// The preview binary presses Sign in.
-    #[allow(dead_code)]
-    pub(crate) fn preview_start_sign_in(&mut self, cx: &mut Context<Self>) {
-        self.start_sign_in(cx);
-    }
-
     /// Check again: gxserver reads the CLI now instead of answering from its last reading.
     fn check_sign_in_again(&mut self, cx: &mut Context<Self>) {
         let agent_id = self.sign_in.agent_id.clone();
@@ -345,265 +348,306 @@ impl GpuiOnboardingWindow {
         cx.notify();
     }
 
-    /// The line under the integration row: what the chosen agent needs before the first message.
-    pub(super) fn render_sign_in_line(
+    /// Next goes on: signed in, or the agent can't say (or needs an update the chat explains).
+    pub(super) fn sign_in_ready(&self) -> bool {
+        let state = &self.sign_in;
+        state.signed_in == Some(true)
+            || (state.read
+                && !state.checking
+                && !state.signing_in
+                && (state.signed_in.is_none() || state.needs_update.is_some()))
+    }
+
+    /// What the screen shows: a mark, one line, and the actions beside it.
+    fn sign_in_status(
         &mut self,
-        s: S,
-        now: Instant,
+        name: &str,
+        cx: &mut Context<Self>,
+    ) -> (ui::Mark, String, Option<String>, Vec<AnyElement>) {
+        let p = self.palette;
+        let state = self.sign_in.clone();
+        if state.signed_in == Some(true) {
+            return (ui::Mark::Done, "You're signed in".into(), None, Vec::new());
+        }
+        if !state.read || (state.checking && !state.signing_in) {
+            return (
+                ui::Mark::Busy,
+                "Checking your sign-in…".into(),
+                None,
+                Vec::new(),
+            );
+        }
+        // CDXC:AgentProviders 2026-11-27: an Antigravity CLI older than 1.5.1 gets the update
+        // instruction a Native chat shows, not a sign-in that would end on the same refusal.
+        if let Some(update) = state.needs_update.clone() {
+            return (
+                ui::Mark::Warning,
+                update,
+                None,
+                vec![ui::link_button(
+                    &p,
+                    "onboarding-sign-in-recheck",
+                    "Check again",
+                    bind_press(cx, |this: &mut Self, _, cx| this.check_sign_in_again(cx)),
+                )],
+            );
+        }
+        if state.signing_in && state.code_sent {
+            return (
+                ui::Mark::Busy,
+                format!("{name} is checking the code…"),
+                None,
+                vec![self.cancel_link(cx)],
+            );
+        }
+        if state.signing_in {
+            let mut actions = Vec::new();
+            if let Some(url) = state.url.clone().filter(|url| url.starts_with("https://")) {
+                actions.push(ui::link_button(
+                    &p,
+                    "onboarding-sign-in-page",
+                    "Open the page again",
+                    bind_press(cx, move |this: &mut Self, _, cx| {
+                        this.send(OnboardingCommand::OpenExternalUrl(url.clone()), cx)
+                    }),
+                ));
+            }
+            actions.push(self.cancel_link(cx));
+            let (line, info) = if state.takes_code {
+                (
+                    "Sign in in your browser, then paste the code it shows".to_string(),
+                    Some(
+                        "The last page of the sign-in shows a code. Paste it below and press Finish sign-in."
+                            .to_string(),
+                    ),
+                )
+            } else {
+                (
+                    "Finish signing in in your browser".to_string(),
+                    Some(format!(
+                        "{name}'s sign-in page opened in your browser. This screen moves on by itself once you're signed in."
+                    )),
+                )
+            };
+            return (ui::Mark::Busy, line, info, actions);
+        }
+        if state.signed_in == Some(false) {
+            let line = if state.code_refused {
+                "That code didn't work".to_string()
+            } else if let Some(error) = state.sign_in_error.clone() {
+                error
+            } else if state.failed {
+                "The sign-in didn't finish".to_string()
+            } else {
+                format!("{name} isn't signed in yet")
+            };
+            return (
+                ui::Mark::Warning,
+                line,
+                Some(format!(
+                    "Your first message needs {name} to be signed in. You can also sign in later from the chat."
+                )),
+                Vec::new(),
+            );
+        }
+        (
+            ui::Mark::Done,
+            "Ready to go".into(),
+            Some(format!(
+                "Ghostex can't check {name}'s sign-in from here. If it needs one, the chat asks you."
+            )),
+            Vec::new(),
+        )
+    }
+
+    fn cancel_link(&self, cx: &mut Context<Self>) -> AnyElement {
+        ui::link_button(
+            &self.palette,
+            "onboarding-sign-in-cancel",
+            "Cancel",
+            bind_press(cx, |this: &mut Self, _, cx| this.cancel_sign_in(cx)),
+        )
+    }
+
+    pub(super) fn render_sign_in(
+        &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        if self.agents_loading {
-            return None;
-        }
-        let chosen = self.chosen_agent();
+    ) -> (AnyElement, AnyElement) {
+        let p = self.palette;
+        let agent = offered_agent(self.picked).unwrap_or(&super::model::OFFERED_AGENTS[0]);
+        let (mark, line, info, actions) = self.sign_in_status(agent.name, cx);
         let state = self.sign_in.clone();
         // The box shows while a sign-in that takes a code waits for one, once its page is out.
-        let code_box = chosen.is_some()
-            && state.signing_in
+        let code_box = state.signing_in
             && state.takes_code
             && !state.code_sent
             && state.url.is_some()
             && state.sign_in_id.is_some()
             && state.needs_update.is_none();
         let code_row = if code_box {
-            Some(self.render_sign_in_code_row(s, window, cx))
+            Some(self.render_sign_in_code_row(window, cx))
         } else {
             self.sign_in_code.0 = None;
             None
         };
-        let (lead, text, actions): (AnyElement, String, Vec<AnyElement>) = match chosen {
-            None => (
-                icon(s, "x", 18.0, 1.6, hex(0xffc46b)).into_any_element(),
-                "No agent is installed yet. Install one above, so your first message has an agent to answer it.".to_string(),
-                Vec::new(),
-            ),
-            Some((_, name)) if state.checking && !state.signing_in => (
-                spinner(s, 16.0, 1.8, self.opened_at, now).into_any_element(),
-                format!("Checking that {name} is signed in…"),
-                Vec::new(),
-            ),
-            // CDXC:AgentProviders 2026-11-27: an Antigravity CLI older than 1.5.1 gets the update
-            // instruction a Native chat shows, not a sign-in that would end on the same refusal.
-            Some(_) if state.needs_update.is_some() => (
-                icon(s, "x", 18.0, 1.6, hex(0xffc46b)).into_any_element(),
-                state.needs_update.clone().unwrap_or_default(),
-                vec![
-                    self.control(
-                        s,
-                        ghost(s, "sign-in-recheck", "Check again", 14.5, false),
-                        "sign-in-recheck",
-                        interact::Ring::new(0.0, 0.0),
-                        interact::Keys::EnterSpace,
-                        cx,
-                        |this, _, cx| this.check_sign_in_again(cx),
-                    )
-                    .into_any_element(),
-                ],
-            ),
-            Some((_, name)) if state.signing_in && state.code_sent => (
-                spinner(s, 16.0, 1.8, self.opened_at, now).into_any_element(),
-                format!("{name} is checking the code…"),
-                vec![self.sign_in_cancel_button(s, cx)],
-            ),
-            Some((agent_id, name)) if state.signing_in => {
-                let mut actions = Vec::new();
-                if let Some(url) = state.url.clone().filter(|url| url.starts_with("https://")) {
-                    actions.push(
-                        self.control(
-                            s,
-                            ghost(s, "sign-in-page", "Open the sign-in page", 14.5, false),
-                            "sign-in-page",
-                            interact::Ring::new(0.0, 0.0),
-                            interact::Keys::EnterSpace,
-                            cx,
-                            move |this, _, cx| {
-                                this.send(OnboardingCommand::OpenExternalUrl(url.clone()), cx)
-                            },
-                        )
-                        .into_any_element(),
-                    );
-                }
-                actions.push(self.sign_in_cancel_button(s, cx));
-                let text = if !state.takes_code {
-                    format!("Finish signing in to {name} in the browser that opened.")
-                } else if agent_id.starts_with("antigravity") {
-                    format!("Sign in to {name} in your browser, then paste the code its last page shows.")
-                } else {
-                    format!("Finish signing in to {name} in your browser. If its last page shows a code, paste it below.")
-                };
-                (
-                    spinner(s, 16.0, 1.8, self.opened_at, now).into_any_element(),
-                    text,
-                    actions,
-                )
-            }
-            Some((_, name)) if state.signed_in == Some(false) => (
-                icon(s, "lock", 18.0, 1.6, hex(0xffc46b)).into_any_element(),
-                if state.code_refused {
-                    format!("That code didn't work, so {name} is still signed out. Try again, and paste the code from the new page.")
-                } else if let Some(error) = state.sign_in_error.clone() {
-                    error
-                } else if state.failed {
-                    format!("The sign-in to {name} didn't finish. Try again, so your first message goes through.")
-                } else {
-                    format!("{name} isn't signed in yet. Sign in now, so your first message goes through.")
-                },
-                vec![
-                    self.control(
-                        s,
-                        cta(
-                            s,
-                            "sign-in-start",
-                            if state.failed || state.code_refused || state.sign_in_error.is_some() {
-                                "Try again"
-                            } else {
-                                "Sign in"
-                            },
-                            true,
-                            false,
-                            false,
-                            CtaSize::Small,
-                        ),
-                        "sign-in-start",
-                        interact::Ring::new(10.0, 1.0),
-                        interact::Keys::EnterSpace,
-                        cx,
-                        |this, _, cx| this.start_sign_in(cx),
-                    )
-                    .into_any_element(),
-                ],
-            ),
-            Some((_, name)) if state.signed_in == Some(true) => (
-                icon(s, "checkCircle", 18.0, 1.6, hex(0x3be3a2)).into_any_element(),
-                format!("{name} is installed and signed in."),
-                Vec::new(),
-            ),
-            // The CLI cannot say whether it is signed in, or it was not read yet.
-            Some((_, name)) if state.read => (
-                icon(s, "checkCircle", 18.0, 1.6, hex(0x3be3a2)).into_any_element(),
-                format!("{name} is installed."),
-                Vec::new(),
-            ),
-            Some(_) => return None,
-        };
-        let line = div()
-            .flex()
-            .items_center()
-            .gap(s.px(16.0))
-            .child(div().flex_none().child(lead))
+        let panel = modal_panel(&p)
+            .group("onboarding-sign-in-panel")
+            .px(px(20.0))
+            .py(px(18.0))
+            .gap(px(14.0))
             .child(
-                sans(s, 14.5, 400.0, hex(0xe4e4e4))
-                    .flex_1()
-                    .min_w_0()
-                    .line_height(s.px(14.5 * 1.4))
-                    .child(text),
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .gap(px(14.0))
+                    .child(ui::logo_tile(agent, 44.0, &p))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .text_size(px(15.0))
+                            .line_height(px(22.0))
+                            .child(ui::status_mark(&p, mark, 17.0))
+                            .child(div().min_w_0().child(tr_text(line)))
+                            .children(info.map(|info| {
+                                ui::info_icon(
+                                    &p,
+                                    "onboarding-sign-in-info",
+                                    "onboarding-sign-in-panel",
+                                    info,
+                                )
+                            })),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .gap(px(4.0))
+                            .children(actions),
+                    ),
             )
-            .when(!actions.is_empty(), |this| {
-                this.child(
-                    div()
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .gap(s.px(10.0))
-                        .children(actions),
-                )
-            });
-        Some(
-            glass(s)
-                .absolute()
-                .left(s.px(48.0))
-                .top(s.px(660.0))
-                .w(s.px(706.0))
-                .min_h(s.px(64.0))
-                .flex()
-                .flex_col()
-                .justify_center()
-                .gap(s.px(10.0))
-                .py(s.px(10.0))
-                .pl(s.px(22.0))
-                .pr(s.px(14.0))
-                .child(line)
-                .children(code_row)
-                .into_any_element(),
-        )
+            .children(code_row);
+        let body = div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(ui::title(format!("Sign in to {}", agent.name)))
+            .child(ui::subtitle(&p, "So your first message goes through.").mt(px(6.0)))
+            .child(div().mt(px(28.0)).w_full().child(panel))
+            .into_any_element();
+        let back = ui::big_button(
+            &p,
+            "onboarding-sign-in-back",
+            "Back",
+            ModalButtonTone::Neutral,
+            false,
+            false,
+            bind_press(cx, |this: &mut Self, _, cx| this.back(cx)),
+        );
+        let signed_out = state.read
+            && !state.checking
+            && !state.signing_in
+            && state.signed_in == Some(false)
+            && state.needs_update.is_none();
+        let mut right = Vec::new();
+        if self.sign_in_ready() {
+            right.push(ui::big_button(
+                &p,
+                "onboarding-sign-in-next",
+                "Next",
+                ModalButtonTone::Primary,
+                false,
+                false,
+                bind_press(cx, |this: &mut Self, _, cx| {
+                    this.go(Screen::Permissions, cx)
+                }),
+            ));
+        } else {
+            right.push(ui::big_button(
+                &p,
+                "onboarding-sign-in-skip",
+                "Skip for now",
+                ModalButtonTone::Neutral,
+                false,
+                false,
+                bind_press(cx, |this: &mut Self, _, cx| {
+                    this.go(Screen::Permissions, cx)
+                }),
+            ));
+            if signed_out {
+                right.push(ui::big_button(
+                    &p,
+                    "onboarding-sign-in-start",
+                    if state.failed || state.code_refused || state.sign_in_error.is_some() {
+                        "Try again"
+                    } else {
+                        "Sign in"
+                    },
+                    ModalButtonTone::Primary,
+                    false,
+                    false,
+                    bind_press(cx, |this: &mut Self, _, cx| this.start_sign_in(cx)),
+                ));
+            }
+        }
+        (body, footer_row(Some(back), right))
     }
 
-    fn sign_in_cancel_button(&self, s: S, cx: &mut Context<Self>) -> AnyElement {
-        self.control(
-            s,
-            ghost(s, "sign-in-cancel", "Cancel", 14.5, false),
-            "sign-in-cancel",
-            interact::Ring::new(0.0, 0.0),
-            interact::Keys::EnterSpace,
-            cx,
-            |this, _, cx| this.cancel_sign_in(cx),
-        )
-        .into_any_element()
-    }
-
-    /// The code box with Finish sign-in, under the waiting line, and gxserver's refusal of the
-    /// last code under it.
+    /// The code box with Finish sign-in, and gxserver's refusal of the last code under it.
     fn render_sign_in_code_row(
         &mut self,
-        s: S,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let p = self.palette;
         let input = self.sign_in_code_input(window, cx);
         let sending = self.sign_in.code_sending;
         let empty = input.read(cx).value().trim().is_empty();
-        let disabled = sending || empty;
-        let finish = cta(
-            s,
-            "sign-in-code-finish",
+        let finish = ui::big_button(
+            &p,
+            "onboarding-sign-in-code-finish",
             if sending {
                 "Checking…"
             } else {
                 "Finish sign-in"
             },
-            true,
-            false,
-            disabled,
-            CtaSize::Small,
+            ModalButtonTone::Primary,
+            sending,
+            empty,
+            bind_press(cx, |this: &mut Self, window, cx| {
+                this.send_sign_in_code(window, cx)
+            }),
         );
-        let finish = if disabled {
-            finish.into_any_element()
-        } else {
-            self.control(
-                s,
-                finish,
-                "sign-in-code-finish",
-                interact::Ring::new(10.0, 1.0),
-                interact::Keys::EnterSpace,
-                cx,
-                |this, window, cx| this.send_sign_in_code(window, cx),
-            )
-            .into_any_element()
-        };
         div()
+            .w_full()
             .flex()
             .flex_col()
-            .gap(s.px(6.0))
-            // In line with the text above, past the spinner.
-            .pl(s.px(34.0))
+            .gap(px(6.0))
             .child(
                 div()
+                    .w_full()
                     .flex()
                     .items_center()
-                    .gap(s.px(10.0))
+                    .gap(px(10.0))
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
-                            .h(s.px(38.0))
+                            .h(px(ui::BUTTON_HEIGHT))
                             .flex()
                             .items_center()
-                            .px(s.px(12.0))
-                            .rounded(s.px(10.0))
+                            .px(px(12.0))
+                            .rounded(px(8.0))
                             .border_1()
-                            .border_color(white(0.14))
-                            .bg(white(0.06))
+                            .border_color(hsla(p.hairline))
+                            .bg(hsla(p.raised))
+                            .font_family(MODAL_UI_FONT)
                             .child(
                                 Input::new(&input)
                                     .appearance(false)
@@ -612,16 +656,20 @@ impl GpuiOnboardingWindow {
                                     .disabled(sending)
                                     .w_full()
                                     .p_0()
-                                    .text_size(s.px(14.0))
-                                    .text_color(hex(0xf1f1f1))
-                                    .placeholder_color(white(0.4))
-                                    .caret_color(gpui::white()),
+                                    .text_size(px(14.0))
+                                    .text_color(hsla(p.foreground))
+                                    .placeholder_color(hsla(p.muted)),
                             ),
                     )
                     .child(finish),
             )
             .when_some(self.sign_in.code_error.clone(), |this, error| {
-                this.child(sans(s, 13.0, 400.0, hex(0xffc46b)).child(error))
+                this.child(
+                    div()
+                        .text_size(px(13.0))
+                        .text_color(hsla(p.destructive))
+                        .child(error),
+                )
             })
             .into_any_element()
     }

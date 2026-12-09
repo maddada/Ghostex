@@ -240,7 +240,7 @@ pub(crate) struct GpuiFirstRunOnboardingState {
     /// The first-run intro video page was left (Continue), so it never opens again.
     pub(crate) intro_video_seen: bool,
     /// Agents whose "Connect Ghostex to …" dialog was answered Not now: it no longer asks at their
-    /// start (CDXC:Onboarding 2026-11-11 in window/onboarding/agents.rs).
+    /// start (CDXC:Onboarding 2026-12-06 in gx_store/create/agent.rs).
     pub(crate) agent_hooks_declined: Vec<String>,
     /// Setup's "Pair my phone after setup" was on: Connect a Device opens once the first agent
     /// reply has arrived (os_integration/first_run_onboarding.rs).

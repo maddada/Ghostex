@@ -1,13 +1,13 @@
 //! The agent CLI install rows: one gxserver `/api/agentCliMaintenance` job lifecycle per row
 //! (read, poll every 1.5s while a job runs, install through the first runnable method, add to
-//! PATH), and the events a row narrates to the scan log. Port of packages/core-ui/agent-cli/use-agent-cli-job.ts (deleted 2026-10-01)
+//! PATH), and the events a row reports to the Setting your agents up screen. Port of packages/core-ui/agent-cli/use-agent-cli-job.ts (deleted 2026-10-01)
 //! and packages/core-ui/onboarding/agent-install.ts (deleted 2026-10-01).
 //!
 //! CDXC:Onboarding 2026-09-15 WHY:
-//! The scan log must only ever print real job state, so every event is derived from the polled
+//! The setup screen must only ever show real job state, so every event is derived from the polled
 //! CLI state and only jobs a row saw running (started here, or found running on the server) are
-//! narrated: a job that already finished before the panel opened still shows its failure inline
-//! under the row, but it is not narrated as if it just happened.
+//! reported: a job that already finished before the row was made is not reported as if it just
+//! happened.
 use super::{GpuiOnboardingWindow, OnboardingCommand};
 use gpui::Context;
 use serde_json::Value;
@@ -28,61 +28,12 @@ pub(crate) enum AgentCliRequest {
 #[derive(Clone, Debug)]
 pub(crate) struct CliMethod {
     pub(crate) id: String,
-    pub(crate) label: String,
-    pub(crate) command: String,
     pub(crate) unavailable_reason: Option<String>,
-    /// What one click does, including anything Ghostex installs first (absent from older gxservers).
-    pub(crate) plan: Option<String>,
-    /// "node", "homebrew", "mise" or "systemTools": a tool Ghostex installs before `command`.
-    pub(crate) prerequisite: Option<String>,
-    pub(crate) system_tools: Vec<String>,
-}
-
-impl CliMethod {
-    /// `agentCliMethodTooltip` (packages/shared/agent-cli-maintenance.ts (deleted 2026-10-01)).
-    pub(crate) fn tooltip(&self) -> String {
-        self.unavailable_reason
-            .clone()
-            .or_else(|| self.plan.clone())
-            .unwrap_or_else(|| self.command.clone())
-    }
-
-    /// `agentCliMethodLabel`: the method's name with its prerequisite note.
-    pub(crate) fn display_label(&self) -> String {
-        let suffix = match self.prerequisite.as_deref() {
-            Some("node") => Some("installs Node.js first".to_string()),
-            Some("homebrew") => Some("installs Homebrew first".to_string()),
-            Some("mise") => Some("installs mise first".to_string()),
-            Some("systemTools") => {
-                let tools: Vec<&str> = if self.system_tools.is_empty() {
-                    vec!["curl"]
-                } else {
-                    self.system_tools
-                        .iter()
-                        .map(|tool| {
-                            if tool == "ca-certificates" {
-                                "certificates"
-                            } else {
-                                tool.as_str()
-                            }
-                        })
-                        .collect()
-                };
-                Some(format!("installs {} first", tools.join(", ")))
-            }
-            _ => None,
-        };
-        match suffix {
-            Some(suffix) => format!("{}, {suffix}", self.label),
-            None => self.label.clone(),
-        }
-    }
 }
 
 #[derive(Clone, Debug)]
 pub(crate) struct CliJob {
     pub(crate) id: String,
-    pub(crate) command: String,
     pub(crate) status: String,
     pub(crate) output: String,
     pub(crate) error: Option<String>,
@@ -126,21 +77,7 @@ impl CliState {
                         .filter_map(|method| {
                             Some(CliMethod {
                                 id: text(method, "id")?,
-                                label: text(method, "label").unwrap_or_default(),
-                                command: text(method, "command").unwrap_or_default(),
                                 unavailable_reason: text(method, "unavailableReason"),
-                                plan: text(method, "plan"),
-                                prerequisite: text(method, "prerequisite"),
-                                system_tools: method
-                                    .get("systemTools")
-                                    .and_then(Value::as_array)
-                                    .map(|tools| {
-                                        tools
-                                            .iter()
-                                            .filter_map(|tool| tool.as_str().map(str::to_string))
-                                            .collect()
-                                    })
-                                    .unwrap_or_default(),
                             })
                         })
                         .collect()
@@ -149,7 +86,6 @@ impl CliState {
             job: value.get("job").and_then(|job| {
                 Some(CliJob {
                     id: text(job, "id")?,
-                    command: text(job, "command").unwrap_or_default(),
                     status: text(job, "status").unwrap_or_default(),
                     output: job
                         .get("output")
@@ -215,34 +151,15 @@ pub(crate) fn last_output_line(output: &str) -> Option<String> {
         })
 }
 
-/// What an install row tells the Agents panel so the scan log can print real job events.
+/// What an install row tells the setup screen, from real job state.
 #[derive(Clone, Debug)]
 pub(crate) enum InstallEvent {
-    Started {
-        agent_id: String,
-        name: String,
-        method_label: String,
-    },
-    Output {
-        agent_id: String,
-        line: String,
-    },
-    Succeeded {
-        agent_id: String,
-        name: String,
-    },
-    Failed {
-        agent_id: String,
-        name: String,
-        error: String,
-    },
+    Succeeded { agent_id: String },
+    Failed { agent_id: String, error: String },
 }
 
 pub(crate) struct CliRow {
     pub(crate) agent_id: String,
-    pub(crate) name: String,
-    /// Guide rows read lazily (on Install); panel rows read as soon as they mount.
-    lazy: bool,
     pub(crate) state: Option<CliState>,
     loading: bool,
     pub(crate) action_error: Option<String>,
@@ -250,58 +167,13 @@ pub(crate) struct CliRow {
     poll_at: Option<Instant>,
     tracked: HashSet<String>,
     reported_job: Option<String>,
-    reported_line: Option<String>,
     reported_ended: Option<String>,
     reported_action_error: Option<String>,
-    /// The Install guide shows this row's failed install output under it.
-    pub(crate) show_output: bool,
-}
-
-/// What the Install guide's button shows for one agent.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum GuideRowStatus {
-    Install,
-    /// Waiting behind another install (gxserver runs them one at a time).
-    Queued,
-    Installing,
-    Installed,
-    /// The last install failed: Retry, with its output under Details.
-    Failed,
-}
-
-/// CDXC:Onboarding 2026-11-03 WHY:
-/// A guide row said Installed only from its own CLI state, and the list dropped every agent the scan
-/// had found, so a finished install either vanished from the list when the rescan landed or, when the
-/// rescan missed it, read "Install" again once the popup was reopened. A row is Installed when either
-/// its own fresh state or the scan says so, and running or installed rows outlive the popup.
-pub(crate) fn guide_row_status(row: Option<&CliRow>, scan_installed: bool) -> GuideRowStatus {
-    match row {
-        Some(row) if row.queued() => GuideRowStatus::Queued,
-        Some(row) if row.running() => GuideRowStatus::Installing,
-        Some(row) if row.installed() => GuideRowStatus::Installed,
-        _ if scan_installed => GuideRowStatus::Installed,
-        Some(row) if row.error().is_some() => GuideRowStatus::Failed,
-        _ => GuideRowStatus::Install,
-    }
-}
-
-/// Whether the Install guide lists an agent: not one the scan found before the row was shown,
-/// but a row already on screen stays (as Installed) when the scan finds it.
-pub(crate) fn guide_lists_agent(scan_installed: bool, has_row: bool) -> bool {
-    !scan_installed || has_row
 }
 
 impl CliRow {
     fn job(&self) -> Option<&CliJob> {
         self.state.as_ref().and_then(|state| state.job.as_ref())
-    }
-
-    pub(crate) fn method(&self) -> Option<&CliMethod> {
-        self.state.as_ref().and_then(CliState::default_method)
-    }
-
-    pub(crate) fn checking(&self) -> bool {
-        self.loading && self.state.is_none()
     }
 
     pub(crate) fn running(&self) -> bool {
@@ -316,13 +188,6 @@ impl CliRow {
         self.state
             .as_ref()
             .is_some_and(|state| state.executable_path.is_some())
-    }
-
-    /// The job's full output (ANSI codes and all), when it printed anything.
-    pub(crate) fn job_output(&self) -> Option<&str> {
-        self.job()
-            .map(|job| job.output.as_str())
-            .filter(|output| !output.trim().is_empty())
     }
 
     /// The running job's latest output line, for the row while it installs.
@@ -345,20 +210,6 @@ impl CliRow {
             .and_then(|job| job.run_in_terminal.clone())
     }
 
-    /// The failure shown under the row: a start that was refused, or the job's own error / last line.
-    pub(crate) fn error(&self) -> Option<String> {
-        if let Some(error) = &self.action_error {
-            return Some(error.clone());
-        }
-        let job = self.job()?;
-        (job.status == "failed").then(|| {
-            job.error
-                .clone()
-                .or_else(|| last_output_line(&job.output))
-                .unwrap_or_else(|| "The install failed.".to_string())
-        })
-    }
-
     /// The events this state change narrates (`useAgentInstallRow`'s effects).
     fn narrate(&mut self) -> Vec<InstallEvent> {
         let mut events = Vec::new();
@@ -372,40 +223,17 @@ impl CliRow {
             if self.tracked.contains(&job.id) {
                 if self.reported_job.as_deref() != Some(job.id.as_str()) {
                     self.reported_job = Some(job.id.clone());
-                    self.reported_line = None;
                     self.reported_ended = None;
-                    let method_label = state
-                        .methods
-                        .iter()
-                        .find(|method| method.command == job.command)
-                        .map(|method| method.label.clone())
-                        .unwrap_or_else(|| "its installer".to_string());
-                    events.push(InstallEvent::Started {
-                        agent_id: self.agent_id.clone(),
-                        name: self.name.clone(),
-                        method_label,
-                    });
-                }
-                let line = last_output_line(&job.output);
-                if let Some(line) = &line
-                    && self.reported_line.as_deref() != Some(line.as_str())
-                {
-                    self.reported_line = Some(line.clone());
-                    events.push(InstallEvent::Output {
-                        agent_id: self.agent_id.clone(),
-                        line: line.clone(),
-                    });
                 }
                 if job.status == "failed" && self.reported_ended.as_deref() != Some(job.id.as_str())
                 {
                     self.reported_ended = Some(job.id.clone());
                     events.push(InstallEvent::Failed {
                         agent_id: self.agent_id.clone(),
-                        name: self.name.clone(),
                         error: job
                             .error
                             .clone()
-                            .or(line)
+                            .or_else(|| last_output_line(&job.output))
                             .unwrap_or_else(|| "The install failed.".to_string()),
                     });
                 }
@@ -415,7 +243,6 @@ impl CliRow {
                     self.reported_ended = Some(job.id.clone());
                     events.push(InstallEvent::Succeeded {
                         agent_id: self.agent_id.clone(),
-                        name: self.name.clone(),
                     });
                 }
             }
@@ -430,7 +257,6 @@ impl CliRow {
             self.reported_action_error = Some(error.clone());
             events.push(InstallEvent::Failed {
                 agent_id: self.agent_id.clone(),
-                name: self.name.clone(),
                 error: error.clone(),
             });
         }
@@ -453,42 +279,19 @@ pub(crate) struct CliRows {
 }
 
 impl CliRows {
-    /// Drops every row; answers still in flight are ignored when they land.
-    pub(crate) fn clear(&mut self) {
-        self.rows.clear();
-        self.pending.clear();
-    }
-
-    /// Drops the Install guide's rows (the popup closed), except installs still running or done, so
-    /// reopening it shows them as Installing / Installed instead of "Install".
-    pub(crate) fn clear_lazy(&mut self) {
-        self.rows
-            .retain(|_, row| !row.lazy || row.running() || row.installed());
-        let rows = &self.rows;
-        self.pending.retain(|_, (key, _)| rows.contains_key(key));
-    }
-
     pub(crate) fn get(&self, key: &str) -> Option<&CliRow> {
         self.rows.get(key)
     }
 
-    pub(crate) fn toggle_output(&mut self, key: &str) {
-        if let Some(row) = self.rows.get_mut(key) {
-            row.show_output = !row.show_output;
-        }
+    /// A row waits for its next read (a running install).
+    pub(crate) fn any_polling(&self) -> bool {
+        self.rows.values().any(|row| row.poll_at.is_some())
     }
 }
 
 impl GpuiOnboardingWindow {
-    /// Mounts an install row (`useAgentInstallRow`); an eager row reads its state right away.
-    pub(super) fn ensure_cli_row(
-        &mut self,
-        key: &str,
-        agent_id: &str,
-        name: &str,
-        lazy: bool,
-        cx: &mut Context<Self>,
-    ) {
+    /// Mounts an install row (`useAgentInstallRow`), which reads its state right away.
+    pub(super) fn ensure_cli_row(&mut self, key: &str, agent_id: &str, cx: &mut Context<Self>) {
         if self.cli_rows.rows.contains_key(key) {
             return;
         }
@@ -496,8 +299,6 @@ impl GpuiOnboardingWindow {
             key.to_string(),
             CliRow {
                 agent_id: agent_id.to_string(),
-                name: name.to_string(),
-                lazy,
                 state: None,
                 loading: false,
                 action_error: None,
@@ -505,13 +306,11 @@ impl GpuiOnboardingWindow {
                 poll_at: None,
                 tracked: HashSet::new(),
                 reported_job: None,
-                reported_line: None,
                 reported_ended: None,
                 reported_action_error: None,
-                show_output: false,
             },
         );
-        if !lazy && self.cli_available {
+        if self.cli_available {
             self.cli_read(key, cx);
         }
     }
@@ -562,7 +361,6 @@ impl GpuiOnboardingWindow {
         }
         row.starting = true;
         row.action_error = None;
-        row.show_output = false;
         match row.state.clone() {
             None => self.cli_send(key, Pending::InstallRead, AgentCliRequest::Read, cx),
             Some(state) => self.cli_start_with(key, &state, cx),
@@ -607,7 +405,7 @@ impl GpuiOnboardingWindow {
         }
     }
 
-    /// `addToPath()`, then a rescan, as the row's button does.
+    /// `addToPath()`, then a rescan: an install that landed in a folder not on PATH.
     pub(super) fn cli_add_to_path(&mut self, key: &str, cx: &mut Context<Self>) {
         if !self.cli_available {
             return;
@@ -721,11 +519,9 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn row(lazy: bool, state: Option<Value>) -> CliRow {
+    fn row(state: Option<Value>) -> CliRow {
         CliRow {
             agent_id: "qoder".into(),
-            name: "Qoder".into(),
-            lazy,
             state: state.as_ref().map(CliState::parse),
             loading: false,
             action_error: None,
@@ -733,10 +529,8 @@ mod tests {
             poll_at: None,
             tracked: HashSet::new(),
             reported_job: None,
-            reported_line: None,
             reported_ended: None,
             reported_action_error: None,
-            show_output: false,
         }
     }
 
@@ -746,97 +540,41 @@ mod tests {
     }
 
     #[test]
-    fn a_guide_row_goes_from_install_through_installing_to_installed() {
-        assert_eq!(guide_row_status(None, false), GuideRowStatus::Install);
-        let mut cli = row(true, None);
-        assert_eq!(guide_row_status(Some(&cli), false), GuideRowStatus::Install);
+    fn a_row_goes_from_installing_to_installed() {
+        let mut cli = row(None);
+        assert!(!cli.running());
         cli.starting = true;
-        assert_eq!(
-            guide_row_status(Some(&cli), false),
-            GuideRowStatus::Installing
-        );
+        assert!(cli.running());
         cli.starting = false;
         cli.state = Some(CliState::parse(&job("queued", "")));
-        assert_eq!(guide_row_status(Some(&cli), false), GuideRowStatus::Queued);
+        assert!(cli.queued());
         cli.state = Some(CliState::parse(&job("running", "added 12 packages\n")));
-        assert_eq!(
-            guide_row_status(Some(&cli), false),
-            GuideRowStatus::Installing
-        );
+        assert!(cli.running());
         assert_eq!(cli.progress_line().as_deref(), Some("added 12 packages"));
         let mut done = job("succeeded", "ok");
         done["executablePath"] = json!("/usr/local/bin/qodercli");
         cli.state = Some(CliState::parse(&done));
-        assert_eq!(
-            guide_row_status(Some(&cli), false),
-            GuideRowStatus::Installed
-        );
+        assert!(cli.installed());
         assert_eq!(cli.progress_line(), None);
     }
 
     #[test]
-    fn the_scan_alone_marks_a_row_installed() {
-        // A row never read (lazy), or one whose own state predates the install, reads Installed once
-        // the rescan finds the CLI.
-        let cli = row(true, None);
-        assert_eq!(
-            guide_row_status(Some(&cli), true),
-            GuideRowStatus::Installed
-        );
-        assert_eq!(guide_row_status(None, true), GuideRowStatus::Installed);
-        let running = row(true, Some(job("running", "")));
-        assert_eq!(
-            guide_row_status(Some(&running), true),
-            GuideRowStatus::Installing
-        );
-    }
-
-    #[test]
-    fn a_failed_install_offers_retry_with_its_output() {
-        let cli = row(
-            true,
-            Some(job("failed", "\u{1b}[31mnpm ERR! code EACCES\u{1b}[0m\n")),
-        );
-        assert_eq!(guide_row_status(Some(&cli), false), GuideRowStatus::Failed);
-        assert_eq!(cli.error().as_deref(), Some("npm ERR! code EACCES"));
-        assert_eq!(
-            strip_ansi(cli.job_output().unwrap()).trim(),
-            "npm ERR! code EACCES"
-        );
-        let mut refused = row(true, None);
+    fn a_failed_install_says_why() {
+        let mut cli = row(Some(job("running", "")));
+        assert!(cli.narrate().is_empty());
+        cli.state = Some(CliState::parse(&job(
+            "failed",
+            "\u{1b}[31mnpm ERR! code EACCES\u{1b}[0m\n",
+        )));
+        assert!(matches!(
+            cli.narrate().as_slice(),
+            [InstallEvent::Failed { error, .. }] if error == "npm ERR! code EACCES"
+        ));
+        let mut refused = row(None);
         refused.action_error = Some("No install method".into());
-        assert_eq!(
-            guide_row_status(Some(&refused), false),
-            GuideRowStatus::Failed
-        );
-    }
-
-    #[test]
-    fn closing_the_guide_keeps_running_and_installed_rows() {
-        let mut rows = CliRows::default();
-        let mut installed = job("succeeded", "");
-        installed["executablePath"] = json!("/bin/qodercli");
-        rows.rows.insert("guide:a".into(), row(true, None));
-        rows.rows
-            .insert("guide:b".into(), row(true, Some(job("running", ""))));
-        rows.rows
-            .insert("guide:c".into(), row(true, Some(installed)));
-        rows.rows
-            .insert("guide:d".into(), row(true, Some(job("failed", "x"))));
-        rows.rows.insert("row:claude".into(), row(false, None));
-        rows.pending.insert(1, ("guide:a".into(), Pending::Read));
-        rows.pending.insert(2, ("guide:b".into(), Pending::Read));
-        rows.clear_lazy();
-        let mut kept: Vec<_> = rows.rows.keys().cloned().collect();
-        kept.sort();
-        assert_eq!(kept, ["guide:b", "guide:c", "row:claude"]);
-        assert!(rows.pending.contains_key(&2) && !rows.pending.contains_key(&1));
-    }
-
-    #[test]
-    fn the_guide_keeps_listing_an_agent_its_row_installed() {
-        assert!(guide_lists_agent(false, false));
-        assert!(!guide_lists_agent(true, false));
-        assert!(guide_lists_agent(true, true));
+        assert!(matches!(
+            refused.narrate().as_slice(),
+            [InstallEvent::Failed { error, .. }] if error == "No install method"
+        ));
     }
 }

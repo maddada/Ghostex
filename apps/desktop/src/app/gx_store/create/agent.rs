@@ -107,27 +107,19 @@ impl GhostexGpuiApp {
     /// message door did before the handler ran.
     ///
     /// CDXC:AgentLauncher 2026-09-09 WHY:
-    /// A launch forwarded from the New Thread picker must also become the sidebar's highlighted
-    /// default agent, which is read from the launcher key in client storage.
-    ///
-    /// CDXC:AgentLauncher 2026-10-15 WHY:
-    /// The app's own field (New Agent Session and the New Thread picker's order) is set here with the key, so every launcher door updates both. Only the picker's own path set it before, so a launch from the project row's agent menu left Cmd+Shift+O starting the previous agent until the app restarted.
-    pub(crate) fn gx_store_run_sidebar_agent_message(
+    /// Remembers `agent_id` as the pick for the project and the Space of `group_id` (the active
+    /// project when it names none), and as the last pick anywhere (gx-core's `agent_choice.rs`):
+    /// the agent New Agent Session and the sidebar's launchers start next.
+    pub(crate) fn gx_store_remember_agent_pick(
         &mut self,
-        message: &Value,
+        agent_id: &str,
+        group_id: Option<&str>,
         cx: &mut gpui::Context<Self>,
     ) {
-        let Some(agent_id) = message.get("agentId").and_then(Value::as_str) else {
-            return;
-        };
-        let agent_id = agent_id.to_string();
-        // The pick is remembered for the project and the Space it was made in, and as the last
-        // pick anywhere (gx-core's `agent_choice.rs`); the active project when no group is named.
-        let place =
-            self.gx_store_agent_choice_place(message.get("groupId").and_then(Value::as_str));
+        let place = self.gx_store_agent_choice_place(group_id);
         let mut choices = super::super::read_agent_choices();
-        choices.remember(&agent_id, &place);
-        self.note_primary_agent_launcher(&agent_id, &choices);
+        choices.remember(agent_id, &place);
+        self.note_primary_agent_launcher(agent_id, &choices);
         let background = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
             background
@@ -142,7 +134,24 @@ impl GhostexGpuiApp {
             });
         })
         .detach();
+    }
+
+    /// A launch forwarded from the New Thread picker must also become the sidebar's highlighted
+    /// default agent, which is read from the launcher key in client storage.
+    ///
+    /// CDXC:AgentLauncher 2026-10-15 WHY:
+    /// The app's own field (New Agent Session and the New Thread picker's order) is set here with the key, so every launcher door updates both. Only the picker's own path set it before, so a launch from the project row's agent menu left Cmd+Shift+O starting the previous agent until the app restarted.
+    pub(crate) fn gx_store_run_sidebar_agent_message(
+        &mut self,
+        message: &Value,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let Some(agent_id) = message.get("agentId").and_then(Value::as_str) else {
+            return;
+        };
+        let agent_id = agent_id.to_string();
         let group_id = message.get("groupId").and_then(Value::as_str);
+        self.gx_store_remember_agent_pick(&agent_id, group_id, cx);
         let account_id = message.get("accountId").and_then(Value::as_str);
         let run_location = message
             .get("runLocation")
@@ -256,8 +265,10 @@ impl GhostexGpuiApp {
                             .and_then(Value::as_str)
                             .unwrap_or_default()
                     });
-                // An agent whose Connect dialog was answered Not now starts without asking again
-                // (CDXC:Onboarding 2026-11-11 in window/onboarding/agents.rs).
+                // CDXC:Onboarding 2026-12-06 DECISION: (moved here when onboarding v2 removed its
+                // Agents step) User, approving `unblock_step1`: "Install in setup; ask here only
+                // for agents added later". An agent that needs Ghostex's helper asks once to
+                // connect it when it starts, and a Not now there is remembered for that agent.
                 let declined = agent_hooks_declined(hook_agent_id);
                 // `notRequired`: Ghostex follows the agent without its hook
                 // (CDXC:AgentHooks 2026-11-12 in server/src/agent_hooks/hook_free.rs).
@@ -581,6 +592,7 @@ impl GhostexGpuiApp {
             && draft_move
                 .as_ref()
                 .is_none_or(|moved| moved.text.trim().is_empty());
+        let (install_agent_id, install_group_id) = (agent.agent_id.clone(), group_id.clone());
         cx.spawn(async move |this, cx| {
             let result = gx_rpc(None, "/api/createAgentSession", params).await;
             let failure = result.as_ref().err().and_then(|error| {
@@ -617,7 +629,12 @@ impl GhostexGpuiApp {
                         agent_not_installed_name(error.code.as_deref(), &error.message)
                     {
                         let name = name.to_string();
-                        this.show_agent_not_installed_notice(&name, &error.message, cx);
+                        this.show_agent_not_installed_notice(
+                            &name,
+                            &error.message,
+                            Some((&install_agent_id, install_group_id.as_deref())),
+                            cx,
+                        );
                     }
                 }
             });
@@ -840,27 +857,39 @@ pub(crate) fn agent_not_installed_name<'a>(
 }
 
 impl GhostexGpuiApp {
-    /// CDXC:AgentLauncher 2026-11-21 DECISION:
-    /// User (Q4370 "check first"): a launch gxserver refused because the agent's CLI isn't
-    /// installed shows a notice naming the agent, with a button to Settings > Agents, where it is
-    /// installed or another agent is picked, instead of a chat that fails in the terminal.
+    /// CDXC:AgentLauncher 2026-12-09 DECISION:
+    /// User (onboarding v2 brief, after a Discord report of "Codex isn't installed … Install it in Settings > Agents, or pick another agent"): the card "should install the agent or let you pick one directly". A launch gxserver refused because the agent's CLI isn't installed shows a notice naming the agent with two buttons: Install <Agent>, which installs it right there and then starts the chat that was refused (app/agent_install_notice.rs), and Pick another agent (Settings > Agents). A launch whose agent this side can't name (the Windows path) keeps the one Pick another agent button. Supersedes 2026-11-21 (Q4370 "check first"), whose one button only opened Settings > Agents; the check before the chat stays.
     pub(crate) fn show_agent_not_installed_notice(
         &mut self,
         agent_name: &str,
         message: &str,
+        install: Option<(&str, Option<&str>)>,
         cx: &mut gpui::Context<Self>,
     ) {
         use crate::app::window::{
             GPUI_APP_TOAST_DEFAULT_DURATION_MS, GpuiAppToast, GpuiAppToastAction, GpuiAppToastLevel,
+        };
+        // A page can't install agents (web_host/toasts.rs): it keeps the Settings > Agents button.
+        let install = install.filter(|_| !cfg!(ghostex_web));
+        let (description, action) = match install {
+            Some((agent_id, group_id)) => (
+                "Install it now, or pick another agent.".to_string(),
+                GpuiAppToastAction::InstallAgent {
+                    agent_id: agent_id.to_string(),
+                    name: agent_name.to_string(),
+                    group_id: group_id.map(str::to_string),
+                },
+            ),
+            None => (message.to_string(), GpuiAppToastAction::OpenAgentSettings),
         };
         self.upsert_gpui_app_toast(
             GpuiAppToast {
                 id: format!("gpui-app-toast-agent-not-installed-{agent_name}"),
                 level: GpuiAppToastLevel::Warning,
                 title: format!("{agent_name} isn't installed"),
-                description: Some(message.to_string()),
+                description: Some(description),
                 copy_text: None,
-                action: Some(GpuiAppToastAction::OpenAgentSettings),
+                action: Some(action),
                 loading: false,
                 persistent: false,
                 duration_ms: GPUI_APP_TOAST_DEFAULT_DURATION_MS * 2,
@@ -881,7 +910,7 @@ impl GhostexGpuiApp {
         match agent_not_installed_name(None, message) {
             Some(name) => {
                 let name = name.to_string();
-                self.show_agent_not_installed_notice(&name, message, cx);
+                self.show_agent_not_installed_notice(&name, message, None, cx);
             }
             None => self.dispatch_gpui_app_modal_toast("warning", "Agent unavailable", message, cx),
         }

@@ -284,8 +284,21 @@ pub(crate) enum GpuiAppToastAction {
     /// (app/canvas/note.rs).
     OpenCanvas,
     /// Settings > Agents, where an agent that isn't installed is installed or another one picked
-    /// (gx_store/create/agent.rs `show_agent_not_installed_notice`).
+    /// (gx_store/create/agent.rs `show_agent_not_installed_notice`): Pick another agent on the
+    /// missing-agent notice, and the button of a failed install.
     OpenAgentSettings,
+    /// Install <Agent> on the "<Agent> isn't installed" notice: installs the agent with the method
+    /// Settings > Agents would pick, then starts the chat that was refused in `group_id`
+    /// (app/agent_install_notice.rs). The notice's other button, Pick another agent, is
+    /// `OpenAgentSettings`.
+    InstallAgent {
+        agent_id: String,
+        name: String,
+        group_id: Option<String>,
+    },
+    /// Yes on "Change how Ghostex looks?", asked once onboarding closes: opens the floating theme
+    /// editor (app/onboarding_wrap_up.rs).
+    ChangeLook,
     /// The release page of the update a failed AppImage update was installing (Linux).
     #[cfg_attr(not(all(target_os = "linux", not(ghostex_web))), allow(dead_code))]
     OpenUpdateDownloadPage,
@@ -390,7 +403,9 @@ impl GpuiAppToastAction {
             Self::OpenAccounts { .. } => "Open Accounts",
             Self::OpenViewSettings => "Open Settings",
             Self::OpenCanvas => "Open Canvas",
-            Self::OpenAgentSettings => "Install or pick another agent",
+            Self::OpenAgentSettings => "Pick another agent",
+            Self::InstallAgent { .. } => "Install",
+            Self::ChangeLook => "Yes",
             Self::OpenUpdateDownloadPage => "Open download page",
             Self::ChatUndo(undo) => undo.label.as_deref().unwrap_or("Undo"),
             Self::UndoSyncedChange { .. } => "Undo",

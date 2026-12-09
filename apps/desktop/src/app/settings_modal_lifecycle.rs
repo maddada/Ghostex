@@ -175,7 +175,6 @@ impl GhostexGpuiApp {
         open_message: &serde_json::Value,
         cx: &mut gpui::Context<Self>,
     ) {
-        self.clear_theme_editor_queued_after_add_project();
         // The Theme Editor takes the Settings window's place (Q4386), even with Settings in a slot
         // of its own now.
         self.remove_settings_window(cx);
@@ -406,7 +405,6 @@ impl GhostexGpuiApp {
             }
             SettingsModalCommand::Close => {
                 self.release_native_app_modal_window(kind, cx);
-                self.open_add_project_queued_after_settings(cx);
             }
             SettingsModalCommand::OpenThemeEditor => {
                 self.open_gpui_theme_editor_modal(&serde_json::Value::Null, cx);
