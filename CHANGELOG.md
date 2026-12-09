@@ -2,9 +2,61 @@
 
 ## Unreleased
 
-- **More agents in setup:** the first setup screen keeps Claude Code, Codex, Antigravity and Grok Build up front and adds a More agents card that lists every other agent Ghostex supports (Pi, OpenCode, Copilot, Factory Droid and the rest), each saying whether it is installed. Pick as many agents as you like, there or on the four cards: Next installs each one that is missing, turns them all on and makes the first one you picked your default, then helps you sign in to each. A line under the title says you can install more in Settings > Agents at any time. An agent Ghostex can't install for you yet (fx) shows only once it is installed.
-- **A livelier How Ghostex works page:** the page that opens after first-run setup now shows six real ways to use Ghostex, each with what you'd type ("live page: where is everything?", "show me options") and a picture of what you get back, instead of four plain text cards.
+## 12.15.0 - 2026-12-09
+
+**Ghostex 12.15.0 is out.** Pick several agents in first-run setup, agents set reminders for themselves, automations report where you choose, a steadier Inbox beside the Work panel, Coordinator 2.15 and faster long lists.
+
+### 👋 First run
+
+- **Pick several agents in setup:** the first setup screen keeps Claude Code, Codex, Antigravity and Grok Build up front and adds a More agents card that lists every other agent Ghostex supports (Pi, OpenCode, Copilot, Factory Droid and the rest), each saying whether it is installed. Pick as many as you like: Next installs each one that is missing, turns them all on, makes the first one you picked your default and helps you sign in to each. A line under the title says you can install more in Settings > Agents at any time.
+- **More agents knows what's installed:** fx, Muse Code, Freebuff and DeepSeek Harness now say Installed when they are, so Next doesn't install them again, and an agent Ghostex can't install for you yet shows only once it is installed.
+- **A livelier How Ghostex works page:** the page that opens after setup shows six real ways to use Ghostex, each with what you'd type ("live page: where is everything?", "show me options") and a picture of what you get back.
+- **The first chat starts right after setup:** a Native chat with an agent setup just installed starts it, instead of showing a raw command line; setup and Settings > Agents now agree on whether Codex is installed.
+
+### ⏰ Reminders and automations
+
+- **Agents set reminders for themselves:** an agent runs `ghostex reminder add "<message>" --in 2h` (or `--at "<time>"`) and the message arrives in its own chat at that time: after its reply if it is busy, waking it if it is asleep, reopening it if it was closed. The Automate page has a Reminders tab with who set each one, when it fires and Cancel.
+- **Automations report where you choose:** Report to on an automation picks Just me (sidebar), Ghostex AI, the project's coordinator or a specific chat. New automations start on your last pick, an agent's automations report back to the chat or coordinator that made them, and when the chosen chat is gone the report goes one step up with a note. A run with nothing to report stays quiet. ([#1459](https://github.com/maddada/Ghostex/issues/1459))
+- **Run now leaves a disabled automation disabled:** it runs once and stays off. ([#1460](https://github.com/maddada/Ghostex/issues/1460))
+
+### 🧭 Coordinators and the Inbox
+
+- **Coordinator 2.14 keeps Live page links in view:** every Live page a thread publishes shows as a card in the coordinator's chat and stays linked to the thread's work item, so its link is never lost.
+- **Coordinator 2.15:** a coordinator that puts an item on Later also sets a reminder for when to look again.
+- **Answers reach finished threads:** answering a question from a thread that already finished reopens it with your answer. ([#1499](https://github.com/maddada/Ghostex/issues/1499))
+- **Coordinator v2 is out!:** a chip above a v1 coordinator's chat box opens Meet Coordinators v2, which now has Migrate to Coordinator v2; the notice no longer opens on its own at start.
+- **The Inbox stays beside the docked Work panel:** Catch up, to-dos, Statuses, coming Live pages, Snoozed and Recent stay on the chat box, and Catch up and the Inbox keys skip what the panel already lists.
+- **The Inbox holds still under the pointer:** new rows wait behind an "N new" pill while the pointer (or a finger on the phone) is over the list, so a click never lands on a row that just moved. ([#1479](https://github.com/maddada/Ghostex/issues/1479))
+- **Dismiss can be undone:** a dismissed question waits in Recent, and Mark as unread brings it back and tells the agent it is open again.
+- **Recent follows what you handled:** Seen Live pages sit in Recent by when you marked them, not when they were published.
+- **Tidier Inbox rows:** In progress rows keep their title and description to one line each, with the full text on hover, and Catch up's buttons say what they do on hover.
+- **Pages stay in Pings:** a thread that pastes its own Live page no longer makes it look withdrawn in the coordinator's Inbox.
+
+### 💬 Chat
+
+- **Live page cards say Answered wherever you answered:** a page answered from the Inbox or another chat shows Answered too, and Star, Share and Export move to a ⋯ menu on the card's window bar, on the computer and the phone.
+- **Mention the agent you're talking to:** + in the chat box also lists this chat's own agent, last and marked This chat.
+- **Native or Terminal-based, explained:** the (i) beside Switch to Native or Terminal-based says who each one is for, and Settings > Agents > Session mode uses the same words.
+- **Questions don't fold away:** a question the agent is still waiting on stays open instead of hiding until you click. ([#1418](https://github.com/maddada/Ghostex/issues/1418))
+- **Message to cards find their thread:** a coordinator's message to a thread shows that thread's agent logo and a name that opens it.
+- **Boosts show as pills in Live page replies:** a Boost in a page's reply box looks like it does in the chat box.
+- **Local pictures show:** a picture linked as a plain `file:///` address now shows in the chat.
+
+### ⚙️ Settings and the app
+
+- **Settings logs open in a popup:** Security's activity log, Shared Chats' guest messages log and Autopilot's log keep one row with a summary and Open log, on the computer and the phone.
 - **A Space can be just its colour:** pick Color only at the top of a Space's icon list (Edit Space) to fill its tile with the Space's colour instead of an icon, on the computer and the phone. ([#1351](https://github.com/maddada/Ghostex/issues/1351))
+- **Long lists scroll faster:** the Unified sidebar, Quick Access, Browser History, Hotkeys, the Settings logs, Chat Resources and Files & Links draw only the rows on screen.
+- **Quieter search boxes:** a focused search box shows a neutral outline instead of a blue glow.
+- **Clearer feedback note:** the note under "Collect more data with an agent" shows only while that switch is off.
+- **The jobs popover no longer crashes the app:** Retry, Cancel and Dismiss work again. ([#1465](https://github.com/maddada/Ghostex/issues/1465))
+- **`ghostex computers` names this computer:** it marks which computer you are on and its server id. ([#1494](https://github.com/maddada/Ghostex/issues/1494))
+
+### 🔗 Connections
+
+- **Windows with WSL connects again:** the Windows app trusts and uses its own WSL server again. ([#1475](https://github.com/maddada/Ghostex/issues/1475), [#1488](https://github.com/maddada/Ghostex/issues/1488))
+- **Server links settle faster:** a working server link counts as seen, and each computer says where to approve the link back. ([#1477](https://github.com/maddada/Ghostex/issues/1477))
+- **Easy Connect recovers sooner:** when its relay check can't reach the relay it checks again a minute later and restarts itself, instead of staying down for up to 82 minutes. ([#1403](https://github.com/maddada/Ghostex/issues/1403))
 
 ## 12.14.0 - 2026-12-09
 
