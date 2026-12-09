@@ -7,12 +7,14 @@
 **Ghostex 12.14.0 is out.** A calmer four-screen first-run setup, a bug and feedback bar in the sidebar, agent replies in a bubble, a new Catch up, Autopilot's own setting for Live pages, Browser Use and Computer Use pages in Settings, faster Live pages and one look for corners, hover and focus across the app.
 
 ### 👋 First run
+
 - **A calmer first-run setup:** setup is now four short screens with big buttons: pick Claude Code, Codex, Antigravity or Grok Build (formerly Cursor CLI), sign in, choose how agents should ask, and you're all set. A missing agent is installed for you, the one you pick becomes your default, and Start chatting opens a chat with it.
 - **After setup:** Ghostex offers to change how it looks in the Theme Editor, then opens a short "How Ghostex works" page.
 - **A missing agent is one click away:** the "<agent> isn't installed" notice has Install <agent>, which installs it and opens the chat, and Pick another agent.
 - **Setup explains the macOS background notice:** on a Mac, the first screen says macOS will show that Ghostex can run in the background, that this is Ghostex's server keeping agents running, and that it can be turned off in Login Items.
 
 ### 🤖 Autopilot and Live pages
+
 - **Autopilot has its own setting for Live pages:** Settings > Autopilot > When it shows a Live page is separate from normal questions: Wait for me (the default), Right away, or after 5, 10 or 15 minutes it picks each Live page question's recommended choice, and the answer carries an Autopilot badge.
 - **Live pages open much faster:** a page opens in one pass without waiting on the sidebar or saved notes, its large pictures load as their own cached files, and while the computer is busy the page shows a spinner and retries on its own.
 - **Questions keep what you picked:** Skip all is gone, Ghostex asks before dropping answers you already picked, and typed notes on a page are never cleared.
@@ -23,6 +25,7 @@
 - **Mark as unread from Recent:** a Recent row in the Inbox can go back to Statuses, Pings or Blocked as unread, from its ⋯ menu on the computer or a long press on the phone. Marking one card Seen or Not needed no longer shows a toast.
 
 ### 🌐 Browser and computer use
+
 - **Browser Use and Computer Use pages in Settings:** Computer Use holds Fast Computer Use and SpaceO with their install, update and permissions; Browser Use sets up agents in your own Chrome (OpenCode Browse) and Ghostex's Browser.
 - **Fast Computer & Browser Use is now Fast Computer Use:** every screen, message and language uses the shorter name, and an info icon beside it explains how to start it with the Computer use Boost and that it uses many more tokens than reading a page.
 - **Cua Driver no longer pops up on its own:** installing Fast Computer Use no longer adds Cua Driver to Claude Code, Codex and Cursor as a tool server, so a new chat doesn't open its setup window.
@@ -33,6 +36,7 @@
 - **Browser settings hide while the browser is uninstalled:** with the built-in browser removed, its views and settings stay out of the way until you install it again.
 
 ### ⚙️ Settings and agents
+
 - **Warnings sit inside their setting:** a warning or error about one setting shows as a card inside that setting's row instead of a separate row, on the computer and the phone. Dismiss folds it into a yellow i beside the setting.
 - **Quick tasks model:** Title Generation Agent is now called Quick tasks model and sits at the top of Settings > Agents. It opens the same picker as a new chat (agent, model and effort), has an Off choice, and reads Unavailable when its agent is switched off.
 - **Pick models like a chat model:** an agent's Default model and Settings > Coordinators > Thread models open the same picker as a new chat, with model and effort together, on the computer, the web and the phone.
@@ -45,6 +49,7 @@
 - **Failed installs say why:** a failed setup step or Settings install gives the reason in plain words, with Retry and Copy details, also in first-run setup.
 
 ### 💬 Chat
+
 - **Agent replies in a bubble:** turn on Settings > Chat > Agent replies in a bubble to show each finished reply in a grey bubble shaped like yours, while thinking, tool calls and cards stay outside it, on the computer, the web and the phone.
 - **Sign in from the chat:** a new Claude Code only asks you to sign in, and every Native agent shows a sign-in card when it needs one (Grok Build signs in right from the card; the others say what to run, with Try again).
 - **Auto List:** turn on Settings > Chat > Auto List (a Power User Flag) and Shift+Enter on a numbered or bulleted line starts the next item; on an empty item it ends the list, on the computer, the web and the phone.
@@ -56,27 +61,33 @@
 - **Shell startup warnings stay out of titles:** lines like `[oh-my-zsh]` warnings no longer replace a chat's title, on the computer, the web and the phone.
 
 ### 🧭 Coordinators
+
 - **One-step upgrade to v2:** Upgrade to v2 (or `ghostex coordinator upgrade`) starts a v2 coordinator in the same project and moves the open work, threads and Live pages over in one go; `ghostex coordinator import` takes over another coordinator's open work.
 - **Work item topics are a Power User Flag:** the Topic button and field in the Work items panel show only with Settings > Chat > Work item topics on, on the computer and the phone.
 - **Steadier coordinators:** imported page questions are withdrawn when their page is replaced, finished items ignore threads that moved on, and very long coordinator chats no longer slow the computer down.
 
 ### 🎨 Look and feel
+
 - **One look across the app:** corners, the hover wash, the focus ring, dialog text sizes and picked or filled cards now match everywhere: the sidebar, tabs, menus, tooltips, Settings, dialogs, the Board, Quick Access and the chat, on the computer, the web and the phone.
 - **Calmer colours:** the Boosts hint, the voice panel and Settings > Agents warnings use the app's greys, so red and amber mean something again.
 - **One colour for the window's frame lines:** the line round the work area, the floating sidebar and the rail are one solid grey, and on a Mac the window's top, left, right and bottom edges match it.
 - **Plain words in toasts:** chat, Git, remote and terminal toasts say what happened and what to do, without internal names, on the computer and the phone. On Linux, toasts sit at the bottom centre of the window.
 
 ### ⚡ Speed
+
 - **A lighter, quicker server:** Ghostex's server answers more calls at once, keeps connections open, runs slow requests off its main workers, caches smarter and uses less memory on Linux.
 
 ### 🌍 Web
+
 - **The web build looks like the desktop:** it draws the desktop's window layout and opens Settings, and draws the title mark and Pop out label properly.
 
 ### 🐞 Bugs and feedback
+
 - **Report a bug from the sidebar:** a slim "Report a bug or send feedback" bar at the bottom of the sidebar opens Send Bug / Feedback; its × hides it for good and points at the same row in the sidebar's menu.
 - **Reports with agent details get fixed faster:** Send Bug / Feedback now has "Collect more data with an agent" on from the start, with a note that reports with details an agent gathered get fixed within a day, on the computer and the phone.
 
 ### 🩹 Fixes and polish
+
 - **The Ghostex in one minute tour is gone:** the hover hints on the chat box's pills stay.
 - **Cursor CLI leaves Settings > Agents:** Cursor CLI is now part of Grok Build, so its row and the one-time note about it are gone. Your old Cursor chats stay where they are.
 - **Settings stays still on hover:** nothing in Settings grows or shifts when you point at it.
