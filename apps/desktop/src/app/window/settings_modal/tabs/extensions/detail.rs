@@ -380,11 +380,7 @@ impl ExtensionsTab {
                 .placements()
                 .into_iter()
                 .map(|placement| {
-                    let label = if placement == "chat-bar" {
-                        "Chat bar".to_string()
-                    } else {
-                        capitalize(&placement)
-                    };
+                    let label = capitalize(&placement);
                     (placement, label)
                 })
                 .collect();

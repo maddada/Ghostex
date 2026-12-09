@@ -15,7 +15,7 @@ use super::super::super::store::{SettingsValues, post_store_message};
 use super::ExtensionsTab;
 use super::cards::{
     EXTENSION_LIST_COLUMNS, GridCardSpec, GridCell, add_view_card, card_grid, card_group,
-    card_option_row, card_status, empty_state, extension_icon_tile, grid_card, tabler_tile,
+    card_status, empty_state, extension_icon_tile, grid_card, tabler_tile,
 };
 use super::data::{
     InstalledExtension, OfficialExtension, custom_views, extension_view_scope_key, filter_store,
@@ -756,39 +756,7 @@ impl ExtensionsTab {
                 cx,
             )
         };
-        let extra = extension
-            .placements()
-            .iter()
-            .any(|placement| placement == "chat-bar")
-            .then(|| {
-                let id = id.clone();
-                card_option_row(
-                    p,
-                    "Open automatically in sessions",
-                    small_switch_control(
-                        p,
-                        SharedString::from(format!("installed-{id}-autoopen")),
-                        "Open automatically in sessions",
-                        extension.chat_bar_auto_open(),
-                        pending,
-                        None,
-                        move |page: &mut Self, next, _window, cx| {
-                            page.set_extension_state(
-                                id.clone(),
-                                json!({ "chatBarAutoOpen": next }),
-                                cx,
-                            )
-                        },
-                        cx,
-                    ),
-                )
-            });
-        // A card with its chat-bar option has two switches: only the switches toggle.
-        let (control, toggle) = if extra.is_some() {
-            (control.into_any_element(), None)
-        } else {
-            control.into_row_parts()
-        };
+        let (control, toggle) = control.into_row_parts();
         let editing = self
             .scope_editor
             .as_ref()
@@ -811,7 +779,7 @@ impl ExtensionsTab {
                 leading: None,
                 title: title.into(),
                 description: extension.description().into(),
-                extra,
+                extra: None,
                 scope_summary: self.describe_scope(&key, cx),
                 meta: [
                     extension.author(),
