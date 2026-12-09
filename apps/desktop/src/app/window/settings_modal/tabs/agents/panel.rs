@@ -516,9 +516,9 @@ impl AgentsTab {
                     RowSpec::new("Session mode").description(if family == "antigravity" {
                         // CDXC:AgentProviders 2026-11-27: Native Antigravity refuses agy older
                         // than 1.5.1 (server/src/acp/startup_error.rs), so its row says so.
-                        "Choose Native (faster, with live approvals; the default; needs Antigravity CLI 1.5.1 or newer) or Terminal-based (the agent's own app in a terminal, with instant switching between Chat and Terminal). Applies to new or resumed sessions."
+                        "Choose Native (best for most people, more stable; the default; needs Antigravity CLI 1.5.1 or newer) or Terminal-based (best if you prefer the terminal: the agent's own CLI, with all its options and instant switching between Chat and Terminal). Applies to new or resumed sessions."
                     } else {
-                        "Choose Native (faster, with live approvals; the default) or Terminal-based (the agent's own app in a terminal, with instant switching between Chat and Terminal). Applies to new or resumed sessions."
+                        "Choose Native (best for most people, more stable; the default) or Terminal-based (best if you prefer the terminal: the agent's own CLI, with all its options and instant switching between Chat and Terminal). Applies to new or resumed sessions."
                     }),
                     None,
                     control,

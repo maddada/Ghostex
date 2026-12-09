@@ -67,7 +67,7 @@ impl NativeChatView {
                 "titlebar/bolt.svg",
                 "Switch to Native".to_string(),
                 format!(
-                    "Run chat straight through {agent_name} for faster replies and live approvals."
+                    "Ghostex talks to {agent_name} directly, so it's more stable. Same conversation."
                 ),
                 format!("Switch {agent_name} to Native mode"),
             )
@@ -105,9 +105,8 @@ impl NativeChatView {
                 .chat_cursor_pointer()
                 .hover(|style| style.bg(p.foreground.opacity(0.06)))
                 // Queued, the whole chip says what the switch waits on. Otherwise only its (i)
-                // has a tooltip, the Native and Terminal-based explainer, which holds the old
-                // "faster replies and live approvals" line (CDXC:AgentProviders 2026-11-26 in
-                // gx-chat-core extras/native_switch.rs).
+                // has a tooltip, the modes card (CDXC:AgentProviders 2026-12-09 in gx-chat-core
+                // extras/native_switch.rs).
                 .when(queued, |chip| {
                     chip.tooltip(move |window, cx| {
                         gpui_component::tooltip::Tooltip::new(tooltip_text.clone())
