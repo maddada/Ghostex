@@ -585,16 +585,24 @@ fn claude_statusline_status_value(payload: &Map<String, Value>) -> Option<Value>
     );
     put(&mut status, "sessionId", text(payload.get("session_id")));
     put(&mut status, "version", text(payload.get("version")));
-    // The helper already cut it to one plain line; gxserver applies the same limits to whatever
-    // the stored file holds before it reaches the chat (statusline_command.rs).
+    // The helper already cut it to one line; gxserver applies the same limits to whatever the
+    // stored file holds before it reaches the chat (statusline_styles.rs). `statusCommand` stays
+    // plain for every client; the styles ride beside it.
+    let status_command = payload
+        .get(crate::agent_hooks::statusline_command::STATUS_COMMAND_PAYLOAD_KEY)
+        .and_then(Value::as_str)
+        .and_then(crate::agent_hooks::statusline_styles::first_display_line);
     put(
         &mut status,
         "statusCommand",
-        payload
-            .get(crate::agent_hooks::statusline_command::STATUS_COMMAND_PAYLOAD_KEY)
-            .and_then(Value::as_str)
-            .and_then(crate::agent_hooks::statusline_command::first_display_line)
-            .map(Value::String),
+        status_command
+            .as_ref()
+            .map(|line| Value::String(line.plain())),
+    );
+    put(
+        &mut status,
+        "statusCommandSpans",
+        status_command.as_ref().and_then(|line| line.spans_json()),
     );
 
     let workspace = payload.get("workspace");
