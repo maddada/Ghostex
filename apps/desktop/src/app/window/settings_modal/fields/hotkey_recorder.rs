@@ -21,9 +21,6 @@ use gpui_component::h_flex;
 
 const ICON_X: &str = "modals/settings/x.svg";
 
-/// `tracking-widest`: 0.1em.
-const CHORD_TRACKING_EM: f32 = 0.1;
-
 /// The platform the stored `cmd` means (`detectghostexHotkeyPlatform`).
 fn is_mac() -> bool {
     cfg!(target_os = "macos")
@@ -161,20 +158,25 @@ pub(crate) fn format_hotkey_label(text: &str) -> String {
         .join(" ")
 }
 
-/// Text with `tracking-widest`: GPUI has no letter spacing, so each character is its own box
-/// with a tenth of the font size after it.
+/// Text with `tracking-widest`: GPUI has no letter spacing, so hair spaces (`\u{200A}`, ~0.1em)
+/// separate the characters in one text run instead of laying out one `div` per character (which
+/// multiplied Settings > Hotkeys to ~10k layout nodes and >60ms/frame on scroll).
 ///
 /// CDXC:Hotkeys 2026-09-27 DECISION:
 /// User: Settings hotkeys must look like the shortcuts in the app's menus, and an unassigned hotkey shows just `-`. Chords use the UI font with the menu shortcut's wide tracking, not the monospace font.
-fn tracked_text(text: &str, size: f32) -> AnyElement {
-    h_flex()
+fn tracked_text(text: &str, _size: f32) -> AnyElement {
+    let mut spaced = String::with_capacity(text.len() * 4);
+    for (idx, character) in text.chars().enumerate() {
+        if idx > 0 {
+            spaced.push('\u{200A}');
+        }
+        spaced.push(character);
+    }
+    div()
         .min_w_0()
         .overflow_hidden()
-        .children(text.chars().map(|character| {
-            div()
-                .mr(px(size * CHORD_TRACKING_EM))
-                .child(character.to_string())
-        }))
+        .whitespace_nowrap()
+        .child(spaced)
         .into_any_element()
 }
 

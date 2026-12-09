@@ -4,20 +4,33 @@
 //!
 //! CDXC:Settings 2026-12-09 DECISION:
 //! User, on the long Settings pages that show a log: "we can move those logs to a pop up modal btw would be fine with me". Every log on a Settings page opens in this dialog from an Open log button instead of growing the page; the page shows only the row.
-use super::super::super::native_modal_kit::hsla;
+use super::super::super::native_modal_kit::{app_vertical_scrollbar, hsla};
 use super::super::palette::SettingsPalette;
 use super::controls::{ButtonVariant, settings_button};
 use super::dialog_sheet::settings_dialog_sheet;
 use super::row::settings_list_item;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, FocusHandle, IntoElement, ParentElement as _, SharedString, Styled as _,
-    Window, div, px,
+    AnyElement, App, Context, FocusHandle, IntoElement, ListAlignment, ListState,
+    ParentElement as _, SharedString, Styled as _, Window, div, list, px,
 };
 use gpui_component::v_flex;
+use std::cell::Cell;
+use std::rc::Rc;
+
+/// Small logs stay auto-sized in the scrolling sheet; larger ones virtualize via `gpui::list`.
+const VIRTUALIZE_AFTER: usize = 12;
+
+/// Focus and virtualized scroll state for an open log dialog (`open_log_dialog`).
+#[derive(Clone)]
+pub(crate) struct LogDialogHandle {
+    pub(crate) focus: FocusHandle,
+    list: ListState,
+    count: Rc<Cell<usize>>,
+}
 
 /// The page's row for a log: its name, `summary` under it, and Open log, which runs `on_open`
-/// (the page then keeps the focus handle [`open_log_dialog`] returns).
+/// (the page then keeps the handle [`open_log_dialog`] returns).
 pub(crate) fn settings_log_row<V: 'static>(
     p: &SettingsPalette,
     id: &'static str,
@@ -49,37 +62,44 @@ pub(crate) fn settings_log_row<V: 'static>(
     )
 }
 
-/// A focus handle for a log dialog being opened, focused so Escape closes it.
-pub(crate) fn open_log_dialog<V: 'static>(window: &mut Window, cx: &mut Context<V>) -> FocusHandle {
+/// A handle for a log dialog being opened, focused so Escape closes it.
+pub(crate) fn open_log_dialog<V: 'static>(
+    window: &mut Window,
+    cx: &mut Context<V>,
+) -> LogDialogHandle {
     let focus = cx.focus_handle();
     focus.focus(window, cx);
-    focus
+    LogDialogHandle {
+        focus,
+        list: ListState::new(0, ListAlignment::Top, px(240.0)),
+        count: Rc::new(Cell::new(0)),
+    }
 }
 
-/// The dialog: `entries` (or the empty state's note) in one card, then `footer` (Show more). The
-/// whole sheet scrolls; it is at most 85% of the window tall.
+/// The dialog: `count` entries rendered lazily via `render_row` in one card, then `footer`
+/// (Show more). Short logs auto-fit the sheet; longer logs virtualize inside the card so
+/// hundreds or thousands of entries scroll without laying out offscreen rows.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn settings_log_dialog<V: 'static>(
     p: &SettingsPalette,
     id: &'static str,
-    focus: &FocusHandle,
+    handle: &LogDialogHandle,
     title: impl Into<SharedString>,
     description: Option<SharedString>,
-    entries: Vec<AnyElement>,
+    banner: Option<AnyElement>,
+    count: usize,
+    render_row: impl Fn(usize, &mut Window, &mut App) -> AnyElement + 'static,
     footer: Option<AnyElement>,
     on_close: impl Fn(&mut V, &mut Window, &mut Context<V>) + Clone + 'static,
     window: &mut Window,
     cx: &mut Context<V>,
 ) -> AnyElement {
     let hairline = hsla(p.hairline);
+    let max_height = f32::from(window.viewport_size().height) * 0.85;
+    let virtualized = count > VIRTUALIZE_AFTER;
     let mut body: Vec<AnyElement> = Vec::new();
-    if !entries.is_empty() {
-        let rows = entries.into_iter().enumerate().map(|(index, row)| {
-            div()
-                .w_full()
-                .when(index > 0, |this| this.border_t_1().border_color(hairline))
-                .child(row)
-        });
+    let has_banner = banner.is_some();
+    if let Some(banner) = banner {
         body.push(
             v_flex()
                 .w_full()
@@ -88,23 +108,79 @@ pub(crate) fn settings_log_dialog<V: 'static>(
                 .border_color(hairline)
                 .bg(hsla(p.raised))
                 .overflow_hidden()
-                .children(rows)
+                .child(banner)
                 .into_any_element(),
         );
     }
+    if count > 0 {
+        if virtualized {
+            let previous = handle.count.get();
+            if previous != count {
+                if previous > 0 && count > previous {
+                    handle.list.splice(previous..previous, count - previous);
+                } else {
+                    handle.list.reset(count);
+                }
+                handle.count.set(count);
+            }
+            let overhead = 140.0
+                + if footer.is_some() { 50.0 } else { 0.0 }
+                + if has_banner { 60.0 } else { 0.0 };
+            let list_height = (max_height - overhead).max(240.0);
+            let rows_list = list(handle.list.clone(), move |index, window, cx| {
+                div()
+                    .w_full()
+                    .when(index > 0, |this| this.border_t_1().border_color(hairline))
+                    .child(render_row(index, window, cx))
+                    .into_any_element()
+            })
+            .size_full();
+            body.push(
+                div()
+                    .relative()
+                    .w_full()
+                    .h(px(list_height))
+                    .rounded(px(10.0))
+                    .border_1()
+                    .border_color(hairline)
+                    .bg(hsla(p.raised))
+                    .overflow_hidden()
+                    .child(rows_list)
+                    .child(app_vertical_scrollbar(&handle.list))
+                    .into_any_element(),
+            );
+        } else {
+            let rows = (0..count).map(|index| {
+                div()
+                    .w_full()
+                    .when(index > 0, |this| this.border_t_1().border_color(hairline))
+                    .child(render_row(index, window, cx))
+            });
+            body.push(
+                v_flex()
+                    .w_full()
+                    .rounded(px(10.0))
+                    .border_1()
+                    .border_color(hairline)
+                    .bg(hsla(p.raised))
+                    .overflow_hidden()
+                    .children(rows)
+                    .into_any_element(),
+            );
+        }
+    }
     body.extend(footer);
-    let max_height = f32::from(window.viewport_size().height) * 0.85;
     settings_dialog_sheet(
         p,
         id,
-        focus,
+        &handle.focus,
         title,
         description.map(|text| div().child(text).into_any_element()),
         720.0,
         Some(max_height),
         24.0,
         16.0,
-        true,
+        !virtualized,
         body,
         None,
         on_close,

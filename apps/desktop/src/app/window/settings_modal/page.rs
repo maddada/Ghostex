@@ -149,24 +149,66 @@ pub(crate) fn settings_page(
 ) -> AnyElement {
     let intro = page_intro(tab);
     let blocks = with_page_header(tab, p, intro, blocks);
-    let (handle, tracker) = store.update(cx, |store, _| {
-        (store.scroll_handle(tab), store.tracker(tab))
+    let (handle, tracker, store_epoch) = store.update(cx, |store, _| {
+        (
+            store.scroll_handle(tab),
+            store.tracker(tab),
+            store.content_epoch(),
+        )
     });
     let anchors: Vec<Option<String>> = blocks.iter().map(|block| block.anchor.clone()).collect();
     tracker.borrow_mut().children = anchors.clone();
     let store_for_prepaint = store.clone();
     let prepaint_handle = handle.clone();
-    let children = blocks.into_iter().map(|block| {
-        div()
-            .w_full()
-            .max_w(px(CONTENT_MAX_WIDTH))
-            .flex_shrink_0()
-            // A negative margin joins a block to the one above it (Themes' Customize this look).
-            .when(block.margin_top != 0.0, |this| {
-                this.mt(px(block.margin_top))
-            })
-            .child(block.element)
-    });
+    let viewport = handle.bounds();
+    let viewport_w = f32::from(viewport.size.width);
+    let viewport_h = f32::from(viewport.size.height);
+    let scroll_top = (-f32::from(handle.offset().y)).max(0.0);
+    let cached_heights = {
+        let t = tracker.borrow();
+        if t.block_heights.len() == blocks.len()
+            && (t.block_width - viewport_w).abs() < 0.5
+            && t.content_epoch == store_epoch
+            && viewport_h > 0.0
+        {
+            Some(t.block_heights.clone())
+        } else {
+            None
+        }
+    };
+    let mut cursor_y = 0.0f32;
+    let children: Vec<_> = blocks
+        .into_iter()
+        .enumerate()
+        .map(|(index, block)| {
+            if index > 0 {
+                cursor_y += 24.0;
+            }
+            cursor_y += block.margin_top;
+            let skip = cached_heights.as_ref().and_then(|heights| {
+                let h = heights[index];
+                let top = cursor_y;
+                let bottom = top + h;
+                cursor_y = bottom;
+                let visible =
+                    bottom >= scroll_top - 300.0 && top <= scroll_top + viewport_h + 300.0;
+                (block.anchor.is_some() && !visible && h > 0.0).then_some(h)
+            });
+            let wrapper = div()
+                .w_full()
+                .max_w(px(CONTENT_MAX_WIDTH))
+                .flex_shrink_0()
+                // A negative margin joins a block to the one above it (Themes' Customize this look).
+                .when(block.margin_top != 0.0, |this| {
+                    this.mt(px(block.margin_top))
+                });
+            if let Some(h) = skip {
+                wrapper.h(px(h))
+            } else {
+                wrapper.child(block.element)
+            }
+        })
+        .collect();
     let column = v_flex()
         .w_full()
         .items_center()
@@ -178,6 +220,12 @@ pub(crate) fn settings_page(
         .on_children_prepainted(
             move |bounds: Vec<Bounds<Pixels>>, window: &mut Window, cx: &mut App| {
                 let viewport = prepaint_handle.bounds();
+                {
+                    let mut t = tracker.borrow_mut();
+                    t.block_heights = bounds.iter().map(|b| f32::from(b.size.height)).collect();
+                    t.block_width = f32::from(viewport.size.width);
+                    t.content_epoch = store_epoch;
+                }
                 let offset = prepaint_handle.offset();
                 let restore =
                     store_for_prepaint.update(cx, |store, _| store.take_scroll_restore(tab));

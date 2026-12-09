@@ -53,7 +53,7 @@ pub(crate) struct CollabTab {
     /// The guest messages log, newest first (`op: "audit"`).
     log: Vec<Value>,
     /// The log's dialog while it is open.
-    log_dialog: Option<gpui::FocusHandle>,
+    log_dialog: Option<super::super::fields::LogDialogHandle>,
     /// The Your name field's typing, saved once it pauses.
     name_edit: u64,
     /// Uninstalling now.
@@ -573,35 +573,38 @@ impl CollabTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let focus = self.log_dialog.clone()?;
-        let entries = self.log_entries();
-        let mut rows: Vec<AnyElement> = Vec::new();
-        if entries.is_empty() {
-            rows.push(settings_note_row(
-                p,
-                "Nothing yet. Every guest message and what you did with it shows here.",
-            ));
-        }
-        for (title, detail, status) in entries {
-            rows.push(settings_list_item(
-                p,
-                Some(status),
-                None,
-                title,
-                Some(div().child(detail).into_any_element()),
-                None,
-            ));
-        }
+        let handle = self.log_dialog.clone()?;
+        let entries = std::sync::Arc::new(self.log_entries());
+        let count = entries.len().max(1);
+        let palette = *p;
         Some(settings_log_dialog(
             p,
             "collab-log-dialog",
-            &focus,
+            &handle,
             "Guest messages log",
             Some(
                 "The latest 30 entries: guest messages, and who joined, left or was removed."
                     .into(),
             ),
-            rows,
+            None,
+            count,
+            move |index, _window, _cx| {
+                if entries.is_empty() {
+                    return settings_note_row(
+                        &palette,
+                        "Nothing yet. Every guest message and what you did with it shows here.",
+                    );
+                }
+                let (title, detail, status) = &entries[index];
+                settings_list_item(
+                    &palette,
+                    Some(*status),
+                    None,
+                    title.clone(),
+                    Some(div().child(detail.clone()).into_any_element()),
+                    None,
+                )
+            },
             None,
             |page: &mut Self, _window, cx| {
                 page.log_dialog = None;

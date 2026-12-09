@@ -134,42 +134,10 @@ impl AutopilotTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let focus = self.log_dialog.clone()?;
-        let view = self.view.clone()?;
-        let log = list(&view, "log");
-        let mut rows: Vec<AnyElement> = Vec::new();
-        if log.is_empty() {
-            rows.push(padded_text(
-                p,
-                &[(
-                    "Nothing yet. Each time Autopilot acts on a session, or leaves one for you, it shows here.",
-                    false,
-                )],
-            ));
-        }
-        for entry in &log {
-            let status = match entry["outcome"].as_str() {
-                Some("done") => ListItemStatus::Success,
-                _ => ListItemStatus::Warning,
-            };
-            let detail = v_flex()
-                .gap(px(2.0))
-                .child(div().child(text(entry, "saw")))
-                .child(div().text_color(p.foreground).child(text(entry, "did")))
-                .child(div().child(format!(
-                    "{} · {}",
-                    text(entry, "project"),
-                    when(entry["at"].as_str())
-                )));
-            rows.push(settings_list_item(
-                p,
-                Some(status),
-                None,
-                text(entry, "title"),
-                Some(detail.into_any_element()),
-                None,
-            ));
-        }
+        let handle = self.log_dialog.clone()?;
+        let view = self.view.as_ref()?;
+        let log = std::sync::Arc::new(list(view, "log"));
+        let count = log.len().max(1);
         let more = (log.len() as u64 >= self.log_limit).then(|| {
             h_flex()
                 .w_full()
@@ -190,13 +158,48 @@ impl AutopilotTab {
                 ))
                 .into_any_element()
         });
+        let palette = *p;
         Some(settings_log_dialog(
             p,
             "autopilot-log-dialog",
-            &focus,
+            &handle,
             "Autopilot log",
             Some("Kept 30 days. Also in ghostex autopilot log.".into()),
-            rows,
+            None,
+            count,
+            move |index, _window, _cx| {
+                if log.is_empty() {
+                    return padded_text(
+                        &palette,
+                        &[(
+                            "Nothing yet. Each time Autopilot acts on a session, or leaves one for you, it shows here.",
+                            false,
+                        )],
+                    );
+                }
+                let entry = &log[index];
+                let status = match entry["outcome"].as_str() {
+                    Some("done") => ListItemStatus::Success,
+                    _ => ListItemStatus::Warning,
+                };
+                let detail = v_flex()
+                    .gap(px(2.0))
+                    .child(div().child(text(entry, "saw")))
+                    .child(div().text_color(palette.foreground).child(text(entry, "did")))
+                    .child(div().child(format!(
+                        "{} · {}",
+                        text(entry, "project"),
+                        when(entry["at"].as_str())
+                    )));
+                settings_list_item(
+                    &palette,
+                    Some(status),
+                    None,
+                    text(entry, "title"),
+                    Some(detail.into_any_element()),
+                    None,
+                )
+            },
             more,
             |page: &mut Self, _window, cx| {
                 page.log_dialog = None;

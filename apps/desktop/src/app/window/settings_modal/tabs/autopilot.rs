@@ -50,7 +50,7 @@ pub(crate) struct AutopilotTab {
     /// Log lines asked for.
     pub(super) log_limit: u64,
     /// The log's dialog while it is open (autopilot_log.rs).
-    pub(super) log_dialog: Option<gpui::FocusHandle>,
+    pub(super) log_dialog: Option<super::super::fields::LogDialogHandle>,
     /// Changes not yet saved; a read that lands meanwhile keeps them.
     saving: usize,
     was_active: bool,

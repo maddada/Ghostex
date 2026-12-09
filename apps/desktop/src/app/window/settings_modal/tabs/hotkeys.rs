@@ -6,22 +6,27 @@ use super::super::super::native_modal_kit::*;
 use super::super::catalog::settings_catalog;
 use super::super::fields::{
     ButtonVariant, CONTROL_LANE_WIDTH, FieldStates, HotkeyRecorder, HotkeyRecorderHost,
-    RowCardTone, RowSpec, SettingsPage, hotkey_recorder_field, is_reserved_hotkey,
+    ROW_MIN_HEIGHT, RowCardTone, RowSpec, SettingsPage, hotkey_recorder_field, is_reserved_hotkey,
     normalize_hotkey_text, row_card, row_card_dismiss, row_card_folded, row_card_reopen,
-    setting_row, settings_button, settings_section, toggle_field, with_row_card,
+    setting_row, settings_button, settings_section, settings_section_heading, toggle_field,
+    with_row_card,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
+use super::super::palette::SettingsPalette;
 use super::super::rail::hotkey_section_searches;
 use super::super::search::{should_show_section, should_show_setting};
 use super::super::store::SettingsStore;
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, AnyView, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _,
-    Render, Styled as _, Window, div, px,
+    AnyElement, AnyView, App, AppContext as _, AvailableSpace, Context, Entity, IntoElement,
+    ParentElement as _, Render, Styled as _, Window, div, point, px, size,
 };
-use gpui_component::h_flex;
+use gpui_component::{h_flex, v_flex};
 use serde_json::{Map, Value};
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 const HOTKEYS_MODULE: &str = super::super::catalog::module::HOTKEYS;
 /// The fold key and title of Dictate's warning card when macOS takes its hotkey.
@@ -190,11 +195,39 @@ pub(crate) fn hotkeys_tab_view(store: &Entity<SettingsStore>, cx: &mut App) -> A
     cx.new(|cx| HotkeysTab::new(store.clone(), cx)).into()
 }
 
+struct HotkeySectionMeta {
+    terminal: bool,
+    ids: Vec<String>,
+}
+
+#[derive(Default)]
+struct VirtualSectionHeights {
+    width: f32,
+    heights: Vec<f32>,
+}
+
+enum HotkeyRowSpec {
+    ExpandCollapsed,
+    SkipSleeping,
+    Hotkey {
+        def_idx: usize,
+        row_id: String,
+        value: String,
+        original: String,
+        duplicate: bool,
+        terminal_section: bool,
+    },
+}
+
 pub(crate) struct HotkeysTab {
     store: Entity<SettingsStore>,
     fields: FieldStates,
     recorder: HotkeyRecorder,
     definitions: Vec<HotkeyDefinition>,
+    def_by_id: HashMap<String, usize>,
+    sections_meta: HashMap<String, HotkeySectionMeta>,
+    cached_normal_defaults: Vec<(String, String)>,
+    section_row_heights: HashMap<String, Rc<RefCell<VirtualSectionHeights>>>,
     /// The preview binary's `hotkeys-recording` state arms a recorder on the first frame.
     preview_recording: bool,
 }
@@ -212,11 +245,53 @@ impl HotkeysTab {
                 cx,
             );
         }
+        let defs = definitions();
+        let def_by_id: HashMap<String, usize> = defs
+            .iter()
+            .enumerate()
+            .map(|(idx, def)| (def.id.clone(), idx))
+            .collect();
+        let sections_meta: HashMap<String, HotkeySectionMeta> = settings_catalog()
+            .module_value(
+                super::super::catalog::module::SETTINGS_TYPES,
+                "HOTKEY_SETTINGS_SECTIONS",
+            )
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|section| {
+                let id = section.get("id")?.as_str()?.to_string();
+                let terminal = section
+                    .get("terminal")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let ids = section
+                    .get("ids")?
+                    .as_array()?
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect();
+                Some((id, HotkeySectionMeta { terminal, ids }))
+            })
+            .collect();
+        let default_table = settings_catalog()
+            .module_value(HOTKEYS_MODULE, "DEFAULT_GHOSTEX_HOTKEYS")
+            .cloned()
+            .unwrap_or_default();
+        let cached_normal_defaults = normalize_hotkeys(&default_table, &defs)
+            .into_iter()
+            .filter(|(id, _)| ghostex_settings_catalog::hotkey_has_normal_binding(id))
+            .collect();
         Self {
             store,
             fields: FieldStates::default(),
             recorder: HotkeyRecorder::default(),
-            definitions: definitions(),
+            definitions: defs,
+            def_by_id,
+            sections_meta,
+            cached_normal_defaults,
+            section_row_heights: HashMap::new(),
             preview_recording,
         }
     }
@@ -232,14 +307,7 @@ impl HotkeysTab {
     /// The normal defaults on this platform (`normalizeghostexHotkeySettings(DEFAULT_GHOSTEX_HOTKEYS)`):
     /// the macOS defaults, moved to the Windows/Linux chord where an action has one.
     fn normal_defaults(&self) -> Vec<(String, String)> {
-        let default_table = settings_catalog()
-            .module_value(HOTKEYS_MODULE, "DEFAULT_GHOSTEX_HOTKEYS")
-            .cloned()
-            .unwrap_or_default();
-        normalize_hotkeys(&default_table, &self.definitions)
-            .into_iter()
-            .filter(|(id, _)| ghostex_settings_catalog::hotkey_has_normal_binding(id))
-            .collect()
+        self.cached_normal_defaults.clone()
     }
 
     /// The normal chords the user changed from their default (`""` for a cleared one). `hotkeys`
@@ -398,6 +466,230 @@ impl HotkeysTab {
             cx,
         )
     }
+    fn render_row_spec(
+        &mut self,
+        p: &SettingsPalette,
+        spec: &HotkeyRowSpec,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        match spec {
+            HotkeyRowSpec::ExpandCollapsed => self.toggle(
+                "expandCollapsedProjectsOnJump",
+                "Expand Collapsed Projects on Jump",
+                "Reveal a collapsed project row before focusing it from Jump to Project hotkeys.",
+                false,
+                cx,
+            ),
+            HotkeyRowSpec::SkipSleeping => self.skip_sleeping_row(true, cx),
+            HotkeyRowSpec::Hotkey {
+                def_idx,
+                row_id,
+                value,
+                original,
+                duplicate,
+                terminal_section,
+            } => {
+                let definition = &self.definitions[*def_idx];
+                let id = definition.id.clone();
+                let title = definition.title.clone();
+                let description = definition.description.clone();
+                let recorder = hotkey_recorder_field(
+                    self,
+                    p,
+                    row_id.clone(),
+                    value,
+                    original,
+                    *duplicate,
+                    cx,
+                );
+                let control = div()
+                    .w(px(CONTROL_LANE_WIDTH))
+                    .max_w_full()
+                    .child(recorder)
+                    .into_any_element();
+                // CDXC:VoiceMode 2026-11-05 DECISION: User (Q1271): when macOS already uses
+                // Ctrl+Option+Space to switch input sources, Hotkeys says so under Dictate and
+                // offers Option+Ctrl+D. Since 2026-12-09 that is a warning card inside Dictate's
+                // row (fields/row_card.rs), folded into the row's yellow i once dismissed.
+                let input_source_conflict = id == "toggleDictation"
+                    && !*terminal_section
+                    && value.trim().eq_ignore_ascii_case("ctrl+alt+space")
+                    && super::voice_dictate::input_source_conflict(&self.store, cx);
+                let folded =
+                    input_source_conflict && row_card_folded(&self.store, INPUT_SOURCE_CARD, cx);
+                let mut row_spec = RowSpec::new(title).description(description);
+                if folded {
+                    row_spec = row_spec.issue_opens(
+                        INPUT_SOURCE_TITLE,
+                        row_card_reopen(&self.store, INPUT_SOURCE_CARD),
+                    );
+                }
+                let row = setting_row(p, format!("hotkey-row-{row_id}"), row_spec, None, control, cx);
+                let card = (input_source_conflict && !folded).then(|| {
+                    let fallback = super::super::fields::format_hotkey_label("ctrl+alt+d");
+                    row_card(
+                        "hotkeys-dictate-input-source",
+                        RowCardTone::Warning,
+                        INPUT_SOURCE_TITLE,
+                    )
+                    .body(format!(
+                        "macOS uses {} to switch input sources, so Dictate never gets it. Use {fallback} instead, or turn off the input source shortcut in System Settings > Keyboard > Keyboard Shortcuts > Input Sources.",
+                        super::super::fields::format_hotkey_label("ctrl+alt+space"),
+                    ))
+                    .action(NoticeAction::primary(
+                        format!("Use {fallback}"),
+                        bind_press(cx, |page: &mut Self, _window, cx| {
+                            page.hotkey_recorded("toggleDictation", "ctrl+alt+d".to_string(), cx);
+                        }),
+                    ))
+                    .action(row_card_dismiss(&self.store, INPUT_SOURCE_CARD, cx))
+                    .render(p)
+                });
+                with_row_card(row, card)
+            }
+        }
+    }
+
+    fn render_virtual_hotkey_section(
+        &mut self,
+        p: &SettingsPalette,
+        section_id: &str,
+        title: String,
+        items: Vec<HotkeyRowSpec>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let hairline = hsla(p.hairline);
+        let cache = self
+            .section_row_heights
+            .entry(section_id.to_string())
+            .or_default()
+            .clone();
+        let estimated_total: f32 = {
+            let c = cache.borrow();
+            if c.heights.len() == items.len() {
+                c.heights.iter().sum()
+            } else {
+                items.len() as f32 * (ROW_MIN_HEIGHT + 12.0)
+            }
+        };
+        let items = Rc::new(items);
+        let p_copy = *p;
+        let view = cx.entity();
+        let virtual_body = gpui::canvas(
+            move |bounds, window, cx| {
+                let width = f32::from(bounds.size.width);
+                if width <= 0.0 || items.is_empty() {
+                    return Vec::new();
+                }
+                let needs_measure = {
+                    let c = cache.borrow();
+                    c.heights.len() != items.len() || (c.width - width).abs() > 0.5
+                };
+                if needs_measure {
+                    let mut measured = Vec::with_capacity(items.len());
+                    for (index, spec) in items.iter().enumerate() {
+                        let mut el = view.update(cx, |this, cx| {
+                            div()
+                                .w_full()
+                                .when(index > 0, |this| this.border_t_1().border_color(hairline))
+                                .child(this.render_row_spec(&p_copy, spec, cx))
+                                .into_any_element()
+                        });
+                        let sz = el.layout_as_root(
+                            size(AvailableSpace::Definite(bounds.size.width), AvailableSpace::MinContent),
+                            window,
+                            cx,
+                        );
+                        measured.push(f32::from(sz.height).max(ROW_MIN_HEIGHT));
+                    }
+                    let measured_total: f32 = measured.iter().sum();
+                    {
+                        let mut c = cache.borrow_mut();
+                        c.width = width;
+                        c.heights = measured;
+                    }
+                    if (measured_total - estimated_total).abs() > 0.5 {
+                        window.refresh();
+                    }
+                }
+                let (tops, heights) = {
+                    let c = cache.borrow();
+                    let mut tops = Vec::with_capacity(c.heights.len());
+                    let mut y = 0.0f32;
+                    for h in &c.heights {
+                        tops.push(y);
+                        y += *h;
+                    }
+                    (tops, c.heights.clone())
+                };
+                let mask = window.content_mask().bounds.intersect(&bounds);
+                if mask.size.width <= px(0.0) || mask.size.height <= px(0.0) {
+                    return Vec::new();
+                }
+                let mask_top = f32::from(mask.top() - bounds.top());
+                let mask_bottom = f32::from(mask.bottom() - bounds.top());
+                let first = tops
+                    .partition_point(|top| *top <= mask_top)
+                    .saturating_sub(1);
+                let end = tops.partition_point(|top| *top < mask_bottom);
+                let mut built = Vec::with_capacity(end.saturating_sub(first));
+                let mut height_changed = false;
+                for index in first..end {
+                    let mut el = view.update(cx, |this, cx| {
+                        div()
+                            .w_full()
+                            .when(index > 0, |this| this.border_t_1().border_color(hairline))
+                            .child(this.render_row_spec(&p_copy, &items[index], cx))
+                            .into_any_element()
+                    });
+                    let sz = el.layout_as_root(
+                        size(
+                            AvailableSpace::Definite(bounds.size.width),
+                            AvailableSpace::MinContent,
+                        ),
+                        window,
+                        cx,
+                    );
+                    let h = f32::from(sz.height).max(ROW_MIN_HEIGHT);
+                    if (h - heights[index]).abs() > 0.5 {
+                        cache.borrow_mut().heights[index] = h;
+                        height_changed = true;
+                    }
+                    el.prepaint_at(bounds.origin + point(px(0.0), px(tops[index])), window, cx);
+                    built.push(el);
+                }
+                if height_changed {
+                    window.refresh();
+                }
+                built
+            },
+            |_, rows, window, cx| {
+                for mut row in rows {
+                    row.paint(window, cx);
+                }
+            },
+        )
+        .w_full()
+        .h(px(estimated_total))
+        .flex_shrink_0();
+        let heading = (!title.is_empty())
+            .then(|| settings_section_heading(p, title, None, None));
+        v_flex()
+            .w_full()
+            .gap(px(12.0))
+            .children(heading)
+            .child(
+                v_flex()
+                    .w_full()
+                    .rounded(px(MODAL_RADIUS_SECTION))
+                    .border_1()
+                    .border_color(hairline)
+                    .bg(hsla(p.raised))
+                    .overflow_hidden()
+                    .child(virtual_body),
+            )
+            .into_any_element()
+    }
 }
 
 impl Render for HotkeysTab {
@@ -424,42 +716,23 @@ impl Render for HotkeysTab {
                     Some(values.bool(key))
                 })
         });
-        let hotkeys = self.current_hotkeys(cx);
+        let hotkeys: HashMap<String, String> = self.current_hotkeys(cx).into_iter().collect();
         let defaults = self.normal_defaults();
-        let duplicates = duplicate_ids(&hotkeys);
+        let defaults_map: HashMap<String, String> = defaults.iter().cloned().collect();
+        let duplicates: HashSet<String> = {
+            let list: Vec<(String, String)> =
+                hotkeys.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+            duplicate_ids(&list).into_iter().collect()
+        };
         // CDXC:Hotkeys 2026-10-27 WHY:
         // The Terminal focused rows are a second table: conflicts are found within each section only, because the same keys may be set in both (one applies in a terminal, the other everywhere else).
-        let terminal_hotkeys_now = self.current_terminal_hotkeys(cx);
-        let terminal_defaults = self.terminal_fallbacks(cx);
-        let terminal_duplicates = duplicate_ids(&terminal_hotkeys_now);
-        let sections_json = settings_catalog()
-            .module_value(
-                super::super::catalog::module::SETTINGS_TYPES,
-                "HOTKEY_SETTINGS_SECTIONS",
-            )
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        let terminal_section_ids: Vec<String> = sections_json
-            .iter()
-            .filter(|section| section.get("terminal").and_then(Value::as_bool) == Some(true))
-            .filter_map(|section| section.get("id")?.as_str().map(str::to_string))
-            .collect();
-        let section_ids: HashMap<String, Vec<String>> = sections_json
-            .iter()
-            .filter_map(|section| {
-                Some((
-                    section.get("id")?.as_str()?.to_string(),
-                    section
-                        .get("ids")?
-                        .as_array()?
-                        .iter()
-                        .filter_map(Value::as_str)
-                        .map(str::to_string)
-                        .collect(),
-                ))
-            })
-            .collect();
+        let terminal_hotkeys_vec = self.current_terminal_hotkeys(cx);
+        let terminal_duplicates: HashSet<String> =
+            duplicate_ids(&terminal_hotkeys_vec).into_iter().collect();
+        let terminal_hotkeys_now: HashMap<String, String> =
+            terminal_hotkeys_vec.into_iter().collect();
+        let terminal_defaults: HashMap<String, String> =
+            self.terminal_fallbacks(cx).into_iter().collect();
         let mut blocks: Vec<PageBlock> = Vec::new();
         let mut any_visible = false;
         for (section_id, title, result) in &searches {
@@ -467,21 +740,10 @@ impl Render for HotkeysTab {
                 continue;
             }
             any_visible = true;
-            let mut rows: Vec<AnyElement> = Vec::new();
-            if searching
-                && section_id == "projects"
-                && !hidden_flags.contains(&"expandCollapsedProjectsOnJump")
-                && should_show_setting(result, "expandCollapsedProjectsOnJump", None)
-            {
-                rows.push(self.toggle(
-                        "expandCollapsedProjectsOnJump",
-                        "Expand Collapsed Projects on Jump",
-                        "Reveal a collapsed project row before focusing it from Jump to Project hotkeys.",
-                        false,
-                        cx,
-                    ));
-            }
-            let terminal_section = terminal_section_ids.contains(section_id);
+            let Some(meta) = self.sections_meta.get(section_id) else {
+                continue;
+            };
+            let terminal_section = meta.terminal;
             let (section_hotkeys, section_defaults, section_duplicates) = if terminal_section {
                 (
                     &terminal_hotkeys_now,
@@ -489,89 +751,42 @@ impl Render for HotkeysTab {
                     &terminal_duplicates,
                 )
             } else {
-                (&hotkeys, &defaults, &duplicates)
+                (&hotkeys, &defaults_map, &duplicates)
             };
-            for id in section_ids.get(section_id).into_iter().flatten() {
-                let Some(definition) = self
-                    .definitions
-                    .iter()
-                    .find(|definition| definition.id == *id)
-                else {
+            let mut specs: Vec<HotkeyRowSpec> = Vec::new();
+            if searching
+                && section_id == "projects"
+                && !hidden_flags.contains(&"expandCollapsedProjectsOnJump")
+                && should_show_setting(result, "expandCollapsedProjectsOnJump", None)
+            {
+                specs.push(HotkeyRowSpec::ExpandCollapsed);
+            }
+            for id in &meta.ids {
+                let Some(&def_idx) = self.def_by_id.get(id) else {
                     continue;
                 };
+                let definition = &self.definitions[def_idx];
                 if !should_show_setting(result, &definition.id, None) {
                     continue;
                 }
                 let value = section_hotkeys
-                    .iter()
-                    .find(|(hotkey_id, _)| hotkey_id == id)
-                    .map(|(_, chord)| chord.clone())
+                    .get(id)
+                    .cloned()
                     .unwrap_or_else(|| definition.default_key.clone());
-                let original = section_defaults
-                    .iter()
-                    .find(|(hotkey_id, _)| hotkey_id == id)
-                    .map(|(_, chord)| chord.clone())
-                    .unwrap_or_default();
-                let (title, description) =
-                    (definition.title.clone(), definition.description.clone());
+                let original = section_defaults.get(id).cloned().unwrap_or_default();
                 let row_id = if terminal_section {
                     format!("{TERMINAL_ROW_PREFIX}{id}")
                 } else {
                     id.clone()
                 };
-                let recorder = hotkey_recorder_field(
-                    self,
-                    &p,
-                    row_id.clone(),
-                    &value,
-                    &original,
-                    section_duplicates.contains(id),
-                    cx,
-                );
-                let control = div()
-                    .w(px(CONTROL_LANE_WIDTH))
-                    .max_w_full()
-                    .child(recorder)
-                    .into_any_element();
-                // CDXC:VoiceMode 2026-11-05 DECISION: User (Q1271): when macOS already uses
-                // Ctrl+Option+Space to switch input sources, Hotkeys says so under Dictate and
-                // offers Option+Ctrl+D. Since 2026-12-09 that is a warning card inside Dictate's
-                // row (fields/row_card.rs), folded into the row's yellow i once dismissed.
-                let input_source_conflict = id == "toggleDictation"
-                    && !terminal_section
-                    && value.trim().eq_ignore_ascii_case("ctrl+alt+space")
-                    && super::voice_dictate::input_source_conflict(&self.store, cx);
-                let folded =
-                    input_source_conflict && row_card_folded(&self.store, INPUT_SOURCE_CARD, cx);
-                let mut spec = RowSpec::new(title).description(description);
-                if folded {
-                    spec = spec.issue_opens(
-                        INPUT_SOURCE_TITLE,
-                        row_card_reopen(&self.store, INPUT_SOURCE_CARD),
-                    );
-                }
-                let row = setting_row(&p, format!("hotkey-row-{row_id}"), spec, None, control, cx);
-                let card = (input_source_conflict && !folded).then(|| {
-                    let fallback = super::super::fields::format_hotkey_label("ctrl+alt+d");
-                    row_card(
-                        "hotkeys-dictate-input-source",
-                        RowCardTone::Warning,
-                        INPUT_SOURCE_TITLE,
-                    )
-                    .body(format!(
-                        "macOS uses {} to switch input sources, so Dictate never gets it. Use {fallback} instead, or turn off the input source shortcut in System Settings > Keyboard > Keyboard Shortcuts > Input Sources.",
-                        super::super::fields::format_hotkey_label("ctrl+alt+space"),
-                    ))
-                    .action(NoticeAction::primary(
-                        format!("Use {fallback}"),
-                        bind_press(cx, |page: &mut Self, _window, cx| {
-                            page.hotkey_recorded("toggleDictation", "ctrl+alt+d".to_string(), cx);
-                        }),
-                    ))
-                    .action(row_card_dismiss(&self.store, INPUT_SOURCE_CARD, cx))
-                    .render(&p)
+                specs.push(HotkeyRowSpec::Hotkey {
+                    def_idx,
+                    row_id,
+                    value,
+                    original,
+                    duplicate: section_duplicates.contains(id),
+                    terminal_section,
                 });
-                rows.push(with_row_card(row, card));
                 if id == "focusNextSession"
                     && searching
                     && !terminal_section
@@ -587,13 +802,26 @@ impl Render for HotkeysTab {
                             )
                         })
                 {
-                    rows.push(self.skip_sleeping_row(true, cx));
+                    specs.push(HotkeyRowSpec::SkipSleeping);
                 }
             }
-            blocks.extend(
-                settings_section(&p, title.clone(), None, None, rows)
-                    .map(|section| PageBlock::section(section_id.clone(), section)),
-            );
+            if specs.is_empty() {
+                continue;
+            }
+            if specs.len() > 10 {
+                let section =
+                    self.render_virtual_hotkey_section(&p, section_id, title.clone(), specs, cx);
+                blocks.push(PageBlock::section(section_id.clone(), section));
+            } else {
+                let rows: Vec<AnyElement> = specs
+                    .iter()
+                    .map(|spec| self.render_row_spec(&p, spec, cx))
+                    .collect();
+                blocks.extend(
+                    settings_section(&p, title.clone(), None, None, rows)
+                        .map(|section| PageBlock::section(section_id.clone(), section)),
+                );
+            }
         }
         if !searching {
             let rows = vec![

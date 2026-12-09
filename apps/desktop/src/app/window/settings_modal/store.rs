@@ -69,6 +69,11 @@ pub(crate) struct SectionTracker {
     pub(crate) smooth: Option<SmoothScroll>,
     /// The remembered scroll position still being restored.
     pub(crate) restoring: Option<ScrollRestore>,
+    /// Measured block heights from the last layout at `block_width` and `content_epoch`, used by
+    /// `settings_page` to skip offscreen section subtrees while scrolling.
+    pub(crate) block_heights: Vec<f32>,
+    pub(crate) block_width: f32,
+    pub(crate) content_epoch: u64,
 }
 
 /// How long a page may take to grow tall enough for its remembered scroll position.
@@ -353,6 +358,9 @@ pub(crate) struct SettingsStore {
     /// The Extensions page's open tab (`extensionsTab` in `settingsModalNavigation`; ids from
     /// tabs/extensions/page_tabs.rs), reopened next time (User, Q2044).
     extensions_tab: String,
+    /// Bumped whenever page content may have changed (never on scroll-only updates), so
+    /// `settings_page` knows when cached offscreen section heights must be remeasured.
+    content_epoch: u64,
 }
 
 impl EventEmitter<SettingsStoreEvent> for SettingsStore {}
@@ -407,6 +415,7 @@ impl SettingsStore {
             dismissed_row_cards: Vec::new(),
             reopened_row_cards: Vec::new(),
             extensions_tab: String::new(),
+            content_epoch: 0,
         };
         store.picked_machine = store.request.initial_machine_id.clone();
         // The retired `windowsLinkNoticeCollapsed` (one fold for every machine) is not read, and
@@ -461,6 +470,15 @@ impl SettingsStore {
         store.refresh_search();
         REMEMBERED_TAB.with(|tab| tab.set(Some(store.active_tab)));
         store
+    }
+
+    pub(crate) fn content_epoch(&self) -> u64 {
+        self.content_epoch
+    }
+
+    fn notify_content(&mut self, cx: &mut Context<Self>) {
+        self.content_epoch = self.content_epoch.wrapping_add(1);
+        cx.notify();
     }
 
     // ---- settings values -------------------------------------------------------------------
@@ -545,7 +563,7 @@ impl SettingsStore {
             SettingsModalCommand::PreviewAppearance((next != system_light).then_some(next)),
             cx,
         );
-        cx.notify();
+        self.notify_content(cx);
     }
 
     /// Back to the setup the computer shows, and the app back to what the computer asks for:
@@ -642,7 +660,7 @@ impl SettingsStore {
         self.setup_view_cache.borrow_mut().take();
         self.pending_patch_task = None;
         self.refresh_search();
-        cx.notify();
+        self.notify_content(cx);
         if patch.is_empty() {
             return;
         }
@@ -669,7 +687,7 @@ impl SettingsStore {
         self.pending_patch
             .get_or_insert_with(Map::new)
             .insert(key.to_string(), value);
-        cx.notify();
+        self.notify_content(cx);
         self.pending_patch_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(NUMERIC_SETTINGS_DEBOUNCE)
@@ -707,7 +725,7 @@ impl SettingsStore {
         self.pending_patch = None;
         self.pending_patch_task = None;
         self.refresh_search();
-        cx.notify();
+        self.notify_content(cx);
         (self.host)(
             SettingsModalCommand::SaveSettings {
                 settings,
@@ -725,7 +743,7 @@ impl SettingsStore {
             self.setup_view_cache.borrow_mut().take();
         }
         self.refresh_search();
-        cx.notify();
+        self.notify_content(cx);
     }
 
     /// `resetSetting(key)`: back to `DEFAULT_ghostex_SETTINGS[key]`.
@@ -794,14 +812,14 @@ impl SettingsStore {
         }
         self.sidebar_state = message;
         self.refresh_search();
-        cx.notify();
+        self.notify_content(cx);
     }
 
     /// The palette of a new appearance or theme (after a save anywhere, or the system appearance
     /// flipping under the System theme): the open window repaints in it.
     pub(crate) fn receive_palette(&mut self, palette: SettingsPalette, cx: &mut Context<Self>) {
         self.palette = palette;
-        cx.notify();
+        self.notify_content(cx);
     }
 
     /// A transient `sidebarState` payload or a modal message for this modal.
@@ -832,7 +850,7 @@ impl SettingsStore {
             }
             // Its own event kind, so a page waiting for the full answer keeps waiting.
             cx.emit(SettingsStoreEvent::HostPayload(format!("{kind}:partial")));
-            cx.notify();
+            self.notify_content(cx);
             return;
         }
         if kind == "settingsSyncChanged" {
@@ -848,7 +866,7 @@ impl SettingsStore {
             self.refresh_search();
         }
         cx.emit(SettingsStoreEvent::HostPayload(kind));
-        cx.notify();
+        self.notify_content(cx);
     }
 
     /// The answers the React modal applied at the modal level (use-app-icon-settings.ts (deleted 2026-10-01)), whatever
@@ -931,7 +949,7 @@ impl SettingsStore {
     ) {
         if self.picked_machine != machine_id {
             self.picked_machine = machine_id;
-            cx.notify();
+            self.notify_content(cx);
         }
     }
 
@@ -974,7 +992,7 @@ impl SettingsStore {
         }
         self.search_query = query;
         self.refresh_search();
-        cx.notify();
+        self.notify_content(cx);
     }
 
     fn refresh_search(&mut self) {
@@ -1238,7 +1256,7 @@ impl SettingsStore {
         REMEMBERED_TAB.with(|remembered| remembered.set(Some(tab)));
         self.active_tab = tab;
         self.persist_navigation(cx);
-        cx.notify();
+        self.notify_content(cx);
     }
 
     /// The page's scroll container handle.
@@ -1385,7 +1403,7 @@ impl SettingsStore {
     pub(crate) fn toggle_advanced_fold(&mut self, tab: SettingsTabId, cx: &mut Context<Self>) {
         let open = !self.advanced_fold_open(tab);
         self.advanced_folds.insert(tab, open);
-        cx.notify();
+        self.notify_content(cx);
     }
 
     /// Whether page `tab`'s Power User Flags fold is open.
@@ -1402,7 +1420,7 @@ impl SettingsStore {
     pub(crate) fn toggle_power_user_fold(&mut self, tab: SettingsTabId, cx: &mut Context<Self>) {
         let open = !self.power_user_fold_open(tab);
         self.power_user_folds.insert(tab, open);
-        cx.notify();
+        self.notify_content(cx);
     }
 
     /// `getRememberedSettingsModalNavigationState(activeTab, stored)`.
@@ -1482,7 +1500,7 @@ impl SettingsStore {
         }
         self.extensions_tab = id.to_string();
         self.persist_navigation(cx);
-        cx.notify();
+        self.notify_content(cx);
     }
 
     /// Whether the Windows Developer Mode notice was hidden for machine `key`
@@ -1500,7 +1518,7 @@ impl SettingsStore {
         }
         self.windows_link_notice_hidden.push(key.to_string());
         self.persist_navigation(cx);
-        cx.notify();
+        self.notify_content(cx);
     }
 
     /// Whether the warning card `key` shows folded into its row's yellow i: dismissed, and not
@@ -1533,7 +1551,7 @@ impl SettingsStore {
             self.dismissed_row_cards.push(key.to_string());
             self.persist_navigation(cx);
         }
-        cx.notify();
+        self.notify_content(cx);
     }
 
     /// Shows the dismissed warning card `key` again until it is dismissed again (its yellow i).
@@ -1545,7 +1563,7 @@ impl SettingsStore {
         {
             self.reopened_row_cards.push(key.to_string());
         }
-        cx.notify();
+        self.notify_content(cx);
     }
 
     /// The dialogs and forms the last visit left open, for the pages to take back.

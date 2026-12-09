@@ -13,17 +13,18 @@
 //! SEE-ALSO: server/src/audit/ (the log and its check), packages/settings-catalog/src/pages/security.rs (its search rows), apps/desktop/src/app/gx_store/notifications/commands.rs (a security row in the bell opens this page).
 use super::super::catalog::SettingOption;
 use super::super::fields::{
-    ButtonVariant, FieldStates, ListItemStatus, RowCardTone, SettingsPage, open_log_dialog,
-    row_card, settings_button, settings_list_item, settings_list_item_wrapped, settings_log_dialog,
-    settings_log_row, settings_note_row, settings_section, settings_segmented, with_row_card,
+    ButtonVariant, FieldStates, ListItemStatus, LogDialogHandle, RowCardTone, SettingsPage,
+    open_log_dialog, row_card, settings_button, settings_list_item, settings_list_item_wrapped,
+    settings_log_dialog, settings_log_row, settings_note_row, settings_section, settings_segmented,
+    with_row_card,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::PageBlock;
 use super::super::palette::SettingsPalette;
 use super::super::store::{SettingsStore, store_gxserver_rpc};
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Div, Entity, FocusHandle, IntoElement,
-    ParentElement as _, Task, Window, div,
+    AnyElement, App, AppContext as _, Context, Div, Entity, IntoElement, ParentElement as _, Task,
+    Window, div,
 };
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -47,12 +48,12 @@ pub(crate) struct SecurityTab {
     /// The last `/api/securityLog` `check`: whether the chain is intact and how many entries.
     check: Option<Value>,
     /// The newest entries, newest first: read only while the log's dialog is open.
-    entries: Option<Vec<Value>>,
+    entries: Option<std::sync::Arc<Vec<Value>>>,
     error: Option<String>,
     was_active: bool,
     /// The log's dialog while it is open. Plain view state: closed each time Settings opens, and
     /// opened by a deep link to the log (the bell's security rows).
-    log_dialog: Option<FocusHandle>,
+    log_dialog: Option<LogDialogHandle>,
     _refresh: Option<Task<()>>,
 }
 
@@ -181,8 +182,9 @@ impl SecurityTab {
                         Ok(mut answer) => {
                             page.check = answer.get_mut("check").map(Value::take);
                             if limit > 0 {
-                                page.entries =
-                                    Some(answer["entries"].as_array().cloned().unwrap_or_default());
+                                page.entries = Some(std::sync::Arc::new(
+                                    answer["entries"].as_array().cloned().unwrap_or_default(),
+                                ));
                             }
                             page.error = None;
                         }
@@ -328,9 +330,8 @@ impl SecurityTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let focus = self.log_dialog.clone()?;
-        let mut rows: Vec<AnyElement> = Vec::new();
-        if let Some(error) = self.error.clone() {
+        let handle = self.log_dialog.clone()?;
+        let banner = self.error.clone().map(|error| {
             let retry = settings_button(
                 p,
                 "security-retry",
@@ -342,28 +343,42 @@ impl SecurityTab {
                 |page: &mut Self, _window, cx| page.reload(cx),
                 cx,
             );
-            rows.push(settings_list_item(
+            settings_list_item(
                 p,
                 Some(ListItemStatus::Warning),
                 None,
                 "Couldn't read the activity log",
                 Some(div().child(error).into_any_element()),
                 Some(retry),
-            ));
-        }
-        match self.entries.clone() {
-            None if self.error.is_none() => {
-                rows.push(settings_note_row(p, "Reading the activity log\u{2026}"));
-            }
-            None => {}
-            Some(entries) if entries.is_empty() => {
-                rows.push(settings_note_row(p, "Nothing yet. Pairing a phone, Easy Connect changes, sharing a chat and the other sensitive actions show here."));
-            }
-            Some(entries) => {
-                for entry in &entries {
+            )
+        });
+        let entries = self.entries.clone();
+        let count = match &entries {
+            None if banner.is_none() => 1,
+            None => 0,
+            Some(list) if list.is_empty() => 1,
+            Some(list) => list.len(),
+        };
+        let palette = *p;
+        Some(settings_log_dialog(
+            p,
+            "security-log-dialog",
+            &handle,
+            "Activity log",
+            Some(LOG_DESCRIPTION.into()),
+            banner,
+            count,
+            move |index, _window, _cx| match &entries {
+                None => settings_note_row(&palette, "Reading the activity log\u{2026}"),
+                Some(list) if list.is_empty() => settings_note_row(
+                    &palette,
+                    "Nothing yet. Pairing a phone, Easy Connect changes, sharing a chat and the other sensitive actions show here.",
+                ),
+                Some(list) => {
+                    let entry = &list[index];
                     let (_, status) = outcome_words(entry["outcome"].as_str().unwrap_or_default());
-                    rows.push(settings_list_item(
-                        p,
+                    settings_list_item(
+                        &palette,
                         Some(status),
                         None,
                         entry["summary"]
@@ -372,17 +387,9 @@ impl SecurityTab {
                             .to_string(),
                         Some(div().child(entry_detail(entry)).into_any_element()),
                         None,
-                    ));
+                    )
                 }
-            }
-        }
-        Some(settings_log_dialog(
-            p,
-            "security-log-dialog",
-            &focus,
-            "Activity log",
-            Some(LOG_DESCRIPTION.into()),
-            rows,
+            },
             None,
             |page: &mut Self, _window, cx| {
                 page.log_dialog = None;
