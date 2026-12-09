@@ -3,8 +3,8 @@
 //! wait before it until the page has laid itself out. Used for the chat's page card pictures
 //! (`app/visual_page_thumbnails.rs`) and the picture a covered page shows (`capture_viewport`).
 //!
-//! CDXC:CefRuntime 2026-11-02 WHY:
-//! The picture comes from a windowed browser: the floating page window the user opened, or, for a page published since 2026-11-02, a hidden browser made only to picture it (`app/visual_page_background_pictures.rs`, the user's decision is on server/src/visual_pages/thumbnail.rs). Never from a windowless (off-screen rendering) browser, which needs CEF's windowless rendering switched on for every web view; the user rejected that on 2026-10-11. The answers arrive on the observer while CEF's message pump runs, which can be inside a gpui update, so it only fills a channel.
+//! CDXC:CefRuntime 2026-12-09 WHY:
+//! The picture comes from a windowed browser: the floating page window the user opened, or, for a page published since 2026-11-02, a hidden browser made only to picture it (`app/visual_page_background_pictures.rs`, the user's decision is on server/src/visual_pages/thumbnail.rs). The user rejected CEF's windowless rendering on 2026-10-11; on 2026-12-09 they asked for it for chat extension slots only (the decision is quoted in packages/gx-protocol/src/chat_extension.rs), so the runtime now has it switched on and the slots draw through `shell/offscreen/`. Picture-taking keeps using windowed browsers, and every other page stays a windowed child view. The answers arrive on the observer while CEF's message pump runs, which can be inside a gpui update, so it only fills a channel. Supersedes the 2026-11-02 note that windowless rendering stays off.
 use super::*;
 use cef::{
     DevToolsMessageObserver, ImplDevToolsMessageObserver, WrapDevToolsMessageObserver,
