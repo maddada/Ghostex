@@ -839,6 +839,14 @@ pub fn answer_ask(context: &DoorContext<'_>, ask: ServerLinkAsk) -> Result<Value
         }
         *seen = ask.timestamp_ms;
     }
+    // A linked computer has no app to run `paired-device-seen`; its verified ask (a grant renews
+    // every minute) is what shows its row as connected in Settings › Remote (GitHub #1477).
+    if let Err(error) = RemotePairingRepository::new(context.db).touch_device_seen(&device.id) {
+        eprintln!(
+            "[gxserver] server link: couldn't note {} as seen ({error:#})",
+            device.name
+        );
+    }
     let this = crate::connected_computers::this_computer_name();
     match ask.op.as_str() {
         "grant" => {

@@ -94,6 +94,23 @@ pub(crate) fn add(args: &[String]) -> CliResult<()> {
     if parsed.flags.truthy("noWait") {
         return Ok(());
     }
+    // Where the other computer's ask to link back waits: this computer's approvers, by name (a
+    // headless server's paired phone, usually), as `ghostex computer-code` says (GitHub #1477).
+    let link_back_place = call_gxserver_rpc(
+        crate::security::SECURITY_STATUS_ENDPOINT,
+        &json!({}),
+        &parsed.flags,
+    )
+    .ok()
+    .and_then(|status| super::rpc::where_to_approve(&status))
+    .map(|place| {
+        if place.contains("on your phone") {
+            format!("{place} (on the phone, open {here} and look under Approvals)")
+        } else {
+            place
+        }
+    })
+    .unwrap_or_else(|| "in Ghostex or on your phone".to_string());
     println!("Waiting for your approval. Press Ctrl+C to stop following (the link keeps going).");
     let deadline = Instant::now() + FOLLOW_FOR;
     let mut said_linked = false;
@@ -167,10 +184,10 @@ pub(crate) fn add(args: &[String]) -> CliResult<()> {
                     said_reverse = said;
                     if error.is_empty() {
                         println!(
-                            "Now {other} asks to link back. Approve it in Ghostex or on your phone, where it asks \"Let {other} link its agents with {here}?\", only if it shows these words: {reverse_words}"
+                            "Now {other} asks to link back. Approve it {link_back_place}, where it asks \"Let {other} link its agents with {here}?\", only if it shows these words: {reverse_words}"
                         );
                     } else {
-                        println!("{other} couldn't be asked to link back yet ({error}). It is asked again in five minutes.");
+                        println!("{other} couldn't be asked to link back yet ({error}). It is asked again in five minutes; then approve it {link_back_place}.");
                     }
                 }
             }
