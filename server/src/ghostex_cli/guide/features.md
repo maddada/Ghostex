@@ -5732,7 +5732,11 @@ version of the Projects features in Cursor and Claude Code.
   is retried on its own; you get a ping only if it can't be delivered. Statuses never count in the pink number, make a sound or
   send a notification: while the Inbox is folded its header shows them as a small
   gray number of their own (left out first when the bar is short). Open, the
-  header shows only **Inbox**, since each section counts itself. **Catch up**,
+  header shows only **Inbox**, since each section counts itself. While the
+  pointer is over the open Inbox's list (a finger on it on the phone), its pings
+  and statuses keep their places so a click never lands on the wrong one; ones
+  that arrive meanwhile wait behind an **N new** pill over the list's top, and a
+  click on it (or moving the pointer away) shows them. **Catch up**,
   the first row of the open Inbox (and the first item of the header's **⋯** menu
   while it is folded), goes through everything one at a time in one card of a
   fixed size centered over the window (the whole screen on the phone). Beside it a

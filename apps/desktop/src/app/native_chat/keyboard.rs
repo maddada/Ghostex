@@ -790,8 +790,9 @@ impl NativeChatView {
             self.focus_composer_from_hotkey(window, cx);
             return true;
         }
+        // The rows as drawn, held in place while the pointer is over the list (inbox_hold.rs).
+        let rows = self.inbox_rows_shown().0;
         let dock = &self.snapshot["workDock"];
-        let rows: Vec<serde_json::Value> = dock["rows"].as_array().cloned().unwrap_or_default();
         if rows.is_empty() {
             self.board.inbox_focus = None;
             cx.notify();
@@ -832,8 +833,9 @@ impl NativeChatView {
         let Some(current) = self.board.inbox_focus else {
             return false;
         };
+        // The rows as drawn, held in place while the pointer is over the list (inbox_hold.rs).
+        let rows = self.inbox_rows_shown().0;
         let dock = &self.snapshot["workDock"];
-        let rows: Vec<serde_json::Value> = dock["rows"].as_array().cloned().unwrap_or_default();
         let limit = dock["limit"].as_u64().unwrap_or(4) as usize;
         let visible_count = if self.expanded.contains("dock-rows:all") {
             rows.len()

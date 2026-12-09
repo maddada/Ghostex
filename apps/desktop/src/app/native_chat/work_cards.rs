@@ -805,11 +805,13 @@ impl NativeChatView {
             || being_built.is_object()
             || dock["catchUp"].is_object();
         if !has_dock_content && !board.is_object() {
+            self.board.inbox_hold = None;
             return None;
         }
         // An ordinary session's bar stays away until it has an item (the user's "Nothing in
         // progress" bar is a coordinator's).
         if !has_dock_content && board["own"] == true && board["empty"] == true {
+            self.board.inbox_hold = None;
             return None;
         }
         let long_draft = self
@@ -820,6 +822,7 @@ impl NativeChatView {
         // nowhere else (gx-chat-core extras/dock_approvals.rs).
         let stays = rows.iter().any(|row| row["stays"] == true);
         if !stays && (long_draft || (self.board.open && self.board.docked)) {
+            self.board.inbox_hold = None;
             return None;
         }
         let s = p.scale;
@@ -870,7 +873,15 @@ impl NativeChatView {
                 surface.track_focus(handle)
             })
             .child(header);
+        if !open && motion.is_none() {
+            // No list under the pointer: nothing to hold (inbox_hold.rs).
+            self.board.inbox_hold = None;
+        }
         if open || motion.is_some() {
+            // While the pointer is over the list its rows hold their places, and the ones that
+            // arrive wait behind the "N new" pill (inbox_hold.rs).
+            let (rows, waiting_rows) = self.inbox_rows_shown();
+            let (statuses, waiting_statuses) = self.inbox_statuses_shown(&statuses);
             let limit = dock["limit"].as_u64().unwrap_or(4) as usize;
             let hidden = rows.len().saturating_sub(limit);
             let all = hidden > 0 && self.expanded.contains(DOCK_ALL_ROWS);
@@ -1029,11 +1040,21 @@ impl NativeChatView {
                 let parts = self.work_dock_recent(&recent, above, p, cx);
                 list = list.child(self.dock_sticky(parts, p));
             }
+            let held = div()
+                .id("work-dock-list-hold")
+                .relative()
+                .w_full()
+                .min_w_0()
+                .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                    this.hold_inbox(*hovered, cx);
+                }))
+                .child(list)
+                .children(self.inbox_new_pill(waiting_rows + waiting_statuses, p, cx));
             surface = surface.child(self.disclosure_body_motion(
                 DOCK_MOTION_KEY,
                 motion,
                 0.0,
-                list.into_any_element(),
+                held.into_any_element(),
             ));
         }
         // Catch up's card or its ask strip, over the chat above the card, open or folded

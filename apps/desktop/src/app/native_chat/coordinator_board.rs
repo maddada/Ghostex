@@ -662,6 +662,8 @@ pub(crate) struct CoordinatorBoardView {
     pub(super) inbox_focus: Option<usize>,
     /// Focus handle for the Session Inbox keyboard triage mode.
     pub(super) inbox_focus_handle: Option<gpui::FocusHandle>,
+    /// The Inbox rows held in place while the pointer is over its list (inbox_hold.rs).
+    pub(super) inbox_hold: Option<super::inbox_hold::InboxHold>,
     /// Which Inbox header count chip the pointer is currently over, so hovering a chip never lights
     /// up the collapse bar behind it (Q4680).
     pub(super) dock_count_hovered: Option<&'static str>,
