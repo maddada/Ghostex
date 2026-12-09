@@ -7,7 +7,11 @@
 //! User, of the Being built row: "when i click here please expand this area don't open the pop up for me like this". The row folds open in place like Statuses, Snoozed and Recent (chevron turns, the pages show under it, a click again folds it) instead of opening a list over the chat; the floating list is gone. The fold follows the core's `open`, which the phone reads as its sheet.
 //! SEE-ALSO: server/src/coordinators/coming_pages.rs (the pages and the user's first decision), apps/mobile/app/src/chat/native/cards/BeingBuilt.tsx (the phone's sheet).
 
-use super::work_cards::{DOCK_GAP, DOCK_ROW_PAD_X, dock_group_label, dock_group_line};
+use super::chat_text_look::PROSE_SIZE;
+use super::work_cards::{
+    DOCK_GAP, DOCK_ROW_PAD_X, dock_group_label, dock_group_line, dock_rows_width, dock_text_cut,
+    dock_text_width,
+};
 use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
 use crate::app::native_chat::cursor::ChatCursor as _;
 use gpui::prelude::FluentBuilder as _;
@@ -139,6 +143,23 @@ impl NativeChatView {
     ) -> AnyElement {
         let s = p.scale;
         let indent = px((ICON + DOCK_GAP) * s);
+        // Every line is one line, so the rows keep one height; a cut title or description shows
+        // its whole text on hover (CDXC:Coordinators 2026-12-09 in work_cards.rs `dock_text_cut`).
+        let lines_room = dock_rows_width(self) - 2.0 * DOCK_ROW_PAD_X - ICON - DOCK_GAP;
+        let title = text(entry, "title").to_string();
+        let tag = text(entry, "tag");
+        let age = text(entry, "age");
+        let mut title_room = lines_room;
+        if !tag.is_empty() {
+            title_room -= 6.0 + 14.0 + dock_text_width(&tag, 11.0, p, cx);
+        }
+        if entry["stateShown"] != false {
+            title_room -= DOCK_GAP + dock_text_width(&text(entry, "stateLabel"), 13.0, p, cx);
+        }
+        if !age.is_empty() || !text(entry, "agent").is_empty() {
+            title_room -= DOCK_GAP + 17.0 + dock_text_width(&age, 12.0, p, cx);
+        }
+        let title_cut = dock_text_cut(&title, PROSE_SIZE, FontWeight::SEMIBOLD, title_room, p, cx);
         let top = div()
             .w_full()
             .min_w_0()
@@ -168,11 +189,18 @@ impl NativeChatView {
                     .gap(px(6.0 * s))
                     .child(
                         div()
+                            .id(("being-built-title", index))
                             .min_w_0()
                             .truncate()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(p.foreground)
-                            .child(text(entry, "title").to_string()),
+                            .child(title.clone())
+                            .when(title_cut, |line| {
+                                line.tooltip(move |window, cx| {
+                                    gpui_component::tooltip::Tooltip::new(title.clone())
+                                        .build(window, cx)
+                                })
+                            }),
                     )
                     // A coming Live page's "Page" tag (core `tag`), so it reads apart from tasks.
                     .when(!text(entry, "tag").is_empty(), |title| {
@@ -205,7 +233,6 @@ impl NativeChatView {
         // The agent's icon and the short age at the title line's end; the thread's name, the
         // full "asked 33m ago" and why a page stopped are in its tooltip (core `ageTooltip`).
         let agent = text(entry, "agent");
-        let age = text(entry, "age");
         let agent_icon = crate::app::helpers::workspace_tab_agent_icon_path(&agent);
         let top = top.when(!age.is_empty() || agent_icon.is_some(), |top| {
             let tooltip = text(entry, "ageTooltip").to_string();
@@ -256,16 +283,27 @@ impl NativeChatView {
             .rounded(px(8.0 * s))
             .child(top)
             .when(!ask.is_empty(), |column| {
+                let ask_cut = dock_text_cut(&ask, 13.0, FontWeight::NORMAL, lines_room, p, cx);
+                let full = ask.clone();
                 column.child(
                     div()
+                        .id(("being-built-ask", index))
                         .pl(indent)
+                        .min_w_0()
+                        .truncate()
                         .text_size(px(13.0 * s))
                         .text_color(if waiting {
                             waiting_pink(p)
                         } else {
                             p.card_muted
                         })
-                        .child(ask.to_string()),
+                        .child(ask.to_string())
+                        .when(ask_cut, |line| {
+                            line.tooltip(move |window, cx| {
+                                gpui_component::tooltip::Tooltip::new(full.clone())
+                                    .build(window, cx)
+                            })
+                        }),
                 )
             })
             .when(open.is_object(), |row| {

@@ -456,6 +456,35 @@ pub(super) fn dock_text_width(label: &str, size: f32, p: &ChatAppearance, cx: &g
         / p.scale
 }
 
+/// The dock's rows' width (unscaled) at its last paint, or a guess before the first.
+pub(super) fn dock_rows_width(view: &NativeChatView) -> f32 {
+    (match view.board.dock_width.get() {
+        width if width > 0.0 => width,
+        _ => DOCK_ROW_WIDTH_GUESS,
+    }) - 2.0 * DOCK_LIST_PAD
+}
+
+/// Whether `label`, drawn on one line at `size` and `weight`, is cut with an ellipsis in `room`
+/// (unscaled): such a line shows its whole text in a tooltip, one that fits shows none.
+///
+/// CDXC:Coordinators 2026-12-09 DECISION:
+/// User, of the Inbox's In progress rows: "max 1 line for description here please for each so
+/// they all have same height. make hovering on the description show the full thing in a tooltip
+/// if the text is truncated. same for the title if it's truncated". Inbox rows keep every line to
+/// one line, and a cut title or description shows its full text on hover; the phone keeps one
+/// line and shows the rest when the row is opened.
+pub(super) fn dock_text_cut(
+    label: &str,
+    size: f32,
+    weight: gpui::FontWeight,
+    room: f32,
+    p: &ChatAppearance,
+    cx: &gpui::App,
+) -> bool {
+    !label.is_empty()
+        && super::fonts::label_width(label, &p.font, weight, size * p.scale, cx) / p.scale > room
+}
+
 /// One answer button's width (unscaled), as `tone_button` draws it: its label, its 11px sides
 /// and border, an icon (`icon`) or the star or check (`mark`) with their gaps.
 pub(super) fn dock_button_width(

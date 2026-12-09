@@ -10329,8 +10329,9 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   opens a new chat with your agent (in Main Hub on a new computer), ready to
   type in; with no project yet the button is Add a project and Add Project
   opens. Then Ghostex asks "Change how Ghostex looks?" (Yes opens the Theme
-  Editor) and opens a short How Ghostex works page about sessions and chat,
-  coordinators and threads, the Inbox and Live pages. Closing the window
+  Editor) and opens the How Ghostex works page: six real ways to use Ghostex,
+  each a line you can type (like "live page" for a report about everything,
+  or "show me options") with a picture of what comes back. Closing the window
   instead (with no project yet) leaves setup unfinished and opens Add Project;
   it comes back on the next launch only if there is still no project. Reopen
   the setup any time from Quick Access > Commands > Setup.

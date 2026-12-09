@@ -12,7 +12,7 @@
 
 use super::work_cards::{
     DOCK_CHEVRON, DOCK_GAP, DOCK_ROW_PAD_X, DOCK_TRAIL_BUTTON, DOCK_TRAIL_BUTTON_RIGHT,
-    dock_group_label, dock_group_line,
+    dock_group_label, dock_group_line, dock_rows_width, dock_text_cut, dock_text_width,
 };
 use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
 use crate::app::native_chat::cursor::ChatCursor as _;
@@ -188,6 +188,18 @@ impl NativeChatView {
         let thread = text(row, "thread");
         let sent = text(row, "sent");
         let sent_title = text(row, "sentTitle");
+        // One line; a cut title shows its whole text on hover (CDXC:Coordinators 2026-12-09 in
+        // work_cards.rs `dock_text_cut`).
+        let title = text(row, "title");
+        let thread_room = if thread.is_empty() {
+            0.0
+        } else {
+            DOCK_GAP + dock_text_width(&thread, 14.0, p, cx).min(180.0)
+        };
+        let end_room = DOCK_GAP + DOCK_TRAIL_BUTTON.max(dock_text_width(&sent, 14.0, p, cx));
+        let title_room =
+            dock_rows_width(self) - 2.0 * DOCK_ROW_PAD_X - 13.0 - DOCK_GAP - thread_room - end_room;
+        let title_cut = dock_text_cut(&title, 14.0, gpui::FontWeight::NORMAL, title_room, p, cx);
         let hover = gpui::SharedString::from(format!("dock-status-hover:{key}"));
         // The time, and over it the Seen check that takes its place under the pointer, the way a
         // pinged row's ⋯ takes its age's (work_cards.rs `row_age_menu`).
@@ -288,11 +300,17 @@ impl NativeChatView {
             )
             .child(
                 div()
+                    .id(gpui::SharedString::from(format!("dock-status-title:{key}")))
                     .flex_1()
                     .min_w_0()
                     .truncate()
                     .text_color(p.foreground)
-                    .child(text(row, "title")),
+                    .child(title.clone())
+                    .when(title_cut, |line| {
+                        line.tooltip(move |window, cx| {
+                            gpui_component::tooltip::Tooltip::new(title.clone()).build(window, cx)
+                        })
+                    }),
             )
             .when(!thread.is_empty(), |line| {
                 line.child(
