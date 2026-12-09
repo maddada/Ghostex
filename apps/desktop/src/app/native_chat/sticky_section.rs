@@ -1,0 +1,120 @@
+//! A scrolling list's section whose header sticks to the top of the list while its rows scroll
+//! under it, until the section's end pushes it up (CSS `position: sticky`, which GPUI lacks). The
+//! header is the real header moved in prepaint, so its clicks, hover and hitbox move with it, and it
+//! is drawn after the rows so it covers them. The GPUI web build compiles this file too.
+//!
+//! CDXC:Coordinators 2026-12-09 DECISION:
+//! User, of the Inbox's "In progress 5" header: "please make this sticky to the top of inbox when i
+//! scroll in it". Every Inbox section header (Pings, Statuses, In progress, Snoozed, Recent) sticks
+//! on the chat box's fill; the phone's Inbox does the same (WorkCards.tsx).
+
+use gpui::{
+    AnyElement, App, Bounds, Element, GlobalElementId, InspectorElementId, IntoElement, LayoutId,
+    Pixels, ScrollHandle, Window, point, px,
+};
+
+/// `header` over `body`, stuck to the top of the list that `scroll` tracks.
+pub(super) fn sticky_section(
+    header: AnyElement,
+    body: Vec<AnyElement>,
+    scroll: ScrollHandle,
+) -> StickySection {
+    StickySection {
+        header,
+        body,
+        scroll,
+        header_layout: None,
+    }
+}
+
+pub(super) struct StickySection {
+    header: AnyElement,
+    body: Vec<AnyElement>,
+    scroll: ScrollHandle,
+    header_layout: Option<LayoutId>,
+}
+
+impl IntoElement for StickySection {
+    type Element = Self;
+
+    fn into_element(self) -> Self::Element {
+        self
+    }
+}
+
+impl Element for StickySection {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<gpui::ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        let header = self.header.request_layout(window, cx);
+        self.header_layout = Some(header);
+        let mut children = vec![header];
+        children.extend(
+            self.body
+                .iter_mut()
+                .map(|row| row.request_layout(window, cx)),
+        );
+        let mut style = gpui::Style {
+            display: gpui::Display::Flex,
+            flex_direction: gpui::FlexDirection::Column,
+            ..Default::default()
+        };
+        style.size.width = gpui::relative(1.0).into();
+        (window.request_layout(style, children, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _request_layout: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        for row in &mut self.body {
+            row.prepaint(window, cx);
+        }
+        let header_height = self
+            .header_layout
+            .map_or(px(0.0), |id| window.layout_bounds(id).size.height);
+        let room = (bounds.size.height - header_height).max(px(0.0));
+        let lift = (self.scroll.bounds().top() - bounds.top())
+            .max(px(0.0))
+            .min(room);
+        window.with_element_offset(point(px(0.0), lift), |window| {
+            self.header.prepaint(window, cx)
+        });
+    }
+
+    fn paint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        _request_layout: &mut (),
+        _prepaint: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        for row in &mut self.body {
+            row.paint(window, cx);
+        }
+        self.header.paint(window, cx);
+    }
+}

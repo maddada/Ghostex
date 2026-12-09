@@ -130,6 +130,7 @@ mod side_chats;
 mod side_question;
 mod startup_delivery;
 mod status_rows;
+mod sticky_section;
 mod strip_overflow;
 mod subagent_view;
 mod suggestion_card;

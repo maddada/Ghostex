@@ -900,10 +900,9 @@ impl NativeChatView {
             } else {
                 (None, 0.0)
             };
-            if pings.is_object() {
-                list =
-                    list.child(self.work_dock_pings_header(&pings, pings_open, pings_turn, p, cx));
-            }
+            let pings_header = pings
+                .is_object()
+                .then(|| self.work_dock_pings_header(&pings, pings_open, pings_turn, p, cx));
             let pings_shown = !pings.is_object() || pings_open || pings_motion.is_some();
             let mut pings_body = div().w_full().min_w_0().flex().flex_col();
             // Folded and still, the rows are not built at all.
@@ -986,8 +985,8 @@ impl NativeChatView {
             // edge, `dock_group_line`), and a header is as tall as a row, so the headers and rows
             // sit as close as the pings do and opening a group still never moves a header.
             // A group's line stays while its fold is still closing (`dock_fold`).
-            if pings_shown {
-                list = list.child(if pings.is_object() {
+            let pings_body = pings_shown.then(|| {
+                if pings.is_object() {
                     self.disclosure_body_motion(
                         super::inbox_pings::PINGS_MOTION,
                         pings_motion,
@@ -996,26 +995,39 @@ impl NativeChatView {
                     )
                 } else {
                     pings_body.into_any_element()
-                });
+                }
+            });
+            match (pings_header, pings_body) {
+                (Some(header), body) => {
+                    let mut parts = vec![header.into_any_element()];
+                    parts.extend(body);
+                    list = list.child(self.dock_sticky(parts, p));
+                }
+                (None, Some(body)) => list = list.child(body),
+                (None, None) => {}
             }
             // The Pings header sits above the sections under it even while folded.
             let rows_above =
                 pings.is_object() || rows.len().min(if all { rows.len() } else { limit }) > 0;
             // Statuses sit right under the asks (Q645 B), then Being built (Q609 A).
             if statuses.is_object() {
-                list = list.children(self.work_dock_statuses(&statuses, rows_above, p, cx));
+                let parts = self.work_dock_statuses(&statuses, rows_above, p, cx);
+                list = list.child(self.dock_sticky(parts, p));
             }
             let rows_above = rows_above || statuses.is_object();
             if being_built.is_object() {
-                list = list.children(self.work_dock_being_built(&being_built, rows_above, p, cx));
+                let parts = self.work_dock_being_built(&being_built, rows_above, p, cx);
+                list = list.child(self.dock_sticky(parts, p));
             }
             let shown_above = rows_above || being_built.is_object();
             if !snoozed.is_empty() {
-                list = list.children(self.work_dock_snoozed(&snoozed, shown_above, p, cx));
+                let parts = self.work_dock_snoozed(&snoozed, shown_above, p, cx);
+                list = list.child(self.dock_sticky(parts, p));
             }
             if !recent.is_empty() {
                 let above = shown_above || !snoozed.is_empty();
-                list = list.children(self.work_dock_recent(&recent, above, p, cx));
+                let parts = self.work_dock_recent(&recent, above, p, cx);
+                list = list.child(self.dock_sticky(parts, p));
             }
             surface = surface.child(self.disclosure_body_motion(
                 DOCK_MOTION_KEY,
@@ -1057,6 +1069,30 @@ impl NativeChatView {
                 )
                 .into_any_element(),
         )
+    }
+
+    /// An Inbox section (its header first, then its rows) whose header sticks to the top of the
+    /// Inbox's list while its rows scroll, on the chat box's colour made solid so rows don't show through
+    /// (sticky_section.rs). The fill reaches the list's padding on both sides.
+    fn dock_sticky(&self, mut parts: Vec<AnyElement>, p: &ChatAppearance) -> AnyElement {
+        if parts.is_empty() {
+            return div().into_any_element();
+        }
+        let s = p.scale;
+        let header = div()
+            .min_w_0()
+            .mx(px(-DOCK_LIST_PAD * s))
+            .px(px(DOCK_LIST_PAD * s))
+            // The chat box's fill is see-through over an art theme; the stuck header takes it
+            // solid so the rows scrolling under it never show.
+            .bg(gpui::Hsla {
+                a: 1.0,
+                ..p.composer_background
+            })
+            .child(parts.remove(0))
+            .into_any_element();
+        super::sticky_section::sticky_section(header, parts, self.board.dock_scroll.clone())
+            .into_any_element()
     }
 
     /// The dock's Snoozed row under the others (Q4686 A): "Snoozed" and its count badge with a
