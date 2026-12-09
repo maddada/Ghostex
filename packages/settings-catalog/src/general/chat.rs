@@ -13,6 +13,8 @@ pub(crate) fn chat() -> Section {
             row("sessionChatFileEditPreviews", "Show file edit previews", "Show the first seven code lines in each file edit. Turn off to show only the path and change counts."),
             row("chatMessageLayout", "Message layout", "Default puts your messages on the right as bubbles. Left aligned starts every message at the same left edge.").options(CHAT_MESSAGE_LAYOUT_OPTIONS),
             row("chatUserMessageStyle", "Your messages", "How your messages stand out from the agent's: Default keeps the bubble, Band puts them on a soft full-width strip. Band also left-aligns them.").options(CHAT_USER_MESSAGE_STYLE_OPTIONS),
+            // CDXC:SessionChat 2026-12-09 SEE-ALSO: the user's words are in packages/gx-chat-core/src/transcript/chat_look.rs.
+            row("chatAgentReplyBubble", "Agent replies in a bubble", "Show each agent reply in a grey bubble, like your own messages, so replies stand apart from the work around them and from each other."),
             row("chatComposerMatchesTranscriptWidth", "Chat box matches transcript width", "When Transcript width is set to a percentage, the chat box takes the same width instead of its standard width."),
             row("chatMessageSpacing", "Message spacing", "Compact puts messages closer together and keeps a small row under each message for its buttons, which show on hover.").options(CHAT_MESSAGE_SPACING_OPTIONS),
             row("chatQuietViewChats", "Other chats open in Quiet View", "Every other chat opens in Quiet View too: the work between two replies folds into one line you can click open. A chat's own choice in More actions > View comes first."),

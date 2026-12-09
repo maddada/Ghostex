@@ -1,0 +1,5 @@
+{
+  "padding": 12,
+  "lift": { "dark": 0.045, "light": 0.045 },
+  "glassWash": { "dark": 0.07, "light": 0.05 }
+}

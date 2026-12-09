@@ -185,6 +185,12 @@ pub(super) fn chat_settings() -> ChatSettings {
                 // server/src/session_chat_read.rs): the working line stays above the chat box.
                 status_in_transcript: Some(false),
                 spacing: option("chatMessageSpacing"),
+                agent_bubble: Some(
+                    object
+                        .get("chatAgentReplyBubble")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false),
+                ),
             }
         }),
         // Quiet View (gx-chat-core `transcript/quiet_view.rs`), the same way: a web page whose

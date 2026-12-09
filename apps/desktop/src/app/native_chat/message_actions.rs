@@ -83,7 +83,7 @@ impl NativeChatView {
     ///
     /// CDXC:SessionChat 2026-11-10 WHY:
     /// Measured on the user's running app: 6.3% of the main thread's busy time was this check, which every transcript row asked (twice) on every render by scanning `finalIds` and looking the message's id up again for each entry. The ids are kept as a set until the snapshot is replaced; the cache holds the snapshot weakly, so a replaced (or copied-on-write) snapshot always builds a new one.
-    fn is_final_reply(&self, message: &Value) -> bool {
+    pub(super) fn is_final_reply(&self, message: &Value) -> bool {
         let Some(id) = message["id"].as_str() else {
             return false;
         };

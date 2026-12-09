@@ -286,6 +286,18 @@
       "agentWritable": true
     },
     {
+      "key": "chatAgentReplyBubble",
+      "title": "Agent replies in a bubble",
+      "subtitle": "Show each agent reply in a grey bubble, like your own messages, so replies stand apart from the work around them and from each other.",
+      "tab": "chat",
+      "tabTitle": "Chat",
+      "section": "chat",
+      "sectionTitle": "Chat",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true
+    },
+    {
       "key": "chatComposerMatchesTranscriptWidth",
       "title": "Chat box matches transcript width",
       "subtitle": "When Transcript width is set to a percentage, the chat box takes the same width instead of its standard width.",

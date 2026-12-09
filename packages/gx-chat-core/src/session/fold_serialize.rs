@@ -386,6 +386,7 @@ pub(crate) mod tests {
                 agent_work: Some("folded".into()),
                 status_in_transcript: Some(true),
                 spacing: Some("compact".into()),
+                agent_bubble: Some(true),
             }),
             chat_view: Some(
                 [(

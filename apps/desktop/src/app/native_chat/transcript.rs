@@ -964,13 +964,23 @@ impl NativeChatView {
                 let motion = self.disclosure_frame(&key, expanded, cx);
                 let flush = self.is_flush_reply(message);
                 let reply = p.reply_lane();
-                let prose = div().min_w_0().flex_1().child(self.markdown(
+                let words = self.markdown(
                     format!("body:{id}"),
                     body.clone(),
                     &message["markdownReferences"],
                     reply.as_ref().unwrap_or(p),
                     cx,
-                ));
+                );
+                // Agent replies in a bubble: a turn's final reply wears one (agent_reply_bubble.rs).
+                let words = if p.agent_bubble()
+                    && message["role"] == "assistant"
+                    && self.is_final_reply(message)
+                {
+                    p.agent_reply_bubble(words)
+                } else {
+                    words
+                };
+                let prose = div().min_w_0().flex_1().child(words);
                 let heading = div()
                     .flex()
                     .items_start()

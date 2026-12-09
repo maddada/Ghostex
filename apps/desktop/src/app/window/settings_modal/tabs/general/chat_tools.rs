@@ -161,6 +161,7 @@ fn chat_section(
             cx,
         ));
     }
+    rows.extend(page.toggle(g, s, "chatAgentReplyBubble", "Agent replies in a bubble", "Show each agent reply in a grey bubble, like your own messages, so replies stand apart from the work around them and from each other.", false, cx));
     rows.extend(page.toggle(
         g,
         s,

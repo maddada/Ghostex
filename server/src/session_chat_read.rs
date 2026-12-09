@@ -791,6 +791,12 @@ pub(crate) async fn handle_read_session_chat_http(
             // the field draws it there too.
             status_in_transcript: Some(false),
             spacing: look_option("chatMessageSpacing"),
+            agent_bubble: Some(
+                settings
+                    .get("chatAgentReplyBubble")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+            ),
         }),
     );
     // The three Quiet View settings ride every read too, so the phone opens a coordinator's chat in
