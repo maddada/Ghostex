@@ -433,10 +433,29 @@ function validateLocalSource(version, { allowExistingTag, requireExistingTag = f
   if (packageVersion !== version) throw new Error(`package.json is ${packageVersion}; expected ${version}`);
   const changelog = readFileSync(new URL('../CHANGELOG.md', import.meta.url), 'utf8');
   if (!changelog.includes(`## ${version} -`)) throw new Error(`CHANGELOG.md has no ${version} section`);
+  requireFormattedChangelog();
   const tag = run('git', ['ls-remote', '--tags', 'origin', `refs/tags/v${version}`]);
   if (tag && !allowExistingTag) throw new Error(`v${version} already exists`);
   if (requireExistingTag && !tag) throw new Error(`v${version} does not exist; amend requires a public tag`);
   return head;
+}
+
+/*
+ CDXC:Release 2026-12-09 WHY: 12.14.0's CHANGELOG section went out without the blank line oxfmt wants after each ### heading:
+ the Linux typecheck ran before the section was inserted and passed, and only the Mac smoke's typecheck on the release point failed.
+ The release point's CHANGELOG is checked here with the same pinned oxfmt the typecheck uses, so the result never depends on when or where the typecheck ran.
+*/
+function requireFormattedChangelog() {
+  try {
+    run('bun', ['x', 'oxfmt', '--list-different', 'CHANGELOG.md']);
+  } catch (error) {
+    if (error.status === 1) {
+      throw new Error(
+        'CHANGELOG.md is not formatted (oxfmt). Run `bun tooling/format/format-edited-file.mjs CHANGELOG.md`, commit, push and dispatch again.'
+      );
+    }
+    throw error;
+  }
 }
 
 function configuredSecrets() {
