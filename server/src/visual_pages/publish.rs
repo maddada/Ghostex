@@ -266,23 +266,44 @@ fn publish_page_detailed(
         if route_worker_to_coordinator {
             raw_publisher.as_ref().and_then(|caller_key| {
                 let db = crate::storage::open_gxserver_database(&state.paths).ok()?;
-                let thread = crate::coordinators::read_thread(&db, &caller_key.0, &caller_key.1)
-                    .ok()
-                    .flatten()
-                    .filter(|t| !t.is_resolved())?;
-                let coord_key = thread.coordinator_key();
+                let repo =
+                    crate::domain::DomainRepository::new(&db, state.metadata.server_id.as_str());
+                let (coord_key, thread_title) = if let Some(thread) =
+                    crate::coordinators::read_thread(&db, &caller_key.0, &caller_key.1)
+                        .ok()
+                        .flatten()
+                        .filter(|t| !t.is_resolved())
+                {
+                    let coord_key = thread.coordinator_key();
+                    let title = repo
+                        .get_session(&caller_key.0, &caller_key.1)
+                        .ok()
+                        .flatten()
+                        .and_then(|s| s.get("title").and_then(Value::as_str).map(str::to_string))
+                        .filter(|t| !t.trim().is_empty())
+                        .unwrap_or_else(|| caller_key.1.clone());
+                    (coord_key, title)
+                } else {
+                    // Automation runs configured with `reportTo` pointing at a live v2 coordinator
+                    // forward `ghostex show` pages straight onto that coordinator's Inbox (#1459).
+                    let session = repo.get_session(&caller_key.0, &caller_key.1).ok()??;
+                    let target = crate::automations::automation_reports_to_of(&session)?;
+                    if target.project_id == caller_key.0 && target.session_id == caller_key.1 {
+                        return None;
+                    }
+                    crate::automations::live_session_title(
+                        &repo,
+                        &target.project_id,
+                        &target.session_id,
+                    )?;
+                    (
+                        (target.project_id, target.session_id),
+                        format!("Automation: {}", target.automation_name),
+                    )
+                };
                 if !crate::coordinators::is_coordinator_v2(&db, &coord_key) {
                     return None;
                 }
-                let repo =
-                    crate::domain::DomainRepository::new(&db, state.metadata.server_id.as_str());
-                let thread_title = repo
-                    .get_session(&caller_key.0, &caller_key.1)
-                    .ok()
-                    .flatten()
-                    .and_then(|s| s.get("title").and_then(Value::as_str).map(str::to_string))
-                    .filter(|t| !t.trim().is_empty())
-                    .unwrap_or_else(|| caller_key.1.clone());
                 let worker_ref = crate::ids::create_global_session_ref(
                     state.metadata.server_id.as_str(),
                     &caller_key.0,

@@ -8,6 +8,7 @@ mod launch;
 mod precheck;
 mod records;
 mod reminders;
+mod report_to;
 mod routine_tick;
 mod routines_api;
 mod run_results;
@@ -25,6 +26,10 @@ use precheck::run_precheck;
 pub(crate) use precheck::{normalize_precheck, precheck_sentence, CALENDAR_TOOL, MAIL_TOOL};
 use records::*;
 use reminders::*;
+pub(crate) use report_to::{
+    automation_reports_to_of, live_session_title, AUTOMATION_REPORTS_TO_KEY,
+};
+use report_to::*;
 use routine_tick::*;
 pub(crate) use routine_tick::{routine_check_state, ROUTINE_MIN_GAP_MS};
 pub(crate) use routines_api::*;

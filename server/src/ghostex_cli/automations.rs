@@ -146,7 +146,18 @@ fn parse_automation_save(rest: &[String], flags: &Flags) -> CliResult<Value> {
         _ => Map::new(),
     };
     if let Value::String(text) = definition_json {
-        if let Some(definition) = parse_automation_json(&text)? {
+        if let Some(mut definition) = parse_automation_json(&text)? {
+            if let Some(report_to) = flag_json(flags, "reportTo") {
+                if let Some(object) = definition.as_object_mut() {
+                    let parsed_report_to = match report_to {
+                        Value::String(raw) if raw.trim_start().starts_with('{') => {
+                            parse_automation_json(&raw)?.unwrap_or(Value::String(raw))
+                        }
+                        other => other,
+                    };
+                    object.insert("reportTo".to_string(), parsed_report_to);
+                }
+            }
             payload.insert("definition".to_string(), definition);
         }
     }

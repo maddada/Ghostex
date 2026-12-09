@@ -212,12 +212,19 @@ fn is_help_ask_session(session: &Value) -> bool {
 /// server/src/presentation/attention_alerts.rs (`recorded_alert_role`, `insert_attention_alerts`),
 /// server/src/push/events.rs (`announce_feed_row`),
 /// server/src/live_activity/content.rs (`candidate_for`).
+/// Automation run sessions that report to another chat (Ghostex AI, a coordinator, or a chosen
+/// thread) notify the user through that target chat instead of emitting a duplicate alert here.
+fn is_reported_automation_session(session: &Value) -> bool {
+    crate::automations::automation_reports_to_of(session).is_some()
+}
+
 pub(crate) fn is_background_session_for_paths(
     paths: &crate::paths::GxserverPaths,
     repository: &crate::domain::DomainRepository<'_>,
     session: &Value,
 ) -> bool {
     is_help_ask_session(session)
+        || is_reported_automation_session(session)
         || crate::autopilot::is_supervisor_session_for_paths(paths, repository, session)
 }
 
@@ -226,7 +233,9 @@ pub(crate) fn is_background_session(
     repository: &crate::domain::DomainRepository<'_>,
     session: &Value,
 ) -> bool {
-    is_help_ask_session(session) || crate::autopilot::is_supervisor_session(repository, session)
+    is_help_ask_session(session)
+        || is_reported_automation_session(session)
+        || crate::autopilot::is_supervisor_session(repository, session)
 }
 
 /// [`is_background_session`] when the caller already knows whether the session's project is the
@@ -236,6 +245,7 @@ pub(crate) fn is_background_session_in_project(
     session: &Value,
 ) -> bool {
     is_help_ask_session(session)
+        || is_reported_automation_session(session)
         || crate::autopilot::is_supervisor_session_in_project(in_supervisor_project, session)
 }
 

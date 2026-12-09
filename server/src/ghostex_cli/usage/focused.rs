@@ -168,7 +168,7 @@ pub fn automations_usage() -> String {
 Usage:
   gx automations --help
   gx automation-state --path <project-path>
-  gx automation-save --path <project-path> --definition-json '<json>'
+  gx automation-save --path <project-path> --definition-json '<json>' [--report-to <target>]
 
 Commands:
 {commands}
@@ -213,10 +213,22 @@ Model and effort:
   the agent's own. They are checked for the agent when saved. Thread mode runs in a session that
   already exists, which keeps its own model and effort, so thread definitions refuse them.
 
+Report to:
+  reportTo (or --report-to) chooses where findings, errors, and questions go:
+    chief               {{"kind":"chief"}} (Ghostex AI)
+    project             {{"kind":"projectCoordinator"}} (the project's main coordinator)
+    user                {{"kind":"user"}} (just you, in the sidebar)
+    self                pin the calling agent session itself (agent callers only)
+    <session-ref>       {{"kind":"session","projectId":"...","sessionId":"..."}} (specific chat)
+  When omitted on a new automation: agent chats default to themselves (except coordinator worker
+  threads, which default to their parent coordinator unless --report-to self is passed); user saves
+  reuse the last picked kind globally or specific chat per project (first time: project coordinator
+  if open, else user). Omitting reportTo on an update preserves the stored setting.
+
 Definition fields:
-  name, agentId, prompt, enabled, schedule, executionMode, model, effort, plus id, projectIds,
-  createdAt, updatedAt and nextRunAt as automation-state returns them. Any other field is refused
-  with an error naming it, and nothing is saved.
+  name, agentId, prompt, enabled, schedule, executionMode, model, effort, reportTo, plus id,
+  projectIds, createdAt, updatedAt and nextRunAt as automation-state returns them. Any other field
+  is refused with an error naming it, and nothing is saved.
 
 Thread execution:
   Prefer agentSessionId for Codex and other resumable agents. Ghostex queues the prompt in the
