@@ -29,27 +29,43 @@ use super::rows::{RowCallbacks, quick_access_row};
 use crate::app::window::native_modal_kit::MODAL_UI_FONT;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable, FontWeight,
-    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Point, Render,
-    ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
-    div, point, px,
+    InteractiveElement as _, IntoElement, KeyDownEvent, ListAlignment, ListScrollEvent, ListState,
+    ParentElement as _, Point, Render, SharedString, Styled as _, Subscription, Window, div, list,
+    point, px,
 };
 use gpui_component::input::{InputEvent, InputState, TextareaState};
 use gpui_component::{h_flex, v_flex};
 use serde_json::json;
 use std::rc::Rc;
+use std::sync::Arc;
+
+#[derive(Clone, Copy)]
+enum QuickAccessListItem {
+    Notice(usize),
+    Separator,
+    Heading(usize),
+    Row {
+        group: usize,
+        row: usize,
+        row_index: usize,
+    },
+    Loading,
+    Empty,
+}
 
 pub(crate) type QuickAccessHost = Rc<dyn Fn(serde_json::Value, &mut App)>;
 
 pub(crate) struct GpuiQuickAccessWindow {
     host: QuickAccessHost,
-    pub(crate) snapshot: Option<QuickAccessSnapshot>,
+    pub(crate) snapshot: Option<Arc<QuickAccessSnapshot>>,
     search: Entity<InputState>,
     query: String,
     applied_query_revision: u64,
     hovered: Option<String>,
     /// Counts the `select` commands this window sent, so a snapshot built before the newest one is recognisable.
     selection_seq: u64,
-    scroll: ScrollHandle,
+    list: ListState,
+    flat_items: Vec<QuickAccessListItem>,
     pending_scroll: Option<usize>,
     /// Saved / Recovered / Sent on Saved Prompts, All / Closed / External on Sessions.
     view_menu: QuickAccessMenuState,
@@ -127,6 +143,29 @@ impl GpuiQuickAccessWindow {
             hide_frosted_host(FrostedHostKind::QuickAccessActions, cx);
         });
         search.update(cx, |input, cx| input.focus(window, cx));
+        let list_state = ListState::new(0, ListAlignment::Top, px(240.0));
+        list_state.set_scroll_handler(cx.listener(
+            |this: &mut Self, event: &ListScrollEvent, _window, cx| {
+                /* The controller widens the visible history window and pages gxserver; the
+                window only has to say that the reader reached the end of what it has. */
+                if !event.is_scrolled
+                    || event.count == 0
+                    || event.visible_range.end + 3 < event.count
+                {
+                    return;
+                }
+                // The React list throttled its reveal to one step per 150ms.
+                let now = web_time::Instant::now();
+                if this
+                    .last_load_more
+                    .is_some_and(|last| now.duration_since(last).as_millis() < 150)
+                {
+                    return;
+                }
+                this.last_load_more = Some(now);
+                this.post(json!({ "type": "loadMore" }), cx);
+            },
+        ));
         Self {
             host,
             snapshot: None,
@@ -135,7 +174,8 @@ impl GpuiQuickAccessWindow {
             applied_query_revision: 0,
             hovered: None,
             selection_seq: 0,
-            scroll: ScrollHandle::new(),
+            list: list_state,
+            flat_items: Vec::new(),
             pending_scroll: None,
             view_menu: QuickAccessMenuState::default(),
             project_menu: QuickAccessMenuState::default(),
@@ -269,16 +309,63 @@ impl GpuiQuickAccessWindow {
         self.track_loading(snapshot.loading, cx);
         let mut snapshot = snapshot;
         self.keep_newer_local_selection(&mut snapshot);
+        let reset_scroll = self.snapshot.as_ref().is_none_or(|previous| {
+            previous.tab != snapshot.tab || previous.query != snapshot.query
+        });
         let selection_changed = self
             .snapshot
             .as_ref()
             .map(|previous| previous.selected_key != snapshot.selected_key)
             .unwrap_or(true);
-        self.snapshot = Some(snapshot);
+        self.snapshot = Some(Arc::new(snapshot));
+        self.sync_flat_items(reset_scroll);
         if selection_changed && !std::mem::take(&mut self.suppress_scroll) {
             self.pending_scroll = self.selected_flat_index();
         }
         cx.notify();
+    }
+
+    fn sync_flat_items(&mut self, reset_scroll: bool) {
+        let old_len = self.flat_items.len();
+        self.flat_items.clear();
+        if let Some(snapshot) = self.snapshot.as_deref() {
+            for notice_idx in 0..snapshot.notices.len() {
+                self.flat_items.push(QuickAccessListItem::Notice(notice_idx));
+            }
+            let notices = self.flat_items.len();
+            let mut row_index = 0usize;
+            for (group_idx, group) in snapshot.groups.iter().enumerate() {
+                if group.separated && self.flat_items.len() > notices {
+                    self.flat_items.push(QuickAccessListItem::Separator);
+                }
+                if !group.heading.is_empty() {
+                    self.flat_items.push(QuickAccessListItem::Heading(group_idx));
+                }
+                for row_idx in 0..group.rows.len() {
+                    self.flat_items.push(QuickAccessListItem::Row {
+                        group: group_idx,
+                        row: row_idx,
+                        row_index,
+                    });
+                    row_index += 1;
+                }
+            }
+            if self.flat_items.len() == notices && snapshot.loading {
+                if self.loading_revealed {
+                    self.flat_items.push(QuickAccessListItem::Loading);
+                }
+            } else if self.flat_items.len() == notices {
+                self.flat_items.push(QuickAccessListItem::Empty);
+            }
+        }
+        let new_len = self.flat_items.len();
+        if reset_scroll || old_len == 0 {
+            self.list.reset(new_len);
+        } else if new_len > old_len {
+            self.list.splice(old_len..old_len, new_len - old_len);
+        } else if new_len != old_len {
+            self.list.splice(0..old_len, new_len);
+        }
     }
 
     /// CDXC:DesignSystem 2026-09-09 DECISION:
@@ -298,6 +385,7 @@ impl GpuiQuickAccessWindow {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.loading_revealed = true;
+                this.sync_flat_items(false);
                 cx.notify();
             });
         }));
@@ -306,23 +394,18 @@ impl GpuiQuickAccessWindow {
     /// The scroll index of the selected row, counting headings as rows because
     /// the list renders them as siblings so the handle can reach either.
     fn selected_flat_index(&self) -> Option<usize> {
-        let snapshot = self.snapshot.as_ref()?;
+        let snapshot = self.snapshot.as_deref()?;
         if snapshot.selected_key.is_empty() {
             return None;
         }
-        let mut index = 0usize;
-        for group in &snapshot.groups {
-            if !group.heading.is_empty() {
-                index += 1;
-            }
-            for row in &group.rows {
-                if row.key() == snapshot.selected_key {
-                    return Some(index);
-                }
-                index += 1;
-            }
-        }
-        None
+        self.flat_items.iter().position(|item| match *item {
+            QuickAccessListItem::Row { group, row, .. } => snapshot
+                .groups
+                .get(group)
+                .and_then(|g| g.rows.get(row))
+                .is_some_and(|r| r.key() == snapshot.selected_key),
+            _ => false,
+        })
     }
 
     fn row_callbacks(&self) -> RowCallbacks<Self> {
@@ -382,7 +465,7 @@ impl GpuiQuickAccessWindow {
         self.suppress_scroll = false;
         let key = keys[next].clone();
         if let Some(snapshot) = self.snapshot.as_mut() {
-            snapshot.selected_key = key.clone();
+            Arc::make_mut(snapshot).selected_key = key.clone();
         }
         self.pending_scroll = self.selected_flat_index();
         self.post_selection(&key, cx);
@@ -762,7 +845,7 @@ impl Render for GpuiQuickAccessWindow {
             .map(|snapshot| snapshot.tabs.iter().map(|tab| tab.id).collect::<Vec<_>>())
             .unwrap_or_default();
         if let Some(index) = self.pending_scroll.take() {
-            self.scroll.scroll_to_item(index);
+            self.list.scroll_to_reveal_item(index);
         }
         let mut overlays: Vec<AnyElement> = Vec::new();
         let paint = if self.hosts_menus() {
@@ -1023,21 +1106,26 @@ impl GpuiQuickAccessWindow {
         filters
     }
 
-    fn render_list(
-        &mut self,
+    fn render_list_item(
+        &self,
         p: &QuickAccessPalette,
-        snapshot: &QuickAccessSnapshot,
+        callbacks: &RowCallbacks<Self>,
+        index: usize,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let p = *p;
-        let callbacks = self.row_callbacks();
-        let hovered = self.hovered.clone();
-        let selected = snapshot.selected_key.clone();
-        let mut children: Vec<AnyElement> = Vec::new();
-        let mut row_index = 0usize;
-        // "<computer> is offline" for a computer History could not read (gx-core quick_access).
-        for notice in &snapshot.notices {
-            children.push(
+        let Some(snapshot) = self.snapshot.as_deref() else {
+            return div().into_any_element();
+        };
+        let Some(&item) = self.flat_items.get(index) else {
+            return div().into_any_element();
+        };
+        match item {
+            QuickAccessListItem::Notice(notice_idx) => {
+                let notice = snapshot
+                    .notices
+                    .get(notice_idx)
+                    .cloned()
+                    .unwrap_or_default();
                 div()
                     .w_full()
                     .flex_shrink_0()
@@ -1046,102 +1134,81 @@ impl GpuiQuickAccessWindow {
                     .text_size(px(QUICK_ACCESS_META_FONT_SIZE))
                     .line_height(px(16.0))
                     .text_color(hsla(p.muted))
-                    .child(SharedString::from(notice.clone()))
-                    .into_any_element(),
-            );
-        }
-        let notices = children.len();
-        for group in &snapshot.groups {
-            if group.separated && children.len() > notices {
-                children.push(
-                    div()
-                        .my(px(4.0))
-                        .mx(px(QUICK_ACCESS_ROW_PADDING_X))
-                        .h(px(1.0))
-                        .bg(hsla(p.separator()))
-                        .into_any_element(),
-                );
+                    .child(SharedString::from(notice))
+                    .into_any_element()
             }
-            if !group.heading.is_empty() {
-                children.push(
-                    div()
-                        .w_full()
-                        .flex_shrink_0()
-                        .min_h(px(QUICK_ACCESS_GROUP_HEADING_HEIGHT))
-                        .px(px(QUICK_ACCESS_ROW_PADDING_X))
-                        .py(px(5.0))
-                        .text_size(px(11.0))
-                        .font_weight(FontWeight::MEDIUM)
-                        .line_height(px(16.0))
-                        .text_color(hsla(p.muted))
-                        .child(SharedString::from(group.heading.clone()))
-                        .into_any_element(),
-                );
-            }
-            for row in &group.rows {
-                let is_selected = row.key() == selected;
-                let is_hovered = hovered.as_deref() == Some(row.key());
-                children.push(quick_access_row(
-                    &p,
-                    row,
-                    row_index,
-                    is_selected,
-                    is_hovered,
-                    &callbacks,
-                    cx,
-                ));
-                row_index += 1;
-            }
-        }
-        if children.len() == notices && snapshot.loading {
-            if self.loading_revealed {
-                children.push(quick_access_loading(&p, &snapshot.loading_label));
-            }
-        } else if children.len() == notices {
-            children.push(
+            QuickAccessListItem::Separator => div()
+                .my(px(4.0))
+                .mx(px(QUICK_ACCESS_ROW_PADDING_X))
+                .h(px(1.0))
+                .bg(hsla(p.separator()))
+                .into_any_element(),
+            QuickAccessListItem::Heading(group_idx) => {
+                let heading = snapshot
+                    .groups
+                    .get(group_idx)
+                    .map(|g| g.heading.clone())
+                    .unwrap_or_default();
                 div()
                     .w_full()
-                    .py(px(24.0))
-                    .px(px(12.0))
-                    .text_size(px(QUICK_ACCESS_ITEM_FONT_SIZE))
+                    .flex_shrink_0()
+                    .min_h(px(QUICK_ACCESS_GROUP_HEADING_HEIGHT))
+                    .px(px(QUICK_ACCESS_ROW_PADDING_X))
+                    .py(px(5.0))
+                    .text_size(px(11.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .line_height(px(16.0))
                     .text_color(hsla(p.muted))
-                    .text_center()
-                    .child(SharedString::from(snapshot.empty.clone()))
-                    .into_any_element(),
-            );
+                    .child(SharedString::from(heading))
+                    .into_any_element()
+            }
+            QuickAccessListItem::Row {
+                group,
+                row,
+                row_index,
+            } => {
+                let Some(row) = snapshot.groups.get(group).and_then(|g| g.rows.get(row)) else {
+                    return div().into_any_element();
+                };
+                let is_selected = row.key() == snapshot.selected_key;
+                let is_hovered = self.hovered.as_deref() == Some(row.key());
+                quick_access_row(p, row, row_index, is_selected, is_hovered, callbacks, cx)
+            }
+            QuickAccessListItem::Loading => quick_access_loading(p, &snapshot.loading_label),
+            QuickAccessListItem::Empty => div()
+                .w_full()
+                .py(px(24.0))
+                .px(px(12.0))
+                .text_size(px(QUICK_ACCESS_ITEM_FONT_SIZE))
+                .text_color(hsla(p.muted))
+                .text_center()
+                .child(SharedString::from(snapshot.empty.clone()))
+                .into_any_element(),
         }
-        let list = v_flex()
-            .id("quick-access-list")
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .p(px(QUICK_ACCESS_LIST_PADDING))
-            // The scrollbar's strip, kept free of the rows.
-            .pr(px(
-                crate::app::window::native_modal_kit::APP_SCROLLBAR_STRIP,
-            ))
-            .overflow_y_scroll()
-            .track_scroll(&self.scroll)
-            .on_scroll(cx.listener(|this, _, _window, cx| {
-                /* The controller widens the visible history window and pages gxserver; the
-                window only has to say that the reader reached the end of what it has. */
-                let offset = this.scroll.offset().y;
-                let max = this.scroll.max_offset().y;
-                if max <= gpui::px(0.0) || (max + offset) > gpui::px(96.0) {
-                    return;
-                }
-                // The React list throttled its reveal to one step per 150ms.
-                let now = web_time::Instant::now();
-                if this
-                    .last_load_more
-                    .is_some_and(|last| now.duration_since(last).as_millis() < 150)
-                {
-                    return;
-                }
-                this.last_load_more = Some(now);
-                this.post(json!({ "type": "loadMore" }), cx);
-            }))
-            .children(children);
+    }
+
+    fn render_list(
+        &mut self,
+        p: &QuickAccessPalette,
+        _snapshot: &QuickAccessSnapshot,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let p = *p;
+        let callbacks = self.row_callbacks();
+        let rows_list = list(
+            self.list.clone(),
+            cx.processor(move |this, index, _window, cx| {
+                this.render_list_item(&p, &callbacks, index, cx)
+            }),
+        )
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .p(px(QUICK_ACCESS_LIST_PADDING))
+        // The scrollbar's strip, kept free of the rows.
+        .pr(px(
+            crate::app::window::native_modal_kit::APP_SCROLLBAR_STRIP,
+        ));
         // The bar is the list's sibling, never its child (GPUI moves a scrolling element's
         // children with its offset).
         v_flex()
@@ -1149,9 +1216,9 @@ impl GpuiQuickAccessWindow {
             .flex_1()
             .min_h_0()
             .w_full()
-            .child(list)
+            .child(rows_list)
             .child(
-                crate::app::window::native_modal_kit::app_vertical_scrollbar(&self.scroll)
+                crate::app::window::native_modal_kit::app_vertical_scrollbar(&self.list)
                     .id("quick-access-list-scrollbar"),
             )
             .into_any_element()
