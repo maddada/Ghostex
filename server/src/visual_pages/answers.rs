@@ -357,6 +357,7 @@ pub(super) fn mark_seen_locally(state: &AppState, record: &Value, id: &str) {
         };
         crate::session_chat_dismissed::record(&db, &project, &session, &name);
     }
+    crate::session_chat_resources::invalidate_cache();
     crate::session_chat_open_questions::refresh(state, &project, &session, None);
 }
 

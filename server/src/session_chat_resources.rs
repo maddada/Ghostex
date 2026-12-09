@@ -116,6 +116,12 @@ fn write_entries(
     Ok(())
 }
 
+/// Invalidates the in-memory `frame_index` cache when seen/opened timestamps change without a full
+/// transcript re-write (W172).
+pub(crate) fn invalidate_cache() {
+    EPOCH.fetch_add(1, Ordering::Relaxed);
+}
+
 /// Merges what the transcript was just read to hold into the session's stored index (`stored` is
 /// the ledger's copy of the table, loaded on first use). Writes the table only when something
 /// changed; true when it did.
@@ -143,6 +149,8 @@ fn merge_and_write_with(
             }
         }
     }
+    let settled_map =
+        crate::session_chat_open_questions::read_settled_timestamps(db, project_id, session_id);
     if let Some(root_dir) = root_dir {
         for entry in &mut merged {
             if entry.kind == "page" {
@@ -164,6 +172,13 @@ fn merge_and_write_with(
                         entry.status = "withdrawn".to_string();
                     }
                 }
+                let disk_answered = if entry.status == "answered" {
+                    crate::visual_pages::page_answered_at_ms(root_dir, &entry.id)
+                } else {
+                    None
+                };
+                let local_settled = settled_map.get(&entry.id.to_ascii_lowercase()).copied();
+                entry.settled_at_ms = [disk_answered, local_settled].into_iter().flatten().max();
                 if entry.from_thread.is_none() {
                     if let Some(from) = crate::visual_pages::page_from_thread(root_dir, &entry.id) {
                         let title = from
@@ -191,6 +206,15 @@ fn merge_and_write_with(
                         }
                     }
                 }
+            } else {
+                entry.settled_at_ms = settled_map.get(&entry.id.to_ascii_lowercase()).copied();
+            }
+        }
+    } else {
+        for entry in &mut merged {
+            if let Some(&at_ms) = settled_map.get(&entry.id.to_ascii_lowercase()) {
+                entry.settled_at_ms =
+                    Some(entry.settled_at_ms.map_or(at_ms, |prev| prev.max(at_ms)));
             }
         }
     }
@@ -310,6 +334,9 @@ pub(crate) fn frame_index_with_digest(
             return (index, digest);
         }
     }
+    let settled_map =
+        crate::session_chat_open_questions::read_settled_timestamps(db, project_id, session_id);
+    let root_dir = crate::paths::get_gxserver_paths(None).root_dir;
     let mut entries: Vec<Value> = read_entries(db, project_id, session_id)
         .into_iter()
         .map(|mut entry| {
@@ -320,6 +347,15 @@ pub(crate) fn frame_index_with_digest(
                     entry.from_thread = Some(legacy_thread);
                 }
             }
+            let local_settled = settled_map.get(&entry.id.to_ascii_lowercase()).copied();
+            let answered_at = if entry.kind == "page" && entry.status == "answered" {
+                entry
+                    .settled_at_ms
+                    .or_else(|| crate::visual_pages::page_answered_at_ms(&root_dir, &entry.id))
+            } else {
+                None
+            };
+            entry.settled_at_ms = [answered_at, local_settled].into_iter().flatten().max();
             entry
         })
         .filter_map(|entry| serde_json::to_value(entry).ok())

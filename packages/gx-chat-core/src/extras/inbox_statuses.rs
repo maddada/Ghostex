@@ -436,6 +436,13 @@ fn recent_row(at: i64, row: &Value, now_ms: i64, unread: bool) -> Value {
 /// CDXC:Coordinators 2026-12-06 DECISION:
 /// The user (through the coordinator, after the first build): statuses read through Read, Catch up
 /// or Mark all read also go to Recent, "so they can be found again", as opened ones do.
+/// CDXC:Coordinators 2026-12-09 DECISION (W172):
+/// Order and retain read/seen/opened status pages in Recent by when the user actually handled them
+/// (`later::page_settled_at`, falling back to publish time `at_ms` for older records), never by
+/// publish time alone (which buried a freshly-seen page below newer items past `RECENT_SHOWN = 5`
+/// or dropped pages published >24h ago). Skip withdrawn/retired pages so superseded republishes do
+/// not consume Recent slots, and include loaded transcript `seen_only` pages not yet in
+/// `resource_index` so every place a page is marked Seen shows once under Recent.
 pub fn read_rows(
     state: &ChatState,
     context: &ChatContext,
@@ -446,11 +453,38 @@ pub fn read_rows(
         .into_iter()
         .map(|id| id.to_ascii_lowercase())
         .collect();
+    let retired: std::collections::BTreeSet<String> = state
+        .session
+        .retired_page_ids
+        .iter()
+        .map(|id| id.to_ascii_lowercase())
+        .collect();
+    let show_in_chat_for = |id: &str| -> Value {
+        state
+            .transcript_view
+            .askers
+            .iter()
+            .find(|asker| asker.id.eq_ignore_ascii_case(id) && !asker.message_id.is_empty())
+            .map(|asker| {
+                json!({
+                    "type": "showInChat",
+                    "messageId": asker.message_id,
+                    "target": asker.id,
+                })
+            })
+            .unwrap_or(Value::Null)
+    };
     let mut out: Vec<(i64, Value)> = Vec::new();
     for entry in state.session.resource_index.view().records().iter() {
+        let lower_id = entry.id.to_ascii_lowercase();
+        if entry.status == "withdrawn" || retired.contains(&lower_id) {
+            continue;
+        }
         let seen_only = entry.kind == "page" && (entry.awaits_seen || entry.tags.is_empty());
-        let read = removed.contains(&entry.id.to_ascii_lowercase()) || entry.status == "answered";
-        let Some(at) = entry.at_ms else {
+        let read = removed.contains(&lower_id) || entry.status == "answered";
+        let Some(at) =
+            crate::questions::later::page_settled_at(state, &entry.id, now_ms).or(entry.at_ms)
+        else {
             continue;
         };
         if !seen_only || !read || now_ms - at > super::recent_answers::RECENT_KEPT_MS {
@@ -460,7 +494,7 @@ pub fn read_rows(
         if shown
             .iter()
             .chain(out.iter())
-            .any(|(_, row)| text(row, "key") == key)
+            .any(|(_, row)| text(row, "key").eq_ignore_ascii_case(&key))
         {
             continue;
         }
@@ -474,9 +508,75 @@ pub fn read_rows(
             }),
             None => json!({ "type": "openResource", "id": entry.id }),
         };
-        let row = json!({ "pageId": entry.id, "title": entry.title, "open": open, "showInChat": Value::Null });
-        let restorable = removed.contains(&entry.id.to_ascii_lowercase())
-            || crate::questions::later::page_opened(state, &entry.id);
+        let row = json!({
+            "pageId": entry.id,
+            "title": entry.title,
+            "open": open,
+            "showInChat": show_in_chat_for(&entry.id),
+        });
+        let restorable =
+            removed.contains(&lower_id) || crate::questions::later::page_opened(state, &entry.id);
+        out.push((at, recent_row(at, &row, now_ms, restorable)));
+    }
+    for asker in state.transcript_view.askers.iter() {
+        if !matches!(
+            asker.kind,
+            crate::transcript::open_questions::AskerKind::Page
+        ) || !asker.seen_only
+            || asker.obsolete
+        {
+            continue;
+        }
+        let lower_id = asker.id.to_ascii_lowercase();
+        if lower_id.is_empty() || retired.contains(&lower_id) {
+            continue;
+        }
+        let read = removed.contains(&lower_id) || asker.answered;
+        if !read {
+            continue;
+        }
+        let Some(at) =
+            crate::questions::later::page_settled_at(state, &asker.id, now_ms).or(asker.at)
+        else {
+            continue;
+        };
+        if now_ms - at > super::recent_answers::RECENT_KEPT_MS {
+            continue;
+        }
+        let key = format!("answered:status:{}", asker.id);
+        if shown
+            .iter()
+            .chain(out.iter())
+            .any(|(_, row)| text(row, "key").eq_ignore_ascii_case(&key))
+        {
+            continue;
+        }
+        let title = if asker.title.is_empty() {
+            "Live page"
+        } else {
+            asker.title.as_str()
+        };
+        let open = match crate::questions::open_questions::page_url(state, &asker.id) {
+            Some(url) => json!({
+                "type": "openResource",
+                "id": asker.id,
+                "page": { "url": url, "title": title, "pageId": asker.id },
+            }),
+            None => json!({ "type": "openResource", "id": asker.id }),
+        };
+        let show = if asker.message_id.is_empty() {
+            Value::Null
+        } else {
+            json!({ "type": "showInChat", "messageId": asker.message_id, "target": asker.id })
+        };
+        let row = json!({
+            "pageId": asker.id,
+            "title": title,
+            "open": open,
+            "showInChat": show,
+        });
+        let restorable =
+            removed.contains(&lower_id) || crate::questions::later::page_opened(state, &asker.id);
         out.push((at, recent_row(at, &row, now_ms, restorable)));
     }
     out
@@ -502,8 +602,11 @@ pub fn split(
         if !is_status(&row) {
             asks.push((sinks, at, row));
         } else if row["opened"] == true {
-            if now_ms - at <= super::recent_answers::RECENT_KEPT_MS {
-                opened.push((at, recent_row(at, &row, now_ms, true)));
+            let seen_at =
+                crate::questions::later::page_settled_at(state, text(&row, "pageId"), now_ms)
+                    .unwrap_or(at);
+            if now_ms - seen_at <= super::recent_answers::RECENT_KEPT_MS {
+                opened.push((seen_at, recent_row(seen_at, &row, now_ms, true)));
             }
         } else {
             unread.push((at, status_row(state, context, at, row)));

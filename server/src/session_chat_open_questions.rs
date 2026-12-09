@@ -103,6 +103,9 @@ fn expired(until: Option<&Value>) -> HashSet<String> {
 /// no longer wait, count or notify (the SessionChat 2026-10-30 DECISION in gx-chat-core's
 /// questions/later.rs).
 const REMOVED_KEY: &str = "sessionChatQuestionsRemoved";
+/// Epoch-ms map `{ "<lower-id>": <ms> }` for when each entry in `REMOVED_KEY` was marked seen or
+/// dismissed by the reader, so Inbox `Recent` orders by Seen time instead of publish time (W172).
+const REMOVED_AT_KEY: &str = "sessionChatQuestionsRemovedAt";
 /// How many removals a session keeps at most; the oldest are dropped first.
 const REMOVED_LIMIT: usize = 500;
 /// Where the pages the user starred in this session's chat are kept (page ids). The chat lists
@@ -116,6 +119,9 @@ const STARRED_LIMIT: usize = 500;
 /// leave the count, so no pink dot, bell or notification for them (gx-chat-core
 /// questions/later.rs `seen_on_open`, where the decision lives).
 const OPENED_KEY: &str = "sessionChatPagesOpened";
+/// Epoch-ms map `{ "<lower-id>": <ms> }` for when each status page in `OPENED_KEY` was opened, so
+/// Inbox `Recent` orders by Open time instead of publish time (W172).
+const OPENED_AT_KEY: &str = "sessionChatPagesOpenedAt";
 /// How many opened pages a session keeps at most; the oldest are dropped first.
 const OPENED_LIMIT: usize = 500;
 /// Where the Inbox's pings the reader marked read are kept (dock row keys, `work-ask:W7:Q12`,
@@ -640,6 +646,8 @@ pub(crate) fn unset_removed(
         let before = removed.len();
         removed.retain(|known| known != id);
         if removed.len() != before {
+            remove_timestamp_entry(&db, project_id, session_id, REMOVED_AT_KEY, id);
+            crate::session_chat_resources::invalidate_cache();
             write_id_list(state, &db, project_id, session_id, REMOVED_KEY, &removed)?;
             true
         } else {
@@ -935,10 +943,134 @@ pub(crate) fn remove_without_refresh(
     let mut opened = read_opened_page_ids(db, project_id, session_id);
     if opened.iter().any(|known| known.eq_ignore_ascii_case(id)) {
         opened.retain(|known| !known.eq_ignore_ascii_case(id));
+        remove_timestamp_entry(db, project_id, session_id, OPENED_AT_KEY, id);
         write_id_list(state, db, project_id, session_id, OPENED_KEY, &opened)?;
     }
+    if !crate::visual_pages::is_page_retired(&state.paths.root_dir, id) {
+        record_timestamp_entry(
+            db,
+            project_id,
+            session_id,
+            REMOVED_AT_KEY,
+            id,
+            chrono::Utc::now().timestamp_millis(),
+            &removed,
+        );
+    }
+    crate::session_chat_resources::invalidate_cache();
     write_id_list(state, db, project_id, session_id, REMOVED_KEY, &removed)?;
     Ok(true)
+}
+
+fn read_timestamp_map(
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+    key: &str,
+) -> HashMap<String, i64> {
+    let value: Option<String> = db
+        .query_row(
+            &format!(
+                "SELECT json_extract(runtimeSettingsJson, '$.{key}') FROM sessions WHERE projectId = ?1 AND sessionId = ?2"
+            ),
+            rusqlite::params![project_id, session_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .ok()
+        .flatten()
+        .flatten();
+    value
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .and_then(|val| val.as_object().cloned())
+        .map(|map| {
+            map.into_iter()
+                .filter_map(|(id, ts)| {
+                    let lower = id.trim().to_ascii_lowercase();
+                    (!lower.is_empty()).then_some(ts.as_i64().map(|ms| (lower, ms)))?
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn write_timestamp_map(
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+    key: &str,
+    map: &HashMap<String, i64>,
+) {
+    let _ = if map.is_empty() {
+        db.execute(
+            &format!(
+                "UPDATE sessions SET runtimeSettingsJson = json_remove(runtimeSettingsJson, '$.{key}') WHERE projectId = ?1 AND sessionId = ?2"
+            ),
+            rusqlite::params![project_id, session_id],
+        )
+    } else if let Ok(encoded) = serde_json::to_string(map) {
+        db.execute(
+            &format!(
+                "UPDATE sessions SET runtimeSettingsJson = json_set(runtimeSettingsJson, '$.{key}', json(?3)) WHERE projectId = ?1 AND sessionId = ?2"
+            ),
+            rusqlite::params![project_id, session_id, encoded],
+        )
+    } else {
+        return;
+    };
+}
+
+fn record_timestamp_entry(
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+    key: &str,
+    id: &str,
+    at_ms: i64,
+    keep_ids: &[String],
+) {
+    let lower = id.trim().to_ascii_lowercase();
+    if lower.is_empty() {
+        return;
+    }
+    let keep: HashSet<String> = keep_ids.iter().map(|s| s.to_ascii_lowercase()).collect();
+    let mut map = read_timestamp_map(db, project_id, session_id, key);
+    map.retain(|known, _| keep.contains(known));
+    map.insert(lower, at_ms);
+    write_timestamp_map(db, project_id, session_id, key, &map);
+}
+
+fn remove_timestamp_entry(
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+    key: &str,
+    id: &str,
+) {
+    let lower = id.trim().to_ascii_lowercase();
+    if lower.is_empty() {
+        return;
+    }
+    let mut map = read_timestamp_map(db, project_id, session_id, key);
+    if map.remove(&lower).is_some() {
+        write_timestamp_map(db, project_id, session_id, key, &map);
+    }
+}
+
+/// Per-id latest seen/dismissed/opened epoch ms for `(project_id, session_id)` (`lower_id -> ms`),
+/// used by `session_chat_resources` to populate `ResourceEntry.settled_at_ms` (W172).
+pub(crate) fn read_settled_timestamps(
+    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+) -> HashMap<String, i64> {
+    let mut out = read_timestamp_map(db, project_id, session_id, OPENED_AT_KEY);
+    for (id, at_ms) in read_timestamp_map(db, project_id, session_id, REMOVED_AT_KEY) {
+        out.entry(id)
+            .and_modify(|existing| *existing = (*existing).max(at_ms))
+            .or_insert(at_ms);
+    }
+    out
 }
 
 /// The pages starred in this session's chat (`STARRED_KEY`), for the chat's frames
@@ -1128,6 +1260,16 @@ pub(crate) fn set_opened(
     if ids.len() > OPENED_LIMIT {
         ids.drain(..ids.len() - OPENED_LIMIT);
     }
+    record_timestamp_entry(
+        &db,
+        project_id,
+        session_id,
+        OPENED_AT_KEY,
+        page_id,
+        chrono::Utc::now().timestamp_millis(),
+        &ids,
+    );
+    crate::session_chat_resources::invalidate_cache();
     write_id_list(state, &db, project_id, session_id, OPENED_KEY, &ids)?;
     refresh(state, project_id, session_id, None);
     Ok(())
@@ -1150,6 +1292,8 @@ pub(crate) fn unset_opened(
     if ids.len() == before {
         return Ok(());
     }
+    remove_timestamp_entry(&db, project_id, session_id, OPENED_AT_KEY, page_id);
+    crate::session_chat_resources::invalidate_cache();
     write_id_list(state, &db, project_id, session_id, OPENED_KEY, &ids)?;
     refresh(state, project_id, session_id, None);
     Ok(())

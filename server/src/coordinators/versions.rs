@@ -131,7 +131,7 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
     },
     CoordinatorRelease {
         version: "2.14",
-        instructions: "670b2abee74ddd9c",
+        instructions: "ce52ad92737cbf2d",
         changes: "- **Never drop worker Live page links:** every direct worker-published Live page (both question and status pages) now gets an automatic Live page card in your chat without waking you, attaches its `/visual/<id>` link to the thread's active work item (and `Done:` card, replacing superseded URLs on republish), and preserves `requested: true` on `--page` deliveries so Inbox **Statuses** pins them ahead of unrequested proof pages.\n- **Sticky Unlinked Live pages block & compaction safety:** new direct worker Live pages now arrive in their own sticky `<ghostex-system>` block (never clipped at the URL, never waking you) instead of the one-shot \"no action needed\" digest, staying until your reply links the page id or the page settles/retires/ages past 24h. Full Live page URLs also appear in `ghostex coordinator status` and post-compaction summaries, and workers are told to put `[Title](url)` in their final reports.\n- **Answer pick summaries in digest:** direct-routed worker Live page answers now append compact `Qtag: choice` summaries to your passive digest (zero extra wake-ups), and playbook reply rules clarify that linking **Unlinked Live pages** is always allowed.",
     },
 ];

@@ -549,6 +549,15 @@ pub(super) fn is_requested_page(gxserver_state_dir: &Path, id: &str) -> bool {
         .is_some_and(|record| record.get("requested") == Some(&serde_json::Value::Bool(true)))
 }
 
+/// When stored page `id` was answered or marked read via its own footer (`answeredAt`, epoch ms).
+pub(crate) fn page_answered_at_ms(gxserver_state_dir: &Path, id: &str) -> Option<i64> {
+    let record = read_record(gxserver_state_dir, id)?;
+    let raw = record.get("answeredAt")?.as_str()?;
+    chrono::DateTime::parse_from_rfc3339(raw)
+        .ok()
+        .map(|at| at.timestamp_millis())
+}
+
 /// Records additive worker-thread origin metadata on a page published directly into its parent
 /// coordinator's Inbox (Coordinators v2). Older clients ignore both keys.
 pub(super) fn note_thread_origin(

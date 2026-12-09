@@ -93,6 +93,12 @@ pub struct ResourceEntry {
     /// this optional field.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub requested: bool,
+    /// When the reader answered, marked seen, dismissed, or opened this resource (epoch ms), so
+    /// Inbox `Recent` orders and retains rows by when the user handled them instead of when the
+    /// agent originally posted them (`CDXC:Coordinators 2026-12-09`, W172). Older clients ignore
+    /// this optional field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settled_at_ms: Option<i64>,
 }
 
 /// The forms (`kind` `form`) or question pages (`page`) the index (the chat's `resourceIndex`)

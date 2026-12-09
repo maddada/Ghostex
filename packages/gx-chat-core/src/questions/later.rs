@@ -583,6 +583,36 @@ pub fn page_opened(state: &ChatState, id: &str) -> bool {
     opened_page_ids(state).contains(&id.to_ascii_lowercase())
 }
 
+/// When the reader handled (marked seen, dismissed, opened, or answered) resource `id`, in epoch
+/// ms (`CDXC:Coordinators 2026-12-09`, W172). Optimistically returns `now_ms` while a local Seen,
+/// Dismiss, or Open request is still in flight so the row jumps to the top of Inbox `Recent`
+/// immediately before gxserver sends the refreshed `resourceIndex`.
+pub fn page_settled_at(state: &ChatState, id: &str, now_ms: i64) -> Option<i64> {
+    let lower = id.trim().to_ascii_lowercase();
+    if lower.is_empty() {
+        return None;
+    }
+    if state
+        .questions
+        .later
+        .removing
+        .keys()
+        .chain(state.questions.later.opening.keys())
+        .any(|pending| pending.eq_ignore_ascii_case(&lower))
+    {
+        return Some(now_ms);
+    }
+    state
+        .session
+        .resource_index
+        .view()
+        .records()
+        .iter()
+        .filter(|entry| entry.id.eq_ignore_ascii_case(&lower))
+        .filter_map(|entry| entry.settled_at_ms)
+        .max()
+}
+
 /// Opening a page that waits only to be looked at marks it opened (`pageOpened`, kept by gxserver
 /// for every client): the dock, the Work panel, a Q-tag link, a chat link to it or its card, on the
 /// desktop or the phone. Its dock row moves to Recent and its Work panel card stays until the

@@ -1527,11 +1527,15 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         }
     }
     // Q4684 A: recently answered transcript forms, pages and one-click questions for the "Handled" drawer.
+    // Status (`seen_only`) pages are emitted once by `inbox_statuses::read_rows` (W172) so they
+    // never duplicate under both `answered:questions:<id>` and `answered:status:<id>`.
     for asker in state.transcript_view.askers.iter() {
-        if !asker.answered || asker.obsolete {
+        if !asker.answered || asker.obsolete || asker.seen_only {
             continue;
         }
-        let Some(at) = asker.at else {
+        let Some(at) =
+            crate::questions::later::page_settled_at(state, &asker.id, now_ms).or(asker.at)
+        else {
             continue;
         };
         if now_ms - at > super::recent_answers::RECENT_KEPT_MS {
@@ -1589,7 +1593,9 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         if asker.answered || asker.obsolete || asker.seen_only || !removed.contains(&asker.id) {
             continue;
         }
-        let Some(at) = asker.at else {
+        let Some(at) =
+            crate::questions::later::page_settled_at(state, &asker.id, now_ms).or(asker.at)
+        else {
             continue;
         };
         if now_ms - at > super::recent_answers::RECENT_KEPT_MS {
