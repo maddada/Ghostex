@@ -287,9 +287,11 @@ impl NativeChatView {
         let radius = px(14.0 * s);
         let close = value["close"].clone();
         let header = div()
+            .relative()
             .w_full()
             .h(px(44.0 * s))
             .flex_shrink_0()
+            .child(crate::app::element::page_cover())
             .flex()
             .items_center()
             .gap(px(8.0 * s))
@@ -381,6 +383,20 @@ impl NativeChatView {
                             .child(card),
                     ),
             );
+        // CDXC:Coordinators 2026-12-09 WHY:
+        // Issue #1518: a web page beside the chat (the Issues column's Ongoing work list) is a
+        // native view stacked above everything GPUI draws, so it hid the right side of the card and
+        // its answer buttons. The card marks itself as covering pages (`page_cover`), which hides
+        // them behind their picture while it shows. With no page of its own the whole backdrop
+        // marks; with one, only the window margins, the header and the bar do, so the card's own
+        // page (never overlapping those) is not hidden by its own card.
+        let own_page = !page_url.is_empty();
+        let margin_cover = |id: &'static str, strip: gpui::Div| {
+            strip
+                .id(id)
+                .absolute()
+                .child(crate::app::element::page_cover())
+        };
         Some(
             gpui::deferred(
                 gpui::anchored()
@@ -389,8 +405,33 @@ impl NativeChatView {
                     .child(
                         div()
                             .id("inbox-catch-up-backdrop")
+                            .relative()
                             .w(px(window_width))
                             .h(px(window_height))
+                            .map(|backdrop| {
+                                if own_page {
+                                    backdrop.children([
+                                        margin_cover(
+                                            "inbox-catch-up-cover-top",
+                                            div().top_0().left_0().w_full().h(px(margin)),
+                                        ),
+                                        margin_cover(
+                                            "inbox-catch-up-cover-bottom",
+                                            div().bottom_0().left_0().w_full().h(px(margin)),
+                                        ),
+                                        margin_cover(
+                                            "inbox-catch-up-cover-left",
+                                            div().top_0().left_0().h_full().w(px(margin)),
+                                        ),
+                                        margin_cover(
+                                            "inbox-catch-up-cover-right",
+                                            div().top_0().right_0().h_full().w(px(margin)),
+                                        ),
+                                    ])
+                                } else {
+                                    backdrop.child(crate::app::element::page_cover())
+                                }
+                            })
                             .flex()
                             .items_center()
                             .justify_center()
@@ -730,6 +771,8 @@ impl NativeChatView {
         }
         div()
             .id("inbox-catch-up-bar")
+            .relative()
+            .child(crate::app::element::page_cover())
             .w_full()
             .flex_shrink_0()
             .min_h(px(52.0 * s))
