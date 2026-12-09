@@ -10,6 +10,7 @@
 //! | `GET /api/ext/v1/sessions?project=` | the extension, with `sessions.read` | Its sessions and what they are doing |
 //! | `GET /api/ext/v1/events` | the extension, and you and your agents (its panel events only) | Server-sent events: `panelChanged`, `checklistEdited`, `textEdited`, `panelAction`, and `projectsChanged` / `sessionsChanged` with the matching read permission |
 //! | `POST /api/ext/v1/openView` `{session? \| project?, background?}` | the extension, with `views.open` | Opens or focuses its own view in that project's side panel (open_view.rs: a toast unless the user lets agents open pages without asking) |
+//! | `POST /api/ext/v1/chat/action`, `chat/slotMessage`; `GET chat/slot` | your Ghostex apps and phones; the slot page by its token | Script extensions' chat actions and slots (script/routes.rs) |
 //! | `POST /api/ext/v1/panelAction` `{extension, surface?, session?, blockId, itemId?, edit? \| action?, data?, baseRevision?}` | your Ghostex apps and phones | A tap: an editable checklist's or text's edit gxserver applies, or an `extension` action passed to the extension |
 //!
 //! The extension is the one whose server holds the bearer token (`GHOSTEX_API_TOKEN`, given to
@@ -175,6 +176,10 @@ pub(crate) async fn serve_ext_api(
     headers: HeaderMap,
     body: Body,
 ) -> RoutedResponse {
+    // A slot page is opened by its own address (its page token), not by a caller's token.
+    if method == Method::GET && path == super::script::host::SLOT_ROUTE {
+        return super::script::routes::slot_page_response(&state, query.as_deref());
+    }
     let Some(caller) = resolve_caller(&state, &headers) else {
         return refuse(
             StatusCode::UNAUTHORIZED,
@@ -187,11 +192,15 @@ pub(crate) async fn serve_ext_api(
         (&Method::GET, "events") => return events(state, caller, query).await,
         (&Method::GET, "panel" | "projects" | "sessions")
         | (&Method::PUT | &Method::PATCH, "panel")
-        | (&Method::POST, "panelAction" | "agentMessage" | "sessionMessage" | "openView") => {}
+        | (
+            &Method::POST,
+            "panelAction" | "agentMessage" | "sessionMessage" | "openView" | "chat/action"
+            | "chat/slotMessage",
+        ) => {}
         (
             _,
             "panel" | "projects" | "sessions" | "events" | "panelAction" | "agentMessage"
-            | "sessionMessage" | "openView",
+            | "sessionMessage" | "openView" | "chat/action" | "chat/slotMessage" | "chat/slot",
         ) => {
             return refuse(
                 StatusCode::METHOD_NOT_ALLOWED,
@@ -231,6 +240,22 @@ pub(crate) async fn serve_ext_api(
             }
         }
     };
+    if matches!(route, "chat/action" | "chat/slotMessage") {
+        if !matches!(caller, Caller::Owner) {
+            return refuse_error(forbidden(
+                "Chat extension clicks come from your Ghostex apps and phones; an extension or an agent can't send them.",
+            ));
+        }
+        let outcome = if route == "chat/action" {
+            super::script::routes::chat_action(&state, body).await
+        } else {
+            super::script::routes::chat_slot_message(&state, body).await
+        };
+        return match outcome {
+            Ok(result) => answer(StatusCode::OK, result),
+            Err(error) => refuse_error(error),
+        };
+    }
     if route == "openView" {
         return match open_view(&state, &caller, &body).await {
             Ok(result) => answer(StatusCode::OK, result),
@@ -769,7 +794,7 @@ fn offers_extension_action(value: &Value, name: &str) -> bool {
     }
 }
 
-fn presentation_snapshot(state: &AppState) -> Result<Value, ExtensionError> {
+pub(crate) fn presentation_snapshot(state: &AppState) -> Result<Value, ExtensionError> {
     let internal = |error: String| ExtensionError::internal(error);
     let db = crate::storage::open_gxserver_database(&state.paths)
         .map_err(|error| internal(format!("Could not open the Ghostex database: {error}")))?;

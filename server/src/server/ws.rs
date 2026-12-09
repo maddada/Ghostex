@@ -815,6 +815,10 @@ pub(crate) fn send_presentation_snapshot_for_subscription(
         return true;
     };
     crate::extensions::ext_api::insert_extension_panels_presentation_payload(&mut snapshot, state);
+    crate::extensions::script::service::insert_chat_extensions_presentation_payload(
+        &mut snapshot,
+        state,
+    );
     let revision = snapshot
         .get("revision")
         .and_then(Value::as_i64)

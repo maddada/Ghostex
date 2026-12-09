@@ -49,6 +49,10 @@ Commands:
                                         session's). From an agent the user gets an Open toast
                                         first, unless they let agents open pages without
                                         asking; --background adds the tab without showing it
+  dev <folder> [--json]                 Run a script extension's folder in place, marked Dev;
+                                        it reloads when you save (from your own terminal)
+  dev --stop <id>                       Stop running that folder
+  logs <id> [--follow] [--json]         A script extension's console (console.log and errors)
   builtin [<id> [on|off]] [--computer <name>] [--json]
                                         Read or turn on/off a computer's CLIProxyAPI and GBots
                                         built-in extensions (on/off: the user only, from a

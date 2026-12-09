@@ -646,6 +646,8 @@ pub async fn run_gxserver_foreground(
         let registry = state.extension_registry.clone();
         std::thread::spawn(move || registry.start_sidebar_servers());
     }
+    // Script extensions' engines and the loops that serve them (extensions/script/service.rs).
+    crate::extensions::script::service::start(state.clone());
     agent_message_delivery_runtime::start_agent_message_delivery_runtime(state.clone());
     crate::visual_pages::resume_answer_deliveries(state.clone());
     crate::session_needs_you::resume_suggestion_answers(state.clone());
