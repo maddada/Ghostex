@@ -195,8 +195,11 @@ impl PageFrame {
             None => false,
             Some(FrameUpdate::Gpu(frame)) => {
                 self.retire_picture();
+                // A buffer Chromium may still be drawing into is drawn again next frame
+                // (`GpuPageFrame::settling`); the slot hands it back on every paint until then.
+                let settling = frame.settling();
                 self.picture = Some(Picture::Gpu(frame));
-                false
+                settling
             }
             Some(FrameUpdate::Cpu { frame, dirty }) => self.upload_cpu(frame, dirty, window),
         }
@@ -338,6 +341,13 @@ pub(crate) fn paint_page_frame(
             }
         }
         let needs_frame = state.upload(window);
+        if !state.held
+            && bounds.size.width > px(0.0)
+            && bounds.size.height > px(0.0)
+            && let Some(target) = state.target.as_ref()
+        {
+            target.view.frames().note_shown();
+        }
         (
             state.target.clone(),
             state

@@ -86,7 +86,6 @@ pub(crate) fn install() -> bool {
             return false;
         }
         set_accelerated_paint_hook(accelerated_paint);
-        start_first_frame_watchdog();
         true
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
@@ -95,7 +94,7 @@ pub(crate) fn install() -> bool {
     }
 }
 
-/// No GPU frame this long after the first page that asked for one means Chromium is not sending
+/// No GPU frame this long after the first page was shown on screen means Chromium is not sending
 /// them (its GPU process could not share buffers): pages made after that take CPU frames.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 const FIRST_FRAME_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(6);
@@ -103,6 +102,20 @@ const FIRST_FRAME_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(
 /// A GPU frame arrived and showed something: the path works on this computer.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 static PROVEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// A page was drawn on screen for the first time (`FrameSlot::note_shown`): arms the first-frame
+/// watchdog, measured from now.
+///
+/// CDXC:Browser 2026-12-09 WHY:
+/// The watchdog used to start with the first GPU page made. A page made while its project is off screen paints at 1 fps or not at all, so the watchdog fired and every later page in the session took CPU frames. Only a page on screen at a non-zero size is owed a frame.
+pub(crate) fn page_shown() {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    if super::accelerated_paint_hook().is_some()
+        && !PROVEN.load(std::sync::atomic::Ordering::Acquire)
+    {
+        start_first_frame_watchdog();
+    }
+}
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn start_first_frame_watchdog() {
@@ -185,7 +198,11 @@ fn accelerated_paint(
             if check_visible && !PROVEN.swap(true, std::sync::atomic::Ordering::AcqRel) && trace() {
                 eprintln!("[gpu-frames] first GPU frame drew");
             }
-            slot.push_gpu(Arc::new(PageFrame { page, size }));
+            slot.push_gpu(Arc::new(PageFrame {
+                page,
+                size,
+                arrived: std::time::Instant::now(),
+            }));
             true
         }
         Err(error) => {
@@ -203,6 +220,8 @@ struct PageFrame {
     page: Arc<PageTextures>,
     /// The view's size in pixels when this frame came.
     size: (u32, u32),
+    /// When Chromium handed the frame over (`platform::SETTLE` runs from here).
+    arrived: std::time::Instant,
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -243,6 +262,10 @@ impl GpuPageFrame for PageFrame {
             frames.clear_popup();
         }
         frames.paint(window, bounds, corner_radii, popup_bounds)
+    }
+
+    fn settling(&self) -> bool {
+        platform::SETTLE.is_some_and(|settle| self.arrived.elapsed() < settle)
     }
 
     fn read_back(&self) -> Option<super::CpuPageFrame> {

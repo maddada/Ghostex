@@ -20,6 +20,9 @@ const ENABLED: u8 = 2;
 const DISABLED: u8 = 3;
 
 static STATE: AtomicU8 = AtomicU8::new(UNTESTED);
+/// Frames need no second draw: the dmabuf's write fences are waited on and the GPU copy finished
+/// before `OnAcceleratedPaint` returns.
+pub(super) const SETTLE: Option<std::time::Duration> = None;
 /// The render node the startup buffer was made on.
 static RENDER_NODE: OnceLock<PathBuf> = OnceLock::new();
 

@@ -85,6 +85,12 @@ pub trait GpuPageFrame: Send + Sync {
     fn read_back(&self) -> Option<CpuPageFrame> {
         None
     }
+
+    /// The buffer may still be filling on the GPU (Chromium hands it over before its drawing
+    /// finished): the element draws it again on the next frames while this says so.
+    fn settling(&self) -> bool {
+        false
+    }
 }
 
 /// What the element gets from `FrameSlot::take`.
@@ -132,6 +138,8 @@ pub struct FrameSlot {
     waker: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     /// Counts the frames pushed, so a reader can tell a new frame came (`generation`).
     pushed: std::sync::atomic::AtomicU64,
+    /// An element has drawn the page's area on screen (`note_shown`).
+    shown: AtomicBool,
 }
 
 impl FrameSlot {
@@ -168,6 +176,15 @@ impl FrameSlot {
     /// The element is drawing: the next change wakes it again.
     pub fn woken_seen(&self) {
         self.woken.store(false, Ordering::Release);
+    }
+
+    /// An element drew the page's area on screen at a non-zero size. The first time arms the GPU
+    /// frame path's first-frame watchdog (`gpu_frames::page_shown`): a hidden page may get no
+    /// frame at all, so only a shown one can tell whether Chromium sends GPU frames.
+    pub fn note_shown(&self) {
+        if !self.shown.swap(true, Ordering::AcqRel) {
+            super::gpu_frames::page_shown();
+        }
     }
 
     /// Changes with every frame pushed.

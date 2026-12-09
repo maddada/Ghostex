@@ -19,6 +19,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 static DISABLED: AtomicBool = AtomicBool::new(false);
 
+/// How long a new frame is drawn again on every display frame after it came.
+///
+/// CDXC:Browser 2026-12-09 WHY:
+/// Chromium calls `OnAcceleratedPaint` with an IOSurface its GPU process may still be drawing into, and hands no fence. A frame drawn once on arrival therefore showed the surface's older content: a page opened by `ghostex browser open` stayed blank until Reload, and a `<select>` showed the option before the one picked until the next paint. Drawing it again for a short while after it came shows the finished frame, as CPU frames already did with their one extra frame after an upload.
+pub(super) const SETTLE: Option<std::time::Duration> = Some(std::time::Duration::from_millis(150));
+
 pub(super) fn available() -> bool {
     !DISABLED.load(Ordering::Acquire)
 }
