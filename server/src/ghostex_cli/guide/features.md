@@ -11196,9 +11196,11 @@ system. The issue is public on the Ghostex GitHub, and after it is sent Open
 Issue takes you to it. Cmd+Enter (Ctrl+Enter) moves to the next step and Escape
 closes the pop-up. It works in the desktop app and in the web app.
 
-"Collect more data with an agent" is on each time the pop-up opens, with a note
-that reports whose details an agent gathered with a good model get fixed within
-1 day; turn it off for one report to review and send it yourself. While it is on
+"Collect more data with an agent" is on each time the pop-up opens; turn it off
+for one report to review and send it yourself. While it is off, a note says that
+reports with an agent's details get fixed within 1 day and help Ghostex improve
+faster, and that what the agent gathers stays private until you edit and confirm
+the post. While it is on
 the button is Start Agent: it
 opens a new session with your default agent in the Ghostex config folder
 (`~/.config/ghostex`, shown in the sidebar as its own project, "Ghostex config"
@@ -11263,8 +11265,8 @@ screen, under Settings. It has the same form: your GitHub username (required,
 remembered), the message, up to five screenshots from your photo library or
 pasted with Paste Image, and the same Review step. The phone posts the issue
 itself, so it works even when it cannot reach your computer. While a computer is
-connected, "Collect more data with an agent" is there too, on by default with
-the same note: Start Agent starts the agent on that computer and opens its chat
+connected, "Collect more data with an agent" is there too, on by default, with
+the same note while it is off: Start Agent starts the agent on that computer and opens its chat
 on the phone.
 
 If the phone app closes unexpectedly, it can save a crash report on the phone

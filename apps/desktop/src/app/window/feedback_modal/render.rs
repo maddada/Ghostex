@@ -1,6 +1,7 @@
 use super::images::FEEDBACK_MAX_IMAGES;
 use super::state::{FeedbackStep, GpuiFeedbackModalWindow, github_username};
 use crate::app::window::native_modal_kit::*;
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, ExternalPaths, InteractiveElement as _, IntoElement, ParentElement as _,
     Render, StatefulInteractiveElement as _, Styled as _, Window, div, px,
@@ -107,7 +108,9 @@ impl GpuiFeedbackModalWindow {
                     }),
                 ),
             )
-            .child(self.render_fix_speed_note())
+            .when(!self.collect_with_agent, |panel| {
+                panel.child(self.render_fix_speed_note())
+            })
             .into_any_element();
         let subtitle = if self.collect_with_agent {
             "Tell us what is broken, confusing or missing. Start Agent opens a session where an \
@@ -123,7 +126,7 @@ impl GpuiFeedbackModalWindow {
     }
 
     /// CDXC:Feedback 2026-12-09 DECISION:
-    /// User: "please make the agent collecting more details enabled by default and say in a warning that issues that have agent details gathered by a good model will get fixed within 1 day". "Collect more data with an agent" is on whenever the pop-up opens (the ☰ row, the sidebar's feedback bar, Copy Report), and this amber note sits under the switch. Supersedes the switch starting off.
+    /// User: "please make the agent collecting more details enabled by default and say in a warning that issues that have agent details gathered by a good model will get fixed within 1 day", then "Dnt show this warning unless this toggle is off. Make it say also that sharing details from agent is completely private and you confirm before posting and can edit and also tell them they're helping ghostex improve faster with this." "Collect more data with an agent" is on whenever the pop-up opens (the ☰ row, the sidebar's feedback bar, Copy Report); this amber note shows only while the switch is off. Supersedes the switch starting off and the note showing under an on switch.
     fn render_fix_speed_note(&self) -> AnyElement {
         let p = self.palette;
         let amber = gpui::rgb(0xD2A024);
@@ -152,8 +155,9 @@ impl GpuiFeedbackModalWindow {
                     .line_height(px(17.0))
                     .text_color(hsla(p.foreground))
                     .child(
-                        "Reports with details gathered by an agent on a good model get fixed \
-                         within 1 day.",
+                        "Reports with details from an agent on a good model get fixed within \
+                         1 day and help Ghostex improve faster. What the agent gathers stays \
+                         completely private until you edit and confirm the post.",
                     ),
             )
             .into_any_element()
