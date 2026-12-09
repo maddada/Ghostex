@@ -438,7 +438,13 @@ impl GhostexGpuiApp {
                     .detach();
                 }
             }
-            // Coordinators v2 chat toolbar button ("Upgrade to v2" / "Queued for v2").
+            // The "Coordinator v2 is out!" chip: the v2 modal with its migrate button
+            // (web_host/coordinator_v2_offer.rs).
+            Some("openCoordinatorV2Intro") => {
+                let busy_note = message["busyNote"].as_str().map(str::to_string);
+                self.web_open_coordinator_v2_upgrade_modal(session.clone(), busy_note, cx);
+            }
+            // The v2 modal's "Migrate to Coordinator v2" and the "Queued for v2" chip's cancel.
             Some("convertCoordinatorToV2") => {
                 let cancel = message["cancel"] == true || message["params"]["cancel"] == true;
                 let target = match &session.machine {

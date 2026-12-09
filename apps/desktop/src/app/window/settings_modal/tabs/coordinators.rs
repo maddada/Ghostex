@@ -485,7 +485,7 @@ impl CoordinatorsTab {
                 p,
                 "coordinatorUseV2",
                 RowSpec::new("Use Coordinator v2")
-                    .description("New coordinators start on Coordinator v2: work items, an Inbox for what needs you, and Live pages for status. Off, they start on v1. Coordinators you already have keep their version; while this is on, a v1 coordinator offers Upgrade to v2.")
+                    .description("New coordinators start on Coordinator v2: work items, an Inbox for what needs you, and Live pages for status. Off, they start on v1. Coordinators you already have keep their version; while this is on, a v1 coordinator shows Coordinator v2 is out! above its chat box.")
                     .keyed(&values, "coordinatorUseV2"),
                 values.bool("coordinatorUseV2"),
                 cx,

@@ -6116,8 +6116,9 @@ version of the Projects features in Cursor and Claude Code.
   computer and the phone; off by default) makes every new coordinator start on
   v2, with work items, an Inbox for what needs you and Live pages for status;
   off, new coordinators start on v1. Coordinators you already have keep their
-  version either way; while the switch is on, a v1 coordinator shows **Upgrade
-  to v2** (and from a terminal, `ghostex coordinator upgrade [<v1-ref>] [--now]`
+  version either way; while the switch is on, a v1 coordinator shows
+  **Coordinator v2 is out!** in the bar above its chat box, which opens what v2
+  brings and a **Migrate to Coordinator v2** button (and from a terminal, `ghostex coordinator upgrade [<v1-ref>] [--now]`
   works even when the switch is off). Upgrading starts a fresh v2 coordinator in
   the same project, imports v1's open work (work items, active threads, asks,
   pending/unread Live pages, coming pages, suggestions and reminder notes as
@@ -6130,12 +6131,12 @@ version of the Projects features in Cursor and Claude Code.
   queued upgrade). When an update brings a newer version of the same generation (2.1
   to 2.2), each coordinator gets a short "What changed" message the next time
   it is idle and moves to it by itself; a new generation (3.0) waits for you to
-  press Upgrade. `ghostex coordinator status` shows the version each one is
+  press Migrate. `ghostex coordinator status` shows the version each one is
   on. From a terminal: `ghostex settings set
   coordinatorUseV2 true`.
 - **A new coordinator's first message**: one line naming the models its threads
   use and where to change them, then it gets on with what you asked. There
-  are no setup steps. One moved to v2 with **Upgrade to v2** adds a line
+  are no setup steps. One moved to v2 with **Migrate to Coordinator v2** adds a line
   confirming what moved (without v1 instructions or playbook rules) and offering
   to look up facts or past chat from the old coordinator.
 - **Rules that change**: when Ghostex's playbook, your overrides or a

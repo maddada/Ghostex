@@ -355,113 +355,15 @@ impl GhostexGpuiApp {
                     .pointer("/params/cancel")
                     .and_then(serde_json::Value::as_bool)
                     == Some(true);
-            let request = if let Some(key) = self.agents_chat_local_key_for_session(session_id) {
-                let params = serde_json::json!({
-                    "projectId": key.project_id,
-                    "sessionId": key.session_id,
-                    "cancel": cancel,
-                });
-                cx.background_executor().spawn(async move {
-                    gpui_gxserver_rpc_result(
-                        "/api/convertCoordinatorToV2",
-                        &params,
-                        std::time::Duration::from_secs(30),
-                    )
-                })
-            } else if let Some(key) = self.agents_chat_remote_key_for_session(session_id)
-                && let Some(target) =
-                    self.gpui_remote_gxserver_request_target(&key.remote_machine_id)
-            {
-                let params = serde_json::json!({
-                    "projectId": key.project_id,
-                    "sessionId": key.session_id,
-                    "cancel": cancel,
-                });
-                cx.background_executor().spawn(async move {
-                    gpui_remote_gxserver_rpc_result(
-                        &target,
-                        "/api/convertCoordinatorToV2",
-                        &params,
-                        std::time::Duration::from_secs(30),
-                    )
-                })
-            } else {
-                return;
-            };
-            cx.spawn(async move |this, cx| {
-                let result = request.await;
-                let _ = this.update(cx, |app, cx| match result {
-                    Ok(value) => match value.get("status").and_then(serde_json::Value::as_str) {
-                        Some("converted") | Some("alreadyConverted") => {
-                            let new_pid = value
-                                .get("newProjectId")
-                                .and_then(serde_json::Value::as_str)
-                                .unwrap_or_default();
-                            let new_sid = value
-                                .get("newSessionId")
-                                .and_then(serde_json::Value::as_str)
-                                .unwrap_or_default();
-                            app.dispatch_gpui_workspace_action_toast(
-                                "info",
-                                "Coordinator v2 ready",
-                                "Open work moved without v1 instructions. Your old v1 stays open as a silenced backup and forwards new work here.",
-                                cx,
-                            );
-                            if !new_pid.is_empty() && !new_sid.is_empty() {
-                                app.select_session_chat_fork_branch(
-                                    session_id,
-                                    &serde_json::json!({
-                                        "projectId": new_pid,
-                                        "sessionId": new_sid,
-                                    }),
-                                    cx,
-                                );
-                            }
-                        }
-                        Some("queued") => {
-                            let busy_threads = value
-                                .get("busyThreadCount")
-                                .and_then(serde_json::Value::as_u64)
-                                .unwrap_or(0);
-                            let busy_coord = value
-                                .get("busyCoordinator")
-                                .and_then(serde_json::Value::as_bool)
-                                == Some(true);
-                            let detail = match (busy_coord, busy_threads) {
-                                (true, 0) => "Will upgrade to v2 as soon as this coordinator goes idle. Click Queued for v2 to cancel.".to_string(),
-                                (false, 1) => "Waiting for 1 active helper to go idle before upgrading to v2. Click Queued for v2 to cancel.".to_string(),
-                                (false, n) => format!("Waiting for {n} active helpers to go idle before upgrading to v2. Click Queued for v2 to cancel."),
-                                (true, 1) => "Waiting for this coordinator and 1 active helper to go idle. Click Queued for v2 to cancel.".to_string(),
-                                (true, n) => format!("Waiting for this coordinator and {n} active helpers to go idle. Click Queued for v2 to cancel."),
-                            };
-                            app.dispatch_gpui_workspace_action_toast(
-                                "info",
-                                "Upgrade to v2 queued",
-                                &detail,
-                                cx,
-                            );
-                        }
-                        Some("cancelled") => {
-                            app.dispatch_gpui_workspace_action_toast(
-                                "info",
-                                "Upgrade to v2 cancelled",
-                                "This coordinator stays on v1.",
-                                cx,
-                            );
-                        }
-                        _ => {}
-                    },
-                    Err(error) => {
-                        app.dispatch_gpui_workspace_action_toast(
-                            "error",
-                            "Could not upgrade to v2",
-                            &error,
-                            cx,
-                        );
-                    }
-                });
-            })
-            .detach();
+            self.convert_coordinator_to_v2(session_id, cancel, cx);
+            return;
+        }
+        if action == "openCoordinatorV2Intro" {
+            let busy_note = message
+                .get("busyNote")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string);
+            self.open_coordinator_v2_upgrade_modal(session_id, busy_note, cx);
             return;
         }
         if action == "dismissNativeSwitchOffer" {

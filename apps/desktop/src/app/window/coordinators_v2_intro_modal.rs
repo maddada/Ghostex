@@ -1,10 +1,10 @@
-//! First-launch desktop modal announcing Coordinators v2.
+//! The "Meet Coordinators v2" modal: what v2 brings, in four headline numbers.
 //!
-//! Shown once on startup only to users who already have at least one open coordinator
-//! (`app/coordinators_v2_intro.rs`). Uses pure neutral monochrome tokens, a two-line subtitle,
-//! four headline numbers, and two buttons: "Look at the numbers"
-//! (opens the shipped plain-language report Live page) and "Done". Closes via Done, Escape, or
-//! the window's corner close button. Bare Enter is never bound so it cannot steal a chat submit.
+//! Opened only from a v1 coordinator's "Coordinator v2 is out!" chip (native_chat
+//! coordinator_v2_chip.rs), never on its own. With an upgrade offer it has "Look at the numbers"
+//! and "Migrate to Coordinator v2" (the one-step upgrade); without one (the debug preview) "Done".
+//! Closes via Escape or the window's corner close button. Bare Enter is never bound so it cannot
+//! steal a chat submit.
 
 use super::native_modal_kit::*;
 use gpui::{
@@ -20,7 +20,9 @@ pub(crate) const COORDINATORS_V2_INTRO_MODAL_INITIAL_HEIGHT: f32 = 520.0;
 
 const TITLE: &str = "Meet Coordinators v2";
 const SUBTITLE: &str = "Coordinators are lighter, quieter, and keep your Inbox up to date without waking up for every small step.";
-const FOOTER_NOTE: &str = "Existing coordinators stay on v1 until you convert them. Click Upgrade to v2 inside any coordinator's chat toolbar whenever you are ready.";
+const FOOTER_NOTE: &str = "Existing coordinators stay on v1 until you migrate them.";
+const MIGRATE_NOTE: &str = "Migrating starts a v2 coordinator with this one's open work. This one stays open as a quiet backup and hands new work to v2.";
+const MIGRATE_LABEL: &str = "Migrate to Coordinator v2";
 
 /// CDXC:Coordinators 2026-12-07 DECISION:
 /// User: "i don't like the subtitles here, please make them not talk about the tests we ran, should be about the performance improvement in general show numbers but don't explain in depth". Each title keeps its headline number; each subtitle is one short sentence about the general improvement with at most one number and no trials or before/after detail, which stays on the "Look at the numbers" page (server/src/coordinators/v2_numbers_page.rs).
@@ -57,6 +59,15 @@ pub(crate) enum CoordinatorsV2IntroCommand {
 
 pub(crate) type CoordinatorsV2IntroHost = Rc<dyn Fn(CoordinatorsV2IntroCommand, &mut App)>;
 
+/// The migrate button a v1 coordinator's chip adds to the modal (`with_upgrade`).
+pub(crate) struct CoordinatorsV2UpgradeOffer {
+    /// Shown under the migrate note while the coordinator or its helpers are busy: the move then
+    /// waits until they go idle.
+    pub(crate) busy_note: Option<String>,
+    /// Runs the one-step upgrade for the coordinator whose chip opened the modal.
+    pub(crate) on_upgrade: Rc<dyn Fn(&mut App)>,
+}
+
 pub(crate) struct CoordinatorsV2IntroModalConfig {
     pub(crate) palette: ModalPalette,
 }
@@ -66,6 +77,7 @@ pub(crate) struct GpuiCoordinatorsV2IntroModalWindow {
     palette: ModalPalette,
     fit: ModalFit,
     focus_handle: FocusHandle,
+    upgrade: Option<CoordinatorsV2UpgradeOffer>,
 }
 
 impl GpuiCoordinatorsV2IntroModalWindow {
@@ -82,7 +94,23 @@ impl GpuiCoordinatorsV2IntroModalWindow {
             palette: config.palette,
             fit: ModalFit::new(),
             focus_handle,
+            upgrade: None,
         }
+    }
+
+    /// Adds the "Migrate to Coordinator v2" button for the coordinator whose chip opened it.
+    pub(crate) fn with_upgrade(mut self, offer: CoordinatorsV2UpgradeOffer) -> Self {
+        self.upgrade = Some(offer);
+        self
+    }
+
+    fn migrate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(on_upgrade) = self.upgrade.as_ref().map(|offer| offer.on_upgrade.clone()) else {
+            return;
+        };
+        window.remove_window();
+        (self.host)(CoordinatorsV2IntroCommand::Dismiss, cx);
+        on_upgrade(cx);
     }
 
     fn look_at_numbers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -193,29 +221,44 @@ impl GpuiCoordinatorsV2IntroModalWindow {
             }))
             .child("Look at the numbers");
 
-        let done = div()
-            .id("coordinators-v2-intro-done")
-            .role(gpui::Role::Button)
-            .aria_label("Done")
-            .h(px(36.0))
-            .px(px(18.0))
-            .rounded(px(MODAL_RADIUS_CONTROL))
-            .bg(hsla(primary_fills.rest))
-            .text_color(hsla(p.primary_button_text()))
-            .text_size(px(13.0))
-            .line_height(px(18.0))
-            .font_weight(FontWeight::MEDIUM)
-            .flex()
-            .items_center()
-            .justify_center()
-            .whitespace_nowrap()
-            .cursor_pointer()
-            .hover(move |style| style.bg(hsla(primary_fills.hover)))
-            .active(move |style| style.bg(hsla(primary_fills.pressed)))
-            .on_click(cx.listener(|this, _, window, cx| {
-                this.dismiss(window, cx);
-            }))
-            .child(ghostex_i18n::tr("Done"));
+        let primary_button = |id: &'static str| {
+            div()
+                .id(id)
+                .role(gpui::Role::Button)
+                .h(px(36.0))
+                .px(px(18.0))
+                .rounded(px(MODAL_RADIUS_CONTROL))
+                .bg(hsla(primary_fills.rest))
+                .text_color(hsla(p.primary_button_text()))
+                .text_size(px(13.0))
+                .line_height(px(18.0))
+                .font_weight(FontWeight::MEDIUM)
+                .flex()
+                .items_center()
+                .justify_center()
+                .whitespace_nowrap()
+                .cursor_pointer()
+                .hover(move |style| style.bg(hsla(primary_fills.hover)))
+                .active(move |style| style.bg(hsla(primary_fills.pressed)))
+        };
+
+        let primary = if self.upgrade.is_some() {
+            primary_button("coordinators-v2-intro-migrate")
+                .aria_label(MIGRATE_LABEL)
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.migrate(window, cx);
+                }))
+                .child(MIGRATE_LABEL)
+                .into_any_element()
+        } else {
+            primary_button("coordinators-v2-intro-done")
+                .aria_label("Done")
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.dismiss(window, cx);
+                }))
+                .child(ghostex_i18n::tr("Done"))
+                .into_any_element()
+        };
 
         h_flex()
             .w_full()
@@ -224,7 +267,7 @@ impl GpuiCoordinatorsV2IntroModalWindow {
             .gap(px(8.0))
             .mt(px(2.0))
             .child(numbers)
-            .child(done)
+            .child(primary)
             .into_any_element()
     }
 }
@@ -294,7 +337,13 @@ impl Render for GpuiCoordinatorsV2IntroModalWindow {
                     .text_size(px(12.0))
                     .line_height(px(17.0))
                     .text_color(hsla(p.muted))
-                    .child(FOOTER_NOTE),
+                    .child(match &self.upgrade {
+                        Some(offer) => match &offer.busy_note {
+                            Some(busy) => format!("{MIGRATE_NOTE} {busy}"),
+                            None => MIGRATE_NOTE.to_string(),
+                        },
+                        None => FOOTER_NOTE.to_string(),
+                    }),
             )
             .child(self.render_actions(cx));
 

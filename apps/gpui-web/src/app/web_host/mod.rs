@@ -4,6 +4,7 @@ mod beads;
 mod bot_feed;
 mod changes;
 mod composer_drop;
+mod coordinator_v2_offer;
 mod create;
 mod delayed_send;
 mod extension_buttons;

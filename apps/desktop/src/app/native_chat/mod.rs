@@ -54,6 +54,7 @@ mod composer_references;
 mod composer_scroll;
 mod coordinator_board;
 mod coordinator_threads;
+mod coordinator_v2_chip;
 pub(crate) mod cursor;
 mod deferred_work;
 mod delivery_card;

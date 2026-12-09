@@ -343,7 +343,7 @@ THREADS
 
 UPGRADE
   upgrade moves a v1 project coordinator to v2 in one step (the same endpoint
-  the chat toolbar's Upgrade to v2 button calls). It starts a fresh v2
+  the chat's Migrate to Coordinator v2 button calls). It starts a fresh v2
   coordinator in the same project (transferring the main coordinator label if
   v1 held it), imports v1's open work with the same data-only rules as import
   (never copying goal, standing instructions, memory rules, or playbook

@@ -684,6 +684,7 @@ impl NativeChatView {
             || !self.minimized_pages.is_empty()
             || self.boost_pill_shown()
             || self.native_switch_chip_shown()
+            || self.coordinator_v2_chip_shown()
         {
             return true;
         }
@@ -759,7 +760,8 @@ impl NativeChatView {
         }
         let (draft_pills, where_pill, chips, pills) = if shown {
             let draft_pills = self.draft_toggle_pills(p, cx);
-            let mut chips: Vec<AnyElement> = self.native_switch_chip(p, cx).into_iter().collect();
+            let mut chips: Vec<AnyElement> = self.coordinator_v2_chip(p, cx).into_iter().collect();
+            chips.extend(self.native_switch_chip(p, cx));
             chips.extend(self.saved_draft_pill_element(p, cx));
             chips.extend(self.view_chips(p, cx));
             chips.extend(self.compact_hint_chip(p));

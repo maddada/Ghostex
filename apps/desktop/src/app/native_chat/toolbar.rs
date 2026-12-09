@@ -1,7 +1,7 @@
 use super::{appearance::ChatAppearance, cursor::ChatCursor as _, state::NativeChatView};
 use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px, svg,
+    StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use serde_json::{Value, json};
 
@@ -35,11 +35,11 @@ pub(super) const COMPOSER_CONTROLS: [(&str, &str, &str, &str); 4] = [
 
 /// The Copy Report pill's width at scale 1 (icon, gap, label and padding), reserved while it shows.
 const COPY_REPORT_PILL_WIDTH: f32 = 108.0;
-/// Reserved width at scale 1 for the coordinator toolbar's v2 upgrade / backup button.
-const UPGRADE_V2_PILL_WIDTH: f32 = 114.0;
+/// Reserved width at scale 1 for a converted v1 coordinator's "Open v2" button. The offer to move
+/// to v2 is the strip's chip (coordinator_v2_chip.rs).
 const OPEN_V2_PILL_WIDTH: f32 = 76.0;
 
-fn busy_wait_phrase(busy_coordinator: bool, busy_threads: usize) -> String {
+pub(super) fn busy_wait_phrase(busy_coordinator: bool, busy_threads: usize) -> String {
     match (busy_coordinator, busy_threads) {
         (true, 0) => "this coordinator".to_string(),
         (false, 1) => "1 active helper".to_string(),
@@ -216,9 +216,7 @@ impl NativeChatView {
 
     fn coordinator_v2_toolbar_width(&self) -> f32 {
         let v2 = &self.snapshot["coordinatorV2"];
-        if v2["eligible"] == true {
-            UPGRADE_V2_PILL_WIDTH + 6.0
-        } else if v2["convertedTo"].is_object() {
+        if v2["eligible"] != true && v2["convertedTo"].is_object() {
             OPEN_V2_PILL_WIDTH + 6.0
         } else {
             0.0
@@ -231,89 +229,10 @@ impl NativeChatView {
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         let v2 = &self.snapshot["coordinatorV2"];
-        if !v2.is_object() {
+        if !v2.is_object() || v2["eligible"] == true {
             return None;
         }
         let s = p.scale;
-        if v2["eligible"] == true {
-            let queued = v2["queued"] == true;
-            let idle = v2["idle"] == true;
-            let busy_coordinator = v2["busyCoordinator"] == true;
-            let busy_threads = v2["busyThreadCount"].as_u64().unwrap_or(0) as usize;
-            let (icon, label, tooltip_text) = if queued {
-                let waiting_on = if busy_coordinator || busy_threads > 0 {
-                    busy_wait_phrase(busy_coordinator, busy_threads)
-                } else {
-                    "active work".to_string()
-                };
-                (
-                    "titlebar/clock.svg",
-                    "Queued for v2",
-                    format!(
-                        "Waiting for {waiting_on} to finish, then upgrading to v2 automatically (moves open work without v1 instructions). Click to cancel."
-                    ),
-                )
-            } else if !idle {
-                let waiting_on = busy_wait_phrase(busy_coordinator, busy_threads);
-                (
-                    "titlebar/coordinator-crown-points.svg",
-                    "Upgrade to v2",
-                    format!(
-                        "Busy ({waiting_on}). Click to queue Upgrade to v2 so it moves open work automatically when everything goes idle."
-                    ),
-                )
-            } else {
-                (
-                    "titlebar/coordinator-crown-points.svg",
-                    "Upgrade to v2",
-                    "Start a v2 coordinator, move open work over (never v1 instructions or playbook), and keep this v1 open as a silenced backup told to forward new work.".to_string(),
-                )
-            };
-            return Some(
-                div()
-                    .id("chat-coordinator-upgrade-v2")
-                    .role(gpui::Role::Button)
-                    .aria_label(label)
-                    .flex()
-                    .items_center()
-                    .flex_shrink_0()
-                    .h(px(28.0 * s))
-                    .gap(px(5.0 * s))
-                    .px(px(9.0 * s))
-                    .rounded_full()
-                    .border(px(s))
-                    .border_color(p.foreground.opacity(if queued { 0.24 } else { 0.14 }))
-                    .bg(p.foreground.opacity(if queued { 0.08 } else { 0.03 }))
-                    .text_size(px(12.0 * s))
-                    .line_height(px(16.0 * s))
-                    .font_weight(FontWeight::MEDIUM)
-                    .whitespace_nowrap()
-                    .text_color(p.foreground)
-                    .chat_cursor_pointer()
-                    .hover(|style| style.bg(p.foreground.opacity(0.1)))
-                    .tooltip(move |window, cx| {
-                        crate::app::native_sidebar::tooltips::compact_card_tooltip(
-                            tooltip_text.clone(),
-                            280.0,
-                            window,
-                            cx,
-                        )
-                    })
-                    .child(
-                        svg()
-                            .path(icon)
-                            .size(px(12.5 * s))
-                            .flex_shrink_0()
-                            .text_color(p.foreground.opacity(0.88)),
-                    )
-                    .child(label)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.host("convertCoordinatorToV2", json!({ "cancel": queued }), cx);
-                    }))
-                    .into_any_element(),
-            );
-        }
         let target = v2["convertedTo"].as_object()?;
         let target_pid = target.get("projectId")?.as_str()?.trim().to_string();
         let target_sid = target.get("sessionId")?.as_str()?.trim().to_string();
