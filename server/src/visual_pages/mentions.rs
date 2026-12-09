@@ -160,6 +160,7 @@ fn build_mentions(
                 agent_name,
                 coordinator,
                 main_coordinator,
+                coordinator_worker: false,
                 activity: field(&session, "activity"),
                 lifecycle_state: field(&session, "lifecycleState"),
                 active_at,
