@@ -182,9 +182,6 @@ impl GhostexGpuiApp {
             GpuiAppToastAction::OpenCanvas => {}
             // Desktop only: the web build answers chat file links with its own toast.
             GpuiAppToastAction::OpenChatFileInCode { .. } => {}
-            // Raised only by the app's note that Cursor CLI is now Grok Build
-            // (app/cursor_retired_note.rs), which a page does not get.
-            GpuiAppToastAction::SetUpGrokBuild => {}
             GpuiAppToastAction::OpenAgentSettings => self.dispatch_gpui_workspace_action_toast(
                 "info",
                 "Not in the browser",

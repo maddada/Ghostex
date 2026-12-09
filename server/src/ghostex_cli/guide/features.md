@@ -4935,7 +4935,7 @@ Cursor session keeps running until you close it, then stays in the sidebar as
 history (searchable and exportable) and isn't reopened. A default agent of Cursor
 CLI becomes Grok Build when Grok Build is installed, otherwise Claude Code, also
 when settings sync brings it from another computer. If you started a Cursor CLI
-chat in Ghostex, a one-time note says so, and its row in Settings > Agents reads Now part of Grok
+chat in Ghostex, its row in Settings > Agents reads Now part of Grok
 Build with a Use Grok Build button. Once no Cursor session runs, Ghostex takes its
 own hooks and status line out of `~/.cursor` and leaves your Cursor settings
 alone. Gemini CLI is no longer
