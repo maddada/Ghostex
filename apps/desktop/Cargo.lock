@@ -2601,6 +2601,7 @@ dependencies = [
  "gpui-component",
  "gpui-kit-assets",
  "gpui_platform",
+ "gpui_wgpu",
  "hex",
  "html5ever 0.27.0",
  "icu_normalizer",
@@ -2614,6 +2615,9 @@ dependencies = [
  "markup5ever_rcdom",
  "mermaid-rs-renderer",
  "mimalloc",
+ "objc2-core-foundation",
+ "objc2-core-video",
+ "objc2-io-surface",
  "oo7",
  "openh264",
  "percent-encoding",
@@ -3359,6 +3363,7 @@ name = "gpui_wgpu"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "ash",
  "bytemuck",
  "collections",
  "cosmic-text",

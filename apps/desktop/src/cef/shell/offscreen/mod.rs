@@ -14,6 +14,7 @@
 //! SEE-ALSO: cef/offscreen_slot_bridge.rs (a slot page's host object), docs/2026-12-09/chat-extensions/WINDOWLESS.md.
 
 mod frame_slot;
+pub(crate) mod gpu_frames;
 mod input;
 mod keys;
 mod render_handler;

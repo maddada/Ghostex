@@ -197,8 +197,17 @@ mimalloc = { version = "0.1", default-features = false }
 # Reads Wallspace's preferences for the page window's glass when the desktop picture file is gone
 # (app/window/visual_page_modal/glass.rs, `wallspace_poster`); already in the graph through gpui.
 plist = "1"
+# Windowless browser frames stay on the GPU: CEF's IOSurface is wrapped as a CVPixelBuffer that
+# GPUI's Metal renderer samples with no copy (cef/shell/offscreen/gpu_frames/macos.rs). All three
+# are already in the graph through gpui at these exact versions.
+objc2-core-foundation = { version = "=0.3.2", default-features = false, features = ["std"] }
+objc2-core-video = { version = "=0.3.2", default-features = false, features = ["std", "CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVPixelBufferIOSurface", "CVReturn", "objc2-io-surface"] }
+objc2-io-surface = { version = "=0.3.2", default-features = false, features = ["std", "IOSurfaceRef"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+# Windowless browser frames stay on the GPU: CEF's dmabufs are imported into GPUI's own wgpu
+# device (cef/shell/offscreen/gpu_frames/linux.rs). Already in the graph through gpui_platform.
+gpui_wgpu = { path = "../../.dependencies/zed/crates/gpui_wgpu" }
 x11rb = { version = "0.14", features = ["xinput", "shape"] }
 oo7 = { version = "0.6", default-features = false, features = ["async-std", "native_crypto"] }
 # CDXC:Notifications 2026-11-28 WHY: emits the com.canonical.Unity.LauncherEntry Update D-Bus
