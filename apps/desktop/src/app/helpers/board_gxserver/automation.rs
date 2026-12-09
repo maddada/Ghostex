@@ -353,7 +353,23 @@ pub(crate) fn gpui_automation_all_projects_state(
     let mut automations: Vec<serde_json::Value> = Vec::new();
     let mut runs: Vec<serde_json::Value> = Vec::new();
     let mut reminders: Vec<serde_json::Value> = Vec::new();
+    let mut report_to_by_project = serde_json::Map::new();
     for state in &states {
+        if let Some(pid) = state
+            .get("projectId")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            report_to_by_project.insert(
+                pid.to_string(),
+                serde_json::json!({
+                    "defaultReportTo": state.get("defaultReportTo").cloned().unwrap_or(serde_json::Value::Null),
+                    "defaultReportToSource": state.get("defaultReportToSource").cloned().unwrap_or(serde_json::Value::Null),
+                    "reportToOptions": state.get("reportToOptions").cloned().unwrap_or_else(|| serde_json::json!({})),
+                }),
+            );
+        }
         reminders.extend(
             state
                 .get("reminders")
@@ -417,6 +433,12 @@ pub(crate) fn gpui_automation_all_projects_state(
         "defaultAgentId": first_state
             .and_then(|state| state.get("defaultAgentId").cloned())
             .unwrap_or(serde_json::Value::String("codex".to_string())),
+        "defaultReportTo": first_state
+            .and_then(|state| state.get("defaultReportTo").cloned())
+            .unwrap_or(serde_json::Value::Null),
+        "defaultReportToSource": first_state
+            .and_then(|state| state.get("defaultReportToSource").cloned())
+            .unwrap_or(serde_json::Value::Null),
         "projectCanUseWorktrees": false,
         "projectId": scope
             .project_id
@@ -426,6 +448,10 @@ pub(crate) fn gpui_automation_all_projects_state(
         "projectPath": "",
         "projects": projects,
         "reminders": reminders,
+        "reportToByProject": report_to_by_project,
+        "reportToOptions": first_state
+            .and_then(|state| state.get("reportToOptions").cloned())
+            .unwrap_or_else(|| serde_json::json!({})),
         "runs": runs,
         "worktreeUnavailableReason": "Choose a project before using worktree mode.",
     }))

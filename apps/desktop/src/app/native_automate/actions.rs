@@ -196,7 +196,10 @@ impl NativeAutomateView {
         } else {
             state.project_can_use_worktrees
         };
-        let draft = AutomationDraft::new(self.default_agent_id(), project_id, can_use_worktrees);
+        let (default_report_to, default_source) = state.report_to_defaults_for(&project_id);
+        let mut draft =
+            AutomationDraft::new(self.default_agent_id(), project_id, can_use_worktrees);
+        draft.apply_report_to(&default_report_to, default_source == Some("remembered"));
         self.open_dialog(draft, cx);
     }
 
@@ -343,6 +346,13 @@ impl NativeAutomateView {
         };
         if project_id.is_empty() {
             return Err("Choose a project before saving automation.".to_string());
+        }
+        if draft.report_to_kind == super::drafts::ReportToKind::Session
+            && draft.report_to_session_id.trim().is_empty()
+        {
+            return Err(
+                "Choose a chat to report to, or pick another Report to destination.".to_string(),
+            );
         }
         let definition = draft
             .to_definition_json(&self.default_agent_id(), &project_id)

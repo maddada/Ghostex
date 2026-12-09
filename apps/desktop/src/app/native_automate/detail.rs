@@ -1,6 +1,8 @@
 //! The right-hand detail pane: `AutomationDefinitionDetail` and `AutomationRunDetail`.
 
-use super::drafts::{describe_mode, describe_schedule, format_short_date, run_status_label};
+use super::drafts::{
+    describe_mode, describe_report_to, describe_schedule, format_short_date, run_status_label,
+};
 use super::lists::agent_icon;
 use super::model::{AutomationExecutionMode, AutomationRun, AutomationState};
 use super::style::{
@@ -199,6 +201,18 @@ impl NativeAutomateView {
             "Mode",
             vec![text(describe_mode(&automation.execution_mode))],
         ));
+        if automation.owner_bot_id.is_none() {
+            let options =
+                state.report_to_options_for(automation.project_id().unwrap_or(&state.project_id));
+            rows.push(detail_row(
+                p,
+                "Report to",
+                vec![text(describe_report_to(
+                    automation.report_to.as_ref(),
+                    options,
+                ))],
+            ));
+        }
         match &automation.execution_mode {
             AutomationExecutionMode::Worktree {
                 setup_command: Some(command),
