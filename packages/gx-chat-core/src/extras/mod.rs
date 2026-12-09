@@ -17,6 +17,7 @@ pub mod being_built;
 pub mod being_built_reading;
 pub mod boosts;
 pub mod branch_picker;
+pub mod chat_extensions;
 pub mod chat_pills;
 pub mod chief_welcome;
 pub mod collab;

@@ -2835,6 +2835,15 @@ chats, `/compact` summarizes the conversation to reduce context, just like
 In Claude Code, Codex, and OpenCode chats, start a message with `!` to run a shell command
 in that agent's session, for example `! pwd`. The command and its output appear
 in the chat.
+When a chat extension is on, the strip at the top of the chat box shows its **Extensions** pill (the
+extension's own name when only one adds actions). Click it for that extension's actions; one that
+needs your draft shows only while the chat box has text, and an action's shortcut (Cmd+E, for
+example; Ctrl on Windows and Linux) works while you type. The pill says the action's name while it
+runs. If you changed your draft before an action that rewrites it finished, Ghostex asks **Replace
+your draft?** (Replace or Keep mine). Undo (Cmd+Z) takes a rewrite back, and so does **Undo** on
+the extension's notice when it shows one. The
+phone shows the same pill and actions. Installing and allowing extensions: see Extensions, Open In,
+and integrations.
 A side chat is a separate conversation beside the main one: ask something on the
 side without interrupting or derailing the agent's work. Side Chat in the chat
 box's More actions puts a Side Chat pill in the chat box (typing `/btw` on its own

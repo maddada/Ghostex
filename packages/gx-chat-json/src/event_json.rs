@@ -122,6 +122,16 @@ enum EventJson {
         #[serde(default)]
         chat_view: ghostex_gx_chat_core::transcript::view_sync::ChatViewPick,
     },
+    /// `{"type": "chatExtensionsChanged", "extensions": {<id>: {title, icon?, actions, slots}},
+    /// "origin": "http://…"}`: the `chatExtensions` of the session's computer's presentation and
+    /// the gxserver origin its slot pages load from (`origin` may be empty: the slots' `url` is
+    /// then the bare path).
+    ChatExtensionsChanged {
+        #[serde(default)]
+        extensions: ghostex_gx_chat_core::protocol::chat_extension::ChatExtensions,
+        #[serde(default)]
+        origin: String,
+    },
 }
 
 #[derive(Deserialize)]
@@ -217,6 +227,9 @@ pub(crate) fn parse(json: &str) -> Result<Event, String> {
         EventJson::ComputerChanged { computer } => Event::ComputerChanged(computer),
         EventJson::ProjectOriginChanged { origin } => Event::ProjectOriginChanged { origin },
         EventJson::ChatViewChanged { chat_view } => Event::ChatViewChanged { chat_view },
+        EventJson::ChatExtensionsChanged { extensions, origin } => {
+            Event::ChatExtensionsChanged { extensions, origin }
+        }
     })
 }
 

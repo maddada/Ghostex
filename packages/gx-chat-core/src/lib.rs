@@ -37,6 +37,17 @@
 //!   (`transcript/grouped_work.rs` `hide_work`); finished rows outside grouped rows keep theirs.
 //!   `workCarrier` is a final reply with actions (assistant, `actionContent.copyable`, in
 //!   `finalIds`). Find walks the same order.
+//! - Chat extensions (`extras/chat_extensions.rs`; the host sends `chatExtensionsChanged
+//!   {extensions, origin}`): the Extensions pill in `chatPills` (id `chatExtensions`, `menu` rows
+//!   `{label, iconPath, icon?, key?, disabled?, command: {type: "runChatExtensionAction",
+//!   extension, action}}` plus `{label, heading: true}` rows naming each extension while several
+//!   add actions; the label reads "<action title>…" while one runs), `chatExtensionSlots`
+//!   (`[{extension, id, title, height, revision, url}]`, always present, `[]` when none),
+//!   `chatExtensionBusy` (`{extension, action, title}` or `null`) and `chatExtensionUndo`
+//!   (`{id, text, remainingMs, command: {type: "undoChatExtension", id}}` or `null`; raise its
+//!   toast once per `id`). "Replace your draft?" is a `composerCards` card (id
+//!   `chatExtensionReplace`). A slot's answer goes back in as `applyChatExtensionEffects
+//!   {extension, effects, draftText, error?}` (`error`: a failed call's message, shown as a toast). Auto List is the `autoListNewline(text, caret)` query.
 //! - No callbacks into the core, no generics and no lifetimes at the public boundary, so the same
 //!   API works over UniFFI.
 //!

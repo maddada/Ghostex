@@ -264,6 +264,11 @@ pub(crate) async fn rpc_envelope(
             json!({"code": envelope["error"], "message": envelope["message"], "endpoint": path, "approval": envelope["approval"]}),
         );
     }
+    // The extension API answers its own shape (`{ok, effects}` for a chat extension's action,
+    // gx-chat-core extras/chat_extensions.rs), not the `{ok, result}` envelope.
+    if path.starts_with("/api/ext/") && envelope.get("result").is_none() {
+        return Ok(envelope);
+    }
     Ok(envelope["result"].take())
 }
 

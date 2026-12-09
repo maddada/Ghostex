@@ -199,6 +199,13 @@ impl NativeChatView {
         if is_question_step_keystroke(&event.keystroke) {
             return;
         }
+        // A chat extension's action key (`mod+e`), and Escape on the Extensions menu
+        // (chat_extensions.rs).
+        if self.chat_extension_key(event, cx) {
+            cx.stop_propagation();
+            window.prevent_default();
+            return;
+        }
         // The Work panel's Topic field owns Escape while it has focus: it cancels the rewrite.
         if self.work_topic_key_down(event, window, cx) {
             cx.stop_propagation();

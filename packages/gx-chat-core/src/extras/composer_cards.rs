@@ -281,6 +281,7 @@ pub fn project(state: &ChatState, context: &ChatContext) -> Value {
             coordinator_v1_backup_card(state),
             branch_changed_card(state),
             crate::extras::branch_picker::card(state),
+            crate::extras::chat_extensions::replace_card(state),
         ]
         .into_iter()
         .flatten()

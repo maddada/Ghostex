@@ -101,6 +101,12 @@ pub fn document_with_board(
         .extend(crate::extras::autopilot::pill(state));
     // The phone's Share pill (the desktop has the header's Share button).
     into.chat_pills.extend(crate::extras::collab::pill(state));
+    // The Extensions pill: script extensions' chat box actions (`chat_extensions.rs`).
+    into.chat_pills
+        .extend(crate::extras::chat_extensions::pill(state));
+    into.chat_extension_slots = crate::extras::chat_extensions::slots(state);
+    into.chat_extension_busy = crate::extras::chat_extensions::busy(state);
+    into.chat_extension_undo = crate::extras::chat_extensions::undo(state, context);
     let side_chats_panel = side_chats::project(state.session.side_chats.as_ref());
     if let Some(pill) = side_chats::pill(&side_chats_panel) {
         into.chat_pills.insert(0, pill);
