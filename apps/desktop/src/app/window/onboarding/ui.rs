@@ -301,6 +301,33 @@ pub(super) fn radio_mark(p: &ModalPalette, picked: bool) -> AnyElement {
         .into_any_element()
 }
 
+/// The mark at the end of a card that can be one of several picked (Pick your agents): a filled
+/// circle with a check when picked, an empty ring when not.
+pub(super) fn check_mark(p: &ModalPalette, picked: bool, size: f32) -> AnyElement {
+    div()
+        .flex_none()
+        .size(px(size))
+        .rounded_full()
+        .border_1()
+        .border_color(hsla(if picked {
+            p.foreground
+        } else {
+            rgba_of(p.foreground, 0.35)
+        }))
+        .when(picked, |this| this.bg(hsla(p.foreground)))
+        .flex()
+        .items_center()
+        .justify_center()
+        .when(picked, |this| {
+            this.child(modal_icon(
+                "modals/settings/check.svg",
+                size * 0.65,
+                p.surface,
+            ))
+        })
+        .into_any_element()
+}
+
 /// A small status mark: a check (done), the loader (running) or a warning.
 pub(super) enum Mark {
     Done,

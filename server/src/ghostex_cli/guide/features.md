@@ -10312,24 +10312,28 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   no ⋯ button above the chat.
 - Welcome to Ghostex is the onboarding that opens the first time Ghostex
   runs: four short screens, with any explanation behind the info icon that
-  shows when you point at a card or row. Pick your agent: big cards for
+  shows when you point at a card or row. Pick your agents: big cards for
   Claude Code, Codex, Antigravity and Grok Build (marked "Formerly Cursor
   CLI"), each saying whether it is installed, and a More agents card under
   them that lists every other agent Ghostex supports (Back returns to the
-  four). Next makes the pick your
-  default agent and turns it on; when it isn't installed, a "Setting your
-  agents up" screen installs it (and adds it to your PATH when needed), with
-  Try again and Run in terminal if the install fails. Sign in: the agent's
-  own sign-in starts by itself in your browser (a box takes the code when the
-  page shows one), with Check again, Open the page again and Skip for now; a
-  saved account in Settings > Accounts counts as signed in. How should agents
+  four). Pick one or more: each card toggles with a check mark, and more
+  agents can be installed in Settings > Agents at any time. The first agent
+  you pick becomes your default agent (marked Default when you pick several),
+  and Next turns every picked agent on; a "Setting your agents up" screen
+  installs each one that is missing in turn (and adds it to your PATH when
+  needed), with Try again and Run in terminal if an install fails, and Skip
+  for that agent when you picked others. Sign in, once for each picked agent:
+  the agent's own sign-in starts by itself in your browser (a box takes the
+  code when the page shows one), with Check again, Open the page again and
+  Skip for now; a saved account in Settings > Accounts counts as signed in.
+  How should agents
   ask: Ask for everything, Ask for risky things (recommended) or Skip
   permissions, the same choice as Settings > Permissions. You're all set: Pair
   my phone after my first reply (it opens Connect a Phone once an agent first
   replies), the anonymous usage data switch (see "Usage analytics" below),
   More settings and Start chatting. More settings opens Settings and setup
   comes back where you were when you close it. Start chatting closes setup and
-  opens a new chat with your agent (in Main Hub on a new computer), ready to
+  opens a new chat with your default agent (in Main Hub on a new computer), ready to
   type in; with no project yet the button is Add a project and Add Project
   opens. Then Ghostex asks "Change how Ghostex looks?" (Yes opens the Theme
   Editor) and opens the How Ghostex works page: six real ways to use Ghostex,

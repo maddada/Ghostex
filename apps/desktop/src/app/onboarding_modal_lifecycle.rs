@@ -230,15 +230,15 @@ impl GhostexGpuiApp {
                     cx,
                 );
             }
-            // CDXC:Onboarding 2026-12-09 WHY: the picked agent is turned on for new chats the way
-            // Settings > Agents turns one on, so a computer that had it off still opens a chat
+            // CDXC:Onboarding 2026-12-09 WHY: the picked agents are turned on for new chats the way
+            // Settings > Agents turns one on, so a computer that had one off still opens a chat
             // with it (the Discord report behind the v2 brief).
-            OnboardingCommand::EnableAgent(agent_id) => {
+            OnboardingCommand::EnableAgents(agent_ids) => {
                 cx.background_executor()
                     .spawn(async move {
                         let _ = gpui_apply_sidebar_agent_metadata_write(
                             GpuiSidebarAgentMetadataWrite::SetEnabled {
-                                agent_ids: vec![agent_id],
+                                agent_ids,
                                 enabled: true,
                             },
                             None,

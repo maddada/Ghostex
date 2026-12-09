@@ -80,8 +80,9 @@ pub(crate) enum OnboardingCommand {
     ReadAgentRoster,
     /// `installAgentHooks`.
     InstallAgentHooks(Vec<String>),
-    /// Turns the agent on for new chats (`setSidebarAgentsEnabled`), as Settings > Agents does.
-    EnableAgent(String),
+    /// Turns the picked agents on for new chats (`setSidebarAgentsEnabled`), as Settings > Agents
+    /// does.
+    EnableAgents(Vec<String>),
     OpenExternalUrl(String),
     /// More settings: Settings opens and onboarding waits where it was.
     OpenSettings,
@@ -91,7 +92,7 @@ pub(crate) enum OnboardingCommand {
     /// Close without a project: setup is not marked finished, so it comes back on the next launch
     /// while there is still no project, and Add Project opens so the app is never an empty shell.
     Leave,
-    /// `/api/agentSignIn` for the picked agent: `status`, `check`, `start` (its own browser
+    /// `/api/agentSignIn` for one picked agent: `status`, `check`, `start` (its own browser
     /// sign-in) or `cancel`.
     AgentSignIn {
         agent_id: String,
@@ -122,8 +123,8 @@ pub(crate) type OnboardingHost = Rc<dyn Fn(OnboardingCommand, &mut App)>;
 const KEY_CONTEXT: &str = "GxOnboarding";
 gpui::actions!(gx_onboarding, [FocusNext, FocusPrevious]);
 
-/// The screens, in order. Setting your agents up shows only while the picked agent needs an
-/// install or Ghostex's helper.
+/// The screens, in order. Setting your agents up shows only while a picked agent needs an install
+/// or Ghostex's helper.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Screen {
     Pick,
@@ -171,9 +172,10 @@ pub(crate) struct GpuiOnboardingWindow {
     cli_available: bool,
     settings: OnboardingSettings,
     screen: Screen,
-    /// The agent picked on the first screen: one of the four cards or a More agent.
-    picked: String,
-    /// The user picked a card: a scan landing later no longer moves the pick.
+    /// The agents picked on the first screen (the four cards and More agents), in the order they
+    /// were picked. The first is the default agent new chats start with (pick.rs).
+    picked: Vec<String>,
+    /// The user picked or unpicked a card: a scan landing later no longer moves the pick.
     picked_by_user: bool,
     /// Every other agent Ghostex supports (model.rs), once gxserver's roster has answered.
     more_agents: Option<Vec<MoreAgent>>,
@@ -186,8 +188,10 @@ pub(crate) struct GpuiOnboardingWindow {
     cli_rows: CliRows,
     next_request_id: u64,
     setup: setting_up::SetupState,
-    /// The picked agent's sign-in (sign_in.rs).
+    /// The sign-in of the picked agent Sign in shows now (sign_in.rs).
     sign_in: sign_in::SignInState,
+    /// Which of the agents Sign in walks through it shows now (sign_in.rs `sign_in_agents`).
+    sign_in_index: usize,
     /// The box for the code the sign-in page shows (sign_in.rs).
     sign_in_code: sign_in::SignInCodeField,
     permissions_step: permissions_step::PermissionsStepState,
@@ -213,9 +217,11 @@ impl GpuiOnboardingWindow {
         });
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
-        let picked = model::offered_agent(&config.settings.default_prompt_agent_id)
-            .map_or("claude", |agent| agent.agent_id)
-            .to_string();
+        let picked = vec![
+            model::offered_agent(&config.settings.default_prompt_agent_id)
+                .map_or("claude", |agent| agent.agent_id)
+                .to_string(),
+        ];
         let mut this = Self {
             host,
             focus_handle,
@@ -237,6 +243,7 @@ impl GpuiOnboardingWindow {
             next_request_id: 1,
             setup: Default::default(),
             sign_in: Default::default(),
+            sign_in_index: 0,
             sign_in_code: Default::default(),
             permissions_step: Default::default(),
             phone_queued: phone_pairing_default(),
@@ -352,6 +359,14 @@ impl GpuiOnboardingWindow {
                     self.more_open = false;
                     cx.notify();
                 }
+                return;
+            }
+            // Sign in goes back through the agents it walked before going back to the first screen.
+            Screen::SignIn if self.sign_in_index > 0 => {
+                self.sign_in_index -= 1;
+                self.leave_sign_in(cx);
+                self.enter_sign_in(cx);
+                cx.notify();
                 return;
             }
             Screen::SettingUp | Screen::SignIn => Screen::Pick,
@@ -477,8 +492,8 @@ impl GpuiOnboardingWindow {
     }
 
     /// A `readSidebarHud { includeAgentRoster }` answer (`None` when it failed). A default agent
-    /// that is one of the More agents becomes the pick, until the user picks one themselves, on
-    /// the same terms as a card (pick.rs `pick_installed_when_untouched`).
+    /// that is one of the More agents becomes the pick, until the user picks themselves, on the
+    /// same terms as a card (pick.rs `pick_installed_when_untouched`).
     pub(crate) fn receive_agent_roster(&mut self, answer: Option<Value>, cx: &mut Context<Self>) {
         let Some(more) = answer.as_ref().and_then(model::more_agents_from_hud_answer) else {
             return;
@@ -489,7 +504,7 @@ impl GpuiOnboardingWindow {
             && self.more_agent(&default).is_some()
             && (self.agents_loading || self.agent(&default).is_some_and(|agent| agent.installed))
         {
-            self.picked = default;
+            self.picked = vec![default];
         }
         cx.notify();
     }
@@ -600,7 +615,7 @@ impl GpuiOnboardingWindow {
         }
         match self.screen {
             Screen::Pick if matches!(key, "left" | "right" | "up" | "down") => {
-                self.move_pick(key, cx);
+                self.move_pick_focus(key, window, cx);
                 cx.stop_propagation();
             }
             Screen::Permissions
@@ -629,7 +644,7 @@ impl GpuiOnboardingWindow {
             }
             Screen::SignIn => {
                 if self.sign_in_ready() {
-                    self.go(Screen::Permissions, cx);
+                    self.sign_in_next(cx);
                 }
             }
             Screen::Permissions => {
@@ -778,8 +793,8 @@ impl GpuiOnboardingWindow {
         self.go(screen, cx);
     }
 
-    pub(crate) fn preview_pick(&mut self, agent_id: &str, cx: &mut Context<Self>) {
-        self.picked = agent_id.to_string();
+    pub(crate) fn preview_pick(&mut self, agent_ids: &[&str], cx: &mut Context<Self>) {
+        self.picked = agent_ids.iter().map(|id| id.to_string()).collect();
         self.picked_by_user = true;
         cx.notify();
     }

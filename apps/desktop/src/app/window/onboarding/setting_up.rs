@@ -1,7 +1,8 @@
-//! Setting your agents up: what Next on the first screen does before sign-in. The pick becomes the
-//! default agent and is turned on for new chats; a missing CLI installs through gxserver's own
-//! install jobs (agent_cli.rs, `/api/agentCliMaintenance`) and an installed agent without
-//! Ghostex's helper gets it (`installAgentHooks`). The screen shows only while one of those runs.
+//! Setting your agents up: what Next on the first screen does before sign-in. The first agent
+//! picked becomes the default and every picked agent is turned on for new chats; then each picked
+//! agent in turn has a missing CLI installed through gxserver's own install jobs (agent_cli.rs,
+//! `/api/agentCliMaintenance`) and, once installed, Ghostex's helper put in (`installAgentHooks`).
+//! The screen shows only while one of those runs.
 use super::super::native_modal_kit::words::tr_text;
 use super::super::native_modal_kit::{MODAL_MONO_FONT, ModalButtonTone, bind_press, hsla};
 use super::agent_cli::InstallEvent;
@@ -35,7 +36,12 @@ pub(crate) enum Phase {
 
 #[derive(Default)]
 pub(crate) struct SetupState {
+    /// The picked agent being set up now.
     pub(crate) agent_id: String,
+    /// The picked agents still to set up after it, in order.
+    pub(crate) waiting: Vec<String>,
+    /// Picked agents whose setup failed and the user skipped; Sign in leaves them out.
+    pub(crate) skipped: Vec<String>,
     pub(crate) phase: Phase,
 }
 
@@ -55,9 +61,12 @@ fn row_key(agent_id: &str) -> String {
 }
 
 impl GpuiOnboardingWindow {
-    /// Next on Pick your agent.
+    /// Next on Pick your agents.
     pub(super) fn start_setup(&mut self, cx: &mut Context<Self>) {
-        let agent_id = self.picked.clone();
+        let Some((first, rest)) = self.picked.split_first() else {
+            return;
+        };
+        let (agent_id, waiting) = (first.clone(), rest.to_vec());
         if self.settings.default_prompt_agent_id != agent_id {
             self.update_one(
                 "defaultPromptAgentId",
@@ -65,8 +74,11 @@ impl GpuiOnboardingWindow {
                 cx,
             );
         }
-        self.send(OnboardingCommand::EnableAgent(agent_id.clone()), cx);
+        self.send(OnboardingCommand::EnableAgents(self.picked.clone()), cx);
+        self.sign_in_index = 0;
+        self.setup.skipped.clear();
         self.setup.agent_id = agent_id;
+        self.setup.waiting = waiting;
         self.setup.phase = Phase::WaitingScan;
         if !self.agents_loading {
             self.setup_step(cx);
@@ -135,9 +147,48 @@ impl GpuiOnboardingWindow {
         self.setup_done(cx);
     }
 
+    /// The agent being set up is ready: the next picked agent, or Sign in once all are.
     fn setup_done(&mut self, cx: &mut Context<Self>) {
+        if !self.setup.waiting.is_empty() {
+            self.setup.agent_id = self.setup.waiting.remove(0);
+            self.setup.phase = Phase::WaitingScan;
+            if !self.agents_loading {
+                self.setup_step(cx);
+            }
+            cx.notify();
+            return;
+        }
         self.setup.phase = Phase::Idle;
         self.go(Screen::SignIn, cx);
+    }
+
+    /// Skip on a failed setup of one of several picked agents: the others go on without it, and
+    /// when it was the default, the next picked agent becomes the default instead.
+    fn skip_failed_setup(&mut self, cx: &mut Context<Self>) {
+        let agent_id = self.setup.agent_id.clone();
+        self.setup.skipped.push(agent_id.clone());
+        if self.settings.default_prompt_agent_id == agent_id
+            && let Some(next) = self.chat_agent().map(str::to_string)
+        {
+            self.update_one("defaultPromptAgentId", serde_json::Value::String(next), cx);
+        }
+        self.setup_done(cx);
+    }
+
+    /// The agent new chats start with once setup ran: the first picked agent not skipped.
+    pub(super) fn chat_agent(&self) -> Option<&str> {
+        self.picked
+            .iter()
+            .find(|agent_id| !self.setup.skipped.contains(agent_id))
+            .map(String::as_str)
+    }
+
+    /// Whether Skip shows on a failed setup: another picked agent is still set up after or before
+    /// it, so skipping never leaves none.
+    fn can_skip_setup(&self) -> bool {
+        self.picked.iter().any(|agent_id| {
+            *agent_id != self.setup.agent_id && !self.setup.skipped.contains(agent_id)
+        })
     }
 
     /// An install row's real job state (agent_cli.rs).
@@ -194,6 +245,7 @@ impl GpuiOnboardingWindow {
     /// Back from the setup screen: the install keeps running on gxserver, and Next finds it.
     pub(super) fn leave_setup(&mut self) {
         self.setup.phase = Phase::Idle;
+        self.setup.waiting.clear();
     }
 
     fn setup_line(&self, name: &str) -> String {
@@ -301,6 +353,18 @@ impl GpuiOnboardingWindow {
                             cx,
                         )
                     }),
+                ));
+            }
+            // One of several picked agents can be left out; the only one left cannot.
+            if self.can_skip_setup() {
+                right.push(ui::big_button(
+                    &p,
+                    "onboarding-setup-skip",
+                    format!("Skip {}", agent.name),
+                    ModalButtonTone::Neutral,
+                    false,
+                    false,
+                    bind_press(cx, |this: &mut Self, _, cx| this.skip_failed_setup(cx)),
                 ));
             }
             right.push(ui::big_button(

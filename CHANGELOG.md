@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **More agents in setup:** the first setup screen keeps Claude Code, Codex, Antigravity and Grok Build up front and adds a More agents card that lists every other agent Ghostex supports (Pi, OpenCode, Copilot, Factory Droid and the rest), each saying whether it is installed. Pick one and Next installs it, makes it your default and turns it on. An agent Ghostex can't install for you yet (fx) shows only once it is installed.
+- **More agents in setup:** the first setup screen keeps Claude Code, Codex, Antigravity and Grok Build up front and adds a More agents card that lists every other agent Ghostex supports (Pi, OpenCode, Copilot, Factory Droid and the rest), each saying whether it is installed. Pick as many agents as you like, there or on the four cards: Next installs each one that is missing, turns them all on and makes the first one you picked your default, then helps you sign in to each. A line under the title says you can install more in Settings > Agents at any time. An agent Ghostex can't install for you yet (fx) shows only once it is installed.
 - **A livelier How Ghostex works page:** the page that opens after first-run setup now shows six real ways to use Ghostex, each with what you'd type ("live page: where is everything?", "show me options") and a picture of what you get back, instead of four plain text cards.
 - **A Space can be just its colour:** pick Color only at the top of a Space's icon list (Edit Space) to fill its tile with the Space's colour instead of an icon, on the computer and the phone. ([#1351](https://github.com/maddada/Ghostex/issues/1351))
 

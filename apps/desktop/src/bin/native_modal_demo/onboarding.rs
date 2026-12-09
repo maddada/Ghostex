@@ -1,11 +1,15 @@
-//! Preview host for the native Onboarding (v2: Pick your agent, Setting your agents up, Sign in,
+//! Preview host for the native Onboarding (v2: Pick your agents, Setting your agents up, Sign in,
 //! How should agents ask?, You're all set). States (`GHOSTEX_NATIVE_MODAL_DEMO_STATE`):
-//! `pick` (default; Claude Code and Codex installed), `pick-none-installed`, `pick-codex` (Codex
-//! picked while it isn't installed), `pick-more` (the More agents list, Pi Agent picked),
-//! `pick-more-picked` (back on the four cards with Pi Agent picked from More agents; OpenCode and
-//! Muse Code are installed, fx has no install method so it stays out of the list), `pick-background-notice` (the macOS first-run line),
-//! `setting-up` (Codex picked and Next pressed: its install runs), `setting-up-failed` (the install
-//! fails), `sign-in` (signed out: the login starts on its own), `signed-in`, `permissions`,
+//! `pick` (default; Claude Code and Codex installed), `pick-none-installed`, `pick-codex` (only
+//! Codex picked while it isn't installed), `pick-several` (Claude Code, Codex, Pi Agent and
+//! OpenCode picked), `pick-more` (the More agents list with Claude Code, Pi Agent and OpenCode
+//! picked), `pick-more-picked` (back on the four cards with only Pi Agent picked, from More agents;
+//! OpenCode and Muse Code are installed, fx has no install method so it stays out of the list),
+//! `pick-background-notice` (the macOS first-run line), `setting-up` (Codex picked and Next
+//! pressed: its install runs), `setting-up-failed` (the install fails), `setting-up-several`
+//! (Claude Code and Codex picked: Claude Code is ready, Codex installs, then the failure offers
+//! Skip Codex when `setting-up-failed-several`), `sign-in` (signed out: the login starts on its
+//! own), `signed-in`, `permissions`,
 //! `permissions-notice` (the Skip permissions question open), `done`, `done-no-project`.
 //! The host simulates the app: the agent scan answers at once (after 1.4s on a rescan), the helper
 //! connects after 0.9s, an install finishes about 5.5s after it starts, a started sign-in finishes
@@ -203,7 +207,14 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
             .map(|id| id.to_string())
             .collect(),
     };
-    if matches!(state, "pick-codex" | "setting-up" | "setting-up-failed") {
+    if matches!(
+        state,
+        "pick-codex"
+            | "setting-up"
+            | "setting-up-failed"
+            | "setting-up-several"
+            | "setting-up-failed-several"
+    ) {
         installed.remove("codex");
     }
     let mut settings = serde_json::Map::new();
@@ -224,7 +235,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
         installed,
         hooks: false,
         jobs: HashMap::new(),
-        install_fails: state == "setting-up-failed",
+        install_fails: matches!(state, "setting-up-failed" | "setting-up-failed-several"),
         signed_in: state != "sign-in",
         signing_in: false,
     }));
@@ -285,7 +296,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                     });
                 });
             }
-            OnboardingCommand::EnableAgent(agent_id) => eprintln!("enableAgent {agent_id}"),
+            OnboardingCommand::EnableAgents(agent_ids) => eprintln!("enableAgents {agent_ids:?}"),
             OnboardingCommand::OpenExternalUrl(url) => eprintln!("open {url}"),
             OnboardingCommand::OpenSettings => eprintln!("openSettings (onboarding waits)"),
             OnboardingCommand::OpenShownCommandTerminal(command_id) => {
@@ -393,14 +404,19 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
     let state = state.to_string();
     later(cx, Duration::from_millis(200), move |cx| {
         with_view(&host, cx, move |view, cx| match state.as_str() {
-            "pick-codex" => view.preview_pick("codex", cx),
+            "pick-codex" => view.preview_pick(&["codex"], cx),
+            "pick-several" => view.preview_pick(&["claude", "codex", "pi", "opencode"], cx),
             "pick-more" => {
-                view.preview_pick("pi", cx);
+                view.preview_pick(&["claude", "pi", "opencode"], cx);
                 view.preview_open_more(cx);
             }
-            "pick-more-picked" => view.preview_pick("pi", cx),
+            "pick-more-picked" => view.preview_pick(&["pi"], cx),
             "setting-up" | "setting-up-failed" => {
-                view.preview_pick("codex", cx);
+                view.preview_pick(&["codex"], cx);
+                view.preview_next(cx);
+            }
+            "setting-up-several" | "setting-up-failed-several" => {
+                view.preview_pick(&["claude", "codex"], cx);
                 view.preview_next(cx);
             }
             "sign-in" | "signed-in" => view.preview_screen(Screen::SignIn, cx),

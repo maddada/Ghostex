@@ -1,5 +1,5 @@
-//! Screen 2, Sign in: whether the picked agent is signed in, and its own browser sign-in when it is
-//! not (gxserver `/api/agentSignIn`, server/src/agent_sign_in.rs).
+//! Screen 2, Sign in: whether each picked agent is signed in, one after the other, and its own
+//! browser sign-in when it is not (gxserver `/api/agentSignIn`, server/src/agent_sign_in.rs).
 //!
 //! CDXC:Onboarding 2026-12-09 DECISION:
 //! User (onboarding v2 brief): "Screen 2, sign in: sign in to the picked agent automatically (start its login for them)." The screen reads the agent's sign-in, and when it says signed out, starts the agent's own login once by itself (its browser page opens); Try again and Skip for now stay. Supersedes the 2026-11-11 decision's Sign in button as the only way to start it ("Check install and sign-in during setup" still holds: setup checks and says so).
@@ -103,9 +103,37 @@ impl GpuiOnboardingWindow {
         );
     }
 
-    /// The screen opens: read the picked agent's sign-in (a new agent starts over).
+    /// The picked agents Sign in walks through, in pick order: all but those whose setup was
+    /// skipped.
+    fn sign_in_agents(&self) -> Vec<&str> {
+        self.picked
+            .iter()
+            .filter(|agent_id| !self.setup.skipped.contains(agent_id))
+            .map(String::as_str)
+            .collect()
+    }
+
+    /// Next or Skip for now: the next picked agent's sign-in, or how agents ask after the last.
+    pub(super) fn sign_in_next(&mut self, cx: &mut Context<Self>) {
+        if self.sign_in_index + 1 < self.sign_in_agents().len() {
+            self.leave_sign_in(cx);
+            self.sign_in_index += 1;
+            self.enter_sign_in(cx);
+            cx.notify();
+        } else {
+            self.go(Screen::Permissions, cx);
+        }
+    }
+
+    /// The screen opens: read the sign-in of the picked agent it shows (a new agent starts over).
     pub(super) fn enter_sign_in(&mut self, cx: &mut Context<Self>) {
-        let agent_id = self.picked.to_string();
+        let agents = self.sign_in_agents();
+        let Some(agent_id) = agents
+            .get(self.sign_in_index.min(agents.len().saturating_sub(1)))
+            .map(|agent_id| agent_id.to_string())
+        else {
+            return;
+        };
         if self.sign_in.agent_id != agent_id {
             self.sign_in = SignInState {
                 agent_id: agent_id.clone(),
@@ -474,7 +502,8 @@ impl GpuiOnboardingWindow {
         cx: &mut Context<Self>,
     ) -> (AnyElement, AnyElement) {
         let p = self.palette;
-        let agent = self.face(&self.picked);
+        let agent = self.face(&self.sign_in.agent_id);
+        let count = self.sign_in_agents().len();
         let (mark, line, info, actions) = self.sign_in_status(&agent.name, cx);
         let state = self.sign_in.clone();
         // The box shows while a sign-in that takes a code waits for one, once its page is out.
@@ -537,7 +566,20 @@ impl GpuiOnboardingWindow {
             .flex()
             .flex_col()
             .child(ui::title(format!("Sign in to {}", agent.name)))
-            .child(ui::subtitle(&p, "So your first message goes through.").mt(px(6.0)))
+            .child(
+                ui::subtitle(
+                    &p,
+                    if count > 1 {
+                        format!(
+                            "Agent {} of {count}, so your first message goes through.",
+                            self.sign_in_index + 1
+                        )
+                    } else {
+                        "So your first message goes through.".to_string()
+                    },
+                )
+                .mt(px(6.0)),
+            )
             .child(div().mt(px(28.0)).w_full().child(panel))
             .into_any_element();
         let back = ui::big_button(
@@ -563,9 +605,7 @@ impl GpuiOnboardingWindow {
                 ModalButtonTone::Primary,
                 false,
                 false,
-                bind_press(cx, |this: &mut Self, _, cx| {
-                    this.go(Screen::Permissions, cx)
-                }),
+                bind_press(cx, |this: &mut Self, _, cx| this.sign_in_next(cx)),
             ));
         } else {
             right.push(ui::big_button(
@@ -575,9 +615,7 @@ impl GpuiOnboardingWindow {
                 ModalButtonTone::Neutral,
                 false,
                 false,
-                bind_press(cx, |this: &mut Self, _, cx| {
-                    this.go(Screen::Permissions, cx)
-                }),
+                bind_press(cx, |this: &mut Self, _, cx| this.sign_in_next(cx)),
             ));
             if signed_out {
                 right.push(ui::big_button(
