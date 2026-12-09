@@ -123,6 +123,7 @@ impl NativeChatView {
                 cx.stop_propagation();
                 this.invoke(command.clone(), cx);
             }))
+            .with_tip("Go through your Inbox one by one")
             .into_any_element()
     }
 
@@ -478,6 +479,7 @@ impl NativeChatView {
                                 cx.stop_propagation();
                                 this.invoke(command.clone(), cx);
                             }))
+                            .with_tip("Jump to this one")
                     })
                     .child(
                         div()
@@ -538,6 +540,7 @@ impl NativeChatView {
                 left.push(key_button(
                     "inbox-catch-up-later",
                     &text(&card, "laterLabel"),
+                    "Keep it in your Inbox for later",
                     "\u{2190}",
                     true,
                     card["later"].clone(),
@@ -548,12 +551,14 @@ impl NativeChatView {
                 let open_card = card.clone();
                 left.push(pop_out_button(
                     &text(&card, "openLabel"),
+                    "Open it in its own window",
                     p,
                     cx.listener(move |this, _, _, cx| this.open_catch_up_page(&open_card, cx)),
                 ));
                 right.push(key_button(
                     "inbox-catch-up-read",
                     &text(&card, "readLabel"),
+                    "Mark it read and go on",
                     "\u{2192}",
                     false,
                     card["read"].clone(),
@@ -583,6 +588,7 @@ impl NativeChatView {
                                 fills,
                                 p,
                             )
+                            .with_tip(&format!("Bring it back in {}", text(&length, "label")))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.board.catch_up_snooze = None;
                                 this.invoke(command.clone(), cx);
@@ -592,6 +598,7 @@ impl NativeChatView {
                     }
                     left.push(
                         quiet_button("inbox-catch-up-snooze-cancel", "Cancel", p)
+                            .with_tip("Don't snooze it")
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.board.catch_up_snooze = None;
                                 cx.notify();
@@ -602,6 +609,7 @@ impl NativeChatView {
                     left.push(key_button(
                         "inbox-catch-up-ask-later",
                         &text(&ask["later"], "label"),
+                        "Skip it; it stays in your Inbox",
                         "\u{2190}",
                         true,
                         ask["later"]["command"].clone(),
@@ -613,6 +621,7 @@ impl NativeChatView {
                         let snooze_key = key.clone();
                         left.push(
                             plain_button("inbox-catch-up-snooze", "Snooze", fills, p)
+                                .with_tip("Hide it, then bring it back later")
                                 .child(
                                     svg()
                                         .path("titlebar/chevron-down.svg")
@@ -628,22 +637,20 @@ impl NativeChatView {
                     }
                     if ask["dismiss"].is_object() {
                         let command = ask["dismiss"]["command"].clone();
+                        let label = text(&ask["dismiss"], "label");
                         left.push(
-                            plain_button(
-                                "inbox-catch-up-dismiss",
-                                &text(&ask["dismiss"], "label"),
-                                fills,
-                                p,
-                            )
-                            .on_click(
-                                cx.listener(move |this, _, _, cx| this.invoke(command.clone(), cx)),
-                            )
-                            .into_any_element(),
+                            plain_button("inbox-catch-up-dismiss", &label, fills, p)
+                                .with_tip(dismiss_tip(&label))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.invoke(command.clone(), cx)
+                                }))
+                                .into_any_element(),
                         );
                     }
                     let open_ask = ask.clone();
                     left.push(pop_out_button(
                         &text(&ask, "openLabel"),
+                        "Answer it in its own window",
                         p,
                         cx.listener(move |this, _, _, cx| this.open_catch_up_ask(&open_ask, cx)),
                     ));
@@ -673,6 +680,10 @@ impl NativeChatView {
                         };
                         right.push(
                             plain_button(("inbox-catch-up-answer", index), &label, fills, p)
+                                .with_tip(&format!(
+                                    "Answer \u{201c}{}\u{201d} and go on",
+                                    text(&button, "label")
+                                ))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.invoke(command.clone(), cx)
                                 }))
@@ -686,12 +697,14 @@ impl NativeChatView {
                 let stop = pause["stop"]["command"].clone();
                 left.push(
                     quiet_button("inbox-catch-up-stop", &text(&pause["stop"], "label"), p)
+                        .with_tip("Close; the asks stay in your Inbox")
                         .on_click(cx.listener(move |this, _, _, cx| this.invoke(stop.clone(), cx)))
                         .into_any_element(),
                 );
                 right.push(key_button(
                     "inbox-catch-up-go",
                     &text(&pause["go"], "label"),
+                    "Go on to the questions",
                     "\u{2192}",
                     false,
                     pause["go"]["command"].clone(),
@@ -705,6 +718,7 @@ impl NativeChatView {
                 right.push(key_button(
                     "inbox-catch-up-back",
                     &text(&end["back"], "label"),
+                    "Close Catch up",
                     "\u{21b5}",
                     false,
                     end["back"]["command"].clone(),
@@ -1109,7 +1123,8 @@ fn undo_bar(undo: &Value, p: &ChatAppearance, cx: &mut Context<NativeChatView>) 
                 .hover(|style| style.bg(p.foreground.opacity(0.06)))
                 .child("Undo")
                 .child(key_cap("Z", p))
-                .on_click(cx.listener(move |this, _, _, cx| this.invoke(command.clone(), cx))),
+                .on_click(cx.listener(move |this, _, _, cx| this.invoke(command.clone(), cx)))
+                .with_tip("Undo the last step"),
         )
         .into_any_element()
 }
@@ -1224,6 +1239,7 @@ fn quiet_text(words: &str, p: &ChatAppearance) -> AnyElement {
 /// Pop out: the page in its own window, a quiet button with its key.
 fn pop_out_button(
     label: &str,
+    tip: &str,
     p: &ChatAppearance,
     on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
 ) -> AnyElement {
@@ -1250,6 +1266,7 @@ fn pop_out_button(
         .child(label.to_string())
         .child(key_cap("\u{21b5}", p))
         .on_click(on_click)
+        .with_tip(tip)
         .into_any_element()
 }
 
@@ -1275,6 +1292,7 @@ fn key_cap(key: &str, p: &ChatAppearance) -> AnyElement {
 fn key_button(
     id: &'static str,
     label: &str,
+    tip: &str,
     key: &str,
     later: bool,
     command: Value,
@@ -1309,6 +1327,7 @@ fn key_button(
         .child(label.to_string())
         .child(key_cap(key, p))
         .on_click(cx.listener(move |this, _, _, cx| this.invoke(command.clone(), cx)))
+        .with_tip(tip)
         .into_any_element()
 }
 
@@ -1337,5 +1356,31 @@ fn close_button(
                 .text_color(p.card_muted),
         )
         .on_click(cx.listener(move |this, _, _, cx| this.invoke(command.clone(), cx)))
+        .with_tip("Close; the rest stays in your Inbox")
         .into_any_element()
+}
+
+/// CDXC:Coordinators 2026-12-09 DECISION: User (W136): "please have tooltips for all the buttons
+/// like dismiss, snooze, make them short but clear so ppl know what each does". Every Catch up
+/// button says on hover what it does, in one short line; the phone has no hover, so none there.
+trait CatchUpTip {
+    fn with_tip(self, tip: &str) -> Self;
+}
+
+impl CatchUpTip for gpui::Stateful<gpui::Div> {
+    fn with_tip(self, tip: &str) -> Self {
+        let tip = tip.to_string();
+        self.tooltip(move |window, cx| {
+            gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+        })
+    }
+}
+
+/// What Not needed, Dismiss or Seen does, by the label the ask's row gives it.
+fn dismiss_tip(label: &str) -> &'static str {
+    match label {
+        "Seen" => "Mark it seen and go on",
+        "Not needed" => "No answer needed. Undo from Recent",
+        _ => "Drop it unanswered. Undo from Recent",
+    }
 }
