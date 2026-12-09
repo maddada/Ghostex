@@ -68,7 +68,21 @@ pub(crate) fn append_command_line_switches(command_line: &mut cef::CommandLine) 
 pub(crate) fn install() -> bool {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
-        if turned_off_by_environment() || !platform::available() {
+        let turned_off = turned_off_by_environment();
+        // Linux names its choice while probing (linux.rs); macOS has no probe, so it is named
+        // here once, with the first page.
+        #[cfg(target_os = "macos")]
+        {
+            static ANNOUNCED: std::sync::Once = std::sync::Once::new();
+            ANNOUNCED.call_once(|| {
+                if turned_off {
+                    eprintln!("Ghostex: web pages use CPU frames: GHOSTEX_CEF_GPU_FRAMES turns GPU frames off");
+                } else {
+                    eprintln!("Ghostex: web pages use GPU frames (IOSurface, drawn by Metal with no copy)");
+                }
+            });
+        }
+        if turned_off || !platform::available() {
             return false;
         }
         set_accelerated_paint_hook(accelerated_paint);

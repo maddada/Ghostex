@@ -863,7 +863,7 @@ wrap_display_handler! {
         fn on_cursor_change(
             &self,
             _browser: Option<&mut cef::Browser>,
-            _cursor: cef::sys::cef_cursor_handle_t,
+            _cursor: super::offscreen::CefCursorHandle,
             type_: cef::CursorType,
             _custom_cursor_info: Option<&cef::CursorInfo>,
         ) -> c_int {
