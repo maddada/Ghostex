@@ -267,12 +267,11 @@ impl SourceFilter {
 }
 
 /// `EXTENSION_TYPE_FILTERS`.
-pub(crate) const EXTENSION_TYPE_FILTERS: [&str; 9] = [
+pub(crate) const EXTENSION_TYPE_FILTERS: [&str; 8] = [
     "all",
     "view",
     "header-button",
     "menu-item",
-    "chat-bar",
     "popup",
     "modal",
     "terminal-pane",
@@ -283,7 +282,6 @@ pub(crate) const EXTENSION_TYPE_FILTERS: [&str; 9] = [
 pub(crate) fn extension_type_label(value: &str) -> String {
     match value {
         "all" => "All types".to_string(),
-        "chat-bar" => "Chat bar".to_string(),
         "terminal-pane" => "Terminal pane".to_string(),
         "header-button" => "Header button".to_string(),
         "menu-item" => "Menu item".to_string(),
@@ -433,10 +431,6 @@ impl InstalledExtension {
         self.state()["pinned"].as_bool() == Some(true)
     }
 
-    pub(crate) fn chat_bar_auto_open(&self) -> bool {
-        self.state()["chatBarAutoOpen"].as_bool() == Some(true)
-    }
-
     pub(crate) fn is_terminal_pane(&self) -> bool {
         self.manifest()["kind"].as_str() == Some("terminal-pane")
     }
@@ -534,12 +528,7 @@ impl InstalledExtension {
                 "Terminal split".into()
             };
         }
-        let placement = self.placement();
-        if placement == "chat-bar" {
-            "Chat bar".into()
-        } else {
-            capitalize(&placement)
-        }
+        capitalize(&self.placement())
     }
 
     /// `installedFilterSubject`.
@@ -639,7 +628,7 @@ impl CatalogEntry {
     }
 }
 
-/// Whether the extension draws web views (a view, chat-bar panel, popup or modal), which need the
+/// Whether the extension draws web views (a view, popup or modal), which need the
 /// built-in browser; terminal-pane and sidebar extensions are drawn without it. The store will not
 /// install one while the user has the built-in browser uninstalled (CDXC:CefRuntime 2026-12-08 in
 /// app/helpers/web_runtime_removed.rs).

@@ -70,7 +70,6 @@
         "state": "stopped"
       },
       "state": {
-        "chatBarAutoOpen": false,
         "enabled": true,
         "grantedPermissions": [
           "exec",
@@ -115,7 +114,6 @@
         "state": "stopped"
       },
       "state": {
-        "chatBarAutoOpen": false,
         "enabled": false,
         "grantedPermissions": [
           "exec"
@@ -134,13 +132,13 @@
         "categories": [
           "Productivity"
         ],
-        "defaultPlacement": "chat-bar",
-        "description": "Keeps session-specific notes beside the chat composer.",
+        "defaultPlacement": "popup",
+        "description": "Keeps session-specific notes in a popup.",
         "icon": "icon.svg",
         "name": "session-scratchpad",
         "permissions": [],
         "placements": [
-          "chat-bar"
+          "popup"
         ],
         "server": {
           "static": "dist"
@@ -152,11 +150,10 @@
         "state": "stopped"
       },
       "state": {
-        "chatBarAutoOpen": false,
         "enabled": true,
         "grantedPermissions": [],
         "pinned": true,
-        "placement": "chat-bar",
+        "placement": "popup",
         "preferences": {},
         "storage": {},
         "terminalPlacement": "splitRight",

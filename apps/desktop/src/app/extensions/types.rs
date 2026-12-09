@@ -35,10 +35,10 @@ impl GpuiExtensionPermission {
     }
 }
 
+/// CDXC:Extensions 2026-12-09 DECISION: the old `chat-bar` placement is gone from the desktop. User, of its leftover code: "remove the code for it". Chat extensions add actions to the chat box's Extensions pill and slots above the chat box instead (`native_chat/chat_extensions.rs`); gxserver reads an old `chat-bar` manifest as `popup`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum GpuiExtensionPlacement {
     View,
-    ChatBar,
     Popup,
     Modal,
 }
@@ -47,7 +47,6 @@ impl GpuiExtensionPlacement {
     pub(crate) fn from_str(value: &str) -> Option<Self> {
         Some(match value {
             "view" => Self::View,
-            "chat-bar" => Self::ChatBar,
             "popup" => Self::Popup,
             "modal" => Self::Modal,
             _ => return None,
@@ -57,7 +56,6 @@ impl GpuiExtensionPlacement {
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::View => "view",
-            Self::ChatBar => "chat-bar",
             Self::Popup => "popup",
             Self::Modal => "modal",
         }
@@ -134,7 +132,6 @@ impl GpuiInstalledExtension {
         }
         match self.placement {
             Some(GpuiExtensionPlacement::View) => "View",
-            Some(GpuiExtensionPlacement::ChatBar) => "Chat bar",
             Some(GpuiExtensionPlacement::Popup) => "Popup",
             Some(GpuiExtensionPlacement::Modal) => "Modal",
             None => "Unavailable",
