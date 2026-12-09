@@ -204,10 +204,23 @@ impl GhostexGpuiApp {
         cx.defer(move |cx| {
             let _ = app.update(cx, |app, cx| {
                 if open_settings {
-                    app.open_app_modal_from_bridge(
-                        serde_json::json!({ "modal": "settings", "type": "open" }),
-                        cx,
-                    );
+                    // `&settingsTab=<id>&settingsSection=<anchor>` open a page and section, as the
+                    // desktop's deep links do (a screenshot of Permissions' activity log dialog).
+                    let param = |name: &str| {
+                        search
+                            .trim_start_matches('?')
+                            .split('&')
+                            .find_map(|pair| pair.strip_prefix(name)?.strip_prefix('='))
+                            .map(str::to_string)
+                    };
+                    let mut open = serde_json::json!({ "modal": "settings", "type": "open" });
+                    if let Some(tab) = param("settingsTab") {
+                        open["initialTab"] = tab.into();
+                    }
+                    if let Some(section) = param("settingsSection") {
+                        open["initialSection"] = section.into();
+                    }
+                    app.open_app_modal_from_bridge(open, cx);
                 } else if open_cv2 {
                     app.open_gpui_coordinators_v2_intro_modal(cx);
                 } else {
