@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **DevTools opens in its own window again:** Toggle DevTools and Inspect element no longer quit the app; DevTools opens as a separate window instead of beside the page ([#1540](https://github.com/maddada/Ghostex/issues/1540), [#1507](https://github.com/maddada/Ghostex/issues/1507)).
+
 ## 12.15.0 - 2026-12-09
 
 **Ghostex 12.15.0 is out.** Pick several agents in first-run setup, agents set reminders for themselves, automations report where you choose, a steadier Inbox beside the Work panel, Coordinator 2.15 and faster long lists.

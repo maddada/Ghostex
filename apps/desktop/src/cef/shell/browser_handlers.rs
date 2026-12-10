@@ -1,7 +1,14 @@
 use super::*;
 
-/// Opens the page's DevTools beside it in its pane (`docked_devtools.rs`), or as a window of its
-/// own when the page has no pane to dock in or CEF could not make the docked view.
+/// Opens the page's DevTools as a window of its own.
+///
+/// CDXC:Browser 2026-12-10 DECISION:
+/// User picked "Separate window everywhere" (Q1209) after Inspect / Toggle DevTools quit the app in
+/// 12.14.0 and 12.15.0 (#1507, #1540); supersedes the 2026-12-08 "DevTools beside the page" decision
+/// in docked_devtools.rs. CEF 158 builds every DevTools through Chrome's DevTools window
+/// (chrome_browser_delegate.cc), which refuses a parent view or a windowless page ("Parent window
+/// handle not supported for this DevTools window") and on macOS then fails a CHECK, so DevTools
+/// never docks; do not pass it a child or windowless `WindowInfo` again.
 pub(crate) fn show_browser_dev_tools(
     browser: Option<&mut cef::Browser>,
     inspect_element_at: Option<&cef::Point>,
@@ -9,27 +16,6 @@ pub(crate) fn show_browser_dev_tools(
     let Some(browser) = browser else {
         return false;
     };
-    /*
-    CDXC:Browser 2026-12-10 WHY:
-    CEF 158 makes every DevTools through Chrome's DevTools window (chrome_browser_delegate.cc): it
-    logs "Parent window handle not supported for this DevTools window" (or "Windowless rendering is
-    not supported…") and then, on macOS, fails a CHECK right after creating it, which quit the app on
-    Inspect / Toggle DevTools in 12.14.0 and 12.15.0 (issues #1507, #1540). So macOS opens the
-    separate DevTools window, the fallback the 2026-12-08 decision in docked_devtools.rs names, until
-    DevTools can dock another way.
-    */
-    if !cfg!(target_os = "macos")
-        && let Some(docked) = docked_devtools_for_page(browser)
-    {
-        if DockedDevTools::open(&docked, browser, inspect_element_at) {
-            return true;
-        }
-        crate::support_logs::append(
-            crate::support_logs::GpuiSupportLog::TerminalFocus,
-            "gpui.cef.dockedDevToolsFallbackWindow",
-            serde_json::json!({ "pageBrowserId": browser.identifier() }),
-        );
-    }
     show_browser_dev_tools_window(browser, inspect_element_at)
 }
 

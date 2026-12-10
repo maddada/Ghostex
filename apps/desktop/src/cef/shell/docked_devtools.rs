@@ -1,13 +1,10 @@
 //! A Browser page's DevTools, docked beside the page in the page's own pane.
 //!
-//! CDXC:Browser 2026-12-08 DECISION:
-//! User picked "DevTools beside the page, in the same pane" (Q828): Toggle DevTools splits the
-//! Browser pane, the page on the left and DevTools on the right, resizable, closed again with the
-//! same row. DevTools used to open as a window of its own with no link to the app. It is now a CEF
-//! child view of the same parent as the page (the way every page is attached), which GPUI places
-//! beside the page (`app/element/cef_surface.rs`); with Windowless web views on it is a windowless
-//! page like the page it inspects, which GPUI draws beside the page. When CEF cannot make it,
-//! DevTools opens as the separate window it always was (`show_browser_dev_tools_window`).
+//! Unused since 2026-12-10: DevTools opens as a window of its own on every platform
+//! (CDXC:Browser 2026-12-10 DECISION in cef/shell/browser_handlers.rs, which supersedes the
+//! 2026-12-08 "DevTools beside the page" decision, Q828). Nothing calls `DockedDevTools::open` any
+//! more, so the docked view and its pane split never appear; this module and its pane split in
+//! `app/element/cef_surface.rs` are to be removed.
 //!
 //! SEE-ALSO: cef/shell/browser.rs (`CefBrowser` keeps one of these and mirrors its visibility,
 //! cover, slide and window moves onto it), cef/shell/browser_handlers.rs (Inspect element).
