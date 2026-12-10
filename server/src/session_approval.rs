@@ -31,6 +31,15 @@ pub fn session_awaits_reported_approval(session: &Value, generated_at: &str) -> 
     presentation_activity(session, generated_at) != "working" && stored_approval_card(session)
 }
 
+/// Whether a running session currently holds an active hook-stored approval card
+/// (`PermissionRequest` not yet cleared by `PostToolUse`, `Stop`, or a working transition),
+/// distinct from screen-only approval markers.
+pub fn session_holds_approval_card(session: &Value, generated_at: &str) -> bool {
+    effective_lifecycle_state(session) == "running"
+        && presentation_activity(session, generated_at) != "working"
+        && stored_approval_card(session)
+}
+
 fn stored_approval_card(session: &Value) -> bool {
     session_chat_prompt_setting(session)
         .and_then(|stored| parse_stored_session_chat_prompt(&stored))

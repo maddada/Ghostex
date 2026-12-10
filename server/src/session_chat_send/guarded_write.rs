@@ -364,10 +364,41 @@ pub(super) fn prompt_card_arrived_since(
 
 const PROMPT_CARD_ARRIVED: &str =
     "The agent's hooks reported an approval or a question while the message was going out.";
+const APPROVAL_CARD_OPEN: &str =
+    "The agent is waiting for your approval, so nothing was typed into its terminal.";
+
+/// Whether the session currently holds a live hook-stored approval card in SQLite (covering
+/// approvals that were already open before this send began, not only ones arriving mid-send,
+/// GitHub #1535).
+fn session_has_live_approval_card(project_id: &str, session_id: &str) -> bool {
+    if crate::session_chat_start_failure::agent_gone_confirmed(project_id, session_id) {
+        return false;
+    }
+    let Ok(db) = crate::storage::open_gxserver_database(&crate::paths::get_gxserver_paths(None))
+    else {
+        return false;
+    };
+    let Ok((lifecycle, runtime_json)): Result<(String, String), _> = db.query_row(
+        "SELECT lifecycleState, runtimeSettingsJson FROM sessions WHERE projectId = ?1 AND sessionId = ?2",
+        rusqlite::params![project_id, session_id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    ) else {
+        return false;
+    };
+    let runtime = serde_json::from_str::<serde_json::Value>(&runtime_json)
+        .unwrap_or_else(|_| serde_json::json!({}));
+    let session = serde_json::json!({
+        "lifecycleState": lifecycle,
+        "runtimeSettings": runtime,
+    });
+    let now = chrono::Utc::now().to_rfc3339();
+    crate::session_approval::session_holds_approval_card(&session, &now)
+}
 
 /// Writes `payload` for a chat send only when a fresh read of the screen passes `guard` and no
-/// approval or question card arrived by hook since `since` (the send's start); a refusal is
-/// `ComposerNotReady` with `SESSION_CHAT_PROMPT_APPEARED`, and nothing is written.
+/// approval or question card arrived by hook since `since` (the send's start) or stands open in
+/// the session; a refusal is `ComposerNotReady` with `SESSION_CHAT_PROMPT_APPEARED`, and nothing
+/// is written.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn write_session_chat_payload_guarded(
     project_id: &str,
@@ -414,6 +445,8 @@ pub(crate) async fn write_session_chat_payload_guarded(
                 .and_then(|()| {
                     if prompt_card_arrived_since(&project, &session, since) {
                         Err(GuardRefusal::Prompt(PROMPT_CARD_ARRIVED.to_string()))
+                    } else if session_has_live_approval_card(&project, &session) {
+                        Err(GuardRefusal::Prompt(APPROVAL_CARD_OPEN.to_string()))
                     } else if let Some(front) =
                         gbot_agent_not_in_front(&project, &session, check_agent.as_deref(), &name)
                     {
