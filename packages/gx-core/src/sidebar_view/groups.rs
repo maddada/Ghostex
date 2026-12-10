@@ -44,6 +44,7 @@ pub(crate) struct ProjectContextInput {
     /// How many worktree projects name this project as their parent.
     pub(crate) worktree_count: usize,
     pub(crate) git_remote_origin_url: Option<String>,
+    pub(crate) git_provider: Option<ghostex_gx_protocol::git_provider::GitHostProvider>,
     /// The repository's root folder (`git rev-parse --show-toplevel`) as the machine's gxserver
     /// reports it, so a subfolder of a repository is told apart from the repository itself.
     pub(crate) git_repository_root_path: Option<String>,
@@ -303,6 +304,7 @@ fn project_context_view(project: &ProjectContextInput) -> ProjectContextView {
         worktree: project.worktree.clone(),
         repos: project.repos.clone(),
         git_remote_origin_url: project.git_remote_origin_url.clone(),
+        git_provider: project.git_provider,
         git_work_tree: project.git_work_tree,
         bot_profile: project.bot_profile.clone(),
         bot_gateway_running: project.bot_gateway_running,

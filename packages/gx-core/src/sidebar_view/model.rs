@@ -1296,6 +1296,7 @@ pub(super) fn project_context(
         worktree_count,
         // `Tri` keeps "not probed" apart from "probed, no origin"; the menu tests the value for
         // truthiness, so both collapse to nothing here.
+        git_provider: project.git_provider,
         git_remote_origin_url: project
             .git_remote_origin_url
             .value()

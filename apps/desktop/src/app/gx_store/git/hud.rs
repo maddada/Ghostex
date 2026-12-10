@@ -474,8 +474,14 @@ impl GhostexGpuiApp {
             .core
             .presentation()
             .project(&key)
-            .and_then(|project| project.git_remote_origin_url.value())
-            .and_then(|url| ghostex_gx_protocol::git_provider::detect_provider_from_remote_url(url))
+            .and_then(|project| {
+                // gxserver's `gitProvider` decides; the URL is read only for an older gxserver.
+                project.git_provider.or_else(|| {
+                    project.git_remote_origin_url.value().and_then(|url| {
+                        ghostex_gx_protocol::git_provider::detect_provider_from_remote_url(url)
+                    })
+                })
+            })
             .unwrap_or_default()
     }
 

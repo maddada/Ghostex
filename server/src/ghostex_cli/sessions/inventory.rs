@@ -253,6 +253,10 @@ fn cli_session_list_from(
         "gitRemoteOriginUrl",
     );
     // CDXC:RemoteMachines 2026-11-09 WHY: the phone's Project list merges one computer's copies of a repository at the same folder inside it, as gx-core sidebar_view/merged.rs does (#461 keys a subfolder apart), so the repository root the same probe keeps is folded in too.
+    let project_git_providers = presentation_project_field_map(
+        snapshot.and_then(|snapshot| snapshot.get("projects")),
+        "gitProvider",
+    );
     let project_git_roots = presentation_project_field_map(
         snapshot.and_then(|snapshot| snapshot.get("projects")),
         "gitRepositoryRootPath",
@@ -309,6 +313,12 @@ fn cli_session_list_from(
                             .and_then(|project_id| project_git_remotes.get(project_id))
                         {
                             map.insert("gitRemoteOriginUrl".to_string(), (*origin).clone());
+                        }
+                        if let Some(provider) = project_id
+                            .as_ref()
+                            .and_then(|project_id| project_git_providers.get(project_id))
+                        {
+                            map.insert("gitProvider".to_string(), (*provider).clone());
                         }
                         if let Some(root) = project_id
                             .as_ref()

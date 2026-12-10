@@ -256,9 +256,15 @@ pub fn project_header_rows(
         };
     }
     let worktree = if project.worktree.is_some() {
-        let provider = group
-            .git_remote_origin_url
-            .and_then(ghostex_gx_protocol::git_provider::detect_provider_from_remote_url)
+        // gxserver's `gitProvider` decides (it knows self-hosted GitLab hosts); the URL is read
+        // only for an older gxserver that does not send it.
+        let provider = project
+            .git_provider
+            .or_else(|| {
+                group
+                    .git_remote_origin_url
+                    .and_then(ghostex_gx_protocol::git_provider::detect_provider_from_remote_url)
+            })
             .unwrap_or_default();
         MenuItem::row(
             provider.terms().create_short_label,

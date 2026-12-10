@@ -35,6 +35,23 @@ pub(crate) fn project_presentation_project(project: &Value) -> Value {
         }),
     );
     /*
+    CDXC:Git 2026-12-10 WHY: the hosting provider for that origin, resolved here so clients never
+    guess it from the URL (a self-hosted GitLab without "gitlab" in its name is only known through
+    `glab`'s signed-in hosts, which only this computer can read). Optional: older clients ignore it.
+    */
+    insert_present_value(
+        &mut output,
+        "gitProvider",
+        git_remote_key
+            .as_deref()
+            .and_then(crate::project_git_remote::cached_project_git_remote)
+            .and_then(|remote| remote.origin_url)
+            .and_then(|url| {
+                crate::source_control::pull_request::detect_repo_provider_from_remote_url(&url)
+            })
+            .map(|provider| Value::String(provider.wire_name().to_string())),
+    );
+    /*
     The repository ROOT from the same cache entry. Sidebar V2's "Repository +
     path" mode measures each project's path against this to tell two
     sub-projects of one monorepo apart; with no root published the mode has

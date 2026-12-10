@@ -419,6 +419,9 @@ pub struct ProjectContextView {
     /// read the same here, because the one reader (the project menu's Copy Remote URL) tests it
     /// for truthiness.
     pub git_remote_origin_url: Option<String>,
+    /// The hosting provider the project's gxserver resolved for its origin (`gitProvider`);
+    /// `None` with no origin or from an older gxserver.
+    pub git_provider: Option<ghostex_gx_protocol::git_provider::GitHostProvider>,
     /// The daemon's project probe found the project's folder in a git work tree (it published an
     /// origin, `null` for none, or a repository root). `false` for a plain folder, and also for a
     /// project the probe has not reached yet (the first minutes after its gxserver starts).

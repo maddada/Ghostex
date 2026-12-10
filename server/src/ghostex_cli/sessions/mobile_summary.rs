@@ -332,6 +332,8 @@ pub(super) fn to_mobile_session_list(result: &Value, settings: &Map<String, Valu
                             "gitRemoteOriginUrl",
                             project.get("gitRemoteOriginUrl"),
                         );
+                        // The hosting provider gxserver resolved for that origin, so the phone never guesses it from the URL.
+                        insert_present(&mut project_map, "gitProvider", project.get("gitProvider"));
                         // Which folder of that repository it is, so one computer's copies merge only at the same folder (packages/gx-core/src/sidebar_view/merged.rs).
                         insert_present(
                             &mut project_map,

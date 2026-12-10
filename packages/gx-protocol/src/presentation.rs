@@ -364,6 +364,15 @@ pub struct PresentationProject {
     /// `origin`. String = the origin URL.
     #[serde(default, skip_serializing_if = "Tri::is_absent")]
     pub git_remote_origin_url: Tri<String>,
+    /// The hosting provider gxserver resolved for `gitRemoteOriginUrl` (its host rules plus the
+    /// self-hosted GitLab hosts `glab` is signed in to). Absent with no origin, from an older
+    /// daemon, or for a provider this client does not know.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::git_provider::deserialize_optional_git_host_provider"
+    )]
+    pub git_provider: Option<crate::git_provider::GitHostProvider>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub git_repository_root_path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
