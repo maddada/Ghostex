@@ -21,6 +21,10 @@ pub(crate) enum SettingsTabId {
     Updates,
     Experience,
     Chat,
+    /// Chat Box (id `chatBox`) and Chat Transcript (id `chatTranscript`): the chat box's and the
+    /// transcript's rows beside a preview of each (tabs/general/chat_look/), right after Chat.
+    ChatBox,
+    ChatTranscript,
     /// Sidebar (id `sidebarLook`): how the sidebar looks, beside a preview of it
     /// (tabs/general/sidebar_look/), right before Sessions.
     SidebarLook,
@@ -204,7 +208,7 @@ impl SettingsTabId {
     /// The rail order across all its entries (CDXC:Settings 2026-12-05 at `RailTier`). Pages the
     /// shell filters (Collab while uninstalled, OS Integration, Connectors, the built-in
     /// extensions' pages while off) leave the rail while hidden.
-    pub(crate) const RAIL_ORDER: [SettingsTabId; 44] = [
+    pub(crate) const RAIL_ORDER: [SettingsTabId; 46] = [
         SettingsTabId::Updates,
         SettingsTabId::Experience,
         SettingsTabId::Theme,
@@ -215,6 +219,9 @@ impl SettingsTabId {
         SettingsTabId::SidebarLook,
         SettingsTabId::Sidebar,
         SettingsTabId::Chat,
+        // CDXC:Settings 2026-12-10 DECISION (Q1151, in the settings catalog's general/chat.rs `chat_box`): Chat Box and Chat Transcript sit right after Chat.
+        SettingsTabId::ChatBox,
+        SettingsTabId::ChatTranscript,
         SettingsTabId::Boosts,
         SettingsTabId::Terminal,
         SettingsTabId::FilesLinks,
@@ -300,6 +307,8 @@ impl SettingsTabId {
             | SettingsTabId::SidebarLook
             | SettingsTabId::Sidebar => RailTier::Interface,
             SettingsTabId::Chat
+            | SettingsTabId::ChatBox
+            | SettingsTabId::ChatTranscript
             | SettingsTabId::Terminal
             | SettingsTabId::FilesLinks
             | SettingsTabId::Browser
@@ -341,6 +350,8 @@ impl SettingsTabId {
         match self {
             SettingsTabId::Experience => Some("experience"),
             SettingsTabId::Chat => Some("chat"),
+            SettingsTabId::ChatBox => Some("chatBox"),
+            SettingsTabId::ChatTranscript => Some("chatTranscript"),
             SettingsTabId::SidebarLook => Some("sidebarLook"),
             SettingsTabId::Sidebar => Some("sidebar"),
             SettingsTabId::Terminal => Some("terminal"),
@@ -370,6 +381,8 @@ impl SettingsTabId {
             SettingsTabId::Updates => "updates",
             SettingsTabId::Experience => "experience",
             SettingsTabId::Chat => "chat",
+            SettingsTabId::ChatBox => "chatBox",
+            SettingsTabId::ChatTranscript => "chatTranscript",
             SettingsTabId::SidebarLook => "sidebarLook",
             SettingsTabId::Sidebar => "sidebar",
             SettingsTabId::Terminal => "terminal",
@@ -441,6 +454,8 @@ impl SettingsTabId {
             SettingsTabId::Updates => "Updates",
             SettingsTabId::Experience => "Experience",
             SettingsTabId::Chat => "Chat",
+            SettingsTabId::ChatBox => "Chat Box",
+            SettingsTabId::ChatTranscript => "Chat Transcript",
             SettingsTabId::SidebarLook => "Sidebar",
             SettingsTabId::Sidebar => "Sessions",
             SettingsTabId::Terminal => "Terminal",
@@ -492,6 +507,8 @@ impl SettingsTabId {
             SettingsTabId::Updates => "modals/settings/circle-arrow-up.svg",
             SettingsTabId::Experience => "modals/settings/adjustments-horizontal.svg",
             SettingsTabId::Chat => "modals/settings/message-circle.svg",
+            SettingsTabId::ChatBox => "titlebar/send.svg",
+            SettingsTabId::ChatTranscript => "titlebar/messages.svg",
             SettingsTabId::SidebarLook => "titlebar/layout-sidebar-left-expand.svg",
             SettingsTabId::Sidebar => "modals/settings/layout-sidebar.svg",
             SettingsTabId::Terminal => "modals/settings/terminal-2.svg",
@@ -835,6 +852,8 @@ mod tests {
                     "Working",
                     vec![
                         "Chat",
+                        "Chat Box",
+                        "Chat Transcript",
                         "Boosts",
                         "Terminal",
                         "Files & Links",

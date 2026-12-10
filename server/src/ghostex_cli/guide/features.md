@@ -2335,6 +2335,13 @@ agent stops (a queued message with pictures shows their count; click or tap a
 queued message to see all of it and its pictures), transcript with thinking, tool, and edit cards, subagent
 transcripts, question and approval cards, rewind, and a note per session (with
 the Session notes extension on).
+**Chat settings** are on three Settings pages: Chat (the default view, tips on new
+chats, question cards, Live pages, the Inbox, Read aloud and Marked handovers),
+**Chat Box** (`ghostex settings open --tab chatBox`: its buttons, how it sends, queues
+and interrupts, and the cards above it) and **Chat Transcript** (`--tab chatTranscript`:
+its width, your messages and the agent's replies, spacing, file edit previews and Quiet
+View). Chat Box and Chat Transcript each show a small preview beside their settings
+that changes as you change them; point at a setting to outline what it changes.
 **Approvals above the chat box**: when the agent asks for permission (a Claude
 Code or Codex permission prompt, a folder-trust question, a hook's Allow / Deny),
 it shows as a row in the list above the chat box with the whole command (its
@@ -2395,7 +2402,7 @@ where you let go: Copy, Add to Chat (puts the text in the chat box as a quote
 pill) and Reply (opens a small box for your answer, which goes in after the
 pill). The bar goes away when you click elsewhere, scroll or press Escape. The
 same three are in the right-click menu. With Type to reply on (`chatTypeToReply`,
-on by default, Settings > Chat), you can skip the Reply button: select the text
+on by default, Settings > Chat Transcript), you can skip the Reply button: select the text
 and start typing, and the Reply box opens with what you type in it.
 **Quote pills**: a quote sits in the chat box as one small pill showing its
 first words; point at it to read the whole quote. Drag a pill to move it
@@ -2407,7 +2414,7 @@ the message it came from, which flashes. The agent always gets the plain
 the same hover, Go to message and Expand text (on the phone, hold the pill
 for both). A ⋯ menu's Reply on an agent's reply quotes the whole reply the
 same way. With Copy on select on (`chatCopyOnSelect`,
-off by default, Settings > Chat > Power User Flags), the selected text is also copied
+off by default, Settings > Chat Transcript > Power User Flags), the selected text is also copied
 to the clipboard right away, as in the terminal; the chat box is not affected.
 **Send terminal output to the chat** (on the computer): select text in a
 terminal, right-click and choose Add to Chat. It joins the chat box as a pill
@@ -3155,7 +3162,7 @@ while the panel is open, with Close panel and Terminal View; a message sent from
 the chat closes the panel first. The Ghostex phone app opens Empryo sessions in
 chat too, with the same cards, and offers Fork and Make Coordinator on them.
 Scrolling up collapses the composer; returning to the bottom expands it.
-Settings > Chat > While scrolling, the chat box: Stays full size leaves the desktop
+Settings > Chat Box > While scrolling, the chat box: Stays full size leaves the desktop
 chat box at full size instead (`sessionChatKeepComposerExpanded`; Shrinks by default).
 In a short pane, such as one half of a stacked split, the chat box stays
 collapsed even at the bottom of the conversation until you click it, and
@@ -3506,8 +3513,8 @@ started, and shows nothing, as does one that fails or prints nothing. Only you
 can turn the switch on or change the command, in Ghostex's Settings window; an
 agent or the phone can turn it off. Settings keys: `chatStatusLineCommandEnabled`,
 `chatStatusLineCommand`.
-To make the whole status line bigger or smaller, set Settings > Chat > Status
-line text size (9 to 20 pixels, 11 by default, before Chat zoom); the row grows
+To make the whole status line bigger or smaller, set Settings > Chat Box > Chat Status
+Line text size (9 to 20 pixels, 11 by default, before Chat zoom); the row grows
 with it. It shows while the Chat Status Line is on. Settings key:
 `chatStatusLineFontSize`.
 
@@ -3560,7 +3567,7 @@ Ultracode off even when Claude's own settings turn it on; pick Ultracode as the
 effort to start in it.
 Escape interrupts the agent. While the agent is working, the first Escape shows
 "Press Escape again to interrupt" at the bottom of the chat, and a second Escape
-within 2 seconds interrupts; Settings > Chat > Interrupt with: One Escape
+within 2 seconds interrupts; Settings > Chat Box > Interrupt with: One Escape
 makes the first Escape interrupt (`sessionChatConfirmEscapeInterrupt`; Two Escapes
 by default). After an interrupt, a red "Agent was interrupted" notice shows
 in the same place for 2 seconds. If the agent is still working 10 seconds after
@@ -3572,8 +3579,8 @@ accepted, its text returns to the chat composer for editing. Rewind to here
 also returns the selected text when the message was never accepted, keeping
 anything already in the composer (`ghostex interrupt-session-chat <session>`).
 To stop the agent and send a new message at once, press Ctrl+Enter in the chat box
-(on every platform while Enter sends, and on macOS in both modes; on Linux and Windows when Settings > Chat > Send with is set to Ctrl+Enter, Ctrl+Enter sends normally and Ctrl+Shift+Enter interrupts and sends), or choose Interrupt & Send in Send's popup; on the phone, hold Send and choose Interrupt & Send
-(the same menu has Compact & Send). Settings > Chat > Send with (`chatEnterSends`, synced across your computers) switches between Enter to send (the default, Shift+Enter adds a new line) and Cmd+Enter (Ctrl+Enter on Linux and Windows) to send while Enter adds a new line. It is offered while the agent is working; Send's popup opens over the chat box when you point at Send with words in the box, or when you right-click Send: Send (Enter or Cmd+Enter/Ctrl+Enter), Queue (Tab), Interrupt & Send (Ctrl+Enter, or Ctrl+Shift+Enter on Linux/Windows when Ctrl+Enter sends) and Compact & Send (Option+Enter, Alt+Enter on Windows and Linux), each dimmed while it can't run; Escape or a click elsewhere closes it. Claude Code stops its turn and
+(on every platform while Enter sends, and on macOS in both modes; on Linux and Windows when Settings > Chat Box > Send with is set to Ctrl+Enter, Ctrl+Enter sends normally and Ctrl+Shift+Enter interrupts and sends), or choose Interrupt & Send in Send's popup; on the phone, hold Send and choose Interrupt & Send
+(the same menu has Compact & Send). Settings > Chat Box > Send with (`chatEnterSends`, synced across your computers) switches between Enter to send (the default, Shift+Enter adds a new line) and Cmd+Enter (Ctrl+Enter on Linux and Windows) to send while Enter adds a new line. It is offered while the agent is working; Send's popup opens over the chat box when you point at Send with words in the box, or when you right-click Send: Send (Enter or Cmd+Enter/Ctrl+Enter), Queue (Tab), Interrupt & Send (Ctrl+Enter, or Ctrl+Shift+Enter on Linux/Windows when Ctrl+Enter sends) and Compact & Send (Option+Enter, Alt+Enter on Windows and Linux), each dimmed while it can't run; Escape or a click elsewhere closes it. Claude Code stops its turn and
 takes the message the way its own Ctrl+Enter does, and other agents are stopped as
 with Escape before the message is sent. While the agent is idle, Ctrl+Enter just sends.
 Codex rewind goes back to before the selected prompt in the same conversation,
@@ -3590,8 +3597,8 @@ menu and in the menu you get by holding the message on the phone) takes it out o
 and adds its text and pictures to your chat draft instead, unsent; pressing Up in an empty chat box does
 the same for the newest queued message, like Up in the agent's own input. Prompts you explicitly
 queue stay in the list above the input. Tab in the chat box queues what you typed (holding Send and Queue in Send's popup do too);
-Settings > Chat > Tab to queue off (`chatTabQueues`, a Power User Flag) stops Tab from queueing, and the
-placeholder and Send's popup stop naming Tab. Settings > Chat > Auto List (`chatAutoList`, a Power User Flag, off by default) continues lists: Shift+Enter on a numbered or bulleted line starts the next item, and on an empty item ends the list; the phone's return key does the same. This also applies when reopening the chat
+Settings > Chat Box > Tab to queue off (`chatTabQueues`, a Power User Flag) stops Tab from queueing, and the
+placeholder and Send's popup stop naming Tab. Settings > Chat Box > Auto List (`chatAutoList`, a Power User Flag, off by default) continues lists: Shift+Enter on a numbered or bulleted line starts the next item, and on an empty item ends the list; the phone's return key does the same. This also applies when reopening the chat
 or continuing on another device. A message that has waited about a minute says why under it, for
 example that the agent is still working, is waiting for your answer, or that its input box can't
 be read yet; in that last case Ghostex keeps trying on its own and, if it still can't deliver after
@@ -3783,7 +3790,7 @@ green/red counts and a five-block change bar. Click a row to open its diff,
 with the file's own line numbers and the function each change sits in (for
 Claude sessions); under the first seven lines, Show all N changed lines shows
 the rest and Open file opens it in Editor or Files, just like a file reference
-pill; Copy path and Open file location sit beside it. Enable Show file edit previews in Settings > Chat to open every row to its
+pill; Copy path and Open file location sit beside it. Enable Show file edit previews in Settings > Chat Transcript to open every row to its
 first seven lines by default. Local folder links in desktop chat open your system file explorer; remote
 folder links open in this computer's VS Code view so you can browse the remote files.
 A link to an app shows it in the file explorer instead of starting it, and a link
@@ -3846,7 +3853,7 @@ a chat already open elsewhere follows within a few seconds; one that could not r
 computer keeps its own pick and hands it over later, and the newest pick wins. A
 computer on an older Ghostex keeps no view, so each device keeps its own. Turning Summary off, by
 any route, always goes back to Normal. To have new chats start in Detailed, set
-Settings > Chat > New chats open in to Detailed view (`sessionChatDetailedView`).
+Settings > Chat Transcript > New chats open in to Detailed view (`sessionChatDetailedView`).
 
 While a chat is in Summary or Detailed view, a "Summary view" or "Detailed view"
 chip sits at the left of the strip along the top of the chat box; hover it and
@@ -3869,9 +3876,9 @@ To-do and status details link bare file paths the way chat does. To link a local
 
 **What you answered (Recent).** Under the list above the chat box, the Recent drawer keeps everything you answered in the last 24 hours: questions, to-dos, Live pages, forms and approvals, each with the icon it had while it waited, in green (a denied approval stays red). It shows the newest five; See all answers opens the whole day with a search. Click one to see it again, read only: a question or to-do shows its details, its choices with your pick marked and what you typed, a Live page opens with your picks and notes, and a form opens with your answers. Nothing there can be changed or sent again; Show in chat takes you to where it was asked. The phone has the same drawer.
 
-Chat look (Settings > Chat > Power User Flags) has four opt-in settings for a quieter, Slack or Claude Code style chat. With all four at Default the chat looks as it always has. Message layout set to Left aligned starts every message at the same left edge instead of putting yours on the right. Your messages set to Band puts yours on a soft full-width strip and also left-aligns them. Chat box matches transcript width makes the chat box as wide as the transcript when Transcript width is set to a percentage (computer only). Message spacing set to Compact puts messages closer together and keeps a small row under each message for its time and ⋯ menu; on the phone that row shows the time. Agent replies in a bubble (Settings > Chat, off by default) draws each agent reply in a grey bubble, like your own messages, so several replies stand apart from the work around them and from each other. On a tablet (an iPad, or an Android tablet) the phone's transcript uses the full width by default; with Custom Transcript Width on (Settings > Advanced on the phone), its percentage applies instead, and phones keep the standard column. The phone follows the computer's choices for all but the chat box width, and picks up a changed look the next time a chat opens or catches up after a lost connection (`chatMessageLayout`, `chatUserMessageStyle`, `chatComposerMatchesTranscriptWidth`, `chatMessageSpacing`, `chatAgentReplyBubble`).
+Chat look (Settings > Chat Transcript, beside a preview of the chat) has four opt-in settings for a quieter, Slack or Claude Code style chat. With all four at Default the chat looks as it always has. Message layout set to Left aligned starts every message at the same left edge instead of putting yours on the right. Your messages set to Band puts yours on a soft full-width strip and also left-aligns them. Chat box matches transcript width (Settings > Chat Box, shown while Transcript width is a percentage) makes the chat box as wide as the transcript when Transcript width is set to a percentage (computer only). Message spacing set to Compact puts messages closer together and keeps a small row under each message for its time and ⋯ menu; on the phone that row shows the time. Agent replies in a bubble (Settings > Chat Transcript, off by default) draws each agent reply in a grey bubble, like your own messages, so several replies stand apart from the work around them and from each other. On a tablet (an iPad, or an Android tablet) the phone's transcript uses the full width by default; with Custom Transcript Width on (Settings > Advanced on the phone), its percentage applies instead, and phones keep the standard column. The phone follows the computer's choices for all but the chat box width, and picks up a changed look the next time a chat opens or catches up after a lost connection (`chatMessageLayout`, `chatUserMessageStyle`, `chatComposerMatchesTranscriptWidth`, `chatMessageSpacing`, `chatAgentReplyBubble`).
 
-Quiet View makes a chat read as the conversation: your messages, the agent's replies, Live pages and forms, questions and your answers, approvals waiting on you, errors and messages that were not sent stay in view, and everything between two of them (reports from threads, messages sent to them, tool calls, the line that says which work items changed, turns that ended without a reply) folds into one quiet line that counts it, for example "3 reports · 1 message sent · 3 tool calls · 1 item updated". Click the line to see all of it in order, as the full chat shows it; an open line drops its counts and says only "Working", how long the agent worked, or "Reports", since what it holds is in view. Inside, a single turn's card says what it did ("4 tool calls") instead of repeating the time, and when the line holds several turns their tool calls sit right under it, with a small "Then · 22s" mark where the agent picked up again. Click it again to shut it. While the agent works the line counts up instead of the cards piling up. Every chat opens in Quiet View; More actions > View > Quiet View turns it on or off for any chat, and the chat remembers that choice. When a chat's view differs from its default, a small Quiet view or Full view chip at the left of the chat box's pill row switches it back in one click. Summary view, which folds more, wins while it is on, and Detailed view is Quiet View with every line open. Agent work Reduced and Quiet and the Tool call cards preview are gone: Quiet View replaced them, and a chat that used one of them opens in Quiet View. Settings > Chat > Advanced has the defaults: Coordinators open in Quiet View (on), Other chats open in Quiet View (on; turn it off to have other chats open in the full Normal view), and Expand the last turn in Quiet View (on), which shows the work after the newest reply, or the running turn, open until a newer reply comes. Quiet View is on the computer, in Ghostex in a browser and on the phone, which follows the computer's three settings and has the same Quiet View row in its chat box's More actions > View; with a computer on an older Ghostex the phone shows the full chat (`chatQuietViewCoordinators`, `chatQuietViewChats`, `chatQuietViewExpandLast`).
+Quiet View makes a chat read as the conversation: your messages, the agent's replies, Live pages and forms, questions and your answers, approvals waiting on you, errors and messages that were not sent stay in view, and everything between two of them (reports from threads, messages sent to them, tool calls, the line that says which work items changed, turns that ended without a reply) folds into one quiet line that counts it, for example "3 reports · 1 message sent · 3 tool calls · 1 item updated". Click the line to see all of it in order, as the full chat shows it; an open line drops its counts and says only "Working", how long the agent worked, or "Reports", since what it holds is in view. Inside, a single turn's card says what it did ("4 tool calls") instead of repeating the time, and when the line holds several turns their tool calls sit right under it, with a small "Then · 22s" mark where the agent picked up again. Click it again to shut it. While the agent works the line counts up instead of the cards piling up. Every chat opens in Quiet View; More actions > View > Quiet View turns it on or off for any chat, and the chat remembers that choice. When a chat's view differs from its default, a small Quiet view or Full view chip at the left of the chat box's pill row switches it back in one click. Summary view, which folds more, wins while it is on, and Detailed view is Quiet View with every line open. Agent work Reduced and Quiet and the Tool call cards preview are gone: Quiet View replaced them, and a chat that used one of them opens in Quiet View. Settings > Coordinators has Coordinators open in Quiet View (on), and Settings > Chat Transcript has Other chats open in Quiet View (on; turn it off to have other chats open in the full Normal view), and Expand the last turn in Quiet View (on), which shows the work after the newest reply, or the running turn, open until a newer reply comes. Quiet View is on the computer, in Ghostex in a browser and on the phone, which follows the computer's three settings and has the same Quiet View row in its chat box's More actions > View; with a computer on an older Ghostex the phone shows the full chat (`chatQuietViewCoordinators`, `chatQuietViewChats`, `chatQuietViewExpandLast`).
 
 Marked handovers: your coordinators and their threads begin each part of the reply
 they hand back with a marker (a coordinator's work items show above the chat box and in the Work panel either way, see Coordinators). What happened comes first: ✅ Done, 🚀 Shipped,
@@ -4794,7 +4801,7 @@ between them is temporarily hidden in this dialog.
 
 Related settings: `hideAccountEmails`, `preferredAgentInterface`, `sessionChatTheme`,
 `sessionChatFontFamily`, `sessionChatCustomTranscriptWidthEnabled`,
-`sessionChatTranscriptWidthPercent` (Settings > Chat shows them as one Transcript width
+`sessionChatTranscriptWidthPercent` (Settings > Chat Transcript shows them as one Transcript width
 slider that reads Auto until dragged; a percentage is the widest the transcript gets, taken of
 the window, so a side panel you open takes the empty space beside it first), `sessionChatDetailedView`,
 `sessionChatFileEditPreviews`, `sessionChatMutedThinking`,
@@ -9336,7 +9343,7 @@ folder stays put and the line under the bar offers New worktree from that
 branch instead. If the folder has uncommitted changes it asks first: Switch and
 take them (git carries them along, or says why it can't), New worktree from that
 branch, or Cancel. Idle sessions of the project simply find the new branch on
-their next turn. With Settings > Chat > Branch changed card on (a Power User
+their next turn. With Settings > Chat Box > Branch changed card on (a Power User
 Flag, `chatBranchChangedCard`, off by default), when you open a chat whose
 folder is now on another branch than the one its last turn ended on (something
 else switched it), a "Branch changed" card above the chat box names both, with Switch back to check the old branch out

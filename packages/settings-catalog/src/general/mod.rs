@@ -35,6 +35,8 @@ pub fn sections(platform: Platform) -> Vec<Section> {
         theme::size_zoom(platform),
         theme::window_layout(),
         chat::chat(),
+        chat::chat_box(),
+        chat::chat_transcript(),
         chat::marked_handovers(),
         sidebar::sidebar_tags(),
         chat::sounds(),

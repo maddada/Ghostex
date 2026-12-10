@@ -9,7 +9,9 @@
 pub const PAGE_INTROS: &[(&str, &str)] = &[
     ("updates", "Your Ghostex version, newer releases, and the tools Ghostex installs for you, such as Hex."),
     ("experience", "How many buttons and details Ghostex shows: Chill, Regular or Advanced, for the whole app or each area. Try one on the preview first; nothing changes until you press Apply."),
-    ("chat", "How agent chats look and behave: the default view, transcript width, question cards and Live pages."),
+    ("chat", "What chats do: the default view, tips on new chats, question cards, Live pages, the Inbox and Read aloud."),
+    ("chatBox", "The chat box: its buttons, how it sends, queues and interrupts, and the cards above it, with a preview of every change."),
+    ("chatTranscript", "How the chat transcript looks: its width, your messages and the agent's replies, spacing and Quiet View, with a preview of every change."),
     ("sidebarLook", "How the sidebar looks and is laid out: Project or Unified, how sessions are grouped and ordered, its buttons, what each row shows, tooltips and dimming, with a preview of every change."),
     ("sidebar", "What your sessions do: closing and parking them, their hover buttons and titles, their tags, and waking sleeping sessions."),
     ("terminal", "The terminal's width, cursor, scrolling and tab behavior, and the Commands pane."),

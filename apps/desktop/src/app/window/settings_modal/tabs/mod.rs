@@ -54,6 +54,8 @@ pub(crate) fn settings_tab_view(
         SettingsTabId::Experience
         | SettingsTabId::Chat
         | SettingsTabId::SidebarLook
+        | SettingsTabId::ChatBox
+        | SettingsTabId::ChatTranscript
         | SettingsTabId::Sidebar
         | SettingsTabId::Terminal
         | SettingsTabId::Notifications

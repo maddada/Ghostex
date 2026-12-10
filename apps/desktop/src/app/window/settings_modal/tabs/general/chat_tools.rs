@@ -3,15 +3,14 @@
 use super::super::super::catalog::SettingOption;
 use super::super::super::catalog::settings_catalog;
 use super::super::super::fields::{
-    PageAction, RowSpec, SELECT_WIDTH, SliderBinding, SliderSaver, action_buttons_field,
-    grok_logins_field, ignored_ports_field, reset_key, segmented_field, setting_row,
-    settings_section, settings_select_with_unavailable, slider_number_field_with, text_field,
+    PageAction, RowSpec, SELECT_WIDTH, action_buttons_field, grok_logins_field,
+    ignored_ports_field, reset_key, segmented_field, setting_row, settings_section,
+    settings_select_with_unavailable, text_field,
 };
 use super::super::super::page::PageBlock;
-use super::super::super::store::SettingsStore;
 use super::{GeneralCx, GeneralTab, save};
-use gpui::{AnyElement, App, Context, Entity, IntoElement as _, SharedString, Window};
-use serde_json::{Map, json};
+use gpui::{AnyElement, Context, IntoElement as _, SharedString, Window};
+use serde_json::json;
 use std::rc::Rc;
 
 fn chat_section(
@@ -39,205 +38,7 @@ fn chat_section(
             cx,
         ));
     }
-    // CDXC:Settings 2026-10-29 DECISION (cleanup Q20): Custom transcript width and Transcript
-    // width are one slider. It reads Auto (the transcript matches the prompt composer) until it is
-    // dragged, which turns the custom width on; its reset goes back to Auto.
-    if g.any_visible(
-        s,
-        &[
-            "sessionChatTranscriptWidthPercent",
-            "sessionChatCustomTranscriptWidthEnabled",
-        ],
-    ) {
-        let custom = g.values.bool("sessionChatCustomTranscriptWidthEnabled");
-        let mut spec = g
-            .spec(
-                "sessionChatTranscriptWidthPercent",
-                "Transcript width (%)",
-                "The widest the centered transcript gets. Auto matches the prompt composer; drag to set a percentage of the window instead. Side panels you open take the empty space beside it first, so the text only narrows once none is left. The prompt composer keeps its standard width either way unless Chat box matches transcript width is on.",
-            )
-            .modified(
-                g.values.is_modified("sessionChatTranscriptWidthPercent")
-                    || g.values.is_modified("sessionChatCustomTranscriptWidthEnabled"),
-            );
-        if !custom {
-            spec = spec.readout("Auto");
-        }
-        let reset = Rc::new(
-            |page: &mut GeneralTab, _window: &mut Window, cx: &mut Context<GeneralTab>| {
-                let store = page.store.clone();
-                store.update(cx, |store, cx| {
-                    store.reset_setting("sessionChatTranscriptWidthPercent", cx);
-                    store.reset_setting("sessionChatCustomTranscriptWidthEnabled", cx);
-                });
-            },
-        );
-        let (min, max) = (
-            g.number("MIN_SESSION_CHAT_TRANSCRIPT_WIDTH_PERCENT"),
-            g.number("MAX_SESSION_CHAT_TRANSCRIPT_WIDTH_PERCENT"),
-        );
-        let saver: SliderSaver = Rc::new(
-            move |store: &Entity<SettingsStore>, value: f64, commit: bool, cx: &mut App| {
-                let percent = value.round().clamp(min, max) as i64;
-                store.update(cx, |store, cx| {
-                    if commit {
-                        let mut patch = Map::new();
-                        patch.insert(
-                            "sessionChatTranscriptWidthPercent".to_string(),
-                            json!(percent),
-                        );
-                        patch.insert(
-                            "sessionChatCustomTranscriptWidthEnabled".to_string(),
-                            json!(true),
-                        );
-                        store.apply_patch(patch, "settings:control", cx);
-                        return;
-                    }
-                    if !store
-                        .values()
-                        .bool("sessionChatCustomTranscriptWidthEnabled")
-                    {
-                        store.update_setting(
-                            "sessionChatCustomTranscriptWidthEnabled",
-                            json!(true),
-                            cx,
-                        );
-                    }
-                    store.update_setting_debounced(
-                        "sessionChatTranscriptWidthPercent",
-                        json!(percent),
-                        cx,
-                    );
-                });
-            },
-        );
-        rows.push(slider_number_field_with(
-            page,
-            &g.p,
-            spec,
-            Some(reset),
-            SliderBinding {
-                key: "sessionChatTranscriptWidthPercent",
-                min,
-                max,
-                step: g.number("SESSION_CHAT_TRANSCRIPT_WIDTH_PERCENT_STEP"),
-            },
-            g.values.f64("sessionChatTranscriptWidthPercent"),
-            saver,
-            window,
-            cx,
-        ));
-    }
-    rows.extend(page.toggle(g, s, "sessionChatFileEditPreviews", "Show file edit previews", "Show the first seven code lines in each file edit. Turn off to show only the path and change counts.", false, cx));
-    if g.visible(s, "chatMessageLayout") {
-        let spec = g.spec(
-            "chatMessageLayout",
-            "Message layout",
-            "Default puts your messages on the right as bubbles. Left aligned starts every message at the same left edge.",
-        );
-        rows.extend(page.segmented(
-            g,
-            s,
-            "chatMessageLayout",
-            spec,
-            Some(reset_key::<GeneralTab>("chatMessageLayout")),
-            g.options("CHAT_MESSAGE_LAYOUT_OPTIONS"),
-            cx,
-        ));
-    }
-    if g.visible(s, "chatUserMessageStyle") {
-        let spec = g.spec(
-            "chatUserMessageStyle",
-            "Your messages",
-            "How your messages stand out from the agent's: Default keeps the bubble, Band puts them on a soft full-width strip. Band also left-aligns them.",
-        );
-        rows.extend(page.segmented(
-            g,
-            s,
-            "chatUserMessageStyle",
-            spec,
-            Some(reset_key::<GeneralTab>("chatUserMessageStyle")),
-            g.options("CHAT_USER_MESSAGE_STYLE_OPTIONS"),
-            cx,
-        ));
-    }
-    rows.extend(page.toggle(g, s, "chatAgentReplyBubble", "Agent replies in a bubble", "Show each agent reply in a bubble like your own messages, so replies stand apart from the work around them and from each other.", false, cx));
-    // CDXC:Settings 2026-11-14 DECISION (AGENTS.md, Q3107): only while Transcript width is a
-    // percentage, the only time it does anything.
-    if g.values.bool("sessionChatCustomTranscriptWidthEnabled") {
-        rows.extend(page.toggle(g, s, "chatComposerMatchesTranscriptWidth", "Chat box matches transcript width", "When Transcript width is set to a percentage, the chat box takes the same width instead of its standard width.", true, cx));
-    }
-    // Hidden while the Chat Status Line extension is off (its `settingKeys`).
-    rows.extend(page.slider(
-        g,
-        s,
-        "chatStatusLineFontSize",
-        "Chat Status Line text size (px)",
-        "The size of the text in the Chat Status Line under the chat box, in pixels before Chat zoom. The line grows or shrinks with it. Shown while the Chat Status Line is on.",
-        (
-            ghostex_settings_catalog::MIN_CHAT_STATUS_LINE_FONT_SIZE_PX,
-            ghostex_settings_catalog::MAX_CHAT_STATUS_LINE_FONT_SIZE_PX,
-            1.0,
-        ),
-        false,
-        window,
-        cx,
-    ));
-    if g.visible(s, "chatMessageSpacing") {
-        let spec = g.spec(
-            "chatMessageSpacing",
-            "Message spacing",
-            "Compact puts messages closer together and keeps a small row under each message for its buttons, which show on hover.",
-        );
-        rows.extend(page.segmented(
-            g,
-            s,
-            "chatMessageSpacing",
-            spec,
-            Some(reset_key::<GeneralTab>("chatMessageSpacing")),
-            g.options("CHAT_MESSAGE_SPACING_OPTIONS"),
-            cx,
-        ));
-    }
-    rows.extend(page.toggle(g, s, "chatQuietViewChats", "Other chats open in Quiet View", "Every other chat opens in Quiet View too: the work between two replies folds into one line you can click open. A chat's own choice in More actions > View comes first.", false, cx));
-    rows.extend(page.toggle(g, s, "chatQuietViewExpandLast", "Expand the last turn in Quiet View", "Show the work after the newest reply, or the turn that is running, open instead of as one line. It folds once a newer reply comes.", false, cx));
-    // CDXC:Experience 2026-11-15 SEE-ALSO: Calm Quiet View and the chat box switches Settings > Experience sets (packages/settings-catalog/src/experience.rs has the user's decisions).
-    rows.extend(page.toggle(g, s, "chatQuietViewCalm", "Calm Quiet View", "Keep the turn that is running as one line that counts its time (Working · 1m 12s), and have each line name only its reports; open a line to see the tool calls and messages sent inside it. Experience's Chill turns it on.", false, cx));
-    rows.extend(page.toggle(g, s, "chatVariedWorkingWords", "Varied thinking words", "While the agent works, show a different playful word each turn (Pondering, Brewing and the like) instead of Thinking.", false, cx));
-    rows.extend(page.toggle(g, s, "chatComposerModePicker", "Mode in the chat box", "Show the mode picker (Auto, Plan, Full permissions and the like) in the chat box. Off, sessions run in Auto, or in Full permissions while Agent approvals is set to Full permissions. The phone has its own switch.", false, cx));
-    rows.extend(page.toggle(g, s, "chatComposerTerminalButton", "Terminal button in the chat box", "Show the Terminal View button in the chat box. Off, Terminal View is in the ••• menu, and the ••• button turns red with the reason when the terminal has a problem.", false, cx));
-    // CDXC:SessionDetails 2026-11-27 DECISION: User: "remove the circle from the chat box for desktop". The computer's chat box draws no context ring, so its switch (`chatComposerContextRing`, which the phone keeps for its own chat box) has no row here; the header's Session Details button shows the context use.
-    rows.extend(page.toggle(
-        g,
-        s,
-        "chatComposerMaximize",
-        "Maximize button in the chat box",
-        "Show the button that makes the chat box fill the chat.",
-        false,
-        cx,
-    ));
-    rows.extend(page.bool_choice(g, s, "sessionChatKeepComposerExpanded", "While scrolling, the chat box", "Shrinks: the desktop chat box gets smaller as you scroll up the chat and grows back at the end. Stays full size: it keeps its full size while you scroll.", [("Shrinks", false), ("Stays full size", true)], false, cx));
-    rows.extend(page.bool_choice(g, s, "sessionChatConfirmEscapeInterrupt", "Interrupt with", "While the agent is working, One Escape interrupts it at once. Two Escapes: the first Escape asks you to press Escape again within 2 seconds before it interrupts.", [("One Escape", false), ("Two Escapes", true)], false, cx));
-    rows.extend(page.toggle(g, s, "chatTabQueues", "Tab to queue", "Tab with text in the chat box queues it to send after the agent's turn. Off, Tab never queues: it picks a suggestion or moves on, as in an empty chat box. Holding Send still queues.", false, cx));
-    rows.extend(page.toggle(g, s, "chatAutoList", "Auto List", "On a numbered (1. or 1)) or bulleted (-, *, •) line in the chat box, the key that adds a new line (Shift+Enter, or Enter when Cmd+Enter sends) starts the next item. On an empty item it ends the list. The phone's return key does the same.", false, cx));
     rows.extend(page.toggle(g, s, "workItemTopics", "Work item topics", "Shows the Topic line at the top of the Work items panel, where you write what the chat is about. Your phone follows this switch.", false, cx));
-    #[cfg(ghostex_web)]
-    let mac_keys = crate::terminal_element::uses_macos_text_editing();
-    #[cfg(not(ghostex_web))]
-    let mac_keys = cfg!(target_os = "macos");
-    let mod_enter_label = if mac_keys { "Cmd+Enter" } else { "Ctrl+Enter" };
-    rows.extend(page.bool_choice(
-        g,
-        s,
-        "chatEnterSends",
-        "Send with",
-        "Enter: Enter sends your message and Shift+Enter adds a new line. Cmd+Enter (Ctrl+Enter on Linux and Windows): Cmd+Enter sends and Enter adds a new line.",
-        [("Enter", true), (mod_enter_label, false)],
-        false,
-        cx,
-    ));
-    // CDXC:Settings 2026-11-02 SEE-ALSO: the user's words on Default to Detailed view (an Advanced row) are in packages/settings-catalog/src/general/chat.rs.
-    rows.extend(page.bool_choice(g, s, "sessionChatDetailedView", "New chats open in", "Normal view, or Detailed view: Quiet View with every line open, so all the work between replies shows. More actions > View in a chat picks Summary, Normal or Detailed for that chat.", [("Normal view", false), ("Detailed view", true)], false, cx));
     // CDXC:CatchMeUp 2026-11-27 SEE-ALSO: Catch Me Up's switch moved to Settings > Extensions (packages/settings-catalog/src/data/official_extensions.rs has the user's words).
     // CDXC:Onboarding 2026-11-11 SEE-ALSO: the new chat tips card and the user's words on it are in packages/gx-chat-core/src/extras/new_chat_tips.rs.
     rows.extend(page.toggle(g, s, "newChatTips", "Tips on new chats", "Show a card of short tips about Ghostex under a new chat's headline. Got it on a tip hides that tip for good; Hide tips on the card turns this off.", false, cx));
@@ -266,9 +67,6 @@ fn chat_section(
     }
     rows.extend(page.toggle(g, s, "chatSendOnPick", "Send when you pick an answer", "When a question card asks one question, picking an answer sends it right away, without Send answers. Cards with several questions, multiple-choice questions, Other and text answers still wait for Send.", false, cx));
     rows.extend(page.bool_choice(g, s, "chatAnswersWaitForIdle", "Send form answers", "Right away: answers from Ghostex forms and Live pages go like a normal chat message, which the agent can read after its current tool call finishes. After the turn: they wait until the agent finishes its turn.", [("Right away", false), ("After the turn", true)], false, cx));
-    rows.extend(page.toggle(g, s, "chatCopyOnSelect", "Copy on select", "Selecting text in a chat message copies it to the clipboard, as Copy on select does in the terminal. The chat box is not affected.", false, cx));
-    rows.extend(page.toggle(g, s, "chatTypeToReply", "Type to reply", "With text selected in a chat message, start typing to open the Reply box with what you type in it, without clicking Reply first.", false, cx));
-    rows.extend(page.toggle(g, s, "chatBranchChangedCard", "Branch changed card", "When the folder a chat works in moves off the branch the chat last ran on, show a card above the chat box saying so, with Switch back to check that branch out again. The branch chip in the chat box shows the folder's branch either way.", false, cx));
     if g.visible(s, "chatPageOpenTarget") {
         let spec = g.spec(
             "chatPageOpenTarget",

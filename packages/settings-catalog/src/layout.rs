@@ -41,6 +41,9 @@ pub const GENERAL_GROUPS: &[GeneralGroup] = &[
         &["theming", "textFonts", "sizeZoom", "windowLayout"],
     ),
     group("chat", "Chat", &["chat", "markedHandovers"]),
+    // CDXC:Settings 2026-12-10 (general/chat.rs `chat_box`): Chat Box and Chat Transcript, right after Chat.
+    group("chatBox", "Chat Box", &["chatBox"]),
+    group("chatTranscript", "Chat Transcript", &["chatTranscript"]),
     // CDXC:Settings 2026-12-07 (general/sidebar.rs `sidebar_look`): the Sidebar page, right before Sessions.
     group("sidebarLook", "Sidebar", &["sidebarLook"]),
     group(
@@ -112,6 +115,8 @@ pub fn general_navigation() -> Vec<NavItem> {
     vec![
         nav("experience", "Experience"),
         nav("chat", "Chat"),
+        nav("chatBox", "Chat Box"),
+        nav("chatTranscript", "Chat Transcript"),
         nav("sidebarLook", "Sidebar"),
         nav("sidebar", "Sessions"),
         nav("terminal", "Terminal"),

@@ -8,49 +8,12 @@ pub(crate) fn chat() -> Section {
         "Chat",
         vec![
             row("preferredAgentInterface", "Default view for compatible agents", "Automatically switch to chat as soon as Ghostex detects that an agent session supports it.").options(PREFERRED_AGENT_INTERFACE_OPTIONS),
-            row("sessionChatCustomTranscriptWidthEnabled", "Custom transcript width (set with Transcript width)", "On once Transcript width is dragged to a percentage; off keeps Auto, where the transcript matches the prompt composer's width."),
-            row("sessionChatTranscriptWidthPercent", "Transcript width", "The widest the centered transcript gets. Auto matches the prompt composer; drag to set a percentage of the window instead. Side panels you open take the empty space beside it first, so the text only narrows once none is left. The prompt composer keeps its standard width either way unless Chat box matches transcript width is on."),
-            row("sessionChatFileEditPreviews", "Show file edit previews", "Show the first seven code lines in each file edit. Turn off to show only the path and change counts."),
-            row("chatMessageLayout", "Message layout", "Default puts your messages on the right as bubbles. Left aligned starts every message at the same left edge.").options(CHAT_MESSAGE_LAYOUT_OPTIONS),
-            row("chatUserMessageStyle", "Your messages", "How your messages stand out from the agent's: Default keeps the bubble, Band puts them on a soft full-width strip. Band also left-aligns them.").options(CHAT_USER_MESSAGE_STYLE_OPTIONS),
-            // CDXC:SessionChat 2026-12-09 SEE-ALSO: the user's words are in packages/gx-chat-core/src/transcript/chat_look.rs.
-            row("chatAgentReplyBubble", "Agent replies in a bubble", "Show each agent reply in a bubble like your own messages, so replies stand apart from the work around them and from each other."),
-            row("chatComposerMatchesTranscriptWidth", "Chat box matches transcript width", "When Transcript width is set to a percentage, the chat box takes the same width instead of its standard width."),
-            row("chatStatusLineFontSize", "Chat Status Line text size", "The size of the text in the Chat Status Line under the chat box, in pixels before Chat zoom. The line grows or shrinks with it. Shown while the Chat Status Line is on."),
-            row("chatMessageSpacing", "Message spacing", "Compact puts messages closer together and keeps a small row under each message for its buttons, which show on hover.").options(CHAT_MESSAGE_SPACING_OPTIONS),
-            row("chatQuietViewChats", "Other chats open in Quiet View", "Every other chat opens in Quiet View too: the work between two replies folds into one line you can click open. A chat's own choice in More actions > View comes first."),
-            row("chatQuietViewExpandLast", "Expand the last turn in Quiet View", "Show the work after the newest reply, or the turn that is running, open instead of as one line. It folds once a newer reply comes."),
-            // CDXC:Experience 2026-11-15 SEE-ALSO: Chill's Quiet View (packages/settings-catalog/src/experience.rs has the user's Q3280 decision).
-            row("chatQuietViewCalm", "Calm Quiet View", "Keep the turn that is running as one line that counts its time (Working · 1m 12s), and have each line name only its reports; open a line to see the tool calls and messages sent inside it. Experience's Chill turns it on."),
-            // CDXC:SessionChat 2026-11-15 SEE-ALSO: the user's words on Thinking are in packages/gx-chat-core/src/extras/working_strip.rs.
-            row("chatVariedWorkingWords", "Varied thinking words", "While the agent works, show a different playful word each turn (Pondering, Brewing and the like) instead of Thinking."),
-            row("sessionChatDetailedView", "New chats open in", "Normal view, or Detailed view: Quiet View with every line open, so all the work between replies shows. More actions > View in a chat picks Summary, Normal or Detailed for that chat."),
-            // CDXC:Experience 2026-11-15 SEE-ALSO: the chat box rows Experience sets (packages/settings-catalog/src/experience.rs has the user's Q3281 and Q3282 decisions).
-            row("chatComposerModePicker", "Mode in the chat box", "Show the mode picker (Auto, Plan, Full permissions and the like) in the chat box. Off, new chats follow the permission level in Settings > Permissions. The phone has its own switch."),
-            row("chatComposerTerminalButton", "Terminal button in the chat box", "Show the Terminal View button in the chat box. Off, Terminal View is in the ••• menu, and the ••• button turns red with the reason when the terminal has a problem."),
-            row("chatComposerContextRing", "Context ring in the phone's chat box", "Show how full the agent's context is as a ring in the phone's chat box. Off, it stays in ••• › More. On the computer the Session Details button at the top of the window shows it."),
-            row("chatComposerMaximize", "Maximize chat box button", "Show the Maximize chat box button, which makes the chat box fill the chat."),
-            row("sessionChatKeepComposerExpanded", "While scrolling, the chat box", "Shrinks: the desktop chat box gets smaller as you scroll up the chat and grows back at the end. Stays full size: it keeps its full size while you scroll."),
-            row("sessionChatConfirmEscapeInterrupt", "Interrupt with", "While the agent is working, One Escape interrupts it at once. Two Escapes: the first Escape asks you to press Escape again within 2 seconds before it interrupts."),
-            // CDXC:SessionChat 2026-11-28 SEE-ALSO: the user's words on Tab to queue are on `tab_queues` in apps/desktop/src/app/native_chat/keyboard.rs.
-            row("chatTabQueues", "Tab to queue", "Tab with text in the chat box queues it to send after the agent's turn. Off, Tab never queues: it picks a suggestion or moves on, as in an empty chat box. Holding Send still queues."),
-            // CDXC:SessionChat 2026-12-09 SEE-ALSO: the user's words on Auto List are in packages/gx-chat-core/src/composer/auto_list.rs.
             row("workItemTopics", "Work item topics", "Shows the Topic line at the top of the Work items panel, where you write what the chat is about. Your phone follows this switch."),
-            row("chatAutoList", "Auto List", "On a numbered (1. or 1)) or bulleted (-, *, •) line in the chat box, the key that adds a new line (Shift+Enter, or Enter when Cmd+Enter sends) starts the next item. On an empty item it ends the list. The phone's return key does the same."),
-            // CDXC:SessionChat 2026-12-03 DECISION: User picked Build now for "Return sends on a hardware keyboard, on the
-            // phone" (ghostex-mobile#74): the phone's chat box follows this same Send with setting when a hardware
-            // keyboard is attached, so the row says so.
-            row("chatEnterSends", "Send with", "Enter: Enter sends your message and Shift+Enter adds a new line. Cmd+Enter (Ctrl+Enter on Linux and Windows): Cmd+Enter sends and Enter adds a new line. Also applies to a hardware keyboard on the phone."),
             // CDXC:CatchMeUp 2026-11-27 SEE-ALSO: Catch Me Up moved to Settings > Extensions (the catchMeUp entry in data/official_extensions.rs has the user's words).
             row("newChatTips", "Tips on new chats", "Show a card of short tips about Ghostex under a new chat's headline. Got it on a tip hides that tip for good; Hide tips on the card turns this off."),
             row("newChatTipsReset", "Show tips again", "Bring back every tip you marked Got it, so the new chat card shows them again."),
             row("chatSendOnPick", "Send when you pick an answer", "When a question card asks one question, picking an answer sends it right away, without Send answers. Cards with several questions, multiple-choice questions, Other and text answers still wait for Send."),
             row("chatAnswersWaitForIdle", "Send form answers", "Right away: answers from Ghostex forms and Live pages go like a normal chat message, which the agent can read after its current tool call finishes. After the turn: they wait until the agent finishes its turn."),
-            row("chatCopyOnSelect", "Copy on select", "Selecting text in a chat message copies it to the clipboard, as Copy on select does in the terminal. The chat box is not affected."),
-            // CDXC:SessionChat 2026-12-06 SEE-ALSO: the user's words on Type to reply are on `type_to_reply` in apps/desktop/src/app/native_chat/selection_bar.rs.
-            row("chatTypeToReply", "Type to reply", "With text selected in a chat message, start typing to open the Reply box with what you type in it, without clicking Reply first."),
-            // CDXC:SessionChat 2026-12-03 SEE-ALSO: the user's words are on `branch_changed_card` in packages/gx-chat-core/src/extras/composer_cards.rs.
-            row("chatBranchChangedCard", "Branch changed card", "When the folder a chat works in moves off the branch the chat last ran on, show a card above the chat box saying so, with Switch back to check that branch out again. The branch chip in the chat box shows the folder's branch either way."),
             row("chatPageOpenTarget", "Open Live pages in", "Where a Live page an agent shows in chat, such as a mockup or a comparison, opens when you click its card: a popup over the chat, the Files view, or your default web browser. Answers you send from the page reach the agent the same way in all three. The phone always opens pages in its own viewer.").options(CHAT_PAGE_OPEN_TARGET_OPTIONS),
             // CDXC:SessionChat 2026-11-26 SEE-ALSO: the user's decision on the Inbox reply arrow is on `open_row_reply` in apps/desktop/src/app/native_chat/row_reply.rs.
             row("chatInboxReplyArrow", "Inbox reply arrow", "What the reply arrow on an Inbox row does: open the small reply form, or put what it asks in the chat box as a pill, as Reply in chat box does. The phone follows this too.").options(CHAT_INBOX_REPLY_ARROW_OPTIONS),
@@ -64,6 +27,64 @@ pub(crate) fn chat() -> Section {
                 num_opt("0.75×", 0.75), num_opt("1×", 1.0), num_opt("1.25×", 1.25), num_opt("1.5×", 1.5), num_opt("2×", 2.0),
             ]),
             row("readAloudUnavailable", "Read aloud", "Read aloud can't speak on this computer, so it has no controls here. It works in the Ghostex phone app and in Ghostex in a browser connected to this computer."),
+        ],
+    )
+}
+
+/// CDXC:Settings 2026-12-10 DECISION:
+/// User (Q1151, on the Power User Flags picker): "please lets add a new page called Chat Box and do the same thing we did for sidebar and experience where we show an interactive preview of the app and the settings to affect that preview below / and we need a separate page also for the chat transcript itself please / this would make modifying these 2 way nicer". The chat box rows and the transcript rows left the Chat page for these two pages (each beside a preview, tabs/general/chat_look/); the Chat page keeps what chats do (the default view, tips, question cards, Live pages, the Inbox, Read aloud) and Marked handovers. The chat's colours, fonts, text strength and zoom stay on the Interface pages with their own previews.
+pub(crate) fn chat_box() -> Section {
+    section(
+        "chatBox",
+        "Chat Box",
+        vec![
+            // CDXC:Experience 2026-11-15 SEE-ALSO: the chat box rows Experience sets (packages/settings-catalog/src/experience.rs has the user's Q3281 and Q3282 decisions).
+            row("chatComposerModePicker", "Mode in the chat box", "Show the mode picker (Auto, Plan, Full permissions and the like) in the chat box. Off, new chats follow the permission level in Settings > Permissions. The phone has its own switch."),
+            row("chatComposerTerminalButton", "Terminal button in the chat box", "Show the Terminal View button in the chat box. Off, Terminal View is in the ••• menu, and the ••• button turns red with the reason when the terminal has a problem."),
+            row("chatComposerContextRing", "Context ring in the phone's chat box", "Show how full the agent's context is as a ring in the phone's chat box. Off, it stays in ••• › More. On the computer the Session Details button at the top of the window shows it."),
+            row("chatComposerMaximize", "Maximize chat box button", "Show the Maximize chat box button, which makes the chat box fill the chat."),
+            row("chatComposerMatchesTranscriptWidth", "Chat box matches transcript width", "When Transcript width is set to a percentage, the chat box takes the same width instead of its standard width."),
+            row("sessionChatKeepComposerExpanded", "While scrolling, the chat box", "Shrinks: the desktop chat box gets smaller as you scroll up the chat and grows back at the end. Stays full size: it keeps its full size while you scroll."),
+            // CDXC:SessionChat 2026-12-03 DECISION: User picked Build now for "Return sends on a hardware keyboard, on the
+            // phone" (ghostex-mobile#74): the phone's chat box follows this same Send with setting when a hardware
+            // keyboard is attached, so the row says so.
+            row("chatEnterSends", "Send with", "Enter: Enter sends your message and Shift+Enter adds a new line. Cmd+Enter (Ctrl+Enter on Linux and Windows): Cmd+Enter sends and Enter adds a new line. Also applies to a hardware keyboard on the phone."),
+            row("sessionChatConfirmEscapeInterrupt", "Interrupt with", "While the agent is working, One Escape interrupts it at once. Two Escapes: the first Escape asks you to press Escape again within 2 seconds before it interrupts."),
+            // CDXC:SessionChat 2026-11-28 SEE-ALSO: the user's words on Tab to queue are on `tab_queues` in apps/desktop/src/app/native_chat/keyboard.rs.
+            row("chatTabQueues", "Tab to queue", "Tab with text in the chat box queues it to send after the agent's turn. Off, Tab never queues: it picks a suggestion or moves on, as in an empty chat box. Holding Send still queues."),
+            // CDXC:SessionChat 2026-12-09 SEE-ALSO: the user's words on Auto List are in packages/gx-chat-core/src/composer/auto_list.rs.
+            row("chatAutoList", "Auto List", "On a numbered (1. or 1)) or bulleted (-, *, •) line in the chat box, the key that adds a new line (Shift+Enter, or Enter when Cmd+Enter sends) starts the next item. On an empty item it ends the list. The phone's return key does the same."),
+            // CDXC:SessionChat 2026-12-03 SEE-ALSO: the user's words are on `branch_changed_card` in packages/gx-chat-core/src/extras/composer_cards.rs.
+            row("chatBranchChangedCard", "Branch changed card", "When the folder a chat works in moves off the branch the chat last ran on, show a card above the chat box saying so, with Switch back to check that branch out again. The branch chip in the chat box shows the folder's branch either way."),
+            row("chatStatusLineFontSize", "Chat Status Line text size", "The size of the text in the Chat Status Line under the chat box, in pixels before Chat zoom. The line grows or shrinks with it. Shown while the Chat Status Line is on."),
+        ],
+    )
+}
+
+/// The Chat Transcript page (CDXC:Settings 2026-12-10 on `chat_box`).
+pub(crate) fn chat_transcript() -> Section {
+    section(
+        "chatTranscript",
+        "Chat Transcript",
+        vec![
+            row("sessionChatCustomTranscriptWidthEnabled", "Custom transcript width (set with Transcript width)", "On once Transcript width is dragged to a percentage; off keeps Auto, where the transcript matches the prompt composer's width."),
+            row("sessionChatTranscriptWidthPercent", "Transcript width", "The widest the centered transcript gets. Auto matches the prompt composer; drag to set a percentage of the window instead. Side panels you open take the empty space beside it first, so the text only narrows once none is left. The prompt composer keeps its standard width either way unless Chat box matches transcript width is on."),
+            row("chatMessageLayout", "Message layout", "Default puts your messages on the right as bubbles. Left aligned starts every message at the same left edge.").options(CHAT_MESSAGE_LAYOUT_OPTIONS),
+            row("chatUserMessageStyle", "Your messages", "How your messages stand out from the agent's: Default keeps the bubble, Band puts them on a soft full-width strip. Band also left-aligns them.").options(CHAT_USER_MESSAGE_STYLE_OPTIONS),
+            // CDXC:SessionChat 2026-12-09 SEE-ALSO: the user's words are in packages/gx-chat-core/src/transcript/chat_look.rs.
+            row("chatAgentReplyBubble", "Agent replies in a bubble", "Show each agent reply in a bubble like your own messages, so replies stand apart from the work around them and from each other."),
+            row("chatMessageSpacing", "Message spacing", "Compact puts messages closer together and keeps a small row under each message for its buttons, which show on hover.").options(CHAT_MESSAGE_SPACING_OPTIONS),
+            row("sessionChatFileEditPreviews", "Show file edit previews", "Show the first seven code lines in each file edit. Turn off to show only the path and change counts."),
+            row("sessionChatDetailedView", "New chats open in", "Normal view, or Detailed view: Quiet View with every line open, so all the work between replies shows. More actions > View in a chat picks Summary, Normal or Detailed for that chat."),
+            row("chatQuietViewChats", "Other chats open in Quiet View", "Every other chat opens in Quiet View too: the work between two replies folds into one line you can click open. A chat's own choice in More actions > View comes first."),
+            row("chatQuietViewExpandLast", "Expand the last turn in Quiet View", "Show the work after the newest reply, or the turn that is running, open instead of as one line. It folds once a newer reply comes."),
+            // CDXC:Experience 2026-11-15 SEE-ALSO: Chill's Quiet View (packages/settings-catalog/src/experience.rs has the user's Q3280 decision).
+            row("chatQuietViewCalm", "Calm Quiet View", "Keep the turn that is running as one line that counts its time (Working · 1m 12s), and have each line name only its reports; open a line to see the tool calls and messages sent inside it. Experience's Chill turns it on."),
+            // CDXC:SessionChat 2026-11-15 SEE-ALSO: the user's words on Thinking are in packages/gx-chat-core/src/extras/working_strip.rs.
+            row("chatVariedWorkingWords", "Varied thinking words", "While the agent works, show a different playful word each turn (Pondering, Brewing and the like) instead of Thinking."),
+            row("chatCopyOnSelect", "Copy on select", "Selecting text in a chat message copies it to the clipboard, as Copy on select does in the terminal. The chat box is not affected."),
+            // CDXC:SessionChat 2026-12-06 SEE-ALSO: the user's words on Type to reply are on `type_to_reply` in apps/desktop/src/app/native_chat/selection_bar.rs.
+            row("chatTypeToReply", "Type to reply", "With text selected in a chat message, start typing to open the Reply box with what you type in it, without clicking Reply first."),
         ],
     )
 }

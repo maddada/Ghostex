@@ -1,5 +1,5 @@
 //! The pages the General page split into (CDXC:Settings 2026-10-29 in model.rs), one `GeneralTab`
-//! per page: Chat; Sidebar (sidebar_look/: the sidebar's look beside a preview); Sidebar & Sessions (Sidebar, Session Cards, Sidebar Tags, Sleeping Sessions);
+//! per page: Chat; Chat Box and Chat Transcript (chat_look/: each beside a preview); Sidebar (sidebar_look/: the sidebar's look beside a preview); Sidebar & Sessions (Sidebar, Session Cards, Sidebar Tags, Sleeping Sessions);
 //! Terminal (Terminal, Terminal Behavior, Terminal Scrolling); Notifications (Sounds); Files &
 //! Links (File opening, Grok Bot, Editor, Dev Servers); Browser (Agents, Links, Pages, Web runtime,
 //! Sign-ins: browser.rs); Power & Sleep (When your computer starts, Memory, Auto Sleep, Power). They
@@ -8,6 +8,7 @@
 //! of them is changed (CDXC:Settings 2026-11-27 in search.rs).
 //! Experimental and Reset to defaults moved to About.
 mod browser;
+mod chat_look;
 mod chat_tools;
 mod commands_pane;
 mod computer_startup;
@@ -23,11 +24,11 @@ pub(super) mod terminal_font;
 pub(crate) mod web_runtime;
 
 use super::super::catalog::{SettingOption, module, settings_catalog};
+use super::super::fields::power_user_flags_fold_header;
 use super::super::fields::{
     BoolChoices, FieldStates, PageAction, RowSpec, SettingsPage, SliderBinding, bool_segmented_key,
     reset_key, segmented_field, select_field, slider_number_field, toggle_field,
 };
-use super::super::fields::power_user_flags_fold_header;
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
 use super::super::palette::SettingsPalette;
@@ -56,6 +57,8 @@ pub(crate) struct GeneralTab {
     experience: experience::ExperienceDraft,
     /// How the Sidebar page's preview is moving (sidebar_look/motion.rs).
     sidebar_look: sidebar_look::SidebarLookMotion,
+    /// How the Chat Box or Chat Transcript page's preview is moving (chat_look/motion.rs).
+    chat_look: chat_look::ChatLookMotion,
 }
 
 impl GeneralTab {
@@ -83,6 +86,7 @@ impl GeneralTab {
             .then(|| cx.focus_handle()),
             experience: Default::default(),
             sidebar_look: Default::default(),
+            chat_look: Default::default(),
         };
         if tab == SettingsTabId::Terminal
             && settings_catalog().flag(module::SEARCH_CATALOG, "IS_WINDOWS_HOST")
@@ -419,20 +423,23 @@ impl Render for GeneralTab {
             (g, matching)
         };
         let tab = self.page;
-        let sections =
-            |page: &mut Self, g: &GeneralCx, window: &mut Window, cx: &mut Context<Self>| match tab
-            {
-                SettingsTabId::Experience => experience::sections(page, g, window, cx),
-                SettingsTabId::Chat => chat_tools::chat_sections(page, g, window, cx),
-                SettingsTabId::SidebarLook => sidebar_look::sections(page, g, window, cx),
-                SettingsTabId::Sidebar => sidebar::sections(page, g, window, cx),
-                SettingsTabId::Terminal => terminal::sections(page, g, window, cx),
-                SettingsTabId::Notifications => system::notifications_sections(page, g, window, cx),
-                SettingsTabId::FilesLinks => chat_tools::files_links_sections(page, g, window, cx),
-                SettingsTabId::Browser => browser::sections(page, g, window, cx),
-                SettingsTabId::PowerSleep => system::power_sleep_sections(page, g, window, cx),
-                _ => Vec::new(),
-            };
+        let sections = |page: &mut Self,
+                        g: &GeneralCx,
+                        window: &mut Window,
+                        cx: &mut Context<Self>| match tab {
+            SettingsTabId::Experience => experience::sections(page, g, window, cx),
+            SettingsTabId::Chat => chat_tools::chat_sections(page, g, window, cx),
+            SettingsTabId::ChatBox => chat_look::chat_box::sections(page, g, window, cx),
+            SettingsTabId::ChatTranscript => chat_look::transcript::sections(page, g, window, cx),
+            SettingsTabId::SidebarLook => sidebar_look::sections(page, g, window, cx),
+            SettingsTabId::Sidebar => sidebar::sections(page, g, window, cx),
+            SettingsTabId::Terminal => terminal::sections(page, g, window, cx),
+            SettingsTabId::Notifications => system::notifications_sections(page, g, window, cx),
+            SettingsTabId::FilesLinks => chat_tools::files_links_sections(page, g, window, cx),
+            SettingsTabId::Browser => browser::sections(page, g, window, cx),
+            SettingsTabId::PowerSleep => system::power_sleep_sections(page, g, window, cx),
+            _ => Vec::new(),
+        };
         let has_visible = tab
             .general_group()
             .is_some_and(|group| g.search.group_visible(group));
