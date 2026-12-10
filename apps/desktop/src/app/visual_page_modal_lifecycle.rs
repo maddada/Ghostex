@@ -142,7 +142,7 @@ impl GhostexGpuiApp {
                     message["remoteMachineId"] = remote_project.remote_machine_id.into();
                     message["remoteProjectId"] = remote_project.project_id.into();
                 }
-                self.open_resolved_visual_page(target, session_id, &message, window, cx);
+                self.open_resolved_visual_page(target, Some(session_id), &message, window, cx);
             }
             ResolvedVisualPageUrl::MachineLoopback {
                 url,
@@ -168,7 +168,7 @@ impl GhostexGpuiApp {
     fn open_resolved_visual_page(
         &mut self,
         target: ChatPageOpenTarget,
-        session_id: TerminalSessionId,
+        session_id: Option<TerminalSessionId>,
         message: &serde_json::Value,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
@@ -192,8 +192,8 @@ impl GhostexGpuiApp {
                 // gxserver knows it by (CDXC:SessionChat 2026-12-05 in
                 // native_chat/minimized_pages.rs).
                 let mut message = message.clone();
-                if let Some(owner) = self
-                    .native_chat_view_for_shell_session(session_id)
+                if let Some(owner) = session_id
+                    .and_then(|session_id| self.native_chat_view_for_shell_session(session_id))
                     .and_then(|chat| PageOwnerChat::of_chat(&chat.read(cx).config))
                 {
                     message["ownerMachineId"] = owner.machine_id.into();
@@ -255,7 +255,7 @@ impl GhostexGpuiApp {
                             remote_project,
                         },
                         title: text("title").unwrap_or_else(|| "Live page".to_string()),
-                        origin: Some(session_id),
+                        origin: session_id,
                     },
                     cx,
                 );
@@ -278,7 +278,7 @@ impl GhostexGpuiApp {
         let target = remote_project.as_ref().and_then(|remote_project| {
             self.gpui_remote_gxserver_request_target(&remote_project.remote_machine_id)
         });
-        let url = match (remote_project, target) {
+        let url = match (remote_project.clone(), target) {
             (Some(remote_project), Some(target)) => {
                 match gpui_remote_machine_page_link_url(&url, &target) {
                     GpuiRemoteMachineUrl::Gxserver(url) => url,
@@ -292,7 +292,39 @@ impl GhostexGpuiApp {
             (Some(_), None) if gpui_remote_link_is_loopback(&url) => return,
             _ => url,
         };
+        if crate::app::window::visual_page_modal::page_id(&url).is_some() {
+            self.open_linked_visual_page(url, remote_project, cx);
+            return;
+        }
         self.open_visual_page_web_link(url, cx);
+    }
+
+    /// A link from one Live page to another (`…/visual/<32 hex>`), its address already made one
+    /// this computer reaches: it opens as a Live page, where Settings > Chat > Open Live pages in
+    /// says, with the machine that serves it.
+    ///
+    /// CDXC:RemoteMachines 2026-12-10 WHY:
+    /// User, on the MacBook: "this doesn't load from my macbook pls fix http://127.0.0.1:51878/visual/a597dda6…", a link inside m7-arch's "While you were away" page to another of its pages. The link was rightly moved onto this computer's tunnel to m7-arch (51878), then opened as a web link in the Browser of the remote project on screen, which sends every 127.0.0.1 address through that computer (helpers/remote/browser_route.rs), so it dialled 51878 on m7-arch, where nothing listens. A page's link to a page now opens as the page it is, as a chat link to one does (CDXC:SessionChat 2026-10-26 in session_chat/host_actions.rs).
+    /// SEE-ALSO: server/src/visual_pages/theme.rs `PAGE_BOOTSTRAP` (gxserver sends such a link to the address that served the page).
+    fn open_linked_visual_page(
+        &mut self,
+        url: String,
+        remote_project: Option<GpuiRemoteProjectReference>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let mut message = serde_json::json!({ "type": "open", "modal": "visualPage", "url": url });
+        if let Some(remote_project) = remote_project {
+            message["remoteMachineId"] = remote_project.remote_machine_id.into();
+            message["remoteProjectId"] = remote_project.project_id.into();
+        }
+        let app = cx.weak_entity();
+        // The open needs the main window, which a page window's command does not carry.
+        cx.defer(move |cx| {
+            let _ = app.update_in(cx, |app, window, cx| {
+                let target = ChatPageOpenTarget::from_settings();
+                app.open_resolved_visual_page(target, None, &message, window, cx);
+            });
+        });
     }
 
     /// CDXC:SessionChat 2026-11-10 DECISION: User: "links inside the inline html need to open it inside the app's browser if i pick that in settings for opening links please". A web link clicked in a Ghostex page (the floating window or the Files view) takes the chat link's path (`open_session_chat_link`), so "Open links in embedded browser" decides between the app's Browser and the system browser, as it does for a link in the transcript. The page's own anchors and other schemes never get here: the page bootstrap (server/src/visual_pages/theme.rs `PAGE_BOOTSTRAP`) only sends other http(s) documents out as new windows.
@@ -611,7 +643,7 @@ impl GhostexGpuiApp {
                 let target = remote_project.as_ref().and_then(|remote_project| {
                     self.gpui_remote_gxserver_request_target(&remote_project.remote_machine_id)
                 });
-                match (remote_project, target) {
+                let url = match (remote_project.clone(), target) {
                     (Some(remote_project), Some(target)) => {
                         match gpui_remote_machine_page_link_url(&url, &target) {
                             GpuiRemoteMachineUrl::Gxserver(url) => url,
@@ -626,7 +658,12 @@ impl GhostexGpuiApp {
                     }
                     (Some(_), None) if gpui_remote_link_is_loopback(&url) => return,
                     _ => url,
+                };
+                if crate::app::window::visual_page_modal::page_id(&url).is_some() {
+                    self.open_linked_visual_page(url, remote_project, cx);
+                    return;
                 }
+                url
             }
         };
         self.open_visual_page_web_link(url, cx);

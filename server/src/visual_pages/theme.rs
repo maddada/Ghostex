@@ -171,6 +171,10 @@ pub(super) const THEME_STYLE: &str = concat!(
 /// away. The exception is a link written relative to the page's file that names another HTML file
 /// (`deck.html`, `clickhouse/deck.html`): the page goes to that file's own page in place, through
 /// its `/link` route (linked.rs), carrying its theme, its floating mark and its reader flags along.
+///
+/// CDXC:RemoteMachines 2026-12-10 WHY:
+/// User, on the MacBook, of a link inside a Live page from m7-arch to another of its pages: "this doesn't load from my macbook pls fix http://127.0.0.1:51878/visual/a597dda6…". An agent writes another page's address as its own computer's loopback (`http://127.0.0.1:58744/visual/<id>`), which names this gxserver only on the computer that published it; read through another computer's tunnel, a phone's forward or a browser on another address, that link reached the reader's own gxserver (404) or, from a remote project's Browser, the remote computer's port the tunnel used. A loopback link to a `/visual/<32 hex>` page is now sent to the address that served this page, which is the same gxserver.
+/// SEE-ALSO: apps/desktop/src/app/visual_page_modal_lifecycle.rs (`open_linked_visual_page`: the desktop opens such a link as a Live page, not in the Browser).
 pub(super) const PAGE_BOOTSTRAP: &str = concat!(
     "<script>(function(){var d=document.documentElement;",
     "try{var h=location.hash,m=/[#&]gx-theme=(light|dark)/.exec(h),c=/[#&]gx-controls=(left|right)/.exec(h),ci=/[#&]gx-controls-inset=(\\d+(?:\\.\\d+)?)/.exec(h);",
@@ -188,6 +192,9 @@ pub(super) const PAGE_BOOTSTRAP: &str = concat!(
     "q.unshift(\"href=\"+encodeURIComponent(r));",
     "location.href=location.pathname+\"/link?\"+q.join(\"&\")+\"#gx-theme=\"+(d.getAttribute(\"data-gx-theme\")||\"dark\")+(d.hasAttribute(\"data-gx-floating\")?\"&gx-floating=1\":\"\")+(cs===\"left\"||cs===\"right\"?\"&gx-controls=\"+cs:\"\")+(isFinite(cv)&&cv>=0?\"&gx-controls-inset=\"+cv:\"\");return;}",
     "try{u=new URL(r,document.baseURI);}catch(x){return;}",
+    "if(/^\\/visual\\//.test(location.pathname)&&/^https?:$/.test(location.protocol)&&u.protocol===\"http:\"&&u.host!==location.host",
+    "&&/^(localhost|127(\\.\\d{1,3}){3}|\\[::1\\])$/i.test(u.hostname)&&/^\\/visual\\/[0-9a-f]{32}(\\/|$)/.test(u.pathname)){",
+    "u=new URL(u.pathname+u.search+u.hash,location.origin);l.setAttribute(\"href\",u.href);}",
     "if(!/^https?:$/.test(u.protocol)||u.href.split(\"#\")[0]===location.href.split(\"#\")[0])return;",
     "l.setAttribute(\"target\",\"_blank\");l.setAttribute(\"rel\",\"noopener\");},true);})();</script>",
 );
