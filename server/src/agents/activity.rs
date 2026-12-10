@@ -826,7 +826,12 @@ fn coordinator_session_start_context_for_key(
     let thread = crate::coordinators::read_thread(repository.connection(), project_id, session_id)?
         .is_some();
     let paths = crate::paths::get_gxserver_paths(None);
-    let marked = if coordinator {
+    // A GBot chat is a coordinator launch but replies in short plain text (gbots/playbook.md
+    // "How you reply"), so it never takes the marked note (CDXC:GBots 2026-12-11).
+    let gbot = super::is_gbot_chat(session.get("runtimeSettings").and_then(Value::as_object));
+    let marked = if gbot {
+        false
+    } else if coordinator {
         super::coordinator_marks_replies(&paths)
     } else {
         thread || super::marked_handovers_enabled(&paths)

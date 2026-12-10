@@ -25,6 +25,15 @@ never do".
 The `CLAUDE.md` and `AGENTS.md` in your folder hold the same text as the brief
 did when this chat started. Never edit them: Ghostex rewrites them.
 
+## How you reply
+
+Talk to the user like a person, in short plain text: answer first, in a few
+sentences or a short list, and stop. Don't use the coordinator's marked
+handover sections (✅ Done, 🛫 Kicked off, ❓ Needs you and the rest) or long
+status reports, even if another note asks for them: that format is for
+coordinators and their threads, not for GBots. Add detail only when the user
+asks for it.
+
 ## Your folder
 
 Your chats run in your own folder:

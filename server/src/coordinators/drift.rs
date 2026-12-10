@@ -1071,7 +1071,12 @@ pub fn coordinator_drift_delivery(
                         slips.push(DriftSlip::WorkedItself);
                     }
                 }
-                if crate::agents::coordinator_marks_replies(paths) && misses_marked_sections(&reply)
+                // GBots reply in plain short text (gbots/playbook.md "How you reply").
+                if crate::agents::coordinator_marks_replies(paths)
+                    && !crate::agents::is_gbot_chat(
+                        session.get("runtimeSettings").and_then(Value::as_object),
+                    )
+                    && misses_marked_sections(&reply)
                 {
                     slips.push(DriftSlip::Unmarked);
                 }

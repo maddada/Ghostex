@@ -6965,7 +6965,8 @@ has a name, a role, standing instructions, an icon and a colour, and a memory
 it keeps in every chat; its chats run on any agent you have turned on in
 Settings > Agents (Claude Code, Codex, OpenCode, Pi, Cursor CLI, Copilot,
 Antigravity, Kiro CLI, a custom agent and the rest, terminal or Native), and each
-GBot can run on a different one. Turn
+GBot can run on a different one. A GBot answers you in short, plain text, not in the
+marked handover sections coordinators use. Turn
 them on in Settings > Extensions, on the Experimental tab (for a connected
 computer, pick it at the top of that page first): they are off by
 default, and turning them on asks for your approval (Touch
