@@ -60,12 +60,9 @@ use crate::json::J;
 /// (Autopilot's Supervisor section marks its own rows, pages/autopilot.rs).
 /// CDXC:Coordinators 2026-12-04 DECISION:
 /// User (Q402): the coordinator playbook, every effort level, board view and Quiet View for coordinators rows move from the Chat page to Settings > Coordinators (pages/coordinators.rs). Supersedes the 2026-11-27 "keep coordinator rows as is".
-pub const ADVANCED_MAIN_SETTING_KEYS: &[&str] = &[
-    "sessionsBoldCoordinatorTitle",
-    "markedHandoversStyle",
-    "markedHandoversEmoji",
-    "markedHandoversHeadingStrength",
-];
+/// CDXC:Settings 2026-12-10 DECISION:
+/// User: "man i really hate seeing advanced then power user flags in 1 place ... please move the advanced stuff under power user flags". The last four rows here (Bold coordinator title on Sidebar, and Marked handovers' style, emoji and heading strength on Chat) are now Power User Flags of their pages (`crate::power_user_flags`), so no Settings page shows an Advanced fold beside its Power User Flags. Keys, defaults and behaviour are unchanged. Supersedes the 2026-11-27 "keeps its page's Advanced fold" above.
+pub const ADVANCED_MAIN_SETTING_KEYS: &[&str] = &[];
 
 /// CDXC:MarkedHandovers 2026-10-17 DECISION:
 /// User: "allow launching an orchestrator without the reply style ... but put "Not recommended" and make it an advanced setting, same for emojis setting". These rows are advanced and carry a visible "Not recommended" label: turning them on works against the marked handovers Ghostex recommends.

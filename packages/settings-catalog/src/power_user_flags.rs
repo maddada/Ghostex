@@ -97,6 +97,9 @@ pub const PAGES: &[PageFlags] = &[
             "chatSendOnPick",
             "chatAnswersWaitForIdle",
             "chatInboxReplyArrow",
+            "markedHandoversStyle",
+            "markedHandoversEmoji",
+            "markedHandoversHeadingStrength",
         ],
     },
     PageFlags {
@@ -113,6 +116,7 @@ pub const PAGES: &[PageFlags] = &[
             "sidebarTooltipDelayMs",
             "dimSleepingSessions",
             "dimInactiveProjects",
+            "sessionsBoldCoordinatorTitle",
         ],
     },
     PageFlags {

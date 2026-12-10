@@ -767,7 +767,7 @@
       "sectionTitle": "Marked handovers",
       "type": "boolean",
       "default": false,
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -794,7 +794,7 @@
           "value": "badge"
         }
       ],
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -810,7 +810,7 @@
       "min": 0,
       "max": 100,
       "step": 10,
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
@@ -1178,7 +1178,7 @@
       "sectionTitle": "Sidebar look",
       "type": "boolean",
       "default": false,
-      "advanced": true,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {
