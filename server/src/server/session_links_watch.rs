@@ -27,13 +27,18 @@ pub(crate) const PULL_REQUEST_WATCH_PREFIX: &str = "Ghostex PR watch:";
 
 /// What a watched PR is compared by between reads.
 pub(crate) fn watch_snapshot(info: &WorkPullRequestInfo) -> Value {
-    json!({
+    let mut snapshot = json!({
         "state": info.state.as_wire(),
         "checks": info.checks,
         "review": info.review,
         "conflicts": info.conflicts,
         "activity": info.activity,
-    })
+    });
+    // Only when the read says it, so a GitHub PR's snapshot stays what it was.
+    if let Some(head) = &info.head_sha {
+        snapshot["head"] = json!(head);
+    }
+    snapshot
 }
 
 /// One thing that changed on a watched PR.
@@ -47,6 +52,9 @@ pub(crate) enum WatchEvent {
     ChangesRequested,
     Conflicts,
     NewActivity,
+    /// New commits on its branch (a GitLab merge request's head moved), for a session that
+    /// reviews someone else's MR (issue #1552).
+    NewCommits,
 }
 
 impl WatchEvent {
@@ -60,11 +68,17 @@ impl WatchEvent {
             Self::ChangesRequested => "a reviewer asked for changes".to_string(),
             Self::Conflicts => format!("the branch now conflicts with {base}"),
             Self::NewActivity => "there is a new review or comment".to_string(),
+            Self::NewCommits => "there are new commits on its branch".to_string(),
         }
     }
 
-    fn advice(self, base: &str) -> Option<String> {
+    /// What to do next, with `glab` commands for a GitLab merge request (`gitlab`).
+    fn advice(self, base: &str, gitlab: bool) -> Option<String> {
         match self {
+            Self::ChecksFailing if gitlab => Some(
+                "Read the failing job logs (glab ci view, then glab ci trace <job>), fix the cause and push."
+                    .to_string(),
+            ),
             Self::ChecksFailing => Some(
                 "Read the failing logs (gh pr checks, then gh run view --log-failed), fix the cause and push."
                     .to_string(),
@@ -72,9 +86,16 @@ impl WatchEvent {
             Self::Conflicts => Some(format!(
                 "Merge {base} into the branch, resolve the conflicts, check that it still builds and push. Do not force-push."
             )),
+            Self::ChangesRequested | Self::NewActivity if gitlab => Some(
+                "Read the new review threads and comments (glab mr view --comments) and address what they ask."
+                    .to_string(),
+            ),
             Self::ChangesRequested | Self::NewActivity => Some(
                 "Read the new review and comments (gh pr view --comments) and address what they ask."
                     .to_string(),
+            ),
+            Self::NewCommits => Some(
+                "Fetch the branch and review what changed since you last looked.".to_string(),
             ),
             Self::Merged | Self::Closed | Self::ChecksPassed | Self::Approved => None,
         }
@@ -135,6 +156,12 @@ pub(crate) fn watch_events(before: &Value, now: &Value) -> Vec<WatchEvent> {
             events.push(WatchEvent::NewActivity);
         }
     }
+    // Only a read that says where the branch is (a GitLab merge request) can see new commits; a
+    // snapshot from before `head` was kept says nothing.
+    let (head_before, head_now) = (text(before, "head"), text(now, "head"));
+    if head_before.is_some() && head_now.is_some() && head_before != head_now {
+        events.push(WatchEvent::NewCommits);
+    }
     events
 }
 
@@ -144,6 +171,7 @@ pub(crate) fn watch_message(
     info: &WorkPullRequestInfo,
     url: Option<&str>,
     events: &[WatchEvent],
+    gitlab: bool,
 ) -> String {
     let base = info.base_ref.as_deref().unwrap_or("the base branch");
     let mut header = format!("{PULL_REQUEST_WATCH_PREFIX} {label}");
@@ -162,15 +190,15 @@ pub(crate) fn watch_message(
     }
     lines.push(String::new());
     lines.push(format!("What changed: {changed}."));
-    let advice: Vec<String> = events.iter().filter_map(|event| event.advice(base)).fold(
-        Vec::new(),
-        |mut kept, advice| {
+    let advice: Vec<String> = events
+        .iter()
+        .filter_map(|event| event.advice(base, gitlab))
+        .fold(Vec::new(), |mut kept, advice| {
             if !kept.contains(&advice) {
                 kept.push(advice);
             }
             kept
-        },
-    );
+        });
     if advice.is_empty() {
         lines.push(
             "Nothing to do unless you were waiting for this; carry on or wrap up.".to_string(),
@@ -235,16 +263,27 @@ pub(crate) fn run_pull_request_watch(
                 // Watch was just switched on: this is where the PR stands, nothing changed yet.
                 continue;
             };
-            let events = watch_events(&before, &now);
+            let mut events = watch_events(&before, &now);
+            // New commits on the branch this session is on are its own pushes.
+            if on_branch(cwd.as_deref(), info.head_ref.as_deref()) {
+                events.retain(|event| *event != WatchEvent::NewCommits);
+            }
             if events.is_empty() {
                 continue;
             }
             if agent_session {
-                let url = info.url.clone().or_else(|| link.github_url());
+                let url = info.url.clone().or_else(|| link.web_url());
+                let gitlab = matches!(link, SessionLinkRef::Gitlab { .. });
                 sends.push((
                     project_id.to_string(),
                     session_id.to_string(),
-                    watch_message(&link.label(repo.as_deref()), &info, url.as_deref(), &events),
+                    watch_message(
+                        &link.label(repo.as_deref()),
+                        &info,
+                        url.as_deref(),
+                        &events,
+                        gitlab,
+                    ),
                 ));
             }
             if events
@@ -290,6 +329,16 @@ pub(crate) fn run_pull_request_watch(
         });
     }
     Ok(())
+}
+
+/// Whether the session's checkout is on the PR's own branch.
+fn on_branch(cwd: Option<&str>, head_ref: Option<&str>) -> bool {
+    let (Some(cwd), Some(head_ref)) = (cwd, head_ref) else {
+        return false;
+    };
+    crate::session_git_status::cached_session_git_status(cwd)
+        .and_then(|git| git.branch)
+        .is_some_and(|branch| branch == head_ref)
 }
 
 /// What a PR is seen as right now, for `/api/watchSessionLink` to record when Watch is switched

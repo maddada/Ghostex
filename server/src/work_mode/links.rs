@@ -132,7 +132,7 @@ fn issue_number(value: &Value) -> Option<u64> {
         .or_else(|| {
             value
                 .as_str()
-                .and_then(|text| text.trim().trim_start_matches('#').parse().ok())
+                .and_then(|text| text.trim().trim_start_matches(['#', '!']).parse().ok())
         })
         .filter(|number| *number > 0)
 }

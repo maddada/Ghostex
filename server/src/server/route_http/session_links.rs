@@ -8,10 +8,11 @@ use serde_json::{json, Map, Value};
 
 use crate::domain::DomainStateError;
 use crate::session_links::{
-    fix_checks_task, parse_link_input, presentation_session_links, resolve_conflicts_task,
-    run_pull_request_action, session_link_entries, session_link_mentions, session_repo,
-    stored_session_links, write_session_links, PullRequestAction, SessionLinkKind, SessionLinkRef,
-    SessionLinkSource, StoredSessionLink,
+    fix_checks_task, gitlab_fix_pipeline_task, parse_link_input, presentation_session_links,
+    resolve_conflicts_task, run_gitlab_merge_request_action, run_pull_request_action,
+    session_link_entries, session_link_mentions, session_repo, stored_session_links,
+    write_session_links, PullRequestAction, SessionLinkKind, SessionLinkRef, SessionLinkSource,
+    StoredSessionLink,
 };
 
 use super::super::session_links_sync::{spawn_session_links_refresh, want_session_links_now};
@@ -49,15 +50,17 @@ pub(super) async fn route_session_links_http(
                                 _ => None,
                             });
                     let repo = session_repo(&project, &session).or_else(|| {
-                        crate::session_git_status::effective_session_git_cwd(
+                        let cwd = crate::session_git_status::effective_session_git_cwd(
                             &session,
                             Some(&project),
-                        )
-                        .and_then(|cwd| crate::work_mode::work_repo_of(&cwd))
+                        )?;
+                        // Not read yet by the pass: read the checkout's remote now.
+                        crate::work_mode::refresh_work_repo(&cwd);
+                        session_repo(&project, &session)
                     });
                     let link = parse_link_input(&text, repo.as_deref(), kind).ok_or_else(|| {
                         DomainStateError::bad_request(format!(
-                            "\"{text}\" is not a GitHub PR or issue (a URL, #123 or owner/repo#123) or a Linear ID like ABC-123."
+                            "\"{text}\" is not a GitHub PR or issue (a URL, #123 or owner/repo#123), a GitLab merge request (a URL or !123) or a Linear ID like ABC-123."
                         ))
                     })?;
                     // A number alone says nothing of whether it is a PR or an issue: GitHub does.
@@ -262,10 +265,17 @@ pub(super) async fn route_session_links_http(
                         .ok_or_else(|| {
                             DomainStateError::bad_request("Pass action: merge, ready or close.")
                         })?;
-                    let (url, repo) = pull_request_url(&link)?;
                     let (project_id, session_id) = ids_of(params)?;
-                    let message = run_pull_request_action(action, &url, Some(&repo))
-                        .map_err(DomainStateError::bad_request)?;
+                    let message = match &link {
+                        SessionLinkRef::Gitlab { .. } => {
+                            run_gitlab_merge_request_action(action, &link)
+                        }
+                        _ => {
+                            let (url, repo) = pull_request_url(&link)?;
+                            run_pull_request_action(action, &url, repo.as_deref())
+                        }
+                    }
+                    .map_err(DomainStateError::bad_request)?;
                     if let Ok(mut asked) = asked.lock() {
                         *asked = Some((project_id.clone(), session_id.clone()));
                     }
@@ -299,7 +309,8 @@ pub(super) async fn route_session_links_http(
                 let cwd =
                     crate::session_git_status::effective_session_git_cwd(&session, Some(&project));
                 let task = match text_param(params, "kind")?.as_str() {
-                    "fix" => fix_checks_task(&label, &url, Some(&repo)),
+                    "fix" if repo.is_none() => gitlab_fix_pipeline_task(&label, &url, &link),
+                    "fix" => fix_checks_task(&label, &url, repo.as_deref()),
                     "resolve" => {
                         let base = crate::session_links::pull_request_info(&link, cwd.as_deref())
                             .and_then(|info| info.base_ref);
@@ -540,19 +551,21 @@ fn linked_key(project: &Value, session: &Value, text: &str) -> Result<String, Do
     })
 }
 
-/// The PR a key names; anything else is refused (Watch, Merge, Fix and Resolve are for PRs).
+/// The PR or merge request a key names; anything else is refused (Watch, Merge, Fix and Resolve
+/// are for PRs).
 fn pull_request_of(key: &str) -> Result<SessionLinkRef, DomainStateError> {
     SessionLinkRef::from_key(key)
         .filter(|link| link.kind() == SessionLinkKind::PullRequest)
         .ok_or_else(|| DomainStateError::bad_request("That link is not a pull request."))
 }
 
-/// A GitHub PR's URL and `owner/repo`.
-fn pull_request_url(link: &SessionLinkRef) -> Result<(String, String), DomainStateError> {
-    match (link, link.github_url()) {
-        (SessionLinkRef::Github { repo, .. }, Some(url)) => Ok((url, repo.clone())),
+/// A PR's URL, with its `owner/repo` for a GitHub PR (`None` for a GitLab merge request).
+fn pull_request_url(link: &SessionLinkRef) -> Result<(String, Option<String>), DomainStateError> {
+    match (link, link.web_url()) {
+        (SessionLinkRef::Github { repo, .. }, Some(url)) => Ok((url, Some(repo.clone()))),
+        (SessionLinkRef::Gitlab { .. }, Some(url)) => Ok((url, None)),
         _ => Err(DomainStateError::bad_request(
-            "Only GitHub pull requests can do this.",
+            "Only GitHub pull requests and GitLab merge requests can do this.",
         )),
     }
 }

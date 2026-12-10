@@ -90,8 +90,9 @@ impl TranscriptLinks {
                     link.in_repos(own_repos)
                         && (!orchestrator || self.user_github_mentions.contains(link))
                 }
-                // A chat's words never suggest a Jira issue: only its branch or Link to adds one.
-                SessionLinkRef::Jira { .. } => false,
+                // A chat's words never suggest a Jira issue or a GitLab merge request: only its
+                // branch or Link to adds one.
+                SessionLinkRef::Jira { .. } | SessionLinkRef::Gitlab { .. } => false,
             })
             .cloned()
             .collect()
@@ -499,7 +500,9 @@ mod tests {
             .iter()
             .filter_map(|link| match link {
                 SessionLinkRef::Linear { identifier } => Some(identifier.clone()),
-                SessionLinkRef::Github { .. } | SessionLinkRef::Jira { .. } => None,
+                SessionLinkRef::Github { .. }
+                | SessionLinkRef::Jira { .. }
+                | SessionLinkRef::Gitlab { .. } => None,
             })
             .collect();
         (sorted(links.linear_mentions), sorted(suggested))

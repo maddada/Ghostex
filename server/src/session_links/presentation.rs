@@ -22,8 +22,8 @@ use crate::work_mode::{
 };
 
 use super::{
-    linear_issue_url, parse_github_url, stored_session_links, SessionLinkKind, SessionLinkRef,
-    SessionLinkSource,
+    cached_gitlab_merge_request, linear_issue_url, parse_pull_request_or_issue_url,
+    stored_session_links, SessionLinkKind, SessionLinkRef, SessionLinkSource,
 };
 
 /// Suggestions a session sends at most: the lists show five and a "Show all" row for the rest
@@ -46,11 +46,17 @@ pub(crate) struct SessionLinkEntry {
     pub(crate) url: Option<String>,
 }
 
-/// The session repo's `owner/repo`, lowercase, as the background pass last read it.
+/// The session repo's `owner/repo`, lowercase, as the background pass last read it; for a
+/// checkout on a GitLab its `host/group/project` (`gitlab_session_project`).
 pub(crate) fn session_repo(project: &Value, session: &Value) -> Option<String> {
     effective_session_git_cwd(session, Some(project))
         .as_deref()
-        .and_then(cached_work_repo)
+        .and_then(checkout_repo)
+}
+
+/// A checkout's GitHub `owner/repo`, else its GitLab `host/group/project`.
+fn checkout_repo(cwd: &str) -> Option<String> {
+    cached_work_repo(cwd).or_else(|| crate::work_mode::cached_work_gitlab_project(cwd))
 }
 
 /// What a session is linked to: its branch's links first, then the stored ones, without the ones
@@ -69,6 +75,11 @@ pub(crate) fn session_link_entries(project: &Value, session: &Value) -> Vec<Sess
 
     let targets = work_targets(project, session);
     let repo = targets.cwd.as_deref().and_then(cached_work_repo);
+    let gitlab = targets
+        .cwd
+        .as_deref()
+        .and_then(crate::work_mode::cached_work_gitlab_project)
+        .and_then(|project| super::gitlab_session_project(&project));
     let manual = manual_work_links(session);
     let live = |link: SessionLinkRef, by_hand: bool| SessionLinkEntry {
         link,
@@ -83,12 +94,22 @@ pub(crate) fn session_link_entries(project: &Value, session: &Value) -> Vec<Sess
         url: None,
     };
     if let Some(selector) = targets.pull_request.as_deref() {
-        let link = parse_github_url(selector).or_else(|| {
-            Some(SessionLinkRef::Github {
-                kind: SessionLinkKind::PullRequest,
-                repo: repo.clone()?,
-                number: selector.parse().ok()?,
-            })
+        // A number is of the checkout's GitHub repo, or of its GitLab project (`!194`).
+        let link = parse_pull_request_or_issue_url(selector).or_else(|| {
+            let number = selector.trim_start_matches(['#', '!']).parse().ok()?;
+            match (&repo, &gitlab) {
+                (Some(repo), _) => Some(SessionLinkRef::Github {
+                    kind: SessionLinkKind::PullRequest,
+                    repo: repo.clone(),
+                    number,
+                }),
+                (None, Some((host, project))) => Some(SessionLinkRef::Gitlab {
+                    host: host.clone(),
+                    project: project.clone(),
+                    number,
+                }),
+                (None, None) => None,
+            }
         });
         if let Some(link) = link {
             let by_hand = matches!(manual.pull_request, Some(Some(_)));
@@ -190,6 +211,9 @@ pub(crate) fn pull_request_info(
     link: &SessionLinkRef,
     cwd: Option<&str>,
 ) -> Option<crate::work_mode::WorkPullRequestInfo> {
+    if matches!(link, SessionLinkRef::Gitlab { .. }) {
+        return cached_gitlab_merge_request(link);
+    }
     let url = link.github_url()?;
     cached_work_pull_request("", &url).or_else(|| {
         let SessionLinkRef::Github { number, .. } = link else {
@@ -262,7 +286,8 @@ fn entry_value(
             kind: SessionLinkKind::PullRequest,
             number,
             ..
-        } => {
+        }
+        | SessionLinkRef::Gitlab { number, .. } => {
             output.insert("number".to_string(), json!(number));
             let info = pull_request_info(link, cwd);
             if let Some(info) = &info {
@@ -285,7 +310,7 @@ fn entry_value(
             let url = info
                 .and_then(|info| info.url)
                 .or_else(|| entry.url.clone())
-                .or_else(|| link.github_url());
+                .or_else(|| link.web_url());
             insert_text(&mut output, "url", url.as_deref());
         }
         SessionLinkRef::Github { number, .. } => {
@@ -369,6 +394,9 @@ fn entry_value(
                     SessionLinkRef::Linear { .. } => linear_key.is_some(),
                     SessionLinkRef::Github { .. } => {
                         crate::session_git_status::gh_cli_is_available()
+                    }
+                    SessionLinkRef::Gitlab { .. } => {
+                        crate::session_git_status::cached_glab_cli_available()
                     }
                     SessionLinkRef::Jira { .. } => jira.is_some(),
                 };
@@ -497,7 +525,7 @@ pub(crate) fn presentation_session_links(project: &Value, session: &Value) -> Op
         return None;
     }
     let cwd = effective_session_git_cwd(session, Some(project));
-    let repo = cwd.as_deref().and_then(cached_work_repo);
+    let repo = cwd.as_deref().and_then(checkout_repo);
     let linear_key = project_linear_key(project_id);
     let jira = project_jira(project_id);
     let mut items: Vec<(usize, Value)> = entries

@@ -124,7 +124,9 @@ pub(crate) fn first_reference_in_message(
 /// What leads the name: `spx-123` for Linear, the number for GitHub.
 fn reference_key(link: &SessionLinkRef) -> String {
     match link {
-        SessionLinkRef::Github { number, .. } => number.to_string(),
+        SessionLinkRef::Github { number, .. } | SessionLinkRef::Gitlab { number, .. } => {
+            number.to_string()
+        }
         SessionLinkRef::Linear { identifier } => identifier.to_ascii_lowercase(),
         SessionLinkRef::Jira { key } => key.to_ascii_lowercase(),
     }
@@ -140,6 +142,9 @@ fn cached_title(link: &SessionLinkRef, scope: &ReferenceScope) -> Option<String>
         SessionLinkRef::Linear { identifier } => {
             let fingerprint = crate::work_mode::project_linear_key(scope.project_id)?;
             crate::work_mode::cached_linear_issue(fingerprint, identifier)?.title
+        }
+        SessionLinkRef::Gitlab { .. } => {
+            crate::session_links::cached_gitlab_merge_request(link)?.title
         }
         SessionLinkRef::Github { number, .. } => {
             let url = link.github_url().unwrap_or_default();

@@ -417,6 +417,7 @@ fn a_branch_with_a_pr_shows_the_pr_in_the_sessions_work_and_links() {
             base_ref: None,
             conflicts: None,
             activity: None,
+            head_sha: None,
         }],
     );
     let project = project(project_id, cwd);

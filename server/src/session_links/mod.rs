@@ -9,6 +9,7 @@
 //! packages/gx-core/src/sidebar_view/links.rs, apps/desktop/src/app/render/workarea_header/session_links.rs,
 //! apps/mobile/app/src/chat/native/SessionLinksStrip.tsx.
 
+mod gitlab_merge_requests;
 mod linear_workspaces;
 mod presentation;
 mod pull_request_actions;
@@ -16,6 +17,7 @@ mod reference;
 mod store;
 mod transcript_scan;
 
+pub(crate) use gitlab_merge_requests::*;
 pub(crate) use linear_workspaces::*;
 pub(crate) use presentation::*;
 pub(crate) use pull_request_actions::*;

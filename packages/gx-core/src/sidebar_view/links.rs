@@ -300,9 +300,10 @@ pub struct SessionLinksChatPill {
 }
 
 impl SessionLink {
-    /// The label without its repo name: `maestro_ed#151` is `#151`; `#151` and a Linear ID stay.
+    /// The label without its repo name: `maestro_ed#151` is `#151`, a GitLab merge request's
+    /// `project!194` is `!194`; `#151` and a Linear ID stay.
     pub fn badge_id(&self) -> String {
-        match (self.kind, self.label.find('#')) {
+        match (self.kind, self.label.find(['#', '!'])) {
             (SessionLinkKind::PullRequest | SessionLinkKind::Issue, Some(at)) => {
                 self.label[at..].to_string()
             }

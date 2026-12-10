@@ -96,5 +96,6 @@ fn pull_request_info(pull_request: &Value) -> Option<WorkPullRequestInfo> {
         base_ref: None,
         conflicts: None,
         activity: None,
+        head_sha: None,
     })
 }

@@ -18,11 +18,12 @@ use crate::domain::{DomainRepository, DomainStateError};
 use crate::logging::{GxserverLogInput, LogLevel};
 use crate::session_git_status::{
     cached_session_git_status, effective_session_git_cwd, gh_cli_is_available,
-    PullRequestDisposition,
+    glab_cli_is_available, PullRequestDisposition,
 };
 use crate::session_links::{
-    forget_session_link_mentions_except, needs_full_scan, of_linear_team, parse_github_url,
-    presentation_session_links, remember_session_link_mentions, scan_transcript,
+    forget_session_link_mentions_except, gitlab_merge_request_read_due, needs_full_scan,
+    of_linear_team, parse_github_url, parse_pull_request_or_issue_url, presentation_session_links,
+    refresh_gitlab_merge_requests, remember_session_link_mentions, scan_transcript,
     session_link_entries, session_links_read_snapshot, stored_session_links, write_session_links,
     SessionLinkKind, SessionLinkRef, SessionLinkSource, StoredSessionLink, MENTIONED_BY_USER,
 };
@@ -37,6 +38,8 @@ use crate::work_mode::{
 
 /// `gh` calls one pass may make (work mode's pass has its own).
 const MAX_GH_CALLS_PER_PASS: usize = 20;
+/// GitLab merge requests one pass may read (one or two `glab api` calls each).
+const MAX_GLAB_READS_PER_PASS: usize = 8;
 /// Requests one pass may send to Linear.
 const MAX_LINEAR_REQUESTS_PER_PASS: usize = 3;
 /// Transcripts one pass may read in full (a first read); later reads only add what is new.
@@ -170,7 +173,7 @@ pub(crate) fn run_session_links_refresh_once(
                         .pull_request
                         .as_ref()
                         .and_then(|pull_request| pull_request.url.as_deref())
-                        .and_then(parse_github_url);
+                        .and_then(parse_pull_request_or_issue_url);
                     if let (Some(link), Some(branch)) = (link, work_branch(git.branch.as_deref())) {
                         changed |= stored.add_found(found(
                             link,
@@ -390,6 +393,7 @@ fn refresh_link_caches(
         None => reads.push((read, max_age)),
     };
     let mut linear: HashMap<u64, Vec<String>> = HashMap::new();
+    let mut gitlab_due: Vec<SessionLinkRef> = Vec::new();
     for session in &sessions {
         let Some(project) = session
             .get("projectId")
@@ -453,6 +457,22 @@ fn refresh_link_caches(
                         if !finished && !list.contains(identifier) {
                             list.push(identifier.clone());
                         }
+                    }
+                }
+                // Read through `glab` (session_links/gitlab_merge_requests.rs), on the same
+                // schedule as a GitHub PR.
+                SessionLinkRef::Gitlab { .. } => {
+                    let finished = crate::session_links::cached_gitlab_merge_request(&entry.link)
+                        .is_some_and(|info| {
+                            info.state.disposition() == PullRequestDisposition::Finished
+                        });
+                    let watched = stored.is_watched(&entry.link.key());
+                    let max_age =
+                        (!finished).then(|| github_read_max_age(true, idle && !watched, is_wanted));
+                    if gitlab_merge_request_read_due(&entry.link, max_age)
+                        && !gitlab_due.contains(&entry.link)
+                    {
+                        gitlab_due.push(entry.link.clone());
                     }
                 }
                 // The Jira source's own card pass reads them (work_mode/source_jira.rs).
@@ -550,6 +570,9 @@ fn refresh_link_caches(
         refresh_github_reads(&due, MAX_GH_CALLS_PER_PASS)
     };
     log_session_link_reads(state, reads.len(), due_before, due.len(), calls);
+    if !gitlab_due.is_empty() && glab_cli_is_available() {
+        refresh_gitlab_merge_requests(&gitlab_due, MAX_GLAB_READS_PER_PASS);
+    }
 }
 
 /// The sessions whose links list was opened in the last minute (`want_session_links_now`).

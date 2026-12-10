@@ -530,6 +530,7 @@ pub(crate) fn seed_github_read(read: &GithubRead, snapshot: &Map<String, Value>)
             base_ref: None,
             conflicts: None,
             activity: None,
+            head_sha: None,
         };
         cache.pull_requests.insert(
             key,

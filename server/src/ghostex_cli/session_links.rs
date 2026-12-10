@@ -35,7 +35,7 @@ pub(super) fn link_command(args: &[String]) -> CliResult<()> {
         "add" => {
             let link = target.ok_or_else(|| {
                 CliError::Other(
-                    "Pass the link: a GitHub PR or issue URL, #123, owner/repo#123, or a Linear ID like ABC-123.".to_string(),
+                    "Pass the link: a GitHub PR or issue URL, #123, owner/repo#123, a GitLab merge request URL or !123, or a Linear ID like ABC-123.".to_string(),
                 )
             })?;
             params.insert("link".to_string(), json!(link));

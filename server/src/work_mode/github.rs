@@ -39,6 +39,9 @@ pub(crate) struct WorkPullRequestInfo {
     /// Reviews plus comments on the PR, which Watch compares between reads to see that someone
     /// reviewed or commented; `None` when the read did not count them.
     pub(crate) activity: Option<u64>,
+    /// The commit the PR's branch is at, which Watch compares between reads to see new commits;
+    /// `None` when the read did not say (GitHub reads; a GitLab merge request's `sha`).
+    pub(crate) head_sha: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -78,6 +81,9 @@ pub(super) struct GithubCache {
     repos: HashMap<String, Cached<Option<String>>>,
     /// `owner/repo` (lowercase) of each checkout's `upstream` remote, the repo a fork comes from.
     upstream_repos: HashMap<String, Cached<Option<String>>>,
+    /// `host/group/project` (lowercase) of each checkout whose `origin` is on a GitLab
+    /// (crate::session_links::gitlab_project_of_remote_url).
+    gitlab_projects: HashMap<String, Cached<Option<String>>>,
 }
 
 pub(super) fn cache() -> &'static Mutex<GithubCache> {
@@ -149,14 +155,35 @@ pub(crate) fn refresh_work_repo(cwd: &str) {
     }) {
         return;
     }
-    let repo = super::work_repo_of(cwd);
+    let origin =
+        crate::session_git_status::run_git_probe_command(cwd, &["remote", "get-url", "origin"]);
+    let repo = origin.as_deref().and_then(super::github_repo_of_remote_url);
+    let gitlab = origin
+        .as_deref()
+        .filter(|url| {
+            crate::source_control::pull_request::detect_repo_provider_from_remote_url(url.trim())
+                == Some(ghostex_gx_protocol::git_provider::GitHostProvider::GitLab)
+        })
+        .and_then(crate::session_links::gitlab_project_of_remote_url);
     let upstream = super::work_remote_repo_of(cwd, "upstream");
     if let Ok(mut cache) = cache().lock() {
         cache.repos.insert(cwd.to_string(), Cached::now(repo));
         cache
             .upstream_repos
             .insert(cwd.to_string(), Cached::now(upstream));
+        cache
+            .gitlab_projects
+            .insert(cwd.to_string(), Cached::now(gitlab));
     }
+}
+
+/// `host/group/project` (lowercase) of a checkout on a GitLab, as the pass last read it.
+pub(crate) fn cached_work_gitlab_project(cwd: &str) -> Option<String> {
+    let cache = cache().lock().ok()?;
+    cache
+        .gitlab_projects
+        .get(cwd)
+        .and_then(|cached| cached.value.clone())
 }
 
 /// `owner/repo` (lowercase) of a checkout's `upstream` remote, as the pass last read it.
@@ -175,11 +202,15 @@ pub(crate) fn cached_work_repos(cwd: &str) -> Vec<String> {
     let Ok(cache) = cache().lock() else {
         return Vec::new();
     };
-    let mut repos: Vec<String> = [cache.repos.get(cwd), cache.upstream_repos.get(cwd)]
-        .into_iter()
-        .flatten()
-        .filter_map(|cached| cached.value.clone())
-        .collect();
+    let mut repos: Vec<String> = [
+        cache.repos.get(cwd),
+        cache.upstream_repos.get(cwd),
+        cache.gitlab_projects.get(cwd),
+    ]
+    .into_iter()
+    .flatten()
+    .filter_map(|cached| cached.value.clone())
+    .collect();
     repos.dedup();
     repos
 }
@@ -349,6 +380,7 @@ pub(super) fn parse_pull_request_value(value: &Value) -> Option<WorkPullRequestI
             _ => None,
         },
         activity: value.get("activity").and_then(Value::as_u64),
+        head_sha: None,
     })
 }
 

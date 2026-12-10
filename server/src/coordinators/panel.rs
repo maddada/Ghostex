@@ -590,7 +590,7 @@ fn work_links_of(session: &Value) -> Vec<Value> {
                 .as_str()
                 .map(str::to_string)
                 .or_else(|| item.url.clone())
-                .or_else(|| item.link.github_url());
+                .or_else(|| item.link.web_url());
             let (kind, label, rank) = match &item.link {
                 SessionLinkRef::Github {
                     kind: SessionLinkKind::PullRequest,
@@ -599,6 +599,16 @@ fn work_links_of(session: &Value) -> Vec<Value> {
                 } => (
                     "pr",
                     format!("#{number}"),
+                    if matches!(state.as_str(), "open" | "draft" | "") {
+                        0
+                    } else {
+                        3
+                    },
+                ),
+                // A GitLab merge request is drawn as a PR, named the GitLab way.
+                SessionLinkRef::Gitlab { number, .. } => (
+                    "pr",
+                    format!("!{number}"),
                     if matches!(state.as_str(), "open" | "draft" | "") {
                         0
                     } else {
@@ -653,11 +663,12 @@ fn pull_request_of(session: &Value) -> Option<Value> {
         .items
         .iter()
         .filter_map(|item| {
-            let SessionLinkRef::Github {
+            let (SessionLinkRef::Github {
                 kind: SessionLinkKind::PullRequest,
                 number,
                 ..
-            } = &item.link
+            }
+            | SessionLinkRef::Gitlab { number, .. }) = &item.link
             else {
                 return None;
             };
@@ -687,7 +698,7 @@ fn pull_request_of(session: &Value) -> Option<Value> {
                 }
             }
             if pr.get("url").is_none() {
-                if let Some(url) = item.link.github_url() {
+                if let Some(url) = item.link.web_url() {
                     pr["url"] = json!(url);
                 }
             }

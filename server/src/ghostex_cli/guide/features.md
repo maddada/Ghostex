@@ -9581,8 +9581,8 @@ good: it moves under Removed, where Restore puts it back under Suggested, and a 
 ticket you later type yourself still links. The × on the Suggested header removes
 every suggestion the same way (the first click turns it red with Remove all?, the
 second removes them; on the phone, tap it twice). The + in the list's header (Add on the
-phone) links one by hand: type `SPX-123`, `#123` or `owner/repo#123`, or paste a
-GitHub or Linear link, and press Enter; Ghostex asks GitHub whether a bare number is
+phone) links one by hand: type `SPX-123`, `#123`, `owner/repo#123` or `!123`, or paste a
+GitHub, GitLab merge request or Linear link, and press Enter; Ghostex asks GitHub whether a bare number is
 a PR or an issue, and says so under the field when it can't read it or GitHub doesn't
 know it. The strip of pills along the top of the chat box ends with a Links pill
 that reads like the sidebar's badge, in the softer colours of the project header's
@@ -9637,7 +9637,17 @@ listing them the same way, with the same open, ×, Remove? and Link as the
 header's list. It is as tall as what it shows and grows or shrinks when you fold a
 group; past half the window's height the list scrolls inside it. It stays while the pointer is on the card or its row (Off shows no
 card). A red dot on +N means a link behind it has failing checks; Ghostex sends no
-notifications for link changes. Sessions on a connected remote machine show their links the
+notifications for link changes. A GitLab merge request (gitlab.com or your own
+GitLab) links the same way, through the GitLab CLI (`glab`, signed in to that
+GitLab): `ghostex link add <its URL>`, `!123` in a GitLab project (or
+`group/project!123`), or `ghostex link-session --pr <URL|123>`. It shows as a pull request
+named `!123`, with its pipeline as the checks, its approval as the review and
+whether it conflicts, and the branch's own merge request joins by itself. Merge,
+Ready for review, Close, Fix (the failing jobs and the end of their logs), Resolve
+and Watch work on it as on a GitHub pull request (`ghostex link watch|merge|ready|close
+<link>`, `ghostex link task fix|resolve <link>`); a watched merge request also tells
+the agent about new commits on its branch when the session is not on that branch
+(reviewing someone else's merge request). GitLab issues can't be linked. Sessions on a connected remote machine show their links the
 same way, and pinning, removing and restoring act on that machine. On the phone, the chat's bar above the composer
 has the same Links pill: tap it for the whole list (touch and hold a link for Copy link, Pin or Unpin and Remove, which asks
 Remove? first; Link adds a suggestion). The
