@@ -803,6 +803,14 @@ fn is_claude_auth_error(error_code: Option<&str>, text: &str) -> bool {
         || (lower.contains("401") && lower.contains("authentication_error"))
 }
 
+/// Claude Code's words for a computer with no Claude login at all ("Not logged in · Please run
+/// /login"), as opposed to a login that expired or was revoked.
+///
+/// CDXC:AgentProviders 2026-12-10 WHY: the restart-and-replay on an auth error is for a stale in-memory token while a fresh login is on disk. Claude has already recorded the turn when it answers, so the replay on the resumed conversation is a second identical user turn; with no login at all the restart cannot help, and the fresh-install smoke's first chat showed the message twice, each with "Not logged in". The sign-in card's own flow restarts the session once a login is saved (session_chat_account_sign_in.rs), so nothing is retyped then either.
+fn claude_text_says_not_logged_in(text: &str) -> bool {
+    text.to_ascii_lowercase().contains("not logged in")
+}
+
 /// Claude Code's words for a sign-in the server revoked ("OAuth token revoked", or the API's own
 /// "OAuth token has been revoked"). The API answers it with a 403, like a refusal of access.
 fn claude_text_says_token_revoked(text: &str) -> bool {
@@ -2067,6 +2075,7 @@ fn spawn_and_init_claude(
                                 } else if let Some(auth_err) = auth_error_text {
                                     if !s.active_turn_auth_retried
                                         && s.active_turn_user_msg.is_some()
+                                        && !claude_text_says_not_logged_in(&auth_err)
                                     {
                                         // Long-running Claude hosts can hold a stale in-memory
                                         // OAuth token even while cswap/disk holds a fresh one.
