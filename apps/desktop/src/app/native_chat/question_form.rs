@@ -511,21 +511,6 @@ impl NativeChatView {
             return self.ask_card(head, Some(body), Vec::new(), None, p);
         }
         let questions = form["questions"].as_array().cloned().unwrap_or_default();
-        let body = div()
-            .flex()
-            .flex_col()
-            .w_full()
-            .min_w_0()
-            .children(questions.iter().enumerate().map(|(index, question)| {
-                self.form_question(id, index, question, &form["drafts"][index], enabled, p, cx)
-            }))
-            .when_some(self.form_notes(id, form, enabled, p, cx), |body, notes| {
-                body.child(notes)
-            })
-            .into_any_element();
-        if phase == "answered" {
-            return self.answered_form(id, title, body, form["collapsed"] != true, p, cx);
-        }
         // The form's state is a pill on the right, as "Answered" is once it folds.
         let detail = if questions.len() == 1 {
             "1 question".to_string()
@@ -561,6 +546,26 @@ impl NativeChatView {
                 p,
             )
             .into_any_element();
+        // In the chat a form waiting on the reader is a card that opens it floating above the chat
+        // (gx-chat-core `asCard`, the SessionChat 2026-12-10 DECISION in questions/forms.rs).
+        if form["asCard"] == true && !in_modal {
+            return self.form_card(id, title, detail, state, p, cx);
+        }
+        let body = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .min_w_0()
+            .children(questions.iter().enumerate().map(|(index, question)| {
+                self.form_question(id, index, question, &form["drafts"][index], enabled, p, cx)
+            }))
+            .when_some(self.form_notes(id, form, enabled, p, cx), |body, notes| {
+                body.child(notes)
+            })
+            .into_any_element();
+        if phase == "answered" {
+            return self.answered_form(id, title, body, form["collapsed"] != true, p, cx);
+        }
         let head = question_ask_head(
             CHECKLIST_GLYPH,
             QuestionBadge::None,
@@ -761,6 +766,34 @@ impl NativeChatView {
             p,
             cx,
         )
+    }
+
+    /// A form in the chat as one line (its question tile, title, how many questions and its state
+    /// pill) that opens it floating above the chat, the popup its Inbox row's Answer opens
+    /// (resource_modal.rs). The phone draws the same (QuestionForm.tsx `QuestionForm`).
+    fn form_card(
+        &self,
+        id: &str,
+        title: String,
+        detail: String,
+        state: AnyElement,
+        p: &ChatAppearance,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let form_id = id.to_string();
+        let head = single_line_press_head(
+            single_line_ask_head(title, detail, vec![state], p),
+            SharedString::from(format!("question-form-card:{id}")),
+            "Open the questions",
+            false,
+            p,
+        )
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.invoke(json!({"type":"openResource","id":form_id}), cx);
+            cx.stop_propagation();
+        }))
+        .into_any_element();
+        self.single_line_ask_card(head, None, None, std::rc::Rc::new(|_, _| {}), p, cx)
     }
 
     #[allow(clippy::too_many_arguments)]

@@ -1288,6 +1288,9 @@ fn project_each(state: &ChatState) -> BTreeMap<String, Value> {
                 }
                 object.insert("state".to_string(), json!(phase));
                 object.insert("canSend".to_string(), json!(phase == "open"));
+                // CDXC:SessionChat 2026-12-10 DECISION:
+                // Issue #1526 (the Inbox dock over the chat box squeezed and covered a form in the transcript): the user picked that in the chat a Ghostex form becomes a card you click to open it floating above the chat, as its Inbox row's Answer opens it (the Resources modal, `questions/resource_modal.rs`). The transcript draws a one-line card (title, how many questions, its state pill) that opens the form in that popup; the popup and the Inbox stay where it is answered. An answered form keeps its own one-line fold (the 2026-10-12 decision below), and a form that could not be shown keeps its error card.
+                object.insert("asCard".to_string(), json!(phase != "answered"));
                 if phase == "queued" {
                     let status = queued_answer(state, &form.id)
                         .and_then(|row| row.get("waitReason"))

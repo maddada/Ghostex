@@ -3316,8 +3316,10 @@ Agents do this when you ask for a Live page, a Ghostex form or Ghostex visuals
 in your prompt (or a Boost asks for one); they never use it on their own, and
 there is nothing to install. Pages open in a sandbox and can't reach your
 computer's files or Ghostex.
-When the agent needs your decisions, it asks them in a Ghostex form right in
-the chat on desktop, web, and mobile: every question at once, with choices you click
+When the agent needs your decisions, it asks them in a Ghostex form on desktop,
+web, and mobile. In the chat a waiting form is one line (its title, how many
+questions and its state); click it, or its Answer in the Inbox, to open the form
+floating above the chat: every question at once, with choices you click
 and a box below them where you can add a note or type your own answer. Recommended
 options start picked so you can send them as they are; typing in the box without
 picking a choice sends your text as an "Other" answer, and you can leave any question
