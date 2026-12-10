@@ -5813,7 +5813,8 @@ version of the Projects features in Cursor and Claude Code.
   window. After the statuses a card says
   how many asks wait, with **Go to the asks** and **Stop here**. Every ask shows
   inside the same card: a Live page to answer there, any other ask with its
-  description and its answer buttons in the bar, plus **Later**, **Snooze** (1
+  description and its answer buttons in the bar, then **Reply** (as the Inbox
+  row's reply arrow, Reply in the chat included), plus **Later**, **Snooze** (1
   hour to 1 week) and **Not needed**; answering it moves on to the next. Escape,
   the **×** or a click outside the card closes Catch up; it stays open while you
   are in another app, and with the **pin** (top right) on, a click outside the
