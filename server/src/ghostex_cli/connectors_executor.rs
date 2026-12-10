@@ -24,7 +24,7 @@ fn executor_status(flags: &Flags) -> CliResult<Value> {
 }
 
 /// `ghostex connectors executor [status] | install | sign-in [--host <url>] [--no-open] |
-/// sign-out | remove-old`.
+/// this-computer | sign-out | remove-old`.
 pub(super) fn executor_command(
     rest: &[String],
     params: Map<String, Value>,
@@ -55,6 +55,13 @@ pub(super) fn executor_command(
             }
             wait_for_sign_in(flags)
         }
+        "this-computer" | "local" => {
+            let mut params = params;
+            params.insert("local".to_string(), json!(true));
+            call("/api/signInExecutorCli", &params, flags)?;
+            println!("Agents now use the Local Executor on this computer, without a sign-in. Stop with: ghostex connectors executor sign-out");
+            Ok(())
+        }
         "sign-out" | "logout" => {
             call("/api/signOutExecutorCli", &params, flags)?;
             println!("The Executor CLI is signed out on this computer.");
@@ -66,7 +73,7 @@ pub(super) fn executor_command(
             Ok(())
         }
         other => Err(CliError::Other(format!(
-            "Unknown executor command \"{other}\". Use status, install, sign-in, sign-out or remove-old."
+            "Unknown executor command \"{other}\". Use status, install, sign-in, this-computer, sign-out or remove-old."
         ))),
     }
 }

@@ -167,11 +167,12 @@ pub(super) fn connectors_command(args: &[String]) -> CliResult<()> {
             params.insert("rule".to_string(), json!(rule));
             call_and_print("/api/setConnectorRule", params, flags)
         }
+        "map" => call_and_print("/api/readConnectorsMap", params, &slow(flags)),
         "gh" | "gws" => cli_command(subcommand, rest, params, flags, open),
         "executor" => super::connectors_executor::executor_command(rest, params, flags, open_in_browser),
         "mcp" => super::connectors_mcp::run(),
         other => Err(CliError::Other(format!(
-            "Unknown connectors command \"{other}\". Use status, sign-in, sign-out, refresh, connect, disconnect, tools, call, rules, rule, gh, gws or executor."
+            "Unknown connectors command \"{other}\". Use status, map, sign-in, sign-out, refresh, connect, disconnect, tools, call, rules, rule, gh, gws or executor."
         ))),
     }
 }

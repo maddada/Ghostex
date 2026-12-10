@@ -24,6 +24,9 @@ pub(crate) struct AgentSession {
     pub(crate) workspace: String,
     /// A GBot's chat that may only read the user's apps (gbots/apps_access.rs).
     pub(crate) reads_only: bool,
+    /// The services its own Claude login has as claude.ai connectors, which the hub leaves out
+    /// for it (connectors/map/own_wins.rs).
+    pub(crate) own_services: Vec<String>,
 }
 
 fn param<'a>(params: &'a Map<String, Value>, key: &str) -> Result<&'a str, DomainStateError> {
@@ -121,7 +124,7 @@ pub(crate) fn resolve(
         DomainStateError::corrupt_state(format!("SQLite gxserver state error: {error}"))
     })?;
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
-    repository
+    let session = repository
         .get_session(project_id, session_id)?
         .ok_or_else(|| DomainStateError::not_found("This session no longer exists."))?;
     let project = repository
@@ -132,5 +135,6 @@ pub(crate) fn resolve(
         session_id: session_id.to_string(),
         workspace: project_workspace(&db, &repository, &project)?,
         reads_only: crate::gbots::project_reads_apps_only(&db, &project),
+        own_services: super::super::map::session_own_services(&db, &state.paths.home_dir, &session),
     })
 }

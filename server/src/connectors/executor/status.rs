@@ -27,6 +27,9 @@ pub(super) struct Snapshot {
     /// `Ok(None)`: not signed in.
     pub(super) whoami: Option<Result<Option<Whoami>, String>>,
     pub(super) apps: Option<Result<Vec<App>, String>>,
+    /// The user picked This computer: a Local Executor, reached without a host or sign-in
+    /// (local.rs).
+    pub(super) local: bool,
 }
 
 impl Snapshot {
@@ -35,11 +38,15 @@ impl Snapshot {
     }
 
     /// Agents get Executor's tools: an Executor 2 CLI, signed in, with approvals in model mode
-    /// (Ghostex answers each pause with its card, which only model mode hands to the client).
-    pub(super) fn usable(&self) -> Option<(&Found, &Whoami)> {
+    /// (Ghostex answers each pause with its card, which only model mode hands to the client), with
+    /// the host to name; or, when the user picked This computer, the CLI with no host named
+    /// (CDXC:Connectors 2026-12-11 in relay.rs). A signed-in CLI wins over that choice.
+    pub(super) fn usable(&self) -> Option<(&Found, Option<&str>)> {
         let found = self.found.as_ref().filter(|found| found.usable())?;
-        let whoami = self.signed_in().filter(|whoami| whoami.mode == "model")?;
-        Some((found, whoami))
+        if let Some(whoami) = self.signed_in().filter(|whoami| whoami.mode == "model") {
+            return Some((found, Some(whoami.host.as_str())));
+        }
+        (self.local && self.signed_in().is_none()).then_some((found, None))
     }
 
     /// An app's slug and name, by its id.
@@ -104,14 +111,19 @@ fn read() -> Snapshot {
     let found = cli::find();
     let usable = found.as_ref().filter(|found| found.usable());
     let whoami = usable.map(|found| cli::whoami(&found.executable));
+    let local = super::local::chosen();
     let apps = match (usable, whoami.as_ref()) {
-        (Some(found), Some(Ok(Some(whoami)))) => Some(cli::apps(&found.executable, &whoami.host)),
+        (Some(found), Some(Ok(Some(whoami)))) => {
+            Some(cli::apps(&found.executable, Some(&whoami.host)))
+        }
+        (Some(found), Some(Ok(None))) if local => Some(cli::apps(&found.executable, None)),
         _ => None,
     };
     Snapshot {
         found,
         whoami,
         apps,
+        local,
     }
 }
 
@@ -204,13 +216,21 @@ fn describe(snapshot: &Snapshot) -> Value {
             .collect(),
         _ => Vec::new(),
     };
+    // This computer, picked and in use (a signed-in CLI wins over it).
+    let local = snapshot.local && whoami.is_none();
     json!({
         "installed": usable_cli.is_some(),
+        "local": local,
+        "localChosen": snapshot.local,
         "version": found.and_then(|found| found.version.clone()),
         "problem": problem,
         "signedIn": whoami.is_some(),
         "host": whoami.map(|whoami| whoami.host.clone()),
-        "hostLabel": whoami.map(Whoami::host_label),
+        "hostLabel": match whoami {
+            Some(whoami) => Some(whoami.host_label()),
+            None if local => Some("this computer".to_string()),
+            None => None,
+        },
         "organization": whoami.and_then(|whoami| whoami.organization.clone()),
         "access": whoami.map(|whoami| whoami.access.clone()),
         "mode": whoami.map(|whoami| whoami.mode.clone()),
@@ -221,7 +241,11 @@ fn describe(snapshot: &Snapshot) -> Value {
             Some(Err(error)) => Some(error.clone()),
             _ => None,
         },
-        "manageUrl": whoami.map(Whoami::manage_url),
+        "manageUrl": match whoami {
+            Some(whoami) => Some(whoami.manage_url()),
+            None if local => Some(super::local::LOCAL_DASHBOARD.to_string()),
+            None => None,
+        },
     })
 }
 

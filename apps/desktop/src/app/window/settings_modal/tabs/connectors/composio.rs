@@ -1,18 +1,21 @@
-//! The Composio section of a workspace: its sign-in, and the apps connected or suggested there,
-//! each with Connect or Disconnect.
+//! A workspace's Composio: its sign-in (Sources tab), and the apps connected or suggested there,
+//! each with Connect or Disconnect (Services tab).
 use super::super::super::fields::{
     ButtonVariant, ListItemStatus, settings_button, settings_list_item, settings_section,
 };
 use super::super::super::palette::SettingsPalette;
 use super::ConnectorsTab;
 use super::data::{busy_key, flag, list, text};
+use super::page_tabs::PageTab;
 use super::widgets::{detail, note_row};
 use gpui::{AnyElement, Context, Div, IntoElement, ParentElement as _, Styled as _, px};
 use gpui_component::h_flex;
 use serde_json::Value;
 
 impl ConnectorsTab {
-    pub(super) fn composio_section(
+    /// Services: the apps connected in the workspace's Composio, or suggested, each with Connect
+    /// or Disconnect. Signing in is on Sources.
+    pub(super) fn composio_apps_section(
         &mut self,
         p: &SettingsPalette,
         workspace: &Value,
@@ -74,13 +77,117 @@ impl ConnectorsTab {
                     None,
                     text(&app, "name"),
                     Some(detail(if connected {
-                        "Connected"
+                        "Connected through Composio"
                     } else {
                         "Not connected"
                     })),
                     control,
                 ));
             }
+        } else {
+            rows.push(settings_list_item(
+                p,
+                Some(ListItemStatus::Neutral),
+                None,
+                "Composio isn't signed in",
+                Some(detail("Sign in on Sources, then connect apps here.")),
+                Some(settings_button(
+                    p,
+                    format!("connectors-{id}-composio-go-sources"),
+                    "Go to Sources",
+                    None,
+                    ButtonVariant::Outline,
+                    false,
+                    None,
+                    |page: &mut Self, _window, cx| page.set_page_tab(PageTab::Sources, cx),
+                    cx,
+                )),
+            ));
+        }
+        if let Some(note) = self.notes.get(&busy_key(&id, "composio-apps")) {
+            rows.push(note_row(p, note));
+        }
+        rows.extend(self.sign_in_panel(p, &id, "composio-apps", cx));
+        settings_section(
+            p,
+            title,
+            Some(
+                "Gmail, Slack, Linear and more, connected once for every agent in this workspace."
+                    .into(),
+            ),
+            None,
+            rows,
+        )
+    }
+
+    /// Sources: the workspace's Composio sign-in.
+    pub(super) fn composio_section(
+        &mut self,
+        p: &SettingsPalette,
+        workspace: &Value,
+        title: String,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let composio = workspace.get("composio")?;
+        let id = text(workspace, "workspaceId");
+        let signed_in = flag(composio, "signedIn");
+        let offline = !self.rpc_available(cx);
+        let mut rows: Vec<AnyElement> = Vec::new();
+        if signed_in {
+            let connected: Vec<String> = list(composio, "apps")
+                .iter()
+                .filter(|app| flag(app, "connected"))
+                .map(|app| text(app, "name"))
+                .collect();
+            let refreshing = self.is_busy(&id, "composio-refresh");
+            let signing_out = self.is_busy(&id, "composio-sign-out");
+            let (refresh_workspace, sign_out_workspace) = (id.clone(), id.clone());
+            let actions = h_flex()
+                .items_center()
+                .gap(px(8.0))
+                .child(settings_button(
+                    p,
+                    format!("connectors-{id}-composio-refresh"),
+                    if refreshing {
+                        "Checking…"
+                    } else {
+                        "Check apps"
+                    },
+                    Some("modals/settings/refresh.svg"),
+                    ButtonVariant::Outline,
+                    offline || refreshing,
+                    None,
+                    move |page: &mut Self, _window, cx| {
+                        page.composio_refresh(&refresh_workspace, cx)
+                    },
+                    cx,
+                ))
+                .child(settings_button(
+                    p,
+                    format!("connectors-{id}-composio-sign-out"),
+                    "Sign out",
+                    None,
+                    ButtonVariant::Outline,
+                    offline || signing_out,
+                    None,
+                    move |page: &mut Self, _window, cx| {
+                        page.composio_sign_out(&sign_out_workspace, cx)
+                    },
+                    cx,
+                ))
+                .into_any_element();
+            rows.push(settings_list_item(
+                p,
+                Some(ListItemStatus::Success),
+                None,
+                "Signed in",
+                Some(detail(if connected.is_empty() {
+                    "No apps connected yet; connect them on Services".to_string()
+                } else {
+                    connected.join(", ")
+                })),
+                Some(actions),
+            ));
         } else {
             let busy = self.is_busy(&id, "composio-sign-in");
             let workspace = id.clone();
@@ -121,50 +228,11 @@ impl ConnectorsTab {
             rows.push(note_row(p, note));
         }
         rows.extend(self.sign_in_panel(p, &id, "composio", cx));
-        let actions = signed_in.then(|| {
-            let refreshing = self.is_busy(&id, "composio-refresh");
-            let signing_out = self.is_busy(&id, "composio-sign-out");
-            let (refresh_workspace, sign_out_workspace) = (id.clone(), id.clone());
-            h_flex()
-                .items_center()
-                .gap(px(8.0))
-                .child(settings_button(
-                    p,
-                    format!("connectors-{id}-composio-refresh"),
-                    if refreshing {
-                        "Checking…"
-                    } else {
-                        "Check apps"
-                    },
-                    Some("modals/settings/refresh.svg"),
-                    ButtonVariant::Outline,
-                    offline || refreshing,
-                    None,
-                    move |page: &mut Self, _window, cx| {
-                        page.composio_refresh(&refresh_workspace, cx)
-                    },
-                    cx,
-                ))
-                .child(settings_button(
-                    p,
-                    format!("connectors-{id}-composio-sign-out"),
-                    "Sign out",
-                    None,
-                    ButtonVariant::Outline,
-                    offline || signing_out,
-                    None,
-                    move |page: &mut Self, _window, cx| {
-                        page.composio_sign_out(&sign_out_workspace, cx)
-                    },
-                    cx,
-                ))
-                .into_any_element()
-        });
         settings_section(
             p,
             title,
-            Some("Lets agents use apps like Discord, Gmail and Slack for you. Sign in once in your browser, then pick the apps.".into()),
-            actions,
+            Some("Lets agents use apps like Discord, Gmail and Slack for you. Sign in once in your browser, then pick the apps on Services.".into()),
+            None,
             rows,
         )
     }

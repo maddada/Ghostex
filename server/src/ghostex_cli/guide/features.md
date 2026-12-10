@@ -10451,9 +10451,22 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   `ghostex connectors sign-out` removes a workspace's sign-in. Every command
   takes `--workspace <name>`, and `ghostex connectors help` lists them all,
   so an agent can set connectors up for you. Settings › Connectors (shown while
-  Connectors is on) does the same with buttons, one section per
-  workspace (the Composio sign-in and apps, the Ask/Allow/Never rules and
-  the `gh` and `gws` sign-ins) and one Executor section for the computer.
+  Connectors is on) is the Connectors Hub and does the same with buttons, in
+  four tabs. Map shows, per workspace, which services each agent account
+  reaches and how: through the hub, as a Claude login's own claude.ai
+  connector, or from the agent's own MCP settings, with a service that
+  reaches an agent two ways marked "2 ways". Under it, Found in your agents
+  lists the MCP servers in Claude's, Codex's, OpenCode's, Antigravity's and
+  Grok Build's own settings (Ghostex only reads them); Move to hub connects
+  that service in the workspace's Composio and copies the command that
+  removes the agent's own copy. When a Claude login already has a claude.ai
+  connector for a service the hub also has, the login's own one wins: Ghostex
+  leaves that service out of the hub's tools for that login, and other
+  agents still get the hub's. Services lists each workspace's Composio apps
+  (Connect, Disconnect) and the Executor's apps; Sources holds the Executor
+  CLI for the computer and each workspace's Composio sign-in and `gh` and
+  `gws` sign-ins; Rules holds each workspace's Ask/Allow/Never rules.
+  `ghostex connectors map` prints the map.
   The rules and the Executor sign-in, its Install and Remove change only in
   Settings › Connectors in the Ghostex app on this computer, as pairing codes
   do: agents and the `ghostex` CLI can read them but not change them.
@@ -10507,7 +10520,11 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   Executor's own installer, Sign in signs the CLI in to executor.sh (it shows
   a code and opens your browser; Self-hosted… takes the https address of your
   own Executor), and Sign out signs it out for everything on the computer.
-  Until it is signed in, agents get no Executor tools. Apps and
+  For a Local Executor (Executor's own service running on this computer,
+  `executor serve`, which has no sign-in), pick This computer instead (or run
+  `ghostex connectors executor this-computer`): agents then use it without a
+  sign-in, and Stop using (or `sign-out`) stops that. Otherwise, until the CLI
+  is signed in, agents get no Executor tools. Apps and
   their accounts are added in Executor itself (Manage in Executor in Settings
   > Connectors opens it); agents reach them only through Ghostex's
   `executor_*` tools, so Ghostex's cards and rules answer Executor's
@@ -10517,6 +10534,24 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   them again in Executor; their data is deleted after 30 days or with Remove.
   Rules set for the old built-in Executor's tools were dropped when Ghostex
   moved to the CLI, so they don't carry over to an app of the same name.
+- With more than one computer, one of them is the main computer for
+  connectors and holds every connector sign-in (Composio and Executor), so
+  you sign in once. Your other computers' agents send their connector tool
+  lists and calls there over the link the computers already have (Settings >
+  Remote > Remote machines); the card for a call that changes something still
+  shows in the chat that asked, and that computer's own rules apply. On another
+  computer, Settings › Connectors shows the main computer's sign-ins and apps,
+  and a Composio sign-in started there opens in that computer's browser and
+  finishes on the main computer. While the main computer is off or can't be
+  reached, connector tools pause: an agent's call says so and to try again,
+  and Settings › Connectors says it too. Pick it under Sources › Main computer
+  in Settings › Connectors, or `ghostex connectors main auto|this|<computer>`
+  (from a terminal outside Ghostex); Auto, the default, uses the main computer
+  picked in Settings > Sync, else this computer. `ghostex connectors main`
+  shows the pick and whether it answers. A main computer on an older Ghostex
+  can't hold connectors for the others, so they keep their own until it is
+  updated. Workspaces are matched by name, so give a workspace the same name
+  on each computer.
 - Extensions, Dev servers and Resources are under Tools in the sidebar's menu
   (Ask Ghostex AI is the rail's). Each opens a panel under the menu
   button that closes when you click away. Ask Ghostex AI and Resources are

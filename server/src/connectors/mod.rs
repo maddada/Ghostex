@@ -9,6 +9,7 @@ mod events;
 mod executor;
 mod executor_api;
 mod gate;
+mod map;
 mod store;
 mod workspace;
 
@@ -24,4 +25,5 @@ pub(crate) use composio::{serve_oauth_redirect, OAUTH_REDIRECT_PATH};
 pub(crate) use events::*;
 pub(crate) use executor_api::*;
 pub(crate) use gate::*;
+pub(crate) use map::read_connectors_map;
 pub(crate) use workspace::project_workspace;

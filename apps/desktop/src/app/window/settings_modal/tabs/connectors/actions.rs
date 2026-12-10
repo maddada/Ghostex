@@ -37,6 +37,7 @@ impl ConnectorsTab {
             cx.notify();
             return;
         }
+        self.read_map(cx);
         self.loading = true;
         cx.notify();
         let this = cx.weak_entity();
@@ -248,7 +249,7 @@ impl ConnectorsTab {
             COMPOSIO_TIMEOUT,
             "Couldn't connect the app",
             move |page, workspace, result, cx| {
-                page.open_answer(workspace, "composio", &result, &app_name, cx)
+                page.open_answer(workspace, "composio-apps", &result, &app_name, cx)
             },
             cx,
         );
@@ -267,7 +268,7 @@ impl ConnectorsTab {
             json!({ "app": app }),
             COMPOSIO_TIMEOUT,
             "Couldn't disconnect the app",
-            |page, workspace, _, _| page.clear_note(workspace, "composio"),
+            |page, workspace, _, _| page.clear_note(workspace, "composio-apps"),
             cx,
         );
     }
@@ -319,6 +320,20 @@ impl ConnectorsTab {
                     cx,
                 );
             },
+            cx,
+        );
+    }
+
+    /// This computer: agents use a Local Executor (`executor serve` here), which has no sign-in.
+    pub(super) fn executor_use_this_computer(&mut self, cx: &mut Context<Self>) {
+        self.act(
+            EXECUTOR_KEY,
+            "sign-in",
+            "/api/signInExecutorCli",
+            json!({ "local": true }),
+            EXECUTOR_TIMEOUT,
+            "Couldn't use the Executor on this computer",
+            |page, _, _, _| page.executor_host_open = false,
             cx,
         );
     }

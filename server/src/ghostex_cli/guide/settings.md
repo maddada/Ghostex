@@ -1091,22 +1091,28 @@ How to use this file:
 - **Team-flow steps** `teamFlowSteps` (Settings UI row without a settings key; use `ghostex settings open`): The steps each ticket shows in the Issues view, shared by the whole team: reorder, rename, remove or add them, or reset to the default. Only the team's owners can change them.
 ## Connectors (tab `connectors`)
 
+### Map
+
+- **Connectors map** `connectorsMap` (Settings UI row without a settings key; use `ghostex settings open`): Which services each agent account reaches in each workspace, and how: through the hub, as a Claude login's own claude.ai connector, or from the agent's own MCP settings. Services that reach an agent two ways are marked 2 ways.
+- **Found in your agents** `connectorsFoundInAgents` (Settings UI row without a settings key; use `ghostex settings open`): The MCP servers in Claude's, Codex's, OpenCode's, Antigravity's and Grok Build's own settings, with Move to hub to connect the service once for every agent.
+### Services
+
+- **Composio apps** `composioApps` (Settings UI row without a settings key; use `ghostex settings open`): Connect Discord, Gmail, Google Calendar, Slack, Notion, GitHub, Linear and more apps for a workspace's agents.
+- **Executor apps** `executorApps` (Settings UI row without a settings key; use `ghostex settings open`): The apps the Executor CLI reaches; add apps and their accounts in Executor itself.
 ### Composio
 
-- **Composio sign-in** `composioSignIn` (Settings UI row without a settings key; use `ghostex settings open`): Lets agents use apps like Discord, Gmail and Slack for you. Sign in once in your browser, then pick the apps.
-- **Composio apps** `composioApps` (Settings UI row without a settings key; use `ghostex settings open`): Connect Discord, Gmail, Google Calendar, Slack, Notion, GitHub, Linear and more apps for a workspace's agents.
+- **Composio sign-in** `composioSignIn` (Settings UI row without a settings key; use `ghostex settings open`): Lets agents use apps like Discord, Gmail and Slack for you. Sign in once in your browser, then pick the apps on Services.
 ### Executor
 
-- **Executor CLI** `executorCli` (Settings UI row without a settings key; use `ghostex settings open`): Set up your tools once and every agent can use them, so switching between Claude, Codex and others keeps your tools. Install the CLI, sign in to executor.sh or a self-hosted Executor, or sign out.
-- **Executor apps** `executorApps` (Settings UI row without a settings key; use `ghostex settings open`): The apps the Executor CLI's sign-in reaches; add apps and their accounts in Executor itself.
+- **Executor CLI** `executorCli` (Settings UI row without a settings key; use `ghostex settings open`): Set up your tools once and every agent can use them, so switching between Claude, Codex and others keeps your tools. Install the CLI, sign in to executor.sh or a self-hosted Executor, pick This computer for a Local Executor without a sign-in, or sign out.
 - **Apps on the old Executor** `executorOldApps` (Settings UI row without a settings key; use `ghostex settings open`): The apps Ghostex's own Executor had, listed until you remove their data or 30 days pass; add them again in Executor.
+### Command-line sign-ins
+
+- **GitHub CLI and Google Workspace CLI** `connectorCliSignIns` (Settings UI row without a settings key; use `ghostex settings open`): Each workspace's own gh and gws sign-in, which agents started there use.
 ### When agents change something
 
 - **Ask, Allow or Never** `connectorRulesDefault` (Settings UI row without a settings key; use `ghostex settings open`): What a workspace does before an agent sends, posts, creates, changes or deletes something through a connector: ask on a card, allow it, or never run it.
 - **Rules for one tool** `connectorRulesTools` (Settings UI row without a settings key; use `ghostex settings open`): The tools set to always allow or never run, for example after Always allow on a card.
-### Command-line sign-ins
-
-- **GitHub CLI and Google Workspace CLI** `connectorCliSignIns` (Settings UI row without a settings key; use `ghostex settings open`): Each workspace's own gh and gws sign-in, which agents started there use.
 ## Dictation (tab `dictation`)
 
 ### Speech to text

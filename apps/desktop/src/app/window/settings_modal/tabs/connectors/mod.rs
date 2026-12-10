@@ -1,8 +1,10 @@
-//! The Connectors page (experimental): what the `ghostex connectors` CLI does with buttons. The
-//! computer's Executor CLI (install it, sign it in or out), then each workspace's Composio (sign
-//! in, connect apps), the rules for calls that change something (Ask, Allow, Never) and the
-//! workspace's own gh and gws sign-ins. It reads `/api/readConnectors`
-//! when it opens and on every `connectorsChanged` the app forwards, and after each action.
+//! The Connectors Hub page (experimental): what the `ghostex connectors` CLI does with buttons, in
+//! four tabs (page_tabs.rs). Map: which services each agent account reaches and how (map.rs).
+//! Services: each workspace's Composio apps and the Executor's apps. Sources: the computer's
+//! Executor CLI (install it, sign it in or out, or use This computer), each workspace's Composio
+//! sign-in and its own gh and gws sign-ins. Rules: Ask, Allow or Never for calls that change
+//! something. It reads `/api/readConnectors` and `/api/readConnectorsMap` when it opens, on every
+//! `connectorsChanged` the app forwards, and after each action.
 //! SEE-ALSO: server/src/connectors/ (the routes), server/src/connectors/gate.rs (the experimental
 //! switch this page follows, `SettingsStore::connectors_visible`).
 mod actions;
@@ -11,6 +13,8 @@ mod cli_start;
 mod composio;
 mod data;
 mod executor;
+mod map;
+mod page_tabs;
 mod rules;
 mod signin_panel;
 mod widgets;
@@ -58,6 +62,11 @@ pub(crate) struct ConnectorsTab {
     cli_generation: u64,
     /// The self-hosted Executor address row is open.
     executor_host_open: bool,
+    /// The open tab.
+    page_tab: page_tabs::PageTab,
+    /// The last `/api/readConnectorsMap` answer, and why the last read failed.
+    map: Option<Value>,
+    map_error: Option<String>,
     /// The page was the active one at the last store change, to read again when it comes back.
     was_active: bool,
     /// The next read while the Executor CLI installs.
@@ -112,6 +121,9 @@ impl ConnectorsTab {
             cli_failures: HashMap::new(),
             cli_generation: 0,
             executor_host_open: false,
+            page_tab: page_tabs::PageTab::Map,
+            map: None,
+            map_error: None,
             was_active: true,
             pending_reread: None,
         }
@@ -154,7 +166,7 @@ impl Render for ConnectorsTab {
         }
         let intro = static_note(
             &p,
-            "Each workspace has its own Composio and command-line sign-ins; the Executor CLI's sign-in is the computer's. Composio reads run on their own; before an agent sends, posts, changes or deletes anything, Ghostex asks you in that chat. Experimental.",
+            "Connect a service once and every agent in its workspace gets it. Reads run on their own; before an agent sends, posts, changes or deletes anything, Ghostex asks you in that chat. Experimental.",
             false,
         );
         let refresh = settings_button(
@@ -199,47 +211,86 @@ impl Render for ConnectorsTab {
             .and_then(|connectors| connectors.get("workspacesEnabled"))
             .and_then(Value::as_bool)
             == Some(true);
+        let searching = search.tab.is_searching;
+        blocks.push(PageBlock::plain(self.render_page_tabs(&p, searching, cx)));
+        let tab = self.page_tab;
+        // While searching, every matching section shows whatever the tab.
         let section_shown = |section: &str| {
             let result = search.section(section);
-            !result.is_searching || result.has_visible()
+            if result.is_searching {
+                result.has_visible()
+            } else {
+                tab.shows_section(section)
+            }
         };
-        if section_shown("executor")
-            && let Some(executor) = self
-                .connectors
-                .as_ref()
-                .and_then(|connectors| connectors.get("executor"))
-                .filter(|executor| executor.is_object())
-                .cloned()
-        {
-            if let Some(section) = self.executor_section(&p, &executor, window, cx) {
-                blocks.push(PageBlock::section("executor".to_string(), section));
+        let workspaces = data::workspaces(self.connectors.as_ref());
+        let title_of = |workspace: &Value, section: &str| {
+            if workspaces_enabled {
+                format!("{} · {section}", data::text(workspace, "name"))
+            } else {
+                section.to_string()
+            }
+        };
+        let executor = self
+            .connectors
+            .as_ref()
+            .and_then(|connectors| connectors.get("executor"))
+            .filter(|executor| executor.is_object())
+            .cloned();
+        if section_shown("map") {
+            for (key, section) in self.map_sections(&p, cx) {
+                blocks.push(PageBlock::section(key, section));
             }
         }
-        for workspace in data::workspaces(self.connectors.as_ref()) {
-            let id = data::text(&workspace, "workspaceId");
-            let title = |section: &str| {
-                if workspaces_enabled {
-                    format!("{} · {section}", data::text(&workspace, "name"))
-                } else {
-                    section.to_string()
+        if section_shown("services") {
+            for workspace in &workspaces {
+                let id = data::text(workspace, "workspaceId");
+                if let Some(section) =
+                    self.composio_apps_section(&p, workspace, title_of(workspace, "Services"), cx)
+                {
+                    blocks.push(PageBlock::section(format!("{id}-services"), section));
                 }
-            };
+            }
+            if let Some(section) = executor
+                .as_ref()
+                .and_then(|executor| self.executor_apps_section(&p, executor, cx))
+            {
+                blocks.push(PageBlock::section("executor-apps".to_string(), section));
+            }
+        }
+        if section_shown("executor")
+            && let Some(executor) = executor.as_ref()
+            && let Some(section) = self.executor_section(&p, executor, window, cx)
+        {
+            blocks.push(PageBlock::section("executor".to_string(), section));
+        }
+        for workspace in &workspaces {
+            let id = data::text(workspace, "workspaceId");
             if section_shown("composio")
-                && let Some(section) = self.composio_section(&p, &workspace, title("Composio"), cx)
+                && let Some(section) =
+                    self.composio_section(&p, workspace, title_of(workspace, "Composio"), cx)
             {
                 blocks.push(PageBlock::section(format!("{id}-composio"), section));
             }
-            if section_shown("rules")
-                && let Some(section) =
-                    self.rules_section(&p, &workspace, title("When agents change something"), cx)
-            {
-                blocks.push(PageBlock::section(format!("{id}-rules"), section));
-            }
             if section_shown("cli")
-                && let Some(section) =
-                    self.cli_section(&p, &workspace, title("Command-line sign-ins"), cx)
+                && let Some(section) = self.cli_section(
+                    &p,
+                    workspace,
+                    title_of(workspace, "Command-line sign-ins"),
+                    cx,
+                )
             {
                 blocks.push(PageBlock::section(format!("{id}-cli"), section));
+            }
+            if section_shown("rules")
+                && let Some(section) = self.rules_section(
+                    &p,
+                    workspace,
+                    title_of(workspace, "When agents change something"),
+                    cx,
+                )
+            {
+                blocks.push(PageBlock::section(format!("{id}-rules"), section));
             }
         }
         if unreachable {

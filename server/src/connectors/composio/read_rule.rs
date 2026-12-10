@@ -137,6 +137,18 @@ const MULTI_WORD_TOOLKITS: &[&str] = &[
     "ZOHO_INVOICE",
 ];
 
+/// The toolkit a tool slug belongs to, as Composio's lowercase slug (`LINEAR_CREATE_ISSUE` gives
+/// `linear`, `GOOGLE_SEARCH_CONSOLE_…` gives `google_search_console`).
+pub(crate) fn toolkit_of(slug: &str) -> String {
+    let upper = slug.trim().to_uppercase();
+    MULTI_WORD_TOOLKITS
+        .iter()
+        .find(|toolkit| upper.starts_with(&format!("{toolkit}_")))
+        .map(|toolkit| toolkit.to_string())
+        .unwrap_or_else(|| upper.split('_').next().unwrap_or_default().to_string())
+        .to_lowercase()
+}
+
 /// The action words of a tool slug, without its toolkit prefix.
 fn action_words(slug: &str) -> Vec<String> {
     let upper = slug.trim().to_uppercase();

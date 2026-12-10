@@ -10,10 +10,10 @@ use crate::connectors::{
     call_connector_agent_tool, cancel_connector_agent_tool_call, cancel_connector_cli_sign_in,
     cancel_executor_cli_sign_in, connect_composio_app, connectors_enabled, connectors_off_message,
     disconnect_composio_app, install_executor_cli, list_composio_tools, list_connector_agent_tools,
-    read_connector_rules, read_connectors, refresh_composio, remove_old_executor,
-    set_connector_cli_client, set_connector_rule, sign_in_composio, sign_in_connector_cli,
-    sign_in_executor_cli, sign_out_composio, sign_out_connector_cli, sign_out_executor_cli,
-    wait_connector_agent_tools,
+    read_connector_rules, read_connectors, read_connectors_map, refresh_composio,
+    remove_old_executor, set_connector_cli_client, set_connector_rule, sign_in_composio,
+    sign_in_connector_cli, sign_in_executor_cli, sign_out_composio, sign_out_connector_cli,
+    sign_out_executor_cli, wait_connector_agent_tools,
 };
 use crate::domain::DomainStateError;
 use crate::protocol::rpc_success;
@@ -41,6 +41,7 @@ pub(super) async fn route_connectors_http(
 ) -> Result<RoutedResponse, RouteHttpRequest> {
     let action: Option<ConnectorAction> = match request.endpoint.path.as_str() {
         "/api/readConnectors" => Some(read_connectors),
+        "/api/readConnectorsMap" => Some(read_connectors_map),
         "/api/signInComposio" => Some(sign_in_composio),
         "/api/signOutComposio" => Some(sign_out_composio),
         "/api/refreshComposio" => Some(refresh_composio),

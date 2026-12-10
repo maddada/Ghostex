@@ -3,8 +3,8 @@
 //! stdin and stdout, several requests at once, and stops it after 15 minutes unused, when the
 //! sign-in changes and when gxserver exits.
 //!
-//! CDXC:Connectors 2026-11-27 DECISION:
-//! User (Executor CLI page, PLACEHOLDER-2): agents reach the Executor CLI only through Ghostex, as the `executor_*` tools of `ghostex-connectors`, so Ghostex's cards and Ask / Allow / Never rules keep answering Executor's approvals; agents are not given `executor mcp` themselves. The relay is started with the signed-in host named (`--host`), because without a sign-in `executor mcp` falls back to a local background Executor, and the user chose that agents get nothing until the CLI is signed in (PLACEHOLDER-5).
+//! CDXC:Connectors 2026-12-11 DECISION:
+//! User (Executor CLI page, PLACEHOLDER-2): agents reach the Executor CLI only through Ghostex, as the `executor_*` tools of `ghostex-connectors`, so Ghostex's cards and Ask / Allow / Never rules keep answering Executor's approvals; agents are not given `executor mcp` themselves. User (Connectors Hub plan, P1, the #1508 fix): a "This computer" choice for a Local Executor ("it has no sign-in; this overrides the 2026-11-27 'no Executor tools until the CLI is signed in' rule only when the user picks Local on purpose"). So the relay names the signed-in host (`--host`) when the CLI is signed in, and is started without a host, which reaches the CLI's local background Executor, only when the user picked This computer (local.rs). Supersedes the 2026-11-27 decision (PLACEHOLDER-5) that agents get nothing until the CLI is signed in, for that choice only.
 
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Write};
@@ -31,7 +31,8 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 struct Relay {
-    host: String,
+    /// The signed-in host it names; `None` for This computer.
+    host: Option<String>,
     child: Mutex<Child>,
     /// Set by the first `stop`, which signals the process group while its leader is not yet
     /// reaped; later calls signal nothing, as the pid may belong to another process by then.
@@ -157,10 +158,13 @@ fn answer_server_request(relay_stdin: &Mutex<ChildStdin>, message: &Value) {
     let _ = writeln!(stdin, "{reply}").and_then(|_| stdin.flush());
 }
 
-fn start(executable: &Path, host: &str) -> Result<Arc<Relay>, String> {
-    let mut command = cli::command(executable, Some(host));
+fn start(executable: &Path, host: Option<&str>) -> Result<Arc<Relay>, String> {
+    let mut command = cli::command(executable, host);
+    command.arg("mcp");
+    if let Some(host) = host {
+        command.args(["--host", host]);
+    }
     command
-        .args(["mcp", "--host", host])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -176,7 +180,7 @@ fn start(executable: &Path, host: &str) -> Result<Arc<Relay>, String> {
     let stdout = child.stdout.take().ok_or("The MCP relay has no output.")?;
     let stderr = child.stderr.take();
     let relay = Arc::new(Relay {
-        host: host.to_string(),
+        host: host.map(str::to_string),
         child: Mutex::new(child),
         stopped: AtomicBool::new(false),
         stdin: Mutex::new(stdin),
@@ -250,17 +254,17 @@ fn start(executable: &Path, host: &str) -> Result<Arc<Relay>, String> {
 /// The running relay for `host`, started when there is none (or it stopped, or the host changed).
 /// One that stopped is forgotten before the new one starts, so a start that fails leaves none
 /// behind to signal again.
-fn ensure(executable: &Path, host: &str) -> Result<Arc<Relay>, String> {
+fn ensure(executable: &Path, host: Option<&str>) -> Result<Arc<Relay>, String> {
     let current = lock(&RELAY).clone();
     if let Some(relay) =
-        current.filter(|relay| relay.alive.load(Ordering::Relaxed) && relay.host == host)
+        current.filter(|relay| relay.alive.load(Ordering::Relaxed) && relay.host.as_deref() == host)
     {
         return Ok(relay);
     }
     let _start = lock(&START);
     let current = lock(&RELAY).take();
     if let Some(relay) = current {
-        if relay.alive.load(Ordering::Relaxed) && relay.host == host {
+        if relay.alive.load(Ordering::Relaxed) && relay.host.as_deref() == host {
             *lock(&RELAY) = Some(relay.clone());
             return Ok(relay);
         }
@@ -276,7 +280,7 @@ fn ensure(executable: &Path, host: &str) -> Result<Arc<Relay>, String> {
 /// since it may have run (after the user approved it, say), and the agent is told so.
 pub(super) fn request(
     executable: &Path,
-    host: &str,
+    host: Option<&str>,
     method: &str,
     params: Value,
     timeout: Duration,

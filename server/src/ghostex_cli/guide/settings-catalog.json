@@ -16651,13 +16651,24 @@
       "agentWritable": false
     },
     {
-      "key": "composioSignIn",
-      "title": "Composio sign-in",
-      "subtitle": "Lets agents use apps like Discord, Gmail and Slack for you. Sign in once in your browser, then pick the apps.",
+      "key": "connectorsMap",
+      "title": "Connectors map",
+      "subtitle": "Which services each agent account reaches in each workspace, and how: through the hub, as a Claude login's own claude.ai connector, or from the agent's own MCP settings. Services that reach an agent two ways are marked 2 ways.",
       "tab": "connectors",
       "tabTitle": "Connectors",
-      "section": "composio",
-      "sectionTitle": "Composio",
+      "section": "map",
+      "sectionTitle": "Map",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "connectorsFoundInAgents",
+      "title": "Found in your agents",
+      "subtitle": "The MCP servers in Claude's, Codex's, OpenCode's, Antigravity's and Grok Build's own settings, with Move to hub to connect the service once for every agent.",
+      "tab": "connectors",
+      "tabTitle": "Connectors",
+      "section": "map",
+      "sectionTitle": "Map",
       "type": "ui",
       "agentWritable": false
     },
@@ -16665,6 +16676,28 @@
       "key": "composioApps",
       "title": "Composio apps",
       "subtitle": "Connect Discord, Gmail, Google Calendar, Slack, Notion, GitHub, Linear and more apps for a workspace's agents.",
+      "tab": "connectors",
+      "tabTitle": "Connectors",
+      "section": "services",
+      "sectionTitle": "Services",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "executorApps",
+      "title": "Executor apps",
+      "subtitle": "The apps the Executor CLI reaches; add apps and their accounts in Executor itself.",
+      "tab": "connectors",
+      "tabTitle": "Connectors",
+      "section": "services",
+      "sectionTitle": "Services",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "composioSignIn",
+      "title": "Composio sign-in",
+      "subtitle": "Lets agents use apps like Discord, Gmail and Slack for you. Sign in once in your browser, then pick the apps on Services.",
       "tab": "connectors",
       "tabTitle": "Connectors",
       "section": "composio",
@@ -16675,18 +16708,7 @@
     {
       "key": "executorCli",
       "title": "Executor CLI",
-      "subtitle": "Set up your tools once and every agent can use them, so switching between Claude, Codex and others keeps your tools. Install the CLI, sign in to executor.sh or a self-hosted Executor, or sign out.",
-      "tab": "connectors",
-      "tabTitle": "Connectors",
-      "section": "executor",
-      "sectionTitle": "Executor",
-      "type": "ui",
-      "agentWritable": false
-    },
-    {
-      "key": "executorApps",
-      "title": "Executor apps",
-      "subtitle": "The apps the Executor CLI's sign-in reaches; add apps and their accounts in Executor itself.",
+      "subtitle": "Set up your tools once and every agent can use them, so switching between Claude, Codex and others keeps your tools. Install the CLI, sign in to executor.sh or a self-hosted Executor, pick This computer for a Local Executor without a sign-in, or sign out.",
       "tab": "connectors",
       "tabTitle": "Connectors",
       "section": "executor",
@@ -16702,6 +16724,17 @@
       "tabTitle": "Connectors",
       "section": "executor",
       "sectionTitle": "Executor",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
+      "key": "connectorCliSignIns",
+      "title": "GitHub CLI and Google Workspace CLI",
+      "subtitle": "Each workspace's own gh and gws sign-in, which agents started there use.",
+      "tab": "connectors",
+      "tabTitle": "Connectors",
+      "section": "cli",
+      "sectionTitle": "Command-line sign-ins",
       "type": "ui",
       "agentWritable": false
     },
@@ -16724,17 +16757,6 @@
       "tabTitle": "Connectors",
       "section": "rules",
       "sectionTitle": "When agents change something",
-      "type": "ui",
-      "agentWritable": false
-    },
-    {
-      "key": "connectorCliSignIns",
-      "title": "GitHub CLI and Google Workspace CLI",
-      "subtitle": "Each workspace's own gh and gws sign-in, which agents started there use.",
-      "tab": "connectors",
-      "tabTitle": "Connectors",
-      "section": "cli",
-      "sectionTitle": "Command-line sign-ins",
       "type": "ui",
       "agentWritable": false
     },

@@ -294,8 +294,12 @@ pub(super) struct App {
 pub(super) const MANAGEMENT_SLUG: &str = "executor";
 
 /// The apps `executor apps list` shows for the sign-in, without Executor's own.
-pub(super) fn apps(executable: &Path, host: &str) -> Result<Vec<App>, String> {
-    let value = run_json(executable, &["apps", "list", "--host", host]).map_err(|(_, m)| m)?;
+pub(super) fn apps(executable: &Path, host: Option<&str>) -> Result<Vec<App>, String> {
+    let mut args = vec!["apps", "list"];
+    if let Some(host) = host {
+        args.extend(["--host", host]);
+    }
+    let value = run_json(executable, &args).map_err(|(_, m)| m)?;
     let list = match &value {
         Value::Array(items) => items.clone(),
         other => other

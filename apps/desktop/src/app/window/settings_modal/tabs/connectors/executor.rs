@@ -1,7 +1,8 @@
-//! The Executor section: the computer's Executor CLI (installed or not, its one sign-in, which
-//! every workspace and every harness on the computer shares), the apps that sign-in reaches with a
-//! link to manage them in Executor, a self-hosted sign-in, and the apps the old built-in Executor
-//! left until they are cleaned up.
+//! The Executor section (Sources tab): the computer's Executor CLI (installed or not, its one
+//! sign-in, which every workspace and every harness on the computer shares, or This computer for a
+//! Local Executor without one), a self-hosted sign-in, and the apps the old built-in Executor left
+//! until they are cleaned up; and on the Services tab the apps it reaches, with a link to manage
+//! them in Executor.
 //!
 //! CDXC:Connectors 2026-11-27 DECISION:
 //! User (Executor CLI page): one section for the whole computer, as the mockups "Signed in", "Signing in" and "Not installed" showed, with the old apps listed once (PLACEHOLDER-4). The catalog search, the remote MCP server row, the per-workspace switch and the callback address are gone: apps and their accounts are added in Executor itself.
@@ -105,6 +106,33 @@ impl ConnectorsTab {
                 Some(install),
             );
         }
+        if flag(executor, "local") {
+            let stopping = self.is_busy(EXECUTOR_KEY, "sign-out");
+            let stop = settings_button(
+                p,
+                "connectors-executor-stop-local",
+                if stopping {
+                    "Stopping…"
+                } else {
+                    "Stop using"
+                },
+                None,
+                ButtonVariant::Outline,
+                offline || stopping,
+                None,
+                |page: &mut Self, _window, cx| page.executor_sign_out(cx),
+                cx,
+            );
+            return settings_list_item_wrapped_with_status(
+                p,
+                ListItemStatus::Success,
+                title,
+                detail(
+                    "Using the Local Executor on this computer (executor serve), which has no sign-in. If agents get no Executor tools, check that it is running.",
+                ),
+                Some(stop),
+            );
+        }
         if flag(executor, "signedIn") {
             let organization = text(executor, "organization");
             let account = if organization.is_empty() {
@@ -156,6 +184,17 @@ impl ConnectorsTab {
             );
         }
         let signing_in = self.is_busy(EXECUTOR_KEY, "sign-in");
+        let this_computer = settings_button(
+            p,
+            "connectors-executor-this-computer",
+            "This computer",
+            None,
+            ButtonVariant::Ghost,
+            offline || signing_in,
+            None,
+            |page: &mut Self, _window, cx| page.executor_use_this_computer(cx),
+            cx,
+        );
         let self_hosted = settings_button(
             p,
             "connectors-executor-self-hosted",
@@ -183,7 +222,7 @@ impl ConnectorsTab {
         );
         let error = text(executor, "error");
         let line = if error.is_empty() {
-            "Not signed in. Agents get Executor's tools once you sign in.".to_string()
+            "Not signed in. Agents get Executor's tools once you sign in, or pick This computer for a Local Executor (executor serve on this computer, no sign-in).".to_string()
         } else {
             error
         };
@@ -196,6 +235,7 @@ impl ConnectorsTab {
                 h_flex()
                     .items_center()
                     .gap(px(8.0))
+                    .child(this_computer)
                     .child(self_hosted)
                     .child(sign_in)
                     .into_any_element(),
@@ -336,6 +376,26 @@ impl ConnectorsTab {
         )
     }
 
+    /// Services: the apps the Executor CLI reaches, once it is signed in or uses This computer.
+    pub(super) fn executor_apps_section(
+        &mut self,
+        p: &SettingsPalette,
+        executor: &Value,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        if !flag(executor, "signedIn") && !flag(executor, "local") {
+            return None;
+        }
+        let row = self.executor_apps_row(p, executor, cx);
+        settings_section(
+            p,
+            "Executor".to_string(),
+            Some("The apps the computer's Executor reaches, for every workspace. Add apps and their accounts in Executor itself.".into()),
+            None,
+            vec![row],
+        )
+    }
+
     pub(super) fn executor_section(
         &mut self,
         p: &SettingsPalette,
@@ -346,13 +406,14 @@ impl ConnectorsTab {
         let offline = !self.rpc_available(cx);
         let mut rows: Vec<AnyElement> = vec![self.executor_cli_row(p, executor, offline, cx)];
         let signed_in = flag(executor, "signedIn");
-        if flag(executor, "installed") && !signed_in && self.executor_host_open {
+        if flag(executor, "installed")
+            && !signed_in
+            && !flag(executor, "local")
+            && self.executor_host_open
+        {
             rows.push(self.executor_host_row(p, offline, window, cx));
         }
         rows.extend(self.sign_in_panel(p, EXECUTOR_KEY, "executor", cx));
-        if signed_in {
-            rows.push(self.executor_apps_row(p, executor, cx));
-        }
         if let Some(old) = executor.get("oldApps").filter(|old| !old.is_null()) {
             rows.push(self.executor_old_apps_row(p, old, offline, cx));
         }

@@ -111,11 +111,38 @@ pub(crate) fn sign_in(host: Option<&str>) -> Result<Value, String> {
         },
     )
     .map_err(|error| match refused.take() {
+        // A Local Executor (`executor serve` on this computer) has no device sign-in, and the
+        // CLI's own words ("Update it to a release with device sign-in") send people to an update
+        // that never helps (#1508).
+        Some(_) if host.as_deref().is_some_and(on_this_computer) => "This Executor runs on this computer and has no sign-in, so updating it won't help. Pick This computer instead of Self-hosted…, and Ghostex uses it without signing in.".to_string(),
         Some(reason) => format!("The Executor CLI couldn't sign in: {reason}"),
         None => error,
     })?;
     status::notify_changed();
     Ok(json!({ "url": started.url, "code": started.code }))
+}
+
+/// Whether a checked host (an origin) is this computer's own address.
+fn on_this_computer(host: &str) -> bool {
+    url::Url::parse(host).is_ok_and(|url| {
+        matches!(url.host(), Some(url::Host::Domain("localhost")))
+            || matches!(url.host(), Some(url::Host::Ipv4(ip)) if ip.is_loopback())
+            || matches!(url.host(), Some(url::Host::Ipv6(ip)) if ip.is_loopback())
+    })
+}
+
+/// Picks This computer (a Local Executor, no sign-in) for agents' Executor tools, or forgets it.
+/// The relay restarts, so the next call reaches the new place.
+pub(crate) fn use_this_computer(local: bool) -> Result<(), String> {
+    if local {
+        cli::find()
+            .filter(|found| found.usable())
+            .ok_or("Install the Executor CLI first, then pick This computer.")?;
+    }
+    super::local::choose(local)?;
+    super::relay::stop();
+    status::refresh_now();
+    Ok(())
 }
 
 /// Stops a waiting `executor login`.
@@ -127,6 +154,13 @@ pub(crate) fn cancel_sign_in() {
 /// `executor logout`: the CLI forgets its sign-in, for Ghostex and every other harness.
 pub(crate) fn sign_out() -> Result<(), String> {
     stop_login(&login_key());
+    // This computer has nothing to sign out of: forgetting the choice is its Sign out.
+    if super::local::chosen() && status::snapshot().signed_in().is_none() {
+        super::local::choose(false)?;
+        super::relay::stop();
+        status::refresh_now();
+        return Ok(());
+    }
     let found = cli::find()
         .filter(|found| found.usable())
         .ok_or("The Executor CLI isn't installed on this computer.")?;

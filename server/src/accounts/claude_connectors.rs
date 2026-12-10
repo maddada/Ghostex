@@ -115,6 +115,21 @@ pub(crate) fn read_account_claude_ai_connectors(
     }
 }
 
+/// The `claude.ai` connectors one `.claude.json` records, whoever it belongs to: for a session
+/// whose login Ghostex doesn't track (its own `CLAUDE_CONFIG_DIR`, or the default login).
+pub(crate) fn read_file_claude_ai_connectors(claude_json: &Path) -> Vec<String> {
+    read_file_connectors_memoized(claude_json)
+        .and_then(|(_, entries)| entries)
+        .unwrap_or_default()
+}
+
+/// The account folder (`CLAUDE_CONFIG_DIR`) Claude Swap runs a saved login in.
+pub(crate) fn account_config_dir(home: &Path, slot: &str) -> Option<PathBuf> {
+    ClaudeSlot::read(home, slot.trim())
+        .ok()
+        .map(|slot| PathBuf::from(slot.session_dir()))
+}
+
 fn read_file_connectors_memoized(path: &Path) -> Option<(Option<String>, Option<Vec<String>>)> {
     let meta = std::fs::metadata(path).ok()?;
     let stamp = (meta.modified().ok(), meta.len());

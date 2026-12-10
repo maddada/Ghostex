@@ -1,12 +1,58 @@
 use crate::rows::{row, section, Page, Section};
 
-/// Settings › Connectors, shown only while its switch in Settings > Extensions > Experimental is on.
+/// Settings › Connectors (the Connectors Hub: Map, Services, Sources and Rules tabs), shown only
+/// while its switch in Settings > Extensions > Experimental is on.
 pub(crate) fn page() -> Page {
     Page {
         id: "connectors",
         title: "Connectors",
-        sections: vec![composio(), executor(), rules(), cli_sign_ins()],
+        sections: vec![
+            map(),
+            services(),
+            composio(),
+            executor(),
+            cli_sign_ins(),
+            rules(),
+        ],
     }
+}
+
+pub(crate) fn map() -> Section {
+    section(
+        "map",
+        "Map",
+        vec![
+            row(
+                "connectorsMap",
+                "Connectors map",
+                "Which services each agent account reaches in each workspace, and how: through the hub, as a Claude login's own claude.ai connector, or from the agent's own MCP settings. Services that reach an agent two ways are marked 2 ways.",
+            ),
+            row(
+                "connectorsFoundInAgents",
+                "Found in your agents",
+                "The MCP servers in Claude's, Codex's, OpenCode's, Antigravity's and Grok Build's own settings, with Move to hub to connect the service once for every agent.",
+            ),
+        ],
+    )
+}
+
+pub(crate) fn services() -> Section {
+    section(
+        "services",
+        "Services",
+        vec![
+            row(
+                "composioApps",
+                "Composio apps",
+                "Connect Discord, Gmail, Google Calendar, Slack, Notion, GitHub, Linear and more apps for a workspace's agents.",
+            ),
+            row(
+                "executorApps",
+                "Executor apps",
+                "The apps the Executor CLI reaches; add apps and their accounts in Executor itself.",
+            ),
+        ],
+    )
 }
 
 pub(crate) fn composio() -> Section {
@@ -17,12 +63,7 @@ pub(crate) fn composio() -> Section {
             row(
                 "composioSignIn",
                 "Composio sign-in",
-                "Lets agents use apps like Discord, Gmail and Slack for you. Sign in once in your browser, then pick the apps.",
-            ),
-            row(
-                "composioApps",
-                "Composio apps",
-                "Connect Discord, Gmail, Google Calendar, Slack, Notion, GitHub, Linear and more apps for a workspace's agents.",
+                "Lets agents use apps like Discord, Gmail and Slack for you. Sign in once in your browser, then pick the apps on Services.",
             ),
         ],
     )
@@ -36,12 +77,7 @@ pub(crate) fn executor() -> Section {
             row(
                 "executorCli",
                 "Executor CLI",
-                "Set up your tools once and every agent can use them, so switching between Claude, Codex and others keeps your tools. Install the CLI, sign in to executor.sh or a self-hosted Executor, or sign out.",
-            ),
-            row(
-                "executorApps",
-                "Executor apps",
-                "The apps the Executor CLI's sign-in reaches; add apps and their accounts in Executor itself.",
+                "Set up your tools once and every agent can use them, so switching between Claude, Codex and others keeps your tools. Install the CLI, sign in to executor.sh or a self-hosted Executor, pick This computer for a Local Executor without a sign-in, or sign out.",
             ),
             row(
                 "executorOldApps",

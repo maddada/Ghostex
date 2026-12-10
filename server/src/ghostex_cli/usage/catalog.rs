@@ -703,8 +703,12 @@ pub fn usage() -> String {
             "What a workspace does when an agent's connector call would send, post, change or delete something: ask on a card in the session (the default), allow it, or never run it, for every call or one tool",
         ),
         format_help_command(
-            "connectors executor [status] | install | sign-in [--host <url>] [--no-open] | sign-out | remove-old",
-            "This computer's Executor CLI, shared by every workspace: install it with Executor's own installer, sign it in to executor.sh (or a self-hosted Executor) or out, and remove what the old built-in Executor left. Add apps and their accounts in Executor itself",
+            "connectors executor [status] | install | sign-in [--host <url>] [--no-open] | this-computer | sign-out | remove-old",
+            "This computer's Executor CLI, shared by every workspace: install it with Executor's own installer, sign it in to executor.sh (or a self-hosted Executor) or out, use a Local Executor on this computer without signing in (this-computer; sign-out stops using it), and remove what the old built-in Executor left. Add apps and their accounts in Executor itself",
+        ),
+        format_help_command(
+            "connectors map  (takes --workspace name|id)",
+            "The Connectors Hub map: per workspace, which services each agent account reaches and how (through the hub, as a Claude login's own claude.ai connector, or from the agent's own MCP settings), the ones reached two ways, and what each agent's own settings hold",
         ),
         format_help_command(
             "team join <invite link> [--name n] [--slack-user U… --slack-code gxl_…] | status | invite | identity [--slack-user U… --slack-code gxl_…] [--linear-user id] | threads <ticket> | ping | leave | deploy [--team-name n] [--project slug] [--convex-team slug] [--dev]  (each takes --workspace name|id)",

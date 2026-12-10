@@ -6,6 +6,7 @@
 pub(super) mod agent;
 mod cli;
 mod legacy;
+mod local;
 mod paths;
 mod relay;
 mod signin;
@@ -13,5 +14,5 @@ mod status;
 
 pub(crate) use legacy::remove as remove_old_executor;
 pub(crate) use relay::stop as stop_relay;
-pub(crate) use signin::{cancel_sign_in, sign_in, sign_out};
+pub(crate) use signin::{cancel_sign_in, sign_in, sign_out, use_this_computer};
 pub(crate) use status::{install, set_changed_listener, status};
