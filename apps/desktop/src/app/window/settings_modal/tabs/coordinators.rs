@@ -10,8 +10,9 @@
 use super::super::catalog::{SettingOption, module, settings_catalog};
 use super::super::fields::notice::{is_service_unreachable, service_unreachable_state};
 use super::super::fields::{
-    ButtonVariant, FieldStates, RowSpec, SettingsPage, reset_key, segmented_field, select_field,
-    setting_row, settings_button, settings_section, static_note, switch_control, toggle_field,
+    ButtonVariant, FieldStates, RowSpec, SettingsPage, push_power_user_flags, reset_key,
+    segmented_field, select_field, setting_row, settings_button, settings_section, static_note,
+    switch_control, toggle_field,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
@@ -28,6 +29,7 @@ use gpui::{
     SharedString, Styled as _, Task, Window, div, px,
 };
 
+mod project_checks;
 mod work_picker;
 use gpui_component::h_flex;
 use serde_json::{Value, json};
@@ -70,6 +72,8 @@ pub(crate) struct CoordinatorsTab {
     /// Changes not yet saved; a read that lands meanwhile keeps the page as it is.
     saving: usize,
     was_active: bool,
+    /// The project the Checks per project rows change (coordinators/project_checks.rs).
+    checks_project: String,
     _refresh: Option<Task<()>>,
 }
 
@@ -136,6 +140,7 @@ impl CoordinatorsTab {
             error: None,
             saving: 0,
             was_active: true,
+            checks_project: String::new(),
             _refresh: Some(refresh),
         }
     }
@@ -665,6 +670,17 @@ impl Render for CoordinatorsTab {
         }
         if shown("playbook") {
             blocks.extend(self.playbook_section(&p, cx));
+        }
+        if shown("projectChecks") {
+            let flag_blocks: Vec<PageBlock> = self
+                .project_checks_section(&p, window, cx)
+                .into_iter()
+                .collect();
+            if search.tab.is_searching {
+                blocks.extend(flag_blocks);
+            } else {
+                push_power_user_flags(&self.store, &p, tab, &mut blocks, flag_blocks, cx);
+            }
         }
         let instructions = render_playbook_sheet(self, &p, window, cx);
         let playbook_view = render_playbook_view_sheet(self, &p, window, cx);

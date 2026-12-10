@@ -910,7 +910,7 @@ fn icon_picker_popover<V: SettingsPage>(
             .children(rows)
             .into_any_element()
     };
-    let popup = crate::app::window::settings_modal::fields::settings_menu_panel(p, v_flex())
+    let popup = super::settings_menu_panel(p, v_flex())
         .id("tag-icon-picker")
         .occlude()
         .w(px(240.0))

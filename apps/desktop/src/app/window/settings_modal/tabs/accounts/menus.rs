@@ -154,22 +154,19 @@ impl AccountsTab {
                         .anchor(gpui::Anchor::TopRight)
                         .snap_to_window_with_margin(px(8.0))
                         .child(
-                            crate::app::window::settings_modal::fields::settings_menu_panel(
-                                p,
-                                v_flex(),
-                            )
-                            .id(SharedString::from(format!("accounts-menu-{key}-popup")))
-                            .occlude()
-                            .mt(px(4.0))
-                            .w(px(260.0))
-                            .p(px(4.0))
-                            .on_mouse_down_out(cx.listener(
-                                |page, _: &gpui::MouseDownEvent, _window, cx| {
-                                    page.open_menu = None;
-                                    cx.notify();
-                                },
-                            ))
-                            .children(items),
+                            super::super::super::fields::settings_menu_panel(p, v_flex())
+                                .id(SharedString::from(format!("accounts-menu-{key}-popup")))
+                                .occlude()
+                                .mt(px(4.0))
+                                .w(px(260.0))
+                                .p(px(4.0))
+                                .on_mouse_down_out(cx.listener(
+                                    |page, _: &gpui::MouseDownEvent, _window, cx| {
+                                        page.open_menu = None;
+                                        cx.notify();
+                                    },
+                                ))
+                                .children(items),
                         ),
                 )
                 .with_priority(1),

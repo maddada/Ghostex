@@ -292,10 +292,15 @@ fn coordinator_playbook_note(
             coordinator_compaction_noted,
         )
     });
+    // The project's Coordinator reminders switch (coordinators/project_checks.rs) drops the
+    // reminders below; the playbook, compaction and dismissed-question notes above are not ones.
+    let reminders =
+        crate::coordinators::project_checks(&state.paths, &repository, project_id).reminders;
     let open_questions = session
         .as_ref()
+        .filter(|_| reminders)
         .and_then(|session| open_questions_note(state, &db, &key, session, text));
-    let unlinked_pages = crate::coordinators::is_coordinator_v2(&db, &key)
+    let unlinked_pages = (reminders && crate::coordinators::is_coordinator_v2(&db, &key))
         .then(|| {
             crate::coordinators::pending_unlinked_pages_note(state, &db, &key, session.as_ref())
         })
@@ -862,6 +867,13 @@ fn record_coordinator_user_request(
         return;
     }
     if let Ok(db) = open_gxserver_database(&state.paths) {
+        // With the project's Coordinator reminders off, the user's messages are not logged as R#
+        // requests the coordinator is reminded to add, link or skip (coordinators/project_checks.rs).
+        let repository =
+            crate::domain::DomainRepository::new(&db, state.metadata.server_id.as_str());
+        if !crate::coordinators::project_checks(&state.paths, &repository, project_id).reminders {
+            return;
+        }
         let key = (project_id.to_string(), session_id.to_string());
         let _ = crate::coordinators::record_user_request(&db, &key, text);
     }

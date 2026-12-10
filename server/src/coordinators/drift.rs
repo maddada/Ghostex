@@ -1043,6 +1043,9 @@ pub fn coordinator_drift_delivery(
         }
     }
 
+    // What a compaction hands back is not a reminder; the project's Coordinator reminders switch
+    // (project_checks.rs) drops every note after these.
+    let compaction_notes = notes.len();
     let mid_turn = crate::session_chat_follower::session_chat_hook_working(session);
     if let Some((identity, reply, written_at)) = newest_reply(&messages).filter(|_| !mid_turn) {
         if identity != record.judged {
@@ -1144,6 +1147,15 @@ pub fn coordinator_drift_delivery(
         record.problems_digest = None;
         record.problems_reminded_at_turn = None;
         changed = true;
+    }
+
+    let server_id = session
+        .get("serverId")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let repo = crate::domain::DomainRepository::new(db, server_id);
+    if !super::project_checks(paths, &repo, &key.0).reminders {
+        notes.truncate(compaction_notes);
     }
 
     Some(DriftDelivery {

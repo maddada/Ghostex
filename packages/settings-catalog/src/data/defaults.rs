@@ -762,6 +762,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("chatQuietViewCoordinators", J::Bool(true)),
     // CDXC:Coordinators 2026-12-07 SEE-ALSO: "Use Coordinator v2" is off by default for everyone; the user decision is on `new_coordinator_generation` in server/src/coordinators/versions.rs.
     ("coordinatorUseV2", J::Bool(false)),
+    // CDXC:Coordinators 2026-12-10 SEE-ALSO: per-project Reply-length check and Coordinator reminders switches (GitHub #1534), `{ "<projectId>": { replyLengthCheck, replyMaxLines, replyMaxChars, reminders } }`; empty is the recommended setup (server/src/coordinators/project_checks.rs holds the decision).
+    ("coordinatorChecksByProject", J::Obj(&[])),
     ("chatQuietViewChats", J::Bool(true)),
     ("chatQuietViewExpandLast", J::Bool(true)),
     // CDXC:Coordinators 2026-11-05 DECISION: the Board pill opens the side list until the user picks Columns (extras/coordinator_board.rs in gx-chat-core).

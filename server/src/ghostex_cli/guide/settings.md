@@ -518,6 +518,13 @@ How to use this file:
 - **Every effort level in coordinator pickers** `orchestratorAllEfforts` (boolean, default false): Also lists the levels above XHigh (Max, Ultra and the like) in the coordinator effort pickers, where the agent has them. Coordinators work best on High or XHigh.
 - **Coordinator board opens as** `coordinatorBoardView` (one of list | columns; default list): What the Work items button above a coordinator's chat box opens: its lines of work as a list beside the chat, or as columns over the chat, one per group. The switch at the top of either view changes this too. Option labels: list = Side list, columns = Columns.
 - **Coordinators open in Quiet View** `chatQuietViewCoordinators` (boolean, default true): A coordinator's chat shows your messages, its replies, pages and questions, and folds everything between two replies (reports from threads, messages it sent, tool calls) into one line you can click open. A chat's own choice in More actions > View comes first.
+### Checks per project
+
+- **Project** `coordinatorChecksByProject` (structured value; change it in Settings, not with `ghostex settings set`) [power user flag]: The project whose coordinator checks the rows below change. Its worktrees follow it.
+- **Reply-length check** `coordinatorReplyLengthCheck` (Settings UI row without a settings key; use `ghostex settings open`) [power user flag]: Ghostex asks a coordinator and its threads to shorten a long reply or put it on a Live page. On is recommended; turn it off only when this project's own rules decide how long replies are.
+- **Most lines** `coordinatorReplyMaxLines` (Settings UI row without a settings key; use `ghostex settings open`) [power user flag]: How many lines a reply may have before the check asks to shorten it.
+- **Most characters** `coordinatorReplyMaxChars` (Settings UI row without a settings key; use `ghostex settings open`) [power user flag]: How many visible characters a reply may have before the check asks to shorten it.
+- **Coordinator reminders** `coordinatorReminders` (Settings UI row without a settings key; use `ghostex settings open`) [power user flag]: The reminders Ghostex adds under your messages to a coordinator (open questions to close, pages to link, slips from its playbook) and the R# log of your requests. On is recommended; turn it off only when this project's own rules decide how the coordinator works.
 ## Permissions (tab `permissions`)
 
 ### Default level

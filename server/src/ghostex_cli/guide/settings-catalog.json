@@ -11738,6 +11738,67 @@
       "agentWritable": true
     },
     {
+      "key": "coordinatorChecksByProject",
+      "title": "Project",
+      "subtitle": "The project whose coordinator checks the rows below change. Its worktrees follow it.",
+      "tab": "coordinators",
+      "tabTitle": "Coordinators",
+      "section": "projectChecks",
+      "sectionTitle": "Checks per project",
+      "type": "json",
+      "default": {},
+      "powerUserFlag": true,
+      "agentWritable": false
+    },
+    {
+      "key": "coordinatorReplyLengthCheck",
+      "title": "Reply-length check",
+      "subtitle": "Ghostex asks a coordinator and its threads to shorten a long reply or put it on a Live page. On is recommended; turn it off only when this project's own rules decide how long replies are.",
+      "tab": "coordinators",
+      "tabTitle": "Coordinators",
+      "section": "projectChecks",
+      "sectionTitle": "Checks per project",
+      "type": "ui",
+      "powerUserFlag": true,
+      "agentWritable": false
+    },
+    {
+      "key": "coordinatorReplyMaxLines",
+      "title": "Most lines",
+      "subtitle": "How many lines a reply may have before the check asks to shorten it.",
+      "tab": "coordinators",
+      "tabTitle": "Coordinators",
+      "section": "projectChecks",
+      "sectionTitle": "Checks per project",
+      "type": "ui",
+      "powerUserFlag": true,
+      "agentWritable": false
+    },
+    {
+      "key": "coordinatorReplyMaxChars",
+      "title": "Most characters",
+      "subtitle": "How many visible characters a reply may have before the check asks to shorten it.",
+      "tab": "coordinators",
+      "tabTitle": "Coordinators",
+      "section": "projectChecks",
+      "sectionTitle": "Checks per project",
+      "type": "ui",
+      "powerUserFlag": true,
+      "agentWritable": false
+    },
+    {
+      "key": "coordinatorReminders",
+      "title": "Coordinator reminders",
+      "subtitle": "The reminders Ghostex adds under your messages to a coordinator (open questions to close, pages to link, slips from its playbook) and the R# log of your requests. On is recommended; turn it off only when this project's own rules decide how the coordinator works.",
+      "tab": "coordinators",
+      "tabTitle": "Coordinators",
+      "section": "projectChecks",
+      "sectionTitle": "Checks per project",
+      "type": "ui",
+      "powerUserFlag": true,
+      "agentWritable": false
+    },
+    {
       "key": "agentPermissionLevel",
       "title": "Permission level",
       "subtitle": "How every agent on this computer asks before acting. Ask for everything: agents ask before edits, commands and leaving plan mode. Ask for risky things (the default): agents edit, build and test in the project and trust its folders; risky commands still ask. Skip permissions: agents do everything without asking, delete commands are checked by the supervisor model first, and turning it on shows a notice and asks for Touch ID, Windows Hello or your password once. Changing a switch below shows Custom. Pairing, Easy Connect, Collab and private secret cards always ask. Agents can lower the level but never raise it.",

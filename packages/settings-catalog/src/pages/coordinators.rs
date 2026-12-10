@@ -11,7 +11,13 @@ pub(crate) fn page() -> Page {
     Page {
         id: "coordinators",
         title: "Coordinators",
-        sections: vec![models(), low_usage(), computers(), playbook()],
+        sections: vec![
+            models(),
+            low_usage(),
+            computers(),
+            playbook(),
+            project_checks(),
+        ],
     }
 }
 
@@ -61,6 +67,22 @@ fn playbook() -> Section {
             row("orchestratorAllEfforts", "Every effort level in coordinator pickers", "Also lists the levels above XHigh (Max, Ultra and the like) in the coordinator effort pickers, where the agent has them. Coordinators work best on High or XHigh."),
             row("coordinatorBoardView", "Coordinator board opens as", "What the Work items button above a coordinator's chat box opens: its lines of work as a list beside the chat, or as columns over the chat, one per group. The switch at the top of either view changes this too.").options(COORDINATOR_BOARD_VIEW_OPTIONS),
             row("chatQuietViewCoordinators", "Coordinators open in Quiet View", "A coordinator's chat shows your messages, its replies, pages and questions, and folds everything between two replies (reports from threads, messages it sent, tool calls) into one line you can click open. A chat's own choice in More actions > View comes first."),
+        ],
+    )
+}
+
+/// The checks Ghostex adds on top of a project's own rules, per project, in the page's Power User
+/// Flags (CDXC:Coordinators 2026-12-10 in server/src/coordinators/project_checks.rs).
+fn project_checks() -> Section {
+    section(
+        "projectChecks",
+        "Checks per project",
+        vec![
+            row("coordinatorChecksByProject", "Project", "The project whose coordinator checks the rows below change. Its worktrees follow it."),
+            row("coordinatorReplyLengthCheck", "Reply-length check", "Ghostex asks a coordinator and its threads to shorten a long reply or put it on a Live page. On is recommended; turn it off only when this project's own rules decide how long replies are."),
+            row("coordinatorReplyMaxLines", "Most lines", "How many lines a reply may have before the check asks to shorten it."),
+            row("coordinatorReplyMaxChars", "Most characters", "How many visible characters a reply may have before the check asks to shorten it."),
+            row("coordinatorReminders", "Coordinator reminders", "The reminders Ghostex adds under your messages to a coordinator (open questions to close, pages to link, slips from its playbook) and the R# log of your requests. On is recommended; turn it off only when this project's own rules decide how the coordinator works."),
         ],
     )
 }

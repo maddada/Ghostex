@@ -451,7 +451,7 @@ impl AgentsTab {
                 .position(point(bounds.origin.x, top.max(px(8.0))))
                 .snap_to_window_with_margin(px(8.0))
                 .child(
-                    crate::app::window::settings_modal::fields::settings_menu_panel(p, div())
+                    super::super::super::fields::settings_menu_panel(p, div())
                         .id(SharedString::from(format!("{id}-popup")))
                         .occlude()
                         .w(bounds.size.width)
@@ -568,8 +568,8 @@ impl AgentsTab {
         // The search line sits on the menu as the sidebar menu's does (icon, field, a rule under
         // it, no box), and a short list hides it while the field keeps focus, so typing still
         // filters (CDXC:Settings 2026-12-10 in fields/menu_surface.rs).
-        let show_search = has_query
-            || crate::app::window::settings_modal::fields::menu_shows_search(options.len());
+        let show_search =
+            has_query || super::super::super::fields::menu_shows_search(options.len());
         let clear_input = search.clone();
         let search_field = search.as_ref().map(|search| {
             h_flex()
@@ -651,7 +651,7 @@ impl AgentsTab {
                 ))
                 .snap_to_window_with_margin(px(8.0))
                 .child(
-                    crate::app::window::settings_modal::fields::settings_menu_panel(p, v_flex())
+                    super::super::super::fields::settings_menu_panel(p, v_flex())
                         .id(SharedString::from(format!("{id}-popup")))
                         .occlude()
                         .w(bounds.size.width)

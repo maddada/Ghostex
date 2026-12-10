@@ -395,7 +395,7 @@ impl AgentsTab {
                 ))
                 .snap_to_window_with_margin(px(8.0))
                 .child(
-                    crate::app::window::settings_modal::fields::settings_menu_panel(p, v_flex())
+                    super::super::super::fields::settings_menu_panel(p, v_flex())
                         .id("agents-hooks-menu")
                         .occlude()
                         .w(px(176.0))

@@ -300,15 +300,63 @@ fn v2_coordinator_key_for(
     }
 }
 
+/// The per-project switches (project_checks.rs) of the coordinator `(project_id, session_id)`
+/// belongs to: its own project, or for a thread its coordinator's.
+fn reply_checks_for(
+    state: &AppState,
+    db: &Connection,
+    project_id: &str,
+    session_id: &str,
+    role: StopRole,
+) -> super::ProjectChecks {
+    let coordinator_project = match role {
+        StopRole::Coordinator => project_id.to_string(),
+        StopRole::Thread => read_thread(db, project_id, session_id)
+            .ok()
+            .flatten()
+            .map_or_else(
+                || project_id.to_string(),
+                |thread| thread.coordinator_project_id,
+            ),
+    };
+    let repository = DomainRepository::new(db, state.metadata.server_id.as_str());
+    super::project_checks(&state.paths, &repository, &coordinator_project)
+}
+
+/// Whether `reply` is long under the limits in effect: the project's own (project_checks.rs),
+/// else Ghostex's for the coordinator's version.
+fn is_long_reply_for(reply: &str, role: StopRole, v2: bool, checks: &super::ProjectChecks) -> bool {
+    match (checks.max_lines, checks.max_chars) {
+        (None, None) if v2 => is_long_reply_without_page_for_v2(reply, role),
+        (None, None) => is_long_reply_without_page(reply, role),
+        (lines, chars) => is_long_reply_without_page_with_limit(
+            reply,
+            role,
+            lines.unwrap_or(LONG_REPLY_LINES),
+            chars.unwrap_or(if v2 {
+                LONG_REPLY_CHARS_V2
+            } else {
+                LONG_REPLY_CHARS
+            }),
+            v2,
+            false,
+        ),
+    }
+}
+
 /// Checks whether a coordinator or thread reply is long with no Live page attached.
 fn check_long_reply_without_page(ctx: &StopCheckContext<'_>) -> Option<String> {
+    let checks = reply_checks_for(ctx.state, ctx.db, ctx.project_id, ctx.session_id, ctx.role);
+    if !checks.reply_length_check {
+        return None;
+    }
     let v2_coord = v2_coordinator_key_for(ctx.db, ctx.project_id, ctx.session_id, ctx.role);
     // Coordinator v2 worker threads: do not force a Live status page on ordinary reports to the
     // coordinator (they use `item done` for silent Done cards); only block when the task
     // explicitly requested a named `--page "<title>"` that has not been shown yet (GitHub #1534).
     if ctx.role == StopRole::Thread {
         if let Some(ref coord_key) = v2_coord {
-            if !is_long_reply_without_page_for_v2(ctx.reply, ctx.role) {
+            if !is_long_reply_for(ctx.reply, ctx.role, true, &checks) {
                 return None;
             }
             if super::digest::peek_thread_handled_status(&(
@@ -352,11 +400,7 @@ fn check_long_reply_without_page(ctx: &StopCheckContext<'_>) -> Option<String> {
         }
     }
 
-    let is_long = match (ctx.role, v2_coord.is_some()) {
-        (StopRole::Coordinator, true) => is_long_reply_without_page_for_v2(ctx.reply, ctx.role),
-        _ => is_long_reply_without_page(ctx.reply, ctx.role),
-    };
-    if !is_long {
+    if !is_long_reply_for(ctx.reply, ctx.role, v2_coord.is_some(), &checks) {
         return None;
     }
     if ctx.role == StopRole::Thread
@@ -444,11 +488,8 @@ pub(crate) fn maybe_auto_convert_long_reply(state: &AppState, project_id: &str, 
             return;
         }
     }
-    let is_long = match (role, v2_coord.is_some()) {
-        (StopRole::Coordinator, true) => is_long_reply_without_page_for_v2(&reply, role),
-        _ => is_long_reply_without_page(&reply, role),
-    };
-    if !is_long {
+    let checks = reply_checks_for(state, &db, project_id, session_id, role);
+    if !checks.reply_length_check || !is_long_reply_for(&reply, role, v2_coord.is_some(), &checks) {
         return;
     }
     // If this session already handled Inbox delivery during this turn (worker `item done`
@@ -586,20 +627,38 @@ fn auto_page_refusal(title: &str, html: &str) -> Option<String> {
 /// Whether `reply` is a long text wall (over a few lines, over `LONG_REPLY_CHARS` prose chars, or
 /// containing a multi-row Markdown table) with no Live page or question form attached (v1 limits).
 pub(crate) fn is_long_reply_without_page(reply: &str, role: StopRole) -> bool {
-    is_long_reply_without_page_with_limit(reply, role, LONG_REPLY_CHARS, false)
+    is_long_reply_without_page_with_limit(
+        reply,
+        role,
+        LONG_REPLY_LINES,
+        LONG_REPLY_CHARS,
+        false,
+        true,
+    )
 }
 
 /// Same as [`is_long_reply_without_page`] with Coordinator v2 defaults (`LONG_REPLY_CHARS_V2`
 /// counted over visible Markdown text with link URL targets stripped).
 pub(crate) fn is_long_reply_without_page_for_v2(reply: &str, role: StopRole) -> bool {
-    is_long_reply_without_page_with_limit(reply, role, LONG_REPLY_CHARS_V2, true)
+    is_long_reply_without_page_with_limit(
+        reply,
+        role,
+        LONG_REPLY_LINES,
+        LONG_REPLY_CHARS_V2,
+        true,
+        true,
+    )
 }
 
+/// `tables_count`: a multi-row Markdown table makes a reply long on Ghostex's own limits only;
+/// with the project's own limits (project_checks.rs) only its lines and characters count.
 fn is_long_reply_without_page_with_limit(
     reply: &str,
     role: StopRole,
+    line_limit: usize,
     char_limit: usize,
     strip_link_urls: bool,
+    tables_count: bool,
 ) -> bool {
     let lower = reply.to_ascii_lowercase();
     if lower.contains("```visual")
@@ -622,10 +681,10 @@ fn is_long_reply_without_page_with_limit(
     } else {
         trimmed.chars().count()
     };
-    if prose_line_count(trimmed) > LONG_REPLY_LINES || counted_chars > char_limit {
+    if prose_line_count(trimmed) > line_limit || counted_chars > char_limit {
         return true;
     }
-    has_markdown_table(trimmed)
+    tables_count && has_markdown_table(trimmed)
 }
 
 /// Replaces Markdown link syntax `[label](url)` with its visible `label` so raw GitHub/Live-page
