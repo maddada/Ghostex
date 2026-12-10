@@ -5153,6 +5153,11 @@ network asks no longer show a card, and a plan's "Ready to code?" is approved. D
 commands go to the supervisor first (above), and removing a whole home, system or
 project folder is still refused, and the chat goes on without it. Questions and sign-in
 still show. Use it at your own risk. Setting: `nativeNeverStopApprovals`.
+An Antigravity chat in Full permissions runs in Antigravity's own Auto mode. Commands
+Antigravity judges safe run without reaching Ghostex, so the delete check sees only what
+Antigravity asks about. A request that one of your Antigravity `PreToolUse` hooks answers
+with `force_ask`, that your Antigravity permission rules ask for, or that its Secure mode
+needs shows an Allow / Deny card with the hook's reason, as Claude's ask rules do.
 Kiro CLI runs Native too (`kiro-cli acp`): the model picker shows Kiro's own models and
 efforts, its Agent button picks the Kiro agent the chat runs (Default, Spec, Plan and the
 ones in `~/.kiro/agents`), Full permissions turns on Kiro's autopilot, and a

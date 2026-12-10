@@ -123,6 +123,22 @@ pub(crate) fn level_sync(
                 mode_id: Some(target.to_string()),
             }))
         }
+        // Full permissions runs agy's own Auto (acp/antigravity_review.rs); the other levels take
+        // the generic `session/set_mode` sync, which also brings agy back out of Auto.
+        "antigravity" if super::antigravity_review::runs_native_auto_at(family, level) => {
+            let has_auto = select_values(config_options, MODE_CONFIG_ID)
+                .is_some_and(|values| values.iter().any(|v| v == "auto"));
+            if !has_auto {
+                return Some(Err(
+                    "Antigravity doesn't offer its Auto mode, so Full permissions can't start. Update Antigravity, or pick another level.".to_string(),
+                ));
+            }
+            Some(Ok(LevelSync {
+                write: Some((MODE_CONFIG_ID.to_string(), "auto".to_string())),
+                native_auto: false,
+                mode_id: Some("auto".to_string()),
+            }))
+        }
         _ => None,
     }
 }

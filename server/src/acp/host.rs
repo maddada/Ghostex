@@ -2061,7 +2061,9 @@ fn resync_native_mode_if_drifted(
             || s.current_mode
                 .as_deref()
                 .is_some_and(is_auto_or_bypass_mode_id);
-        (expected != AcpApprovalLevel::Auto && still_in_auto).then_some(s.approval_level)
+        let auto_expected = expected == AcpApprovalLevel::Auto
+            || super::antigravity_review::runs_native_auto_at(&s.family, expected);
+        (!auto_expected && still_in_auto).then_some(s.approval_level)
     };
     if let Some(level) = target_level {
         if let Err(err) = apply_approval_level_and_sync_native_mode_locked(transport, state, level)
@@ -2667,9 +2669,17 @@ pub fn run(args: &[String]) -> i32 {
                                     &st_out.lock().unwrap_or_else(|p| p.into_inner()).family,
                                     eval_level,
                                 );
+                                let person_only = super::antigravity_review::person_only_reason(
+                                    &st_out.lock().unwrap_or_else(|p| p.into_inner()).family,
+                                    &params,
+                                );
                                 match if family_asks {
                                     PermissionDecision::AskUser {
                                         reason: Some(super::FX_HELD_BACK_ASK_REASON.to_string()),
+                                    }
+                                } else if let Some(reason) = person_only {
+                                    PermissionDecision::AskUser {
+                                        reason: Some(reason),
                                     }
                                 } else {
                                     evaluate_permission(
@@ -2872,8 +2882,12 @@ pub fn run(args: &[String]) -> i32 {
                                         let expected =
                                             s.in_flight_target_level.unwrap_or(s.approval_level);
                                         if is_auto_or_bypass_mode_id(mode_id) {
-                                            s.native_auto_active = true;
-                                            expected != AcpApprovalLevel::Auto
+                                            let full_on_auto =
+                                                super::antigravity_review::runs_native_auto_at(
+                                                    &s.family, expected,
+                                                ) && mode_id == "auto";
+                                            s.native_auto_active = !full_on_auto;
+                                            expected != AcpApprovalLevel::Auto && !full_on_auto
                                         } else {
                                             s.native_auto_active = false;
                                             false
@@ -3028,7 +3042,7 @@ pub fn run(args: &[String]) -> i32 {
     }
 
     // 1. Initialize ACP protocol.
-    let init_params = json!({
+    let mut init_params = json!({
         "protocolVersion": 1,
         "clientCapabilities": {
             "fs": { "readTextFile": false, "writeTextFile": false },
@@ -3037,6 +3051,9 @@ pub fn run(args: &[String]) -> i32 {
         },
         "clientInfo": crate::acp::client_info(),
     });
+    if let Some(meta) = super::antigravity_review::client_capabilities_meta(spec.family) {
+        init_params["clientCapabilities"]["_meta"] = meta;
+    }
     let init_result = match transport.call("initialize", init_params, ACP_RPC_TIMEOUT) {
         Ok(res) => res,
         Err(err) => {
