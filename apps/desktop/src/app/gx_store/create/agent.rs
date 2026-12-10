@@ -794,10 +794,7 @@ impl GhostexGpuiApp {
                 let response = match result {
                     Ok(response) => response,
                     Err(error) => {
-                        this.cancel_agent_launch_placeholder_for_group(
-                            Some(&remote_group_id),
-                            cx,
-                        );
+                        this.cancel_agent_launch_placeholder_for_group(Some(&remote_group_id), cx);
                         this.gx_store_create_toast(
                             "warning",
                             "Remote agent failed",

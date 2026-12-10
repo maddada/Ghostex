@@ -80,22 +80,24 @@ impl GhostexGpuiApp {
             }
         }
         if let Some(snapshot) = self.native_sidebar.snapshot.as_ref() {
-            if let Some(group) = snapshot.groups.iter().find(|group| {
-                match command["groupId"].as_str() {
-                    Some(group_id) => group.group_id == group_id,
-                    None => picker_launch && group.is_active,
-                }
-            }) {
+            if let Some(group) =
+                snapshot
+                    .groups
+                    .iter()
+                    .find(|group| match command["groupId"].as_str() {
+                        Some(group_id) => group.group_id == group_id,
+                        None => picker_launch && group.is_active,
+                    })
+            {
                 if let Some(project) =
                     ghostex_gx_core::ProjectKey::parse_sidebar_group_id(&group.group_id)
                 {
                     return Some(project);
                 }
                 if let Some(remote) = group.remote_machine_context.as_ref() {
-                    if let (Some(machine_id), Some(project_id)) = (
-                        remote["machineId"].as_str(),
-                        remote["projectId"].as_str(),
-                    ) {
+                    if let (Some(machine_id), Some(project_id)) =
+                        (remote["machineId"].as_str(), remote["projectId"].as_str())
+                    {
                         return Some(ghostex_gx_core::ProjectKey::remote(
                             machine_id.to_string(),
                             project_id.to_string(),
@@ -144,25 +146,28 @@ impl GhostexGpuiApp {
                     .pane_id_for_session(placeholder.shell_session_id)
                     .is_some()
         });
-        let (machine_id, raw_project_id, workspace_project_id, is_remote) = match project_key.machine
-        {
-            ghostex_gx_core::MachineId::Local => (
-                crate::app::gx_chat::LOCAL_MACHINE_ID.to_string(),
-                project_key.project_id.clone(),
-                project_key.project_id,
-                false,
-            ),
-            ghostex_gx_core::MachineId::Remote(machine_id) => {
-                // Only stage a remote placeholder when the tunnel is connected; otherwise the
-                // launch will toast "not connected" right away.
-                if self.gpui_remote_gxserver_request_target(&machine_id).is_none() {
-                    return;
+        let (machine_id, raw_project_id, workspace_project_id, is_remote) =
+            match project_key.machine {
+                ghostex_gx_core::MachineId::Local => (
+                    crate::app::gx_chat::LOCAL_MACHINE_ID.to_string(),
+                    project_key.project_id.clone(),
+                    project_key.project_id,
+                    false,
+                ),
+                ghostex_gx_core::MachineId::Remote(machine_id) => {
+                    // Only stage a remote placeholder when the tunnel is connected; otherwise the
+                    // launch will toast "not connected" right away.
+                    if self
+                        .gpui_remote_gxserver_request_target(&machine_id)
+                        .is_none()
+                    {
+                        return;
+                    }
+                    let workspace_id =
+                        gpui_remote_scoped_project_id(&machine_id, &project_key.project_id);
+                    (machine_id, project_key.project_id, workspace_id, true)
                 }
-                let workspace_id =
-                    gpui_remote_scoped_project_id(&machine_id, &project_key.project_id);
-                (machine_id, project_key.project_id, workspace_id, true)
-            }
-        };
+            };
         let hud_agent = self
             .native_sidebar
             .snapshot
@@ -214,7 +219,8 @@ impl GhostexGpuiApp {
         // A box session has no transcript on this computer for Chat View to read; it opens in the
         // terminal (CDXC:AgentBox in gx-core agentbox.rs).
         let box_launch = ghostex_gx_core::is_agentbox_run_location(run_location);
-        let open_in_chat = (force_chat || (interface == GpuiPreferredAgentInterface::Chat && !box_launch))
+        let open_in_chat = (force_chat
+            || (interface == GpuiPreferredAgentInterface::Chat && !box_launch))
             && icon
                 .and_then(crate::app::session_chat_surfaces::session_chat_agent_for_icon)
                 .is_some();
