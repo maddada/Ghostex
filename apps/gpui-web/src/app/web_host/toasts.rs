@@ -182,9 +182,6 @@ impl GhostexGpuiApp {
             GpuiAppToastAction::OpenCanvas => {}
             // Desktop only: the web build answers chat file links with its own toast.
             GpuiAppToastAction::OpenChatFileInCode { .. } => {}
-            // Raised only by the app's onboarding (app/onboarding_wrap_up.rs), which a page does
-            // not run.
-            GpuiAppToastAction::ChangeLook => {}
             GpuiAppToastAction::OpenAgentSettings | GpuiAppToastAction::InstallAgent { .. } => self
                 .dispatch_gpui_workspace_action_toast(
                     "info",
