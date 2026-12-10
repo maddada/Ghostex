@@ -275,7 +275,9 @@ Keys while the view has focus: J and K step through hunks, ] and [ through files
 C comments on the current hunk, V marks the file viewed, O opens it in Files and
 Esc clears the selection. The header's Commit button, the Git menu's Commit, Push
 and Create PR open this view (Commit and Push on Uncommitted only, a pull request on
-Whole branch). A chat's **Review all** and Session details' Changes card follow
+Whole branch). On a GitLab project the same buttons say MR and use the GitLab CLI
+(`glab`); a self-hosted GitLab is recognized when its address contains "gitlab" or
+when you have signed in to it with `glab auth login --hostname <host>`. A chat's **Review all** and Session details' Changes card follow
 **Open file changes in** (Settings > Files & Links > File opening,
 `fileChangesOpenTarget`): **Changes view** (the default) opens Changes scrolled to
 the card's first file, on Uncommitted only when that file has uncommitted edits and

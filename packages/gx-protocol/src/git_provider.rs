@@ -52,9 +52,8 @@ impl Serialize for GitHostProvider {
 impl<'de> Deserialize<'de> for GitHostProvider {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let value = String::deserialize(deserializer)?;
-        Self::from_wire_name(&value).ok_or_else(|| {
-            serde::de::Error::custom(format!("unknown git host provider: {value}"))
-        })
+        Self::from_wire_name(&value)
+            .ok_or_else(|| serde::de::Error::custom(format!("unknown git host provider: {value}")))
     }
 }
 
@@ -351,7 +350,11 @@ pub fn validate_github_pull_request_url(candidate: &str) -> Option<String> {
 /// (`https://<host>[:<port>]/<namespace...>/<project>/-/merge_requests/<iid>`).
 ///
 /// When `expected_host` is supplied (from the repository's `origin` remote), the URL's host must
-/// match it case-insensitively.
+/// match it case-insensitively. Without it any HTTPS host is accepted: the
+/// `/-/merge_requests/<iid>` path is GitLab's own.
+///
+/// CDXC:Git 2026-12-10 WHY:
+/// A self-hosted GitLab without "gitlab" in its host name (PR #799 comment) had its merge request links refused on clients that know no remote host, so View MR and the MR chips failed there. The path shape, not the host name, is what marks a GitLab merge request.
 pub fn validate_gitlab_merge_request_url(
     candidate: &str,
     expected_host: Option<&str>,
@@ -362,7 +365,7 @@ pub fn validate_gitlab_merge_request_url(
         if !lower_host.eq_ignore_ascii_case(expected) {
             return None;
         }
-    } else if !is_gitlab_host(&lower_host) {
+    } else if !is_valid_host(&lower_host) {
         return None;
     }
     // `<group>[/<subgroup>...]/<project>/-/merge_requests/<iid>`: at least 5 segments.
@@ -426,14 +429,12 @@ fn parse_trusted_https_url(candidate: &str) -> Option<(&str, Option<u16>, Vec<&s
     {
         return None;
     }
-    let rest = trimmed
-        .strip_prefix("https://")
-        .or_else(|| {
-            trimmed
-                .get(..8)
-                .filter(|scheme| scheme.eq_ignore_ascii_case("https://"))
-                .and_then(|_| trimmed.get(8..))
-        })?;
+    let rest = trimmed.strip_prefix("https://").or_else(|| {
+        trimmed
+            .get(..8)
+            .filter(|scheme| scheme.eq_ignore_ascii_case("https://"))
+            .and_then(|_| trimmed.get(8..))
+    })?;
     let (authority, path) = rest.split_once('/')?;
     if authority.is_empty() || authority.contains('@') {
         return None;
