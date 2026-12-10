@@ -219,7 +219,7 @@ pub(crate) fn command_icon_dropdown<V: 'static>(
     window: &mut Window,
     cx: &mut Context<V>,
 ) -> AnyElement {
-    let (app_muted, card_active, app_background) = app_tones(p);
+    let (app_muted, card_active, _) = app_tones(p);
     let list = access(page);
     list.sync_query(cx);
     let query = list.query(cx);
@@ -355,31 +355,12 @@ pub(crate) fn command_icon_dropdown<V: 'static>(
                 },
                 cx,
             );
-            // The chosen row keeps `--app-context-menu-hover-background` under the highlight.
-            if checked && position != highlight {
-                div()
-                    .rounded(px(6.0))
-                    .bg(hsla(if p.light {
-                        rgb(0xefefef)
-                    } else {
-                        rgb(0x202020)
-                    }))
-                    .child(row)
-                    .into_any_element()
-            } else {
-                row
-            }
+            row
         })
         .collect();
     let spec = SearchablePopoverSpec {
         id: SharedString::from(format!("{id}-popover")),
-        background: css_mix(card_active, 0.96, app_background),
-        border: if p.light {
-            modal_rgba(0x000000, 0.14)
-        } else {
-            modal_rgba(0xffffff, 0.12)
-        },
-        shadow: true,
+        min_width: 0.0,
         align_end: false,
         side_offset: 4.0,
         list_max_height: 288.0,

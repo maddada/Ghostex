@@ -538,6 +538,8 @@ pub async fn run_gxserver_foreground(
     crate::workspaces::config_project_follows_home_at_startup(&paths, &metadata.server_id);
     // Main Hub's project and Ghostex AI's back out of Recent Projects before the first snapshot.
     crate::chief::unpark_home_at_startup(&paths, &metadata.server_id);
+    // Ghostex's own model-list scratch folders out of the project list (external_sessions/own_folders.rs).
+    crate::external_sessions::remove_scratch_projects_at_startup(&paths, &metadata.server_id);
     // Seed last-known git origins and repository roots from SQLite before `startup_gate.open()` so
     // the very first presentation snapshot carries cross-machine project identity.
     if let Ok(db) = open_gxserver_database(&paths) {

@@ -563,24 +563,22 @@ impl ThemeTab {
                         .anchor(gpui::Anchor::TopRight)
                         .snap_to_window_with_margin(px(8.0))
                         .child(
-                            v_flex()
-                                .id(SharedString::from(format!("theme-saved-menu-{}", theme.id)))
-                                .occlude()
-                                .mt(px(4.0))
-                                .w(px(268.0))
-                                .p(px(4.0))
-                                .rounded(px(MODAL_RADIUS_CONTROL))
-                                .border_1()
-                                .border_color(hsla(p.popup_border))
-                                .bg(hsla(p.popup_background))
-                                .shadow_md()
-                                .on_mouse_down_out(cx.listener(
-                                    |page, _: &gpui::MouseDownEvent, _window, cx| {
-                                        page.user_themes.menu = None;
-                                        cx.notify();
-                                    },
-                                ))
-                                .children(items),
+                            crate::app::window::settings_modal::fields::settings_menu_panel(
+                                p,
+                                v_flex(),
+                            )
+                            .id(SharedString::from(format!("theme-saved-menu-{}", theme.id)))
+                            .occlude()
+                            .mt(px(4.0))
+                            .w(px(268.0))
+                            .p(px(4.0))
+                            .on_mouse_down_out(cx.listener(
+                                |page, _: &gpui::MouseDownEvent, _window, cx| {
+                                    page.user_themes.menu = None;
+                                    cx.notify();
+                                },
+                            ))
+                            .children(items),
                         ),
                 )
                 .with_priority(1),

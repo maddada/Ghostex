@@ -27,7 +27,53 @@ impl GhostexGpuiApp {
                 .object()
                 .clone(),
         );
+        if hud.get("projectSettingsProjects").is_none() {
+            hud["projectSettingsProjects"] = Value::Array(self.web_project_settings_projects());
+        }
         json!({ "hud": hud })
+    }
+
+    /// Settings > Projects' list from the page's own presentation: the rows the desktop builds from
+    /// `/api/listProjects` (helpers/project/project_settings.rs, which the page does not compile),
+    /// with the name, folder, icon and the project a worktree came from.
+    fn web_project_settings_projects(&self) -> Vec<Value> {
+        let Some(loaded) = self
+            .gx_store
+            .core
+            .presentation()
+            .loaded(&ghostex_gx_core::MachineId::Local)
+        else {
+            return Vec::new();
+        };
+        loaded
+            .projects()
+            .iter()
+            .filter(|project| !project.is_no_project && !project.is_home && !project.is_help_home)
+            .filter_map(|project| {
+                let path = project
+                    .path
+                    .clone()
+                    .filter(|path| !path.trim().is_empty())?;
+                let mut item = json!({
+                    "projectId": project.project_id,
+                    "name": project.title,
+                    "path": path,
+                });
+                if let Some(parent) = project
+                    .worktree
+                    .as_ref()
+                    .and_then(|worktree| worktree.get("parentProjectId"))
+                    .and_then(Value::as_str)
+                    .filter(|parent| !parent.trim().is_empty())
+                {
+                    item["worktreeParentProjectId"] = json!(parent);
+                }
+                if let Some(icon) = project.discovered_icon_data_url.as_ref() {
+                    item["iconDataUrl"] = json!(icon);
+                }
+                Some(item)
+            })
+            .collect()
     }
 
     /// Opens Settings on the page `kind` (or the `open` message) names, as the desktop's

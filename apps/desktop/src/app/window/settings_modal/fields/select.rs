@@ -7,7 +7,7 @@ use super::super::super::native_modal_kit::*;
 use super::super::catalog::SettingOption;
 use super::super::palette::{SETTINGS_FONT, SettingsPalette};
 use super::row::{CONTROL_HEIGHT, PageAction, RowSpec, setting_row, settings_icon, tooltip_text};
-use super::{FieldStates, SettingsPage, icon};
+use super::{FieldStates, SettingsPage};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnchoredPositionMode, AnyElement, App, Context, FocusHandle, InteractiveElement as _,
@@ -353,7 +353,7 @@ fn settings_select_shared<V: SettingsPage>(
                 .text_ellipsis()
                 .child(label),
         )
-        .child(settings_icon(icon::SELECTOR, 16.0, p.muted).flex_shrink_0());
+        .child(settings_icon(super::SELECT_CHEVRON, 16.0, p.muted).flex_shrink_0());
     let wrapper = div()
         .flex_shrink_0()
         .when_some(width, |this, width| this.w(px(width)))
@@ -467,22 +467,21 @@ fn settings_select_shared<V: SettingsPage>(
         let selected_offset = selected.unwrap_or(0) as f32 * POPUP_ROW_HEIGHT;
         (
             bounds.origin.x,
-            bounds.origin.y - px(6.0) - px(selected_offset),
+            bounds.origin.y - px(7.0) - px(selected_offset),
         )
     };
     let max_height = (window.viewport_size().height - px(16.0)).max(px(0.0));
-    let popup = v_flex()
+    let list = v_flex()
+        .id(SharedString::from(format!("{id}-popup-list")))
+        .w_full()
+        .max_h(max_height - px(2.0))
+        .overflow_y_scroll()
+        .p(px(6.0));
+    let popup = super::settings_menu_panel(&p, div())
         .id(SharedString::from(format!("{id}-popup")))
         .occlude()
         .w(popup_width)
         .max_h(max_height)
-        .overflow_y_scroll()
-        .p(px(4.0))
-        .rounded(px(MODAL_RADIUS_CONTROL))
-        .border_1()
-        .border_color(hsla(p.popup_border))
-        .bg(hsla(p.popup_background))
-        .shadow_md()
         .font_family(SETTINGS_FONT)
         .on_mouse_down_out(
             cx.listener(move |page, event: &MouseDownEvent, _window, cx| {
@@ -492,8 +491,7 @@ fn settings_select_shared<V: SettingsPage>(
                 close_select(page, cx);
             }),
         )
-        .children(rows)
-        .when_some(footer, |this, footer| {
+        .child(list.children(rows).when_some(footer, |this, footer| {
             this.child(
                 div()
                     .w_full()
@@ -506,7 +504,7 @@ fn settings_select_shared<V: SettingsPage>(
                     .text_color(hsla(p.muted))
                     .child(footer),
             )
-        });
+        }));
     wrapper
         .child(
             deferred(

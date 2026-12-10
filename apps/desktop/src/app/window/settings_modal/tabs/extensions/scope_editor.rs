@@ -671,7 +671,7 @@ impl ExtensionsTab {
                         "Add…"
                     }),
             )
-            .child(settings_icon(icon::SELECTOR, 14.0, p.muted).flex_shrink_0());
+            .child(settings_icon(icon::CHEVRON_DOWN, 14.0, p.muted).flex_shrink_0());
         let hover_border = p.foreground_alpha(0.22);
         let ring = p.ring;
         let field = h_flex()

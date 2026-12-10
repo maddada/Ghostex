@@ -63,11 +63,32 @@ const DEFAULT_GHOSTEX_ACCENT: u32 = 0x86d3f8;
 impl SettingsPalette {
     pub(crate) fn resolve(modal: &ModalPalette) -> Self {
         let palette = Self::derive(modal).with_theme_roles();
-        if crate::app::helpers::art_window_glass_ready() {
+        let palette = if crate::app::helpers::art_window_glass_ready() {
             palette.over_artwork()
         } else {
             palette
-        }
+        };
+        palette.with_sidebar_menu_popups()
+    }
+
+    /// CDXC:Settings 2026-12-10 DECISION:
+    /// User picked "Sidebar menu surface" on the Settings dropdowns page (Q1226): every dropdown, picker and ⋯ menu in Settings takes the sidebar's right-click menu colours (its fill with the Menus theme role, its hairline, its 4% hover wash, the wash twice on the chosen row), drawn solid, with the blurred artwork under it on an art theme (`fields::menu_surface`). Supersedes the lifted grey at 96% (`lifted_menu_fill`) that read too bright on dark themes and let the labels behind show through.
+    fn with_sidebar_menu_popups(mut self) -> Self {
+        use crate::app::helpers::{
+            titlebar_popup_menu_background, titlebar_popup_menu_border_color,
+            titlebar_popup_menu_foreground, titlebar_popup_menu_hover_color,
+        };
+        let fill = Rgba::from(titlebar_popup_menu_background());
+        let hover = Rgba::from(titlebar_popup_menu_hover_color());
+        self.popup_background = Rgba { a: 1.0, ..fill };
+        self.popup_border = Rgba::from(titlebar_popup_menu_border_color());
+        self.popup_hover = hover;
+        self.popup_selected = Rgba {
+            a: (hover.a * 2.0).min(1.0),
+            ..hover
+        };
+        self.popup_selected_foreground = Rgba::from(titlebar_popup_menu_foreground());
+        self
     }
 
     /// The frosted glass a window drawn in this palette puts first in its root (`relative`), under

@@ -14,7 +14,7 @@ use super::{SettingsPage, icon};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnchoredPositionMode, AnyElement, AppContext as _, Bounds, ClickEvent, Context, Entity,
-    Focusable as _, FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, MouseDownEvent,
+    FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, MouseDownEvent,
     ParentElement as _, Pixels, ScrollHandle, ScrollStrategy, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, UniformListScrollHandle, Window,
     anchored, deferred, div, point, px,
@@ -157,15 +157,6 @@ pub(crate) fn close_dropdown<V: 'static>(
     }
 }
 
-/// `--ghostex-tooltip-border`: the popup edge and the filter divider.
-fn popup_border(p: &SettingsPalette) -> gpui::Rgba {
-    if p.light {
-        modal_rgba(0x000000, 0.14)
-    } else {
-        modal_rgba(0xffffff, 0.12)
-    }
-}
-
 /// The dropdown, drawn above the page while `state` is open. `rows` are the rows the caller's
 /// filter kept; `on_choose` gets the index of the chosen one; `keep_open` leaves the dropdown
 /// open after a choice (the multi-select).
@@ -225,7 +216,7 @@ fn searchable_dropdown_shared<V: 'static>(
 ) -> Option<AnyElement> {
     let p = *p;
     let highlight = state.highlight;
-    let row_highlight = rgba_of(p.foreground, 0.08);
+    let row_highlight = p.popup_hover;
     let mut list: Vec<AnyElement> = Vec::new();
     let mut last_group: Option<SharedString> = None;
     for (index, row) in rows.iter().enumerate() {
@@ -372,7 +363,12 @@ pub(crate) fn searchable_dropdown_shell<V: 'static>(
     let room_above = trigger.origin.y - px(6.0) - px(8.0);
     // The popup's own height before any cap: search field, the list (at most 288px), footer.
     let list_height = (8.0 + count as f32 * 32.0).min(288.0);
-    let natural = px(49.0 + list_height + if footer.is_some() { 29.0 } else { 0.0 });
+    let search_height = if super::menu_shows_search(count) {
+        41.0
+    } else {
+        0.0
+    };
+    let natural = px(search_height + list_height + if footer.is_some() { 29.0 } else { 0.0 });
     let needed = state
         .max_height
         .map(px)
@@ -384,27 +380,8 @@ pub(crate) fn searchable_dropdown_shell<V: 'static>(
     } else {
         point(left, trigger.origin.y + trigger.size.height + px(6.0))
     };
-    let border = popup_border(&p);
-    // Under dark glass the menu is the palette's lifted popup surface, not the near-black theme
-    // chrome (CDXC:Settings 2026-11-06 in palette.rs).
-    let menu_background = if p.glass && !p.light {
-        p.popup_background
-    } else {
-        p.modal.solid_surface
-    };
-    let (input_border, input_background) = if p.light {
-        (
-            modal_rgba(0x000000, 0.16),
-            css_mix(gpui::rgb(0x000000), 0.16 * 0.3, menu_background),
-        )
-    } else {
-        (
-            modal_rgba(0xffffff, 0.15),
-            css_mix(gpui::rgb(0xffffff), 0.15 * 0.3, menu_background),
-        )
-    };
-    let ring = gpui::rgb(0x737373);
-    let filter_focused = filter.read(cx).focus_handle(cx).is_focused(window);
+    let border = p.popup_border;
+    // The search line sits on the menu itself, as the sidebar menu's does: no box, a rule under it.
     let query_empty = filter.read(cx).value().is_empty();
     let clear_filter = filter.clone();
     let filter_group = h_flex()
@@ -414,13 +391,6 @@ pub(crate) fn searchable_dropdown_shell<V: 'static>(
         .pr(px(12.0))
         .gap(px(8.0))
         .items_center()
-        .rounded(px(6.0))
-        .border_1()
-        .border_color(hsla(if filter_focused { ring } else { input_border }))
-        .bg(hsla(input_background))
-        .when(filter_focused, |this| {
-            this.shadow(crate::app::window::native_modal_kit::ui_focus_ring(ring))
-        })
         .child(
             div().flex_1().min_w_0().child(
                 Input::new(&filter)
@@ -456,7 +426,10 @@ pub(crate) fn searchable_dropdown_shell<V: 'static>(
                 .into_any_element()
         });
     let key_choose = on_choose.clone();
-    let mut popup = v_flex()
+    // A short list opens without its search line (CDXC:Settings 2026-12-10 in menu_surface.rs);
+    // the field stays focused out of sight, so typing still filters and brings the line back.
+    let show_search = !query_empty || super::menu_shows_search(count);
+    let mut popup = super::settings_menu_panel(&p, v_flex())
         .id(id.clone())
         .occlude()
         .w(width)
@@ -469,19 +442,8 @@ pub(crate) fn searchable_dropdown_shell<V: 'static>(
                 .max(px(0.0)),
         )
         .overflow_hidden()
-        .rounded(px(MODAL_RADIUS_CONTROL))
-        .border_1()
-        .border_color(hsla(border))
-        .bg(hsla(menu_background))
         .font_family(MODAL_UI_FONT)
         .text_color(hsla(p.foreground))
-        .shadow(vec![gpui::BoxShadow {
-            color: hsla(modal_rgba(0x000000, 0.35)),
-            offset: point(px(0.0), px(12.0)),
-            blur_radius: px(28.0),
-            spread_radius: px(0.0),
-            inset: false,
-        }])
         .on_key_down(cx.listener(move |page, event: &KeyDownEvent, window, cx| {
             let key = event.keystroke.key.as_str();
             let dropdown = get_state(page);
@@ -529,9 +491,13 @@ pub(crate) fn searchable_dropdown_shell<V: 'static>(
             div()
                 .w_full()
                 .flex_shrink_0()
-                .p(px(8.0))
-                .border_b_1()
-                .border_color(hsla(border))
+                .when(show_search, |this| {
+                    this.px(px(6.0))
+                        .py(px(4.0))
+                        .border_b_1()
+                        .border_color(hsla(border))
+                })
+                .when(!show_search, |this| this.h(px(0.0)).overflow_hidden())
                 .child(filter_group),
         );
     match body {

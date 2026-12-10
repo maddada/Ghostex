@@ -395,16 +395,11 @@ impl AgentsTab {
                 ))
                 .snap_to_window_with_margin(px(8.0))
                 .child(
-                    v_flex()
+                    crate::app::window::settings_modal::fields::settings_menu_panel(p, v_flex())
                         .id("agents-hooks-menu")
                         .occlude()
                         .w(px(176.0))
                         .p(px(4.0))
-                        .rounded(px(MODAL_RADIUS_CONTROL))
-                        .border_1()
-                        .border_color(hsla(p.popup_border))
-                        .bg(hsla(p.popup_background))
-                        .shadow_md()
                         .font_family(MODAL_UI_FONT)
                         .on_mouse_down_out(cx.listener(
                             move |page, event: &MouseDownEvent, _window, cx| {

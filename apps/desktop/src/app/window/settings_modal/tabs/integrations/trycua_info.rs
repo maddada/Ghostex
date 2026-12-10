@@ -87,18 +87,13 @@ impl IntegrationsTab {
                 ))
                 .snap_to_window_with_margin(px(8.0))
                 .child(
-                    v_flex()
+                    crate::app::window::settings_modal::fields::settings_menu_panel(p, v_flex())
                         .id("integrations-trycua-info-popup")
                         .occlude()
                         .w(px(340.0))
                         .px(px(14.0))
                         .py(px(12.0))
                         .gap(px(8.0))
-                        .rounded(px(MODAL_RADIUS_CONTROL))
-                        .border_1()
-                        .border_color(hsla(p.popup_border))
-                        .bg(hsla(p.popup_background))
-                        .shadow_md()
                         .font_family(MODAL_UI_FONT)
                         .on_mouse_down_out(cx.listener(
                             move |page, event: &MouseDownEvent, _window, cx| {

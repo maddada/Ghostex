@@ -1169,7 +1169,7 @@ impl Render for ModelPickerField {
                     .text_ellipsis()
                     .child(label),
             )
-            .child(settings_icon(icon::SELECTOR, 16.0, p.muted).flex_shrink_0());
+            .child(settings_icon(icon::CHEVRON_DOWN, 16.0, p.muted).flex_shrink_0());
         let popover = open
             .then(|| self.trigger.get())
             .flatten()

@@ -16,7 +16,7 @@ use gpui::prelude::FluentBuilder as _;
 use gpui::{
     Anchor, AnyElement, AppContext as _, Bounds, ClickEvent, Context, Entity, FocusHandle,
     FontWeight, InteractiveElement as _, IntoElement, KeyDownEvent, MouseDownEvent,
-    ParentElement as _, Pixels, Rgba, ScrollHandle, SharedString, StatefulInteractiveElement as _,
+    ParentElement as _, Pixels, ScrollHandle, SharedString, StatefulInteractiveElement as _,
     Styled as _, Subscription, Window, anchored, deferred, div, point, px,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
@@ -28,7 +28,7 @@ const ICON_SEARCH: &str = "modals/settings/search.svg";
 const ICON_CLEAR: &str = "modals/settings/x.svg";
 const ICON_CHECK: &str = "modals/settings/check.svg";
 /// The search row: 8px padding around the 32px group, and its hairline.
-const SEARCH_BLOCK_HEIGHT: f32 = 8.0 + 32.0 + 8.0 + 1.0;
+const SEARCH_BLOCK_HEIGHT: f32 = 40.0;
 /// Base UI's collision padding.
 const WINDOW_MARGIN: f32 = 5.0;
 
@@ -234,10 +234,8 @@ pub(crate) fn filter_by_score(values: &[String], query: &str) -> Vec<usize> {
 /// The popover's surface and geometry.
 pub(crate) struct SearchablePopoverSpec {
     pub(crate) id: SharedString,
-    pub(crate) background: Rgba,
-    pub(crate) border: Rgba,
-    /// `.searchable-dropdown`'s `0 12px 28px rgba(0, 0, 0, 0.35)`.
-    pub(crate) shadow: bool,
+    /// The popover's narrowest width; it is otherwise as wide as its trigger.
+    pub(crate) min_width: f32,
     /// Right edges aligned (`align='end'`) instead of left edges.
     pub(crate) align_end: bool,
     /// `sideOffset`.
@@ -254,106 +252,71 @@ pub(crate) struct SearchablePopoverSpec {
     pub(crate) row_height: f32,
 }
 
-/// `--input` and the command input group's fill.
-fn input_colors(p: &SettingsPalette) -> (Rgba, Rgba, Rgba) {
-    let border = if p.light {
-        modal_rgba(0x000000, 0.16)
-    } else {
-        modal_rgba(0xffffff, 0.15)
-    };
-    let fill = rgba_of(border, border.a * 0.30);
-    let focused = if p.light {
-        modal_rgba(0x000000, 0.16)
-    } else {
-        gpui::rgb(0x737373)
-    };
-    (border, fill, focused)
-}
-
-/// The popover's search row (`CommandInput` with its clear button).
+/// The popover's search line (`CommandInput` with its clear button), drawn on the menu itself as
+/// the sidebar menu's search is: the search icon, the field, a rule under it, no box. `show` false
+/// keeps the field mounted (and focused) at no height, so typing still filters and brings it back
+/// (CDXC:Settings 2026-12-10 in menu_surface.rs).
 fn search_row<V: 'static>(
     p: &SettingsPalette,
     id: &SharedString,
     list: &SearchableList,
-    window: &Window,
+    show: bool,
     cx: &mut Context<V>,
     on_clear: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
 ) -> AnyElement {
     let has_query = !list.query(cx).is_empty();
-    let (input_border, input_fill, focused_border) = input_colors(p);
-    let row_border = if p.light {
-        modal_rgba(0x000000, 0.14)
-    } else {
-        modal_rgba(0xffffff, 0.12)
-    };
-    let focused = list.search.read(cx).focus_handle(cx).is_focused(window);
     let muted = p.muted;
     let foreground = p.foreground;
-    div()
+    h_flex()
         .w_full()
-        .p(px(8.0))
-        .border_b_1()
-        .border_color(hsla(row_border))
+        .flex_shrink_0()
+        .when(show, |this| {
+            this.h(px(SEARCH_BLOCK_HEIGHT))
+                .pl(px(14.0))
+                .pr(px(8.0))
+                .gap(px(8.0))
+                .border_b_1()
+                .border_color(hsla(p.popup_border))
+        })
+        .when(!show, |this| this.h(px(0.0)).overflow_hidden())
+        .items_center()
         .child(
-            h_flex()
-                .w_full()
-                .h(px(32.0))
-                .items_center()
-                .rounded(px(6.0))
-                .border_1()
-                .border_color(hsla(if focused {
-                    focused_border
-                } else {
-                    input_border
-                }))
-                .when(focused, |this| {
-                    this.shadow(crate::app::window::native_modal_kit::ui_focus_ring(
-                        focused_border,
-                    ))
-                })
-                .bg(hsla(input_fill))
-                .child(
-                    div().flex_1().min_w_0().pl(px(10.0)).child(
-                        Input::new(&list.search)
-                            .with_size(ComponentSize::Small)
-                            .appearance(false)
-                            .bordered(false)
-                            .focus_bordered(false)
-                            .w_full()
-                            .px(px(0.0))
-                            .py(px(0.0))
-                            .text_size(px(13.0))
-                            .text_color(hsla(p.foreground)),
-                    ),
-                )
-                .child(
-                    h_flex()
-                        .flex_shrink_0()
-                        .items_center()
-                        .pr(px(if has_query { 8.0 } else { 12.0 }))
-                        .child(if has_query {
-                            div()
-                                .id(SharedString::from(format!("{id}-clear")))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .size(px(24.0))
-                                .cursor_pointer()
-                                .text_color(hsla(muted))
-                                .hover(move |this| this.text_color(hsla(foreground)))
-                                .on_click(cx.listener(move |page, _: &ClickEvent, window, cx| {
-                                    on_clear(page, window, cx);
-                                }))
-                                .child(modal_icon(ICON_CLEAR, 16.0, muted))
-                                .into_any_element()
-                        } else {
-                            div()
-                                .opacity(0.5)
-                                .child(modal_icon(ICON_SEARCH, 16.0, muted))
-                                .into_any_element()
-                        }),
-                ),
+            div()
+                .flex_shrink_0()
+                .child(modal_icon(ICON_SEARCH, 15.0, muted)),
         )
+        .child(
+            div().flex_1().min_w_0().child(
+                Input::new(&list.search)
+                    .with_size(ComponentSize::Small)
+                    .appearance(false)
+                    .bordered(false)
+                    .focus_bordered(false)
+                    .w_full()
+                    .px(px(0.0))
+                    .py(px(0.0))
+                    .text_size(px(13.0))
+                    .text_color(hsla(p.foreground)),
+            ),
+        )
+        .when(has_query, |this| {
+            this.child(
+                div()
+                    .id(SharedString::from(format!("{id}-clear")))
+                    .flex()
+                    .flex_shrink_0()
+                    .items_center()
+                    .justify_center()
+                    .size(px(24.0))
+                    .cursor_pointer()
+                    .text_color(hsla(muted))
+                    .hover(move |this| this.text_color(hsla(foreground)))
+                    .on_click(cx.listener(move |page, _: &ClickEvent, window, cx| {
+                        on_clear(page, window, cx);
+                    }))
+                    .child(modal_icon(ICON_CLEAR, 16.0, muted)),
+            )
+        })
         .into_any_element()
 }
 
@@ -372,7 +335,8 @@ pub(crate) fn searchable_row<V: 'static>(
     on_click: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
     cx: &mut Context<V>,
 ) -> AnyElement {
-    let fill = hsla(p.foreground_alpha(0.08));
+    let fill = hsla(p.popup_hover);
+    let chosen = hsla(p.popup_selected);
     h_flex()
         .id(id)
         .w_full()
@@ -386,7 +350,8 @@ pub(crate) fn searchable_row<V: 'static>(
         .line_height(px(20.0))
         .text_color(hsla(p.foreground))
         .cursor_default()
-        .when(highlighted, |this| this.bg(fill))
+        .when(checked, |this| this.bg(chosen))
+        .when(highlighted && !checked, |this| this.bg(fill))
         .hover(move |this| this.bg(fill))
         .on_click(cx.listener(move |page, _: &ClickEvent, window, cx| {
             on_click(page, window, cx);
@@ -422,6 +387,12 @@ pub(crate) fn searchable_popover<V: 'static>(
     }
     let trigger = list.trigger.get()?;
     let viewport = window.viewport_size();
+    let show_search = !list.query(cx).is_empty() || super::menu_shows_search(rows.len());
+    let search_height = if show_search {
+        SEARCH_BLOCK_HEIGHT
+    } else {
+        0.0
+    };
     let heading_height = if spec.heading.is_some() { 32.0 } else { 0.0 };
     let empty_height = if spec.empty_compact {
         10.0 + 17.4 + 10.0
@@ -431,10 +402,10 @@ pub(crate) fn searchable_popover<V: 'static>(
     let list_natural = if rows.is_empty() {
         empty_height + 8.0
     } else {
-        heading_height + rows.len() as f32 * spec.row_height + 8.0
+        heading_height + rows.len() as f32 * spec.row_height + 12.0
     };
     // CDXC:Settings 2026-12-06 WHY: the popover's height is the list capped at its max height; comparing the uncapped height of every row (60 icons, about 1,900px) with the room below sent every dropdown in the lower half of the window upward although it fit below.
-    let natural = SEARCH_BLOCK_HEIGHT + list_natural.min(spec.list_max_height) + 2.0;
+    let natural = search_height + list_natural.min(spec.list_max_height) + 2.0;
     let below = f32::from(viewport.height)
         - f32::from(trigger.origin.y + trigger.size.height)
         - spec.side_offset
@@ -447,7 +418,7 @@ pub(crate) fn searchable_popover<V: 'static>(
     };
     let list_height = list_natural
         .min(spec.list_max_height)
-        .min((available - SEARCH_BLOCK_HEIGHT - 2.0).max(spec.row_height));
+        .min((available - search_height - 2.0).max(spec.row_height));
     let empty_color = css_mix(p.muted, 0.88, p.foreground);
     let body = if rows.is_empty() && spec.empty_compact {
         div()
@@ -472,7 +443,7 @@ pub(crate) fn searchable_popover<V: 'static>(
     } else {
         if let Some(row) = list.reveal_row.take() {
             // CDXC:Settings 2026-12-06 WHY: the offset is set from the rows' known heights because `ScrollHandle::scroll_to_item` measures against the list's bounds from its previous paint, which a list that just opened does not have yet, so the chosen row stayed out of sight.
-            let row_middle = heading_height + 4.0 + (row as f32 + 0.5) * spec.row_height;
+            let row_middle = heading_height + 6.0 + (row as f32 + 0.5) * spec.row_height;
             let offset = (row_middle - list_height / 2.0)
                 .min(list_natural - list_height)
                 .max(0.0);
@@ -482,7 +453,7 @@ pub(crate) fn searchable_popover<V: 'static>(
             .id(SharedString::from(format!("{}-list", spec.id)))
             .w_full()
             .max_h(px(list_height))
-            .p(px(4.0))
+            .p(px(6.0))
             .overflow_y_scroll()
             .track_scroll(&list.scroll)
             .children(spec.heading.clone().map(|heading| {
@@ -500,7 +471,7 @@ pub(crate) fn searchable_popover<V: 'static>(
             .into_any_element()
     };
     let id = spec.id.clone();
-    let search = search_row(p, &id, list, window, cx, on_clear);
+    let search = search_row(p, &id, list, show_search, cx, on_clear);
     let trigger_bounds = trigger;
     let x = if spec.align_end {
         trigger.origin.x + trigger.size.width
@@ -526,24 +497,11 @@ pub(crate) fn searchable_popover<V: 'static>(
             },
         )
     };
-    let panel = v_flex()
+    let panel = super::settings_menu_panel(p, v_flex())
         .id(id)
         .occlude()
-        .w(trigger.size.width)
+        .w(trigger.size.width.max(px(spec.min_width)))
         .overflow_hidden()
-        .rounded(px(8.0))
-        .border_1()
-        .border_color(hsla(spec.border))
-        .bg(hsla(spec.background))
-        .when(spec.shadow, |this| {
-            this.shadow(vec![gpui::BoxShadow {
-                color: hsla(modal_rgba(0x000000, 0.35)),
-                offset: point(px(0.0), px(12.0)),
-                blur_radius: px(28.0),
-                spread_radius: px(0.0),
-                inset: false,
-            }])
-        })
         .font_family(MODAL_UI_FONT)
         .on_mouse_down_out(
             cx.listener(move |page, event: &MouseDownEvent, window, cx| {

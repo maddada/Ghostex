@@ -276,6 +276,8 @@ pub(crate) struct ProjectsTab {
     cloud_box: cloud_box::ProjectCloudBoxState,
     /// Whether the Global settings fold is open (regions.rs); it starts closed.
     global_open: bool,
+    /// The projects whose every worktree the picker lists, after "N more" (picker.rs).
+    pub(crate) expanded_worktrees: std::collections::HashSet<String>,
 }
 
 impl ProjectsTab {
@@ -285,7 +287,7 @@ impl ProjectsTab {
         cx: &mut Context<Self>,
     ) -> Self {
         cx.observe(&store, |_, _, cx| cx.notify()).detach();
-        let picker = SearchableList::new("Search project paths", window, cx).with_heading();
+        let picker = SearchableList::new("Search projects", window, cx);
         // The opening window's project (or the one the opener named); the first project when the
         // page does not list it.
         let selected_project_id = store
@@ -308,6 +310,7 @@ impl ProjectsTab {
             work: work_mode::ProjectWorkModeState::default(),
             cloud_box: Default::default(),
             global_open: false,
+            expanded_worktrees: Default::default(),
         }
     }
 

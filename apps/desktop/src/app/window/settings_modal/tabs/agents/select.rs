@@ -16,7 +16,6 @@ use super::super::super::palette::SettingsPalette;
 use super::AgentsTab;
 use super::icons;
 use super::logos::agent_icon;
-use gpui::Focusable as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnchoredPositionMode, AnyElement, AppContext as _, Bounds, ClickEvent, Context, Entity,
@@ -340,18 +339,7 @@ impl AgentsTab {
                     }))
             })
             .child(label_content)
-            .child(
-                settings_icon(
-                    if searchable {
-                        icons::CHEVRON_DOWN
-                    } else {
-                        icons::SELECTOR
-                    },
-                    16.0,
-                    p.muted,
-                )
-                .flex_shrink_0(),
-            );
+            .child(settings_icon(icons::CHEVRON_DOWN, 16.0, p.muted).flex_shrink_0());
         let wrapper = div()
             .flex_shrink_0()
             .when_some(width, |this, width| this.w(px(width)))
@@ -463,18 +451,11 @@ impl AgentsTab {
                 .position(point(bounds.origin.x, top.max(px(8.0))))
                 .snap_to_window_with_margin(px(8.0))
                 .child(
-                    v_flex()
+                    crate::app::window::settings_modal::fields::settings_menu_panel(p, div())
                         .id(SharedString::from(format!("{id}-popup")))
                         .occlude()
                         .w(bounds.size.width)
                         .max_h(max_height)
-                        .overflow_y_scroll()
-                        .p(px(4.0))
-                        .rounded(px(MODAL_RADIUS_CONTROL))
-                        .border_1()
-                        .border_color(hsla(p.popup_border))
-                        .bg(hsla(p.popup_background))
-                        .shadow_md()
                         .font_family(MODAL_UI_FONT)
                         .on_mouse_down_out(cx.listener(
                             move |page, event: &MouseDownEvent, window, cx| {
@@ -484,7 +465,15 @@ impl AgentsTab {
                                 page.close_dropdown(&close_id, window, cx);
                             },
                         ))
-                        .children(rows),
+                        .child(
+                            v_flex()
+                                .id(SharedString::from(format!("{id}-popup-list")))
+                                .w_full()
+                                .max_h(max_height - px(2.0))
+                                .overflow_y_scroll()
+                                .p(px(4.0))
+                                .children(rows),
+                        ),
                 ),
         )
         .with_priority(1)
@@ -503,16 +492,12 @@ impl AgentsTab {
         search: Option<Entity<InputState>>,
         bounds: Bounds<Pixels>,
         on_change: ChangeHandler,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = *p;
-        let divider = if p.light {
-            modal_rgba(0x000000, 0.12)
-        } else {
-            modal_rgba(0xffffff, 0.12)
-        };
-        let hover_fill = p.foreground_alpha(0.08);
+        let divider = p.popup_border;
+        let hover_fill = p.popup_hover;
         let rows: Vec<_> = visible
             .iter()
             .enumerate()
@@ -580,24 +565,23 @@ impl AgentsTab {
         let has_query = search
             .as_ref()
             .is_some_and(|search| !search.read(cx).value().is_empty());
-        let input_focused = search
-            .as_ref()
-            .is_some_and(|search| search.read(cx).focus_handle(cx).is_focused(window));
+        // The search line sits on the menu as the sidebar menu's does (icon, field, a rule under
+        // it, no box), and a short list hides it while the field keeps focus, so typing still
+        // filters (CDXC:Settings 2026-12-10 in fields/menu_surface.rs).
+        let show_search = has_query
+            || crate::app::window::settings_modal::fields::menu_shows_search(options.len());
         let clear_input = search.clone();
         let search_field = search.as_ref().map(|search| {
             h_flex()
                 .w_full()
-                .h(px(32.0))
+                .h(px(40.0))
+                .pl(px(14.0))
+                .pr(px(8.0))
+                .gap(px(8.0))
                 .items_center()
-                .rounded(px(6.0))
-                .border_1()
-                .border_color(hsla(if input_focused { p.ring } else { p.hairline }))
-                .when(input_focused, |this| {
-                    this.shadow(crate::app::window::native_modal_kit::ui_focus_ring(p.ring))
-                })
-                .bg(hsla(p.foreground_alpha(0.045)))
+                .child(settings_icon(icons::SEARCH, 15.0, p.muted).flex_shrink_0())
                 .child(
-                    div().flex_1().min_w_0().pl(px(10.0)).pr(px(6.0)).child(
+                    div().flex_1().min_w_0().child(
                         Input::new(search)
                             .with_size(ComponentSize::Small)
                             .appearance(false)
@@ -610,36 +594,27 @@ impl AgentsTab {
                             .text_color(hsla(p.foreground)),
                     ),
                 )
-                .child(
-                    div()
-                        .id(SharedString::from(format!("{id}-search-addon")))
-                        .flex_shrink_0()
-                        .size(px(24.0))
-                        .mr(px(4.0))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .when(has_query, |this| {
-                            this.cursor_pointer().on_click(cx.listener(
-                                move |_, _: &ClickEvent, window, cx| {
-                                    if let Some(input) = clear_input.clone() {
-                                        input.update(cx, |input, cx| {
-                                            input.set_value("", window, cx);
-                                            input.focus(window, cx);
-                                        });
-                                    }
-                                },
-                            ))
-                        })
-                        .child(if has_query {
-                            settings_icon(icons::X, 16.0, p.muted).into_any_element()
-                        } else {
-                            div()
-                                .opacity(0.5)
-                                .child(settings_icon(icons::SEARCH, 16.0, p.muted))
-                                .into_any_element()
-                        }),
-                )
+                .when(has_query, |this| {
+                    this.child(
+                        div()
+                            .id(SharedString::from(format!("{id}-search-addon")))
+                            .flex_shrink_0()
+                            .size(px(24.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |_, _: &ClickEvent, window, cx| {
+                                if let Some(input) = clear_input.clone() {
+                                    input.update(cx, |input, cx| {
+                                        input.set_value("", window, cx);
+                                        input.focus(window, cx);
+                                    });
+                                }
+                            }))
+                            .child(settings_icon(icons::X, 16.0, p.muted)),
+                    )
+                })
         });
         let list: AnyElement = if visible.is_empty() {
             div()
@@ -676,22 +651,11 @@ impl AgentsTab {
                 ))
                 .snap_to_window_with_margin(px(8.0))
                 .child(
-                    v_flex()
+                    crate::app::window::settings_modal::fields::settings_menu_panel(p, v_flex())
                         .id(SharedString::from(format!("{id}-popup")))
                         .occlude()
                         .w(bounds.size.width)
                         .overflow_hidden()
-                        .rounded(px(8.0))
-                        .border_1()
-                        .border_color(hsla(p.popup_border))
-                        .bg(hsla(p.popup_background))
-                        .shadow(vec![gpui::BoxShadow {
-                            color: gpui::hsla(0.0, 0.0, 0.0, 0.35),
-                            offset: point(px(0.0), px(12.0)),
-                            blur_radius: px(28.0),
-                            spread_radius: px(0.0),
-                            inset: false,
-                        }])
                         .font_family(MODAL_UI_FONT)
                         .text_color(hsla(p.foreground))
                         .on_mouse_down_out(cx.listener(
@@ -746,9 +710,10 @@ impl AgentsTab {
                             div()
                                 .w_full()
                                 .flex_shrink_0()
-                                .p(px(8.0))
-                                .border_b_1()
-                                .border_color(hsla(divider))
+                                .when(show_search, |this| {
+                                    this.border_b_1().border_color(hsla(divider))
+                                })
+                                .when(!show_search, |this| this.h(px(0.0)).overflow_hidden())
                                 .child(field)
                         }))
                         .child(list),

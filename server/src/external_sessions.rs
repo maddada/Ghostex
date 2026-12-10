@@ -23,6 +23,8 @@ static SCANNED: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
 mod hermes;
 pub(crate) use hermes::HERMES_INJECTED_PREFIXES;
 mod opencode;
+mod own_folders;
+pub(crate) use own_folders::remove_scratch_projects_at_startup;
 mod scan_cache;
 use scan_cache::ScanCache;
 #[cfg(test)]
@@ -169,6 +171,12 @@ pub(crate) fn discover(
         // Not while its folder moves: the conversation is looked at again on a later pass (risk 6
         // of docs/2026-11-19/project-move-folder/PLAN.md).
         if !is_hermes && crate::project_folder_move::path_is_moving(&conversation.cwd) {
+            continue;
+        }
+        if !is_hermes
+            && !projects.contains_key(&project_key)
+            && own_folders::is_ghostex_own_folder(&cwd, paths)
+        {
             continue;
         }
         let inserted = transaction.execute("INSERT OR IGNORE INTO external_session_receipts (agent, conversationId) VALUES (?1, ?2)", (&conversation.agent, &conversation.id)).map_err(error)?;

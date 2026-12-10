@@ -910,16 +910,11 @@ fn icon_picker_popover<V: SettingsPage>(
             .children(rows)
             .into_any_element()
     };
-    let popup = v_flex()
+    let popup = crate::app::window::settings_modal::fields::settings_menu_panel(p, v_flex())
         .id("tag-icon-picker")
         .occlude()
         .w(px(240.0))
         .overflow_hidden()
-        .rounded(px(8.0))
-        .border_1()
-        .border_color(hsla(p.popup_border))
-        .bg(hsla(p.popup_background))
-        .shadow_lg()
         .font_family(SETTINGS_FONT)
         .on_mouse_down_out(
             cx.listener(move |page: &mut V, event: &MouseDownEvent, _window, cx| {
