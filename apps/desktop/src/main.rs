@@ -190,6 +190,14 @@ pub(crate) use crate::app::core::*;
 // The per-view scope keys are read from workarea.rs and the titlebar modules.
 pub(crate) use crate::app::view_scopes::*;
 
+/// Starts one of the startup's background jobs on a thread of its own; when no thread can start,
+/// the job is skipped and the reason logged, and the app opens anyway.
+fn spawn_startup_thread(name: &str, job: impl FnOnce() + Send + 'static) {
+    if let Err(error) = thread::Builder::new().name(name.to_string()).spawn(job) {
+        eprintln!("Ghostex could not start its {name} thread: {error}");
+    }
+}
+
 /// CDXC:ServerDaemon 2026-11-16 WHY: macOS opens the app with a soft limit of 256 open files, and
 /// the app holds about 200 of them once its windows, CEF and terminals are up. Every launch logged
 /// hundreds of "gxserver is not reachable" in one millisecond with gxserver up and answering
@@ -199,14 +207,6 @@ pub(crate) use crate::app::view_scopes::*;
 /// the hard limit, at most 8,192, as gxserver does for itself (`raise_open_file_limit` in
 /// server/src/main.rs).
 #[cfg(unix)]
-/// Starts one of the startup's background jobs on a thread of its own; when no thread can start,
-/// the job is skipped and the reason logged, and the app opens anyway.
-fn spawn_startup_thread(name: &str, job: impl FnOnce() + Send + 'static) {
-    if let Err(error) = thread::Builder::new().name(name.to_string()).spawn(job) {
-        eprintln!("Ghostex could not start its {name} thread: {error}");
-    }
-}
-
 fn raise_open_file_limit() {
     const WANTED: libc::rlim_t = 8192;
     let mut limit = libc::rlimit {
