@@ -1436,14 +1436,28 @@ pub fn guide_read_is_current(
     Ok(playbook_status_notice(db, repository, key)?.is_none())
 }
 
-/// Records coordinator `key` as having read the guide it has now, when that guide is Ghostex's
-/// own playbook with no section override and no overrides: then everything that changed since its
-/// last read came with an update, which the version note it is about to get lists
-/// (version_upgrades.rs), so the "playbook changed" note and turn-end line would only repeat it.
+/// Everything after the shipped playbook body in a composed guide: reply format, optional Grok Bot
+/// note, and `## The user's overrides` (`role.rs` `coordinator_guide_for`).
+fn guide_non_shipped_suffix(guide: &str) -> Option<&str> {
+    guide.find("\n\nReply format:").map(|index| &guide[index..])
+}
+
+/// Records coordinator `key` as having read the guide it has now, when only the shipped playbook
+/// changed since its last read: either there are no overrides/section overrides, or the guide's
+/// non-shipped suffix (reply format + user overrides) is identical to the coordinator's last-read
+/// guide text. Then everything that changed came with the Coordinator minor update note just
+/// delivered (`version_upgrades.rs`), so no redundant "playbook changed" notice fires next.
 /// Answers whether it recorded the read.
 ///
 /// CDXC:Coordinators 2026-12-07 WHY:
-/// The guide's version is a digest of the whole text, overrides and the reply format included, so a shipped change and a change of the user's own overrides look the same to it. The version note covers only shipped changes; when the user has overrides or section overrides, the read is left alone and the coordinator still gets the "playbook changed" note, whose `--changes` shows both. The same test picks the update wording in `playbook_update_note`.
+/// The guide's version is a digest of the whole text, overrides and the reply format included, so a shipped change and a change of the user's own overrides look the same to it.
+/// CDXC:Coordinators 2026-12-09 WHY:
+/// W187: users who keep static global overrides in `coordinatorPlaybooks.overrides` previously had
+/// `record_shipped_guide_read` return `false` on every version upgrade, which caused a redundant
+/// "Your playbook changed" nag right after the version-upgrade note. Comparing the non-shipped
+/// suffix (`\n\nReply format:` onward, which holds the reply format and `## The user's overrides`)
+/// against the coordinator's last-read guide text lets static overrides advance cleanly while still
+/// notifying whenever the user actually edited their overrides or Marked handovers setting.
 pub fn record_shipped_guide_read(
     db: &Connection,
     repository: &DomainRepository<'_>,
@@ -1453,11 +1467,20 @@ pub fn record_shipped_guide_read(
     let coord_version = super::v2_rollout::coordinator_version(db, key);
     let (guide, version, source, has_section_override) =
         guide_for_detailed_version(db, repository, &paths, Some(&key.0), coord_version)?;
-    if source != PlaybookSource::Shipped
-        || has_section_override
-        || !playbook_overrides(db)?.is_empty()
-    {
+    if source != PlaybookSource::Shipped || has_section_override {
         return Ok(false);
+    }
+    let has_overrides = !playbook_overrides(db)?.is_empty();
+    if has_overrides {
+        let reads = read_metadata(db, GUIDE_READS_METADATA_KEY)?;
+        let texts = read_metadata(db, GUIDE_TEXTS_METADATA_KEY)?;
+        let last_suffix = recorded(&reads, key)
+            .and_then(|last_version| texts.get(last_version)?.as_str())
+            .and_then(guide_non_shipped_suffix);
+        let current_suffix = guide_non_shipped_suffix(&guide);
+        if last_suffix.is_none() || last_suffix != current_suffix {
+            return Ok(false);
+        }
     }
     in_write_transaction(db, |db| record_guide_read(db, key, &version, &guide))?;
     Ok(true)
@@ -1747,6 +1770,7 @@ pub fn handle_coordinator_playbook_endpoint(
             let (guide, version, source, _) =
                 guide_for_detailed_version(db, repository, &paths, project_id, coord_version)?;
             let wants_changes = params.get("changes").and_then(Value::as_bool) == Some(true);
+            let mut upgraded_release = None;
             let changes = match &reader {
                 Some(key) => in_write_transaction(db, |db| {
                     let changes = if wants_changes {
@@ -1755,10 +1779,30 @@ pub fn handle_coordinator_playbook_endpoint(
                         None
                     };
                     record_guide_read(db, key, &version, &guide)?;
+                    // CDXC:Coordinators 2026-12-09 WHY: W187: when a coordinator reads the full
+                    // current shipped playbook (e.g. on start or after context compaction),
+                    // advance its recorded Coordinator release immediately so `status` shows the
+                    // current version and `version_upgrades` does not send a duplicate note.
+                    if explicit_version.is_none()
+                        && source == PlaybookSource::Shipped
+                        && changes.is_none()
+                    {
+                        let from = super::v2_rollout::coordinator_release(db, key);
+                        let to = super::versions::latest_release(coord_version);
+                        if from < to {
+                            super::v2_rollout::set_coordinator_release(db, key, to)?;
+                            upgraded_release = Some((from, to));
+                        }
+                    }
                     Ok(changes)
                 })?,
                 None => None,
             };
+            if let (Some(key), Some((from, to))) = (&reader, upgraded_release) {
+                if let Ok(Some(session)) = repository.get_session(&key.0, &key.1) {
+                    super::versions::report_upgraded(&session, from, to);
+                }
+            }
             let changes_only = changes.is_some();
             // CDXC:Coordinators 2026-11-18 DECISION: GitHub #665, user: "no need to mention that model isn't best to the AI itself". The guide never mentions the model a coordinator runs on; a low-end pick is noted to the user in the model picker (gx-protocol `coordinator_model_may_degrade`).
             let guide = changes.unwrap_or(guide);

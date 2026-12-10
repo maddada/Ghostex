@@ -259,9 +259,19 @@ fn coordinator_playbook_note(
         ghostex_gx_chat_core::session::appended_notes::dismissed_note(&names)
             .map(|note| (names, note))
     };
-    let playbook = crate::coordinators::playbook_update_note(&db, &repository, &key)
-        .ok()
-        .flatten();
+    // Do not append the generic "playbook changed, run guide" footer onto Ghostex's own
+    // Coordinator minor-upgrade message (`version_upgrades.rs`), which already lists only the
+    // changes and tells the coordinator it does not need to re-read its whole guide (W187).
+    let is_version_upgrade_note = text
+        .trim_start()
+        .starts_with(crate::coordinators::VERSION_UPGRADE_MESSAGE_PREFIX);
+    let playbook = if is_version_upgrade_note {
+        None
+    } else {
+        crate::coordinators::playbook_update_note(&db, &repository, &key)
+            .ok()
+            .flatten()
+    };
     let session = repository
         .get_session(project_id, session_id)
         .ok()
