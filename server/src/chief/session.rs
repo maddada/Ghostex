@@ -403,11 +403,8 @@ fn create_chief_session(
         params.remove("agentModel");
         params.remove("agentEffort");
     }
-    // CDXC:Chief 2026-11-21 DECISION:
-    // User, via Chief of Staff: "pls dont send the prompt to the chief of staff instead put it in the chat box like we do for coordinator thread and wait for the user to hit send/start on it ok? so that we dont cost him tokens unnecessarily". Every Chief of Staff chat Ghostex starts (first open, New Chat, Change Agent) holds its first message on the chat's Start card, like New Coordinator (session_chat_first_message.rs); nothing reaches the agent until the user starts it. Until then it counts as a chat with no conversation (agents/no_conversation.rs), so its agent and model switch in place.
-    if let Some(coordinator) = params.get_mut("coordinator").and_then(Value::as_object_mut) {
-        coordinator.insert("holdFirstMessage".into(), json!(true));
-    }
+    // CDXC:Chief 2026-12-10 DECISION:
+    // User: "please remove this for ghostex AI threads like we did for coordinator threads". A Ghostex AI chat no longer holds its first message on the "First message · Not sent yet" Start card: the role prompt goes to the agent as the chat starts, like a coordinator's thread. Supersedes the 2026-11-21 decision that held it until the user pressed Start.
     params.insert("surface".into(), json!("workspace"));
     params.insert("requireLaunchCommand".into(), json!(true));
     // CDXC:GBots 2026-11-09 DECISION: Codex's sandbox below Full blocks `ghostex` from reaching
