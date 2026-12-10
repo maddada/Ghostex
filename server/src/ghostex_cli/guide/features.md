@@ -5809,12 +5809,15 @@ version of the Projects features in Cursor and Claude Code.
   (on the phone, tap **Open page**). A bar at the card's bottom holds every action:
   → or **Read** (swipe right on the phone) reads a status, ← or **Later** (swipe
   left) keeps it in the Inbox, **Undo** (Z) takes back the last one, and Enter
-  (**Pop out**) opens the page in its own window. After the statuses a card says
+  (or **Pop out** in the card's **⋯** menu, top right) opens the page in its own
+  window. After the statuses a card says
   how many asks wait, with **Go to the asks** and **Stop here**. Every ask shows
   inside the same card: a Live page to answer there, any other ask with its
   description and its answer buttons in the bar, plus **Later**, **Snooze** (1
-  hour to 1 week) and **Not needed**; answering it moves on to the next. Escape or
-  a click outside the card closes Catch up. **All caught up** lists what
+  hour to 1 week) and **Not needed**; answering it moves on to the next. Escape,
+  the **×** or a click outside the card closes Catch up; it stays open while you
+  are in another app, and with the **pin** (top right) on, a click outside the
+  card leaves it open too. **All caught up** lists what
   you kept for later and closes itself after two seconds. Under Statuses,
   **In progress** with its count lists the work running now and the Live pages you
   asked for that are not ready yet (a Live page carries a **Page** tag): click it (tap it on the phone) for each page's title, what you asked

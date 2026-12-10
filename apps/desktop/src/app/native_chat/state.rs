@@ -1623,6 +1623,11 @@ impl NativeChatView {
             self.open_accounts_settings(action["reconnectAccountId"].as_str(), cx);
             return;
         }
+        // Catch up's ⋯ menu Pop out (inbox_catch_up.rs): the app opens the page, never the core.
+        if action.get("type").and_then(Value::as_str) == Some(super::inbox_catch_up::POP_OUT) {
+            self.catch_up_pop_out(cx);
+            return;
+        }
         // The long paste toast's Keep inline (long_paste.rs): the chat box's own text.
         if action.get("type").and_then(Value::as_str) == Some(super::long_paste::KEEP_PASTE_INLINE)
         {

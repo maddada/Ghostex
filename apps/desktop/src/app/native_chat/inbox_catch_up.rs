@@ -2,11 +2,13 @@
 //! ▶ button with its count in the Inbox bar, and the run it starts. The run draws as one card of a fixed size centered over the window, inside it, over a
 //! dimmed backdrop: the list of everything it goes through on the left (the current one marked,
 //! the ones to come each a jump, the ones done ticked), the card on the right, and a bar fixed at
-//! the card's bottom with every action (Later, Snooze, Not needed, Pop out; Read, an ask's answers,
-//! Go to the asks, Back to the chat). A Live page (every status, and an ask that is a page) shows
+//! the card's bottom with every action (Later, Snooze, Not needed; Read, an ask's answers, Go to
+//! the asks, Back to the chat), and the Live page window's controls in the header's right corner
+//! (⋯ with Pop out, the Keep open pin, ×). A Live page (every status, and an ask that is a page) shows
 //! as itself, to read, scroll and answer there (catch_up_page.rs, one copy per host); any other ask
 //! shows its question and description in the card. ← (Later), → (Read), Enter (Pop out), Z (Undo)
-//! and Escape (close) work while it shows, and a click on the backdrop closes it. Answering any
+//! and Escape (close) work while it shows, and a click on the backdrop closes it unless the pin is
+//! on (never the click that brings the window back from another app). Answering any
 //! ask moves on by itself. The end card closes itself after `closeAfterMs`. The GPUI web build
 //! compiles this file too.
 //!
@@ -39,6 +41,10 @@ const LIST_WIDTH: f32 = 240.0;
 const LIST_SHOWN_FROM: f32 = 760.0;
 const ICON: &str = "titlebar/stack.svg";
 const PLAY_ICON: &str = "titlebar/player-play.svg";
+/// The header's ⋯ button, as the chat's menu toggle knows it (menu_toggle.rs).
+const MORE_TRIGGER: &str = "inbox-catch-up-more";
+/// The ⋯ menu's Pop out row: the chat view opens the page itself (state.rs `invoke`).
+pub(super) const POP_OUT: &str = "inboxCatchUpPopOut";
 
 /// The Live page's own background (`--gx-backdrop-top`, window/visual_page_modal/glass.rs), which
 /// the whole Catch up card paints.
@@ -205,16 +211,12 @@ impl NativeChatView {
             (_, "escape") => value["close"].clone(),
             ("status", "right") => card["read"].clone(),
             ("status", "left") => card["later"].clone(),
-            ("status", "enter") => {
-                self.open_catch_up_page(card, cx);
+            ("status" | "ask", "enter") => {
+                self.catch_up_pop_out(cx);
                 return true;
             }
             ("status", "z") => value["undo"]["command"].clone(),
             ("ask", "left") => value["ask"]["later"]["command"].clone(),
-            ("ask", "enter") => {
-                self.open_catch_up_ask(&value["ask"], cx);
-                return true;
-            }
             ("pause", "enter" | "right") => value["pause"]["go"]["command"].clone(),
             ("end", "enter") => value["end"]["back"]["command"].clone(),
             _ => Value::Null,
@@ -224,6 +226,108 @@ impl NativeChatView {
         }
         self.invoke(command, cx);
         true
+    }
+
+    /// Pop out (Enter, or the ⋯ menu's row): the status's page in its own window, an ask's page
+    /// in its own window or any other ask in the Inbox's ask panel.
+    pub(super) fn catch_up_pop_out(&mut self, cx: &mut Context<Self>) {
+        let value = self.inbox_catch_up().clone();
+        match text(&value, "phase").as_str() {
+            "status" => self.open_catch_up_page(&value["card"], cx),
+            "ask" => self.open_catch_up_ask(&value["ask"], cx),
+            _ => {}
+        }
+    }
+
+    /// CDXC:Coordinators 2026-12-10 DECISION:
+    /// User (W281, #1551): "add a pin icon at the top right of Catch up; remove the Pop out button from the bottom; show the Live page window's buttons at the top right of Catch up". The header's right corner wears the Live page window's round controls in its order (⋯, the Keep open pin, ×; window/visual_page_modal.rs `top_band`). Pop out moved from the bar into the ⋯ menu (Enter still pops out). The pin keeps the card open when the dimmed window around it is clicked. The page window's Hide has no place here: closing keeps everything in the Inbox, and ▶ starts again.
+    fn catch_up_controls(
+        &mut self,
+        close: Value,
+        p: &ChatAppearance,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let s = p.scale;
+        let fills = p.neutral_button_fills();
+        let keep_open = self.board.catch_up_keep_open;
+        let more_bounds = self.board.catch_up_more.clone();
+        let measured = more_bounds.clone();
+        let more = round_control(
+            "inbox-catch-up-more",
+            "titlebar/dots.svg",
+            fills,
+            p.card_muted,
+            p,
+        )
+        .aria_label("More")
+        .when(self.chat_menu_is_open(MORE_TRIGGER), |button| {
+            button.bg(fills.pressed)
+        })
+        .on_click(cx.listener(move |this, _, window, cx| {
+            cx.stop_propagation();
+            if this.chat_menu_toggled_shut(MORE_TRIGGER, cx) {
+                return;
+            }
+            let rows = vec![json!({
+                "label": "Pop out",
+                "icon": "titlebar/external-link.svg",
+                "description": "In its own window (\u{21b5})",
+                "command": { "type": POP_OUT },
+            })];
+            this.menu_side = Some(super::option_menu::MenuSide::Right);
+            this.show_chat_menu(rows, more_bounds.get(), 240.0, window, cx);
+        }))
+        .with_tip("More")
+        .child(
+            gpui::canvas(move |bounds, _, _| measured.set(bounds), |_, _, _, _| {})
+                .absolute()
+                .inset(px(0.0)),
+        );
+        let pin = round_control(
+            "inbox-catch-up-keep-open",
+            if keep_open {
+                "titlebar/pin-filled.svg"
+            } else {
+                "titlebar/pin-outline.svg"
+            },
+            fills,
+            if keep_open {
+                p.foreground
+            } else {
+                p.card_muted
+            },
+            p,
+        )
+        .aria_label("Keep open")
+        .on_click(cx.listener(|this, _, _, cx| {
+            cx.stop_propagation();
+            this.board.catch_up_keep_open = !this.board.catch_up_keep_open;
+            cx.notify();
+        }))
+        .with_tip(if keep_open {
+            "Kept open: clicks around it don't close it"
+        } else {
+            "Keep open"
+        });
+        let close = round_control(
+            "inbox-catch-up-close",
+            "titlebar/x.svg",
+            fills,
+            p.card_muted,
+            p,
+        )
+        .aria_label("Close")
+        .on_click(cx.listener(move |this, _, _, cx| this.invoke(close.clone(), cx)))
+        .with_tip("Close; the rest stays in your Inbox");
+        div()
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .gap(px(6.0 * s))
+            .child(more)
+            .child(pin)
+            .child(close)
+            .into_any_element()
     }
 
     /// Pop out: the page in its own window (the desktop's floating page window, a browser tab on
@@ -314,7 +418,7 @@ impl NativeChatView {
                     .text_color(p.card_muted)
                     .child(text(&value, "counts")),
             )
-            .child(close_button("inbox-catch-up-close", close.clone(), p, cx));
+            .child(self.catch_up_controls(close.clone(), p, cx));
         let body = match phase.as_str() {
             "status" => self.catch_up_status_card(&value, &page_url, p, cx),
             "ask" if !page_url.is_empty() => self.catch_up_page_ask(&value, &page_url, p, cx),
@@ -430,9 +534,20 @@ impl NativeChatView {
                             .justify_center()
                             .bg(gpui::black().opacity(if p.light { 0.22 } else { 0.45 }))
                             .occlude()
+                            // CDXC:Coordinators 2026-12-10 WHY:
+                            // Issue #1551: Catch up closed when the user came back from another
+                            // app. The click that brings the window back (`first_mouse`) landed on
+                            // this dimmed backdrop and closed the run. That click only activates
+                            // the window now, and with the Keep open pin on no backdrop click
+                            // closes it; the ×, Escape and finishing the run still do.
                             .on_mouse_down(
                                 gpui::MouseButton::Left,
-                                cx.listener(move |this, _, _, cx| this.invoke(close.clone(), cx)),
+                                cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                                    if event.first_mouse || this.board.catch_up_keep_open {
+                                        return;
+                                    }
+                                    this.invoke(close.clone(), cx)
+                                }),
                             )
                             .child(panel),
                     ),
@@ -631,7 +746,7 @@ impl NativeChatView {
     }
 
     /// The bar at the card's bottom, in the same place on every card: Later, Snooze and Not
-    /// needed (an ask's), Pop out on the left; the card's own next step on the right (Read, an
+    /// needed (an ask's) on the left; the card's own next step on the right (Read, an
     /// ask's answers, Go to the asks, Back to the chat).
     fn catch_up_bar(
         &mut self,
@@ -658,13 +773,6 @@ impl NativeChatView {
                     fills,
                     p,
                     cx,
-                ));
-                let open_card = card.clone();
-                left.push(pop_out_button(
-                    &text(&card, "openLabel"),
-                    "Open it in its own window",
-                    p,
-                    cx.listener(move |this, _, _, cx| this.open_catch_up_page(&open_card, cx)),
                 ));
                 right.push(key_button(
                     "inbox-catch-up-read",
@@ -762,13 +870,6 @@ impl NativeChatView {
                                 .into_any_element(),
                         );
                     }
-                    let open_ask = ask.clone();
-                    left.push(pop_out_button(
-                        &text(&ask, "openLabel"),
-                        "Answer it in its own window",
-                        p,
-                        cx.listener(move |this, _, _, cx| this.open_catch_up_ask(&open_ask, cx)),
-                    ));
                     let buttons: Vec<Value> = ask["row"]["buttons"]
                         .as_array()
                         .cloned()
@@ -780,7 +881,7 @@ impl NativeChatView {
                             if has_page {
                                 "Answer on the page to move on"
                             } else {
-                                "Pop out to answer"
+                                "Press \u{21b5} to answer it in its own window"
                             },
                             p,
                         ));
@@ -1423,40 +1524,6 @@ fn quiet_text(words: &str, p: &ChatAppearance) -> AnyElement {
         .into_any_element()
 }
 
-/// Pop out: the page in its own window, a quiet button with its key.
-fn pop_out_button(
-    label: &str,
-    tip: &str,
-    p: &ChatAppearance,
-    on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
-) -> AnyElement {
-    let s = p.scale;
-    div()
-        .id("inbox-catch-up-open")
-        .role(gpui::Role::Button)
-        .aria_label(label.to_string())
-        .h(px(30.0 * s))
-        .px(px(10.0 * s))
-        .flex()
-        .items_center()
-        .gap(px(8.0 * s))
-        .rounded(px(6.0 * s))
-        .text_color(p.muted)
-        .chat_cursor_pointer()
-        .hover(|style| style.text_color(p.foreground))
-        .child(
-            svg()
-                .path("titlebar/external-link.svg")
-                .size(px(13.0 * s))
-                .text_color(p.muted),
-        )
-        .child(label.to_string())
-        .child(key_cap("\u{21b5}", p))
-        .on_click(on_click)
-        .with_tip(tip)
-        .into_any_element()
-}
-
 fn key_cap(key: &str, p: &ChatAppearance) -> AnyElement {
     let s = p.scale;
     div()
@@ -1518,33 +1585,30 @@ fn key_button(
         .into_any_element()
 }
 
-fn close_button(
+/// A round header control (⋯, the Keep open pin, ×): the Live page window's look
+/// (window/page_controls.rs `control_button`), the neutral filled button's fills and no border.
+fn round_control(
     id: &'static str,
-    command: Value,
+    icon: &'static str,
+    fills: super::appearance::ChatButtonFills,
+    icon_color: gpui::Hsla,
     p: &ChatAppearance,
-    cx: &mut Context<NativeChatView>,
-) -> AnyElement {
+) -> gpui::Stateful<gpui::Div> {
     let s = p.scale;
     div()
         .id(id)
+        .relative()
         .role(gpui::Role::Button)
-        .aria_label("Close")
+        .flex_shrink_0()
         .size(px(28.0 * s))
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(6.0 * s))
+        .rounded_full()
+        .chat_filled(fills, true)
         .chat_cursor_pointer()
-        .hover(|style| style.bg(p.foreground.opacity(0.06)))
-        .child(
-            svg()
-                .path("titlebar/x.svg")
-                .size(px(14.0 * s))
-                .text_color(p.card_muted),
-        )
-        .on_click(cx.listener(move |this, _, _, cx| this.invoke(command.clone(), cx)))
-        .with_tip("Close; the rest stays in your Inbox")
-        .into_any_element()
+        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(svg().path(icon).size(px(14.0 * s)).text_color(icon_color))
 }
 
 /// CDXC:Coordinators 2026-12-09 DECISION: User (W136): "please have tooltips for all the buttons
