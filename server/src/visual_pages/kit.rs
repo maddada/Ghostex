@@ -116,22 +116,50 @@ const REFERENCE_VISUAL_JSON: &str =
 ///
 /// CDXC:Boosts 2026-12-09 DECISION:
 /// User, of a Live page's "Reply about this page" box that showed `[Live page](boost:live-page)` as text: "why we don't show the tag for the boost here and instead show raw text? pls fix". The kit's note and reply boxes draw a Boost as the chat composer's Boost pill, inline, with the composer's own icon and colour taken from `reference-visual.json` rather than a copy; like an image pill it is one unit the caret steps over and Backspace takes out whole, and the text the agent gets keeps `[label](boost:id)`. The page is the same on the desktop, the web build and the phone, so this one gxserver change covers all three.
+///
+/// CDXC:Boosts 2026-12-10 DECISION:
+/// User, of a Live page note box that showed `[Coordinators V2 Architecture Prototype](S1u:P2alb:G9j3q)` as text: "please make this show as a tag not as just plain text (in live page). also same for skills and slash commands please which i can mention there in the text areas of live page". The same boxes draw an agent mention (`[title](<Global Ref>)`) and a skill or slash command (`[/name](…/SKILL.md)`, `[/name](…/commands/name.md)`), which the box's `+`, `/` and `$` menus insert, as the composer's session and skill pills, with the composer's skill icon and the composer's colours (lightened by `darkWhiteMix` on a dark page, as the composer does); the text the agent gets is unchanged.
 pub(super) static KIT_REFERENCE_VISUAL: std::sync::LazyLock<String> = std::sync::LazyLock::new(
     || {
         let visual: serde_json::Value =
             serde_json::from_str(REFERENCE_VISUAL_JSON).expect("shared reference artwork");
-        let icon = visual["icons"]["boost"].as_str().unwrap_or_default();
-        let icon = icon[icon.find("<svg").unwrap_or(icon.len())..]
-            .replace("stroke='black'", "stroke='currentColor' aria-hidden='true'");
+        let icon_of = |name: &str| {
+            let icon = visual["icons"][name].as_str().unwrap_or_default();
+            icon[icon.find("<svg").unwrap_or(icon.len())..]
+                .replace("stroke='black'", "stroke='currentColor' aria-hidden='true'")
+        };
         let color = visual["colors"]["boost"].as_str().unwrap_or("currentColor");
-        let data = serde_json::json!({ "boostIcon": icon })
-            .to_string()
-            .replace("</", "<\\/");
+        let mix = visual["darkWhiteMix"].as_f64().unwrap_or(0.0);
+        let mut vars = format!("--gx-ref-boost:{color}");
+        for kind in ["session", "skill"] {
+            let light = visual["colors"][kind].as_str().unwrap_or("currentColor");
+            let dark = lighten_hex(light, mix).unwrap_or_else(|| light.to_string());
+            vars.push_str(&format!(
+                ";--gx-ref-{kind}:{light};--gx-ref-{kind}-dark:{dark}"
+            ));
+        }
+        let data =
+            serde_json::json!({ "boostIcon": icon_of("boost"), "skillIcon": icon_of("skill") })
+                .to_string()
+                .replace("</", "<\\/");
         format!(
-            "<style id=\"gx-ref-style\">:root{{--gx-ref-boost:{color}}}</style><script type=\"application/json\" id=\"gx-ref-visual\">{data}</script>"
+            "<style id=\"gx-ref-style\">:root{{{vars}}}</style><script type=\"application/json\" id=\"gx-ref-visual\">{data}</script>"
         )
     },
 );
+
+/// `#rrggbb` mixed toward white by `amount` (0 to 1), as the composer lightens a pill on a dark theme.
+fn lighten_hex(hex: &str, amount: f64) -> Option<String> {
+    let digits = hex.strip_prefix('#').filter(|digits| digits.len() == 6)?;
+    let channel = |at: usize| u8::from_str_radix(&digits[at..at + 2], 16).ok();
+    let mixed = |value: u8| (f64::from(value) + (255.0 - f64::from(value)) * amount).round() as u8;
+    Some(format!(
+        "#{:02x}{:02x}{:02x}",
+        mixed(channel(0)?),
+        mixed(channel(2)?),
+        mixed(channel(4)?)
+    ))
+}
 
 /// The kit's look. It comes before the page's own styles, and its heading and paragraph defaults
 /// have no specificity (`:where`), so a page's own CSS always wins.
@@ -312,6 +340,10 @@ html[data-gx-theme=light] .gx-ref{color:#5f9878}
 .gx-ref svg{display:inline-block;width:1em;height:1em;margin:0 3px 0 0;vertical-align:-.15em}
 .gx-ref:hover,.gx-ref.gx-on{background:color-mix(in srgb,currentColor 14%,transparent)}
 .gx-ref.gx-ref-boost,html[data-gx-theme=light] .gx-ref.gx-ref-boost{color:var(--gx-ref-boost);cursor:default}
+.gx-ref.gx-ref-session{color:var(--gx-ref-session-dark);cursor:default}
+html[data-gx-theme=light] .gx-ref.gx-ref-session{color:var(--gx-ref-session)}
+.gx-ref.gx-ref-skill{color:var(--gx-ref-skill-dark);cursor:default}
+html[data-gx-theme=light] .gx-ref.gx-ref-skill{color:var(--gx-ref-skill)}
 #gx-peek{position:fixed;left:0;top:0;z-index:2147483646;margin:0;inset:auto;display:flex;flex-direction:column;gap:6px;box-sizing:border-box;width:max-content;max-width:min(340px,calc(100vw - 16px));padding:6px;border-radius:12px;border:1px solid var(--gx-tip-border);background:var(--gx-tip-bg);color:var(--gx-tip-fg);-webkit-backdrop-filter:blur(20px) saturate(1.15);backdrop-filter:blur(20px) saturate(1.15);box-shadow:var(--gx-tip-shadow);font:500 12.5px/1.4 Inter,var(--font-sans);opacity:0;visibility:hidden;transition:opacity .12s ease,visibility 0s linear .12s}
 #gx-peek.gx-peek-on{opacity:1;visibility:visible;transition:opacity .12s ease}
 #gx-peek img{display:block;max-width:100%;max-height:220px;min-width:48px;min-height:32px;border-radius:8px;object-fit:contain;cursor:zoom-in}
@@ -543,6 +575,7 @@ var OTHER="Other",LEGACY_OTHER="Other / none of these",SKIPPED="skipped",NOTES="
 function isOther(v){return v===OTHER||v===LEGACY_OTHER;}
 var IMAGE_ICON='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 8h.01"/><path d="M6 3h12a3 3 0 0 1 3 3v12a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3z"/><path d="m3 16 5-5c.928-.893 2.072-.893 3 0l5 5"/><path d="m14 14 1-1c.928-.893 2.072-.893 3 0l3 3"/></svg>';
 var TILE_ICON='<svg class="gx-q-wait" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5 3.6 5.6 5.5 3.6M2.5 10.5l1.1 1.1 1.9-2M8 4.6h5.5M8 10.6h5.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg><svg class="gx-q-done" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3.5h10a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H7l-3 2.5V11.5H3a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1Z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M6.6 6.2a1.5 1.5 0 1 1 2.1 1.4c-.5.2-.7.5-.7 1" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><circle cx="8" cy="10" r=".7" fill="currentColor"/></svg><span class="gx-q-badge gx-ask"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M3.4 3.6a1.7 1.7 0 1 1 2.4 1.5c-.5.25-.8.55-.8 1.1" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="5" cy="8.1" r=".8" fill="currentColor"/></svg></span><span class="gx-q-badge gx-check"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M2 5.2 4.2 7.4 8 2.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>';
+var AGENT_ICON='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="8" width="16" height="12" rx="2"/><path d="M12 4v4M9 13v2M15 13v2"/></svg>';
 var REF_VISUAL=(function(){try{return JSON.parse(document.getElementById("gx-ref-visual").textContent);}catch(x){return{boostIcon:""};}})();
 function el(tag,cls,text){var e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e;}
 /* CDXC:SessionChat 2026-11-04 DECISION: a question's title links what it asks about: a Markdown link to a web address ([#407](https://github.com/o/r/pull/407)) or a bare http(s) address is a link (opened in a new window, PAGE_BOOTSTRAP), drawn in the text's colour with a dotted underline (.gx-q-title a); the rest stays text. The chat's form does the same (packages/gx-chat-core/src/questions/form_links.rs). */
@@ -567,8 +600,15 @@ function kids(node){return Array.prototype.slice.call(node.childNodes);}
    stays the box's value (hidden, `.gx-src`); the box the reader types in (`.gx-box`) draws that
    value with each `[Image #N](path)` as a pill and writes every edit back into it. */
 var ZW=/\u200b/g,base=location.pathname.replace(/\/+$/,"");
-/* Every pill in `text`: `[Image #N](path)` (kind "image") and the composer's Boost `[label](boost:id)` (kind "boost", see the Boosts 2026-12-09 DECISION on `KIT_REFERENCE_VISUAL`). */
-function refs(text){var re=/\[(Image #\d+)\]\(((?:\\.|[^)\\\r\n])*)\)|\[((?:\\.|[^\]\\\r\n])+)\]\((boost:[a-z0-9-]+)\)/g,out=[],m;while((m=re.exec(text)))out.push({kind:m[1]?"image":"boost",label:m[1]||m[3].replace(/\\(.)/g,"$1"),path:m[2]!=null?m[2]:m[4],source:m[0],start:m.index,end:re.lastIndex});return out;}
+/* Every pill in `text`: `[Image #N](path)` (kind "image"), the composer's Boost `[label](boost:id)` (kind "boost", see the Boosts 2026-12-09 DECISION on `KIT_REFERENCE_VISUAL`), an agent mention `[title](S…:P…:G…)` (kind "session") and a skill or slash command `[/name](….md)` (kind "skill", see the Boosts 2026-12-10 DECISION there). */
+function refs(text){
+  var re=/\[(Image #\d+)\]\(((?:\\.|[^)\\\r\n])*)\)|\[((?:\\.|[^\]\\\r\n])+)\]\((boost:[a-z0-9-]+)\)|\[((?:\\.|[^\]\\\r\n])+)\]\((S\d[a-z0-9]*:P\d[a-z0-9]*:G\d[a-z0-9]*)\)|\[([\/$][^\]\\\s]+)\]\((<(?:\\.|[^>\\\r\n])*\.[mM][dD]>|(?:\\.|[^)\\\s])*\.[mM][dD])\)/g,out=[],m;
+  while((m=re.exec(text))){
+    var kind=m[1]?"image":m[4]?"boost":m[6]?"session":"skill",label=m[1]||m[3]||m[5]||m[7];
+    out.push({kind:kind,label:kind==="image"?label:label.replace(/\\(.)/g,"$1"),path:m[2]!=null?m[2]:m[4]||m[6]||m[8],source:m[0],start:m.index,end:re.lastIndex});
+  }
+  return out;
+}
 function imageRefs(text){return refs(text).filter(function(r){return r.kind==="image";});}
 function fire(area){area.dispatchEvent(new Event("input",{bubbles:true}));}
 function isRef(n){return !!n&&n.nodeType===1&&n.hasAttribute("data-ref");}
@@ -601,7 +641,11 @@ function setCaret(ed,pos){
   if(!placed){r.selectNodeContents(ed);if(isTail(ed.lastChild))r.setEndBefore(ed.lastChild);}
   r.collapse(!placed?false:true);sel.removeAllRanges();sel.addRange(r);
 }
-function refPill(ref){var boost=ref.kind==="boost",p=el("span","gx-ref"+(boost?" gx-ref-boost":""));p.contentEditable="false";p.setAttribute("data-ref",ref.source);p.setAttribute("data-path",ref.path);p.setAttribute("data-label",ref.label);p.setAttribute("role","img");p.setAttribute("aria-label",boost?"Boost: "+ref.label:ref.label);p.innerHTML=boost?REF_VISUAL.boostIcon:IMAGE_ICON;p.append(ref.label);return p;}
+function refPill(ref){
+  var image=ref.kind==="image",p=el("span","gx-ref"+(image?"":" gx-ref-tag gx-ref-"+ref.kind));p.contentEditable="false";p.setAttribute("data-ref",ref.source);p.setAttribute("data-path",ref.path);p.setAttribute("data-label",ref.label);p.setAttribute("role","img");
+  p.setAttribute("aria-label",ref.kind==="boost"?"Boost: "+ref.label:ref.kind==="session"?"Agent: "+ref.label:ref.kind==="skill"?"Skill: "+ref.label:ref.label);
+  p.innerHTML=ref.kind==="boost"?REF_VISUAL.boostIcon:ref.kind==="session"?AGENT_ICON:ref.kind==="skill"?(REF_VISUAL.skillIcon||""):IMAGE_ICON;p.append(ref.label);return p;
+}
 /* Draws the box from its textarea. Every pill has text on both sides (a zero-width space where there is none), so the caret can stand before and after it. */
 function renderBox(area){
   var ed=area.__gxBox;if(!ed)return;var v=area.value,at=0;ed.textContent="";
@@ -721,16 +765,16 @@ function showPeek(pill,pinned){
   }
 }
 document.addEventListener("pointerover",function(e){
-  if(e.pointerType==="touch")return;var pill=e.target&&e.target.closest&&e.target.closest(".gx-ref:not(.gx-ref-boost)");
+  if(e.pointerType==="touch")return;var pill=e.target&&e.target.closest&&e.target.closest(".gx-ref:not(.gx-ref-tag)");
   if(pill===peekFor||(pill==null&&peek&&peek.contains(e.target))){clearTimeout(peekHide);return;}
   if(pill){clearTimeout(peekTimer);peekTimer=setTimeout(function(){showPeek(pill,false);},350);}
 },true);
 document.addEventListener("pointerout",function(e){
-  var pill=e.target&&e.target.closest&&e.target.closest(".gx-ref:not(.gx-ref-boost)");if(!pill)return;
+  var pill=e.target&&e.target.closest&&e.target.closest(".gx-ref:not(.gx-ref-tag)");if(!pill)return;
   if(e.relatedTarget&&(pill.contains(e.relatedTarget)||(peek&&peek.contains(e.relatedTarget))))return;
   clearTimeout(peekTimer);if(pill===peekFor&&!peekPinned)peekHide=setTimeout(hidePeek,200);
 },true);
-document.addEventListener("click",function(e){var pill=e.target&&e.target.closest&&e.target.closest(".gx-ref:not(.gx-ref-boost)");if(!pill)return;e.preventDefault();showPeek(pill,true);},true);
+document.addEventListener("click",function(e){var pill=e.target&&e.target.closest&&e.target.closest(".gx-ref:not(.gx-ref-tag)");if(!pill)return;e.preventDefault();showPeek(pill,true);},true);
 document.addEventListener("pointerdown",function(e){if(!peekFor)return;var t=e.target;if(t&&t.closest&&(t.closest(".gx-ref")||(peek&&peek.contains(t))))return;hidePeek();},true);
 document.addEventListener("keydown",function(e){if(e.key==="Escape"&&peekFor)hidePeek();},true);
 ["scroll","wheel","resize"].forEach(function(name){addEventListener(name,function(e){if(peekFor&&!(peek&&e.target&&e.target.nodeType===1&&peek.contains(e.target)))hidePeek();},true);});
@@ -1712,7 +1756,6 @@ function setupTabs(){
    page's catalog from `GET /visual/<id>/mentions` and inserts the exact composer mention token. */
 var BOOST_ICON=REF_VISUAL.boostIcon;
 var CROWN_ICON='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 6l4 6 5-4-2 10H5L3 8l5 4z"/></svg>';
-var AGENT_ICON='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="8" width="16" height="12" rx="2"/><path d="M12 4v4M9 13v2M15 13v2"/></svg>';
 var mentionCatalog=null,mentionFetch=null,mentionFetchedAt=0,mentionBlocked=false,mentionMenu=null,mentionState=null,mentionDismiss=null;
 function canFetchMentions(){return !mentionBlocked&&!window.__gxReadOnly&&!(window.ghostex&&(ghostex.exported||ghostex.answered))&&/^\/visual\/[0-9a-f]{32}$/.test(base);}
 function loadMentions(force){
