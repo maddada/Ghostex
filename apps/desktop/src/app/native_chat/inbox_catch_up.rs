@@ -462,6 +462,7 @@ impl NativeChatView {
             if !thread.is_empty() {
                 children.push(
                     div()
+                        .flex_shrink_0()
                         .min_w_0()
                         .truncate()
                         .px(px(8.0 * s))
@@ -484,6 +485,7 @@ impl NativeChatView {
             children.push(
                 div()
                     .id("inbox-catch-up-list-done")
+                    .flex_shrink_0()
                     .mt(px(8.0 * s))
                     .flex()
                     .items_center()
@@ -619,7 +621,6 @@ impl NativeChatView {
                     .py(px(5.0 * s))
                     .text_size(px(12.5 * s))
                     .line_height(px(18.0 * s))
-                    .when(current, |title| title.font_weight(FontWeight::SEMIBOLD))
                     .text_color(if gone { p.card_muted } else { p.foreground })
                     .child(text(item, "title").to_string()),
             )
