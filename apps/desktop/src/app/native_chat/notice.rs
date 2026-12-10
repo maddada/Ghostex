@@ -716,6 +716,11 @@ impl NativeChatView {
                         continue;
                     }
                     let starts_sign_in = action["id"] == "agentSignIn";
+                    // CDXC:AgentProviders 2026-12-10 DECISION: User: "clicking on sign in here does nothing" on a Linux session's "<account> is signed out" card viewed from a Mac. The card's Sign in again runs the login on the session's computer, whose browser nobody at this device sees, so a session on another computer opens Settings › Accounts on that computer with the account's sign-in started instead: its page opens here and the code is pasted here (fromAnotherDevice, server/src/accounts/setup.rs), as the phone's card does.
+                    let remote_sign_in = (action["id"] == "reconnectAccount"
+                        && self.config.machine_id != ghostex_gx_core::LOCAL_MACHINE_ID)
+                        .then(|| text(action, "accountId"))
+                        .filter(|account| !account.is_empty());
                     actions.push(
                         self.tone_button(
                             gpui::SharedString::from(format!(
@@ -731,6 +736,10 @@ impl NativeChatView {
                         )
                         .when(!held, |button| {
                             button.on_click(cx.listener(move |this, _, _, cx| {
+                                if let Some(account) = remote_sign_in.as_deref() {
+                                    this.open_accounts_settings(Some(account), cx);
+                                    return;
+                                }
                                 if starts_sign_in {
                                     this.sign_in_code.pressed_at = Some(web_time::Instant::now());
                                 }

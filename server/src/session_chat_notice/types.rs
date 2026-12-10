@@ -167,7 +167,8 @@ pub struct SessionChatTerminalNoticeAction {
     pub label: String,
     pub kind: SessionChatTerminalNoticeActionKind,
     /// Raw bytes for `SendKeys`, sent as `send`; the page an `OpenLink` action opens, sent as
-    /// `url`; never set for `SwitchToTerminal`.
+    /// `url`; the saved account a `RestartAgent` sign-in signs in to, sent as `accountId`; never
+    /// set for `SwitchToTerminal`.
     pub send: Option<String>,
 }
 
@@ -249,6 +250,9 @@ impl SessionChatTerminalNoticeAction {
         if let Some(send) = self.send.as_deref() {
             let key = match self.kind {
                 SessionChatTerminalNoticeActionKind::OpenLink => "url",
+                // The saved account a sign-in card's Sign in again signs in to
+                // (session_chat_account_sign_in.rs), for a device that signs it in elsewhere.
+                SessionChatTerminalNoticeActionKind::RestartAgent => "accountId",
                 _ => "send",
             };
             map.insert(key.to_string(), json!(send));
