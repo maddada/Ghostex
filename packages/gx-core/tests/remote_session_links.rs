@@ -122,6 +122,7 @@ fn remote_inputs() -> SidebarInputs {
     inputs.host.machines = ["local", MACHINE]
         .into_iter()
         .map(|machine_id| MachineTabInput {
+            picked_short_name: None,
             machine_id: machine_id.to_string(),
             label: machine_id.to_string(),
             short_name: String::new(),

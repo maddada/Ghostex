@@ -660,6 +660,7 @@ fn remote_view(core: &Core, inputs: SidebarInputs) -> SidebarView {
 fn machines() -> Vec<MachineTabInput> {
     vec![
         MachineTabInput {
+            picked_short_name: None,
             machine_id: "local".to_string(),
             label: "Local".to_string(),
             short_name: String::new(),
@@ -669,6 +670,7 @@ fn machines() -> Vec<MachineTabInput> {
             this_computer: false,
         },
         MachineTabInput {
+            picked_short_name: None,
             machine_id: MACHINE.to_string(),
             label: "Kubuntu VM".to_string(),
             short_name: String::new(),

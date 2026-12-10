@@ -91,6 +91,7 @@ fn core_with(projects: &[Project<'_>]) -> Core {
 fn view_of(core: &Core) -> SidebarView {
     let mut inputs = SidebarInputs::default();
     inputs.host.machines = vec![MachineTabInput {
+        picked_short_name: None,
         machine_id: "local".to_string(),
         label: "local".to_string(),
         short_name: String::new(),

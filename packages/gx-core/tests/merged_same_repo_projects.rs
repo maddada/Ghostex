@@ -181,6 +181,7 @@ fn computer_with(projects: &[Project<'_>]) -> Core {
 
 fn tab(machine_id: &str) -> MachineTabInput {
     MachineTabInput {
+        picked_short_name: None,
         machine_id: machine_id.to_string(),
         label: machine_id.to_string(),
         short_name: String::new(),

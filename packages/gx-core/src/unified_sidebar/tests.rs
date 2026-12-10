@@ -860,7 +860,10 @@ fn a_cards_snooze_button_gets_the_presets_without_a_snooze_hover_button() {
         .iter()
         .filter_map(|item| item.label.clone())
         .collect();
-    assert_eq!(labels, ["1 Hour", "3 Hours", "Tomorrow", "Next Week"]);
+    assert_eq!(
+        labels,
+        ["1 Hour", "3 Hours", "Tomorrow", "Next Week", "Pick a time…"]
+    );
 }
 
 /// A worker of the coordinator `parent`, as the Project sidebar links it.

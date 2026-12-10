@@ -777,6 +777,7 @@ fn remote_focus_moves(
     let mut remote_inputs = local_inputs.clone();
     remote_inputs.ui.selected_machine_id = MACHINE.to_string();
     remote_inputs.host.machines = vec![MachineTabInput {
+        picked_short_name: None,
         machine_id: MACHINE.to_string(),
         label: "Remote".to_string(),
         short_name: String::new(),

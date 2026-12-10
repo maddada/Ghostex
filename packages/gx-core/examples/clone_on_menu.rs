@@ -36,6 +36,7 @@ fn frame(path: &str) -> String {
 
 fn tab(machine_id: &str, label: &str, state: &str, fed: bool) -> MachineTabInput {
     MachineTabInput {
+        picked_short_name: None,
         machine_id: machine_id.to_string(),
         label: label.to_string(),
         short_name: String::new(),
