@@ -585,6 +585,7 @@ impl ExtensionsTab {
         if let Some(error) = self.browser.error.clone() {
             children.push(error_banner(p, error));
         }
+        children.extend(self.render_download_failure(p, cx));
         if self.browser.loading && self.browser.catalog.is_none() {
             children.push(empty_state(
                 p,

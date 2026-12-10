@@ -9,6 +9,8 @@ use std::{
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
+use crate::components::{reason_for_request, DownloadError, DownloadFailureReason};
+
 use super::{
     validate_extension_id, validate_sha256, ExtensionError, ExtensionManifest, ExtensionResult,
 };
@@ -111,8 +113,13 @@ pub(crate) fn stage_zip_payload(
     let archive_path = work_dir.join("payload.zip");
     let staged_payload = work_dir.join("payload");
     let outcome = (|| {
-        download_archive(url, &archive_path)?;
-        verify_archive_sha256(&archive_path, expected_sha256)?;
+        download_archive(url, &archive_path).map_err(|error| download_failure(id, error))?;
+        verify_archive_sha256(&archive_path, expected_sha256).map_err(|error| {
+            download_failure(
+                id,
+                DownloadError::new(DownloadFailureReason::Checksum, error.message),
+            )
+        })?;
         unpack_archive(&archive_path, &staged_payload)?;
         let manifest = read_manifest(&staged_payload, Some(id))?;
         Ok(manifest)
@@ -185,42 +192,60 @@ fn install_work_dir(extensions_dir: &Path) -> ExtensionResult<PathBuf> {
     Ok(work_dir)
 }
 
-fn download_archive(url: &str, destination: &Path) -> ExtensionResult<()> {
+/// An extension's payload download that failed, said in plain words with why (the Extensions
+/// page shows the words and keeps the raw error behind Details; CDXC:Languages 2026-12-10 in
+/// packages/gx-protocol/src/download_failure.rs).
+fn download_failure(id: &str, error: DownloadError) -> ExtensionError {
+    eprintln!("[extensions] {id} download failed: {}", error.message);
+    ExtensionError::internal(error.plain_with_details(id))
+}
+
+fn download_archive(url: &str, destination: &Path) -> Result<(), DownloadError> {
     let response = crate::http_agent::agent()
         .get(url)
         .config()
         .timeout_global(Some(Duration::from_secs(120)))
         .build()
         .call()
-        .map_err(|error| ExtensionError::internal(format!("Extension download failed: {error}")))?;
+        .map_err(|error| {
+            DownloadError::new(
+                reason_for_request(&error),
+                format!("Extension download failed: {error}"),
+            )
+        })?;
     if crate::http_agent::header(&response, "content-length")
         .and_then(|value| value.parse::<u64>().ok())
         .is_some_and(|length| length > MAX_ARCHIVE_BYTES)
     {
-        return Err(ExtensionError::bad_request(format!(
-            "Extension archive exceeds the {MAX_ARCHIVE_BYTES} byte limit."
-        )));
+        return Err(DownloadError::new(
+            DownloadFailureReason::Checksum,
+            format!("Extension archive exceeds the {MAX_ARCHIVE_BYTES} byte limit."),
+        ));
     }
     let mut input = response
         .into_body()
         .into_reader()
         .take(MAX_ARCHIVE_BYTES + 1);
     let mut output = fs::File::create(destination).map_err(|error| {
-        ExtensionError::internal(format!(
+        DownloadError::other(format!(
             "Could not create temporary extension archive {}: {error}",
             destination.display()
         ))
     })?;
     let written = std::io::copy(&mut input, &mut output).map_err(|error| {
-        ExtensionError::internal(format!("Could not save extension archive: {error}"))
+        DownloadError::new(
+            DownloadFailureReason::Server,
+            format!("Could not save extension archive: {error}"),
+        )
     })?;
     output.sync_all().map_err(|error| {
-        ExtensionError::internal(format!("Could not flush extension archive: {error}"))
+        DownloadError::other(format!("Could not flush extension archive: {error}"))
     })?;
     if written > MAX_ARCHIVE_BYTES {
-        return Err(ExtensionError::bad_request(format!(
-            "Extension archive exceeds the {MAX_ARCHIVE_BYTES} byte limit."
-        )));
+        return Err(DownloadError::new(
+            DownloadFailureReason::Checksum,
+            format!("Extension archive exceeds the {MAX_ARCHIVE_BYTES} byte limit."),
+        ));
     }
     Ok(())
 }
@@ -446,7 +471,8 @@ pub(crate) fn read_zip_store_content(
     let work_dir = install_work_dir(extensions_dir)?;
     let archive_path = work_dir.join("payload.zip");
     let outcome = (|| {
-        download_archive(url, &archive_path)?;
+        download_archive(url, &archive_path)
+            .map_err(|error| ExtensionError::internal(error.message))?;
         verify_archive_sha256(&archive_path, expected_sha256)?;
         let file = fs::File::open(&archive_path).map_err(|error| {
             ExtensionError::internal(format!("Could not open extension archive: {error}"))

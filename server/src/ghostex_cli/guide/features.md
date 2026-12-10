@@ -9781,7 +9781,11 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   project. Installing or updating a third-party extension first lists what it
   asks for (permissions, a background process, a remote website) and grants only
   that; an update always shows the list again, and permissions you removed stay
-  removed when it updates.
+  removed when it updates. When an install or update can't download the
+  extension, a card says why (no connection or a proxy setting such as
+  `NO_PROXY`, a firewall or proxy blocking it, a server error, or a file that
+  didn't match its fingerprint), with Try again and the raw error behind
+  Details.
   Experimental holds features that are still early, each off until you turn it
   on: GBots (beta), Read aloud, Connectors, Default Apps, All Automations,
   Terminal shaders (macOS), Faster rendering, Tool call lines and Windowless web
@@ -10747,9 +10751,15 @@ Settings key: `language` (`en`, `id`, `ru`, `zh-CN`, `ja`, `fr`, `de`,
 English is built in; every other language downloads when you pick it (about
 150 to 200 KB, one file per language), so the app download carries none of
 them. A status line under the Language row says "Downloading Deutsch (170
-KB)…" until it arrives and the words switch. Offline or failed, it says
-"Couldn't download Deutsch, so Ghostex stays in English." with Try again, and
-it tries again at the next start too. The computer's files come from Ghostex's
+KB)…" until it arrives and the words switch. Offline or failed, a card under
+the row says "Couldn't download Deutsch, so Ghostex stays in English." and why:
+the computer couldn't reach the download server (no connection, or a proxy
+setting such as `NO_PROXY` listing github.com sends it around the proxy), the
+network blocked it (a firewall or proxy), the server answered with an error, or
+the file that arrived didn't match the release's fingerprint. Try again
+downloads it again, Details shows the raw error, and it tries again at the next
+start too. gxserver keeps the proxy settings it started with, so after changing
+them restart it (`ghostex server restart`) before Try again. The computer's files come from Ghostex's
 components repository, checked against the size, fingerprint and Ghostex
 signature sealed into the release (like the Code editor and Collab); the
 phone's come from its update server and are checked against the fingerprint in

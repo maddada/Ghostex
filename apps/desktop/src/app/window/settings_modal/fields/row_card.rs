@@ -81,6 +81,33 @@ impl RowCard {
         self
     }
 
+    /// The raw error behind a Details button (AGENTS.md "Card and notice wording": raw output
+    /// only behind Details); call it after the card's own actions so Details comes last.
+    pub(crate) fn folded_detail<V: 'static>(
+        mut self,
+        store: &Entity<SettingsStore>,
+        key: impl Into<SharedString>,
+        detail: Option<String>,
+        cx: &Context<V>,
+    ) -> Self {
+        let Some(detail) = detail.filter(|detail| !detail.trim().is_empty()) else {
+            return self;
+        };
+        let key: SharedString = key.into();
+        let open = store.read(cx).row_card_details_open(&key);
+        if open {
+            self.card = self.card.detail(Some(detail));
+        }
+        let store = store.clone();
+        self.card = self.card.action(NoticeAction::secondary(
+            if open { "Hide details" } else { "Details" },
+            bind_press(cx, move |_: &mut V, _window, cx| {
+                store.update(cx, |store, cx| store.toggle_row_card_details(&key, cx));
+            }),
+        ));
+        self
+    }
+
     pub(crate) fn render(self, p: &SettingsPalette) -> AnyElement {
         let mut colors = NoticeColors::new(
             p.light,

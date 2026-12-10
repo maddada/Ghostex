@@ -15,6 +15,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
+use ghostex_gx_protocol::download_failure::DownloadFailureReason;
 use ghostex_i18n::Language;
 use serde_json::{Value, json};
 
@@ -35,6 +36,8 @@ pub(crate) enum LanguageFileStatus {
     },
     Failed {
         language: Language,
+        /// Why, as gxserver names it (`Other` from a gxserver before 2026-12-10).
+        reason: DownloadFailureReason,
         error: String,
     },
 }
@@ -56,8 +59,9 @@ pub(crate) fn status() -> Option<LanguageFileStatus> {
     (language == ghostex_i18n::language()).then_some(status)
 }
 
-/// The status line's words: "Downloading Deutsch (220 KB)…" or "Couldn't download Deutsch, so
-/// Ghostex stays in English.".
+/// The status line's words: "Downloading Deutsch (220 KB)…", or "Couldn't download Deutsch, so
+/// Ghostex stays in English." followed by why and what to do (offline, blocked, server error,
+/// checksum; CDXC:Languages 2026-12-10 in packages/gx-protocol/src/download_failure.rs).
 pub(crate) fn status_text(status: &LanguageFileStatus) -> String {
     match status {
         LanguageFileStatus::Downloading {
@@ -70,10 +74,21 @@ pub(crate) fn status_text(status: &LanguageFileStatus) -> String {
                 ("size", &size_label(*total_bytes)),
             ],
         ),
-        LanguageFileStatus::Failed { language, .. } => ghostex_i18n::tr_args(
-            "Couldn't download {language}, so Ghostex stays in English.",
-            &[("language", language.native_name())],
-        ),
+        LanguageFileStatus::Failed {
+            language,
+            reason,
+            error,
+        } => {
+            let failed = ghostex_i18n::tr_args(
+                "Couldn't download {language}, so Ghostex stays in English.",
+                &[("language", language.native_name())],
+            );
+            if *reason == DownloadFailureReason::Other && error.is_empty() {
+                failed
+            } else {
+                format!("{failed} {}", ghostex_i18n::tr(reason.sentence()))
+            }
+        }
     }
 }
 
@@ -109,6 +124,7 @@ fn read_status(language: Language, answer: &Value) -> Option<LanguageFileStatus>
         }),
         Some("failed") => Some(LanguageFileStatus::Failed {
             language,
+            reason: DownloadFailureReason::from_code(answer["reason"].as_str()),
             error: answer["error"].as_str().unwrap_or_default().to_string(),
         }),
         _ => None,

@@ -17,6 +17,10 @@
 //! The desktop's component store (apps/desktop/src/component_store/) does the same for the Code
 //! editor's code-server and CEF, which the desktop app runs.
 
+mod failure;
+
+pub(crate) use failure::{reason_for_request, DownloadError, DownloadFailureReason};
+
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -288,10 +292,9 @@ pub(crate) fn unique() -> u128 {
         .unwrap_or_default()
 }
 
-/// What `fetch_verified` says when it never reached the download, so a caller can tell a
-/// connection problem from a download that failed its checks.
-pub(crate) fn unreachable_message(title: &str) -> String {
-    format!("Could not reach GitHub to download {title}. Try again in a moment.")
+/// What `fetch_verified` says when it never reached the download.
+fn unreachable_message(title: &str) -> String {
+    format!("Could not reach GitHub to download {title}.")
 }
 
 /// Checks Ghostex's signature on what the release sealed, then streams the archive to `path`,
@@ -302,10 +305,11 @@ pub(crate) fn fetch_verified(
     title: &str,
     path: &Path,
     progress: &dyn Fn(u64, u64),
-) -> Result<(), String> {
+) -> Result<(), DownloadError> {
     // The signature covers the sealed name, version, size and SHA-256, so nothing is fetched for
     // an entry Ghostex did not sign.
-    verify_signature(component, title)?;
+    verify_signature(component, title)
+        .map_err(|error| DownloadError::new(DownloadFailureReason::Checksum, error))?;
     let response = crate::http_agent::agent()
         .get(&component.url)
         .config()
@@ -314,48 +318,61 @@ pub(crate) fn fetch_verified(
         .build()
         .call()
         .map_err(|error| {
-            if crate::http_agent::never_connected(&error) {
-                unreachable_message(title)
+            let reason = reason_for_request(&error);
+            let message = if reason == DownloadFailureReason::Offline {
+                format!("{} {error}", unreachable_message(title))
             } else {
                 format!("The {title} download failed: {error}")
-            }
+            };
+            DownloadError::new(reason, message)
         })?;
     let mut reader = response.into_body().into_reader();
-    let mut file = std::fs::File::create(path)
-        .map_err(|error| format!("Could not write the {title} download: {error}"))?;
+    let write_error = |error: std::io::Error| {
+        DownloadError::other(format!("Could not write the {title} download: {error}"))
+    };
+    let mut file = std::fs::File::create(path).map_err(write_error)?;
     let mut hasher = Sha256::new();
     let mut done = 0_u64;
     let mut buffer = vec![0_u8; 256 * 1024];
     loop {
-        let read = reader
-            .read(&mut buffer)
-            .map_err(|error| format!("The {title} download stopped: {error}"))?;
+        let read = reader.read(&mut buffer).map_err(|error| {
+            let reason = match error.kind() {
+                std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::ConnectionAborted => {
+                    DownloadFailureReason::Blocked
+                }
+                _ => DownloadFailureReason::Server,
+            };
+            DownloadError::new(reason, format!("The {title} download stopped: {error}"))
+        })?;
         if read == 0 {
             break;
         }
         hasher.update(&buffer[..read]);
-        file.write_all(&buffer[..read])
-            .map_err(|error| format!("Could not write the {title} download: {error}"))?;
+        file.write_all(&buffer[..read]).map_err(write_error)?;
         done += read as u64;
         if done > component.size_bytes {
-            return Err(format!(
-                "The {title} download is larger than this release expects."
+            return Err(DownloadError::new(
+                DownloadFailureReason::Checksum,
+                format!("The {title} download is larger than this release expects."),
             ));
         }
         progress(done, component.size_bytes);
     }
-    file.flush()
-        .map_err(|error| format!("Could not write the {title} download: {error}"))?;
+    file.flush().map_err(write_error)?;
     if done != component.size_bytes {
-        return Err(format!(
-            "The {title} download ended early ({done} of {} bytes).",
-            component.size_bytes
+        return Err(DownloadError::new(
+            DownloadFailureReason::Server,
+            format!(
+                "The {title} download ended early ({done} of {} bytes).",
+                component.size_bytes
+            ),
         ));
     }
     let digest = hex::encode(hasher.finalize());
     if digest != component.sha256 {
-        return Err(format!(
-            "The {title} download does not match this release's checksum."
+        return Err(DownloadError::new(
+            DownloadFailureReason::Checksum,
+            format!("The {title} download does not match this release's checksum."),
         ));
     }
     Ok(())
@@ -455,16 +472,18 @@ pub(crate) fn download_and_install(
     progress: &dyn Fn(u64, u64),
     installing: &dyn Fn(),
     check: &dyn Fn(&Path) -> Result<(), String>,
-) -> Result<(), String> {
+) -> Result<(), DownloadError> {
     let root = component_root(&component.name);
-    std::fs::create_dir_all(&root)
-        .map_err(|error| format!("Could not make {}: {error}", root.display()))?;
+    std::fs::create_dir_all(&root).map_err(|error| {
+        DownloadError::other(format!("Could not make {}: {error}", root.display()))
+    })?;
     let stamp = format!("{}-{}", std::process::id(), unique());
     let archive = root.join(format!(".download-{stamp}.tar.gz"));
     let staging = root.join(format!(".install-{stamp}"));
     let result = fetch_verified(component, title, &archive, progress).and_then(|()| {
         installing();
         unpack_into_place(&archive, &staging, destination, title, check)
+            .map_err(DownloadError::other)
     });
     let _ = std::fs::remove_file(&archive);
     if result.is_err() {

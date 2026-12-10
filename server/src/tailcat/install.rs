@@ -357,12 +357,12 @@ fn download_prebuilt(
         }
     })
     .map_err(|error| {
-        let plain = if error == crate::components::unreachable_message(TAILCAT_COMPONENT_TITLE) {
+        let plain = if error.reason == crate::components::DownloadFailureReason::Offline {
             NO_NETWORK
         } else {
             DOWNLOAD_REFUSED
         };
-        Failure::new(plain, error)
+        Failure::new(plain, error.message)
     })?;
     progress("Unpacking the Easy Connect helper…");
     let unpacked = directory.join("component");

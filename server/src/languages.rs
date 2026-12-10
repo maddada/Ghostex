@@ -32,7 +32,7 @@ use std::sync::{Mutex, PoisonError};
 use ghostex_i18n::{Language, FILE_NAME};
 use serde_json::{json, Map, Value};
 
-use crate::components::{self, SealedComponent, ANY_PLATFORM};
+use crate::components::{self, DownloadError, SealedComponent, ANY_PLATFORM};
 
 pub(crate) const LANGUAGES_ENDPOINT: &str = "/api/languages";
 
@@ -40,7 +40,7 @@ pub(crate) const LANGUAGES_ENDPOINT: &str = "/api/languages";
 enum Phase {
     Idle,
     Downloading { done: u64, total: u64 },
-    Failed(String),
+    Failed(DownloadError),
 }
 
 struct Downloads {
@@ -135,7 +135,12 @@ pub(crate) fn ensure(language: Language, retry: bool) {
                 language.native_name()
             )
         });
-        set_phase(language, message.map_or(Phase::Idle, Phase::Failed));
+        set_phase(
+            language,
+            message.map_or(Phase::Idle, |message| {
+                Phase::Failed(DownloadError::other(message))
+            }),
+        );
         return;
     };
     let destination = version_dir(&name, &sealed.component_version);
@@ -197,7 +202,9 @@ pub(crate) fn settings_read(settings: Option<&Value>) {
     ensure(language, picked);
 }
 
-/// `language`'s download as the Language row shows it.
+/// `language`'s download as the Language row shows it. `reason` (since 2026-12-10, see
+/// `ghostex_gx_protocol::download_failure`) says why a failed one failed; `error` stays the raw
+/// error, which a client shows only behind Details.
 fn status(language: Language) -> Value {
     let installed = installed(language);
     let sealed = sealed(language);
@@ -206,6 +213,8 @@ fn status(language: Language) -> Value {
         Phase::Downloading { done, total } => ("downloading", Some(done), Some(total), None),
         Phase::Failed(error) => ("failed", None, None, Some(error)),
     };
+    let reason = error.as_ref().map(|error| error.reason.code());
+    let error = error.map(|error| error.message);
     json!({
         "language": language.code(),
         "phase": phase_name,
@@ -213,6 +222,7 @@ fn status(language: Language) -> Value {
         "totalBytes": total,
         "sizeBytes": sealed.as_ref().map(|sealed| sealed.size_bytes),
         "error": error,
+        "reason": reason,
         "version": installed.map(|(version, _)| version),
         "latestVersion": sealed.map(|sealed| sealed.component_version),
     })

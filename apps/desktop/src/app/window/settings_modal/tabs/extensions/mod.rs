@@ -17,6 +17,7 @@ mod collab_card;
 pub(crate) mod data;
 mod delete_view;
 mod detail;
+mod download_failure;
 mod filter_bar;
 mod folder_install;
 mod on_tab;

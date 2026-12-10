@@ -355,6 +355,8 @@ pub(crate) struct SettingsStore {
     dismissed_row_cards: Vec<String>,
     /// Row cards reopened from their yellow i during this visit (not saved).
     reopened_row_cards: Vec<String>,
+    /// Error cards whose Details are open during this visit (fields/row_card.rs).
+    row_card_details_open: Vec<String>,
     /// The Extensions page's open tab (`extensionsTab` in `settingsModalNavigation`; ids from
     /// tabs/extensions/page_tabs.rs), reopened next time (User, Q2044).
     extensions_tab: String,
@@ -414,6 +416,7 @@ impl SettingsStore {
             windows_link_notice_hidden: Vec::new(),
             dismissed_row_cards: Vec::new(),
             reopened_row_cards: Vec::new(),
+            row_card_details_open: Vec::new(),
             extensions_tab: String::new(),
             content_epoch: 0,
         };
@@ -1562,6 +1565,21 @@ impl SettingsStore {
             .any(|reopened| reopened == key)
         {
             self.reopened_row_cards.push(key.to_string());
+        }
+        self.notify_content(cx);
+    }
+
+    /// Whether the card `key` shows its raw error (its Details button is open).
+    pub(crate) fn row_card_details_open(&self, key: &str) -> bool {
+        self.row_card_details_open.iter().any(|open| open == key)
+    }
+
+    /// The card `key`'s Details button: shows or hides its raw error.
+    pub(crate) fn toggle_row_card_details(&mut self, key: &str, cx: &mut Context<Self>) {
+        if self.row_card_details_open(key) {
+            self.row_card_details_open.retain(|open| open != key);
+        } else {
+            self.row_card_details_open.push(key.to_string());
         }
         self.notify_content(cx);
     }

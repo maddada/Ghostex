@@ -58,6 +58,9 @@ pub(crate) struct BrowserState {
     pub(crate) pending: HashSet<String>,
     pub(crate) loading: bool,
     pub(crate) error: Option<String>,
+    /// An install whose payload download failed, shown as a card with why and Try again
+    /// (download_failure.rs).
+    pub(crate) download_failure: Option<super::download_failure::DownloadFailure>,
     pub(crate) readme: Option<String>,
     pub(crate) changelog: Option<String>,
     pub(crate) loading_content: bool,
@@ -242,9 +245,11 @@ impl ExtensionsTab {
     ) {
         self.browser.pending.insert(id.clone());
         self.browser.error = None;
+        self.browser.download_failure = None;
         cx.notify();
         let this = cx.weak_entity();
         let store = self.store.clone();
+        let params_sent = params.clone();
         store_gxserver_rpc(
             &store,
             path,
@@ -255,7 +260,17 @@ impl ExtensionsTab {
                     page.browser.pending.remove(&id);
                     match result {
                         Ok(value) => apply(page, value),
-                        Err(error) => page.browser.error = Some(rpc_error(error)),
+                        Err(error) => {
+                            match super::download_failure::DownloadFailure::read(
+                                &id,
+                                path,
+                                &params_sent,
+                                &error,
+                            ) {
+                                Some(failure) => page.browser.download_failure = Some(failure),
+                                None => page.browser.error = Some(rpc_error(error)),
+                            }
+                        }
                     }
                     cx.notify();
                 });
@@ -330,10 +345,23 @@ impl ExtensionsTab {
                 "skill": skill && entry.skill_name().is_some(),
             })
         });
-        self.run_for_extension(
+        self.send_install(
             name.clone(),
-            "/api/installExtension",
             json!({ "id": name, "approval": approval }),
+            cx,
+        );
+    }
+
+    /// Sends `/api/installExtension` with `params` (the install, or its Try again after the
+    /// download failed, with the same approval).
+    pub(crate) fn send_install(&mut self, name: String, params: Value, cx: &mut Context<Self>) {
+        if !self.has_transport(cx) {
+            return;
+        }
+        self.run_for_extension(
+            name,
+            "/api/installExtension",
+            params,
             INSTALL_TIMEOUT,
             |page, value| {
                 if value["extension"].is_object() {

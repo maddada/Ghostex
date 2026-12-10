@@ -24,8 +24,9 @@ use ghostex_settings_catalog::experience::{self, AREAS, Area, Preset};
 use ghostex_settings_catalog::power_user_flags;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    AnyElement, Context, Entity, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    px,
 };
 use gpui_component::{h_flex, v_flex};
 use serde_json::{Value, json};
@@ -167,7 +168,8 @@ fn language_section(
     }
     let options = settings_catalog().options(module::SETTINGS, "LANGUAGE_OPTIONS");
     let allowed: Vec<String> = options.iter().map(|option| option.value.clone()).collect();
-    let (hint, card) = language_file_status(&g.p, cx);
+    let store = page.store.clone();
+    let (hint, card) = language_file_status(&g.p, &store, cx);
     let mut spec = g
         .spec(
             KEY,
@@ -203,9 +205,12 @@ fn language_section(
 /// while it downloads, and "Couldn't download Deutsch, so Ghostex stays in English." with a "Try
 /// again" button when it failed (offline, or the file did not check out). Since 2026-12-09 the
 /// failure is the row's error card, as every error about one setting is (CDXC:Settings 2026-12-09
-/// in fields/row_card.rs), with the same words and button.
+/// in fields/row_card.rs), with the same words and button. Since 2026-12-10 the body also says why
+/// it failed and the raw error sits behind Details (CDXC:Languages 2026-12-10 in
+/// packages/gx-protocol/src/download_failure.rs).
 fn language_file_status(
     p: &SettingsPalette,
+    store: &Entity<SettingsStore>,
     cx: &mut Context<GeneralTab>,
 ) -> (Option<String>, Option<AnyElement>) {
     use crate::app::gx_store::language_files::{self, LanguageFileStatus};
@@ -222,7 +227,6 @@ fn language_file_status(
                 "Language download failed",
             )
             .body(text)
-            .detail((!error.is_empty()).then(|| error.clone()))
             .action(NoticeAction::primary(
                 "Try again",
                 bind_press(cx, |_page: &mut GeneralTab, _window, cx| {
@@ -230,6 +234,12 @@ fn language_file_status(
                     cx.notify();
                 }),
             ))
+            .folded_detail(
+                store,
+                "experience-language-file-error",
+                Some(error.clone()),
+                cx,
+            )
             .render(p);
             (None, Some(card))
         }
