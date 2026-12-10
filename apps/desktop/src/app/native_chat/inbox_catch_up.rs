@@ -442,9 +442,9 @@ impl NativeChatView {
         )
     }
 
-    /// The list beside the card (`listView`, CDXC:Coordinators 2026-12-10 in gx-chat-core): what is
-    /// left under each thread's name as slim one-line cards (an ask's edge pink, the current one's
-    /// bright), then a folded Done section whose rows show faded once opened.
+    /// The list beside the card (`listView`, CDXC:Coordinators 2026-12-10 in gx-chat-core): plain
+    /// one-line rows of what is left, a thread's rows together with space around them, then the
+    /// Done row pinned at the bottom, whose rows show faded once opened.
     fn catch_up_list(
         &self,
         value: &Value,
@@ -458,88 +458,104 @@ impl NativeChatView {
         let mut index = 0usize;
         let mut children: Vec<AnyElement> = Vec::new();
         for group in &groups {
-            let thread = text(group, "thread");
-            if !thread.is_empty() {
+            let rows: Vec<AnyElement> = group["items"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|item| {
+                    index += 1;
+                    self.catch_up_list_card(item, index - 1, p, cx)
+                })
+                .collect();
+            if rows.len() > 1 {
+                // A thread with several items left: its rows sit together, with space above and
+                // below, so they read as one group without a label.
                 children.push(
                     div()
                         .flex_shrink_0()
-                        .min_w_0()
-                        .truncate()
-                        .px(px(8.0 * s))
-                        .pt(px(if children.is_empty() { 4.0 } else { 10.0 } * s))
-                        .pb(px(3.0 * s))
-                        .text_size(px(10.5 * s))
-                        .line_height(px(14.0 * s))
-                        .text_color(p.card_muted)
-                        .child(thread.to_uppercase())
+                        .flex()
+                        .flex_col()
+                        .gap(px(1.0 * s))
+                        .my(px(6.0 * s))
+                        .children(rows)
                         .into_any_element(),
                 );
-            }
-            for item in group["items"].as_array().into_iter().flatten() {
-                children.push(self.catch_up_list_card(item, index, p, cx));
-                index += 1;
+            } else {
+                children.extend(rows);
             }
         }
-        if done.is_object() {
-            let command = done["command"].clone();
-            children.push(
-                div()
-                    .id("inbox-catch-up-list-done")
-                    .flex_shrink_0()
-                    .mt(px(8.0 * s))
-                    .flex()
-                    .items_center()
-                    .gap(px(6.0 * s))
-                    .px(px(8.0 * s))
-                    .py(px(6.0 * s))
-                    .rounded(px(7.0 * s))
-                    .border_t_1()
-                    .border_color(p.composer_border)
-                    .text_size(px(11.0 * s))
-                    .line_height(px(15.0 * s))
-                    .text_color(p.card_muted)
-                    .role(gpui::Role::Button)
-                    .chat_cursor_pointer()
-                    .hover(|style| style.bg(p.foreground.opacity(0.05)))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.invoke(command.clone(), cx);
-                    }))
-                    .child(div().flex_1().child(format!(
-                        "{} \u{b7} {}",
-                        text(&done, "label"),
-                        done["count"].as_u64().unwrap_or_default()
-                    )))
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .child(text(&done, "toggle").to_string()),
-                    )
-                    .into_any_element(),
-            );
+        // The Done row stays pinned under the scrolling cards, so it is always in reach; the rows
+        // it opens go at the end of the cards above it.
+        let footer = done.is_object().then(|| {
             for item in done["items"].as_array().into_iter().flatten() {
                 children.push(self.catch_up_list_card(item, index, p, cx));
                 index += 1;
             }
-        }
+            let command = done["command"].clone();
+            div()
+                .flex_shrink_0()
+                .px(px(8.0 * s))
+                .py(px(6.0 * s))
+                .border_t_1()
+                .border_color(p.composer_border)
+                .child(
+                    div()
+                        .id("inbox-catch-up-list-done")
+                        .flex()
+                        .items_center()
+                        .gap(px(6.0 * s))
+                        .px(px(8.0 * s))
+                        .py(px(6.0 * s))
+                        .rounded(px(7.0 * s))
+                        .text_size(px(11.0 * s))
+                        .line_height(px(15.0 * s))
+                        .text_color(p.card_muted)
+                        .role(gpui::Role::Button)
+                        .chat_cursor_pointer()
+                        .hover(|style| style.bg(p.foreground.opacity(0.05)))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.invoke(command.clone(), cx);
+                        }))
+                        .child(div().flex_1().child(format!(
+                            "{} \u{b7} {}",
+                            text(&done, "label"),
+                            done["count"].as_u64().unwrap_or_default()
+                        )))
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .child(text(&done, "toggle").to_string()),
+                        ),
+                )
+        });
         div()
-            .id("inbox-catch-up-list")
             .w(px(LIST_WIDTH * s))
             .flex_shrink_0()
             .h_full()
             .flex()
             .flex_col()
-            .gap(px(3.0 * s))
-            .p(px(8.0 * s))
             .border_r_1()
             .border_color(p.composer_border)
-            .overflow_y_scroll()
-            .children(children)
+            .child(
+                div()
+                    .id("inbox-catch-up-list")
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(3.0 * s))
+                    .p(px(8.0 * s))
+                    .overflow_y_scroll()
+                    .children(children),
+            )
+            .children(footer)
             .into_any_element()
     }
 
-    /// One slim card of the list: a thin edge and the title on one line; a gone-through one has no
-    /// fill or edge, a ✓ and its title faded, and says what happened in its tip.
+    /// One plain row of the list: its kind's icon (a page, a pink question, a ✓ once gone through)
+    /// and the title on one line, the thread's name in its tip; the current one has a soft fill,
+    /// a gone-through one is faded and says in its tip what happened.
     fn catch_up_list_card(
         &self,
         item: &Value,
@@ -551,22 +567,26 @@ impl NativeChatView {
         let state = text(item, "state");
         let current = state == "current";
         let gone = !matches!(state.as_str(), "current" | "left");
-        let ask = item["kind"] != "status";
         let command = item["command"].clone();
-        let edge = if current {
-            p.foreground
-        } else if ask {
-            gpui::rgb(crate::app::native_sidebar::status::QUESTION_COLOR).into()
+        let (icon, icon_color): (&str, gpui::Hsla) = if gone {
+            ("titlebar/check.svg", p.card_muted)
+        } else if item["kind"] == "status" {
+            ("titlebar/file.svg", p.card_muted)
         } else {
-            p.card_muted.opacity(0.45)
+            (
+                "titlebar/help-circle.svg",
+                gpui::rgb(crate::app::native_sidebar::status::QUESTION_COLOR).into(),
+            )
         };
-        let gone_tip = match state.as_str() {
-            "read" => "Read",
-            "answered" => "Answered",
-            "later" => "Kept for later",
-            "snoozed" => "Snoozed",
-            "dismissed" => "Not needed",
-            _ => "",
+        let thread = text(item, "thread");
+        let tip = match state.as_str() {
+            "read" => "Read".to_string(),
+            "answered" => "Answered".to_string(),
+            "later" => "Kept for later".to_string(),
+            "snoozed" => "Snoozed".to_string(),
+            "dismissed" => "Not needed".to_string(),
+            _ if !thread.is_empty() => thread.to_string(),
+            _ => "Jump to this one".to_string(),
         };
         div()
             .id(("inbox-catch-up-list-row", index))
@@ -575,44 +595,27 @@ impl NativeChatView {
             .flex()
             .items_center()
             .gap(px(8.0 * s))
+            .px(px(8.0 * s))
             .rounded(px(7.0 * s))
-            .border_1()
-            .overflow_hidden()
-            .when(!gone, |card| {
-                card.pr(px(8.0 * s))
-                    .bg(p.foreground.opacity(if current { 0.09 } else { 0.04 }))
-                    .border_color(p.foreground.opacity(if current { 0.22 } else { 0.07 }))
-                    .child(
-                        div()
-                            .w(px(3.0 * s))
-                            .h(px(16.0 * s))
-                            .flex_shrink_0()
-                            .rounded_r(px(2.0 * s))
-                            .bg(edge),
-                    )
-            })
-            .when(gone, |card| {
-                card.px(px(8.0 * s))
-                    .border_color(gpui::transparent_black())
-                    .opacity(0.45)
-                    .child(
-                        svg()
-                            .path("titlebar/check.svg")
-                            .size(px(12.0 * s))
-                            .text_color(p.card_muted),
-                    )
-                    .with_tip(gone_tip)
-            })
-            .when(command.is_object(), |card| {
-                card.role(gpui::Role::Button)
+            .when(current, |row| row.bg(p.foreground.opacity(0.08)))
+            .when(gone, |row| row.opacity(0.5))
+            .with_tip(&tip)
+            .when(command.is_object(), |row| {
+                row.role(gpui::Role::Button)
                     .chat_cursor_pointer()
-                    .hover(|style| style.bg(p.foreground.opacity(0.07)))
+                    .hover(|style| style.bg(p.foreground.opacity(0.05)))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.invoke(command.clone(), cx);
                     }))
-                    .with_tip("Jump to this one")
             })
+            .child(
+                svg()
+                    .path(icon)
+                    .size(px(12.0 * s))
+                    .flex_shrink_0()
+                    .text_color(icon_color),
+            )
             .child(
                 div()
                     .flex_1()

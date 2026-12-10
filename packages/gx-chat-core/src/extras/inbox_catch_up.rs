@@ -484,12 +484,14 @@ fn list(run: &CatchUpState, now: &Now) -> Vec<Value> {
 }
 
 /// CDXC:Coordinators 2026-12-10 DECISION:
-/// The user found the list crowded (two lines a row) and disliked that answered items stayed in
-/// it, not dimmed; from eight looks they picked B + D + F (Q1179: grouped by thread, slim
-/// one-line cards, done items sink to the bottom) with read items hidden behind a toggle (Q1180).
-/// So the list is the items still to go through, grouped under their thread's name in the order
-/// a thread first comes, and a folded Done section at the bottom with everything gone through
-/// (read, answered, kept for later, snoozed, not needed), shown faded once opened.
+/// The user found the list crowded (two lines a row, then a capital-letter label over nearly every
+/// card) and disliked that answered items stayed in it. Their final pick (Q1207 A, superseding
+/// Q1179's labelled cards): plain one-line rows "but please show the icon for each one", and "show
+/// ones that are related together with space above and below them while others that aren't related
+/// show with normal spacing". Read items stay hidden behind a toggle (Q1180). So the list is the
+/// items still to go through, grouped by thread in the order a thread first comes (renderers set a
+/// group of two or more apart with space, no label), and a folded Done section with everything
+/// gone through (read, answered, kept for later, snoozed, not needed), faded once opened.
 fn list_view(run: &CatchUpState, list: &[Value]) -> Value {
     let mut groups: Vec<(String, Vec<Value>)> = Vec::new();
     let mut done = Vec::new();
