@@ -37,6 +37,50 @@ fn set_extension_view_runtime_state(id: ExtensionId, state: ExtensionViewRuntime
 }
 
 impl GhostexGpuiApp {
+    /// CDXC:Extensions 2026-12-10 WHY:
+    /// Each extension view's server address was kept for the life of the app, so once gxserver stopped that server (reinstall, update, switched off and on) the view's tab kept loading the dead address and said "refused to connect" until the app restarted. After every read of the installed extensions, an address is forgotten when its extension is gone, off, or has no running server, and a view on screen starts its server again and loads the new address. A failed start is forgotten only when the extension is gone or off, so a server that cannot start is not retried in a loop.
+    pub(crate) fn forget_stopped_extension_view_runtimes(&mut self, cx: &mut gpui::Context<Self>) {
+        let mut forgotten = Vec::new();
+        if let Ok(mut states) = extension_view_runtime_states().lock() {
+            states.retain(|id, state| {
+                let extension = self
+                    .extensions_snapshot
+                    .installed
+                    .get(id.as_str())
+                    .filter(|extension| extension.enabled);
+                let keep = match state {
+                    ExtensionViewRuntimeState::Ready(_) => {
+                        extension.is_some_and(|extension| extension.runtime_url.is_some())
+                    }
+                    ExtensionViewRuntimeState::Failed(_) => extension.is_some(),
+                    ExtensionViewRuntimeState::Starting => true,
+                };
+                if !keep {
+                    forgotten.push(*id);
+                }
+                keep
+            });
+        }
+        if forgotten.is_empty() {
+            return;
+        }
+        let on_screen: Vec<ExtensionId> = forgotten
+            .into_iter()
+            .filter(|id| {
+                self.active_mode == TitlebarMode::Extension(*id)
+                    || self
+                        .web_place_page_on_screen()
+                        .is_some_and(|place| place.view_id() == *id)
+            })
+            .collect();
+        for id in &on_screen {
+            self.ensure_extension_view_runtime_for_current_context(*id, cx);
+        }
+        if !on_screen.is_empty() {
+            self.ensure_project_workarea_runtime_cef_surfaces_for_current_context(cx);
+        }
+    }
+
     pub(crate) fn installed_extension_view(
         &self,
         id: ExtensionId,

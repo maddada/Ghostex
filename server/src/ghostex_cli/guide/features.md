@@ -9727,7 +9727,10 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   order with Arrange views, and your own views), **Panels & menus** (header
   buttons and ⋯ menu entries), **Installed** (extensions you installed, Install
   from folder…, and Collab), **Community** (the audited third-party extensions
-  you can install) and **Experimental**. Each tab shows its count, and Settings
+  you can install; a new one carries a New pill) and **Experimental**. Staff
+  picks, the first tab, opens with **From the Community**: the Community
+  extensions we feature, such as Mobile Emulators (Beta), which mirrors and drives
+  Android phones, Android emulators and iOS Simulators beside your agents. Each tab shows its count, and Settings
   reopens on the tab you had open. Every extension is a card of its own row:
   every card the same height, with its icon, its name and one line of what it
   does, cut short with "…" when it is longer (point at that line, or at the (i)
@@ -9965,10 +9968,11 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   it. A view already in front needs nothing, and your own terminal opens it at once.
   An extension's own server can do the same for its own view only, when you gave it
   **Open its view in the side panel** (`views.open`) on its install card. With the
-  rail on, every enabled view extension is also a row in the rail's ⋯ menu under
-  Extensions: pin it to keep its icon on the rail, and a click opens or focuses its
-  view in the side panel. Turning the extension off or uninstalling it takes the icon
-  away. CLI: `ghostex extensions list`, `ghostex extensions open <id>`,
+  rail on, a view extension you install or turn on is pinned to the rail at once
+  (the end of its top group); unpin it and it waits in the rail's ⋯ menu under
+  Extensions, where every other enabled view extension is too: pin it to keep its
+  icon on the rail, and a click opens or focuses its view in the side panel. Turning
+  the extension off or uninstalling it takes the icon away. CLI: `ghostex extensions list`, `ghostex extensions open <id>`,
   `ghostex extensions state <id> --set pinned=true`.
 - **Claude** is a built-in extension, off by default: turn it on with its switch
   in Settings > Extensions > Built-in to use claude.ai inside Ghostex.

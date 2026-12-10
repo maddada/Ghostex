@@ -801,10 +801,16 @@ impl ExtensionsTab {
             .catalog_entry(&id)
             .map(super::data::CatalogEntry::version)
             .filter(|version| update_available(version, &extension.version()));
+        let is_new = self
+            .browser
+            .catalog_entry(&id)
+            .is_some_and(super::data::CatalogEntry::is_new);
         grid_card(
             p,
             GridCardSpec {
-                badge: update_to.map(|version| SharedString::from(format!("Update to v{version}"))),
+                badge: update_to
+                    .map(|version| SharedString::from(format!("Update to v{version}")))
+                    .or_else(|| is_new.then(|| SharedString::from("New"))),
                 id: SharedString::from(format!("installed-{id}")),
                 icon: extension_icon_tile(p, icon_bytes, has_source, false),
                 control: Some(control.into_any_element()),
@@ -841,7 +847,7 @@ impl ExtensionsTab {
     }
 
     /// `StoreExtensionCard`.
-    fn store_card(
+    pub(super) fn store_card(
         &mut self,
         p: &SettingsPalette,
         entry: &super::data::CatalogEntry,
@@ -906,7 +912,7 @@ impl ExtensionsTab {
         grid_card(
             p,
             GridCardSpec {
-                badge: None,
+                badge: entry.is_new().then(|| SharedString::from("New")),
                 id: SharedString::from(format!("store-{name}")),
                 icon: extension_icon_tile(p, icon_bytes, has_source, false),
                 control: Some(control.into_any_element()),

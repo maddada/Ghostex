@@ -887,28 +887,30 @@ impl ExtensionsTab {
         };
         let mut main: Vec<AnyElement> = Vec::new();
         let urls = screenshot_urls(&self.browser, entry);
-        if !urls.is_empty() {
-            let mut shots: Vec<AnyElement> = Vec::new();
-            for url in &urls {
-                if let ScreenshotSlot::Ready(image, width, height) = self.screenshot(url, cx) {
-                    let shown_width = if height > 0.0 {
-                        176.0 * width / height
-                    } else {
-                        176.0
-                    };
-                    shots.push(
-                        img(image)
-                            .flex_shrink_0()
-                            .h(px(176.0))
-                            .w(px(shown_width))
-                            .rounded(px(MODAL_RADIUS_CONTROL))
-                            .border_1()
-                            .border_color(hsla(p.modal.hairline))
-                            .bg(hsla(p.modal.raised))
-                            .into_any_element(),
-                    );
-                }
+        let mut shots: Vec<AnyElement> = Vec::new();
+        for url in &urls {
+            if let ScreenshotSlot::Ready(image, width, height) = self.screenshot(url, cx) {
+                let shown_width = if height > 0.0 {
+                    176.0 * width / height
+                } else {
+                    176.0
+                };
+                shots.push(
+                    img(image)
+                        .flex_shrink_0()
+                        .h(px(176.0))
+                        .w(px(shown_width))
+                        .rounded(px(MODAL_RADIUS_CONTROL))
+                        .border_1()
+                        .border_color(hsla(p.modal.hairline))
+                        .bg(hsla(p.modal.raised))
+                        .into_any_element(),
+                );
             }
+        }
+        // Only screenshots that loaded are drawn: while none has (none listed, still loading, or
+        // every one failed) there is no strip at all, never an empty framed bar.
+        if !shots.is_empty() {
             let scroll = self.browser.screenshots_scroll.clone();
             main.push(
                 div()

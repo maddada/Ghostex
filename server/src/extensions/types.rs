@@ -430,6 +430,13 @@ pub struct ExtensionCatalogEntry {
     /// repository's catalogs built before the field existed). Older Ghostex ignores it.
     #[serde(rename = "sourceUrl", default, skip_serializing_if = "Option::is_none")]
     pub source_url: Option<String>,
+    /// Its place among the extensions Settings > Extensions > Staff picks shows first (1 is first),
+    /// from the extensions repo's `tooling/store-featured.json`. Older Ghostex ignores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub featured: Option<u32>,
+    /// Marked New on its Store cards (`tooling/store-featured.json`). Older Ghostex ignores it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub new: bool,
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]

@@ -593,6 +593,16 @@ impl CatalogEntry {
         string_list(self.raw.get("screenshots"))
     }
 
+    /// Its place among the Store extensions Staff picks shows first (`featured`, 1 is first).
+    pub(crate) fn featured(&self) -> Option<u64> {
+        self.raw["featured"].as_u64()
+    }
+
+    /// Marked New on its Store cards (`new`).
+    pub(crate) fn is_new(&self) -> bool {
+        self.raw["new"].as_bool() == Some(true)
+    }
+
     pub(crate) fn permissions(&self) -> Vec<String> {
         string_list(self.raw.get("permissions"))
     }

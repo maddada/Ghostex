@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Component, Path};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use gpui::{Image, ImageFormat};
@@ -145,7 +146,16 @@ impl GhostexGpuiApp {
                     if let Some(note) = snapshot.canvas_moved.clone() {
                         this.canvas_show_moved_note(note, cx);
                     }
+                    let views_before = enabled_extension_views(&this.extensions_snapshot);
+                    let views_now = enabled_extension_views(&snapshot);
+                    // The first read after the app starts is no change: what was on stays as the
+                    // user left it on the rail.
+                    let seen_before = EXTENSIONS_SNAPSHOT_SEEN.swap(true, Ordering::Relaxed);
                     this.extensions_snapshot = snapshot;
+                    this.forget_stopped_extension_view_runtimes(cx);
+                    if seen_before {
+                        this.pin_newly_enabled_extension_views(&views_before, &views_now, cx);
+                    }
                     this.extension_projects = projects;
                     this.extension_session_details = session_details;
                     this.coerce_active_mode_to_available_project_context(cx);
@@ -156,6 +166,54 @@ impl GhostexGpuiApp {
             });
         })
         .detach();
+    }
+}
+
+/// Whether this app has read the installed extensions once since it started.
+static EXTENSIONS_SNAPSHOT_SEEN: AtomicBool = AtomicBool::new(false);
+
+/// The installed extensions that are on and shown as a view.
+fn enabled_extension_views(snapshot: &GpuiExtensionsSnapshot) -> HashSet<String> {
+    snapshot
+        .installed
+        .values()
+        .filter(|extension| {
+            extension.enabled
+                && extension.placements.contains(&GpuiExtensionPlacement::View)
+                && extension.placement == Some(GpuiExtensionPlacement::View)
+        })
+        .map(|extension| extension.id.clone())
+        .collect()
+}
+
+impl GhostexGpuiApp {
+    /// CDXC:Sidebar 2026-12-10 DECISION:
+    /// User, of the Mobile Emulators extension: "when this is enabled please pin it in the rail don't hide it". An extension view that turns on (installed, or switched on in Settings or with `ghostex extensions`) is pinned at the end of the rail's top group, instead of waiting under Extensions in ⋯. Unpinning it keeps it off until it is turned off and on again; extensions already on when the app starts are left as they are.
+    fn pin_newly_enabled_extension_views(
+        &mut self,
+        before: &HashSet<String>,
+        now: &HashSet<String>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let mut turned_on: Vec<&String> = now.difference(before).collect();
+        if turned_on.is_empty() {
+            return;
+        }
+        turned_on.sort();
+        let mut layout = ghostex_gx_core::sidebar_rail::rail_layout(
+            crate::shared_settings::shared_sidebar_settings_snapshot().object(),
+        );
+        let mut changed = false;
+        for id in turned_on {
+            let key = ghostex_gx_core::sidebar_rail::rail_extension_pin_key(id);
+            if !layout.contains(&key) {
+                layout = layout.push_in(ghostex_gx_core::sidebar_rail::RailSection::Top, &key);
+                changed = true;
+            }
+        }
+        if changed {
+            self.save_sidebar_rail_layout(&layout, cx);
+        }
     }
 }
 
