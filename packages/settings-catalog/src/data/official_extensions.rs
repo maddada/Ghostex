@@ -594,7 +594,7 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
     // Off by default until they have tested it; off keeps today's web pages exactly. Read once at
     // start, so it takes effect after a restart (apps/desktop/src/cef/windowless_pages.rs).
     J::Obj(&[
-        ("description", J::Str("Draw every web page as part of the Ghostex window itself, so menus, tooltips and popups show over pages and pages slide and clip with the rest of the app. Takes effect after you restart Ghostex.")),
+        ("description", J::Str("Applies after you restart Ghostex. Draws web pages inside the Ghostex window, so menus, tooltips and popups show over them and pages slide and clip with the rest of the app.")),
         ("category", J::Str("experimental")),
         ("id", J::Str("windowlessWebViews")),
         ("placement", J::Str("feature")),
