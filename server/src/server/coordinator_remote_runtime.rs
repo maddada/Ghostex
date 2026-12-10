@@ -1123,6 +1123,25 @@ async fn deliver(
                 }
                 return;
             };
+            // GitHub #1525 (CDXC in coordinators/earlier_turns.rs): turns that ended since the
+            // reported reply, other than this newest one, ride along with this report.
+            let earlier_turns: Vec<String> = chat
+                .as_ref()
+                .and_then(|chat| chat.get("messages").and_then(Value::as_array))
+                .map(|messages| {
+                    let rows: Vec<_> = messages
+                        .iter()
+                        .map(crate::coordinators::earlier_turn_row_json)
+                        .collect();
+                    crate::coordinators::earlier_turn_replies_after_id(
+                        &rows,
+                        report.thread.reported_message_id.as_deref(),
+                    )
+                })
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|text| reply.1.as_deref().map(str::trim) != Some(text.trim()))
+                .collect();
             message_id = reply.0;
             let (message, page_note) = match reply.1 {
                 Some(text) => {
@@ -1141,6 +1160,7 @@ async fn deliver(
                 body.push_str("\n\n");
                 body.push_str(&note);
             }
+            let mut body = crate::coordinators::append_earlier_turns(body, &earlier_turns);
             if let Some(due) = stall_due {
                 body.push_str(&format!(
                     "\n\n(Its computer still showed it working: Ghostex read the end of this turn from its transcript after {} without new output. Its hooks there may be missing; `ghostex agent-hooks status --computer {}` shows them.)",

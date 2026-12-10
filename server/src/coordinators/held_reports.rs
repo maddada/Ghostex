@@ -179,9 +179,9 @@ pub fn append_held_reports(mut body: String, held: &[HeldThreadReport]) -> Strin
     body
 }
 
-/// Attaches finished turn replies that were queued while the coordinator was compacting and later
-/// superseded by a newer turn before compaction finished, so no queued turn's result is ever lost
-/// (GitHub #810).
+/// Attaches finished turn replies a newer turn superseded before they were reported: queued while
+/// the coordinator was compacting (GitHub #810), or a turn that ended moments before the next one
+/// (GitHub #1525, `earlier_turns.rs`), so no turn's result is ever lost.
 pub fn append_earlier_turns(mut body: String, earlier: &[String]) -> String {
     if earlier.is_empty() {
         return body;
@@ -190,11 +190,11 @@ pub fn append_earlier_turns(mut body: String, earlier: &[String]) -> String {
         let entry = thread_words(&earlier[0]);
         let trimmed = entry.trim();
         if !trimmed.is_empty() {
-            body.push_str("\n\nEarlier turn (queued while the coordinator was compacting):\n");
+            body.push_str("\n\nAn earlier turn ended before this one and was not reported on its own. Its final message:\n\n");
             body.push_str(trimmed);
         }
     } else {
-        body.push_str("\n\nEarlier turns (queued while the coordinator was compacting):\n");
+        body.push_str("\n\nEarlier turns ended before this one and were not reported on their own. Their final messages:\n");
         for item in earlier {
             let entry = thread_words(item);
             let single_line = entry

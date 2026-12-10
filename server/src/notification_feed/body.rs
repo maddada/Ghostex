@@ -143,6 +143,23 @@ pub(crate) fn finished_turn_reply(session: &Value, reported_ms: Option<i64>) -> 
     }
 }
 
+/// Transcript rows read back for turns that ended since the last report: a turn's tool rows count,
+/// so this reaches further than the newest reply needs.
+const EARLIER_TURNS_SCAN_LIMIT: usize = 400;
+
+/// The final replies of turns that ended after `since_ms` other than the newest turn, oldest first
+/// (`coordinators::earlier_turn_replies`, GitHub #1525).
+pub(crate) fn unreported_earlier_turns(session: &Value, since_ms: i64) -> Vec<String> {
+    let Some(messages) = tail_messages_within(session, EARLIER_TURNS_SCAN_LIMIT) else {
+        return Vec::new();
+    };
+    let rows: Vec<_> = messages
+        .iter()
+        .map(crate::coordinators::earlier_turn_row)
+        .collect();
+    crate::coordinators::earlier_turn_replies(&rows, |row| row.at.is_some_and(|at| at > since_ms))
+}
+
 fn reply_text(message: &crate::session_chat::SessionChatMessage, separator: &str) -> String {
     message
         .blocks

@@ -131,8 +131,22 @@ const WRAPPER_OPENINGS: &[&str] = &[
     "<scheduled-wakeup>",
 ];
 
-/// A background job the agent started was handed back to it (`lead_turn_continued`).
-const HAND_BACK_OPENING: &str = "<task-notification>";
+/// A background job or sub-agent the agent started handed its result back to it
+/// (`lead_turn_continued`).
+///
+/// CDXC:LeadLinks 2026-12-10 FIX:
+/// GitHub #1529: Claude Code injects a background sub-agent's result as a user row
+/// `<agent-message from="…">` while the agent keeps working in the same turn. That row read as
+/// someone typing, so the lead's turn stopped at the first one and its report quoted the progress
+/// line written before it instead of the turn's real final message (10 lost hand-ins in 630
+/// reports). It is the agent's own work, like `<task-notification>`, never a turn boundary.
+const HAND_BACK_OPENINGS: &[&str] = &["<task-notification>", "<agent-message", "<teammate-message"];
+
+fn is_hand_back(text: &str) -> bool {
+    HAND_BACK_OPENINGS
+        .iter()
+        .any(|opening| text.starts_with(opening))
+}
 
 fn is_wrapper(text: &str) -> bool {
     WRAPPER_OPENINGS
@@ -167,7 +181,7 @@ fn turn_rows(messages: &[crate::session_chat::SessionChatMessage]) -> Vec<TurnRo
                 .collect::<Vec<_>>()
                 .join("\n\n");
             match message.role {
-                SessionChatRole::User if text.starts_with(HAND_BACK_OPENING) => Some(TurnRow {
+                SessionChatRole::User if is_hand_back(&text) => Some(TurnRow {
                     user: false,
                     text: String::new(),
                     at: message.timestamp,

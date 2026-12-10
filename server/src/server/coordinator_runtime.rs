@@ -2109,7 +2109,7 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
             }
         }
         let thread_ref = report.sender.global_ref.clone();
-        let saved_queued_replies: Vec<String> = memory
+        let mut saved_queued_replies: Vec<String> = memory
             .lock()
             .ok()
             .and_then(|memory| {
@@ -2129,15 +2129,30 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                     .reported_at
                     .as_deref()
                     .and_then(parse_iso_ms_opt);
+                // Turns that ended since the last report count from the thread's start when it has
+                // never reported.
+                let since_ms = reported_ms.or_else(|| parse_iso_ms_opt(&report.thread.created_at));
                 // A reply we already forwarded is not this turn's report.
-                let reply = tokio::task::spawn_blocking(move || {
-                    session
-                        .as_ref()
-                        .map(|session| finished_turn_reply(session, reported_ms))
+                let (reply, unreported_earlier) = tokio::task::spawn_blocking(move || {
+                    let Some(session) = session.as_ref() else {
+                        return (None, Vec::new());
+                    };
+                    let earlier = since_ms
+                        .map(|since| {
+                            crate::notification_feed::body::unreported_earlier_turns(session, since)
+                        })
+                        .unwrap_or_default();
+                    (Some(finished_turn_reply(session, reported_ms)), earlier)
                 })
                 .await
-                .ok()
-                .flatten();
+                .unwrap_or((None, Vec::new()));
+                // GitHub #1525 (CDXC in coordinators/earlier_turns.rs): a turn that ended moments
+                // before this one rides along with this report instead of being lost.
+                for text in unreported_earlier {
+                    if !saved_queued_replies.contains(&text) {
+                        saved_queued_replies.push(text);
+                    }
+                }
                 // GitHub #748 (CDXC in notification_feed/body.rs): no turn ended since the last
                 // report, so there is nothing to report; the mark that queued it is cleared, only
                 // while no report was recorded meanwhile, so the next tick does not queue it again.
