@@ -542,28 +542,35 @@ pub(super) async fn send_session_chat_message_attempt(
     the queue holds it as "Waiting for you to answer the agent's question." and sends it once the
     question is answered. Interrupt and send keeps its direct path: stopping the turn is what it
     asks for.
+
+    CDXC:SessionChat 2026-12-10 DECISION:
+    GitHub #1535 (@cagatay-io, user pick `fix-now-all` on Q1080): deliveries (thread reports,
+    system notes, chat sends) landing on an open permission prompt caused phantom "User rejected
+    tool use" cancellations (especially on Claude Code 2.1.339 where text typed at a permission
+    prompt rejects the tool call, and in Native/ACP sessions which skip terminal screen checks).
+    Hold every non-interrupt delivery while either a permission approval or a question waits on
+    the user, across CLI and Native (ACP) sessions alike.
     */
-    if !interrupt
-        && crate::presentation::effective_lifecycle_state(&target.session) == "running"
-        && claude_question_open(state, &target).await
-    {
-        crate::session_chat_send_diagnostics::record_send_recovery(
-            state,
-            "sessionChatSendHeldForQuestion",
-            &target.project_id,
-            &target.session_id,
-            CLAUDE_QUESTION_OPEN,
-            &[],
-        );
-        return crate::session_chat_send_wake::queue_startup_send_with_reason(
-            state,
-            endpoint_path,
-            request_id,
-            &params,
-            &target,
-            &text,
-            Some("waitingForAnswer"),
-        );
+    if !interrupt && crate::presentation::effective_lifecycle_state(&target.session) == "running" {
+        if let Some(reason) = session_prompt_open(state, &target).await {
+            crate::session_chat_send_diagnostics::record_send_recovery(
+                state,
+                "sessionChatSendHeldForQuestion",
+                &target.project_id,
+                &target.session_id,
+                reason,
+                &[],
+            );
+            return crate::session_chat_send_wake::queue_startup_send_with_reason(
+                state,
+                endpoint_path,
+                request_id,
+                &params,
+                &target,
+                &text,
+                Some("waitingForAnswer"),
+            );
+        }
     }
     match crate::session_chat_queue_runtime::send_session_chat_message_with_draft(
         state,
@@ -599,12 +606,13 @@ pub(super) async fn send_session_chat_message_attempt(
         Err(error)
             if error.code == crate::session_chat_send_wake::SESSION_CHAT_SESSION_STARTING =>
         {
-            let reason = if crate::session_approval::session_awaits_answer(&target.session) {
+            let now_iso = chrono::Utc::now().to_rfc3339();
+            let reason = if crate::session_approval::session_awaits_answer(&target.session)
+                || crate::session_approval::session_awaits_approval(&target.session, &now_iso)
+            {
                 Some("waitingForAnswer")
-            } else if crate::presentation::presentation_activity(
-                &target.session,
-                &chrono::Utc::now().to_rfc3339(),
-            ) == "working"
+            } else if crate::presentation::presentation_activity(&target.session, &now_iso)
+                == "working"
             {
                 Some("agentBusy")
             } else {
@@ -1070,29 +1078,116 @@ pub(crate) async fn handle_interrupt_session_chat_http(
 }
 
 const CLAUDE_QUESTION_OPEN: &str = "Claude is waiting for you to answer its question.";
+const AGENT_APPROVAL_OPEN: &str = "The agent is waiting for your approval before continuing.";
 
-/// Whether a Claude session's screen shows its question picker now. The screen is captured only
-/// when the cached screen verdict or the stored question card says a question may be open, so an
-/// ordinary send pays for no extra capture.
-async fn claude_question_open(state: &AppState, target: &SessionChatSendTarget) -> bool {
+/// Whether a running session is currently waiting on an open permission approval or question prompt
+/// (CLI or Native/ACP). An ordinary idle or working send with no stored card or cached prompt
+/// notice pays for no extra terminal capture or ACP host RPC.
+async fn session_prompt_open(
+    state: &AppState,
+    target: &SessionChatSendTarget,
+) -> Option<&'static str> {
+    if crate::session_chat_start_failure::agent_gone_confirmed(
+        &target.project_id,
+        &target.session_id,
+    ) {
+        return None;
+    }
+    let now_iso = chrono::Utc::now().to_rfc3339();
+    let awaits_answer = crate::session_approval::session_awaits_answer(&target.session);
+    let awaits_approval =
+        crate::session_approval::session_awaits_approval(&target.session, &now_iso);
+    let holds_approval_card =
+        crate::session_approval::session_holds_approval_card(&target.session, &now_iso);
+
+    // Native (ACP) sessions skip terminal screen captures, so check the live host when a card is
+    // stored (fail closed on NoAnswer or offline host; only HostRequest::Nothing proves stale).
+    let live_acp = crate::acp::channel::live(&target.project_id, &target.session_id, "send");
+    if crate::acp::session_is_acp(&target.session) || live_acp.is_some() {
+        if !awaits_approval && !awaits_answer {
+            return None;
+        }
+        if live_acp.is_some() {
+            let (project, session) = (target.project_id.clone(), target.session_id.clone());
+            let host = tokio::task::spawn_blocking(move || {
+                crate::acp::waiting_request::host_front_request(&project, &session)
+            })
+            .await
+            .ok();
+            if matches!(
+                host,
+                Some(crate::acp::waiting_request::HostRequest::Nothing)
+            ) {
+                return None;
+            }
+        }
+        return Some(if awaits_approval {
+            AGENT_APPROVAL_OPEN
+        } else {
+            CLAUDE_QUESTION_OPEN
+        });
+    }
+
+    // Hook-stored approval card (PermissionRequest not yet cleared by PostToolUse/Stop/working):
+    // hold even if the CLI (e.g. Claude Code 2.1.339) keeps an input area on screen while waiting.
+    if holds_approval_card {
+        return Some(AGENT_APPROVAL_OPEN);
+    }
+
     let agent = crate::session_chat_composer::session_chat_composer_agent_id(&target.session);
-    if !matches!(agent.as_deref(), Some("claude" | "openclaude")) {
-        return false;
+    let cached_composer = crate::session_chat_options::cached_session_chat_composer_readiness(
+        state,
+        &target.project_id,
+        &target.session_id,
+    );
+    let cached_notice = crate::session_chat_options::cached_session_chat_terminal_notice(
+        state,
+        &target.project_id,
+        &target.session_id,
+    );
+    let maybe_screen_prompt = cached_composer.waits_on_question()
+        || cached_notice.as_ref().is_some_and(|notice| {
+            notice.is_screen_approval() || notice.blocks_input() || notice.is_answerable()
+        });
+    if !awaits_answer && !awaits_approval && !maybe_screen_prompt {
+        return None;
     }
-    let maybe_open = crate::session_approval::session_awaits_answer(&target.session)
-        || crate::session_chat_options::cached_session_chat_composer_readiness(
-            state,
-            &target.project_id,
-            &target.session_id,
-        )
-        .waits_on_question();
-    if !maybe_open {
-        return false;
+
+    let Some(screen) = capture_session_terminal_text(&target.zmx_name).await else {
+        return (awaits_approval || awaits_answer).then_some(if awaits_approval {
+            AGENT_APPROVAL_OPEN
+        } else {
+            CLAUDE_QUESTION_OPEN
+        });
+    };
+    let plain = crate::session_chat_options::strip_ansi_sgr(&screen);
+    let shown = if agent.as_deref() == Some("codex") {
+        screen.as_str()
+    } else {
+        plain.as_str()
+    };
+    let notice =
+        crate::session_chat_notice::classify_session_chat_terminal_notice(agent.as_deref(), shown);
+    let verdict = crate::session_chat_composer::detect_session_chat_composer_readiness(
+        agent.as_deref(),
+        shown,
+        notice.as_ref(),
+    );
+    if verdict.should_dismiss() {
+        return None;
     }
-    capture_session_terminal_text(&target.zmx_name)
-        .await
-        .is_some_and(|screen| {
-            crate::session_chat_composer::session_composer_verdict(agent.as_deref(), &screen)
-                .waits_on_question()
-        })
+    if notice
+        .as_ref()
+        .is_some_and(|notice| notice.is_screen_approval())
+    {
+        return Some(AGENT_APPROVAL_OPEN);
+    }
+    if verdict.waits_on_question()
+        || notice
+            .as_ref()
+            .is_some_and(|notice| notice.blocks_input() || notice.is_answerable())
+    {
+        return Some(CLAUDE_QUESTION_OPEN);
+    }
+    None
 }

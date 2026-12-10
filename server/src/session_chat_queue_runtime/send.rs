@@ -1223,6 +1223,7 @@ async fn send_session_chat_message_locked(
                 return Err(refusal);
             }
         }
+        let acp_now_iso = chrono::Utc::now().to_rfc3339();
         // Keep strict FIFO order: if an earlier send is already queued for this Native session,
         // queue this normal send behind it rather than jumping ahead.
         if source == SessionChatMessageSource::Composer
@@ -1233,14 +1234,15 @@ async fn send_session_chat_message_locked(
                 &target.session_id,
             )
         {
-            if crate::session_approval::session_awaits_answer(&target.session) {
+            if crate::session_approval::session_awaits_answer(&target.session)
+                || crate::session_approval::session_awaits_approval(&target.session, &acp_now_iso)
+            {
                 return Err(DomainStateError {
                     code: crate::session_chat_send::SESSION_CHAT_PROMPT_WAITING_CODE,
                     message: "An earlier message is waiting for your answer; this message is queued behind it.".to_string(),
                 });
             }
-            let generated_at = chrono::Utc::now().to_rfc3339();
-            if crate::presentation::presentation_activity(&target.session, &generated_at)
+            if crate::presentation::presentation_activity(&target.session, &acp_now_iso)
                 == "working"
             {
                 return Err(DomainStateError {
@@ -1252,6 +1254,28 @@ async fn send_session_chat_message_locked(
                 code: crate::session_chat_send_wake::SESSION_CHAT_SESSION_STARTING,
                 message: "An earlier message is waiting for the agent to start.".to_string(),
             });
+        }
+        // GitHub #1535: hold non-interrupt Native (ACP) deliveries while the host waits on an open
+        // permission approval or question so queued rows and direct sends never reject a tool call.
+        if !interrupt
+            && (crate::session_approval::session_awaits_approval(&target.session, &acp_now_iso)
+                || crate::session_approval::session_awaits_answer(&target.session))
+        {
+            let (project, session_key) = (target.project_id.clone(), target.session_id.clone());
+            let host = tokio::task::spawn_blocking(move || {
+                crate::acp::waiting_request::host_front_request(&project, &session_key)
+            })
+            .await
+            .ok();
+            if !matches!(
+                host,
+                Some(crate::acp::waiting_request::HostRequest::Nothing)
+            ) {
+                return Err(DomainStateError {
+                    code: crate::session_chat_send::SESSION_CHAT_PROMPT_WAITING_CODE,
+                    message: "The agent is waiting for your approval or answer before taking new messages.".to_string(),
+                });
+            }
         }
         if interrupt {
             crate::session_chat_send::record_session_chat_interrupt(

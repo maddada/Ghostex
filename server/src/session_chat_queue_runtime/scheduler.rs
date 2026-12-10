@@ -971,7 +971,9 @@ impl SessionChatQueueRuntime {
             if self.composer_holds.wake_check_due(key, &head.id, now) {
                 (self.waker)(project_id, session_id, &head.id);
             }
-            let reason = if crate::session_approval::session_awaits_answer(&session) {
+            let reason = if crate::session_approval::session_awaits_answer(&session)
+                || crate::session_approval::session_awaits_approval(&session, generated_at)
+            {
                 WaitReason::Answer
             } else if presentation_activity(&session, generated_at) == "working"
                 || self.transcript_lifecycle_is_working(key, &session)
@@ -1123,6 +1125,12 @@ impl SessionChatQueueRuntime {
         let gateway_idle = hermes_gate == Some(crate::hermes_gateway::TypedMessageGate::Ready);
         let question_waits = crate::session_approval::session_awaits_answer(&session)
             && !question_card_left_standing(&session, &composer);
+        // GitHub #1535: hold both queued rows and startup sends (thread reports, notes, chat
+        // sends) while a permission approval waits on the user, including after opening the chat
+        // acknowledged attention to idle or while a screen-only approval shows.
+        let approval_waits =
+            crate::session_approval::session_awaits_approval(&session, generated_at);
+        let prompt_waits = question_waits || approval_waits;
         // CDXC:SessionChat 2026-11-11 WHY: an agent killed at its approval leaves the session in attention for good (no hook ends it; seen live on a throwaway server, the two queued rows still held a minute later). Nothing on screen can take the row's Return as an answer once the agent is confirmed gone, so the row goes to the send path, which restarts the agent first (`restart_exited_agent_before_send` in send_heal.rs).
         let agent_gone =
             crate::session_chat_start_failure::agent_gone_confirmed(project_id, session_id);
@@ -1140,14 +1148,19 @@ impl SessionChatQueueRuntime {
         (Tab, `--queue`, answers with the setting on) still waits for the turn to end: the
         2026-09-04 "one attention" rule above is narrowed to rows queued on purpose.
         */
-        let working = !question_waits && presentation_activity(&session, generated_at) == "working";
+        let working = !prompt_waits && presentation_activity(&session, generated_at) == "working";
         if !gateway_idle
             && !agent_gone
             && !(working && startup_composer_ready && (!acp_session || acp_mid_turn_ready))
-            && (question_waits
-                || !session_chat_queue_activity_is_deliverable(&session, generated_at))
+            && (prompt_waits || !session_chat_queue_activity_is_deliverable(&session, generated_at))
         {
             self.reset_gate(key);
+            if approval_waits
+                && !acp_session
+                && self.composer_holds.screen_read_due(key, &head.id, now)
+            {
+                (self.compacting_refresher)(project_id, session_id, composer_agent.as_deref());
+            }
             let reason = if working {
                 WaitReason::Working
             } else {
@@ -1173,7 +1186,7 @@ impl SessionChatQueueRuntime {
         }
         if self.composer_holds.waiting(key, &head.id, now) {
             let reason = if acp_session {
-                if question_waits {
+                if prompt_waits {
                     WaitReason::Answer
                 } else if working {
                     WaitReason::Working
@@ -1963,6 +1976,9 @@ pub(crate) fn session_chat_queue_activity_is_deliverable(
     session: &Value,
     generated_at: &str,
 ) -> bool {
+    if crate::session_approval::session_awaits_approval(session, generated_at) {
+        return false;
+    }
     match presentation_activity(session, generated_at).as_str() {
         "idle" => true,
         "attention" => {
