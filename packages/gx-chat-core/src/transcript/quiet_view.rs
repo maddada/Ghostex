@@ -1028,8 +1028,9 @@ struct Counts {
     held: Vec<(String, usize)>,
     /// The finished turns' first start and latest end, for "Worked for".
     worked: Option<(Option<i64>, Option<i64>)>,
-    /// A turn whose time the working card shows: the line says "Previous turn" instead.
-    previous_turn: bool,
+    /// A turn whose time the working card shows: the line says its fold's heading instead,
+    /// "Previous turn", or "Worked" in a one-turn chat (`rows::without_worked_time`).
+    previous_turn: Option<&'static str>,
     first_at: Option<i64>,
     last_at: Option<i64>,
 }
@@ -1073,7 +1074,13 @@ impl Counts {
             }
         }
         self.files.extend(tally.changed.iter().cloned());
-        self.previous_turn |= label == "Previous turn";
+        let timed =
+            matches!((tally.started_ms, tally.ended_ms), (Some(start), Some(end)) if end > start);
+        if label == "Previous turn" {
+            self.previous_turn = Some("Previous turn");
+        } else if label == "Worked" && timed && self.previous_turn.is_none() {
+            self.previous_turn = Some("Worked");
+        }
         self.worked = Some(match self.worked {
             None => (tally.started_ms, tally.ended_ms),
             Some((started, ended)) => (started, ended.max(tally.extends_to_ms)),
@@ -1544,8 +1551,8 @@ fn count_words(line: &mut QuietStretch, counts: Counts, inputs: &Inputs) {
     line.open_text = if line.running {
         "Working".to_string()
     } else if counts.reports == 0 && counts.worked.is_some() {
-        if counts.previous_turn {
-            "Previous turn".to_string()
+        if let Some(heading) = counts.previous_turn {
+            heading.to_string()
         } else {
             let (started, ended) = counts.worked.unwrap_or_default();
             crate::transcript::turns::worked_duration_label(started, ended)
@@ -1572,8 +1579,8 @@ fn count_words(line: &mut QuietStretch, counts: Counts, inputs: &Inputs) {
             format!("Working \u{b7} {joined} so far")
         }
     } else if counts.reports == 0 && counts.worked.is_some() {
-        let lead = if counts.previous_turn {
-            "Previous turn".to_string()
+        let lead = if let Some(heading) = counts.previous_turn {
+            heading.to_string()
         } else {
             let (started, ended) = counts.worked.unwrap_or_default();
             crate::transcript::turns::worked_duration_label(started, ended)

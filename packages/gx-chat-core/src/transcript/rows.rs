@@ -147,6 +147,7 @@ pub fn refresh(state: &mut ChatState, context: &ChatContext) {
     // The rail rides in the same result object as the items in `NativeChatPresentation.update`, so
     // it is produced by this pass and stored on its owner's state.
     state.extras.minimap = projection.minimap;
+    let lone_turn = !state.messages.has_more && prompt_count(&state.messages.composed) == 1;
     let view = &mut state.transcript_view;
     let mut items = projection.items;
     let shown = inputs.worked_line_shown;
@@ -156,7 +157,8 @@ pub fn refresh(state: &mut ChatState, context: &ChatContext) {
         if !shown {
             return label;
         }
-        without_worked_time(&mut items, &id)
+        let heading = if lone_turn { "Worked" } else { "Previous turn" };
+        without_worked_time(&mut items, &id, heading)
             .filter(|group| group != "Worked")
             .unwrap_or(label)
     });
@@ -243,7 +245,13 @@ pub fn advance(state: &mut ChatState, context: &ChatContext) -> bool {
 ///
 /// CDXC:SessionChat 2026-10-18 DECISION:
 /// User (Q257, the card when the turn ends: "worked line"): "then you need to not show the same text up top in the collapsed section that mentions how many tool calls were done in this case if you get me (because otherwise we'd have "worked 2m 13s" twice on screen". While the working card shows a turn's Worked line, that turn's fold drops its time. Then (2026-10-18), seeing the fold left with only its chevron and counts: "Make this say 'Previous turn' on the left side after the chevron". Supersedes the 2026-10-17 fold that showed only its counts.
-fn without_worked_time(items: &mut [TranscriptItem], turn_id: &str) -> Option<String> {
+///
+/// CDXC:SessionChat 2026-12-10 WHY: in a chat whose only turn is this one there is no earlier turn, so the 13.0.0 release smoke saw the one reply sit under a "Previous turn" heading. That turn's fold says "Worked" instead (the word a turn with no length shows), still without the time the card shows.
+fn without_worked_time(
+    items: &mut [TranscriptItem],
+    turn_id: &str,
+    heading: &str,
+) -> Option<String> {
     let (label, button) = items.iter_mut().rev().find_map(|item| match item {
         TranscriptItem::CompletedWork { id, label, .. } if id == turn_id => Some((label, None)),
         // Agent work Reduced (and Quiet): the line that merged the turn says it for the whole
@@ -256,12 +264,23 @@ fn without_worked_time(items: &mut [TranscriptItem], turn_id: &str) -> Option<St
         } if turns.iter().any(|turn| turn.id == turn_id) => Some((label, Some(work_button))),
         _ => None,
     })?;
-    let previous = std::mem::replace(label, "Previous turn".to_string());
+    let previous = std::mem::replace(label, heading.to_string());
     let button = button?;
     if let Some(time) = crate::transcript::grouped_work::short_time(&previous) {
-        *button = crate::transcript::grouped_work::without_time(button, time);
+        *button = crate::transcript::grouped_work::without_time(button, time, heading);
     }
     Some(previous)
+}
+
+/// How many prompts opened a turn: an OMP wake-up's turn continues the prompt's run, so it does
+/// not count.
+fn prompt_count(rows: &[crate::state::ChatRow]) -> usize {
+    rows.iter()
+        .filter(|row| {
+            crate::transcript::turns::opens_turn(row)
+                && !crate::transcript::turns::is_omp_wake_kind(row)
+        })
+        .count()
 }
 
 /// How long the bar above the chat box shows a finished turn's "Worked for" line, in ms.

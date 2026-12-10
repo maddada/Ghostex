@@ -1055,8 +1055,9 @@ fn without_custom_messages(rows: &[ChatMessage]) -> Vec<ChatMessage> {
     rows
 }
 
-/// The working card's "Worked for" line and the "Previous turn" fold stay with the prompt's turn
-/// through the wake-ups after it, timed from the prompt to the agent's newest reply, while each
+/// The working card's "Worked for" line and the fold without its time ("Worked" while the prompt is
+/// the chat's only one, "Previous turn" after) stay with the prompt's turn through the wake-ups
+/// after it, timed from the prompt to the agent's newest reply, while each
 /// wake-up keeps its own fold and time.
 #[test]
 fn omp_wake_ups_keep_the_worked_line_and_previous_turn_on_the_prompts_run() {
@@ -1074,13 +1075,13 @@ fn omp_wake_ups_keep_the_worked_line_and_previous_turn_on_the_prompts_run() {
     let phases: [(&[ChatMessage], &[(&str, &str)], &str); 3] = [
         (
             &run[..9],
-            &[("u1", "Previous turn"), ("j2", "Worked for 2s")],
+            &[("u1", "Worked"), ("j2", "Worked for 2s")],
             "Worked for 1m 3s",
         ),
         (
             &run,
             &[
-                ("u1", "Previous turn"),
+                ("u1", "Worked"),
                 ("j2", "Worked for 2s"),
                 ("v1", "Worked for 3s"),
             ],
