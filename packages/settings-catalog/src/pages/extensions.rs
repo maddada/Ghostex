@@ -1,4 +1,5 @@
 use crate::hotkey_label::hotkey_label;
+use crate::json::J;
 use crate::rows::{row, section, Page, Section};
 use crate::Platform;
 
@@ -65,6 +66,25 @@ pub(crate) fn official(platform: Platform) -> Section {
         row("debugging", "Debugging", "The Debugging page in Settings: debug UI controls and the diagnostic logs you turn on while reproducing an issue."),
         row("extensionsButton", "Extensions", "An entry under Tools in the sidebar's menu that lists your installed extensions."),
     ];
+    // WHY: the hand-written rows above fell behind the descriptor list, so built-in extensions
+    // added later (every Experimental switch, Windowless web views among them) were missing from
+    // Settings search. Any descriptor without a hand-written row is searchable by its own title
+    // and description.
+    let extra: Vec<_> = crate::data::GHOSTEX_OFFICIAL_EXTENSIONS
+        .as_array()
+        .iter()
+        .filter_map(|entry| {
+            let id = entry.get("id")?.as_str()?;
+            let title = entry.get("title")?.as_str()?;
+            // The Help's wording for the switch, when it has one, so the generated Help keeps it.
+            let key = entry.get("settingsKey").and_then(J::as_str).unwrap_or(id);
+            let description = crate::help::supplemental_subtitle(key)
+                .or_else(|| entry.get("description").and_then(J::as_str))
+                .unwrap_or("");
+            (!rows.iter().any(|row| row.key == id)).then(|| row(id, title, description))
+        })
+        .collect();
+    rows.extend(extra);
     rows.retain(|row| crate::built_in_extensions::available_on(row.key, platform));
     section("official", "Built-in", rows)
 }

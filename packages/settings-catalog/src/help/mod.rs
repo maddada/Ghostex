@@ -36,6 +36,14 @@ use crate::rows::{SettingOption, SettingRow};
 use crate::{default_value, defaults, extra_pages, general_sections, hotkey_definitions, Platform};
 use supplemental::{interface_tab, Tab, ABOUT, SUPPLEMENTAL_ROWS, THEME};
 
+/// The Help's hand-written subtitle for setting `key`, if it has one.
+pub(crate) fn supplemental_subtitle(key: &str) -> Option<&'static str> {
+    SUPPLEMENTAL_ROWS
+        .iter()
+        .find(|row| row.key == key)
+        .map(|row| row.subtitle)
+}
+
 pub use render::{hotkeys_markdown, settings_markdown};
 
 /// Named in the generated files' headers so a reader knows where to make a change.
