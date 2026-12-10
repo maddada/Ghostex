@@ -14,7 +14,7 @@ use super::super::super::super::fields::{
     select_field, settings_button, settings_section, settings_section_heading,
     settings_segmented_repress, toggle_field_with, with_row_card,
 };
-use super::super::super::super::page::PageBlock;
+use super::super::super::super::page::{PageBlock, PinnedPreview};
 use super::super::super::super::palette::SettingsPalette;
 use super::super::super::super::store::{SettingsStore, SettingsValues};
 use super::super::{GeneralCx, GeneralTab};
@@ -118,10 +118,8 @@ pub(in super::super) fn sections(
     let mut blocks = Vec::new();
     blocks.extend(language_section(page, g, window, cx));
     if g.visible(SECTION, "experiencePreset") {
-        blocks.push(PageBlock::section(
-            "experiencePreview",
-            preview_card(page, &g.p, &saved, cx),
-        ));
+        // The preview stays on top while only the rows under it scroll (page.rs).
+        page.pinned = Some(PinnedPreview::Top(preview_card(page, &g.p, &saved, cx)));
         blocks.push(PageBlock::section(
             SECTION,
             level_cards(page, &g.p, &saved, cx),

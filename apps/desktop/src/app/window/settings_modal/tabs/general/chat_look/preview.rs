@@ -22,8 +22,6 @@ use std::collections::HashMap;
 
 /// The preview's scale: the chat's own sizes times this.
 const SCALE: f32 = 0.9;
-/// The preview's width.
-pub(super) const WIDTH: f32 = 360.0;
 
 pub(super) fn z(size: f32) -> Pixels {
     px(size * SCALE)
@@ -180,8 +178,7 @@ fn text(body: &'static str, size: f32, color: Rgba) -> gpui::Div {
 fn frame(id: &'static str) -> gpui::Stateful<gpui::Div> {
     v_flex()
         .id(id)
-        .w(px(WIDTH))
-        .flex_shrink_0()
+        .w_full()
         .rounded(z(14.0))
         .border_1()
         .overflow_hidden()

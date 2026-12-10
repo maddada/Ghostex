@@ -13,7 +13,6 @@ mod chat_tools;
 mod commands_pane;
 mod computer_startup;
 mod experience;
-mod look_preview;
 mod marked_sections_preview;
 mod memory_guard;
 mod powershell;
@@ -31,7 +30,7 @@ use super::super::fields::{
     reset_key, segmented_field, select_field, slider_number_field, toggle_field,
 };
 use super::super::model::SettingsTabId;
-use super::super::page::{PageBlock, settings_page};
+use super::super::page::{PageBlock, PinnedPreview, settings_page_pinned};
 use super::super::palette::SettingsPalette;
 use super::super::rail::{rail_pages, render_no_matches};
 use super::super::search::{GeneralSearch, RowTier};
@@ -60,9 +59,9 @@ pub(crate) struct GeneralTab {
     sidebar_look: sidebar_look::SidebarLookMotion,
     /// How the Chat Box or Chat Transcript page's preview is moving (chat_look/motion.rs).
     chat_look: chat_look::ChatLookMotion,
-    /// The preview the Sidebar, Chat Box or Chat Transcript page drew this frame, put beside the
-    /// whole page (look_preview.rs).
-    look_preview: look_preview::LookPreview,
+    /// The preview the Experience, Sidebar, Chat Box or Chat Transcript page drew this frame, kept
+    /// in view while only the rows scroll (`PinnedPreview`, page.rs).
+    pinned: Option<PinnedPreview>,
 }
 
 impl GeneralTab {
@@ -91,7 +90,7 @@ impl GeneralTab {
             experience: Default::default(),
             sidebar_look: Default::default(),
             chat_look: Default::default(),
-            look_preview: Default::default(),
+            pinned: None,
         };
         if tab == SettingsTabId::Terminal
             && settings_catalog().flag(module::SEARCH_CATALOG, "IS_WINDOWS_HOST")
@@ -457,6 +456,7 @@ impl Render for GeneralTab {
             search: g.search.clone().with_tier(RowTier::Everyday),
             ..g.clone()
         };
+        self.pinned = None;
         let mut blocks: Vec<PageBlock> = sections(self, &everyday, window, cx);
         let above_folds: Vec<String> = blocks
             .iter()
@@ -504,11 +504,6 @@ impl Render for GeneralTab {
                 blocks.extend(flag_blocks);
             }
         }
-        // The Sidebar, Chat Box and Chat Transcript pages' preview beside all of the above.
-        if let Some(anchor) = tab.general_group() {
-            let store = self.store.clone();
-            blocks = self.look_preview.wrap(&store, tab, anchor, blocks, cx);
-        }
         if !has_visible {
             let store = self.store.clone();
             // `SettingsSearchNoMatches` is not a section: no 12px section margin above it.
@@ -543,7 +538,14 @@ impl Render for GeneralTab {
             .flatten();
         div()
             .size_full()
-            .child(settings_page(&self.store, tab, &g.p, blocks, cx))
+            .child(settings_page_pinned(
+                &self.store,
+                tab,
+                &g.p,
+                self.pinned.take(),
+                blocks,
+                cx,
+            ))
             .children(preview)
             .children(uninstall_dialog)
     }

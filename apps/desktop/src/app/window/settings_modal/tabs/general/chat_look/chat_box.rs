@@ -2,7 +2,7 @@
 //! on the right: its buttons, how it sends, queues and interrupts, and the cards above it.
 //!
 //! CDXC:Settings 2026-12-10 DECISION:
-//! User (Q1151, on the Power User Flags picker): "please lets add a new page called Chat Box and do the same thing we did for sidebar and experience where we show an interactive preview of the app and the settings to affect that preview below / and we need a separate page also for the chat transcript itself please / this would make modifying these 2 way nicer". The chat box's rows left Chat for this page and the transcript's for Chat Transcript (transcript.rs), each beside a preview like the Sidebar page's; keys, defaults and tiers are unchanged. The phone's Settings has no Chat page with these rows, so there is no phone part.
+//! User (Q1151, on the Power User Flags picker): "please lets add a new page called Chat Box and do the same thing we did for sidebar and experience where we show an interactive preview of the app and the settings to affect that preview below / and we need a separate page also for the chat transcript itself please / this would make modifying these 2 way nicer". The chat box's rows left Chat for this page and the transcript's for Chat Transcript (transcript.rs), each with a preview (on top since 2026-12-10, the rows under it: CDXC:Settings 2026-12-10 in page.rs); keys, defaults and tiers are unchanged. The phone's Settings has no Chat page with these rows, so there is no phone part.
 use super::super::super::super::page::PageBlock;
 use super::super::{GeneralCx, GeneralTab};
 use super::page::{lit_row, page_sections};

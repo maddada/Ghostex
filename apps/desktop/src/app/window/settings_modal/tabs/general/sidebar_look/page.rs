@@ -13,7 +13,7 @@ use super::super::super::super::fields::{
     Chip, PageAction, RowSpec, SettingsPage as _, chips_field, reset_key, segmented_field,
     select_field, settings_note_row, settings_section, toggle_field_with,
 };
-use super::super::super::super::page::PageBlock;
+use super::super::super::super::page::{PageBlock, PinnedPreview};
 use super::super::super::super::palette::SettingsPalette;
 use super::super::super::super::store::SettingsStore;
 use super::super::{GeneralCx, GeneralTab, save};
@@ -784,8 +784,8 @@ pub(in super::super) fn sections(
     if page.sidebar_look.animating() {
         window.request_animation_frame();
     }
-    // The page puts the preview beside its rows and their fold (look_preview.rs).
-    page.look_preview.element = Some(preview_column(page, g, shown));
+    // The preview stays on the left while only the rows and their fold scroll (page.rs).
+    page.pinned = Some(PinnedPreview::Left(preview_column(page, g, shown)));
     settings_section(&g.p, "", None, None, rows)
         .map(|section| vec![PageBlock::section(SECTION, section)])
         .unwrap_or_default()

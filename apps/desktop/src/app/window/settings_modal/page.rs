@@ -12,7 +12,7 @@ use gpui::{
     AnyElement, App, Bounds, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
     Pixels, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, point, px,
 };
-use gpui_component::v_flex;
+use gpui_component::{h_flex, v_flex};
 
 /// `--settings-content-max-width`, 20% wider than the React 770px column so the page fills the
 /// 20% bigger window (CDXC:Settings 2026-10-14 in app/model/app_modal_kind.rs) instead of
@@ -56,18 +56,25 @@ fn page_intro(tab: SettingsTabId) -> Option<String> {
     ghostex_settings_catalog::page_intro(tab.id()).map(str::to_string)
 }
 
-/// The page's title with its one-line intro under it (`ghostex_settings_catalog::page_intro`),
-/// above the first section, whose own extra top space it takes over.
+/// A drawn preview a page keeps in view while only its rows scroll: above the rows across the
+/// page (Chat Box, Chat Transcript, Experience) or on the left beside them (Sidebar).
+///
+/// CDXC:Settings 2026-12-10 DECISION:
+/// User: "please make the settings all below the chat box demo / and also please make the below part scroll while the chat box demo stays shown up top sticky / do same thing in experience and in sidebar thing also (sidebar can stay on the left tho but only settings scorll)". The preview and the page title sit outside the scroll area, so only the rows (and the Power User Flags fold) scroll. Supersedes the same day's preview that slid along beside the rows (look_preview.rs, deleted).
+pub(crate) enum PinnedPreview {
+    Top(AnyElement),
+    Left(AnyElement),
+}
+
+/// The gap between a pinned preview and the rows.
+const PINNED_GAP: f32 = 16.0;
+
+/// The page's title with its one-line intro under it (`ghostex_settings_catalog::page_intro`).
 ///
 /// CDXC:Settings 2026-11-08 DECISION:
 /// User (Q1712 "Page title and line"): every Settings page shows its title with a one-line intro under it, no card; the lines are the catalog's (packages/settings-catalog/src/intros.rs).
-fn with_page_header(
-    tab: SettingsTabId,
-    p: &SettingsPalette,
-    intro: Option<String>,
-    blocks: Vec<PageBlock>,
-) -> Vec<PageBlock> {
-    let header = v_flex()
+fn page_header(tab: SettingsTabId, p: &SettingsPalette, intro: Option<String>) -> gpui::Div {
+    v_flex()
         .w_full()
         .px(px(2.0))
         .gap(px(4.0))
@@ -87,7 +94,18 @@ fn with_page_header(
                     .text_color(hsla(p.muted))
                     .child(ghostex_i18n::tr(&intro).to_string()),
             )
-        });
+        })
+}
+
+/// The header as the page's first block, above the first section, whose own extra top space it
+/// takes over.
+fn with_page_header(
+    tab: SettingsTabId,
+    p: &SettingsPalette,
+    intro: Option<String>,
+    blocks: Vec<PageBlock>,
+) -> Vec<PageBlock> {
+    let header = page_header(tab, p, intro);
     let mut blocks = blocks;
     // Pages add 20px over their first section's own 12px; the header takes that place now.
     if let Some(first) = blocks.first_mut() {
@@ -147,8 +165,25 @@ pub(crate) fn settings_page(
     blocks: Vec<PageBlock>,
     cx: &mut App,
 ) -> AnyElement {
+    settings_page_pinned(store, tab, p, None, blocks, cx)
+}
+
+/// `settings_page` with a preview kept in view outside the scroll area (`PinnedPreview`).
+pub(crate) fn settings_page_pinned(
+    store: &Entity<SettingsStore>,
+    tab: SettingsTabId,
+    p: &SettingsPalette,
+    pinned: Option<PinnedPreview>,
+    blocks: Vec<PageBlock>,
+    cx: &mut App,
+) -> AnyElement {
     let intro = page_intro(tab);
-    let blocks = with_page_header(tab, p, intro, blocks);
+    let (blocks, header) = if pinned.is_some() {
+        (blocks, Some(page_header(tab, p, intro)))
+    } else {
+        (with_page_header(tab, p, intro, blocks), None)
+    };
+    let left = matches!(pinned, Some(PinnedPreview::Left(_)));
     let (handle, tracker, store_epoch) = store.update(cx, |store, _| {
         (
             store.scroll_handle(tab),
@@ -212,7 +247,7 @@ pub(crate) fn settings_page(
     let column = v_flex()
         .w_full()
         .items_center()
-        .pl(px(CONTENT_GUTTER))
+        .pl(px(if left { PINNED_GAP } else { CONTENT_GUTTER }))
         // The scroll area reaches over the window's right padding (see `modal_edge_scrollbar`).
         .pr(px(CONTENT_GUTTER + BODY_PADDING))
         .pb(px(80.0))
@@ -312,7 +347,7 @@ pub(crate) fn settings_page(
             },
         )
         .children(children);
-    div()
+    let scroll = div()
         .relative()
         .size_full()
         .child(
@@ -323,8 +358,65 @@ pub(crate) fn settings_page(
                 .track_scroll(&handle)
                 .child(column),
         )
-        .child(modal_edge_scrollbar(&handle))
-        .into_any_element()
+        .child(modal_edge_scrollbar(&handle));
+    let (Some(pinned), Some(header)) = (pinned, header) else {
+        return scroll.into_any_element();
+    };
+    // The page's centered column, as the scrolled blocks have it.
+    let centered = |child: AnyElement| {
+        h_flex()
+            .w_full()
+            .flex_shrink_0()
+            .justify_center()
+            .pl(px(CONTENT_GUTTER))
+            .pr(px(CONTENT_GUTTER + BODY_PADDING))
+            .child(div().w_full().max_w(px(CONTENT_MAX_WIDTH)).child(child))
+    };
+    match pinned {
+        PinnedPreview::Top(preview) => v_flex()
+            .size_full()
+            .child(centered(
+                v_flex()
+                    .w_full()
+                    .pt(px(HEADER_TOP))
+                    .gap(px(PINNED_GAP))
+                    .child(header)
+                    .child(preview)
+                    .into_any_element(),
+            ))
+            // 12px here and the first section's own 12px: 24px under the preview.
+            .child(div().w_full().flex_1().min_h_0().pt(px(12.0)).child(scroll))
+            .into_any_element(),
+        PinnedPreview::Left(preview) => v_flex()
+            .size_full()
+            .child(centered(
+                div()
+                    .w_full()
+                    .pt(px(HEADER_TOP))
+                    .child(header)
+                    .into_any_element(),
+            ))
+            .child(
+                h_flex()
+                    .w_full()
+                    .flex_1()
+                    .min_h_0()
+                    // The page's 24px between the header and the first section.
+                    .pt(px(24.0))
+                    .justify_center()
+                    .child(
+                        h_flex()
+                            .size_full()
+                            .max_w(px(CONTENT_MAX_WIDTH + 2.0 * CONTENT_GUTTER + BODY_PADDING))
+                            .items_start()
+                            .pl(px(CONTENT_GUTTER))
+                            // The preview's top lines up with the first section's (12px).
+                            .child(div().flex_shrink_0().pt(px(12.0)).child(preview))
+                            .child(div().flex_1().min_w_0().h_full().child(scroll)),
+                    ),
+            )
+            .into_any_element(),
+    }
 }
 
 /// The page's own hairline (`<Separator className='bg-border' />`).

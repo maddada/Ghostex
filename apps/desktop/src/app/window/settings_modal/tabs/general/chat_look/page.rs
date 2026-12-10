@@ -1,15 +1,15 @@
-//! What the Chat Box and Chat Transcript pages share: a preview on the left and the page's rows
-//! on the right, as on the Sidebar page (sidebar_look/page.rs). Each row saves at once, and the
+//! What the Chat Box and Chat Transcript pages share: a preview across the top that stays in view
+//! and the page's rows under it, which scroll (`PinnedPreview`, page.rs). Each row saves at once, and the
 //! preview moves with it (`motion.rs`); pointing at a row outlines what it changes. Rows that are
 //! Power User Flags fold at the bottom of the page as on every page, and the preview still shows
 //! them.
 use super::super::super::super::super::native_modal_kit::*;
 use super::super::super::super::fields::settings_section;
-use super::super::super::super::page::PageBlock;
+use super::super::super::super::page::{PageBlock, PinnedPreview};
 use super::super::super::super::palette::SettingsPalette;
 use super::super::{GeneralCx, GeneralTab};
 use super::motion::{Part, parts};
-use super::preview::{PreviewState, WIDTH};
+use super::preview::PreviewState;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
@@ -76,7 +76,7 @@ fn change_chip(p: &SettingsPalette, part: Part, shown: bool) -> AnyElement {
 }
 
 /// The page: in a Power User Flags fold the rows alone (the preview above shows them too),
-/// otherwise the preview and the line under it beside the rows. `draw` draws the preview.
+/// otherwise the rows, with the preview and the line under it pinned above them. `draw` draws the preview.
 pub(super) fn page_sections(
     page: &mut GeneralTab,
     g: &GeneralCx,
@@ -126,14 +126,13 @@ pub(super) fn page_sections(
             .into_any_element()
     };
     let preview = v_flex()
-        .flex_shrink_0()
-        .w(px(WIDTH))
+        .w_full()
         .gap(px(10.0))
         .child(draw(&g.p, &state))
         .child(div().px(px(4.0)).child(caption))
         .into_any_element();
-    // The page puts the preview beside its rows and their fold (look_preview.rs).
-    page.look_preview.element = Some(preview);
+    // The preview stays on top while only the rows and their fold scroll (page.rs).
+    page.pinned = Some(PinnedPreview::Top(preview));
     settings_section(&g.p, "", None, None, rows)
         .map(|block| vec![PageBlock::section(section, block)])
         .unwrap_or_default()
