@@ -1411,6 +1411,18 @@ impl GhostexGpuiApp {
                 let disabled = item["disabled"] == true;
                 let heading = item["heading"] == true;
                 let selected = panel.selected == Some(item_index);
+                // CDXC:Spaces 2026-12-09 WHY: a `current` row (the Space you are in, selectors.rs)
+                // rests on the hover fill. The pointer and the keyboard cursor lay a second coat of
+                // the same wash on it, so they still show on the tinted row.
+                let current = item["current"] == true;
+                let active_fill = if current {
+                    gpui::Hsla {
+                        a: 1.0 - (1.0 - hover.a) * (1.0 - hover.a),
+                        ..hover
+                    }
+                } else {
+                    hover
+                };
                 let confirm = item["secondary"]["confirm"] == true;
                 let row_menu = item.get("rowMenu").is_some();
                 let row_menu_open = menus_open_beside(&panels, panel_index, item_index);
@@ -1460,7 +1472,8 @@ impl GhostexGpuiApp {
                         .px(px(10.0 * scale))
                         .gap(px(8.0 * scale))
                         .rounded(px(6.0 * scale))
-                        .when(selected, |row| row.bg(hover))
+                        .when(current, |row| row.bg(hover))
+                        .when(selected, |row| row.bg(active_fill))
                         .when(item["callout"] == true, |row| {
                             let amber = gpui::rgb(0xD2A024);
                             row.py(px(8.0 * scale))
@@ -1468,7 +1481,7 @@ impl GhostexGpuiApp {
                                 .border_1()
                                 .border_color(gpui::Rgba { a: 0.45, ..amber })
                         })
-                        .when(!disabled && !heading, |row| row.hover(|row| row.bg(hover)))
+                        .when(!disabled && !heading, |row| row.hover(move |row| row.bg(active_fill)))
                         .when(disabled, |row| row.opacity(0.42))
                         .when(heading, |row| row.text_size(px(11.0 * scale)).opacity(0.6))
                         .when(item["danger"] == true, |row| {
