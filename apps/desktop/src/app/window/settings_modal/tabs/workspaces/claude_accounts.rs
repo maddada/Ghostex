@@ -4,7 +4,7 @@
 //! Lets each workspace pick one or several Claude accounts (saved in `claudeAccountIds`, with
 //! `claudeAccountId` kept in sync for older clients/phones), shows each account's detected
 //! `claude.ai` connectors from its local `.claude.json` profile (`claudeAiMcpEverConnected`),
-//! gently highlights missing Slack or Linear, and opens `claude.ai/settings/connectors` in that
+//! gently highlights missing Slack or Linear, and opens `claude.ai/customize/connectors` in that
 //! account's isolated Ghostex Browser profile.
 
 use super::super::super::super::native_modal_kit::{
@@ -767,7 +767,7 @@ impl WorkspacesTab {
                 )
                 .child(guide_line(
                     p,
-                    "1. Each Claude login keeps its own claude.ai connectors. Click Connect on claude.ai above to open claude.ai/settings/connectors in that account's isolated Ghostex Browser profile.",
+                    "1. Each Claude login keeps its own claude.ai connectors. Click Connect on claude.ai above to open claude.ai/customize/connectors in that account's isolated Ghostex Browser profile.",
                 ))
                 .child(guide_line(
                     p,

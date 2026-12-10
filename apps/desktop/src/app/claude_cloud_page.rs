@@ -256,7 +256,7 @@ impl GhostexGpuiApp {
             account_id,
             name,
             email,
-            "https://claude.ai/settings/connectors",
+            "https://claude.ai/customize/connectors",
             window,
             cx,
         );

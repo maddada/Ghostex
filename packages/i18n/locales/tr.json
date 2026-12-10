@@ -39,7 +39,7 @@
  "1 update failed. Point at its icon to see why.": "1 güncelleme başarısız oldu. Nedenini görmek için simgesinin üzerine gelin.",
  "1 week": "1 hafta",
  "1. Do not add Antigravity to CLIProxyAPI. Antigravity is known for banning accounts used through third-party proxies. Ghostex supports Claude and Codex hubs only, and won't start sessions on a hub that holds an Antigravity, Gemini, Vertex or AI Studio login.": "1. Antigravity'yi CLIProxyAPI'ye eklemeyin. Antigravity'nin üçüncü taraf proxy'ler üzerinden kullanılan hesapları yasakladığı bilinir. Ghostex yalnızca Claude ve Codex hub'larını destekler ve Antigravity, Gemini, Vertex veya AI Studio girişi barındıran bir hub'da oturum başlatmaz.",
- "1. Each Claude login keeps its own claude.ai connectors. Click Connect on claude.ai above to open claude.ai/settings/connectors in that account's isolated Ghostex Browser profile.": "1. Her Claude girişinin kendi claude.ai bağlayıcıları vardır. claude.ai/settings/connectors sayfasını o hesabın yalıtılmış Ghostex Tarayıcı profilinde açmak için yukarıdaki claude.ai'da bağla'ya tıklayın.",
+ "1. Each Claude login keeps its own claude.ai connectors. Click Connect on claude.ai above to open claude.ai/customize/connectors in that account's isolated Ghostex Browser profile.": "1. Her Claude girişinin kendi claude.ai bağlayıcıları vardır. claude.ai/customize/connectors sayfasını o hesabın yalıtılmış Ghostex Tarayıcı profilinde açmak için yukarıdaki claude.ai'da bağla'ya tıklayın.",
  "1. Grok Bot desktop app": "1. Grok Bot masaüstü uygulaması",
  "1. Install CLIProxyAPI on your always-on machine": "1. CLIProxyAPI'yi her zaman açık makinenize kurun",
  "1. Save a login": "1. Bir giriş kaydedin",

@@ -38,7 +38,7 @@
  "1 update failed. Point at its icon to see why.": "1 aktualizacja nie powiodła się. Wskaż jej ikonę, aby zobaczyć dlaczego.",
  "1 week": "1 tydzień",
  "1. Do not add Antigravity to CLIProxyAPI. Antigravity is known for banning accounts used through third-party proxies. Ghostex supports Claude and Codex hubs only, and won't start sessions on a hub that holds an Antigravity, Gemini, Vertex or AI Studio login.": "1. Nie dodawaj Antigravity do CLIProxyAPI. Antigravity banuje konta używane przez serwery proxy firm trzecich. Ghostex obsługuje tylko huby Claude i Codex i nie uruchomi sesji na hubie, który zawiera logowanie do Antigravity, Gemini, Vertex lub AI Studio.",
- "1. Each Claude login keeps its own claude.ai connectors. Click Connect on claude.ai above to open claude.ai/settings/connectors in that account's isolated Ghostex Browser profile.": "1. Każde logowanie Claude ma własne konektory claude.ai. Kliknij Połącz w claude.ai powyżej, aby otworzyć claude.ai/settings/connectors w odizolowanym profilu Przeglądarki Ghostex tego konta.",
+ "1. Each Claude login keeps its own claude.ai connectors. Click Connect on claude.ai above to open claude.ai/customize/connectors in that account's isolated Ghostex Browser profile.": "1. Każde logowanie Claude ma własne konektory claude.ai. Kliknij Połącz w claude.ai powyżej, aby otworzyć claude.ai/customize/connectors w odizolowanym profilu Przeglądarki Ghostex tego konta.",
  "1. Grok Bot desktop app": "1. Aplikacja desktopowa Grok Bot",
  "1. Install CLIProxyAPI on your always-on machine": "1. Zainstaluj CLIProxyAPI na stale włączonej maszynie",
  "1. Save a login": "1. Zapisz logowanie",
