@@ -1400,11 +1400,19 @@ fn dismiss_page_context_menu_on_click_away(
             window,
             move |this, _, cx| {
                 let press = *cx.global::<super::popup_dismissal::PagePointerPress>();
-                if super::popup_dismissal::page_press_closes_popups_in(own_window, press)
-                    && this
-                        .page_context_menu
-                        .as_ref()
-                        .is_some_and(|menu| press.at > menu.opened_at)
+                if !super::popup_dismissal::page_press_closes_popups_in(own_window, press) {
+                    return;
+                }
+                // The ⋯ menu opens from a GPUI click, never from the page, so any page press
+                // seen while it is open came after it (user: "allow me to close this pop up in
+                // live page by clicking on the live page").
+                if this.more_menu.is_some() {
+                    this.close_more_menu(cx);
+                }
+                if this
+                    .page_context_menu
+                    .as_ref()
+                    .is_some_and(|menu| press.at > menu.opened_at)
                 {
                     this.dismiss_page_context_menu(cx);
                 }
