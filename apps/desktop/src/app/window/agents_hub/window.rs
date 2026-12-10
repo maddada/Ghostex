@@ -86,6 +86,9 @@ pub(crate) struct AgentsHubModalConfig {
     /// Drawn inside the main window by the rail's Agents Hub takeover rather than in a window of
     /// its own: its shortcuts act only while it has focus, and nothing closes it on a click away.
     pub(crate) embedded: bool,
+    /// The chat box's fill and edge the embedded Hub paints its panes with
+    /// (`HubPalette::embedded_in_main_window`); `None` keeps the dialog palette.
+    pub(crate) chat_panes: Option<(gpui::Rgba, gpui::Rgba)>,
 }
 
 /// The Agent Sync filter over the agent list.
@@ -224,6 +227,8 @@ pub(crate) struct HubEditor {
 pub(crate) struct GpuiAgentsHubModalWindow {
     pub(crate) host: AgentsHubModalHost,
     pub(crate) hp: HubPalette,
+    /// Drawn in the main window by the rail's takeover (`AgentsHubModalConfig::embedded`).
+    embedded: bool,
     pub(crate) focus_handle: FocusHandle,
     pub(crate) active_tab: AgentsHubTab,
     pub(crate) catalog: Option<AgentsHubCatalog>,
@@ -259,6 +264,11 @@ impl GpuiAgentsHubModalWindow {
         cx: &mut Context<Self>,
     ) -> Self {
         let hp = HubPalette::resolve(config.palette);
+        let hp = if config.embedded {
+            hp.embedded_in_main_window(config.chat_panes)
+        } else {
+            hp
+        };
         let muted = hsla(hp.muted);
         let search = cx.new(|cx| {
             let mut input = InputState::new(window, cx)
@@ -328,6 +338,7 @@ impl GpuiAgentsHubModalWindow {
         let mut this = Self {
             host,
             hp,
+            embedded,
             focus_handle,
             active_tab: config.initial_tab,
             catalog: None,
@@ -1162,27 +1173,35 @@ impl Render for GpuiAgentsHubModalWindow {
         } else {
             self.render_files_tab(window, cx)
         };
+        use gpui::prelude::FluentBuilder as _;
         div()
             .id("agents-hub-root")
             .key_context("AgentsHub")
             .track_focus(&self.focus_handle)
             .size_full()
-            .bg(hsla(hp.page))
+            // In the main window the work area column already paints the page under it, as it
+            // does under the chat.
+            .when(!self.embedded, |root| root.bg(hsla(hp.page)))
             .font_family(super::super::native_modal_kit::MODAL_UI_FONT)
             .text_size(px(14.0))
             .line_height(px(20.0))
             .text_color(hsla(hp.foreground))
             .on_key_down(cx.listener(Self::on_key_down))
-            .p(px(4.0))
+            .when(!self.embedded, |root| root.p(px(4.0)))
             .child(
                 // `.agents-hub-dialog`: the dialog 4px inside the window, a hairline edge,
                 // 12px corners and 8px of padding around the tabs. Its fill is the window's own,
                 // so it paints none (under glass a second coat of the frosted fill would darken it).
+                // In the main window the work area pane's own border is that edge, so the dialog
+                // draws none (a second frame doubled every side).
                 v_flex()
                     .size_full()
-                    .rounded(px(12.0))
-                    .border_1()
-                    .border_color(hsla(hp.line))
+                    .when(!self.embedded, |dialog| {
+                        dialog
+                            .rounded(px(12.0))
+                            .border_1()
+                            .border_color(hsla(hp.line))
+                    })
                     .p(px(8.0))
                     .gap(px(8.0))
                     .overflow_hidden()

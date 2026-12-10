@@ -403,6 +403,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
         initial_agent: state.strip_prefix("syncagent:").map(str::to_string),
         word_wrap: state == "wrap",
         embedded: false,
+        chat_panes: None,
     };
     let (window, view) = super::open_large_modal_window(
         AGENTS_HUB_MODAL_WIDTH,

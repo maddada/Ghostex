@@ -155,6 +155,21 @@ impl HubPalette {
         }
     }
 
+    /// The Hub drawn in the main window (the rail's takeover) takes the chat's panel look: its list,
+    /// editor and two-pane frame are the chat box's fill and edge, the colour the Inbox and the
+    /// composer use, so the two read the same over the theme's artwork and follow every theme.
+    ///
+    /// CDXC:AgentLauncher 2026-12-10 DECISION:
+    /// User, of the Agents Hub view's light grey panes over the artwork: "please make it less light make it match the look of this instead background wise", pointing at the chat's Inbox and composer. The panes reuse `ChatAppearance::composer_background` and `composer_border` (with window glass when it is on; `agents_hub_modal_lifecycle.rs` passes them as `chat_panes`) instead of the frosted dialog washes; the Hub's own window keeps the dialog palette.
+    pub(crate) fn embedded_in_main_window(mut self, chat_panes: Option<(Rgba, Rgba)>) -> Self {
+        if let Some((panel, line)) = chat_panes {
+            self.panel = panel;
+            self.editor.background = panel;
+            self.line = line;
+        }
+        self
+    }
+
     /// `color-mix(in srgb, <wash> <weight>, transparent)`: the list rows' hover and selection.
     pub(crate) fn wash(&self, weight: f32) -> Rgba {
         rgba_of(self.wash, weight)
