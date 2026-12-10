@@ -202,7 +202,37 @@ impl GhostexGpuiApp {
             return;
         }
 
+        let click_generation = COMMAND_PANE_RAIL_CLICK_GENERATION
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            + 1;
         if !command_pane_empty_titlebar_double_click_creates_new_terminal(event.click_count) {
+            if event.click_count != 1 || !in_panel {
+                return;
+            }
+            /*
+            CDXC:CommandPane 2026-12-10 DECISION:
+            User: "make clicking once on the header rail of the command pane collapse it please (double click should still create terminal)". The single click collapses only after the double-click interval passes with no second press, so a double click never also collapses the pane.
+            */
+            cx.spawn_in(window, async move |this, cx| {
+                cx.background_executor()
+                    .timer(COMMAND_PANE_RAIL_SINGLE_CLICK_DELAY)
+                    .await;
+                let _ = this.update_in(cx, |this, window, cx| {
+                    if COMMAND_PANE_RAIL_CLICK_GENERATION.load(std::sync::atomic::Ordering::SeqCst)
+                        != click_generation
+                        || !this.command_pane.is_expanded()
+                    {
+                        return;
+                    }
+                    this.handle_command_pane_control_action(
+                        CommandPaneControlAction::ToggleExpanded,
+                        group_id,
+                        window,
+                        cx,
+                    );
+                });
+            })
+            .detach();
             return;
         }
 
@@ -381,3 +411,9 @@ impl GhostexGpuiApp {
         }
     }
 }
+
+/// Bumped by every press on the command pane's empty header rail, so a pending single-click collapse is dropped when a second press (a double click) arrives.
+static COMMAND_PANE_RAIL_CLICK_GENERATION: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+const COMMAND_PANE_RAIL_SINGLE_CLICK_DELAY: std::time::Duration =
+    std::time::Duration::from_millis(400);
