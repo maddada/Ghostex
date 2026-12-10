@@ -500,6 +500,8 @@ impl GpuiOnboardingWindow {
             .collect();
         let banner = docked.map(|permission| {
             let granted = self.integrations.states[permission.index()] == MacPermissionState::Granted;
+            // CDXC:Onboarding 2026-12-10 WHY: Grant… on Screen Recording asks macOS first, which already puts Ghostex in that list (switched off), so dragging the icon there is not needed; the 2nd-MacBook fresh-install smoke found Ghostex listed and only the switch left to flip.
+            let listed_by_request = permission == MacPermission::ScreenRecording;
             div()
                 .w_full()
                 .px(px(14.0))
@@ -520,11 +522,13 @@ impl GpuiOnboardingWindow {
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(tr_text(if granted {
                             format!("{} is on.", permission.label())
+                        } else if listed_by_request {
+                            "Switch Ghostex on in the list in System Settings.".to_string()
                         } else {
                             "Drag the icon above into the list in System Settings.".to_string()
                         })),
                 )
-                .when(!granted, |this| {
+                .when(!granted && !listed_by_request, |this| {
                     this.child(
                         div()
                             .text_size(px(13.0))
