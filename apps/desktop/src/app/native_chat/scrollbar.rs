@@ -17,7 +17,33 @@ use crate::app::window::native_modal_kit::{
     APP_SCROLLBAR_STRIP, app_scrollbar_light, app_vertical_scrollbar_for,
 };
 use gpui::prelude::FluentBuilder as _;
-use gpui::{AnyElement, IntoElement as _, ParentElement as _, Styled as _, div, px, size};
+use gpui::{
+    AnyElement, Context, IntoElement, ParentElement as _, Render, Styled as _, WeakEntity, Window,
+    div, px, size,
+};
+
+/// The transcript scrollbar as its own view so its fade-in, fade-out and hover-expand animation
+/// frames (`window.request_animation_frame`) notify only this view rather than `NativeChatView`
+/// (which would otherwise invalidate `TranscriptHost` and rebuild visible transcript rows at
+/// display refresh rate whenever scrolling stops).
+pub(crate) struct TranscriptScrollbarHost {
+    chat: WeakEntity<NativeChatView>,
+}
+
+impl TranscriptScrollbarHost {
+    pub(super) fn new(chat: WeakEntity<NativeChatView>) -> Self {
+        Self { chat }
+    }
+}
+
+impl Render for TranscriptScrollbarHost {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        match self.chat.upgrade() {
+            Some(chat) => chat.read(cx).transcript_scrollbar_column(),
+            None => div().into_any_element(),
+        }
+    }
+}
 
 /// Unscaled track and thumb width of the transcript's table scrollbars, the value in
 /// session-chat-scrollbar.css. The transcript's own scrollbar does not use it (see below).
@@ -75,6 +101,25 @@ impl NativeChatView {
     pub(super) fn transcript_scrollbar(&self) -> AnyElement {
         let track = self.scrollbar_track.get();
         let measured = track > px(0.0);
+        div()
+            .absolute()
+            .top_0()
+            .right_0()
+            .w(px(APP_SCROLLBAR_STRIP))
+            .map(|column| {
+                if measured {
+                    column.h(track)
+                } else {
+                    column.bottom_0()
+                }
+            })
+            .child(gpui::AnyView::from(self.scrollbar_host.clone()))
+            .into_any_element()
+    }
+
+    fn transcript_scrollbar_column(&self) -> AnyElement {
+        let track = self.scrollbar_track.get();
+        let measured = track > px(0.0);
         let mut bar = app_vertical_scrollbar_for(&self.list, self.scrollbar_light())
             .id("chat-transcript-scrollbar")
             .viewport_from_layout()
@@ -87,9 +132,7 @@ impl NativeChatView {
         let next_track = self.scrollbar_track.clone();
         let pane = self.bounds.clone();
         div()
-            .absolute()
-            .top_0()
-            .right_0()
+            .relative()
             .w(px(APP_SCROLLBAR_STRIP))
             // Before the first measurement the column is the transcript region alone, the placement
             // and the content size the component computes on its own.
@@ -97,7 +140,7 @@ impl NativeChatView {
                 if measured {
                     column.h(track)
                 } else {
-                    column.bottom_0()
+                    column.h_full()
                 }
             })
             .child(bar)

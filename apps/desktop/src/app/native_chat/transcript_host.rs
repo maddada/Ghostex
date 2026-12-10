@@ -53,6 +53,8 @@ impl NativeChatView {
         let p = ChatAppearance::current(&self.snapshot).on_window_glass(
             crate::app::helpers::window_glass_active_for(self.main_window),
         );
+        self.transcript_appearance = Some(p.clone());
+        self.text_style_cache.borrow_mut().clear();
         let content = if self.list.item_count() == 0 {
             let state = self.snapshot.clone();
             if self.transcript_loading_stage(&state).is_some() {

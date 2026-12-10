@@ -120,11 +120,14 @@ impl NativeChatView {
     pub(super) fn message_secondary_press(
         &mut self,
         id: &str,
-        rows: Vec<Value>,
+        message: &Value,
         event: &MouseDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let Some(rows) = self.message_menu_rows(message) else {
+            return;
+        };
         if rows.is_empty() {
             return;
         }

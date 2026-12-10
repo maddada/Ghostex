@@ -24,7 +24,7 @@ impl NativeChatView {
     pub(super) fn left_user_message(
         &mut self,
         row: gpui::Stateful<gpui::Div>,
-        message: &Value,
+        message: &std::sync::Arc<Value>,
         body: String,
         focused: bool,
         p: &ChatAppearance,

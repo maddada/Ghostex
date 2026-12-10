@@ -42,6 +42,12 @@ impl NativeChatView {
         Some((focus, focused))
     }
 
+    /// O(1) check for whether `message` has a ⋯ / right-click action menu, without building the
+    /// menu's JSON rows or quoting `copyText`.
+    pub(super) fn has_message_menu(&self, message: &Value) -> bool {
+        Self::has_user_bar(message) || self.has_reply_actions(message)
+    }
+
     /// The ⋯ menu's rows for a prompt of yours or a final reply, the ones that have a ⋯ under
     /// them; `None` for any other row.
     pub(super) fn message_menu_rows(&self, message: &Value) -> Option<Vec<Value>> {
@@ -142,7 +148,7 @@ impl NativeChatView {
     /// row, and an opened work keeps the row shown so the button that closes it stays.
     pub(super) fn reply_actions(
         &self,
-        message: &Value,
+        message: &std::sync::Arc<Value>,
         focused: bool,
         work: Option<&super::hidden_work::HiddenWork>,
         p: &ChatAppearance,
@@ -163,13 +169,13 @@ impl NativeChatView {
                 cx,
             )
         });
-        let rows = self.reply_menu_rows(message);
         let tone = if compact {
             p.muted.opacity(super::message_spacing::FOOTER_DIM)
         } else {
             p.muted
         };
-        let more = self.message_more_button(&id, rows, compact, tone, p, cx);
+        let more =
+            self.message_more_button(&id, std::sync::Arc::clone(message), compact, tone, p, cx);
         // The prose column: the marker's 2px inset, its 16px slot, and the 6px gap before the text,
         // or the column's own edge for an answer drawn without the dot.
         let prose_column = if self.is_flush_reply(message) {
@@ -272,7 +278,7 @@ impl NativeChatView {
     fn message_more_button(
         &self,
         id: &str,
-        rows: Vec<Value>,
+        message: std::sync::Arc<Value>,
         compact: bool,
         tone: gpui::Hsla,
         p: &ChatAppearance,
@@ -339,8 +345,11 @@ impl NativeChatView {
                     if chat.chat_menu_toggled_shut(MESSAGE_MENU_TRIGGER, cx) {
                         return;
                     }
+                    let Some(rows) = chat.message_menu_rows(&message) else {
+                        return;
+                    };
                     let at = event.position();
-                    let rows = with_reply_at(rows.clone(), at);
+                    let rows = with_reply_at(rows, at);
                     // A chat drawn in one of its own windows (the floating chat) keeps the menu there.
                     let in_main = chat
                         .open_main_window(cx)
@@ -366,27 +375,26 @@ impl NativeChatView {
     /// (`canRewind`, packages/gx-chat-core/src/transcript/presentation.rs).
     pub(super) fn user_actions(
         &self,
-        message: &Value,
+        message: &std::sync::Arc<Value>,
         focused: bool,
         p: &ChatAppearance,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let id = text(message, "id");
-        let prompt = text(message, "copyText");
         // Nothing to copy, save, or rewind to: an empty prompt has no action row at all.
-        if prompt.is_empty() {
+        if !Self::has_user_actions(message) {
             return None;
         }
         let _ = focused;
         let compact = p.compact();
         let left = p.left_aligned();
-        let rows = self.user_menu_rows(message, &id, &prompt);
         let tone = if compact {
             p.muted.opacity(super::message_spacing::FOOTER_DIM)
         } else {
             p.muted
         };
-        let more = self.message_more_button(&id, rows, compact, tone, p, cx);
+        let more =
+            self.message_more_button(&id, std::sync::Arc::clone(message), compact, tone, p, cx);
         // The time, then the ⋯, on the message's side: at the bubble's right edge, or from the
         // left edge of a left-aligned message (user_message_look.rs). Compact keeps its footer's
         // height (message_spacing.rs).

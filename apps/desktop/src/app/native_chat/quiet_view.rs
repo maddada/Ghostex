@@ -623,7 +623,7 @@ impl NativeChatView {
                                 gbot_cards: &[],
                                 workflows: helpers,
                                 plans,
-                                final_message: reply.as_deref(),
+                                final_message: reply.as_ref(),
                             },
                             p,
                             window,

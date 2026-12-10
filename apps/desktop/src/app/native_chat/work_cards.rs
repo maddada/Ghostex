@@ -727,12 +727,34 @@ impl NativeChatView {
             .map_or(&[][..], Vec::as_slice)
     }
 
-    /// The cards that sit under the reply `message_id`.
+    /// The cards that sit under the reply `message_id`, indexed once per snapshot.
     pub(super) fn work_cards_under(&self, message_id: &str) -> Vec<&Value> {
-        self.work_cards()
-            .iter()
-            .filter(|card| card["anchorId"].as_str() == Some(message_id))
-            .collect()
+        let cards = self.work_cards();
+        if cards.is_empty() {
+            return Vec::new();
+        }
+        let mut cache = self.work_cards_by_anchor.borrow_mut();
+        let current = std::sync::Arc::as_ptr(&self.snapshot);
+        if cache
+            .as_ref()
+            .is_none_or(|(built_from, _)| built_from.as_ptr() != current)
+        {
+            let mut by_anchor: std::collections::HashMap<String, Vec<usize>> =
+                std::collections::HashMap::new();
+            for (index, card) in cards.iter().enumerate() {
+                if let Some(anchor) = card["anchorId"].as_str() {
+                    by_anchor.entry(anchor.to_owned()).or_default().push(index);
+                }
+            }
+            *cache = Some((std::sync::Arc::downgrade(&self.snapshot), by_anchor));
+        }
+        let Some((_, by_anchor)) = cache.as_ref() else {
+            return Vec::new();
+        };
+        let Some(indices) = by_anchor.get(message_id) else {
+            return Vec::new();
+        };
+        indices.iter().filter_map(|&idx| cards.get(idx)).collect()
     }
 
     /// A fold inside the dock drawn `open`: the frame to clip its body to while it moves, and how

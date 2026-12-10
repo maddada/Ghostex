@@ -64,7 +64,7 @@ pub(super) struct WorkTail<'a> {
     pub gbot_cards: &'a [Value],
     pub workflows: &'a [Value],
     pub plans: &'a [Value],
-    pub final_message: Option<&'a Value>,
+    pub final_message: Option<&'a ProjectedMessage>,
 }
 
 /// A finished turn's messages and answers that fold into its row (gx-chat-core `folded_cards.rs`),
@@ -186,7 +186,7 @@ impl NativeChatView {
                 gbot_cards,
                 workflows,
                 plans,
-                final_message: final_message.as_deref(),
+                final_message: final_message.as_ref(),
             };
             let log = self.opened_log(item, &id, &folded, p, window, cx);
             return self.flat_turn_row(look, log.unwrap_or_default(), tail, p, window, cx);
@@ -237,7 +237,7 @@ impl NativeChatView {
                 gbot_cards,
                 workflows,
                 plans,
-                final_message: final_message.as_deref(),
+                final_message: final_message.as_ref(),
             },
             p,
             window,

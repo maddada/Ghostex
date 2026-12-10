@@ -4,7 +4,82 @@ use gpui::{Hsla, px, rgb};
 use gpui_component::text::InlineLink;
 use serde::Deserialize;
 use serde_json::Value;
-use std::{collections::HashMap, sync::LazyLock};
+use std::{
+    collections::HashMap,
+    sync::{Arc, LazyLock, Weak},
+};
+
+pub(super) type PresentationsMap = Arc<HashMap<(String, String), InlineLink>>;
+
+static EMPTY_PRESENTATIONS: LazyLock<PresentationsMap> = LazyLock::new(|| Arc::new(HashMap::new()));
+
+/// Per-chat cache of built inline link presentations keyed by the `references` JSON slice pointer,
+/// invalidated whenever the chat's `items`, `snapshot`, theme mode, or zoom scale changes.
+#[derive(Default)]
+pub(super) struct PresentationsCache {
+    items: Weak<Vec<ghostex_gx_chat_core::TranscriptItem>>,
+    snapshot: Weak<Value>,
+    light: bool,
+    scale_bits: u32,
+    entries: HashMap<usize, PresentationsMap>,
+}
+
+impl PresentationsCache {
+    pub(super) fn get_or_build(
+        &mut self,
+        items: &Arc<Vec<ghostex_gx_chat_core::TranscriptItem>>,
+        snapshot: &Arc<Value>,
+        references: &Value,
+        appearance: &ChatAppearance,
+    ) -> PresentationsMap {
+        let Some(slice) = references.as_array() else {
+            return EMPTY_PRESENTATIONS.clone();
+        };
+        if slice.is_empty() {
+            return EMPTY_PRESENTATIONS.clone();
+        }
+        // Session pills read live sidebar session titles/states (`session_card::card`), so skip
+        // caching arrays that contain one.
+        let has_session = slice
+            .iter()
+            .any(|reference| reference["kind"].as_str() == Some("session"));
+        if has_session {
+            return Arc::new(presentations(
+                references,
+                &snapshot["coordinatorBoard"],
+                &snapshot["questionStates"],
+                appearance,
+            ));
+        }
+        let scale_bits = appearance.scale.to_bits();
+        if self.items.as_ptr() != Arc::as_ptr(items)
+            || self.snapshot.as_ptr() != Arc::as_ptr(snapshot)
+            || self.light != appearance.light
+            || self.scale_bits != scale_bits
+        {
+            self.items = Arc::downgrade(items);
+            self.snapshot = Arc::downgrade(snapshot);
+            self.light = appearance.light;
+            self.scale_bits = scale_bits;
+            self.entries.clear();
+        }
+        let key = slice.as_ptr() as usize;
+        if let Some(cached) = self.entries.get(&key) {
+            return cached.clone();
+        }
+        let built = Arc::new(presentations(
+            references,
+            &snapshot["coordinatorBoard"],
+            &snapshot["questionStates"],
+            appearance,
+        ));
+        if self.entries.len() >= 256 {
+            self.entries.clear();
+        }
+        self.entries.insert(key, built.clone());
+        built
+    }
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]

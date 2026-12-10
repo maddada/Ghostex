@@ -169,9 +169,17 @@ impl NativeChatView {
         };
         self.detail_rows.borrow_mut().start_row(main, index, rows);
         let item = &items[index];
-        let mut p = ChatAppearance::current(&self.snapshot).on_window_glass(
-            crate::app::helpers::window_glass_active_for(self.main_window),
-        );
+        let mut p = if main {
+            self.transcript_appearance.clone().unwrap_or_else(|| {
+                ChatAppearance::current(&self.snapshot).on_window_glass(
+                    crate::app::helpers::window_glass_active_for(self.main_window),
+                )
+            })
+        } else {
+            ChatAppearance::current(&self.snapshot).on_window_glass(
+                crate::app::helpers::window_glass_active_for(self.main_window),
+            )
+        };
         // CDXC:SessionChat 2026-09-09 DECISION:
         // User: subagent transcripts default to the same normal display as main chat, with verbose
         // and summarized modes off. React reached that by mounting its own list inside the dialog;
@@ -434,7 +442,8 @@ impl NativeChatView {
             }
             // A kind this build does not know draws its `message`, as every unknown kind did.
             TranscriptItem::Unknown(row) => {
-                self.message_item_row(&row["message"], next, &p, window, cx)
+                let message = std::sync::Arc::new(row["message"].clone());
+                self.message_item_row(&message, next, &p, window, cx)
             }
         }
     }
@@ -442,7 +451,7 @@ impl NativeChatView {
     /// A message row of the list, `next` the row below it.
     fn message_item_row(
         &mut self,
-        message: &Value,
+        message: &std::sync::Arc<Value>,
         next: Option<&TranscriptItem>,
         p: &ChatAppearance,
         window: &mut Window,
@@ -582,7 +591,7 @@ impl NativeChatView {
     /// A message row; the agent's reply that just arrived fades in (reply_arrival.rs).
     pub(super) fn message_row(
         &mut self,
-        message: &Value,
+        message: &std::sync::Arc<Value>,
         p: &ChatAppearance,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -623,23 +632,24 @@ impl NativeChatView {
         } else {
             row
         };
-        // A right press inside a prompt or a final reply opens its ⋯ menu (transcript_menu.rs).
-        let row = match self.message_menu_rows(message) {
-            Some(rows) => {
-                let id = text(message, "id");
-                div()
-                    .w_full()
-                    .min_w_0()
-                    .on_mouse_down(
-                        gpui::MouseButton::Right,
-                        cx.listener(move |chat, event: &gpui::MouseDownEvent, window, cx| {
-                            chat.message_secondary_press(&id, rows.clone(), event, window, cx)
-                        }),
-                    )
-                    .child(row)
-                    .into_any_element()
-            }
-            None => row,
+        // A right press inside a prompt or a final reply opens its ⋯ menu (transcript_menu.rs);
+        // the menu rows and quote text are computed lazily on right-click rather than per scroll frame.
+        let row = if self.has_message_menu(message) {
+            let id = text(message, "id");
+            let message_ref = std::sync::Arc::clone(message);
+            div()
+                .w_full()
+                .min_w_0()
+                .on_mouse_down(
+                    gpui::MouseButton::Right,
+                    cx.listener(move |chat, event: &gpui::MouseDownEvent, window, cx| {
+                        chat.message_secondary_press(&id, &message_ref, event, window, cx)
+                    }),
+                )
+                .child(row)
+                .into_any_element()
+        } else {
+            row
         };
         let row = match message["id"].as_str() {
             Some(id) if message["role"] == "assistant" => self.reply_arrival_row(id, row, window),
@@ -669,7 +679,7 @@ impl NativeChatView {
 
     fn message_row_drawn(
         &mut self,
-        message: &Value,
+        message: &std::sync::Arc<Value>,
         p: &ChatAppearance,
         window: &mut Window,
         cx: &mut Context<Self>,

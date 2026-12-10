@@ -220,6 +220,23 @@ pub(crate) struct NativeChatView {
     /// The snapshot's `finalIds` as a set, with the snapshot it was built from (message_actions.rs).
     pub(super) final_ids:
         std::cell::RefCell<Option<(std::sync::Weak<Value>, std::collections::HashSet<String>)>>,
+    /// The snapshot's `workCards` indexed by `anchorId` (work_cards.rs).
+    pub(super) work_cards_by_anchor: std::cell::RefCell<
+        Option<(
+            std::sync::Weak<Value>,
+            std::collections::HashMap<String, Vec<usize>>,
+        )>,
+    >,
+    /// Bounded LRU of `TextViewState` entities kept warm across scroll/overdraw (rich_markdown.rs).
+    pub(super) text_view_cache:
+        std::rc::Rc<std::cell::RefCell<super::rich_markdown::TextViewCache>>,
+    /// Per-frame `TextViewStyle` cache cleared at the start of each transcript render (rich_markdown.rs).
+    pub(super) text_style_cache: std::cell::RefCell<super::rich_markdown::TextStyleCache>,
+    /// Cached inline link presentation maps per message references slice (markdown_links.rs).
+    pub(super) link_presentations_cache:
+        std::cell::RefCell<super::markdown_links::PresentationsCache>,
+    /// Appearance resolved once at the start of `render_transcript_body` and reused across rows.
+    pub(super) transcript_appearance: Option<super::appearance::ChatAppearance>,
     /// How many rows the transcript list holds after the transcript's own for messages just
     /// sent that the core has not drawn yet (send_watch.rs).
     pub(super) sent_rows_listed: usize,
@@ -543,8 +560,10 @@ pub(crate) struct NativeChatView {
     pub(super) issue_link_base: Option<gpui::SharedString>,
     /// Markdown with its `#123` links resolved under the base it was resolved with
     /// (rich_markdown.rs, `issue_linked`).
-    pub(super) issue_link_memo:
-        std::cell::RefCell<(Option<String>, std::collections::HashMap<String, String>)>,
+    pub(super) issue_link_memo: std::cell::RefCell<(
+        Option<String>,
+        std::collections::HashMap<String, gpui::SharedString>,
+    )>,
     /// The working card's Links pill, read from the sidebar store's links for this session
     /// (links_pill.rs).
     pub(super) links_pill: Option<ghostex_gx_core::SessionLinksChatPill>,
@@ -623,12 +642,12 @@ pub(crate) struct NativeChatView {
     pub(crate) armed_actions: Value,
     pub(crate) collapsed: FoldKeys,
     /// How each fenced block the reader has touched wraps; the rest follow `code_wrap_default`.
-    pub(super) code_wrap: HashMap<String, bool>,
+    pub(super) code_wrap: Arc<HashMap<String, bool>>,
     /// React's remembered last choice (session-chat-code-wrap.ts (deleted 2026-10-01)): the blocks that
     /// scroll into view after a toggle start the way the reader last asked for.
     pub(super) code_wrap_default: bool,
     /// The long fenced blocks the reader expanded to their full height (keyed like `code_wrap`).
-    pub(super) code_expanded: HashSet<String>,
+    pub(super) code_expanded: Arc<HashSet<String>>,
     /// The row picked on a usage limit card's pick list, by card key (relayed_approval.rs
     /// `relayed_pick_list`); a card not in it has its first row picked.
     pub(super) relay_picks: HashMap<String, usize>,
@@ -651,6 +670,8 @@ pub(crate) struct NativeChatView {
     pub(super) transcript_host: Option<Entity<super::transcript_host::TranscriptHost>>,
     /// The composer's own view, which keystrokes notify instead of the chat (composer_host.rs).
     pub(super) composer_host: Option<Entity<super::composer_host::ComposerHost>>,
+    /// The transcript scrollbar's own view so fade/hover frames never notify `NativeChatView`.
+    pub(super) scrollbar_host: Entity<super::scrollbar::TranscriptScrollbarHost>,
     /// The loading hold and the fade that ends it (transcript_reveal.rs).
     pub(super) transcript_reveal: super::transcript_reveal::TranscriptReveal,
     /// The composer tween's bottom inset for the row list, computed once per chat render.
@@ -782,11 +803,17 @@ impl NativeChatView {
         let was_following = std::rc::Rc::new(std::cell::Cell::new(true));
         let transcript_scrolled_at = std::rc::Rc::new(std::cell::Cell::new(None));
         let scrolled_at = transcript_scrolled_at.clone();
+        let scrollbar_host = cx.new({
+            let chat = chat.clone();
+            move |_| super::scrollbar::TranscriptScrollbarHost::new(chat)
+        });
+        let scrollbar_host_id = scrollbar_host.entity_id();
         list.set_scroll_handler(move |event, _, cx| {
             // `List::scroll` already schedules a redraw on `TranscriptHost` (or advances GPUI
             // Fast's scroll layer directly); recording the timestamp synchronously avoids
             // notifying `NativeChatView` on every wheel tick.
             scrolled_at.set(Some(instant::Instant::now()));
+            cx.notify(scrollbar_host_id);
             let following_changed =
                 was_following.replace(event.is_following_tail) != event.is_following_tail;
             let near_top = event.visible_range.start <= 12 || at_top.get();
@@ -859,6 +886,11 @@ impl NativeChatView {
             row_motion: Default::default(),
             indicator_overlay: Default::default(),
             final_ids: Default::default(),
+            work_cards_by_anchor: Default::default(),
+            text_view_cache: Default::default(),
+            text_style_cache: Default::default(),
+            link_presentations_cache: Default::default(),
+            transcript_appearance: None,
             sent_rows_listed: 0,
             pills_strip: Default::default(),
             context_editor_window: Default::default(),
@@ -1052,9 +1084,9 @@ impl NativeChatView {
             detail_sync_scheduled: false,
             armed_actions: Value::Array(Vec::new()),
             collapsed: FoldKeys::default(),
-            code_wrap: HashMap::new(),
+            code_wrap: Arc::new(HashMap::new()),
             code_wrap_default: false,
-            code_expanded: HashSet::new(),
+            code_expanded: Arc::new(HashSet::new()),
             relay_picks: HashMap::new(),
             retried_delivery_notices: HashSet::new(),
             dictation: None,
@@ -1062,6 +1094,7 @@ impl NativeChatView {
             list,
             transcript_host: None,
             composer_host: None,
+            scrollbar_host,
             transcript_reveal: Default::default(),
             transcript_inset: 0.0,
             current_transcript_inset: Default::default(),

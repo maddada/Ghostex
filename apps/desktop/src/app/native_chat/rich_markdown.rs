@@ -2,11 +2,17 @@ use super::{appearance::ChatAppearance, state::NativeChatView};
 use crate::app::native_chat::cursor::ChatCursor as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, ClipboardItem, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, StatefulInteractiveElement as _, Styled as _, div, px, rgb, svg,
+    AnyElement, App, AppContext as _, Bounds, ClipboardItem, Element, ElementId, Entity,
+    FontWeight, GlobalElementId, InspectorElementId, InteractiveElement as _, IntoElement,
+    LayoutId, ParentElement as _, Pixels, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, div, px, rgb, svg,
 };
-use gpui_component::text::TextView;
+use gpui_component::text::{TextView, TextViewState, TextViewStyle};
 use serde_json::{Value, json};
+use std::cell::RefCell;
+use std::collections::{HashMap, VecDeque};
+use std::rc::Rc;
+use std::sync::Arc;
 
 /*
  * Rich Markdown in the native transcript.
@@ -41,34 +47,276 @@ const TABLE_CLOSE: &str = "\u{E000}/table";
 const IMAGE_OPEN: &str = "\u{E000}image:";
 const MARK: char = '\u{E000}';
 
-/// How many bodies [`escaped_raw_html`] remembers.
+/// How many bodies [`escaped_raw_html`] and [`parsed_segments`] remember.
 const ESCAPED_BODIES: usize = 256;
+/// Maximum number of `TextViewState` entities kept warm per chat view across scroll/overdraw.
+const MAX_CACHED_TEXT_VIEWS: usize = 160;
+/// `TextViewState::markdown` parses synchronously up to 4 KB (`MAX_SYNC_FULL_REPLACE_BYTES` in
+/// `gpui-component`); larger brand-new chunks fall back to `TextView::markdown().parse_synchronously(true)`
+/// so first-layout height stays exact.
+const MAX_SYNC_TEXT_VIEW_BYTES: usize = 4 * 1024;
+
+#[derive(Default)]
+struct BoundedCache<K, V> {
+    map: HashMap<K, V>,
+    order: VecDeque<K>,
+}
+
+impl<K: Eq + std::hash::Hash + Clone, V: Clone> BoundedCache<K, V> {
+    fn get(&self, key: &K) -> Option<V> {
+        self.map.get(key).cloned()
+    }
+
+    fn insert(&mut self, key: K, value: V, limit: usize) {
+        if self.map.contains_key(&key) {
+            self.map.insert(key, value);
+            return;
+        }
+        if self.map.len() >= limit
+            && let Some(oldest) = self.order.pop_front()
+        {
+            self.map.remove(&oldest);
+        }
+        self.order.push_back(key.clone());
+        self.map.insert(key, value);
+    }
+}
+
+struct TextViewCacheEntry {
+    state: Entity<TextViewState>,
+    text: SharedString,
+    last_used: u64,
+}
+
+/// Bounded LRU of `TextViewState` entities on `NativeChatView` so rows that scroll out of
+/// `gpui::list`'s drawn range (viewport + overdraw) keep their parsed Markdown AST and
+/// Tree-sitter highlights instead of re-parsing on the UI thread when scrolled back into view.
+#[derive(Default)]
+pub(super) struct TextViewCache {
+    seq: u64,
+    entries: HashMap<String, TextViewCacheEntry>,
+}
+
+impl TextViewCache {
+    fn contains(&self, id: &str) -> bool {
+        self.entries.contains_key(id)
+    }
+
+    fn get_or_create(
+        &mut self,
+        id: &str,
+        content: &SharedString,
+        cx: &mut App,
+    ) -> Entity<TextViewState> {
+        self.seq = self.seq.wrapping_add(1);
+        let seq = self.seq;
+        if let Some(entry) = self.entries.get_mut(id) {
+            entry.last_used = seq;
+            let same_ptr =
+                entry.text.as_ptr() == content.as_ptr() && entry.text.len() == content.len();
+            if !same_ptr && entry.text != *content {
+                entry.text = content.clone();
+                entry
+                    .state
+                    .update(cx, |state, cx| state.set_text(content.as_str(), cx));
+            }
+            return entry.state.clone();
+        }
+        if self.entries.len() >= MAX_CACHED_TEXT_VIEWS
+            && let Some(oldest_key) = self
+                .entries
+                .iter()
+                .min_by_key(|(_, entry)| entry.last_used)
+                .map(|(key, _)| key.clone())
+        {
+            self.entries.remove(&oldest_key);
+        }
+        let state = cx.new(|cx| TextViewState::markdown(content.as_str(), cx));
+        self.entries.insert(
+            id.to_owned(),
+            TextViewCacheEntry {
+                state: state.clone(),
+                text: content.clone(),
+                last_used: seq,
+            },
+        );
+        state
+    }
+}
+
+struct CachedTextView {
+    cache: Rc<RefCell<TextViewCache>>,
+    id: String,
+    content: SharedString,
+    configure: Option<Box<dyn FnOnce(TextView) -> TextView>>,
+}
+
+impl IntoElement for CachedTextView {
+    type Element = Self;
+    fn into_element(self) -> Self::Element {
+        self
+    }
+}
+
+impl Element for CachedTextView {
+    type RequestLayoutState = AnyElement;
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let state = self
+            .cache
+            .borrow_mut()
+            .get_or_create(&self.id, &self.content, cx);
+        let configure = self.configure.take().expect("CachedTextView laid out once");
+        let mut el = configure(TextView::new(&state)).into_any_element();
+        let layout_id = el.request_layout(window, cx);
+        (layout_id, el)
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        request_layout: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        request_layout.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        request_layout: &mut Self::RequestLayoutState,
+        _prepaint: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        request_layout.paint(window, cx);
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct TextStyleKey {
+    light: bool,
+    window_glass: bool,
+    scale: u32,
+    code_text: [u32; 4],
+    foreground: [u32; 4],
+    muted: [u32; 4],
+    border: [u32; 4],
+    input: [u32; 4],
+    lane_heading: Option<[u32; 4]>,
+    quiet_links: bool,
+    look_color: [u32; 4],
+    arrow: bool,
+}
+
+fn hsla_bits(c: gpui::Hsla) -> [u32; 4] {
+    [c.h.to_bits(), c.s.to_bits(), c.l.to_bits(), c.a.to_bits()]
+}
+
+/// Per-frame cache of built `TextViewStyle` values on `NativeChatView` (cleared at the start of
+/// each transcript render so live theme-role changes take effect immediately while skipping
+/// repeated `theme_role_or` RwLocks across visible rows).
+#[derive(Default)]
+pub(super) struct TextStyleCache {
+    entries: HashMap<TextStyleKey, TextViewStyle>,
+}
+
+impl TextStyleCache {
+    pub(super) fn clear(&mut self) {
+        self.entries.clear();
+    }
+
+    fn get_or_build(&mut self, p: &ChatAppearance, look: &TextLook) -> TextViewStyle {
+        let key = TextStyleKey {
+            light: p.light,
+            window_glass: p.window_glass,
+            scale: p.scale.to_bits(),
+            code_text: hsla_bits(p.code_text),
+            foreground: hsla_bits(p.foreground),
+            muted: hsla_bits(p.muted),
+            border: hsla_bits(p.border),
+            input: hsla_bits(p.input),
+            lane_heading: p.lane_heading.map(hsla_bits),
+            quiet_links: look.quiet_links,
+            look_color: hsla_bits(look.color),
+            arrow: look.arrow,
+        };
+        if let Some(style) = self.entries.get(&key) {
+            return style.clone();
+        }
+        let mut style = super::markdown_style::text_style(p);
+        if look.quiet_links {
+            style.link = Some(look.color);
+            style.link_underline = true;
+        }
+        style.is_dark = !p.light;
+        style.highlight_theme = super::markdown_style::highlight_theme(p.light);
+        let style = style.with_arrow_over_text(look.arrow);
+        if self.entries.len() >= 16 {
+            self.entries.clear();
+        }
+        self.entries.insert(key, style.clone());
+        style
+    }
+}
 
 thread_local! {
     /// Bodies already run through `escape_raw_html`: each source with its escaped text.
-    static ESCAPED: std::cell::RefCell<Vec<(String, String)>> = const { std::cell::RefCell::new(Vec::new()) };
+    static ESCAPED: RefCell<BoundedCache<String, SharedString>> = RefCell::new(BoundedCache::default());
+    /// Marked bodies already split into `Segment`s, avoiding per-frame `parse()` and JSON decoding.
+    static PARSED_SEGMENTS: RefCell<BoundedCache<(String, bool), Arc<Vec<Segment>>>> =
+        RefCell::new(BoundedCache::default());
 }
 
 /// `content` with its raw HTML escaped (`escape_raw_html`), remembered across frames.
 ///
 /// CDXC:SessionChat 2026-10-09 WHY: escaping parses the whole body as Markdown, and the transcript renders every visible row on every frame; a 41,000-character pasted prompt made each frame of a scroll re-parse it. A body the transcript keeps showing is the same string frame after frame, so its escaped text is looked up instead.
-fn escaped_raw_html(content: String) -> String {
+fn escaped_raw_html(content: String) -> SharedString {
     if !content.contains('<') {
-        return content;
+        return SharedString::from(content);
     }
     ESCAPED.with_borrow_mut(|escaped| {
-        if let Some(ix) = escaped.iter().position(|(source, _)| *source == content) {
-            let entry = escaped.remove(ix);
-            let text = entry.1.clone();
-            escaped.push(entry);
+        if let Some(text) = escaped.get(&content) {
             return text;
         }
-        let text = ghostex_gx_chat_core::transcript::raw_html::escape_raw_html(&content);
-        if escaped.len() >= ESCAPED_BODIES {
-            escaped.remove(0);
-        }
-        escaped.push((content, text.clone()));
+        let text = SharedString::from(ghostex_gx_chat_core::transcript::raw_html::escape_raw_html(
+            &content,
+        ));
+        escaped.insert(content, text.clone(), ESCAPED_BODIES);
         text
+    })
+}
+
+fn parsed_segments(content: &str, strips: bool) -> Arc<Vec<Segment>> {
+    PARSED_SEGMENTS.with_borrow_mut(|cache| {
+        let key = (content.to_owned(), strips);
+        if let Some(segments) = cache.get(&key) {
+            return segments;
+        }
+        let lines = content.lines().collect::<Vec<_>>();
+        let segments = Arc::new(parse(&lines, strips));
+        cache.insert(key, segments.clone(), ESCAPED_BODIES);
+        segments
     })
 }
 
@@ -78,10 +326,11 @@ const TABLE_GROUP: &str = "native-chat-table";
 pub(super) enum Segment {
     Markdown(String),
     /// A marked section of an agent's reply (`marked_sections.rs`): what the core said about it,
-    /// and its lines as written.
+    /// and its pre-parsed children (both whole and after its first line).
     Section {
         meta: super::marked_sections::SectionMeta,
-        lines: Vec<String>,
+        all_children: Vec<Segment>,
+        rest_children: Vec<Segment>,
     },
     Alert {
         kind: String,
@@ -304,12 +553,13 @@ pub(super) fn parse(lines: &[&str], strips: bool) -> Vec<Segment> {
                 .map(|offset| index + 1 + offset)
                 .unwrap_or(lines.len());
             flush(&mut prose, &mut segments);
+            let section_lines = &lines[index + 1..end.min(lines.len())];
+            let all_children = parse(section_lines, true);
+            let rest_children = parse(section_lines.get(1..).unwrap_or_default(), true);
             segments.push(Segment::Section {
                 meta: serde_json::from_str(meta).unwrap_or_default(),
-                lines: lines[index + 1..end.min(lines.len())]
-                    .iter()
-                    .map(|line| (*line).to_string())
-                    .collect(),
+                all_children,
+                rest_children,
             });
             index = end + 1;
             continue;
@@ -664,7 +914,7 @@ impl NativeChatView {
         wrapped: bool,
         cx: &mut gpui::Context<Self>,
     ) {
-        self.code_wrap.insert(key, wrapped);
+        Arc::make_mut(&mut self.code_wrap).insert(key, wrapped);
         self.code_wrap_default = wrapped;
         self.list.remeasure();
         cx.notify();
@@ -678,9 +928,9 @@ impl NativeChatView {
         cx: &mut gpui::Context<Self>,
     ) {
         if expanded {
-            self.code_expanded.insert(key);
+            Arc::make_mut(&mut self.code_expanded).insert(key);
         } else {
-            self.code_expanded.remove(&key);
+            Arc::make_mut(&mut self.code_expanded).remove(&key);
         }
         self.list.remeasure();
         cx.notify();
@@ -762,15 +1012,22 @@ impl NativeChatView {
         look: TextLook,
         cx: &gpui::Context<Self>,
     ) -> AnyElement {
+        let content = self.issue_linked(content);
+        self.text_view_look_shared(id, content, references, p, look, cx)
+    }
+
+    fn text_view_look_shared(
+        &self,
+        id: String,
+        content: SharedString,
+        references: &Value,
+        p: &ChatAppearance,
+        look: TextLook,
+        cx: &gpui::Context<Self>,
+    ) -> AnyElement {
         let header_chat = cx.weak_entity();
         let header_appearance = p.clone();
-        let mut style = super::markdown_style::text_style(p);
-        if look.quiet_links {
-            style.link = Some(look.color);
-            style.link_underline = true;
-        }
-        style.is_dark = !p.light;
-        style.highlight_theme = super::markdown_style::highlight_theme(p.light);
+        let style = self.text_style_cache.borrow_mut().get_or_build(p, &look);
         // CDXC:SessionChat 2026-10-01 DECISION: "For larger tables that flow out of the screen, please add the ability for text to wrap. No need to scroll on VS Code (better)." A table fits the transcript's width: short columns (ids, refs) stay on one line, long ones share the rest and wrap, and it scrolls sideways only when even those floors are wider than the pane (the component's adaptive layout, set in `markdown_style::text_style`). Supersedes the 2026-09-25 capped columns that kept a wide table wider than the pane; cells still always wrap, never collapse.
         let header_id = id.clone();
         let wrap_id = id.clone();
@@ -787,48 +1044,76 @@ impl NativeChatView {
         let cap_id = id.clone();
         let header_expanded = expanded_blocks.clone();
         let scale = p.scale;
-        let content = self.issue_linked(content);
-        self.chat_links(
-            TextView::markdown(id, content)
-                .parse_synchronously(true)
-                .when_some(self.row_find.clone(), |view, find| view.find(find))
-                .min_w_0()
-                .max_w(gpui::relative(1.0)),
+        let has_math = content.contains('$');
+        let math_extensions = has_math.then(|| super::math::extensions(look.color, look.size, p));
+        let row_find = self.row_find.clone();
+        let link_presentations = self.link_presentations_cache.borrow_mut().get_or_build(
+            &self.items,
+            &self.snapshot,
             references,
             p,
-            cx,
-        )
-        .code_block_actions(move |block, _, _| {
-            let long = super::markdown_style::code_block_collapses(block.code().lines().count());
-            let expanded = long
-                .then(|| header_expanded.contains(&super::code_block::wrap_key(&header_id, block)));
-            super::code_block::header(
-                block,
-                &header_id,
-                header_wraps(block),
-                expanded,
-                &header_chat,
-                &header_appearance,
+        );
+        let link_chat = cx.weak_entity();
+        let link_appearance = p.clone();
+        let configure = move |base: TextView| {
+            let view = Self::attach_chat_links(
+                base.parse_synchronously(true)
+                    .when_some(row_find, |view, find| view.find(find))
+                    .min_w_0()
+                    .max_w(gpui::relative(1.0)),
+                link_presentations,
+                link_appearance,
+                link_chat,
             )
-        })
-        // React's fences scroll sideways until the reader asks for wrapping
-        // (session-chat-code-wrap.ts (deleted 2026-10-01)); the native ones follow the same choice.
-        .code_block_wrap(wraps)
-        // A long block's code scrolls under its header until the reader shows it whole.
-        .code_block_max_height(move |block| {
-            let key = super::code_block::wrap_key(&cap_id, block);
-            (super::markdown_style::code_block_collapses(block.code().lines().count())
-                && !expanded_blocks.contains(&key))
-            .then(|| super::markdown_style::code_block_cap(PROSE_LINE_HEIGHT, CODE_PADDING, scale))
-        })
-        .markdown_extensions(super::math::extensions(look.color, look.size, p))
-        .selectable(true)
-        .style(style.with_arrow_over_text(look.arrow))
-        .text_size(px(look.size * p.scale))
-        .line_height(px(look.line_height * p.scale))
-        .text_color(look.color)
-        .when(look.semibold, |view| view.font_weight(FontWeight::SEMIBOLD))
-        .into_any_element()
+            .code_block_actions(move |block, _, _| {
+                let long =
+                    super::markdown_style::code_block_collapses(block.code().lines().count());
+                let expanded = long.then(|| {
+                    header_expanded.contains(&super::code_block::wrap_key(&header_id, block))
+                });
+                super::code_block::header(
+                    block,
+                    &header_id,
+                    header_wraps(block),
+                    expanded,
+                    &header_chat,
+                    &header_appearance,
+                )
+            })
+            // React's fences scroll sideways until the reader asks for wrapping
+            // (session-chat-code-wrap.ts (deleted 2026-10-01)); the native ones follow the same choice.
+            .code_block_wrap(wraps)
+            // A long block's code scrolls under its header until the reader shows it whole.
+            .code_block_max_height(move |block| {
+                let key = super::code_block::wrap_key(&cap_id, block);
+                (super::markdown_style::code_block_collapses(block.code().lines().count())
+                    && !expanded_blocks.contains(&key))
+                .then(|| {
+                    super::markdown_style::code_block_cap(PROSE_LINE_HEIGHT, CODE_PADDING, scale)
+                })
+            })
+            .when_some(math_extensions, |view, ext| view.markdown_extensions(ext))
+            .selectable(true)
+            .style(style)
+            .text_size(px(look.size * scale))
+            .line_height(px(look.line_height * scale))
+            .text_color(look.color)
+            .when(look.semibold, |view| view.font_weight(FontWeight::SEMIBOLD));
+            view
+        };
+        let use_cache = content.len() <= MAX_SYNC_TEXT_VIEW_BYTES
+            || self.text_view_cache.borrow().contains(&id);
+        if use_cache {
+            CachedTextView {
+                cache: self.text_view_cache.clone(),
+                id,
+                content,
+                configure: Some(Box::new(configure)),
+            }
+            .into_any_element()
+        } else {
+            configure(TextView::markdown(id, content)).into_any_element()
+        }
     }
 
     /// `content` with its `#123` references pointing at the project's GitHub issues, or as plain
@@ -840,11 +1125,11 @@ impl NativeChatView {
     /// The core's hex colour marks (`transcript/hex_colors.rs`, which the phone draws its swatches
     /// from) go back to the text they wrapped: this view's text code finds the colours itself and
     /// draws their swatches as it did before the rule moved into the core.
-    fn issue_linked(&self, content: String) -> String {
+    fn issue_linked(&self, content: String) -> SharedString {
         use ghostex_gx_chat_core::transcript::hex_colors::unmark_hex_colors;
         use ghostex_gx_chat_core::transcript::issue_links::resolve_issue_links;
         if !content.contains('#') {
-            return content;
+            return SharedString::from(content);
         }
         let base = self.issue_link_base.as_deref();
         let mut memo = self.issue_link_memo.borrow_mut();
@@ -854,7 +1139,9 @@ impl NativeChatView {
         if let Some(linked) = memo.1.get(&content) {
             return linked.clone();
         }
-        let linked = resolve_issue_links(&unmark_hex_colors(&content), base).into_owned();
+        let linked = SharedString::from(
+            resolve_issue_links(&unmark_hex_colors(&content), base).into_owned(),
+        );
         if memo.1.len() >= 512 {
             memo.1.clear();
         }
@@ -872,23 +1159,34 @@ impl NativeChatView {
         p: &ChatAppearance,
         cx: &gpui::Context<Self>,
     ) -> TextView {
-        let chat = cx.weak_entity();
-        let menu_chat = chat.clone();
-        let references = super::markdown_links::presentations(
+        let presentations = self.link_presentations_cache.borrow_mut().get_or_build(
+            &self.items,
+            &self.snapshot,
             references,
-            &self.snapshot["coordinatorBoard"],
-            &self.snapshot["questionStates"],
             p,
         );
-        let command_appearance = p.clone();
+        Self::attach_chat_links(view, presentations, p.clone(), cx.weak_entity())
+    }
+
+    fn attach_chat_links(
+        view: TextView,
+        references: super::markdown_links::PresentationsMap,
+        command_appearance: ChatAppearance,
+        chat: gpui::WeakEntity<Self>,
+    ) -> TextView {
+        let menu_chat = chat.clone();
         view.link_presentation(move |href, label| {
+            let found = if references.is_empty() {
+                None
+            } else {
                 references
                     .get(&(href.to_owned(), label.to_owned()))
                     .cloned()
-                    .or_else(|| {
-                        super::run_command::inline_presentation(href, label, &command_appearance)
-                    })
+            };
+            found.or_else(|| {
+                super::run_command::inline_presentation(href, label, &command_appearance)
             })
+        })
             .on_link_click(move |href, event, window, cx| {
                 // Only a primary click opens a link; a right press opens the link menu below.
                 if !event.standard_click() {
@@ -1006,12 +1304,14 @@ impl NativeChatView {
             Segment::Answers { depth, mark } => {
                 self.inline_answers(&format!("{id}:{index}"), mark, *depth, p, cx)
             }
-            Segment::Section { meta, lines } => {
+            Segment::Section {
+                meta,
+                all_children,
+                rest_children,
+            } => {
                 let key = format!("{id}:{index}");
-                let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
-                let draw = |lines: &[&str]| -> Vec<AnyElement> {
-                    // A marked section only ever comes from an agent's reply.
-                    parse(lines, true)
+                let draw = |children: &[Segment]| -> Vec<AnyElement> {
+                    children
                         .iter()
                         .enumerate()
                         .map(|(child, segment)| {
@@ -1037,10 +1337,23 @@ impl NativeChatView {
                             cx,
                         )
                     });
-                    let rest = lines.get(1..).unwrap_or_default();
-                    super::marked_sections::section(style, meta, label, first, draw(rest), &look)
+                    super::marked_sections::section(
+                        style,
+                        meta,
+                        label,
+                        first,
+                        draw(rest_children),
+                        &look,
+                    )
                 } else {
-                    super::marked_sections::section(style, meta, None, None, draw(&lines), &look)
+                    super::marked_sections::section(
+                        style,
+                        meta,
+                        None,
+                        None,
+                        draw(all_children),
+                        &look,
+                    )
                 }
             }
             Segment::Alert { kind, children } => {
@@ -1114,10 +1427,22 @@ impl NativeChatView {
         // Card and notice text reaches this without the core's message pass; the rule is idempotent.
         let content = escaped_raw_html(content);
         if !content.contains('\u{E000}') {
-            return self.text_view(id, content, references, p, cx);
+            let linked = if content.contains('#') {
+                self.issue_linked(content.to_string())
+            } else {
+                content
+            };
+            let look = TextLook {
+                color: p.prose,
+                semibold: false,
+                size: PROSE_SIZE,
+                line_height: PROSE_LINE_HEIGHT,
+                arrow: false,
+                quiet_links: false,
+            };
+            return self.text_view_look_shared(id, linked, references, p, look, cx);
         }
-        let lines = content.lines().collect::<Vec<_>>();
-        let segments = parse(&lines, strips);
+        let segments = parsed_segments(content.as_str(), strips);
         if segments.is_empty() {
             return self.text_view(id, String::new(), references, p, cx);
         }
