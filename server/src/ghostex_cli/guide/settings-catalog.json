@@ -942,6 +942,18 @@
       "agentWritable": true
     },
     {
+      "key": "unifiedOneLineCards",
+      "title": "One-line cards",
+      "subtitle": "Show each session in the Unified sidebar on one line: its agent icon, title and status or last active time. Off: cards also show the project on a line above the title and the branch on a line below it. Pointing at a card still shows its project and branch. Shown while the Unified sidebar is selected.",
+      "tab": "sidebarLook",
+      "tabTitle": "Sidebar",
+      "section": "sidebarLook",
+      "sectionTitle": "Sidebar look",
+      "type": "boolean",
+      "default": false,
+      "agentWritable": true
+    },
+    {
       "key": "sidebarSeparateByMachine",
       "title": "Computers",
       "subtitle": "One list (the default): every connected computer in one list, where a project on several computers is one entry with the sessions of all of them, and Spaces and project groups are shared by all of them. A tab each: one computer at a time, each with its own tab, project list and Spaces.",

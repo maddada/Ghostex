@@ -546,6 +546,18 @@ fn layout_rows(
         ) {
             rows.push(("unifiedSessionOrder", row));
         }
+        // CDXC:Sidebar 2026-12-10 DECISION in native_sidebar/unified/cards.rs `one_line_cards` (#1548).
+        if let Some(row) = page.toggle(
+            g,
+            s,
+            "unifiedOneLineCards",
+            "One-line cards",
+            "Show each session on one line: its agent icon, title and status or last active time. Off: cards also show the project above the title and the branch below it. Pointing at a card still shows its project and branch.",
+            true,
+            cx,
+        ) {
+            rows.push(("unifiedOneLineCards", row));
+        }
     }
     // The Project sidebar's own rows, right under the switch that selects it so their ↳ sits
     // under Sidebar, as the Unified sidebar's do; the Unified sidebar lists sessions, so it has no

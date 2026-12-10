@@ -119,7 +119,9 @@ pub(super) fn parts_of(key: &str) -> &'static [Part] {
             Part::DiffStats,
             Part::FileCount,
         ],
-        "sidebarView" | "unifiedSessionOrder" | "projectSessionOrder" => &[Part::SessionList],
+        "sidebarView" | "unifiedSessionOrder" | "unifiedOneLineCards" | "projectSessionOrder" => {
+            &[Part::SessionList]
+        }
         "sidebarSeparateByMachine" => &[Part::ComputerTabs],
         "sidebarMergeRepositoryCopies" => &[Part::RepoCopy],
         "allowSubprojectSessionGroups" => &[Part::SessionGroup],

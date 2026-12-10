@@ -584,6 +584,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("unifiedWorkingSection", J::Bool(true)),
     ("unifiedGroupByProject", J::Bool(false)),
     ("unifiedSessionOrder", J::Str("recent")),
+    // CDXC:Sidebar 2026-12-10 DECISION in apps/desktop native_sidebar/unified/cards.rs (#1548): off by default.
+    ("unifiedOneLineCards", J::Bool(false)),
     ("projectSessionOrder", J::Str("recent")),
     // Off by default, so people who use tags as they are see no change (gx-core unified_sidebar/status_groups.rs).
     ("groupSessionsByTags", J::Bool(false)),

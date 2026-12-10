@@ -154,6 +154,14 @@ pub(super) fn show_last_active_time(hud: &Value) -> bool {
     hud["settings"]["hideLastActiveTimeOnSessionCards"].as_bool() != Some(true)
 }
 
+/*
+CDXC:Sidebar 2026-12-10 DECISION:
+Issue #1548 (W282): an opt-in One-line cards setting (`unifiedOneLineCards`, off by default) draws each Unified card as the Settings preview does: the agent icon, the title, then the computer icon, pull request and status or time on one line. The project and branch lines are left out (the card's tooltip still names both); the three-line card of CDXC:Sidebar 2026-11-05 stays the default.
+*/
+pub(super) fn one_line_cards(hud: &Value) -> bool {
+    hud["settings"]["unifiedOneLineCards"].as_bool() == Some(true)
+}
+
 /// The project's icon, or its repository's first letter on a tile when it has none.
 ///
 /// CDXC:Sidebar 2026-10-30 DECISION:
@@ -420,7 +428,8 @@ impl GhostexGpuiApp {
             );
         // CDXC:Sidebar 2026-10-31 DECISION: User (Q849): under a project header a card drops its project line. With nothing left on that line, its status or time and its hover strip move up beside the title. (The computer's name moved to the branch line, CDXC:Sidebar 2026-11-06 above.)
         let project = card.repo_label.clone();
-        let title_line_only = card.in_group;
+        let one_line = one_line_cards(hud);
+        let title_line_only = card.in_group || one_line;
         // The strip of the Unified sidebar, or the status when the user turned every button off.
         let strip = hovered
             .then(|| self.render_unified_card_strip(card, appearance, cx))
@@ -449,6 +458,43 @@ impl GhostexGpuiApp {
             .work
             .as_ref()
             .and_then(|work| work.pull_request.as_ref());
+        let pull_request_badge = || {
+            pull_request.map(|pull_request| {
+                let color: Hsla = match pull_request.state.as_str() {
+                    "merged" => chrome_color(0xa371f7, 0x8250df).into(),
+                    "closed" => rgb(FAILED_COLOR).into(),
+                    "draft" => appearance.muted,
+                    _ => chrome_color(0x3fb950, 0x1a7f37).into(),
+                };
+                let prefix = pull_request
+                    .url
+                    .as_deref()
+                    .and_then(ghostex_gx_protocol::git_provider::detect_provider_from_pr_url)
+                    .unwrap_or_default()
+                    .terms()
+                    .number_prefix;
+                h_flex()
+                    .flex_shrink_0()
+                    .gap(px(2.0 * scale))
+                    .text_size(px(12.5 * scale))
+                    .text_color(color)
+                    .child(
+                        gpui::svg()
+                            .path("titlebar/git-pull-request.svg")
+                            .size(px(12.0 * scale))
+                            .text_color(color),
+                    )
+                    .child(format!("{prefix}{}", pull_request.number))
+            })
+        };
+        let computer_badge = || {
+            self.session_computer_badge(
+                session,
+                appearance,
+                !crate::app::native_sidebar::computer_mark::hide_computer_icon_until_hover(hud)
+                    || hovered,
+            )
+        };
         /*
         CDXC:Sidebar 2026-11-04 DECISION:
         User: "for threads on madda folder which doesn't have github it just shows 2 rows (it shouldn't do this, should say something that indicates that it's without source control for that thread, with an icon there too to indicate this (no need for different color tho)". A card whose folder is in no git repository (gx-core unified_sidebar `no_source_control`) keeps its third line, reading "Untracked" (Q1239: "'No source control' is way too long man") beside a crossed-out branch, in the branch line's colour, so every card is the same height.
@@ -576,6 +622,14 @@ impl GhostexGpuiApp {
                             cx,
                         ))
                     })
+                    // A one-line card's agent icon leads its title, as the Settings preview draws it.
+                    .when(one_line && !coordinator, |line| {
+                        line.child(div().flex_shrink_0().opacity(0.75).child(
+                            crate::app::native_sidebar::icons::session_icon(
+                                session, hud, appearance, false, hovered,
+                            ),
+                        ))
+                    })
                     .when(title_line_only && session.is_pinned, |line| {
                         line.child(pin())
                     })
@@ -601,71 +655,44 @@ impl GhostexGpuiApp {
                     // What the card holds: its crew count (CDXC:Coordinators 2026-11-11 in
                     // native_sidebar/threads.rs).
                     .children(self.render_unified_crew_count(session, appearance, cx))
+                    .when(one_line, |line| {
+                        line.children(computer_badge())
+                            .children(pull_request_badge())
+                    })
                     .children(right.take()),
             )
-            .child(
-                h_flex()
-                    .h(px(CARD_META_LINE * scale))
-                    .gap(px(5.0 * scale))
-                    .text_size(px(12.5 * scale))
-                    .font_weight(gpui::FontWeight::NORMAL)
-                    .text_color(appearance.muted)
-                    .child(
-                        h_flex()
-                            .min_w_0()
-                            .flex_shrink(1.0)
-                            .gap(px(4.0 * scale))
-                            .when(placeholder, |line| line.opacity(0.6))
-                            .child(
-                                gpui::svg()
-                                    .path(branch_icon)
-                                    .size(px(12.0 * scale))
-                                    .flex_shrink_0()
-                                    .text_color(appearance.muted),
-                            )
-                            .child(div().min_w_0().truncate().child(branch_text)),
-                    )
-                    // Its computer's icon while more than one computer is in the sidebar
-                    // (native_sidebar/computer_mark.rs); the card's tooltip names it.
-                    .children(self.session_computer_badge(
-                        session,
-                        appearance,
-                        !crate::app::native_sidebar::computer_mark::hide_computer_icon_until_hover(
-                            hud,
-                        ) || hovered,
-                    ))
-                    // The pull request and the agent stay on the right edge.
-                    .child(div().flex_1())
-                    .children(pull_request.map(|pull_request| {
-                        let color: Hsla = match pull_request.state.as_str() {
-                            "merged" => chrome_color(0xa371f7, 0x8250df).into(),
-                            "closed" => rgb(FAILED_COLOR).into(),
-                            "draft" => appearance.muted,
-                            _ => chrome_color(0x3fb950, 0x1a7f37).into(),
-                        };
-                        let prefix = pull_request
-                            .url
-                            .as_deref()
-                            .and_then(
-                                ghostex_gx_protocol::git_provider::detect_provider_from_pr_url,
-                            )
-                            .unwrap_or_default()
-                            .terms()
-                            .number_prefix;
-                        h_flex()
-                            .flex_shrink_0()
-                            .gap(px(2.0 * scale))
-                            .text_color(color)
-                            .child(
-                                gpui::svg()
-                                    .path("titlebar/git-pull-request.svg")
-                                    .size(px(12.0 * scale))
-                                    .text_color(color),
-                            )
-                            .child(format!("{prefix}{}", pull_request.number))
-                    }))
-                    .child(agent()),
-            )
+            .when(!one_line, |column| {
+                column.child(
+                    h_flex()
+                        .h(px(CARD_META_LINE * scale))
+                        .gap(px(5.0 * scale))
+                        .text_size(px(12.5 * scale))
+                        .font_weight(gpui::FontWeight::NORMAL)
+                        .text_color(appearance.muted)
+                        .child(
+                            h_flex()
+                                .min_w_0()
+                                .flex_shrink(1.0)
+                                .gap(px(4.0 * scale))
+                                .when(placeholder, |line| line.opacity(0.6))
+                                .child(
+                                    gpui::svg()
+                                        .path(branch_icon)
+                                        .size(px(12.0 * scale))
+                                        .flex_shrink_0()
+                                        .text_color(appearance.muted),
+                                )
+                                .child(div().min_w_0().truncate().child(branch_text)),
+                        )
+                        // Its computer's icon while more than one computer is in the sidebar
+                        // (native_sidebar/computer_mark.rs); the card's tooltip names it.
+                        .children(computer_badge())
+                        // The pull request and the agent stay on the right edge.
+                        .child(div().flex_1())
+                        .children(pull_request_badge())
+                        .child(agent()),
+                )
+            })
             // The line a pinned drag draws where this card would take it (pinned_drag.rs).
             .children(
                 self.unified_pinned_drop_line(&session.session_id)
@@ -695,7 +722,13 @@ impl GhostexGpuiApp {
         */
         // The first thread's tree line rises to the hat on the title line, whatever is above it.
         let hat = crate::app::native_sidebar::threads::TreeAnchor {
-            icon_to_top: CARD_TITLE_LINE / 2.0 + CARD_LINE_GAP + CARD_META_LINE + CARD_PADDING_Y,
+            icon_to_top: CARD_TITLE_LINE / 2.0
+                + if one_line {
+                    0.0
+                } else {
+                    CARD_LINE_GAP + CARD_META_LINE
+                }
+                + CARD_PADDING_Y,
         };
         let threads = self.render_unified_thread_lines(card, hat, hud, appearance, cx);
         div()
@@ -750,11 +783,13 @@ impl GhostexGpuiApp {
         h
     }
 
-    fn unified_card_height(&self, card: &UnifiedCard) -> f32 {
-        let mut h =
-            2.0 * CARD_PADDING_Y + CARD_TITLE_LINE + CARD_LINE_GAP + CARD_META_LINE + CARD_GAP;
-        if !card.in_group {
-            h += CARD_PROJECT_LINE + CARD_LINE_GAP;
+    fn unified_card_height(&self, card: &UnifiedCard, one_line: bool) -> f32 {
+        let mut h = 2.0 * CARD_PADDING_Y + CARD_TITLE_LINE + CARD_GAP;
+        if !one_line {
+            h += CARD_LINE_GAP + CARD_META_LINE;
+            if !card.in_group {
+                h += CARD_PROJECT_LINE + CARD_LINE_GAP;
+            }
         }
         h + self.unified_lines_height(card)
     }
@@ -791,11 +826,12 @@ impl GhostexGpuiApp {
         }
         let scale = appearance.scale;
         let cards_rc: std::rc::Rc<[UnifiedCard]> = cards.to_vec().into();
+        let one_line = one_line_cards(hud);
         let heights: std::rc::Rc<[f32]> = cards_rc
             .iter()
             .map(|card| match slim_shelf {
                 Some(_) => self.unified_slim_row_height(card),
-                None => self.unified_card_height(card),
+                None => self.unified_card_height(card, one_line),
             })
             .collect();
         let mut tops = Vec::with_capacity(cards_rc.len() + 1);

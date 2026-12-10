@@ -116,6 +116,7 @@ pub const SIDEBAR_ORGANIZATION_KEYS: &[&str] = &[
     "unifiedWorkingSection",
     "unifiedGroupByProject",
     "unifiedSessionOrder",
+    "unifiedOneLineCards",
     "projectSessionOrder",
     "groupSessionsByTags",
     "unifiedProjectOrder",

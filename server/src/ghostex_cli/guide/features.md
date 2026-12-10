@@ -933,7 +933,10 @@ its status on the right as a coloured dot or icon (with a timer while it works;
 no word is shown, a screen reader reads it), its title, and its branch (followed
 by the computer's icon when more than one computer is in the sidebar),
 pull request and agent. Under a project header the project line is left out, so
-every card there is two lines. A project is named after its repository there, so the same
+every card there is two lines. Turn on One-line cards (`unifiedOneLineCards`,
+in Settings > Sidebar under the Sidebar switch while Unified is selected) to
+show each session on one line instead: its agent icon, title and status or last
+active time; pointing at a card still shows its project and branch. A project is named after its repository there, so the same
 repository on this computer and a remote one is one project. Sessions are
 ordered by when they last came back to you (started, sent a message, or a
 finished turn), never by output while an agent works. For a list that stays
