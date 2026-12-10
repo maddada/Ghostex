@@ -332,10 +332,13 @@ impl GhostexGpuiApp {
             .position(|space| space.id == space_id);
         match (selected, target) {
             // The Space you are already in, from its tile or the More menu (which lists it too,
-            // selectors.rs): nothing to switch, as in `go_to_native_space`. Bots and Autopilot mark
-            // no Space selected, so a click there still goes back to Projects below.
-            (Some(selected), Some(target)) if selected == target => {}
-            (Some(selected), Some(target)) => {
+            // selectors.rs): nothing to switch, as in `go_to_native_space`. Only while the sidebar
+            // shows projects: an extension's sidebar mode keeps the current Space marked selected,
+            // and a click on it must still send `selectSpace` to go back to Projects.
+            (Some(selected), Some(target))
+                if selected == target
+                    && self.gx_store_sidebar_mode() == ghostex_gx_core::SidebarMode::Projects => {}
+            (Some(selected), Some(target)) if selected != target => {
                 let direction = if target > selected { 1.0 } else { -1.0 };
                 self.start_native_space_transition(
                     snapshot,
