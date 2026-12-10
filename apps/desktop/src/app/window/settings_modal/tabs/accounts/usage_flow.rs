@@ -713,9 +713,9 @@ impl AccountsTab {
         };
         let email = account.email();
         let subtitle = if email.is_empty() || email.eq_ignore_ascii_case(&account.name()) {
-            format!("{} · usage only", provider_label(&provider))
+            format!("{} · limited to 1 account per machine", provider_label(&provider))
         } else {
-            format!("{} · usage only", account_text(&email, hide))
+            format!("{} · limited to 1 account per machine", account_text(&email, hide))
         };
         let mut blocks: Vec<AnyElement> = vec![
             h_flex()
