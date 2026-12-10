@@ -3108,11 +3108,13 @@ pub fn run(args: &[String]) -> i32 {
         }
         params
     };
+    // Ghostex's connector tools (connectors/agent/launch.rs); none for other families.
+    let mcp_servers = crate::connectors::acp_connector_mcp_servers(spec.family);
     let session_result = if let Some(resume_id) = parsed.resume_session_id.as_deref() {
         let load_params = with_meta(json!({
             "sessionId": resume_id,
             "cwd": cwd,
-            "mcpServers": [],
+            "mcpServers": mcp_servers.clone(),
         }));
         let attach_id = |mut res: Value| {
             if res.get("sessionId").is_none() {
@@ -3140,7 +3142,7 @@ pub fn run(args: &[String]) -> i32 {
     } else {
         transport.call(
             "session/new",
-            with_meta(json!({ "cwd": cwd, "mcpServers": [] })),
+            with_meta(json!({ "cwd": cwd, "mcpServers": mcp_servers })),
             ACP_RPC_TIMEOUT,
         )
     };

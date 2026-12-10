@@ -25,7 +25,8 @@ pub(crate) use cards::{
     release_waiting_card as release_waiting_connector_card,
 };
 pub(crate) use launch::{
-    native_connector_tool_args, with_connector_tools, CONNECTORS_MCP_SERVER_NAME,
+    acp_connector_mcp_servers, native_connector_tool_args, opencode_connector_config_content,
+    with_connector_tools, CONNECTORS_MCP_SERVER_NAME,
 };
 pub(crate) use revision::bump_tools_revision;
 // The Session details panel lists the apps of the workspace a session's agent gets.

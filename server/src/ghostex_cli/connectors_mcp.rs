@@ -45,6 +45,9 @@ struct Server {
     listed: Mutex<Option<Vec<String>>>,
     /// gxserver's connectors revision at the last list, which the wait for a change starts from.
     revision: AtomicU64,
+    /// The client is not Claude Code or Codex (from `initialize`'s `clientInfo`), so tool schemas
+    /// are reduced to what every model API takes ([`portable_schema`]).
+    portable_schemas: AtomicBool,
 }
 
 /// Pauses between `toolList` tries inside one `tools/list` (about 15 seconds in all), for a
@@ -151,7 +154,15 @@ impl Server {
                 if let Some(revision) = result.get("revision").and_then(Value::as_u64) {
                     self.revision.store(revision, Ordering::SeqCst);
                 }
-                Ok(json!({ "tools": result.get("tools").cloned().unwrap_or(json!([])) }))
+                let mut tools = result.get("tools").cloned().unwrap_or(json!([]));
+                if self.portable_schemas.load(Ordering::SeqCst) {
+                    for tool in tools.as_array_mut().into_iter().flatten() {
+                        if let Some(schema) = tool.get_mut("inputSchema") {
+                            *schema = portable_tool_schema(schema);
+                        }
+                    }
+                }
+                Ok(json!({ "tools": tools }))
             }
             Err(CliError::Rpc { .. }) => Ok(json!({ "tools": [] })),
             Err(error) => Err(error.to_string()),
@@ -319,6 +330,96 @@ impl Server {
     }
 }
 
+/// How deep a tool schema's local `$ref`s are followed before the rest is left open.
+const SCHEMA_REF_DEPTH: usize = 8;
+
+/// A tool's `inputSchema` reduced to what every agent's model API takes.
+///
+/// CDXC:Connectors 2026-12-11 WHY:
+/// The hub's tools carry Composio's and Executor's schemas as they come (`$schema`, `additionalProperties`, an object with empty `properties`, `$ref`/`$defs`, `const`, `type` lists). Gemini's API refuses several of these (T3 Code hit it; Gemini CLI strips `$schema` and `additionalProperties` itself), and Antigravity, Grok Build and OpenCode may run Gemini or other models whose APIs are as strict. So for every client but Claude Code and Codex, whose schemas stay exactly as before, local `$ref`s are inlined, `const` becomes a one-value `enum`, a `type` list keeps its first non-null type, `default` is dropped beside `anyOf`, and `$schema`, `$id`, `$comment`, `$defs`, `definitions`, `additionalProperties` and empty `properties` are left out. Only the description of what the model may send loosens; gxserver checks nothing against it.
+fn portable_tool_schema(schema: &Value) -> Value {
+    portable_schema(schema, schema, 0)
+}
+
+fn portable_schema(node: &Value, root: &Value, depth: usize) -> Value {
+    match node {
+        Value::Array(items) => Value::Array(
+            items
+                .iter()
+                .map(|item| portable_schema(item, root, depth))
+                .collect(),
+        ),
+        Value::Object(map) => {
+            if let Some(reference) = map.get("$ref").and_then(Value::as_str) {
+                let target = reference
+                    .strip_prefix('#')
+                    .and_then(|pointer| root.pointer(pointer));
+                return match target {
+                    Some(target) if depth < SCHEMA_REF_DEPTH => {
+                        let mut inlined = portable_schema(target, root, depth + 1);
+                        if let (Some(text), Some(object)) = (
+                            map.get("description").and_then(Value::as_str),
+                            inlined.as_object_mut(),
+                        ) {
+                            object.insert("description".to_string(), json!(text));
+                        }
+                        inlined
+                    }
+                    _ => json!({ "type": "object" }),
+                };
+            }
+            let has_any_of = map.contains_key("anyOf");
+            let mut out = serde_json::Map::new();
+            for (key, value) in map {
+                match key.as_str() {
+                    "$schema"
+                    | "$id"
+                    | "$comment"
+                    | "$defs"
+                    | "definitions"
+                    | "additionalProperties" => {}
+                    "default" if has_any_of => {}
+                    "const" => {
+                        out.insert("enum".to_string(), json!([value]));
+                    }
+                    "type" if value.is_array() => {
+                        let first = value
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(Value::as_str)
+                            .find(|kind| *kind != "null")
+                            .unwrap_or("string");
+                        out.insert("type".to_string(), json!(first));
+                    }
+                    "properties" => {
+                        let properties: serde_json::Map<String, Value> = value
+                            .as_object()
+                            .into_iter()
+                            .flatten()
+                            .map(|(name, property)| {
+                                (name.clone(), portable_schema(property, root, depth))
+                            })
+                            .collect();
+                        if !properties.is_empty() {
+                            out.insert("properties".to_string(), Value::Object(properties));
+                        }
+                    }
+                    // Plain values (an `enum` list, `required`, `description`) are kept as they are.
+                    "enum" | "required" | "description" | "title" | "examples" => {
+                        out.insert(key.clone(), value.clone());
+                    }
+                    _ => {
+                        out.insert(key.clone(), portable_schema(value, root, depth));
+                    }
+                }
+            }
+            Value::Object(out)
+        }
+        other => other.clone(),
+    }
+}
+
 fn request_key(id: &Value) -> String {
     id.to_string()
 }
@@ -349,6 +450,15 @@ fn handle(server: &Arc<Server>, message: Value) {
     let reply = |result: Value| json!({ "jsonrpc": "2.0", "id": id, "result": result });
     match method.as_str() {
         "initialize" => {
+            let client = params
+                .pointer("/clientInfo/name")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            server.portable_schemas.store(
+                !(client.contains("claude") || client.contains("codex")),
+                Ordering::SeqCst,
+            );
             let protocol_version = params
                 .get("protocolVersion")
                 .filter(|value| !value.is_null())
@@ -408,6 +518,7 @@ pub(super) fn run() -> CliResult<()> {
         watching_tools: AtomicBool::new(false),
         listed: Mutex::new(None),
         revision: AtomicU64::new(0),
+        portable_schemas: AtomicBool::new(false),
     });
     server.watch_for_changes();
     let mut buffer: Vec<u8> = Vec::new();

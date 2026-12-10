@@ -239,12 +239,14 @@ pub(super) fn spawn_and_initialize_grok(
     }
 
     // 3. Open or resume session (with replay-idle readiness for `session/load`).
+    // Ghostex's connector tools (connectors/agent/launch.rs).
+    let mcp_servers = crate::connectors::acp_connector_mcp_servers("grok");
     let session_result = if let Some(resume_id) = resume_session_id.filter(|s| !s.trim().is_empty())
     {
         let load_params = json!({
             "sessionId": resume_id,
             "cwd": cwd,
-            "mcpServers": [],
+            "mcpServers": mcp_servers.clone(),
         });
         {
             let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
@@ -329,7 +331,7 @@ pub(super) fn spawn_and_initialize_grok(
     } else {
         transport.call(
             "session/new",
-            json!({ "cwd": cwd, "mcpServers": [] }),
+            json!({ "cwd": cwd, "mcpServers": mcp_servers }),
             GROK_RPC_TIMEOUT,
         )
     };

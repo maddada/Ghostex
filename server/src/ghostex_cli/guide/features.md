@@ -10457,9 +10457,12 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   The rules and the Executor sign-in, its Install and Remove change only in
   Settings › Connectors in the Ghostex app on this computer, as pairing codes
   do: agents and the `ghostex` CLI can read them but not change them.
-- Agents use connectors on their own: every Claude and Codex session that
-  starts or resumes while Connectors is on gets its workspace's connector
-  tools (Composio's and, once the Executor CLI is signed in, Executor's), so you can just
+- Agents use connectors on their own: Ghostex is the hub, so every Claude
+  and Codex session, and every Antigravity, Grok Build and OpenCode chat
+  (Native chats only for these three: their terminal versions can't take a
+  tool server for one session), that starts or resumes while Connectors is
+  on gets its workspace's connector tools (Composio's and, once the Executor
+  CLI is signed in, Executor's), so you can just
   ask an agent to read your mail or file a Linear issue. Apps connected
   later reach running sessions within seconds. Reads run at once. Before an
   agent sends, posts, creates, changes or deletes anything, Ghostex shows a

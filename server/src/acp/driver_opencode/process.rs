@@ -347,6 +347,12 @@ pub(super) fn spawn_and_init_opencode(
             cmd.env(k, v);
         }
     }
+    // Ghostex's connector tools for this chat's own server (connectors/agent/launch.rs).
+    if let Some(content) = crate::connectors::opencode_connector_config_content(
+        std::env::var("OPENCODE_CONFIG_CONTENT").ok().as_deref(),
+    ) {
+        cmd.env("OPENCODE_CONFIG_CONTENT", content);
+    }
     cmd.args(["serve", "--hostname=127.0.0.1", &format!("--port={port}")])
         .current_dir(&cfg.cwd)
         .stdin(Stdio::null())

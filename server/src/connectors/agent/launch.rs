@@ -1,5 +1,11 @@
-//! How a Claude or Codex session reaches its workspace's connector tools: the `ghostex connectors
-//! mcp` server, added as launch flags while Connectors is on.
+//! How an agent session reaches its workspace's connector tools: the `ghostex connectors mcp`
+//! server, added at launch while Connectors is on. Claude and Codex take it as launch flags (a
+//! Terminal-based session's command and their Native hosts' argv), Native Antigravity and Grok
+//! Build chats in the ACP session they open, and Native OpenCode 2 chats in their own `opencode
+//! serve`'s `OPENCODE_CONFIG_CONTENT`.
+//!
+//! CDXC:Connectors 2026-12-11 DECISION:
+//! The user (Connectors Hub, Q1096 A): "Ghostex is the hub". gxserver's `ghostex-connectors` tool server is the one gateway every agent reaches its workspace's connections through, so every agent that can take an MCP server for one launch gets it, not only Claude and Codex; each through its own per-launch way, never by editing the user's own agent settings. Terminal-based Antigravity, Grok Build and OpenCode 2 have no such way (agy reads MCP servers only from `~/.gemini/config/mcp_config.json` and the workspace's `.agents/`, and its `--settings` refuses MCP keys; Grok's `GROK_CONFIG` overlay can't add servers and `--plugin-dir` is ignored by the shared leader the TUI uses; the OpenCode 2 TUI talks to the computer's one shared background service), so they get the hub in Native chats only. Gemini CLI is not an agent Ghostex launches any more (storage migration 0078).
 //!
 //! CDXC:Connectors 2026-10-16 WHY:
 //! The flags are added when the launch or resume command is resolved (like Marked handovers), not saved in the session's base command, so turning Connectors on or off reaches each session the next time it starts or resumes. Every Claude and Codex session gets the server whether or not its workspace has connectors yet, because the tool list is read live: connecting an app or turning Executor on reaches sessions already running. Claude's `--allowedTools` lets the tools run without Claude's own prompt, since Ghostex's card asks before anything changes; it and `--mcp-config` both take several values, so they go last, where only flags follow. Codex stops an MCP call after 60 seconds by default and a card may wait 30 minutes, so its server gets a longer `tool_timeout_sec`; Codex also starts MCP servers with a short environment allowlist, so the session variables are passed through with `env_vars` or the server never learns which session it serves.
@@ -153,4 +159,87 @@ fn connector_tool_args(family: &str) -> Option<Vec<String>> {
             Some(args)
         }
     }
+}
+
+/// The families whose Native host opens an ACP session that takes `mcpServers`.
+const ACP_HUB_FAMILIES: [&str; 2] = ["antigravity", "grok"];
+
+/// The session variables the MCP server needs, with this process's values (a Native host runs
+/// with the session's environment), for agents that start MCP servers with only the variables
+/// they are given.
+fn session_env_values() -> Vec<(&'static str, String)> {
+    MCP_SESSION_ENV
+        .iter()
+        .filter_map(|key| {
+            std::env::var(key)
+                .ok()
+                .filter(|value| !value.trim().is_empty())
+                .map(|value| (*key, value))
+        })
+        .collect()
+}
+
+/// The ACP `mcpServers` a Native Antigravity or Grok Build host passes on `session/new`,
+/// `session/load` and `session/resume`: the connector tools' server while Connectors is on, else
+/// none.
+pub(crate) fn acp_connector_mcp_servers(family: &str) -> Value {
+    // Unit tests assert exact requests, which must not depend on the user's settings.
+    if cfg!(test) || !ACP_HUB_FAMILIES.contains(&family) {
+        return json!([]);
+    }
+    if !super::super::connectors_enabled(&get_gxserver_paths(None)) {
+        return json!([]);
+    }
+    let env: Vec<Value> = session_env_values()
+        .into_iter()
+        .map(|(name, value)| json!({ "name": name, "value": value }))
+        .collect();
+    json!([{
+        "name": CONNECTORS_MCP_SERVER_NAME,
+        "command": cli_executable(),
+        "args": MCP_ARGS,
+        "env": env,
+    }])
+}
+
+/// The `OPENCODE_CONFIG_CONTENT` a Native OpenCode 2 chat's own `opencode serve` starts with:
+/// `existing` (the variable the host inherited, kept when it is a JSON object) with the connector
+/// tools' server added while Connectors is on; `None` to leave the variable as it is.
+///
+/// CDXC:Connectors 2026-12-11 WHY:
+/// OpenCode merges this inline config over the user's own files, so nothing is written to them. The server is given the session variables explicitly because the OpenCode driver takes `GHOSTEX_SESSION_ID` out of the serve's environment. Its catalog timeout is raised because the first tool list may start the workspace's Executor (up to two minutes); a call's own limit is OpenCode's 12 hours, past the 30 minutes a card may wait.
+pub(crate) fn opencode_connector_config_content(existing: Option<&str>) -> Option<String> {
+    if cfg!(test) || !super::super::connectors_enabled(&get_gxserver_paths(None)) {
+        return None;
+    }
+    let mut config = match existing.map(str::trim).filter(|text| !text.is_empty()) {
+        Some(text) => match serde_json::from_str::<Value>(text) {
+            Ok(value) if value.is_object() => value,
+            // Not ours to rewrite: OpenCode reports a broken value itself.
+            _ => return None,
+        },
+        None => json!({}),
+    };
+    let mut command = vec![cli_executable()];
+    command.extend(MCP_ARGS.iter().map(|arg| arg.to_string()));
+    let environment: serde_json::Map<String, Value> = session_env_values()
+        .into_iter()
+        .map(|(name, value)| (name.to_string(), json!(value)))
+        .collect();
+    let server = json!({
+        "type": "local",
+        "command": command,
+        "environment": environment,
+        "timeout": { "catalog": 130_000 },
+    });
+    let root = config.as_object_mut()?;
+    let mcp = root.entry("mcp").or_insert_with(|| json!({}));
+    let servers = mcp
+        .as_object_mut()?
+        .entry("servers")
+        .or_insert_with(|| json!({}));
+    servers
+        .as_object_mut()?
+        .insert(CONNECTORS_MCP_SERVER_NAME.to_string(), server);
+    serde_json::to_string(&config).ok()
 }
