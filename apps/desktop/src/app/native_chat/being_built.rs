@@ -59,8 +59,8 @@ impl NativeChatView {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let s = p.scale;
-        let toggle = value["toggle"].clone();
-        let open = value["open"] == true;
+        let core_open = value["open"] == true;
+        let open = self.effective_dock_section_open("beingBuilt", core_open);
         let (motion, turn) = self.dock_fold(BEING_BUILT_MOTION, open, cx);
         let line_above = above && (open || motion.is_some());
         let header = div()
@@ -113,7 +113,11 @@ impl NativeChatView {
             )
             .when(line_above, |header| header.child(dock_group_line(p)))
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.invoke(toggle.clone(), cx);
+                let next_open = this.toggle_optimistic_dock_section("beingBuilt", core_open, cx);
+                this.invoke(
+                    serde_json::json!({ "type": "beingBuilt", "op": if next_open { "open" } else { "close" } }),
+                    cx,
+                );
             }));
         let mut out = vec![header.into_any_element()];
         if open || motion.is_some() {

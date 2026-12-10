@@ -468,9 +468,10 @@ fn board_groups_empty(board: &Value) -> bool {
 
 /// The board's content height (unscaled): its header, each group's line, an open group's rows
 /// and its "N more" line.
-fn board_height_with<F>(board: &Value, mut enrich_dock: F) -> f32
+fn board_height_with<F, G>(board: &Value, mut enrich_dock: F, mut group_rows: G) -> f32
 where
     F: FnMut(&Value) -> Value,
+    G: FnMut(&str, &Value) -> (Vec<Value>, String),
 {
     // The header (the Work panel has none, only "Nothing open" when no group shows), and room
     // under the last group's line: the panel's own bottom padding cut the last line ("Finished
@@ -484,8 +485,10 @@ where
     };
     let mut height = header + 8.0 + LIST_BOTTOM + super::work_topic::topic_height(board);
     for group in board["groups"].as_array().into_iter().flatten() {
+        let id = text(group, "id");
+        let (rows, more_label) = group_rows(&id, group);
         height += GROUP_HEIGHT;
-        for row in group["rows"].as_array().into_iter().flatten() {
+        for row in &rows {
             height += CARD_GAP
                 + if row["dock"].is_object() {
                     let enriched = enrich_dock(row);
@@ -496,7 +499,7 @@ where
                     CARD_HEIGHT
                 };
         }
-        if !text(group, "moreLabel").is_empty() {
+        if !more_label.is_empty() {
             height += MORE_HEIGHT;
         }
     }
@@ -673,6 +676,63 @@ pub(crate) struct CoordinatorBoardView {
     /// The user explicitly expanded the Inbox dock while an error banner is shown above it; resets
     /// when the error goes away so the dock restores its pre-error state.
     pub(super) dock_peek_over_error: bool,
+    /// Optimistic Inbox header collapse/expand override (`hideWorkDock` / `showWorkDock`), so
+    /// clicking the Inbox header responds on the next frame instead of waiting behind the chat
+    /// host thread's queue.
+    pub(super) dock_hidden_override: Option<OptimisticDockHidden>,
+    /// Optimistic Inbox section fold overrides (`pings`, `statuses`, `beingBuilt`).
+    pub(super) dock_section_overrides: std::collections::HashMap<&'static str, OptimisticToggle>,
+    /// Optimistic Work Items section open/collapsed overrides (`toggleCoordinatorBoardGroup`).
+    pub(super) board_group_open_overrides: std::collections::HashMap<String, OptimisticToggle>,
+    /// Optimistic Work Items section "N more" / "Show fewer" overrides (`coordinatorBoardMore`).
+    pub(super) board_group_expanded_overrides: std::collections::HashMap<String, OptimisticToggle>,
+}
+
+/// One in-flight optimistic UI toggle: shows `target` immediately while `pending_flips` core
+/// transitions are still in flight, then hands control cleanly back to the core's snapshot.
+#[derive(Clone, Debug)]
+pub(super) struct OptimisticToggle {
+    pub(super) target: bool,
+    pub(super) last_core: bool,
+    pub(super) pending_flips: u32,
+    pub(super) updated_at: web_time::Instant,
+}
+
+impl OptimisticToggle {
+    pub(super) fn new(target: bool, core: bool) -> Self {
+        Self {
+            target,
+            last_core: core,
+            pending_flips: 1,
+            updated_at: web_time::Instant::now(),
+        }
+    }
+
+    pub(super) fn flip(&mut self, next_target: bool) {
+        self.target = next_target;
+        self.pending_flips = self.pending_flips.saturating_add(1);
+        self.updated_at = web_time::Instant::now();
+    }
+
+    /// Reconciles against a newly arrived snapshot's core value. Returns `true` when the core
+    /// has caught up and this override can be dropped.
+    pub(super) fn reconcile(&mut self, core: bool) -> bool {
+        if core != self.last_core {
+            self.last_core = core;
+            self.pending_flips = self.pending_flips.saturating_sub(1);
+        }
+        self.pending_flips == 0
+            || (self.target == core
+                && self.updated_at.elapsed() >= std::time::Duration::from_secs(2))
+    }
+}
+
+/// Optimistic Inbox collapse state plus the row keys present when collapsed, so a brand-new row
+/// arriving before the core confirms `hideWorkDock` still auto-opens the Inbox immediately.
+#[derive(Clone, Debug)]
+pub(super) struct OptimisticDockHidden {
+    pub(super) toggle: OptimisticToggle,
+    pub(super) row_keys: Vec<String>,
 }
 
 /// An open card menu: its card, the window point it opened at, whether it shows its Tags, or only
@@ -3458,7 +3518,14 @@ impl NativeChatView {
         let board = self.board_value()?;
         let scale = ChatAppearance::current(&self.snapshot).scale;
         let pane = f32::from(self.bounds.get().size.height) / scale;
-        let height = board_height_with(board, |row| self.enrich_board_dock(row).0);
+        let height = board_height_with(
+            board,
+            |row| self.enrich_board_dock(row).0,
+            |id, group| {
+                let (rows, more, _) = self.effective_board_group_rows(id, group);
+                (rows, more)
+            },
+        );
         Some(height.min((pane * 0.7).max(220.0)))
     }
 
@@ -3798,11 +3865,12 @@ impl NativeChatView {
         }
         for group in &groups {
             let id = text(group, "id");
-            let open = group["open"] == true;
+            let open = self.effective_board_group_open(&id, group);
             let count = group["count"].as_u64().unwrap_or(0);
             let (icon, color) = group_look(&id);
             let icon_color: gpui::Hsla = color.map_or(p.muted, |color| rgb(color).into());
-            let toggle = json!({"type": "toggleCoordinatorBoardGroup", "group": id});
+            let toggle_id = id.clone();
+            let toggle_core_open = group["open"] == true;
             let drop_group = id.clone();
             let drop_fill = p_drop(p);
             let group_focus = self
@@ -3868,7 +3936,9 @@ impl NativeChatView {
                     .when_some(switch.take(), |line, switch| {
                         line.child(div().flex_1()).child(switch)
                     })
-                    .on_click(cx.listener(move |this, _, _, cx| this.invoke(toggle.clone(), cx))),
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.toggle_optimistic_board_group(&toggle_id, toggle_core_open, cx);
+                    })),
             );
             let mut cards = div()
                 .flex()
@@ -3878,38 +3948,39 @@ impl NativeChatView {
             // The docked column's and the floating card's width, less the list's and the card's
             // padding.
             let inner = BOARD_WIDTH - 2.0 * 10.0 - 2.0 * CARD_PAD - 2.0 - BADGE_ROOM;
-            for row in group["rows"].as_array().into_iter().flatten() {
+            let (shown_rows, more, not_shown) = self.effective_board_group_rows(&id, group);
+            for row in &shown_rows {
                 cards = cards.child(self.board_card(row, inner, scroll, &id, p, cx));
             }
             list = list.child(section.child(cards));
-            let more = text(group, "moreLabel");
             if !more.is_empty() {
-                let not_shown = group["notShown"].as_u64().unwrap_or(0);
-                let command = json!({"type": "coordinatorBoardMore", "group": id});
-                list =
-                    list.child(
-                        div()
-                            .id(gpui::SharedString::from(format!("chat-board-more:{id}")))
-                            .role(gpui::Role::Button)
-                            .h(px(MORE_HEIGHT * s))
-                            .flex()
-                            .items_center()
-                            .gap(px(6.0 * s))
-                            .pl(px(12.0 * s))
-                            .text_size(px(CHIP_SIZE * s))
-                            .text_color(p.card_muted)
-                            .chat_cursor_pointer()
-                            .hover(|style| style.text_color(p.foreground))
-                            .child(more)
-                            .when(not_shown > 0, |this| {
-                                this.child(div().text_color(p.muted).child(format!(
+                let more_id = id.clone();
+                let core_expanded = text(group, "moreLabel") == "Show fewer";
+                list = list.child(
+                    div()
+                        .id(gpui::SharedString::from(format!("chat-board-more:{id}")))
+                        .role(gpui::Role::Button)
+                        .h(px(MORE_HEIGHT * s))
+                        .flex()
+                        .items_center()
+                        .gap(px(6.0 * s))
+                        .pl(px(12.0 * s))
+                        .text_size(px(CHIP_SIZE * s))
+                        .text_color(p.card_muted)
+                        .chat_cursor_pointer()
+                        .hover(|style| style.text_color(p.foreground))
+                        .child(more)
+                        .when(not_shown > 0, |this| {
+                            this.child(
+                                div().text_color(p.muted).child(format!(
                                     "· {not_shown} older in ghostex coordinator board"
-                                )))
-                            })
-                            .on_click(
-                                cx.listener(move |this, _, _, cx| this.invoke(command.clone(), cx)),
-                            ),
-                    );
+                                )),
+                            )
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.toggle_optimistic_board_group_more(&more_id, core_expanded, cx);
+                        })),
+                );
             }
         }
         list.into_any_element()
@@ -4011,5 +4082,282 @@ impl NativeChatView {
                     }))
             })
             .into_any_element()
+    }
+
+    /// Reconciles optimistic Inbox and Work Items toggle overrides against a newly arrived
+    /// snapshot so once `gx-chat-core` catches up (or auto-opens on a new ping / approval /
+    /// board focus jump) the core's snapshot seamlessly takes over.
+    pub(super) fn reconcile_optimistic_toggles(&mut self, before: &Value) {
+        let dock = &self.snapshot["workDock"];
+        if let Some(ov) = self.board.dock_hidden_override.as_mut() {
+            let core_hidden = dock["hidden"] == true;
+            let caught_up = ov.toggle.reconcile(core_hidden);
+            let auto_open = ov.toggle.target
+                && dock["rows"].as_array().is_some_and(|rows| {
+                    rows.iter().any(|row| {
+                        row["kind"] == "approval"
+                            || !ov
+                                .row_keys
+                                .iter()
+                                .any(|key| key == text(row, "key").as_str())
+                    })
+                });
+            if caught_up || auto_open {
+                self.board.dock_hidden_override = None;
+            }
+        }
+        if !self.board.dock_section_overrides.is_empty() {
+            let section_core = |name: &str| match name {
+                "pings" => dock["pings"]
+                    .is_object()
+                    .then(|| dock["pings"]["folded"] != true),
+                "statuses" => dock["statuses"]
+                    .is_object()
+                    .then(|| dock["statuses"]["folded"] != true),
+                "beingBuilt" => dock["beingBuilt"]
+                    .is_object()
+                    .then(|| dock["beingBuilt"]["open"] == true),
+                _ => None,
+            };
+            self.board
+                .dock_section_overrides
+                .retain(|name, ov| match section_core(name) {
+                    Some(core_open) => !ov.reconcile(core_open),
+                    None => false,
+                });
+        }
+        let board = &self.snapshot["coordinatorBoard"];
+        if board["focus"] != before["coordinatorBoard"]["focus"] && board["focus"].is_object() {
+            let focused_group = text(&board["focus"], "group");
+            if !focused_group.is_empty() {
+                self.board.board_group_open_overrides.remove(&focused_group);
+            } else {
+                // Card jump may open any folded group holding that card.
+                self.board.board_group_open_overrides.clear();
+            }
+        }
+        if !self.board.board_group_open_overrides.is_empty()
+            || !self.board.board_group_expanded_overrides.is_empty()
+        {
+            if let Some(groups) = board["groups"].as_array() {
+                self.board.board_group_open_overrides.retain(|id, ov| {
+                    groups
+                        .iter()
+                        .find(|group| group["id"] == id.as_str())
+                        .is_some_and(|group| !ov.reconcile(group["open"] == true))
+                });
+                self.board.board_group_expanded_overrides.retain(|id, ov| {
+                    groups
+                        .iter()
+                        .find(|group| group["id"] == id.as_str())
+                        .is_some_and(|group| {
+                            if group["open"] != true {
+                                true
+                            } else {
+                                let core_expanded = text(group, "moreLabel") == "Show fewer";
+                                !ov.reconcile(core_expanded)
+                            }
+                        })
+                });
+            } else {
+                self.board.board_group_open_overrides.clear();
+                self.board.board_group_expanded_overrides.clear();
+            }
+        }
+    }
+
+    /// Effective `workDock["hidden"]`, honoring an in-flight optimistic Inbox header toggle.
+    pub(super) fn effective_dock_hidden(&self) -> bool {
+        self.board
+            .dock_hidden_override
+            .as_ref()
+            .map_or(self.snapshot["workDock"]["hidden"] == true, |ov| {
+                ov.toggle.target
+            })
+    }
+
+    /// Collapses or expands the Inbox immediately on the UI thread, while sending `hideWorkDock`
+    /// or `showWorkDock` to `gx-chat-core` in the background.
+    pub(super) fn set_optimistic_dock_hidden(
+        &mut self,
+        target_hidden: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let dock = &self.snapshot["workDock"];
+        let core_hidden = dock["hidden"] == true;
+        let has_approval = dock["rows"]
+            .as_array()
+            .is_some_and(|rows| rows.iter().any(|row| row["kind"] == "approval"));
+        if target_hidden && has_approval {
+            self.invoke(json!({ "type": "hideWorkDock" }), cx);
+            return;
+        }
+        let row_keys: Vec<String> = if target_hidden {
+            dock["rows"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|row| text(row, "key"))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        match self.board.dock_hidden_override.as_mut() {
+            Some(ov) => {
+                if ov.toggle.target != target_hidden {
+                    ov.toggle.flip(target_hidden);
+                }
+                ov.row_keys = row_keys;
+            }
+            None if target_hidden != core_hidden => {
+                self.board.dock_hidden_override = Some(OptimisticDockHidden {
+                    toggle: OptimisticToggle::new(target_hidden, core_hidden),
+                    row_keys,
+                });
+            }
+            None => {}
+        }
+        self.invoke(
+            json!({ "type": if target_hidden { "hideWorkDock" } else { "showWorkDock" } }),
+            cx,
+        );
+        cx.notify();
+    }
+
+    /// Effective open state of an Inbox section (`pings`, `statuses`, `beingBuilt`).
+    pub(super) fn effective_dock_section_open(
+        &self,
+        section: &'static str,
+        core_open: bool,
+    ) -> bool {
+        self.board
+            .dock_section_overrides
+            .get(section)
+            .map_or(core_open, |ov| ov.target)
+    }
+
+    /// Flips an Inbox section (`pings`, `statuses`, `beingBuilt`) immediately on the UI thread
+    /// and returns the new open state so the caller dispatches the matching core action.
+    pub(super) fn toggle_optimistic_dock_section(
+        &mut self,
+        section: &'static str,
+        core_open: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let next_open = !self.effective_dock_section_open(section, core_open);
+        match self.board.dock_section_overrides.get_mut(section) {
+            Some(ov) => ov.flip(next_open),
+            None => {
+                self.board
+                    .dock_section_overrides
+                    .insert(section, OptimisticToggle::new(next_open, core_open));
+            }
+        }
+        cx.notify();
+        next_open
+    }
+
+    /// Effective open state of a Work Items group, honoring an in-flight optimistic toggle.
+    fn effective_board_group_open(&self, id: &str, group: &Value) -> bool {
+        self.board
+            .board_group_open_overrides
+            .get(id)
+            .map_or(group["open"] == true, |ov| ov.target)
+    }
+
+    /// Effective rows, "N more" / "Show fewer" label, and `notShown` count of a Work Items group,
+    /// using `columnRows` (already present in the snapshot) whenever a toggle is optimistically
+    /// ahead of `gx-chat-core`.
+    fn effective_board_group_rows(&self, id: &str, group: &Value) -> (Vec<Value>, String, u64) {
+        let open = self.effective_board_group_open(id, group);
+        if !open {
+            return (Vec::new(), String::new(), 0);
+        }
+        let core_open = group["open"] == true;
+        let core_expanded = text(group, "moreLabel") == "Show fewer";
+        let expanded = self
+            .board
+            .board_group_expanded_overrides
+            .get(id)
+            .map_or(core_expanded, |ov| ov.target);
+        if open == core_open && expanded == core_expanded {
+            return (
+                group["rows"].as_array().cloned().unwrap_or_default(),
+                text(group, "moreLabel"),
+                group["notShown"].as_u64().unwrap_or(0),
+            );
+        }
+        let limit = ghostex_gx_chat_core::extras::coordinator_board::GROUP_ROWS;
+        let all_rows = group["columnRows"].as_array().cloned().unwrap_or_default();
+        let total = group["count"].as_u64().unwrap_or(all_rows.len() as u64) as usize;
+        let not_shown = if expanded {
+            total.saturating_sub(all_rows.len()) as u64
+        } else {
+            0
+        };
+        let more_label = if all_rows.len() <= limit {
+            String::new()
+        } else if expanded {
+            "Show fewer".to_string()
+        } else {
+            format!("{} more", all_rows.len() - limit)
+        };
+        let rows = if expanded {
+            all_rows
+        } else {
+            all_rows.into_iter().take(limit).collect()
+        };
+        (rows, more_label, not_shown)
+    }
+
+    /// Folds or unfolds a Work Items section immediately on the UI thread and dispatches
+    /// `toggleCoordinatorBoardGroup` to `gx-chat-core` in the background.
+    fn toggle_optimistic_board_group(&mut self, id: &str, core_open: bool, cx: &mut Context<Self>) {
+        let current = self
+            .board
+            .board_group_open_overrides
+            .get(id)
+            .map_or(core_open, |ov| ov.target);
+        let next_open = !current;
+        match self.board.board_group_open_overrides.get_mut(id) {
+            Some(ov) => ov.flip(next_open),
+            None => {
+                self.board
+                    .board_group_open_overrides
+                    .insert(id.to_string(), OptimisticToggle::new(next_open, core_open));
+            }
+        }
+        self.invoke(
+            json!({"type": "toggleCoordinatorBoardGroup", "group": id}),
+            cx,
+        );
+        cx.notify();
+    }
+
+    /// Expands or collapses a Work Items section's "N more" / "Show fewer" immediately on the UI
+    /// thread and dispatches `coordinatorBoardMore` to `gx-chat-core` in the background.
+    fn toggle_optimistic_board_group_more(
+        &mut self,
+        id: &str,
+        core_expanded: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let current = self
+            .board
+            .board_group_expanded_overrides
+            .get(id)
+            .map_or(core_expanded, |ov| ov.target);
+        let next_expanded = !current;
+        match self.board.board_group_expanded_overrides.get_mut(id) {
+            Some(ov) => ov.flip(next_expanded),
+            None => {
+                self.board.board_group_expanded_overrides.insert(
+                    id.to_string(),
+                    OptimisticToggle::new(next_expanded, core_expanded),
+                );
+            }
+        }
+        self.invoke(json!({"type": "coordinatorBoardMore", "group": id}), cx);
+        cx.notify();
     }
 }

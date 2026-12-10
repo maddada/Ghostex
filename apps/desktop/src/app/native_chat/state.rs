@@ -1791,6 +1791,7 @@ impl NativeChatView {
             self.remeasure_on_look_change(&before);
             // The quiet lines are compared once per batch, in `pump`.
             self.adopt_board_focus(&before, cx);
+            self.reconcile_optimistic_toggles(&before);
             self.prune_kept_replies(&before, cx);
             self.sync_dock_ask_modal(cx);
             self.sync_inbox_catch_up(cx);

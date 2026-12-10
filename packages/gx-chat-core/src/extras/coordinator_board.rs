@@ -1187,6 +1187,18 @@ pub fn coordinator_board_with(
     context: &ChatContext,
     turns: &[crate::extras::work_cards::Turn],
 ) -> Option<CoordinatorBoard> {
+    coordinator_board_with_dock(state, context, turns, None)
+}
+
+/// [`coordinator_board_with`], reusing an already-built `workDock` (`document::assemble`) so
+/// building the board never builds the whole dock a second time or runs `question_rows` per
+/// open question.
+pub fn coordinator_board_with_dock(
+    state: &ChatState,
+    context: &ChatContext,
+    turns: &[crate::extras::work_cards::Turn],
+    dock: Option<&Value>,
+) -> Option<CoordinatorBoard> {
     let threads = crate::extras::work_source::work_holder(state)?;
     // The work items, when gxserver sends them, laid out as the board was (work_panel.rs).
     let work_mode = threads.get("work").is_some_and(Value::is_object);
@@ -1262,14 +1274,21 @@ pub fn coordinator_board_with(
             .and_then(Value::as_u64)
             .map_or(rows.len(), |total| total as usize);
         // The dock row each Needs you card is drawn as (`BoardRow::dock`), matched by the raw row's
-        // item before the question rows join.
-        let dock_rows = (id == "needs").then(|| {
-            crate::extras::work_cards::dock_with(state, context, turns)["rows"]
-                .as_array()
-                .cloned()
-                .unwrap_or_default()
-        });
-        if let Some(dock_rows) = &dock_rows {
+        // item before the question rows join. Reuse the document's already-built dock when given.
+        let owned_dock;
+        let dock_rows: Option<&[Value]> = if id == "needs" {
+            let source = match dock {
+                Some(existing) => existing,
+                None => {
+                    owned_dock = crate::extras::work_cards::dock_with(state, context, turns);
+                    &owned_dock
+                }
+            };
+            Some(source["rows"].as_array().map_or(&[][..], Vec::as_slice))
+        } else {
+            None
+        };
+        if let Some(dock_rows) = dock_rows {
             let raw: Vec<&Value> = sent
                 .and_then(|group| group.get("rows"))
                 .and_then(Value::as_array)
@@ -1283,10 +1302,7 @@ pub fn coordinator_board_with(
         // What the Inbox folded into another row as one of its sources (a page posted twice, an
         // ask a page also asks: `work_cards::group_duplicate_rows`) is neither a row nor a count
         // here, so the header, the pills and the Inbox say the same number.
-        let merged = dock_rows
-            .as_deref()
-            .map(merged_dock_keys)
-            .unwrap_or_default();
+        let merged = dock_rows.map(merged_dock_keys).unwrap_or_default();
         let before = rows.len();
         rows.retain(|row| !merged.contains(&row.key));
         total = total.saturating_sub(before - rows.len());
@@ -1298,18 +1314,6 @@ pub fn coordinator_board_with(
                     .strip_prefix("question:")
                     .is_some_and(|id| merged.contains(&format!("dock-questions:{id}")))
             });
-            // Each with the dock's actions for its form or page (Reply, Open, Dismiss, Snooze).
-            for question in &mut questions {
-                if let Some(id) = question.key.strip_prefix("question:") {
-                    question.actions =
-                        crate::extras::work_cards::question_actions(state, context, id);
-                }
-            }
-            if let Some(dock_rows) = &dock_rows {
-                for question in &mut questions {
-                    question.dock = dock_row_of(question, &Value::Null, dock_rows);
-                }
-            }
             // A page that asks nothing is a status: it waits under the Inbox's Statuses
             // (`inbox_statuses`, the user's Q645 to Q648), never among the pings.
             //
@@ -1331,6 +1335,32 @@ pub fn coordinator_board_with(
                     .strip_prefix("question:")
                     .is_some_and(|id| statuses.contains(&id.to_ascii_lowercase()))
             });
+            if let Some(dock_rows) = dock_rows {
+                for question in &mut questions {
+                    question.dock = dock_row_of(question, &Value::Null, dock_rows);
+                }
+            }
+            // Each with the dock's actions for its form or page (Reply, Open, Dismiss, Snooze).
+            // Read straight from `question.dock` (already matched from `dock_rows`) instead of
+            // calling `work_cards::question_actions` per question (which rebuilt all question rows
+            // O(N^2) times on sessions with dozens of pings).
+            for question in &mut questions {
+                if question.dock.is_object() {
+                    let row = &question.dock;
+                    question.actions = json!({
+                        "reply": row["reply"],
+                        "open": row["open"],
+                        "dismiss": row["dismiss"],
+                        "dismissLabel": row["dismissLabel"],
+                        "markAnswered": row["markAnswered"],
+                        "snooze": row["snooze"],
+                        "showInChat": row["showInChat"],
+                    });
+                } else if let Some(id) = question.key.strip_prefix("question:") {
+                    question.actions =
+                        crate::extras::work_cards::question_actions(state, context, id);
+                }
+            }
             asked = questions.len();
             total += questions.len();
             rows.splice(0..0, questions);
@@ -1523,7 +1553,25 @@ pub struct BoardInputs {
     threads: Stamped<Option<crate::document::SharedValue>>,
     /// An ordinary session's own work (`work_source::own_work`), by its stamp.
     own_work: Stamped<Option<Value>>,
-    panels: Stamped<crate::state::PanelsState>,
+    needs_you: Option<Value>,
+    read_ping_keys: Vec<String>,
+    /// Panels stamp + only the fields `coordinator_board` reads, so unrelated panel state
+    /// (`page_count_requests`, `work_dock_hidden`, `inbox_statuses`, `being_built`, etc.) never
+    /// invalidates the kept board.
+    panels_stamp: u64,
+    board_card_toggled: std::collections::BTreeSet<String>,
+    board_group_toggled: std::collections::BTreeSet<String>,
+    board_expanded: std::collections::BTreeSet<String>,
+    work_snoozed: std::collections::BTreeMap<String, i64>,
+    work_topic_pending: Option<crate::extras::work_source::PendingTopic>,
+    board_answers: std::collections::BTreeMap<String, String>,
+    board_answer_unsent: std::collections::BTreeSet<String>,
+    page_question_counts: std::collections::BTreeMap<String, (u64, u64)>,
+    answered_page_ids: std::collections::BTreeSet<String>,
+    board_focus: Option<(String, u64)>,
+    board_focus_group: Option<String>,
+    inbox_pings_read: std::collections::BTreeSet<String>,
+    command_runs: std::collections::BTreeMap<String, Value>,
     askers: Stamped<Vec<crate::transcript::open_questions::Asker>>,
     questions: crate::questions::forms::QuestionsInputs,
     resource_index: Stamped<crate::questions::resource_index::ResourceIndex>,
@@ -1537,15 +1585,59 @@ pub struct BoardInputs {
     reminded_question_ids: Vec<String>,
     /// Where the rows' Show in chat point (`work_cards::turns_mark`).
     turns: (usize, String, String, Option<String>),
+    work_mode: bool,
+}
+
+enum BoardMatch {
+    Same,
+    OnlyGroupToggles,
+    Changed,
+}
+
+fn split_board_toggled(
+    set: &std::collections::BTreeSet<String>,
+) -> (
+    std::collections::BTreeSet<String>,
+    std::collections::BTreeSet<String>,
+) {
+    let mut cards = std::collections::BTreeSet::new();
+    let mut groups = std::collections::BTreeSet::new();
+    for entry in set {
+        if entry.starts_with(CARD_KEY_PREFIX) {
+            cards.insert(entry.clone());
+        } else {
+            groups.insert(entry.clone());
+        }
+    }
+    (cards, groups)
 }
 
 impl BoardInputs {
     fn of(state: &ChatState, turns: &[crate::extras::work_cards::Turn]) -> Self {
+        let p = &state.extras.panels;
+        let (board_card_toggled, board_group_toggled) = split_board_toggled(&p.board_toggled);
+        let work_mode = crate::extras::work_source::work_holder(state)
+            .is_some_and(|threads| threads.get("work").is_some_and(Value::is_object));
         Self {
             turns: crate::extras::work_cards::turns_mark(turns),
             threads: state.session.coordinator_threads.clone(),
             own_work: state.session.session_work.clone(),
-            panels: state.extras.panels.clone(),
+            needs_you: state.session.needs_you.clone(),
+            read_ping_keys: state.session.read_ping_keys.clone(),
+            panels_stamp: p.stamp(),
+            board_card_toggled,
+            board_group_toggled,
+            board_expanded: p.board_expanded.clone(),
+            work_snoozed: p.work_snoozed.clone(),
+            work_topic_pending: p.work_topic_pending.clone(),
+            board_answers: p.board_answers.clone(),
+            board_answer_unsent: p.board_answer_unsent.clone(),
+            page_question_counts: p.page_question_counts.clone(),
+            answered_page_ids: p.answered_page_ids.clone(),
+            board_focus: p.board_focus.clone(),
+            board_focus_group: p.board_focus_group.clone(),
+            inbox_pings_read: p.inbox_pings.read.clone(),
+            command_runs: p.command_runs.clone(),
             askers: state.transcript_view.askers.clone(),
             questions: crate::questions::forms::QuestionsInputs::of(&state.questions),
             resource_index: state.session.resource_index.clone(),
@@ -1555,18 +1647,38 @@ impl BoardInputs {
             removed_question_ids: state.session.removed_question_ids.clone(),
             opened_page_ids: state.session.opened_page_ids.clone(),
             reminded_question_ids: state.session.reminded_question_ids.clone(),
+            work_mode,
         }
     }
 
     /// By stamp where it can, by value where a stamp moved ([`Stamped::same_as`]).
-    fn matches(&mut self, state: &ChatState, turns: &[crate::extras::work_cards::Turn]) -> bool {
+    fn compare(
+        &mut self,
+        state: &ChatState,
+        turns: &[crate::extras::work_cards::Turn],
+    ) -> BoardMatch {
         // CDXC:Coordinators 2026-11-11 WHY: every input is named (no `..`), so one added to this
         // struct fails the build here until it is compared below too: a kept part checked on fewer
         // inputs than it was built from would serve a stale value.
         let Self {
             threads,
             own_work,
-            panels,
+            needs_you,
+            read_ping_keys,
+            panels_stamp,
+            board_card_toggled,
+            board_group_toggled,
+            board_expanded,
+            work_snoozed,
+            work_topic_pending,
+            board_answers,
+            board_answer_unsent,
+            page_question_counts,
+            answered_page_ids,
+            board_focus,
+            board_focus_group,
+            inbox_pings_read,
+            command_runs,
             askers,
             questions,
             resource_index,
@@ -1577,11 +1689,14 @@ impl BoardInputs {
             opened_page_ids,
             reminded_question_ids,
             turns: mark,
+            work_mode,
         } = self;
-        *mark == crate::extras::work_cards::turns_mark(turns)
+        let _ = work_mode;
+        let base_same = *mark == crate::extras::work_cards::turns_mark(turns)
             && threads.same_as(&state.session.coordinator_threads)
             && own_work.same_as(&state.session.session_work)
-            && panels.same_as(&state.extras.panels)
+            && *needs_you == state.session.needs_you
+            && *read_ping_keys == state.session.read_ping_keys
             && askers.same_as(&state.transcript_view.askers)
             && questions.matches(&state.questions)
             && resource_index.same_as(&state.session.resource_index)
@@ -1590,8 +1705,89 @@ impl BoardInputs {
             && *later_question_until == state.session.later_question_until
             && removed_question_ids.same_as(&state.session.removed_question_ids)
             && *opened_page_ids == state.session.opened_page_ids
-            && *reminded_question_ids == state.session.reminded_question_ids
+            && *reminded_question_ids == state.session.reminded_question_ids;
+        if !base_same {
+            return BoardMatch::Changed;
+        }
+        let p = &state.extras.panels;
+        let p_now = p.stamp();
+        if *panels_stamp == p_now {
+            return BoardMatch::Same;
+        }
+        if *work_snoozed != p.work_snoozed
+            || *work_topic_pending != p.work_topic_pending
+            || *board_answers != p.board_answers
+            || *board_answer_unsent != p.board_answer_unsent
+            || *page_question_counts != p.page_question_counts
+            || *answered_page_ids != p.answered_page_ids
+            || *board_focus != p.board_focus
+            || *board_focus_group != p.board_focus_group
+            || *inbox_pings_read != p.inbox_pings.read
+            || *command_runs != p.command_runs
+        {
+            return BoardMatch::Changed;
+        }
+        let (cards_now, groups_now) = split_board_toggled(&p.board_toggled);
+        if *board_card_toggled != cards_now {
+            return BoardMatch::Changed;
+        }
+        let group_toggles_moved =
+            *board_group_toggled != groups_now || *board_expanded != p.board_expanded;
+        *panels_stamp = p_now;
+        if group_toggles_moved {
+            *board_group_toggled = groups_now;
+            *board_expanded = p.board_expanded.clone();
+            BoardMatch::OnlyGroupToggles
+        } else {
+            BoardMatch::Same
+        }
     }
+}
+
+/// Applies only group fold/expand toggles (`board_toggled`, `board_expanded`) directly to an
+/// already-built board JSON value using each group's `columnRows`.
+fn patch_board_group_toggles(board: &Value, state: &ChatState, work_mode: bool) -> Value {
+    if !board.is_object() {
+        return board.clone();
+    }
+    let mut next = board.clone();
+    let panels = &state.extras.panels;
+    if let Some(groups) = next["groups"].as_array_mut() {
+        for group in groups {
+            let id = text(group, "id").to_string();
+            let folded = if work_mode {
+                crate::extras::work_panel::folded_by_default(&id)
+            } else {
+                folded_by_default(&id)
+            };
+            let open = folded == panels.board_toggled.contains(&id);
+            let expanded = panels.board_expanded.contains(&id);
+            let total = group["count"].as_u64().unwrap_or(0) as usize;
+            let all_rows = group["columnRows"].as_array().cloned().unwrap_or_default();
+            let not_shown = total.saturating_sub(all_rows.len());
+            let more_label = if all_rows.len() <= GROUP_ROWS {
+                String::new()
+            } else if expanded {
+                "Show fewer".to_string()
+            } else {
+                format!("{} more", all_rows.len() - GROUP_ROWS)
+            };
+            let rows = if open {
+                if expanded {
+                    all_rows
+                } else {
+                    all_rows.into_iter().take(GROUP_ROWS).collect()
+                }
+            } else {
+                Vec::new()
+            };
+            group["open"] = json!(open);
+            group["rows"] = Value::Array(rows);
+            group["moreLabel"] = json!(if open { more_label } else { String::new() });
+            group["notShown"] = json!(if open && expanded { not_shown } else { 0 });
+        }
+    }
+    next
 }
 
 /// A kept board: its inputs, the clock it was built at, the moment its first age label changes,
@@ -1657,17 +1853,37 @@ pub fn project_kept(
     kept: &mut Option<KeptBoard>,
     turns: &[crate::extras::work_cards::Turn],
 ) -> crate::document::SharedValue {
+    project_kept_with_dock(state, context, kept, turns, None)
+}
+
+/// [`project_kept`], reusing an already-built `workDock` (`document::assemble`).
+pub fn project_kept_with_dock(
+    state: &ChatState,
+    context: &ChatContext,
+    kept: &mut Option<KeptBoard>,
+    turns: &[crate::extras::work_cards::Turn],
+    dock: Option<&Value>,
+) -> crate::document::SharedValue {
     let now_ms = context.now_millis();
     if let Some((inputs, built_at, changes_at, board)) = kept.as_mut() {
-        if now_ms >= *built_at
-            && changes_at.is_none_or(|at| now_ms < at)
-            && inputs.matches(state, turns)
-        {
-            return board.clone();
+        if now_ms >= *built_at && changes_at.is_none_or(|at| now_ms < at) {
+            match inputs.compare(state, turns) {
+                BoardMatch::Same => return board.clone(),
+                BoardMatch::OnlyGroupToggles => {
+                    let patched = crate::document::SharedValue::from(patch_board_group_toggles(
+                        board,
+                        state,
+                        inputs.work_mode,
+                    ));
+                    *board = patched.clone();
+                    return patched;
+                }
+                BoardMatch::Changed => {}
+            }
         }
     }
     let board = crate::document::SharedValue::from(
-        coordinator_board_with(state, context, turns)
+        coordinator_board_with_dock(state, context, turns, dock)
             .and_then(|board| serde_json::to_value(board).ok())
             .unwrap_or(Value::Null),
     );

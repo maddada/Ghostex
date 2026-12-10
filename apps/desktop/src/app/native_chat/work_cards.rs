@@ -907,7 +907,7 @@ impl NativeChatView {
         // row that was not there when it collapsed arrives. While an error banner sits above the
         // dock, fold to the header row until the error clears or the user expands it manually.
         let collapsible = has_dock_content;
-        let hidden_in_core = dock["hidden"] == true;
+        let hidden_in_core = self.effective_dock_hidden();
         let open =
             collapsible && !hidden_in_core && (!error_shown || self.board.dock_peek_over_error);
         // Collapsing or opening, the rows ease their height and fade as the chat's other folds do
@@ -1002,7 +1002,7 @@ impl NativeChatView {
                     pings["markAllRead"]["command"]["keys"] = Value::Array(unread);
                 }
             }
-            let pings_open = pings["folded"] != true;
+            let pings_open = self.effective_dock_section_open("pings", pings["folded"] != true);
             let (pings_motion, pings_turn) = if pings.is_object() {
                 self.dock_fold(super::inbox_pings::PINGS_MOTION, pings_open, cx)
             } else {
@@ -1958,16 +1958,17 @@ impl NativeChatView {
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if open {
                         this.board.dock_peek_over_error = false;
-                        this.invoke(json!({ "type": "hideWorkDock" }), cx);
+                        this.set_optimistic_dock_hidden(true, cx);
                         return;
                     }
                     if error_shown {
                         this.board.dock_peek_over_error = true;
                     }
                     if hidden_in_core {
-                        this.invoke(json!({ "type": "showWorkDock" }), cx);
+                        this.set_optimistic_dock_hidden(false, cx);
+                    } else {
+                        cx.notify();
                     }
-                    cx.notify();
                 }));
         }
         head.into_any_element()

@@ -35,7 +35,7 @@ impl NativeChatView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let s = p.scale;
-        let toggle = value["toggle"].clone();
+        let core_open = value["folded"] != true;
         let label = text(value, "label").to_string();
         let snooze_all = value["snoozeAll"].clone();
         let mark_all = value["markAllRead"]["command"].clone();
@@ -128,7 +128,11 @@ impl NativeChatView {
                     .text_color(p.card_muted),
             )
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.invoke(toggle.clone(), cx);
+                let next_open = this.toggle_optimistic_dock_section("pings", core_open, cx);
+                this.invoke(
+                    json!({ "type": "inboxPings", "op": if next_open { "unfold" } else { "fold" } }),
+                    cx,
+                );
             }))
             .into_any_element()
     }

@@ -223,13 +223,8 @@ pub fn handle_with_ids(
         // The dock hidden (the phone's x; the computer's header collapses it), and shown again
         // (the phone's Work pill, the computer's header, or something new).
         ActionKind::HideWorkDock => {
-            let keys = crate::extras::work_cards::dock(state, context)["rows"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(|row| row["key"].as_str().unwrap_or_default().to_string())
-                .chain(crate::extras::dock_stack::keys(state, context))
-                .collect();
+            let mut keys = crate::extras::work_cards::dock_row_keys(state, context);
+            keys.extend(crate::extras::dock_stack::keys(state, context));
             state.extras.panels.work_dock_hidden = Some(keys);
             state.core.request_publish();
             Vec::new()

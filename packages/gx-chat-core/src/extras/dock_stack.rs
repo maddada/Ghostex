@@ -272,7 +272,7 @@ pub fn add(state: &ChatState, document: &mut Document) {
         .any(|row| !hidden_keys.is_some_and(|keys| keys.contains(text(row, "key"))));
     let (mut dock, was_hidden) = match &document.work_dock {
         ghostex_gx_protocol::Tri::Value(dock) if dock.is_object() => {
-            (dock.clone(), dock["hidden"] == true)
+            ((**dock).clone(), dock["hidden"] == true)
         }
         _ => (
             json!({
@@ -301,5 +301,5 @@ pub fn add(state: &ChatState, document: &mut Document) {
     merged.extend(existing[lead..].iter().cloned());
     dock["rows"] = Value::Array(merged);
     dock["hidden"] = json!(was_hidden && !news);
-    document.work_dock = ghostex_gx_protocol::Tri::Value(dock);
+    document.work_dock = ghostex_gx_protocol::Tri::Value(crate::document::SharedValue::from(dock));
 }

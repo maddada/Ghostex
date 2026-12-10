@@ -1444,6 +1444,14 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
                 .filter_map(|event| at_ms(text(event, "at")))
                 .next_back()
                 .unwrap_or(at);
+            let (has_details, preview) = details_fields(text(ask, "detail"));
+            let can_run = super::needs_you_command::can_run_command(text(ask, "command"));
+            let (mention, reference) = if ask_tag.is_empty() {
+                let m = mention_of(item);
+                (m.clone(), m)
+            } else {
+                question_links(state, text(ask, "text"), &[ask_tag.to_string()])
+            };
             let mut row = json!({
                 "key": key,
                 "kind": "ask",
@@ -1456,8 +1464,8 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
                 // An ask with a longer explanation (`item ask --detail`) shows Details on its row
                 // and its answers only in the panel that opens under the detail; one without keeps
                 // its answers on the row (`details_fields`).
-                "details": details_fields(text(ask, "detail")).0,
-                "preview": details_fields(text(ask, "detail")).1,
+                "details": has_details,
+                "preview": preview,
                 "hasDetail": has_detail(text(ask, "detail")),
                 "age": card["age"],
                 // The line under it names only its own item (`chips`); whether it holds that item
@@ -1479,12 +1487,12 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
                 // `ghostex coordinator item ask --command`: rendered as the command strip with
                 // Copy and "Run it" when allowlisted (`extras::needs_you_command`).
                 "command": text(ask, "command"),
-                "runCommand": if super::needs_you_command::can_run_command(text(ask, "command")) {
+                "runCommand": if can_run {
                     super::needs_you_command::run_action(&key, text(item, "ref"), ask_tag)
                 } else {
                     Value::Null
                 },
-                "stopCommand": if super::needs_you_command::can_run_command(text(ask, "command")) {
+                "stopCommand": if can_run {
                     super::needs_you_command::stop_action(&key, text(item, "ref"), ask_tag)
                 } else {
                     Value::Null
@@ -1495,8 +1503,8 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
                 "replied": replied_words(ask, answers.get(&key).map(String::as_str)),
                 "reply": { "item": text(item, "ref"), "key": key, "tag": ask_tag, "name": reply_name(text(ask, "text")) },
                 // Its question, by its words (`item_references.rs`); its item when it has no tag.
-                "mention": if ask_tag.is_empty() { mention_of(item) } else { question_links(state, text(ask, "text"), &[ask_tag.to_string()]).0 },
-                "reference": if ask_tag.is_empty() { mention_of(item) } else { question_links(state, text(ask, "text"), &[ask_tag.to_string()]).1 },
+                "mention": mention,
+                "reference": reference,
                 "dismiss": card["cancel"],
                 "markAnswered": card["markAnswered"],
                 "snooze": card["snooze"],
@@ -3603,6 +3611,534 @@ pub type KeptWork = (
     Option<i64>,
     (crate::document::SharedValue, Vec<OpenAsk>),
 );
+
+/// Whether `dock_with`'s `rows` are hidden given `work_dock_hidden`.
+fn dock_is_hidden(
+    rows: &[Value],
+    hidden_keys: Option<&std::collections::BTreeSet<String>>,
+) -> bool {
+    hidden_keys.is_some_and(|keys| rows.iter().all(|row| keys.contains(text(row, "key"))))
+        && !rows.iter().any(|row| text(row, "kind") == "approval")
+}
+
+/// The keys of the rows currently in the dock (`HideWorkDock`), without rebuilding markdown,
+/// buttons, Recent, Statuses or Being built.
+pub fn dock_row_keys(
+    state: &ChatState,
+    context: &ChatContext,
+) -> std::collections::BTreeSet<String> {
+    let now_ms = context.now_millis();
+    let mut keys = std::collections::BTreeSet::new();
+    for row in crate::extras::dock_approvals::rows(state) {
+        let key = text(&row, "key");
+        if !key.is_empty() {
+            keys.insert(key.to_string());
+        }
+    }
+    for asker in crate::questions::open_questions::all_unanswered_at(state, now_ms) {
+        if !asker.seen_only {
+            keys.insert(format!("dock-questions:{}", asker.id));
+        }
+    }
+    let answers = &state.extras.panels.board_answers;
+    if let Some(items) = state
+        .session
+        .needs_you
+        .as_ref()
+        .and_then(|value| value["items"].as_array())
+    {
+        for item in items {
+            if item["open"] != true {
+                continue;
+            }
+            let tag = text(item, "tag");
+            if tag.is_empty() {
+                continue;
+            }
+            let key = format!("needs-you:{tag}");
+            if answers.contains_key(&key) || snoozed(item, &key, state, now_ms) {
+                continue;
+            }
+            keys.insert(key);
+        }
+    }
+    if let Some(items) =
+        crate::extras::work_source::work_of(state).and_then(|work| work["items"].as_array())
+    {
+        for item in items {
+            if text(item, "status") == "dropped" {
+                continue;
+            }
+            let reference = text(item, "ref");
+            for ask in item["asks"].as_array().into_iter().flatten() {
+                if ask["open"] != true {
+                    continue;
+                }
+                let key = format!("work-ask:{reference}:{}", text(ask, "tag"));
+                if answers.contains_key(&key) || snoozed(ask, &key, state, now_ms) {
+                    continue;
+                }
+                keys.insert(key);
+            }
+            if let Some(key) = done_answer_key(item) {
+                if !answers.contains_key(&key) {
+                    keys.insert(key);
+                }
+            }
+            if text(item, "status") == "needs" {
+                if let Some(thread) = waiting_user_thread(item) {
+                    let key = if text(item, "kind") == "thread" {
+                        text(item, "key").to_string()
+                    } else {
+                        format!(
+                            "work-thread-wait:{reference}:{}:{}",
+                            text(thread, "projectId"),
+                            text(thread, "sessionId")
+                        )
+                    };
+                    keys.insert(key);
+                }
+            }
+            if text(item, "status") == "blocked"
+                && !item["asks"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .any(|ask| ask["open"] == true && ask["holds"] == true)
+            {
+                keys.insert(format!("work-dock:{reference}:blocked"));
+            }
+        }
+    }
+    keys
+}
+
+/// Everything [`dock_with`] reads besides the clock and the pure fold/hide toggles, kept beside
+/// the dock it built (`document::AssembleCache`), so an event that moves nothing here (or a
+/// `loadPageQuestionCounts` in-flight toggle, or toggling Inbox collapse) does not rebuild every
+/// row from scratch.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DockInputs {
+    threads: u64,
+    held_threads: Option<crate::document::SharedValue>,
+    own_work: crate::state::Stamped<Option<Value>>,
+    needs_you: Option<Value>,
+    askers: crate::state::Stamped<Vec<crate::transcript::open_questions::Asker>>,
+    questions: crate::questions::forms::QuestionsInputs,
+    pending_approval: Option<crate::questions::pending_approval::PendingApproval>,
+    prompt_key: Option<String>,
+    notice_error: Option<String>,
+    settled_approval: Option<Value>,
+    terminal_notice: Option<Value>,
+    prompt: Option<Value>,
+    agent: Option<String>,
+    autopilot: Option<Value>,
+    relayed_approvals: crate::extras::relayed_approvals::RelayedApprovalsState,
+    resource_index: crate::state::Stamped<crate::questions::resource_index::ResourceIndex>,
+    queue_prompts: crate::state::Stamped<Option<Vec<Value>>>,
+    later_question_ids: crate::state::Stamped<Vec<String>>,
+    later_question_until: BTreeMap<String, i64>,
+    removed_question_ids: crate::state::Stamped<Vec<String>>,
+    opened_page_ids: Vec<String>,
+    read_ping_keys: Vec<String>,
+    reminded_question_ids: Vec<String>,
+    title: Option<String>,
+    session_id: String,
+    turns: (usize, String, String, Option<String>),
+    /// `one_click` reads `messages.composed` for form askers; track its length & compose gen.
+    composed_len: usize,
+    compose_generation: u64,
+    utc_offset_minutes: i32,
+    clock_format: crate::state::ClockFormat,
+    /// Panels stamp + only the fields `dock_with` actually reads.
+    panels_stamp: u64,
+    board_answers: BTreeMap<String, String>,
+    work_snoozed: BTreeMap<String, i64>,
+    page_question_counts: BTreeMap<String, (u64, u64)>,
+    answered_page_ids: std::collections::BTreeSet<String>,
+    command_runs: BTreeMap<String, Value>,
+    inbox_pings_read: std::collections::BTreeSet<String>,
+    inbox_statuses_all: bool,
+    being_built_reading: Option<String>,
+    being_built_dropped: std::collections::BTreeSet<String>,
+    being_built_restarted: std::collections::BTreeSet<String>,
+    inbox_catch_up: crate::extras::inbox_catch_up::CatchUpState,
+    last_mark_all_read: Option<crate::state::MarkAllReadUndo>,
+    /// Pure UI fold/hide toggles: when ONLY these changed, the kept dock is patched in place.
+    work_dock_hidden: Option<std::collections::BTreeSet<String>>,
+    inbox_pings_folded: bool,
+    inbox_statuses_folded: bool,
+    being_built_open: bool,
+}
+
+enum DockMatch {
+    Same,
+    OnlyToggles,
+    Changed,
+}
+
+impl DockInputs {
+    fn of(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Self {
+        let p = &state.extras.panels;
+        Self {
+            threads: state.session.coordinator_threads.stamp(),
+            held_threads: (*state.session.coordinator_threads).clone(),
+            own_work: state.session.session_work.clone(),
+            needs_you: state.session.needs_you.clone(),
+            askers: state.transcript_view.askers.clone(),
+            questions: crate::questions::forms::QuestionsInputs::of(&state.questions),
+            pending_approval: state.questions.pending_approval.clone(),
+            prompt_key: state.questions.prompt_key.clone(),
+            notice_error: state.questions.notice_error.clone(),
+            settled_approval: state.questions.settled_approval.clone(),
+            terminal_notice: state.session.terminal_notice.clone(),
+            prompt: state.session.prompt.clone(),
+            agent: state.session.agent.clone(),
+            autopilot: state.session.autopilot.clone(),
+            relayed_approvals: state.extras.relayed_approvals.clone(),
+            resource_index: state.session.resource_index.clone(),
+            queue_prompts: state.session.queue_prompts.clone(),
+            later_question_ids: state.session.later_question_ids.clone(),
+            later_question_until: state.session.later_question_until.clone(),
+            removed_question_ids: state.session.removed_question_ids.clone(),
+            opened_page_ids: state.session.opened_page_ids.clone(),
+            read_ping_keys: state.session.read_ping_keys.clone(),
+            reminded_question_ids: state.session.reminded_question_ids.clone(),
+            title: state.core.title.clone(),
+            session_id: state.identity.session_id.clone(),
+            turns: turns_mark(turns),
+            composed_len: state.messages.composed.len(),
+            compose_generation: state.messages.compose_generation,
+            utc_offset_minutes: context.utc_offset_minutes,
+            clock_format: context.clock_format,
+            panels_stamp: p.stamp(),
+            board_answers: p.board_answers.clone(),
+            work_snoozed: p.work_snoozed.clone(),
+            page_question_counts: p.page_question_counts.clone(),
+            answered_page_ids: p.answered_page_ids.clone(),
+            command_runs: p.command_runs.clone(),
+            inbox_pings_read: p.inbox_pings.read.clone(),
+            inbox_statuses_all: p.inbox_statuses.all,
+            being_built_reading: p.being_built.reading.clone(),
+            being_built_dropped: p.being_built.dropped.clone(),
+            being_built_restarted: p.being_built.restarted.clone(),
+            inbox_catch_up: p.inbox_catch_up.clone(),
+            last_mark_all_read: p.last_mark_all_read.clone(),
+            work_dock_hidden: p.work_dock_hidden.clone(),
+            inbox_pings_folded: p.inbox_pings.folded,
+            inbox_statuses_folded: p.inbox_statuses.folded,
+            being_built_open: p.being_built.open,
+        }
+    }
+
+    fn compare(&mut self, state: &ChatState, context: &ChatContext, turns: &[Turn]) -> DockMatch {
+        let Self {
+            threads,
+            held_threads,
+            own_work,
+            needs_you,
+            askers,
+            questions,
+            pending_approval,
+            prompt_key,
+            notice_error,
+            settled_approval,
+            terminal_notice,
+            prompt,
+            agent,
+            autopilot,
+            relayed_approvals,
+            resource_index,
+            queue_prompts,
+            later_question_ids,
+            later_question_until,
+            removed_question_ids,
+            opened_page_ids,
+            read_ping_keys,
+            reminded_question_ids,
+            title,
+            session_id,
+            turns: mark,
+            composed_len,
+            compose_generation,
+            utc_offset_minutes,
+            clock_format,
+            panels_stamp,
+            board_answers,
+            work_snoozed,
+            page_question_counts,
+            answered_page_ids,
+            command_runs,
+            inbox_pings_read,
+            inbox_statuses_all,
+            being_built_reading,
+            being_built_dropped,
+            being_built_restarted,
+            inbox_catch_up,
+            last_mark_all_read,
+            work_dock_hidden,
+            inbox_pings_folded,
+            inbox_statuses_folded,
+            being_built_open,
+        } = self;
+        let base_same = *mark == turns_mark(turns)
+            && *composed_len == state.messages.composed.len()
+            && *compose_generation == state.messages.compose_generation
+            && *utc_offset_minutes == context.utc_offset_minutes
+            && *clock_format == context.clock_format
+            && own_work.same_as(&state.session.session_work)
+            && *needs_you == state.session.needs_you
+            && askers.same_as(&state.transcript_view.askers)
+            && questions.matches(&state.questions)
+            && *pending_approval == state.questions.pending_approval
+            && *prompt_key == state.questions.prompt_key
+            && *notice_error == state.questions.notice_error
+            && *settled_approval == state.questions.settled_approval
+            && *terminal_notice == state.session.terminal_notice
+            && *prompt == state.session.prompt
+            && *agent == state.session.agent
+            && *autopilot == state.session.autopilot
+            && *relayed_approvals == state.extras.relayed_approvals
+            && resource_index.same_as(&state.session.resource_index)
+            && queue_prompts.same_as(&state.session.queue_prompts)
+            && later_question_ids.same_as(&state.session.later_question_ids)
+            && *later_question_until == state.session.later_question_until
+            && removed_question_ids.same_as(&state.session.removed_question_ids)
+            && *opened_page_ids == state.session.opened_page_ids
+            && *read_ping_keys == state.session.read_ping_keys
+            && *reminded_question_ids == state.session.reminded_question_ids
+            && *title == state.core.title
+            && *session_id == state.identity.session_id;
+        if !base_same {
+            return DockMatch::Changed;
+        }
+        let threads_now = state.session.coordinator_threads.stamp();
+        if *threads != threads_now {
+            let held_work = held_threads
+                .as_deref()
+                .and_then(|threads| threads.get("work"));
+            if held_work != work_of(state) {
+                return DockMatch::Changed;
+            }
+            *threads = threads_now;
+            *held_threads = (*state.session.coordinator_threads).clone();
+        }
+        let p = &state.extras.panels;
+        let p_now = p.stamp();
+        if *panels_stamp == p_now {
+            return DockMatch::Same;
+        }
+        if *board_answers != p.board_answers
+            || *work_snoozed != p.work_snoozed
+            || *page_question_counts != p.page_question_counts
+            || *answered_page_ids != p.answered_page_ids
+            || *command_runs != p.command_runs
+            || *inbox_pings_read != p.inbox_pings.read
+            || *inbox_statuses_all != p.inbox_statuses.all
+            || *being_built_reading != p.being_built.reading
+            || *being_built_dropped != p.being_built.dropped
+            || *being_built_restarted != p.being_built.restarted
+            || *inbox_catch_up != p.inbox_catch_up
+            || *last_mark_all_read != p.last_mark_all_read
+        {
+            return DockMatch::Changed;
+        }
+        let toggles_moved = *work_dock_hidden != p.work_dock_hidden
+            || *inbox_pings_folded != p.inbox_pings.folded
+            || *inbox_statuses_folded != p.inbox_statuses.folded
+            || *being_built_open != p.being_built.open;
+        *panels_stamp = p_now;
+        if toggles_moved {
+            *work_dock_hidden = p.work_dock_hidden.clone();
+            *inbox_pings_folded = p.inbox_pings.folded;
+            *inbox_statuses_folded = p.inbox_statuses.folded;
+            *being_built_open = p.being_built.open;
+            DockMatch::OnlyToggles
+        } else {
+            DockMatch::Same
+        }
+    }
+}
+
+/// Kept dock: its inputs, the clock it was built at, the moment any age/countdown/midnight on it
+/// moves, and the shared JSON value.
+pub type KeptDock = (DockInputs, i64, Option<i64>, crate::document::SharedValue);
+
+/// When `dock_with` next reads differently with nothing but the clock moving.
+fn dock_changes_at(
+    state: &ChatState,
+    context: &ChatContext,
+    dock: &Value,
+    now_ms: i64,
+) -> Option<i64> {
+    // Live countdowns / in-flight optimistic timestamps refresh on every clock move.
+    if state
+        .extras
+        .panels
+        .last_mark_all_read
+        .as_ref()
+        .is_some_and(|undo| undo.expires_at_ms > now_ms)
+        || !state.questions.later.removing.is_empty()
+        || !state.questions.later.opening.is_empty()
+        || state
+            .session
+            .autopilot
+            .as_ref()
+            .and_then(|ap| ap["card"]["state"].as_str())
+            == Some("answersAt")
+    {
+        return Some(now_ms);
+    }
+    let next_age = |at: i64| crate::transcript::message_time::age_label_changes_at(now_ms, at);
+    let mut earliest: Option<i64> = None;
+    let mut note = |at: i64| {
+        if at > now_ms {
+            earliest = Some(earliest.map_or(at, |e| e.min(at)));
+        }
+    };
+    if let Some(at) = snoozes_end_at(state, now_ms) {
+        note(at);
+    }
+    if let Some(at) = reset_countdown_changes_at(state, now_ms) {
+        note(at);
+    }
+    // Next local midnight (for `inbox_statuses::sent_label`: Today -> Yesterday -> Weekday -> Date).
+    if dock["statuses"].is_object() {
+        let offset_ms = i64::from(context.utc_offset_minutes) * 60_000;
+        let local_ms = now_ms + offset_ms;
+        let next_local_day = (local_ms.div_euclid(DAY_MS) + 1) * DAY_MS;
+        note(next_local_day - offset_ms);
+    }
+    // Every `at` in `work` items, asks, `needs_you`, `askers`, `recent`, `beingBuilt`, `statuses`.
+    if let Some(items) = work_of(state).and_then(|w| w["items"].as_array()) {
+        for item in items {
+            if let Some(at) = at_ms(text(item, "at")) {
+                note(next_age(at));
+                note(at + DAY_MS + 1);
+            }
+            for ask in item["asks"].as_array().into_iter().flatten() {
+                if let Some(at) = at_ms(text(ask, "askedAt")) {
+                    note(next_age(at));
+                    note(at + DAY_MS + 1);
+                }
+                if let Some(at) = at_ms(text(ask, "settledAt")) {
+                    note(next_age(at));
+                    note(at + super::recent_answers::RECENT_KEPT_MS + 1);
+                }
+            }
+        }
+    }
+    if let Some(pages) = work_of(state).and_then(|w| w["beingBuilt"].as_array()) {
+        for page in pages {
+            if let Some(at) = at_ms(text(page, "askedAt")) {
+                note(next_age(at));
+            }
+        }
+    }
+    if let Some(items) = state
+        .session
+        .needs_you
+        .as_ref()
+        .and_then(|v| v["items"].as_array())
+    {
+        for item in items {
+            if let Some(at) = at_ms(text(item, "askedAt")) {
+                note(next_age(at));
+                note(at + DAY_MS + 1);
+            }
+            if let Some(at) = at_ms(text(item, "settledAt")) {
+                note(next_age(at));
+                note(at + super::recent_answers::RECENT_KEPT_MS + 1);
+            }
+        }
+    }
+    for asker in state.transcript_view.askers.iter() {
+        if let Some(at) = asker.outside_answered_at.or(asker.at) {
+            note(next_age(at));
+            note(at + DAY_MS + 1);
+            note(at + super::recent_answers::RECENT_KEPT_MS + 1);
+        }
+    }
+    for row in dock["recent"].as_array().into_iter().flatten() {
+        if let Some(at) = row["at"].as_i64() {
+            note(next_age(at));
+            note(at + super::recent_answers::RECENT_KEPT_MS + 1);
+        }
+    }
+    earliest
+}
+
+/// Applies only the pure fold/hide toggle flags to an already-built dock value.
+fn patch_dock_toggles(dock: &Value, state: &ChatState) -> Value {
+    if !dock.is_object() {
+        return dock.clone();
+    }
+    let mut next = dock.clone();
+    let p = &state.extras.panels;
+    if let Some(rows) = next["rows"].as_array() {
+        let hidden = dock_is_hidden(rows, p.work_dock_hidden.as_ref());
+        next["hidden"] = json!(hidden);
+    }
+    if next["pings"].is_object() {
+        let folded = p.inbox_pings.folded;
+        next["pings"]["folded"] = json!(folded);
+        next["pings"]["toggle"] = json!({
+            "type": "inboxPings",
+            "op": if folded { "unfold" } else { "fold" },
+        });
+    }
+    if next["statuses"].is_object() {
+        let folded = p.inbox_statuses.folded;
+        next["statuses"]["folded"] = json!(folded);
+        next["statuses"]["toggle"] = json!({
+            "type": "inboxStatuses",
+            "op": if folded { "unfold" } else { "fold" },
+        });
+    }
+    if next["beingBuilt"].is_object() {
+        let open = p.being_built.open;
+        next["beingBuilt"]["open"] = json!(open);
+        next["beingBuilt"]["toggle"] = json!({
+            "type": "beingBuilt",
+            "op": if open { "close" } else { "open" },
+        });
+    }
+    next
+}
+
+/// [`dock_with`], reused while its inputs hold and no age/countdown/midnight on it moved.
+pub fn dock_kept(
+    state: &ChatState,
+    context: &ChatContext,
+    kept: &mut Option<KeptDock>,
+    turns: &[Turn],
+) -> crate::document::SharedValue {
+    let now_ms = context.now_millis();
+    if let Some((inputs, built_at, changes_at, value)) = kept.as_mut() {
+        if now_ms >= *built_at && changes_at.is_none_or(|at| now_ms < at) {
+            match inputs.compare(state, context, turns) {
+                DockMatch::Same => return value.clone(),
+                DockMatch::OnlyToggles => {
+                    let patched =
+                        crate::document::SharedValue::from(patch_dock_toggles(value, state));
+                    *value = patched.clone();
+                    return patched;
+                }
+                DockMatch::Changed => {}
+            }
+        }
+    }
+    let dock = dock_with(state, context, turns);
+    let changes_at = dock_changes_at(state, context, &dock, now_ms);
+    let shared = crate::document::SharedValue::from(dock);
+    *kept = Some((
+        DockInputs::of(state, context, turns),
+        now_ms,
+        changes_at,
+        shared.clone(),
+    ));
+    shared
+}
 
 /// [`project`], reused while its inputs hold and no age on it moved.
 pub fn project_kept(

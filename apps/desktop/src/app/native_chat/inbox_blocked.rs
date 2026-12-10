@@ -5,7 +5,7 @@
 
 use super::{state::NativeChatView, transcript::text};
 use gpui::{Context, Window};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 /// Whether a click on this Inbox row opens its target at once (a page, a form, a thread) instead
 /// of the ask panel. Shared by the row's own click (work_cards.rs `dock_row_look`) and the blocked
@@ -29,8 +29,8 @@ impl NativeChatView {
     /// you and in progress chips still do that.
     pub(super) fn open_inbox_at_blocked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let dock = self.snapshot["workDock"].clone();
-        if dock["hidden"] == true {
-            self.invoke(json!({ "type": "showWorkDock" }), cx);
+        if self.effective_dock_hidden() {
+            self.set_optimistic_dock_hidden(false, cx);
         }
         if self.board.dock_error_active {
             self.board.dock_peek_over_error = true;

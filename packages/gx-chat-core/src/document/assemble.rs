@@ -25,6 +25,7 @@ pub struct AssembleCache {
         crate::document::SharedForms,
     )>,
     board: Option<crate::extras::coordinator_board::KeptBoard>,
+    dock: Option<crate::extras::work_cards::KeptDock>,
     question_list: Option<crate::questions::open_questions::KeptList>,
     work: Option<crate::extras::work_cards::KeptWork>,
     work_ask_tags: Option<(
@@ -66,9 +67,8 @@ pub fn assemble_with(
         &open_asks,
     );
     document.work_cards = ghostex_gx_protocol::Tri::Value(work_cards);
-    document.work_dock = ghostex_gx_protocol::Tri::Value(crate::extras::work_cards::dock_with(
-        state, context, &turns,
-    ));
+    let work_dock = crate::extras::work_cards::dock_kept(state, context, &mut cache.dock, &turns);
+    document.work_dock = ghostex_gx_protocol::Tri::Value(work_dock.clone());
     document.work_asks_settled =
         ghostex_gx_protocol::Tri::Value(crate::extras::work_cards::settled_asks(state, context));
     document.work_ask_tags = ghostex_gx_protocol::Tri::Value(work_ask_tags(state, cache));
@@ -77,8 +77,13 @@ pub fn assemble_with(
     menus::document_with(state, context, &mut document, &mut cache.model_menu);
     // The offline computer and the held messages are dock rows, once both are known.
     crate::extras::dock_stack::add(state, &mut document);
-    let board =
-        crate::extras::coordinator_board::project_kept(state, context, &mut cache.board, &turns);
+    let board = crate::extras::coordinator_board::project_kept_with_dock(
+        state,
+        context,
+        &mut cache.board,
+        &turns,
+        Some(&work_dock),
+    );
     extras::document_with_board(state, context, &mut document, board);
     crate::read_aloud::document(state, context, &mut document);
     crate::announcements::document(state, &mut document);

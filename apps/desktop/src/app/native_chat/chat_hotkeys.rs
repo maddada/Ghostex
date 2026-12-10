@@ -181,14 +181,13 @@ impl NativeChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let dock = &self.snapshot["workDock"];
         // The pings the Inbox draws: beside the docked Work panel, not the ones it lists.
         let has_rows = !self.inbox_rows_shown().0.is_empty();
         if !has_rows {
             return false;
         }
-        if dock["hidden"] == true {
-            self.invoke(serde_json::json!({"type": "showWorkDock"}), cx);
+        if self.effective_dock_hidden() {
+            self.set_optimistic_dock_hidden(false, cx);
         }
         if self.board.dock_error_active {
             self.board.dock_peek_over_error = true;
