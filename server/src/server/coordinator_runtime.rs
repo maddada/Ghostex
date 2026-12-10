@@ -3817,25 +3817,36 @@ pub(crate) fn handle_coordinator_http(
             &output.result,
         );
         if !skip_dup_page {
-            let title = output.result["title"]
+            let headline = output.result["doneHeadline"]
                 .as_str()
+                .or_else(|| output.result["title"].as_str())
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
-                .unwrap_or("Completed task");
-            let mut detail_parts = Vec::new();
-            if !summary.is_empty() {
-                detail_parts.push(summary.to_string());
-            }
-            if !landed.is_empty() && landed != "none" {
-                detail_parts.push(format!("Landed: {landed}"));
-            }
-            if let Some(links) = output.result.get("links").and_then(Value::as_array) {
-                for link in links.iter().filter_map(Value::as_str) {
-                    if !link.trim().is_empty() {
-                        detail_parts.push(format!("[{link}]({link})"));
-                    }
-                }
-            }
+                .unwrap_or("Completed update");
+            let note = output.result["doneNote"]
+                .as_str()
+                .or_else(|| params.get("note").and_then(Value::as_str))
+                .map(str::trim)
+                .unwrap_or_default();
+            let release = output.result["release"]
+                .as_str()
+                .map(str::trim)
+                .unwrap_or_default();
+            let item_ref = output.result["ref"].as_str().unwrap_or_default();
+            let links: Vec<String> = output
+                .result
+                .get("links")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned)
+                .collect();
+            let card = crate::coordinators::build_done_card(
+                headline, summary, note, landed, release, item_ref, &links,
+            );
             let thread_label = output.result["threadTitle"].as_str().unwrap_or_default();
             if !coord_pid.is_empty()
                 && !coord_sid.is_empty()
@@ -3844,17 +3855,22 @@ pub(crate) fn handle_coordinator_http(
                     &(coord_pid.clone(), coord_sid.clone()),
                 )
             {
-                if let Some(status_id) = crate::session_needs_you::add_auto_status_note(
+                if let Some(status_id) = crate::session_needs_you::add_auto_status_note_with_extras(
                     state,
                     db,
                     repository,
                     &coord_pid,
                     &coord_sid,
-                    &format!("Done: {title}"),
-                    &detail_parts.join("\n\n"),
+                    &card.title,
+                    &card.body,
                     thread_label,
                     "done",
-                    output.result["ref"].as_str().unwrap_or_default(),
+                    item_ref,
+                    crate::session_needs_you::StatusNoteExtras {
+                        availability: card.availability,
+                        details: card.details,
+                        action: card.action,
+                    },
                 ) {
                     if let Some(obj) = output.result.as_object_mut() {
                         obj.insert("statusId".to_string(), json!(status_id));

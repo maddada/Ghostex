@@ -62,7 +62,8 @@ USAGE
   ghostex coordinator item ask [<W7>] (--done <Q12> | --withdraw <Q12>) [--json]
   ghostex coordinator item wait [<W7>] [--on <W8|Q12|release|ota|rebuild>]... [--until <YYYY-MM-DD>] [--every <7d>] ["<line>"] [--json]
   ghostex coordinator item delivered <release|ota|rebuild> [<name>] [--json]
-  ghostex coordinator item done [<W7>] "<what changed>" [--landed main|app|release|phone|none]
+  ghostex coordinator item done [<W7>] "<what changed for the user>" [--headline "<2-6 word outcome>"]
+                              [--note "<internal bookkeeping>"] [--landed main|app|release|phone|none]
                               [--release <name>] [--link <url|path>] [--final] [--force] [--wake]
                               [--no-status] [--no-page] [--json]
   ghostex coordinator item drop <W7> [--json]
@@ -513,11 +514,18 @@ WORK ITEMS
   The item then comes back as delivered: check it shipped and finish it.
   delivered records that an event happened now, for every coordinator of this
   project, and lists the items it delivered (for rebuild, also any `--landed main`
-  items now in your app). done requires a summary line and where the change landed
-  (`--landed main|app|release|phone|none`, or inferred from phrases like "on main",
-  "in your app", "in release v12.9", "on the phone", or "no code change"); it refuses
-  while an attached thread is still working/waiting or a linked PR is open/draft
-  (pass --force to override), and `item edit --status finished` directs to `item done`.
+  items now in your app). done requires a plain user-facing summary (what changed
+  and where to see UI changes) and where the change landed (`--landed
+  main|app|release|phone|none`, or inferred from phrases like "on main", "in your
+  app", "in release v12.9", "on the phone", or "no code change"). On v2
+  coordinators, done refuses task-instruction titles (pass `--headline "<2 to 6
+  plain words>"` to override) and bare internal refs (`Q#`, `W#`, `R#`, thread
+  IDs, 7+ char commit hashes) in user text; move internal bookkeeping into
+  `--note "<bookkeeping>"` so it stays collapsed inside Details alongside links
+  and `--landed` turns into a plain availability label with one footer action
+  link. It refuses while an attached thread is still working/waiting or a linked
+  PR is open/draft (pass --force to override), and `item edit --status finished`
+  directs to `item done`.
   From a v2 coordinator's thread, done finishes silently (posting to Statuses
   without waking the coordinator); pass --wake to wake the coordinator with the
   turn-end report instead (for example on a merge or blocker). On v2 coordinators,

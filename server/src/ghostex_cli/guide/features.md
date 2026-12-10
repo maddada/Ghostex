@@ -5757,8 +5757,12 @@ version of the Projects features in Cursor and Claude Code.
   to-do style status (checkbox icon) that opens like a to-do, its details in a
   floating card with **Seen** where a to-do has Done, and **Reply** beside it:
   your words go to the coordinator with the status named, and the card is
-  marked seen. Its **⋯** menu (a long press on the phone) has **Copy as
-  Markdown**, and on a "Done:" status **Copy reference** and **Reference in
+  marked seen. Completed work cards show a plain outcome headline, a plain
+  availability badge (such as "Ready after next rebuild" or "Live in your app
+  now"), an optional **Details** fold holding PR links, commit hashes, work IDs
+  and internal notes, and one footer action link (such as **Open PR #1532**)
+  when relevant. Its **⋯** menu (a long press on the phone) has **Copy as
+  Markdown**, and on a finished-work status **Copy reference** and **Reference in
   chat**, which point at the work item it reports. Point at a status on the
   computer and its time turns into a check: click it to mark it **Seen**; the
   phone shows that check at the end of every status. Statuses have no
@@ -5987,10 +5991,13 @@ version of the Projects features in Cursor and Claude Code.
   Needs you automatically, due dates fire on the day, `--every 7d` repeats
   weekly chores when marked done (`--final` stops the repeat), and dropped items
   clear their waits so they never come back as delivered. Marking an item done
-  from the CLI requires a summary line and where it landed (`--landed
-  main|app|release|phone|none`, or stated plainly in the line), refuses while an
-  attached thread is still active or a linked PR is open or draft (`--force`
-  overrides), and is safe to repeat; items finished on `main` show as "in your
+  from the CLI requires a plain user-facing summary and where it landed
+  (`--landed main|app|release|phone|none`, or stated plainly in the line); on v2
+  coordinators it also checks that the headline names an outcome (`--headline`
+  overrides a task-style item title) and keeps raw `Q#`/`W#`/`R#` tags and
+  commit hashes out of user text (put bookkeeping in `--note` so it stays behind
+  **Details**). It refuses while an attached thread is still active or a linked
+  PR is open or draft (`--force` overrides), and is safe to repeat; items finished on `main` show as "in your
   app after the next rebuild" until Ghostex is rebuilt, and a follow-up thread
   working on a finished item resurfaces it as In progress in `item list --check`.
   Every real user message sent to a coordinator is recorded as a request (`R<n>`)

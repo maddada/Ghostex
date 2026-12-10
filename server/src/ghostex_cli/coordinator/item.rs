@@ -176,6 +176,8 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
         ("release", "release"),
         ("landed", "landed"),
         ("title", "title"),
+        ("headline", "headline"),
+        ("note", "note"),
         ("status", "status"),
         ("until", "until"),
         ("every", "every"),

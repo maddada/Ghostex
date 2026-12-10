@@ -622,6 +622,8 @@ pub(crate) struct CoordinatorBoardView {
     /// What the row said it was replied to when the panel showed it: a change means a Reply from
     /// the panel was taken, which closes it.
     pub(super) dock_modal_replied: String,
+    /// Whether the open status card's collapsed Details fold (`detailsBody`) is expanded.
+    pub(super) dock_modal_details_open: bool,
     /// The panel's window once open, and while it opens.
     pub(super) dock_modal_window: Option<gpui::AnyWindowHandle>,
     pub(super) dock_modal_opening: bool,

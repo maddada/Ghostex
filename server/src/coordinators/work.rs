@@ -4366,6 +4366,10 @@ pub fn handle_work_request(
             });
             let force = params.get("force").and_then(Value::as_bool) == Some(true);
             let final_done = params.get("final").and_then(Value::as_bool) == Some(true);
+            let no_status = params.get("noStatus").and_then(Value::as_bool) == Some(true);
+            let incoming_headline = param_text(params, "headline")
+                .or_else(|| param_text(params, "title"));
+            let incoming_note = param_text(params, "note");
             let explicit_landed = match param_text(params, "landed") {
                 Some(raw) => Some(parse_landed(&raw).ok_or_else(|| {
                     bad(format!(
@@ -4471,6 +4475,20 @@ pub fn handle_work_request(
                                 "Say where {name} landed: pass `--landed main|app|release|phone|none`, or include it in the line (\"on main\", \"in your app\", \"in release v12.9\", \"on the phone\", \"no code change\")."
                             ))
                         })?;
+                    // CDXC:Coordinators 2026-12-10 DECISION (Q1086-Q1090):
+                    // Enforce plain-English outcome headline and summary on Coordinator v2 `item done`
+                    // whenever an Inbox Done status card will be posted (bypassed on `--no-status`,
+                    // `--force`, repeating chores, or user board clicks).
+                    if !force && !no_status && super::is_coordinator_v2(db, key) {
+                        let effective_headline = incoming_headline
+                            .as_deref()
+                            .unwrap_or(item.title.as_str());
+                        if let Some(reason) =
+                            super::done_guard::check_done_card(effective_headline, line, &all_items)
+                        {
+                            return Err(bad(reason));
+                        }
+                    }
                     item.landed = landed.to_string();
                 } else {
                     item.landed.clear();
@@ -4544,9 +4562,23 @@ pub fn handle_work_request(
             item.user_seen_at = None;
             item.waits.clear();
             // Its open asks stay the user's (`withdraw_open_asks`).
-            let words = item.now.clone();
+            let words = match incoming_note.as_deref().filter(|n| !n.trim().is_empty()) {
+                Some(note) if !item.now.is_empty() => format!("{} ({})", item.now, note.trim()),
+                Some(note) => note.trim().to_string(),
+                None => item.now.clone(),
+            };
             item.record("done", words, &now);
             super::coming_pages::settle_coming_pages_for_threads(db, key, &item.threads);
+            write_work_item(db, key, &item)?;
+            prune(db, key)?;
+            let mut out = answer(&item, threads, db, key);
+            if let Some(headline) = incoming_headline {
+                out["doneHeadline"] = json!(headline);
+            }
+            if let Some(note) = incoming_note {
+                out["doneNote"] = json!(note);
+            }
+            return Ok((out, true));
         }
         "drop" => {
             item.dropped_at = Some(now.clone());

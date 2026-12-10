@@ -130,6 +130,15 @@ pub(crate) struct SettledItem {
 /// pictures and anything that asks.
 /// SEE-ALSO: packages/gx-chat-core/src/extras/inbox_statuses.rs (its rows),
 /// server/src/ghostex_cli/needs_you.rs (`needs-you status`).
+/// A single primary action link on a status card footer (for example `Open PR #1532`).
+/// Additive: older clients ignore it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub(crate) struct StatusAction {
+    pub(crate) label: String,
+    pub(crate) url: String,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub(crate) struct StatusNote {
@@ -160,6 +169,18 @@ pub(crate) struct StatusNote {
     /// and Reference in chat point at it. Additive: an older gxserver drops it.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub(crate) item: String,
+    /// Plain-English availability badge (for example `"Ready after next rebuild"`, `"Live in your
+    /// app now"`), replacing raw `"Landed: main"` (Q1088). Additive: older clients ignore it.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub(crate) availability: String,
+    /// Collapsed technical details Markdown (PR/commit links, work item ref, internal `--note`),
+    /// shown behind a Details toggle (Q1089). Additive: older clients ignore it.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub(crate) details: String,
+    /// Optional single footer action link (for example `"Open PR #1532"`, Q1089). Additive: older
+    /// clients ignore it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) action: Option<StatusAction>,
 }
 
 impl StatusNote {
@@ -760,10 +781,22 @@ pub(crate) fn frame_value(record: &NeedsYouRecord) -> Value {
                 ("kind", &note.kind),
                 ("answer", &note.answer),
                 ("item", &note.item),
+                ("availability", &note.availability),
+                ("details", &note.details),
             ] {
                 if !words.is_empty() {
                     value[key] = json!(words);
                 }
+            }
+            if let Some(action) = note
+                .action
+                .as_ref()
+                .filter(|action| !action.label.trim().is_empty() && !action.url.trim().is_empty())
+            {
+                value["action"] = json!({
+                    "label": action.label,
+                    "url": action.url,
+                });
             }
             // This gxserver takes a suggestion's Do it and Reply (`op: "do" | "reply"`), so its
             // card offers them; an older one never says so and its card keeps Seen.
