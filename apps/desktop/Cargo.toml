@@ -208,7 +208,7 @@ objc2-io-surface = { version = "=0.3.2", default-features = false, features = ["
 # Windowless browser frames stay on the GPU: CEF's dmabufs are imported into GPUI's own wgpu
 # device (cef/shell/offscreen/gpu_frames/linux.rs). Already in the graph through gpui_platform.
 gpui_wgpu = { path = "../../.dependencies/zed/crates/gpui_wgpu" }
-x11rb = { version = "0.14", features = ["xinput", "shape"] }
+x11rb = { version = "0.14", features = ["xinput", "shape", "randr"] }
 oo7 = { version = "0.6", default-features = false, features = ["async-std", "native_crypto"] }
 # CDXC:Notifications 2026-11-28 WHY: emits the com.canonical.Unity.LauncherEntry Update D-Bus
 # signal for the Linux app icon unread badge (app_icon_badge.rs); zbus 5 is already in the graph

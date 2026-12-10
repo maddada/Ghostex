@@ -49,6 +49,7 @@ pub struct OffscreenView {
     cursor: Mutex<gpui::CursorStyle>,
     ime: Mutex<OffscreenImeState>,
     drag: Mutex<Option<OffscreenDrag>>,
+    rate: PageFrameRate,
 }
 
 impl OffscreenView {
@@ -65,6 +66,7 @@ impl OffscreenView {
             cursor: Mutex::new(gpui::CursorStyle::Arrow),
             ime: Mutex::default(),
             drag: Mutex::new(None),
+            rate: PageFrameRate::default(),
         })
     }
 
@@ -77,6 +79,11 @@ impl OffscreenView {
 
     pub fn frames(&self) -> &Arc<FrameSlot> {
         &self.frames
+    }
+
+    /// The page's frame rate (`frame_rate.rs`).
+    pub fn frame_rate(&self) -> &PageFrameRate {
+        &self.rate
     }
 
     /// The page's size in DIPs and the device scale it draws at.
@@ -257,6 +264,7 @@ wrap_render_handler! {
             // SAFETY: CEF hands a `width * height * 4` BGRA buffer that lives for this call.
             let source =
                 unsafe { std::slice::from_raw_parts(buffer, width as usize * height as usize * 4) };
+            self.view.rate.note_cef_paint(false);
             self.view
                 .frames
                 .push_cpu_paint(type_, dirty_rects, source, width as u32, height as u32);
@@ -270,6 +278,7 @@ wrap_render_handler! {
             info: Option<&AcceleratedPaintInfo>,
         ) {
             if let (Some(hook), Some(info)) = (accelerated_paint_hook(), info) {
+                self.view.rate.note_cef_paint(true);
                 hook(&self.view.frames, type_, dirty_rects, info);
             }
         }

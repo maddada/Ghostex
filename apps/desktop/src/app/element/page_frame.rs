@@ -396,6 +396,17 @@ pub(crate) fn paint_page_frame(
     let Some(target) = target else {
         return;
     };
+    target
+        .view
+        .frame_rate()
+        .note_gpui_paint(target.browser_id());
+    target.view.frame_rate().follow(
+        &target.browser,
+        cef::display_frame_rate(
+            page_refresh_interval(window, cx),
+            target.view.frames().latest_is_gpu(),
+        ),
+    );
     window.set_cursor_style(cursor, hitbox);
     window.handle_input(
         focus,
@@ -405,6 +416,26 @@ pub(crate) fn paint_page_frame(
         cx,
     );
     register_pointer(frame, target, bounds, hitbox, focus, hooks, window);
+}
+
+/// The time between refreshes of the display `window` is on. GPUI knows it on macOS, Windows and
+/// Wayland; its X11 backend does not (one X screen spans every monitor), so Linux asks XRandR.
+fn page_refresh_interval(window: &Window, cx: &App) -> Option<std::time::Duration> {
+    let interval = window.refresh_interval(cx);
+    #[cfg(target_os = "linux")]
+    let interval = interval.or_else(|| {
+        let handle = raw_window_handle::HasWindowHandle::window_handle(window).ok()?;
+        match handle.as_raw() {
+            raw_window_handle::RawWindowHandle::Xcb(handle) => {
+                cef::x11_window_refresh_interval(handle.window.get())
+            }
+            raw_window_handle::RawWindowHandle::Xlib(handle) => {
+                cef::x11_window_refresh_interval(handle.window as u32)
+            }
+            _ => None,
+        }
+    });
+    interval
 }
 
 fn paint_picture(

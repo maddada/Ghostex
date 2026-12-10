@@ -14,6 +14,7 @@
 //! With the setting off (the default), only the chat extension slots are windowless (they are new and work only that way, so extensions work either way) and draw CPU frames; every other page stays a windowed child view, as before.
 //! SEE-ALSO: cef/offscreen_slot_bridge.rs (a slot page's host object), docs/2026-12-09/chat-extensions/WINDOWLESS.md.
 
+mod frame_rate;
 mod frame_slot;
 pub(crate) mod gpu_frames;
 mod input;
@@ -21,6 +22,7 @@ mod key_routing;
 mod keys;
 mod render_handler;
 
+pub(crate) use frame_rate::*;
 pub(crate) use frame_slot::*;
 pub(crate) use input::*;
 pub(crate) use key_routing::*;
@@ -34,8 +36,6 @@ use crate::cef::offscreen_slot_bridge::{
 };
 use cef::{PaintElementType, Rect};
 
-/// The frame rate Chromium paints a windowless page at (a hidden page is only marked hidden).
-pub(crate) const OFFSCREEN_FRAME_RATE: c_int = 60;
 /// The profile slot pages use: the app UI's durable global context.
 const OFFSCREEN_PROFILE: &str = "session-chat";
 const OFFSCREEN_SCRIPT_URL: &str = "ghostex://gpui/offscreen-slot";

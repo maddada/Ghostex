@@ -243,6 +243,11 @@ impl FrameSlot {
 
     /// The frame to draw, when one came since the last take; `whole` asks for the whole CPU frame
     /// (the element lost what it uploaded before).
+    /// Whether the latest frame arrived as a shared texture (`frame_rate.rs`).
+    pub fn latest_is_gpu(&self) -> bool {
+        self.state().latest_is_gpu
+    }
+
     pub fn take(&self, whole: bool) -> Option<FrameUpdate> {
         let mut state = self.state();
         if !state.fresh && !whole {
