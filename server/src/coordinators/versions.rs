@@ -144,6 +144,11 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         instructions: "e6ad6401969600a6",
         changes: "- **Never use built-in subagent tools:** as a coordinator, never call your harness's built-in subagents (Claude Code's `Agent`/`Task`/`Workflow`, Codex's subagents, Antigravity's `invoke_subagent`/`define_subagent`/`run_workflow`/`swarm`, or any agent's built-in subagents or swarms). Start a Ghostex worker thread (`ghostex coordinator start-thread`) instead, even for small research, reviews, or quick checks, because worker threads integrate with the user's Inbox and work items (`W<n>`). Worker threads themselves keep their own subagents.",
     },
+    CoordinatorRelease {
+        version: "2.17",
+        instructions: "5066d6354fca925f",
+        changes: "- **Bare file paths link in `--detail`:** a bare absolute path such as `/absolute/path/report.html` in a `needs-you` `--detail` now links too, as in chat; `[Report](</path with spaces/report.html>)` still works for paths with spaces.",
+    },
 ];
 
 /// A `major.minor` coordinator version.
