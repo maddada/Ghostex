@@ -45,7 +45,47 @@ pub(super) fn create_gxserver_quick_terminal(payload: &Value, flags: &Flags) -> 
         }
     };
     inner.insert("title".to_string(), title);
-    create_gxserver_session(&Value::Object(inner), flags)
+    /*
+    CDXC:Cli 2026-12-11 WHY: `ghostex terminal` used to create only the session row: gxserver starts a terminal's zmx provider lazily, and nothing started it, so the CLI printed `ok: true` while no terminal opened, the command never ran, `read-text` said the session did not exist and the sidebar showed nothing (GitHub #1557). It starts the provider like `create-session --start`, with the command as its one-shot startup text, and fails when the provider does not come up running.
+    */
+    inner.insert("start".to_string(), Value::Bool(true));
+    let created = create_gxserver_session(&Value::Object(inner), flags)?;
+    require_started_quick_terminal(&created)?;
+    Ok(created)
+}
+
+fn require_started_quick_terminal(created: &Value) -> CliResult<()> {
+    let session_id = created
+        .pointer("/session/sessionId")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if session_id.is_empty() {
+        return Err(CliError::Other(
+            "Ghostex did not create the terminal.".to_string(),
+        ));
+    }
+    let provider_ok = created.pointer("/provider/ok") != Some(&Value::Bool(false));
+    // The provider's own state is `exists`, `missing` or `unknown`; only `exists` has a terminal.
+    let state = created
+        .pointer("/session/providerState/lifecycleState")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if provider_ok && state == "exists" {
+        return Ok(());
+    }
+    let reason = created
+        .pointer("/provider/error")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .unwrap_or_else(|| {
+            format!(
+                "its state is {}",
+                if state.is_empty() { "unknown" } else { state }
+            )
+        });
+    Err(CliError::Other(format!(
+        "Created terminal {session_id} but it did not start: {reason}."
+    )))
 }
 
 /// The project a create names and the session group the new session joins: `--group-id` may name
@@ -170,7 +210,7 @@ pub(super) fn create_gxserver_session(payload: &Value, flags: &Flags) -> CliResu
     }
     require_create_group(&project_id, group_id.as_deref(), flags)?;
     let input = string_or_empty(payload.get("input")).trim().to_string();
-    // CDXC:AgentLauncher 2026-11-03 WHY: `command` is the Terminal Action that `run-action` runs. It goes to the provider start as one-shot `startupText`, the way the desktop starts an Action's command in its command pane and on a remote project. It used to be stored as `launchSettings.startupCommand`, which nothing reads, so the session opened as a bare shell and the Action never ran. Kept out of the row, a later wake does not run it again. Without `start` (`ghostex terminal -- …`) nothing runs it, as before.
+    // CDXC:AgentLauncher 2026-11-03 WHY: `command` is the Terminal Action that `run-action` runs. It goes to the provider start as one-shot `startupText`, the way the desktop starts an Action's command in its command pane and on a remote project. It used to be stored as `launchSettings.startupCommand`, which nothing reads, so the session opened as a bare shell and the Action never ran. Kept out of the row, a later wake does not run it again. Without `start` nothing runs it (`ghostex terminal` always passes `start` since 2026-12-11).
     // SEE-ALSO: apps/desktop/src/app/helpers/remote/sidebar_hud.rs (`gpui_create_remote_command_terminal`), apps/desktop/src/app/helpers/project/attach_terminal.rs.
     let action_command = payload
         .get("command")

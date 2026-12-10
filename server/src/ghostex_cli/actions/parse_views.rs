@@ -136,7 +136,10 @@ pub(super) fn parse_quick_terminal(rest: &[String], flags: &Flags) -> Value {
     };
     let mut map = Map::new();
     if !command_rest.is_empty() {
-        map.insert("command".to_string(), Value::String(command_rest.join(" ")));
+        map.insert(
+            "command".to_string(),
+            Value::String(quick_terminal_command_line(command_rest)),
+        );
     }
     set_or_remove(
         &mut map,
@@ -149,6 +152,41 @@ pub(super) fn parse_quick_terminal(rest: &[String], flags: &Flags) -> Value {
         flag_json(flags, "title").or_else(|| flag_json(flags, "name")),
     );
     Value::Object(map)
+}
+
+/// The line `ghostex terminal -- <command>` types into its new shell.
+///
+/// CDXC:Cli 2026-12-11 WHY: The words after `--` arrive already split by the caller's shell, so joining them with spaces lost their quoting: `-- zsh -c 'echo hello; sleep 60'` ran `zsh -c echo hello; sleep 60` (GitHub #1557). Several words are quoted one by one so the shell rebuilds the same argv; a single word is typed as written, so `-- "npm run dev && open ."` keeps its shell syntax.
+fn quick_terminal_command_line(words: &[String]) -> String {
+    if let [only] = words {
+        return only.clone();
+    }
+    words
+        .iter()
+        .map(|word| quick_terminal_quote_word(word))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[cfg(not(windows))]
+fn quick_terminal_quote_word(word: &str) -> String {
+    crate::ghostex_cli::rpc::shell_quote(word)
+}
+
+/// Native Windows terminals run PowerShell, which reads `'…'` with doubled quotes, not `'\''`.
+#[cfg(windows)]
+fn quick_terminal_quote_word(word: &str) -> String {
+    let plain = !word.is_empty()
+        && word.chars().all(|c| {
+            c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '/' | '\\' | ':' | '=')
+        });
+    if plain {
+        return word.to_string();
+    }
+    format!(
+        "'{}'",
+        crate::platform::shell::powershell_single_quoted_content(word)
+    )
 }
 
 pub(super) fn parse_open_path_target(value: &Value, wait: bool) -> Value {
