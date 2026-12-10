@@ -80,6 +80,8 @@ pub struct CatchUpState {
     pub order: Vec<(String, String, String, String, bool)>,
     /// Asks snoozed or marked Not needed from the card's bar, with which (`snoozed`, `dismissed`).
     pub settled: Vec<(String, String)>,
+    /// The list's Done section is open (`showRead`), showing what was gone through.
+    pub show_read: bool,
 }
 
 fn text<'a>(value: &'a Value, key: &str) -> &'a str {
@@ -226,7 +228,9 @@ pub fn value(
         "statusesSplit": run.statuses.len(),
     });
     out["queue"] = json!(queue(run, &now, statuses));
-    out["list"] = json!(list(run, &now));
+    let list = list(run, &now);
+    out["listView"] = list_view(run, &list);
+    out["list"] = json!(list);
     out["queueMore"] =
         json!((now.statuses_left.len() + now.asks_left.len()).saturating_sub(QUEUE_SHOWN));
     // Statuses first, unless the reader went to the asks (Go to the asks, or a jump to an ask):
@@ -479,6 +483,47 @@ fn list(run: &CatchUpState, now: &Now) -> Vec<Value> {
         .collect()
 }
 
+/// CDXC:Coordinators 2026-12-10 DECISION:
+/// The user found the list crowded (two lines a row) and disliked that answered items stayed in
+/// it, not dimmed; from eight looks they picked B + D + F (Q1179: grouped by thread, slim
+/// one-line cards, done items sink to the bottom) with read items hidden behind a toggle (Q1180).
+/// So the list is the items still to go through, grouped under their thread's name in the order
+/// a thread first comes, and a folded Done section at the bottom with everything gone through
+/// (read, answered, kept for later, snoozed, not needed), shown faded once opened.
+fn list_view(run: &CatchUpState, list: &[Value]) -> Value {
+    let mut groups: Vec<(String, Vec<Value>)> = Vec::new();
+    let mut done = Vec::new();
+    for item in list {
+        if !matches!(text(item, "state"), "current" | "left") {
+            done.push(item.clone());
+            continue;
+        }
+        let thread = text(item, "thread").to_string();
+        match groups.iter_mut().find(|(name, _)| *name == thread) {
+            Some((_, items)) => items.push(item.clone()),
+            None => groups.push((thread, vec![item.clone()])),
+        }
+    }
+    json!({
+        "groups": groups
+            .into_iter()
+            .map(|(thread, items)| json!({ "thread": thread, "items": items }))
+            .collect::<Vec<_>>(),
+        "done": if done.is_empty() {
+            Value::Null
+        } else {
+            json!({
+                "label": "Done",
+                "count": done.len(),
+                "shown": run.show_read,
+                "toggle": if run.show_read { "Hide" } else { "Show" },
+                "command": { "type": "inboxCatchUp", "op": "showRead" },
+                "items": if run.show_read { json!(done) } else { json!([]) },
+            })
+        },
+    })
+}
+
 fn chips(counts: &[(usize, &str)]) -> Value {
     json!(counts
         .iter()
@@ -488,7 +533,7 @@ fn chips(counts: &[(usize, &str)]) -> Value {
 }
 
 /// `inboxCatchUp {op}`: `start`, `read`, `later`, `undo`, `asks` (Go to the asks), `askLater {key}`,
-/// `opened {key}` (a renderer opened that ask), `jump {id}` (a card in the strip: a status's page
+/// `opened {key}` (a renderer opened that ask), `showRead` (fold or open the list's Done section), `jump {id}` (a card in the strip: a status's page
 /// id or an ask's key comes next) and `close`.
 pub fn handle(
     state: &mut ChatState,
@@ -577,6 +622,10 @@ pub fn handle(
     match op.as_str() {
         "close" => state.extras.panels.inbox_catch_up = CatchUpState::default(),
         "asks" => state.extras.panels.inbox_catch_up.asks_started = true,
+        "showRead" => {
+            let run = &mut state.extras.panels.inbox_catch_up;
+            run.show_read = !run.show_read;
+        }
         "read" | "later" => {
             let dock = super::work_cards::dock(state, context);
             let rows: Vec<Value> = dock["rows"].as_array().cloned().unwrap_or_default();
