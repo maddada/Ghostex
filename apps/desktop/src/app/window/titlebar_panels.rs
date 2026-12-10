@@ -555,6 +555,13 @@ fn fit_popup_window_to_menu(menu: AnyElement) -> AnyElement {
     menu
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum NotificationListRow {
+    OfflineNotice,
+    Heading { title: &'static str, spaced: bool },
+    Item { item_index: usize, spaced: bool },
+}
+
 pub(crate) enum GpuiTitlebarReadingPanelState {
     Resources {
         /// Clean RAM just copied its prompt; the button reads "Copied" until
@@ -570,6 +577,10 @@ pub(crate) enum GpuiTitlebarReadingPanelState {
         feed: crate::notification_feed::GpuiNotificationFeedState,
         /// The hovered row's key (`GpuiNotificationFeedItem::key`), unique across computers.
         hovered_id: Option<String>,
+        /// Virtualized list state for the notification cards, headings, and offline notice.
+        list_state: gpui::ListState,
+        /// Flattened row descriptors rendered on demand by `list_state`.
+        rows: Vec<NotificationListRow>,
     },
 }
 

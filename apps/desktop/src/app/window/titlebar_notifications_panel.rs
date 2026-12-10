@@ -28,17 +28,95 @@ const NOTIFICATION_PANEL_CLEAR_ICON: &str = "files-view/l-list-x-2.svg";
 const NOTIFICATION_COMPUTER_ICON_SIZE: f32 = 12.0;
 
 impl GpuiTitlebarReadingPanel {
+    fn build_notification_list_rows(
+        feed: &GpuiNotificationFeedState,
+    ) -> Vec<super::titlebar_panels::NotificationListRow> {
+        use super::titlebar_panels::NotificationListRow;
+        let unread_indices: Vec<usize> = feed
+            .items
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| !item.read)
+            .map(|(index, _)| index)
+            .collect();
+        let read_indices: Vec<usize> = feed
+            .items
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| item.read)
+            .map(|(index, _)| index)
+            .collect();
+        if unread_indices.is_empty() && read_indices.is_empty() {
+            return Vec::new();
+        }
+        let mut rows = Vec::with_capacity(feed.items.len() + 3);
+        if feed.offline_notice.is_some() {
+            rows.push(NotificationListRow::OfflineNotice);
+        }
+        let has_unread = !unread_indices.is_empty();
+        if has_unread {
+            rows.push(NotificationListRow::Heading {
+                title: "UNREAD",
+                spaced: false,
+            });
+            for (pos, item_index) in unread_indices.into_iter().enumerate() {
+                rows.push(NotificationListRow::Item {
+                    item_index,
+                    spaced: pos > 0,
+                });
+            }
+        }
+        if !read_indices.is_empty() {
+            rows.push(NotificationListRow::Heading {
+                title: "READ",
+                spaced: has_unread,
+            });
+            for (pos, item_index) in read_indices.into_iter().enumerate() {
+                rows.push(NotificationListRow::Item {
+                    item_index,
+                    spaced: pos > 0,
+                });
+            }
+        }
+        rows
+    }
+
+    fn sync_notification_rows(&mut self, preserve_scroll: bool) {
+        let GpuiTitlebarReadingPanelState::Notifications {
+            feed,
+            list_state,
+            rows,
+            ..
+        } = &mut self.state
+        else {
+            return;
+        };
+        let old_len = rows.len();
+        let next_rows = Self::build_notification_list_rows(feed);
+        let new_len = next_rows.len();
+        *rows = next_rows;
+        if !preserve_scroll || old_len == 0 || new_len == 0 {
+            list_state.reset(new_len);
+        } else {
+            list_state.splice(0..old_len, new_len);
+        }
+    }
+
     pub(crate) fn notifications(
         main_app: gpui::WeakEntity<GhostexGpuiApp>,
         feed: GpuiNotificationFeedState,
         _cx: &mut gpui::Context<Self>,
     ) -> Self {
+        let rows = Self::build_notification_list_rows(&feed);
+        let list_state = gpui::ListState::new(rows.len(), gpui::ListAlignment::Top, px(240.0));
         Self {
             main_app,
             scroll_handle: ScrollHandle::new(),
             state: GpuiTitlebarReadingPanelState::Notifications {
                 feed,
                 hovered_id: None,
+                list_state,
+                rows,
             },
         }
     }
@@ -58,6 +136,7 @@ impl GpuiTitlebarReadingPanel {
             return;
         }
         *feed = next_feed;
+        self.sync_notification_rows(true);
         cx.notify();
     }
 
@@ -148,6 +227,7 @@ impl GpuiTitlebarReadingPanel {
         if let GpuiTitlebarReadingPanelState::Notifications { hovered_id, .. } = &mut self.state {
             *hovered_id = next_hovered_id;
         }
+        self.sync_notification_rows(true);
         if let Some(row) = row {
             self.send_notification_feed_command("dismiss", Some(row), cx);
         }
@@ -167,6 +247,7 @@ impl GpuiTitlebarReadingPanel {
         let Some((machine, device_id)) = target else {
             return;
         };
+        self.sync_notification_rows(true);
         cx.notify();
         let _ = self.main_app.update_in(cx, move |app, _main_window, cx| {
             app.gx_store_remove_notification_device(machine, device_id, cx);
@@ -207,6 +288,7 @@ impl GpuiTitlebarReadingPanel {
         {
             *hovered_id = next_hovered_id;
         }
+        self.sync_notification_rows(true);
         self.send_notification_feed_command(action, Some(row), cx);
         cx.notify();
     }
@@ -222,6 +304,7 @@ impl GpuiTitlebarReadingPanel {
             }
             feed.recount_from_items();
         }
+        self.sync_notification_rows(true);
         self.send_notification_feed_command("markAllRead", None, cx);
         cx.notify();
     }
@@ -237,6 +320,7 @@ impl GpuiTitlebarReadingPanel {
             feed.items.retain(|item| item.awaiting_approval);
             feed.recount_from_items();
         }
+        self.sync_notification_rows(false);
         self.send_notification_feed_command("clearAll", None, cx);
         let _ = self.main_app.update(cx, |app, cx| {
             app.clear_gpui_titlebar_popup_from_window(GpuiTitlebarPopupKind::Notifications, cx);
@@ -262,61 +346,91 @@ impl GpuiTitlebarReadingPanel {
         }
     }
 
+    fn render_notification_list_row(
+        &self,
+        row_index: usize,
+        cx: &mut gpui::Context<Self>,
+    ) -> AnyElement {
+        use super::titlebar_panels::NotificationListRow;
+        let GpuiTitlebarReadingPanelState::Notifications {
+            feed,
+            hovered_id,
+            rows,
+            ..
+        } = &self.state
+        else {
+            return div().into_any_element();
+        };
+        let Some(row) = rows.get(row_index) else {
+            return div().into_any_element();
+        };
+        match *row {
+            NotificationListRow::OfflineNotice => match feed.offline_notice.as_deref() {
+                Some(notice) => div()
+                    .w_full()
+                    .px(px(10.0))
+                    .pb(px(8.0))
+                    .child(Self::render_notifications_offline_notice(notice))
+                    .into_any_element(),
+                None => div().into_any_element(),
+            },
+            NotificationListRow::Heading { title, spaced } => div()
+                .w_full()
+                .px(px(10.0))
+                .when(spaced, |this| this.pt(px(10.0)))
+                .child(Self::render_notifications_section_heading(title))
+                .into_any_element(),
+            NotificationListRow::Item { item_index, spaced } => match feed.items.get(item_index) {
+                Some(item) => div()
+                    .w_full()
+                    .px(px(10.0))
+                    .when(spaced, |this| this.pt(px(7.0)))
+                    .child(self.render_notification_row(
+                        item_index,
+                        item,
+                        hovered_id.as_deref() == Some(item.key().as_str()),
+                        cx,
+                    ))
+                    .into_any_element(),
+                None => div().into_any_element(),
+            },
+        }
+    }
+
     pub(super) fn render_notifications(
         &self,
         _window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
-        let GpuiTitlebarReadingPanelState::Notifications { feed, hovered_id } = &self.state else {
+        let GpuiTitlebarReadingPanelState::Notifications {
+            feed,
+            list_state,
+            rows,
+            ..
+        } = &self.state
+        else {
             unreachable!();
         };
-        let mut render_group = |read: bool| {
-            feed.items
-                .iter()
-                .enumerate()
-                .filter(|(_, item)| item.read == read)
-                .map(|(index, item)| {
-                    self.render_notification_row(
-                        index,
-                        item,
-                        hovered_id.as_deref() == Some(item.key().as_str()),
-                        cx,
-                    )
-                })
-                .collect::<Vec<_>>()
-        };
-        let unread_rows = render_group(false);
-        let read_rows = render_group(true);
-        let has_unread = !unread_rows.is_empty();
-        let has_read = !read_rows.is_empty();
-        let offline_notice = feed
-            .offline_notice
-            .as_deref()
-            .map(Self::render_notifications_offline_notice);
-        let mut body = v_flex().w_full().p(px(10.0)).pt(px(8.0));
-        if has_unread {
-            body = body
-                .child(Self::render_notifications_section_heading("UNREAD"))
-                .child(v_flex().w_full().gap(px(7.0)).children(unread_rows));
-        }
-        if has_read {
-            body = body
-                .when(has_unread, |this| this.mt(px(10.0)))
-                .child(Self::render_notifications_section_heading("READ"))
-                .child(v_flex().w_full().gap(px(7.0)).children(read_rows));
-        }
+        let is_empty = rows.is_empty();
+        let offline_notice = is_empty
+            .then(|| {
+                feed.offline_notice
+                    .as_deref()
+                    .map(Self::render_notifications_offline_notice)
+            })
+            .flatten();
         v_flex()
             .relative()
             .size_full()
             .overflow_hidden()
             .child(self.render_notifications_header(feed, cx))
             .child(
-                div()
+                v_flex()
                     .relative()
                     .w_full()
                     .min_h_0()
                     .flex_1()
-                    .child(if !has_unread && !has_read {
+                    .child(if is_empty {
                         v_flex()
                             .size_full()
                             .when_some(offline_notice, |this, notice| {
@@ -331,27 +445,25 @@ impl GpuiTitlebarReadingPanel {
                             )
                             .into_any_element()
                     } else {
-                        div()
-                            .id("ghostex-gpui-titlebar-notifications-scroll-area")
-                            .size_full()
-                            .overflow_y_scroll()
-                            .track_scroll(&self.scroll_handle)
-                            .child(
-                                v_flex()
-                                    .w_full()
-                                    .when_some(offline_notice, |this, notice| {
-                                        this.child(
-                                            div().w_full().px(px(10.0)).pt(px(8.0)).child(notice),
-                                        )
-                                    })
-                                    .child(body),
-                            )
-                            .into_any_element()
+                        gpui::list(
+                            list_state.clone(),
+                            cx.processor(|this, row_index, _window, cx| {
+                                this.render_notification_list_row(row_index, cx)
+                            }),
+                        )
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .pt(px(8.0))
+                        .pb(px(10.0))
+                        .into_any_element()
                     })
-                    .child(
-                        Scrollbar::vertical(&self.scroll_handle)
-                            .thickness(px(TITLEBAR_DROPDOWN_SCROLLBAR_WIDTH)),
-                    ),
+                    .when(!is_empty, |this| {
+                        this.child(
+                            Scrollbar::vertical(list_state)
+                                .thickness(px(TITLEBAR_DROPDOWN_SCROLLBAR_WIDTH)),
+                        )
+                    }),
             )
             .into_any_element()
     }

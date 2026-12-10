@@ -676,6 +676,10 @@ pub(crate) struct NativeChatView {
     pub(super) composer_host: Option<Entity<super::composer_host::ComposerHost>>,
     /// The transcript scrollbar's own view so fade/hover frames never notify `NativeChatView`.
     pub(super) scrollbar_host: Entity<super::scrollbar::TranscriptScrollbarHost>,
+    /// The docked Work panel's own view so scrolling it never notifies `NativeChatView`.
+    pub(super) board_dock_host: Entity<super::coordinator_board::CoordinatorBoardDockHost>,
+    /// The docked Session Details panel's own view so scrolling it never notifies `NativeChatView`.
+    pub(super) session_details_dock_host: Entity<super::session_details::SessionDetailsDockHost>,
     /// The loading hold and the fade that ends it (transcript_reveal.rs).
     pub(super) transcript_reveal: super::transcript_reveal::TranscriptReveal,
     /// The composer tween's bottom inset for the row list, computed once per chat render.
@@ -810,6 +814,14 @@ impl NativeChatView {
         let scrollbar_host = cx.new({
             let chat = chat.clone();
             move |_| super::scrollbar::TranscriptScrollbarHost::new(chat)
+        });
+        let board_dock_host = cx.new({
+            let chat = chat.clone();
+            move |_| super::coordinator_board::CoordinatorBoardDockHost::new(chat)
+        });
+        let session_details_dock_host = cx.new({
+            let chat = chat.clone();
+            move |_| super::session_details::SessionDetailsDockHost::new(chat)
         });
         let indicator_overlay =
             std::rc::Rc::new(super::indicator_overlay::IndicatorOverlay::default());
@@ -1108,6 +1120,8 @@ impl NativeChatView {
             transcript_host: None,
             composer_host: None,
             scrollbar_host,
+            board_dock_host,
+            session_details_dock_host,
             transcript_reveal: Default::default(),
             transcript_inset: 0.0,
             current_transcript_inset: Default::default(),

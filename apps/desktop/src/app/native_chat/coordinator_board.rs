@@ -31,8 +31,9 @@ use super::{
 use crate::app::native_chat::cursor::ChatCursor as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, ScrollHandle,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px, rgb, svg,
+    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    ScrollHandle, StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div, px, rgb,
+    svg,
 };
 use gpui_component::ElementExt as _;
 use serde_json::{Value, json};
@@ -2680,7 +2681,9 @@ impl NativeChatView {
                                     // The chat's render is cached: lay the card out again.
                                     let chat = chat.clone();
                                     cx.defer(move |cx| {
-                                        let _ = chat.update(cx, |_, cx| cx.notify());
+                                        let _ = chat.update(cx, |chat, cx| {
+                                            chat.notify_board_dock(cx);
+                                        });
                                     });
                                 }
                             },
@@ -3452,14 +3455,14 @@ impl NativeChatView {
     pub(super) fn render_coordinator_board_dock(
         &mut self,
         p: &ChatAppearance,
-        cx: &mut Context<Self>,
+        _cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let frame = self.board.motion.frame();
         self.board.dock_drawn_width = 0.0;
         if !self.board.docked && frame.extent <= 0.0 {
             return None;
         }
-        let board = self.board_value()?.clone();
+        self.board_value()?;
         let s = p.scale;
         self.board.dock_drawn_width = if frame.animating {
             frame.extent.max(0.0)
@@ -3467,12 +3470,37 @@ impl NativeChatView {
             BOARD_WIDTH * s
         };
         let column = div()
-            .id("chat-coordinator-board-dock")
-            .role(gpui::Role::Group)
-            .aria_label(self.board_title())
             .flex_shrink_0()
             .w(px(BOARD_WIDTH * s))
             .h_full()
+            .min_h_0()
+            .child(gpui::AnyView::from(self.board_dock_host.clone()))
+            .into_any_element();
+        Some(if frame.animating {
+            crate::app::panel_motion::clip_panel_horizontally(frame, true, column)
+                .into_any_element()
+        } else {
+            column
+        })
+    }
+
+    fn render_coordinator_board_dock_body(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let frame = self.board.motion.frame();
+        if !self.board.docked && frame.extent <= 0.0 {
+            return div().into_any_element();
+        }
+        let Some(board) = self.board_value().cloned() else {
+            return div().into_any_element();
+        };
+        let p = ChatAppearance::current(&self.snapshot).on_window_glass(
+            crate::app::helpers::window_glass_active_for(self.main_window),
+        );
+        let s = p.scale;
+        div()
+            .id("chat-coordinator-board-dock")
+            .role(gpui::Role::Group)
+            .aria_label(self.board_title())
+            .size_full()
             .min_h_0()
             .flex()
             .flex_col()
@@ -3486,7 +3514,7 @@ impl NativeChatView {
                     .flex_shrink_0()
                     .px(px(10.0 * s))
                     .pt(px(8.0 * s))
-                    .children(self.board_header(&board, BoardPlace::Docked, p, cx)),
+                    .children(self.board_header(&board, BoardPlace::Docked, &p, cx)),
             )
             .child(
                 div()
@@ -3502,17 +3530,11 @@ impl NativeChatView {
                         &board,
                         BoardPlace::Docked,
                         &self.board.scroll,
-                        p,
+                        &p,
                         cx,
                     )),
             )
-            .into_any_element();
-        Some(if frame.animating {
-            crate::app::panel_motion::clip_panel_horizontally(frame, true, column)
-                .into_any_element()
-        } else {
-            column
-        })
+            .into_any_element()
     }
 
     /// The floating card's content height, capped at most of the pane; its list scrolls.
@@ -4322,6 +4344,17 @@ impl NativeChatView {
         (rows, more_label, not_shown)
     }
 
+    /// Repaints the docked board column without notifying `NativeChatView` (and thus without
+    /// re-rendering `TranscriptHost`) when the board is docked; falls back to `cx.notify()` for
+    /// floating/columns views that observe `NativeChatView`.
+    fn notify_board_dock(&mut self, cx: &mut Context<Self>) {
+        if self.board.docked {
+            gpui::App::notify(cx, self.board_dock_host.entity_id());
+        } else {
+            cx.notify();
+        }
+    }
+
     /// Folds or unfolds a Work Items section immediately on the UI thread and dispatches
     /// `toggleCoordinatorBoardGroup` to `gx-chat-core` in the background.
     fn toggle_optimistic_board_group(&mut self, id: &str, core_open: bool, cx: &mut Context<Self>) {
@@ -4343,7 +4376,7 @@ impl NativeChatView {
             json!({"type": "toggleCoordinatorBoardGroup", "group": id}),
             cx,
         );
-        cx.notify();
+        self.notify_board_dock(cx);
     }
 
     /// Expands or collapses a Work Items section's "N more" / "Show fewer" immediately on the UI
@@ -4370,6 +4403,28 @@ impl NativeChatView {
             }
         }
         self.invoke(json!({"type": "coordinatorBoardMore", "group": id}), cx);
-        cx.notify();
+        self.notify_board_dock(cx);
+    }
+}
+
+/// Separate view for the docked Work/Board column so wheel-scrolling its list or
+/// toggling local dock state repaints only the board column and never invalidates
+/// `NativeChatView` or re-renders `TranscriptHost`.
+pub(crate) struct CoordinatorBoardDockHost {
+    chat: WeakEntity<NativeChatView>,
+}
+
+impl CoordinatorBoardDockHost {
+    pub(crate) fn new(chat: WeakEntity<NativeChatView>) -> Self {
+        Self { chat }
+    }
+}
+
+impl Render for CoordinatorBoardDockHost {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        match self.chat.upgrade() {
+            Some(chat) => chat.update(cx, |chat, cx| chat.render_coordinator_board_dock_body(cx)),
+            None => div().into_any_element(),
+        }
     }
 }

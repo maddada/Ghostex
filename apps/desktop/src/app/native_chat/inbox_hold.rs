@@ -88,7 +88,7 @@ impl NativeChatView {
             rows: inbox_hold::held_keys(&self.live_inbox_rows()),
             statuses: inbox_hold::held_keys(&self.live_inbox_statuses()),
         });
-        cx.notify();
+        self.notify_composer(cx);
     }
 
     /// The pill's click: shows the waiting rows and holds again from there.

@@ -1087,7 +1087,7 @@ impl NativeChatView {
                                     if !this.expanded.remove(DOCK_ALL_ROWS) {
                                         this.expanded.insert(DOCK_ALL_ROWS.to_string());
                                     }
-                                    cx.notify();
+                                    this.notify_composer(cx);
                                 })),
                         ),
                 );
@@ -1191,10 +1191,11 @@ impl NativeChatView {
                             let inner = (bounds.size.width.as_f32() - 2.0) / s;
                             if (width.get() - inner).abs() > 0.5 {
                                 width.set(inner);
-                                // The chat's render is cached: tell it to lay the rows out again.
+                                // The dock lives inside `ComposerHost`: notify only the composer
+                                // so `TranscriptHost` stays cached.
                                 let chat = chat.clone();
                                 cx.defer(move |cx| {
-                                    let _ = chat.update(cx, |_, cx| cx.notify());
+                                    let _ = chat.update(cx, |chat, cx| chat.notify_composer(cx));
                                 });
                             }
                         },
@@ -1302,7 +1303,7 @@ impl NativeChatView {
                 if !this.expanded.remove(DOCK_SNOOZED_ROWS) {
                     this.expanded.insert(DOCK_SNOOZED_ROWS.to_string());
                 }
-                cx.notify();
+                this.notify_composer(cx);
             }));
         let mut out = vec![line.into_any_element()];
         if open || motion.is_some() {
@@ -1395,7 +1396,7 @@ impl NativeChatView {
                 if !was_open {
                     this.expanded.insert(DOCK_RECENT_ROWS.to_string());
                 }
-                cx.notify();
+                this.notify_composer(cx);
             }));
         let mut out = vec![line.into_any_element()];
         if open || motion.is_some() {
@@ -1777,12 +1778,15 @@ impl NativeChatView {
                                 style.bg(chip_active_bg).border_color(chip_hover_border)
                             })
                             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                                let prev = this.board.dock_count_hovered;
                                 if *hovered {
                                     this.board.dock_count_hovered = Some(group);
                                 } else if this.board.dock_count_hovered == Some(group) {
                                     this.board.dock_count_hovered = None;
                                 }
-                                cx.notify();
+                                if this.board.dock_count_hovered != prev {
+                                    this.notify_composer(cx);
+                                }
                             }))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
@@ -2010,7 +2014,7 @@ impl NativeChatView {
                     if hidden_in_core {
                         this.set_optimistic_dock_hidden(false, cx);
                     } else {
-                        cx.notify();
+                        this.notify_composer(cx);
                     }
                 }));
         }
