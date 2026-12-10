@@ -4,12 +4,17 @@
 //!
 //! CDXC:Onboarding 2026-12-10 DECISION:
 //! User, on the reference flow page (Step 2, keep): the reference's "Customize the look" screen comes back as the second screen, in Ghostex's own settings: `sidebarTheme` system / plain-light / dark-2, `windowGlass` opaque / frosted, `windowLayout` framedWorkArea / floatingSidebar, and the built-in themes of Settings > Themes. Every pick saves at once, so the app behind setup changes as you pick. Supersedes the 2026-12-09 "No theme picker in onboarding" and the "Change how Ghostex looks?" popup after setup (app/onboarding_wrap_up.rs), which is gone.
+//!
+//! CDXC:Onboarding 2026-12-10 DECISION:
+//! User: "in onboarding allow disabling the art work and if we do that then show the previews without the art work". An Artwork switch (Show, Hide) sits beside the other picks. Hidden, an art theme is drawn and applied with its own Glass background (Window: Glass) or Solid one (Window: Solid) instead of its artwork, the same backgrounds Settings > Themes offers, and with no artwork in either appearance (`windowArt`, `windowArtLight`: Default carries its own Light artwork, which its Glass or Solid background leaves alone); themes without artwork keep their backgrounds. Hiding with no theme picked here sets both to none, and Show puts back what was there.
 use super::super::native_modal_kit::words::tr_text;
 use super::super::native_modal_kit::{
     ModalSegmentedItem, PressExt as _, bind_press, css_mix, hsla, modal_segmented_control,
     ui_focus_ring_inset,
 };
-use super::super::settings_modal::tabs::theme::mini_window::{gallery_theme_values, theme_preview};
+use super::super::settings_modal::tabs::theme::mini_window::{
+    gallery_theme_values_with, theme_preview,
+};
 use super::super::settings_modal::tabs::theme::prompt_gallery::{
     GalleryTheme, artwork_thumbnail_bytes, gallery_themes,
 };
@@ -18,7 +23,7 @@ use gpui::{
     AnyElement, Context, FontWeight, Image, ImageFormat, InteractiveElement as _, IntoElement,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
 };
-use serde_json::Value;
+use serde_json::{Map, Value};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -39,6 +44,10 @@ const LAYOUTS: [(&str, &str); 2] = [
     ("Framed", "framedWorkArea"),
     ("Floating sidebar", "floatingSidebar"),
 ];
+/// The Artwork switch is the screen's own, not a setting: `pick_look` turns it into theme changes.
+const ARTWORK_SWITCH: &str = "onboardingArtwork";
+const ARTWORK: [(&str, &str); 2] = [("Show", "show"), ("Hide", "hide")];
+const ART_KEYS: [&str; 2] = ["windowArt", "windowArtLight"];
 
 #[derive(Default)]
 pub(crate) struct LookState {
@@ -46,17 +55,106 @@ pub(crate) struct LookState {
     picked_theme: Option<String>,
     /// Artwork thumbnails, decoded once.
     pictures: HashMap<String, Arc<Image>>,
+    /// The Artwork switch set to Hide on this screen (None: not touched, so it shows what the
+    /// settings say).
+    artwork_hidden: Option<bool>,
+    /// `windowArt` / `windowArtLight` before Hide set them to none with no theme picked, for Show.
+    artwork_before_hide: Option<Map<String, Value>>,
 }
 
 impl GpuiOnboardingWindow {
     fn pick_look(&mut self, key: &'static str, value: &'static str, cx: &mut Context<Self>) {
+        if key == ARTWORK_SWITCH {
+            self.set_artwork_hidden(value == "hide", cx);
+            return;
+        }
         self.update_one(key, Value::String(value.to_string()), cx);
     }
 
-    fn pick_theme(&mut self, id: String, cx: &mut Context<Self>) {
-        self.look.picked_theme = Some(id.clone());
-        self.send(OnboardingCommand::ApplyTheme(id), cx);
+    /// Whether the Artwork switch says Hide: what it was set to here, otherwise whether the
+    /// current appearance shows no artwork.
+    fn artwork_hidden(&self) -> bool {
+        self.look.artwork_hidden.unwrap_or_else(|| {
+            let art = if self.settings.sidebar_theme == "plain-light" {
+                &self.settings.window_art_light
+            } else {
+                &self.settings.window_art
+            };
+            art == "none"
+        })
+    }
+
+    fn set_artwork_hidden(&mut self, hidden: bool, cx: &mut Context<Self>) {
+        if self.artwork_hidden() == hidden {
+            return;
+        }
+        self.look.artwork_hidden = Some(hidden);
+        if self.look.picked_theme.is_some() {
+            self.apply_picked_theme(cx);
+        } else if hidden {
+            let before: Map<String, Value> = [
+                ("windowArt", &self.settings.window_art),
+                ("windowArtLight", &self.settings.window_art_light),
+            ]
+            .into_iter()
+            .map(|(key, value)| (key.to_string(), Value::String(value.clone())))
+            .collect();
+            self.look.artwork_before_hide = Some(before);
+            let none = self.look_artwork_overrides();
+            self.send(OnboardingCommand::SetArtwork(none), cx);
+        } else if let Some(before) = self.look.artwork_before_hide.take() {
+            self.send(OnboardingCommand::SetArtwork(before), cx);
+        }
         cx.notify();
+    }
+
+    /// What the Artwork switch adds over a theme: with Hide, no artwork in either appearance
+    /// (Default's own Light artwork included, which its Glass or Solid background leaves alone).
+    fn look_artwork_overrides(&self) -> Map<String, Value> {
+        if !self.artwork_hidden() {
+            return Map::new();
+        }
+        ART_KEYS
+            .iter()
+            .map(|key| (key.to_string(), Value::String("none".into())))
+            .collect()
+    }
+
+    /// The background `theme` is drawn and applied with: its own, or without artwork when the
+    /// Artwork switch says Hide.
+    fn look_background(&self, theme: &GalleryTheme) -> Option<String> {
+        if self.artwork_hidden() {
+            theme.background_without_artwork(self.settings.window_glass != "opaque")
+        } else {
+            theme.default_background.clone()
+        }
+    }
+
+    fn pick_theme(&mut self, id: String, cx: &mut Context<Self>) {
+        self.look.picked_theme = Some(id);
+        // A theme picked now carries the switch's choice, so Show later puts its artwork back.
+        self.look.artwork_before_hide = None;
+        self.apply_picked_theme(cx);
+        cx.notify();
+    }
+
+    fn apply_picked_theme(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.look.picked_theme.clone() else {
+            return;
+        };
+        let Some(theme) = gallery_themes().into_iter().find(|theme| theme.id == id) else {
+            return;
+        };
+        let background = self.look_background(&theme);
+        let overrides = self.look_artwork_overrides();
+        self.send(
+            OnboardingCommand::ApplyTheme {
+                id,
+                background,
+                overrides,
+            },
+            cx,
+        );
     }
 
     /// The themes the row shows: in Light or Dark only that mode's, in Auto the first ones.
@@ -130,6 +228,11 @@ impl GpuiOnboardingWindow {
         let scheme = self.settings.sidebar_theme.clone();
         let glass = self.settings.window_glass.clone();
         let layout = self.settings.window_layout.clone();
+        let artwork = if self.artwork_hidden() {
+            "hide"
+        } else {
+            "show"
+        };
         let controls = div()
             .w_full()
             .flex()
@@ -157,6 +260,14 @@ impl GpuiOnboardingWindow {
                 &LAYOUTS,
                 &layout,
                 cx,
+            ))
+            .child(self.segment_row(
+                "onboarding-look-artwork",
+                "Artwork",
+                ARTWORK_SWITCH,
+                &ARTWORK,
+                artwork,
+                cx,
             ));
         let ring = p.focus_border;
         let tiles: Vec<AnyElement> = self
@@ -169,7 +280,12 @@ impl GpuiOnboardingWindow {
                     .as_deref()
                     .or(self.settings.applied_theme.as_deref());
                 let picked = current == Some(theme.id.as_str());
-                let values = gallery_theme_values(&theme);
+                let background = self.look_background(&theme);
+                let values = gallery_theme_values_with(
+                    &theme,
+                    background.as_deref(),
+                    &self.look_artwork_overrides(),
+                );
                 let pictures = &mut self.look.pictures;
                 let mut artwork = |id: &str| -> Option<Arc<Image>> {
                     if let Some(picture) = pictures.get(id) {

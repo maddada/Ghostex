@@ -106,8 +106,17 @@ pub(crate) enum OnboardingCommand {
     /// `completeFirstLaunchSetup`, then open `FinishTarget` (and Add Project when the app has no
     /// project yet), and queue what setup asked for.
     Finish(FinishTarget, AfterSetup),
-    /// Applies a built-in theme of Settings > Themes (`/api/theme`), the way its tile does.
-    ApplyTheme(String),
+    /// Applies a built-in theme of Settings > Themes (`/api/theme`), the way its tile does, with
+    /// `background` (one of its backgrounds; None: the one it starts with) and `overrides` (the
+    /// look screen's Artwork switch) over its changes.
+    ApplyTheme {
+        id: String,
+        background: Option<String>,
+        overrides: Map<String, Value>,
+    },
+    /// Sets `windowArt` / `windowArtLight` to these values (the look screen's Artwork switch when
+    /// no theme was picked there).
+    SetArtwork(Map<String, Value>),
     /// Asks the host for the state of macOS's permissions (`receive_mac_permissions`).
     ReadMacPermissions,
     /// Grant… on one permission row: macOS's own request where it has one, then its Privacy

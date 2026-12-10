@@ -55,11 +55,30 @@ impl GalleryTheme {
     /// Everything applying it with the background it starts with changes. A light theme's own
     /// changes switch the app to Light; a dark theme leaves that to the caller.
     pub(crate) fn apply_changes(&self) -> Map<String, Value> {
+        self.apply_changes_with(self.default_background.as_deref())
+    }
+
+    /// Everything applying it with `background` (one of `backgrounds`) changes.
+    pub(crate) fn apply_changes_with(&self, background: Option<&str>) -> Map<String, Value> {
         let mut changes = self.changes.clone();
-        if let Some(background) = &self.default_background {
+        if let Some(background) = background {
             changes.extend(self.background_patch(background));
         }
         changes
+    }
+
+    /// The background it starts with when artwork is off: an art theme's Glass (`transparent`,
+    /// when `glass`) or Solid instead of its artwork; any other theme keeps its own.
+    pub(crate) fn background_without_artwork(&self, glass: bool) -> Option<String> {
+        if self.default_background.as_deref() != Some("art") {
+            return self.default_background.clone();
+        }
+        let wanted = if glass { "transparent" } else { "solid" };
+        self.backgrounds
+            .iter()
+            .find(|background| background.as_str() == wanted)
+            .cloned()
+            .or_else(|| self.default_background.clone())
     }
 }
 
@@ -353,4 +372,43 @@ pub(super) fn picture_preview(picture: Arc<Image>, busy: bool) -> AnyElement {
                 .object_fit(ObjectFit::Cover),
         )
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The onboarding's Artwork switch (look_step.rs): hidden, every art theme falls back to its
+    /// own Glass or Solid background, which paints no artwork, and other themes keep theirs.
+    #[test]
+    fn background_without_artwork_drops_only_artwork() {
+        let themes = gallery_themes();
+        assert!(
+            themes
+                .iter()
+                .any(|theme| theme.default_background.as_deref() == Some("art"))
+        );
+        for theme in themes {
+            for (glass, wanted) in [(true, "transparent"), (false, "solid")] {
+                let background = theme.background_without_artwork(glass);
+                if theme.default_background.as_deref() == Some("art") {
+                    assert_eq!(background.as_deref(), Some(wanted), "{}", theme.id);
+                    let changes = theme.apply_changes_with(background.as_deref());
+                    let art_key = if theme.dark {
+                        "windowArt"
+                    } else {
+                        "windowArtLight"
+                    };
+                    assert_eq!(
+                        changes.get(art_key),
+                        Some(&Value::String("none".into())),
+                        "{}",
+                        theme.id
+                    );
+                } else {
+                    assert_eq!(background, theme.default_background, "{}", theme.id);
+                }
+            }
+        }
+    }
 }

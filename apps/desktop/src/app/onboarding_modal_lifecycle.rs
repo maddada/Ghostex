@@ -414,7 +414,14 @@ impl GhostexGpuiApp {
                 })
                 .detach();
             }
-            OnboardingCommand::ApplyTheme(id) => self.apply_onboarding_theme(id, cx),
+            OnboardingCommand::ApplyTheme {
+                id,
+                background,
+                overrides,
+            } => self.apply_onboarding_theme(id, background, overrides, cx),
+            OnboardingCommand::SetArtwork(changes) => {
+                self.set_onboarding_theme_changes(changes, cx)
+            }
             OnboardingCommand::ReadMacPermissions => self.read_onboarding_mac_permissions(cx),
             OnboardingCommand::GrantMacPermission(permission) => {
                 self.grant_onboarding_mac_permission(permission, cx)

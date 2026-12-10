@@ -383,7 +383,14 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                     });
                 });
             }
-            OnboardingCommand::ApplyTheme(id) => eprintln!("applyTheme {id}"),
+            OnboardingCommand::ApplyTheme {
+                id,
+                background,
+                overrides,
+            } => {
+                eprintln!("applyTheme {id} {background:?} {overrides:?}")
+            }
+            OnboardingCommand::SetArtwork(changes) => eprintln!("setArtwork {changes:?}"),
             OnboardingCommand::ReadMacPermissions => {}
             OnboardingCommand::GrantMacPermission(permission) => {
                 eprintln!("grant {permission:?}");

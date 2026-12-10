@@ -150,19 +150,41 @@ impl GhostexGpuiApp {
         let _ = (permission, cx);
     }
 
-    /// A built-in theme of Settings > Themes, applied the way its tile applies it.
-    pub(crate) fn apply_onboarding_theme(&mut self, id: String, cx: &mut gpui::Context<Self>) {
+    /// A built-in theme of Settings > Themes, applied the way its tile applies it, with
+    /// `background` (one of its backgrounds; None: the one it starts with) and `overrides` over
+    /// what it changes (the look screen's Artwork switch).
+    pub(crate) fn apply_onboarding_theme(
+        &mut self,
+        id: String,
+        background: Option<String>,
+        overrides: serde_json::Map<String, serde_json::Value>,
+        cx: &mut gpui::Context<Self>,
+    ) {
         let Some(theme) = gallery_themes().into_iter().find(|theme| theme.id == id) else {
             return;
         };
+        let background = background
+            .filter(|background| theme.backgrounds.contains(background))
+            .or_else(|| theme.default_background.clone());
         let snapshot = shared_settings::shared_sidebar_settings_snapshot();
         let mut changes = ghostex_settings_catalog::setups::setup_changes(
-            &theme.apply_changes(),
+            &theme.apply_changes_with(background.as_deref()),
             !theme.dark,
             snapshot.object(),
         );
         // The colour scheme stays what the look screen's own switch says.
         changes.remove("sidebarTheme");
+        changes.extend(overrides);
+        self.set_onboarding_theme_changes(changes, cx);
+    }
+
+    /// `/api/theme` `set` with `changes` for the onboarding's look screen (a failure shows as its
+    /// toast).
+    pub(crate) fn set_onboarding_theme_changes(
+        &mut self,
+        changes: serde_json::Map<String, serde_json::Value>,
+        cx: &mut gpui::Context<Self>,
+    ) {
         let request = cx.background_executor().spawn(async move {
             gpui_gxserver_rpc_result(
                 "/api/theme",

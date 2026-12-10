@@ -117,12 +117,23 @@ fn mini_colours(values: &SettingsValues, dark: bool, backdrop_shows: bool) -> Mi
 /// The gallery writes every value as text (`ghostex theme set`); each is read back as the type of
 /// its catalog default, and `dark.<role>`/`light.<role>` go into `themeRoles`.
 pub(crate) fn gallery_theme_values(theme: &GalleryTheme) -> SettingsValues {
+    gallery_theme_values_with(theme, theme.default_background.as_deref(), &Map::new())
+}
+
+/// `gallery_theme_values` with `background` (one of the theme's `backgrounds`) instead of the one
+/// it starts with, and `overrides` (setting keys) over what it changes.
+pub(crate) fn gallery_theme_values_with(
+    theme: &GalleryTheme,
+    background: Option<&str>,
+    overrides: &Map<String, Value>,
+) -> SettingsValues {
     use super::super::super::catalog::settings_catalog;
-    let changes = ghostex_settings_catalog::setups::setup_changes(
-        &theme.apply_changes(),
+    let mut changes = ghostex_settings_catalog::setups::setup_changes(
+        &theme.apply_changes_with(background),
         !theme.dark,
         &Map::new(),
     );
+    changes.extend(overrides.clone());
     let mut map = Map::new();
     let mut roles = Map::new();
     for (key, value) in changes {

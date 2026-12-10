@@ -237,11 +237,22 @@ pub(crate) struct OnboardingSettings {
     /// The built-in theme the saved colours are (`applied_theme`, as Settings > Themes marks it),
     /// so the Look screen highlights it when it opens.
     pub(crate) applied_theme: Option<String>,
+    /// The artwork behind the window in Dark and in Light (`windowArt`, `windowArtLight`; `none`
+    /// shows none), for the look screen's Artwork switch.
+    pub(crate) window_art: String,
+    pub(crate) window_art_light: String,
 }
 
 impl OnboardingSettings {
     pub(crate) fn from_object(object: &Map<String, Value>) -> Self {
         let text = |key: &str| object.get(key).and_then(Value::as_str).map(str::trim);
+        // A setting the file does not name is its catalog default.
+        let art = |key: &str| {
+            text(key)
+                .or_else(|| ghostex_settings_catalog::default_value(key).and_then(|v| v.as_str()))
+                .unwrap_or("none")
+                .to_string()
+        };
         Self {
             agent_session_mode: object
                 .get("agentSessionMode")
@@ -267,6 +278,8 @@ impl OnboardingSettings {
             window_glass: text("windowGlass").unwrap_or("frosted").to_string(),
             window_layout: text("windowLayout").unwrap_or("framedWorkArea").to_string(),
             applied_theme: applied_theme_id(object),
+            window_art: art("windowArt"),
+            window_art_light: art("windowArtLight"),
         }
     }
 
@@ -295,6 +308,8 @@ impl OnboardingSettings {
             ("sidebarTheme", &mut self.sidebar_theme),
             ("windowGlass", &mut self.window_glass),
             ("windowLayout", &mut self.window_layout),
+            ("windowArt", &mut self.window_art),
+            ("windowArtLight", &mut self.window_art_light),
         ] {
             if let Some(value) = patch.get(key).and_then(Value::as_str) {
                 *field = value.to_string();
