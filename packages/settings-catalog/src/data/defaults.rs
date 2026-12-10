@@ -731,6 +731,10 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // every page window after it and synced to all the user's computers; the user decision is on
     // `keep_open` in apps/desktop/src/app/window/visual_page_modal.rs.
     ("chatPageKeepOpen", J::Bool(false)),
+    // CDXC:SessionChat 2026-12-10 SEE-ALSO: the last Live page zoom (Chromium zoom level, 0 is
+    // 100%), applied to every Live page opened after it; the user decision is on `page_zoom_level`
+    // in apps/desktop/src/app/window/visual_page_modal.rs.
+    ("chatPageZoomLevel", J::Num(0.0)),
     // CDXC:SessionChat 2026-11-26 SEE-ALSO: the Inbox reply arrow opens the reply form unless set to Reply in the chat; the user decision is on `open_row_reply` in apps/desktop/src/app/native_chat/row_reply.rs.
     ("chatInboxReplyArrow", J::Str("form")),
     // CDXC:SessionChat 2026-11-07 SEE-ALSO: the chat look settings (Message layout, Your messages, Status line in the chat) are opt-in; Agent work and Tool call cards are retired (`migrate_retired_chat_looks` in lib.rs), all Default; the user decisions are in packages/gx-chat-core/src/transcript/chat_look.rs.

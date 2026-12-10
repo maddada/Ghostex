@@ -394,6 +394,8 @@ impl CefBrowser {
 
     pub fn reset_zoom(&self) {}
 
+    pub fn set_zoom_level(&self, _level: f64) {}
+
     pub fn toggle_dev_tools(&self) {}
 
     pub fn dev_tools_docked(&self) -> bool {

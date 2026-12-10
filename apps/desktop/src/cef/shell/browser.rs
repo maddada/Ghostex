@@ -932,6 +932,14 @@ impl CefBrowser {
         host.zoom(ZoomCommand::OUT);
     }
 
+    pub fn set_zoom_level(&self, level: f64) {
+        let browser = self.browser.borrow();
+        let Some(host) = browser.host() else {
+            return;
+        };
+        host.set_zoom_level(level);
+    }
+
     pub fn reset_zoom(&self) {
         let browser = self.browser.borrow();
         let Some(host) = browser.host() else {

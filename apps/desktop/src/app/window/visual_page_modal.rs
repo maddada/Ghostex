@@ -115,6 +115,9 @@ pub(crate) enum VisualPageModalCommand {
     /// The Keep open pin was turned on or off: the app saves it for every page window after this
     /// one (`chatPageKeepOpen`, `keep_open`).
     KeepOpen { on: bool },
+    /// The page was zoomed: the app saves the level for every page window after this one
+    /// (`chatPageZoomLevel`, `page_zoom_level`).
+    Zoomed { level: f64 },
     /// What its pill shows while it is hidden changed: whether a question is unanswered and how
     /// many are answered (`source.rs`), or the page's own title arrived for a page opened without
     /// one.
@@ -614,6 +617,7 @@ impl GpuiVisualPageModalWindow {
                                 this.reveal_page(cx);
                                 cx.notify();
                             }
+                            this.apply_remembered_zoom(cx);
                             this.send_question_step_keys(cx);
                             // The ⋯ menu shows Dark and Light only for a page that can switch.
                             this.read_page_theme(cx);
@@ -918,11 +922,40 @@ impl GpuiVisualPageModalWindow {
         }
     }
 
+    /// Puts the page at the last zoom any Live page was left at (`page_zoom_level`).
+    fn apply_remembered_zoom(&mut self, cx: &mut Context<Self>) {
+        let level = page_zoom_level();
+        if let Some(surface) = &self.surface {
+            surface.update(cx, |surface, _| {
+                if (surface.zoom_level() - level).abs() > f64::EPSILON {
+                    surface.set_zoom_level(level);
+                }
+            });
+        }
+    }
+
     /// Zooms the page (the Zoom In, Zoom Out and Reset Zoom hotkeys); the glass follows the new
     /// zoom on its next check (`glass.rs`).
     fn zoom_page(&mut self, zoom: impl FnOnce(&mut CefSurface), cx: &mut Context<Self>) {
         if let Some(surface) = &self.surface {
             surface.update(cx, |surface, _| zoom(surface));
+            // Read back on the next turn: CEF applies the zoom asynchronously.
+            let surface = surface.downgrade();
+            cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(150))
+                    .await;
+                let Some(level) = surface
+                    .read_with(cx, |surface, _| surface.zoom_level())
+                    .ok()
+                else {
+                    return;
+                };
+                let _ = this.update(cx, |this, cx| {
+                    (this.host)(VisualPageModalCommand::Zoomed { level }, cx);
+                });
+            })
+            .detach();
             cx.notify();
         }
     }
@@ -1422,6 +1455,20 @@ fn keep_open() -> bool {
         .get("chatPageKeepOpen")
         .and_then(serde_json::Value::as_bool)
         .unwrap_or(false)
+}
+
+/// The zoom the last Live page was left at, Settings' `chatPageZoomLevel` (Chromium zoom level,
+/// 0 is 100%).
+///
+/// CDXC:SessionChat 2026-12-10 DECISION:
+/// GitHub issue #1531 (Live page zoom): the user picked "remember the last zoom and apply it to every Live page opened". Every page window opens at the zoom the last one was left at, across pages, projects and computers' hosts (Chromium's own per-address zoom would differ by page address). Kept on this computer only, like the window's size; Cmd+0 / Ctrl+0 puts it back to 100% for the pages after it too.
+fn page_zoom_level() -> f64 {
+    shared_settings::shared_sidebar_settings_snapshot()
+        .object()
+        .get("chatPageZoomLevel")
+        .and_then(serde_json::Value::as_f64)
+        .filter(|level| level.is_finite())
+        .unwrap_or(0.0)
 }
 
 #[cfg(test)]

@@ -373,6 +373,10 @@ impl CefSurface {
         self.browser.zoom_out();
     }
 
+    pub(crate) fn set_zoom_level(&mut self, level: f64) {
+        self.browser.set_zoom_level(level);
+    }
+
     pub(crate) fn reset_zoom(&mut self) {
         self.browser.reset_zoom();
     }

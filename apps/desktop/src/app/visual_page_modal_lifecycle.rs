@@ -501,6 +501,18 @@ impl GhostexGpuiApp {
             );
             return;
         }
+        // The page's zoom, applied to every page window after this one
+        // (CDXC:SessionChat 2026-12-10 DECISION on `page_zoom_level` in window/visual_page_modal.rs).
+        if let VisualPageModalCommand::Zoomed { level } = command {
+            self.handle_gpui_app_modal_update_settings_patch_message(
+                &serde_json::json!({
+                    "patch": { "chatPageZoomLevel": level },
+                    "source": "visualPage:zoom",
+                }),
+                cx,
+            );
+            return;
+        }
         // A page put aside while its answers were on their way closes itself once they are sent,
         // which takes its pill away too (CDXC:SessionChat 2026-11-11 in visual_page_hidden.rs).
         if matches!(command, VisualPageModalCommand::Close)
@@ -515,6 +527,7 @@ impl GhostexGpuiApp {
         let url = match command {
             VisualPageModalCommand::TabChanged
             | VisualPageModalCommand::KeepOpen { .. }
+            | VisualPageModalCommand::Zoomed { .. }
             | VisualPageModalCommand::PictureStalePage { .. } => return,
             VisualPageModalCommand::Hide => {
                 self.hide_visual_page_modal(cx);

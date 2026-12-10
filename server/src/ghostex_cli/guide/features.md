@@ -3376,7 +3376,8 @@ form is answered once you have typed an answer for each of its questions.
 Quoted lines and a tag followed by other words ("Q12 what does it mean?")
 answer nothing. When you answer a question some other way, by doing what it
 asked, the agent withdraws it so it stops counting as open. Settings: `chatPageOpenTarget` (`popup`,
-`files` or `system-browser`), `chatPageKeepOpen` (the popup's Keep open pin) and
+`files` or `system-browser`), `chatPageKeepOpen` (the popup's Keep open pin), `chatPageZoomLevel` (the zoom every
+popup opens at: the last one you set with Cmd/Ctrl + = - 0 on the keyboard) and
 (in the page's Power User Flags) `chatSendOnPick`, which makes picking an answer send a
 card that asks a single choice question right away, without Send answers
 (off by default; cards with several questions, multiple choice, Other or text
