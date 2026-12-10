@@ -100,8 +100,8 @@ pub fn initialize(cx: &gpui::App) -> Result<()> {
         persist_session_cookies: 1,
         log_severity: cef::LogSeverity::DISABLE,
         remote_debugging_port: remote_debugging_port(),
-        // Chat extension slots are windowless browsers (shell/offscreen/, CDXC:Extensions
-        // 2026-12-09 there); every other page is still a windowed child view.
+        // Chat extension slots are windowless browsers, and with Windowless web views on every
+        // page is (CDXC:CefRuntime 2026-12-09 DECISION in shell/offscreen/mod.rs).
         windowless_rendering_enabled: 1,
         ..Default::default()
     };
@@ -514,9 +514,11 @@ wrap_focus_handler! {
 
     impl FocusHandler {
         fn on_got_focus(&self, browser: Option<&mut cef::Browser>) {
+            // A windowless page takes focus only from the element GPUI focused.
             let native_view = browser
                 .and_then(|browser| browser.host())
-                .map(|host| platform::native_view_ptr(host.window_handle()));
+                .map(|host| host_view_key(&host))
+                .filter(|view| !is_windowless_view_key(*view));
             if let Some(native_view) = native_view {
                 receive_native_page_focus(native_view);
             }
@@ -556,14 +558,24 @@ wrap_focus_handler! {
             let (native_view, browser_id) = browser
                 .map(|browser| {
                     (
-                        browser
-                            .host()
-                            .map(|host| platform::native_view_ptr(host.window_handle())),
+                        browser.host().map(|host| host_view_key(&host)),
                         Some(browser.identifier()),
                     )
                 })
                 .unwrap_or((None, None));
             let hidden = native_view.is_some_and(cef_native_view_is_hidden);
+            /*
+            CDXC:FocusRouting 2026-12-09 WHY:
+            A windowless page owns no native view, so the rules below cannot apply to it. Its element knows: a page takes Chromium's focus only while the element drawing it has GPUI's keyboard focus (`note_windowless_page_focus`, set by a click in the page or an explicit `CefBrowser::focus`), so a hidden or background page's own `focus()` calls never pull the keyboard away from a terminal or the chat.
+            */
+            if let (Some(view), Some(browser_id)) = (native_view, browser_id)
+                && is_windowless_view_key(view)
+            {
+                // A navigation's focus is taken only by the page the user has in front (the
+                // registry), so a page loaded by its URL keeps the keyboard it had.
+                let cancel = hidden || !windowless_page_has_focus(browser_id);
+                return cancel as c_int;
+            }
             let responder_outside = native_view
                 .is_some_and(|native_view| !platform::native_view_owns_first_responder(native_view));
             /*
@@ -633,9 +645,27 @@ wrap_keyboard_handler! {
     pub(crate) struct GhostexGpuiSurfaceKeyboardHandler {
         zoom_enabled: bool,
         page_metadata_handler: Option<BrowserPageMetadataHandler>,
+        // A windowless page: GPUI forwards its keys, and the ones it does not take go back to
+        // GPUI's key bindings (offscreen/key_routing.rs).
+        windowless: bool,
     }
 
     impl KeyboardHandler {
+        fn on_key_event(
+            &self,
+            browser: Option<&mut cef::Browser>,
+            event: Option<&KeyEvent>,
+            _os_event: SurfaceKeyOsEvent<'_>,
+        ) -> c_int {
+            if self.windowless
+                && let (Some(browser), Some(event)) = (browser, event)
+                && event.type_ == KeyEventType::RAWKEYDOWN
+            {
+                page_key_unhandled(browser.identifier(), event.windows_key_code);
+            }
+            0
+        }
+
         fn on_pre_key_event(
             &self,
             browser: Option<&mut cef::Browser>,
@@ -750,8 +780,26 @@ wrap_keyboard_handler! {
                     return 1;
                 }
             }
+            // A windowless page on macOS has no AppKit responder to zoom it (CDXC:Hotkeys
+            // 2026-07-14 in native_view.rs), so Cmd+= / Cmd+- / Cmd+0 zoom it here.
             #[cfg(target_os = "macos")]
-            let _ = (browser, self.zoom_enabled);
+            if self.windowless
+                && event.type_ == KeyEventType::RAWKEYDOWN
+                && self.zoom_enabled
+                && modifiers & command != 0
+                && modifiers & (alt | control) == 0
+            {
+                let zoom = match event.windows_key_code {
+                    0xBB => ZoomCommand::IN,
+                    0xBD => ZoomCommand::OUT,
+                    0x30 => ZoomCommand::RESET,
+                    _ => return 0,
+                };
+                if let Some(host) = browser.and_then(|browser| browser.host()) {
+                    host.zoom(zoom);
+                    return 1;
+                }
+            }
             0
         }
     }
@@ -760,9 +808,14 @@ wrap_keyboard_handler! {
 pub(crate) fn surface_keyboard_handler(
     zoom_enabled: bool,
     page_metadata_handler: Option<BrowserPageMetadataHandler>,
+    windowless: bool,
 ) -> Option<KeyboardHandler> {
-    (page_metadata_handler.is_some() || (cfg!(not(target_os = "macos")) && zoom_enabled))
-        .then(|| GhostexGpuiSurfaceKeyboardHandler::new(zoom_enabled, page_metadata_handler))
+    (windowless
+        || page_metadata_handler.is_some()
+        || (cfg!(not(target_os = "macos")) && zoom_enabled))
+        .then(|| {
+            GhostexGpuiSurfaceKeyboardHandler::new(zoom_enabled, page_metadata_handler, windowless)
+        })
 }
 pub(crate) fn cef_normalized_origin(value: &str) -> Option<String> {
     // Mirrors macOS `GhostexCEFNormalizedOrigin`: lowercased scheme://host with

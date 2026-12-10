@@ -3,7 +3,7 @@
 // modules can still reach them). See docs/2026-08-22/repo-restructure/SPLITS.md C1.
 
 use crate::*;
-use gpui::{CursorStyle, MouseMoveEvent, SharedString};
+use gpui::{Corners, CursorStyle, KeyUpEvent, MouseMoveEvent, SharedString};
 
 #[path = "cef_surface_site_prompt.rs"]
 mod site_prompt;
@@ -11,6 +11,11 @@ pub(crate) use site_prompt::{SitePromptContent, SitePromptIcon, cef_surface_for_
 
 #[path = "cef_surface_picture.rs"]
 mod picture;
+
+use super::page_frame::{
+    PageFrame, PageFrameHooks, PageTarget, SharedPageFrame, page_file_drops, page_key_up,
+    page_pinch, paint_page_frame,
+};
 
 /// What a page's script posted through its bridge (`CefSurface::install_page_bridge`), while
 /// this is kept. Dropping it stops listening.
@@ -70,6 +75,15 @@ pub(crate) struct CefSurface {
     dev_tools_drag: Option<(f32, f32)>,
     /// The width of the pane's row DevTools shares, from the last paint.
     dev_tools_row_width: Rc<std::cell::Cell<f32>>,
+    /// A windowless page (Windowless web views on): its picture and pointer (page_frame.rs), and
+    /// DevTools' beside it.
+    frame: SharedPageFrame,
+    dev_tools_frame: SharedPageFrame,
+    dev_tools_focus: FocusHandle,
+    /// Runs on every press in a windowless page (`on_page_pointer_down`).
+    page_pointer_down: std::cell::RefCell<Option<Rc<dyn Fn()>>>,
+    /// Redraws a windowless page's surface when the page has a new frame.
+    _frame_wake: Option<gpui::Task<()>>,
 }
 
 impl CefSurface {
@@ -172,8 +186,35 @@ impl CefSurface {
         cx: &mut gpui::Context<Self>,
     ) -> Self {
         browser.set_visible(visible);
+        let windowless = browser.is_windowless();
+        // A windowless page paints on CEF's thread; each new frame (or cursor) redraws this
+        // surface.
+        let frame = PageFrame::shared();
+        let frame_wake = windowless.then(|| {
+            let (wake, mut woken) = futures::channel::mpsc::unbounded::<()>();
+            browser.set_frame_waker(Arc::new(move || {
+                let _ = wake.unbounded_send(());
+            }));
+            frame.borrow_mut().set_target(Some(PageTarget::new(
+                browser.cef_browser(),
+                browser.offscreen_view().clone(),
+            )));
+            cx.spawn(async move |surface, cx| {
+                use futures::StreamExt as _;
+                while woken.next().await.is_some() {
+                    if !crate::app::element::page_frame::retry_while_app_borrowed(
+                        cx.background_executor().clone(),
+                        || surface.update(cx, |_, cx| cx.notify()).is_ok(),
+                    )
+                    .await
+                    {
+                        break;
+                    }
+                }
+            })
+        });
         #[cfg(target_os = "linux")]
-        {
+        if !windowless {
             // CDXC:FocusRouting 2026-09-19 WHY:
             // Native Chromium clicks bypass GPUI's mouse listeners; mirror their focus into the existing handle so the address bar blurs.
             // Subscribe to actual pointer presses rather than CEF focus notifications, which can recursively fire during programmatic handoffs.
@@ -262,6 +303,11 @@ impl CefSurface {
             dev_tools_fraction: crate::cef::DEFAULT_DEVTOOLS_FRACTION,
             dev_tools_drag: None,
             dev_tools_row_width: Rc::new(std::cell::Cell::new(0.0)),
+            frame,
+            dev_tools_frame: PageFrame::shared(),
+            dev_tools_focus: cx.focus_handle().tab_stop(false),
+            page_pointer_down: std::cell::RefCell::new(None),
+            _frame_wake: frame_wake,
         }
     }
 
@@ -315,12 +361,17 @@ impl CefSurface {
         }
     }
 
-    /// The top-left corner of the page's view in the window, once a paint has placed it.
-    /// Runs `handler` on every real press in the page, which GPUI never sees (macOS only).
+    /// Runs `handler` on every real press in the page: a windowed page's presses GPUI never sees
+    /// (macOS only), or every press in a windowless page.
     pub(crate) fn on_page_pointer_down(&self, handler: Rc<dyn Fn()>) {
-        self.browser.on_native_page_pointer_down(handler);
+        if self.browser.is_windowless() {
+            *self.page_pointer_down.borrow_mut() = Some(handler);
+        } else {
+            self.browser.on_native_page_pointer_down(handler);
+        }
     }
 
+    /// The top-left corner of the page's view in the window, once a paint has placed it.
     pub(crate) fn view_origin(&self) -> Option<Point<Pixels>> {
         self.browser.view_origin()
     }
@@ -405,6 +456,55 @@ impl CefSurface {
         cx.notify();
     }
 
+    /// Windowless DevTools beside a windowless page: its own page frame, focus and keys.
+    fn render_windowless_dev_tools(&self, view: Entity<Self>, width: gpui::Length) -> AnyElement {
+        let browser = self.browser.clone();
+        let frame = self.dev_tools_frame.clone();
+        frame.borrow_mut().set_target(
+            browser
+                .dev_tools_page()
+                .map(|(page, offscreen)| PageTarget::new(page, offscreen)),
+        );
+        let focus_handle = self.dev_tools_focus.clone();
+        let up = frame.clone();
+        div()
+            .id(SharedString::from(format!("{}-devtools", self.id)))
+            .key_context(CEF_KEY_CONTEXT)
+            .track_focus(&focus_handle)
+            .on_key_up(move |event: &KeyUpEvent, _, _| page_key_up(&up, event))
+            .flex_none()
+            .h_full()
+            .w(width)
+            .bg(self.background)
+            .child(
+                canvas(
+                    move |bounds, window, cx| {
+                        if view.read(cx).visible {
+                            browser.place_dev_tools(bounds, window.scale_factor());
+                        }
+                        window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal)
+                    },
+                    move |bounds, hitbox, window, cx| {
+                        let corners =
+                            super::work_area_frame::work_area_frame_corner_radii(bounds, window)
+                                .unwrap_or_default();
+                        paint_page_frame(
+                            &frame,
+                            bounds,
+                            &hitbox,
+                            corners,
+                            &focus_handle,
+                            PageFrameHooks::default(),
+                            window,
+                            cx,
+                        );
+                    },
+                )
+                .size_full(),
+            )
+            .into_any_element()
+    }
+
     /// The page with DevTools beside it, a divider between them that drags to resize.
     fn render_docked_dev_tools(
         &self,
@@ -454,7 +554,9 @@ impl CefSurface {
                     cx.notify();
                 }),
             );
-        let dev_tools = {
+        let dev_tools = if self.browser.is_windowless() {
+            self.render_windowless_dev_tools(view.clone(), width)
+        } else {
             let view = view.clone();
             let browser = self.browser.clone();
             let focus_handle = self.focus_handle.clone();
@@ -491,6 +593,7 @@ impl CefSurface {
                     )
                     .size_full(),
                 )
+                .into_any_element()
         };
         div()
             .relative()
@@ -698,7 +801,11 @@ impl CefSurface {
             self.hidden_since = Some(std::time::Instant::now());
         }
         self.visible = visible;
-        if visible && self.show_when_placed && !self.browser.is_shown() {
+        if visible
+            && self.show_when_placed
+            && !self.browser.is_windowless()
+            && !self.browser.is_shown()
+        {
             if self.pending_show.get().is_none() {
                 self.pending_show.set(Some(false));
             }
@@ -834,11 +941,18 @@ impl Render for CefSurface {
         let id = self.id.clone();
         let site_prompt_row = self.render_site_prompt_row(window, cx);
         let dev_tools_docked = self.browser.dev_tools_docked();
+        let windowless = self.browser.is_windowless();
+        let up = self.frame.clone();
 
         let page = div()
             .id(id)
             .key_context(CEF_KEY_CONTEXT)
             .track_focus(&focus_handle)
+            // A windowless page's key downs reach it before Ghostex's shortcuts
+            // (app/element/page_keys.rs); its key ups go from here.
+            .when(windowless, |page| {
+                page.on_key_up(move |event: &KeyUpEvent, _, _| page_key_up(&up, event))
+            })
             // Beside DevTools the page takes what DevTools and the divider leave.
             .when(dev_tools_docked, |page| page.h_full().flex_1().min_w_0())
             .when(!dev_tools_docked && site_prompt_row.is_none(), |page| {
@@ -854,31 +968,44 @@ impl Render for CefSurface {
             } else {
                 self.background
             })
-            .child({
-                let view = view.clone();
-                canvas(
-                    move |bounds, window, cx| {
-                        view.update(cx, |surface, _| {
-                            if surface.visible {
-                                place_browser_view(&surface.browser, bounds, window);
-                            } else {
-                                surface.browser.set_visible(false);
-                            }
-                        })
-                    },
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .size_full()
+            .when(!windowless, |page| {
+                page.child({
+                    let view = view.clone();
+                    canvas(
+                        move |bounds, window, cx| {
+                            view.update(cx, |surface, _| {
+                                if surface.visible {
+                                    place_browser_view(&surface.browser, bounds, window);
+                                } else {
+                                    surface.browser.set_visible(false);
+                                }
+                            })
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .size_full()
+                })
             })
             .child(CefElement::new(
                 browser,
                 view,
                 focus_handle,
+                self.frame.clone(),
                 self.id.clone(),
                 window,
                 cx,
             ));
+        let page = if windowless {
+            let page = page_file_drops(page, &self.frame);
+            if self.browser.pinch_zoom() {
+                page_pinch(page, &self.frame)
+            } else {
+                page
+            }
+        } else {
+            page
+        };
         let page = if dev_tools_docked {
             self.render_docked_dev_tools(page, site_prompt_row.is_some(), cx)
         } else {
@@ -971,10 +1098,14 @@ fn place_dev_tools_view(
     }
 }
 
+/// A page in the window: a windowed page's native view placed at the element's bounds, or a
+/// windowless page's frames drawn inside them with the input GPUI sees handed to it
+/// (app/element/page_frame.rs).
 pub(crate) struct CefElement {
     browser: Rc<CefBrowser>,
     focus_handle: FocusHandle,
     parent: Entity<CefSurface>,
+    frame: SharedPageFrame,
     surface_id: String,
 }
 
@@ -983,6 +1114,7 @@ impl CefElement {
         browser: Rc<CefBrowser>,
         parent: Entity<CefSurface>,
         focus_handle: FocusHandle,
+        frame: SharedPageFrame,
         surface_id: String,
         _window: &mut Window,
         _cx: &mut App,
@@ -991,8 +1123,84 @@ impl CefElement {
             browser,
             focus_handle,
             parent,
+            frame,
             surface_id,
         }
+    }
+}
+
+impl CefElement {
+    /// Draws a windowless page's frames and hands it the pointer (`paint` with Windowless web views
+    /// on).
+    fn paint_windowless(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        hitbox: &Hitbox,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        // CDXC:AppModal 2026-09-15 WHY: App-modal windows have their own corners; the work area card's would round Settings a second time.
+        // Elsewhere the page takes the work area card's inner corners where it meets them
+        // (element/work_area_frame.rs).
+        let corners = if self.surface_id == APP_MODAL_HOST_ID {
+            Corners::default()
+        } else {
+            super::work_area_frame::work_area_frame_corner_radii(bounds, window).unwrap_or_default()
+        };
+        self.frame
+            .borrow_mut()
+            .set_held(!self.browser.frames_shown());
+        /*
+        CDXC:Browser 2026-12-09 WHY:
+        While an agent resizes a page the user can see (CDXC:Browser 2026-12-09 DECISION in cef/shell/agent_page_size.rs), a windowless page keeps showing its last frame at its own size and tells the relay it is off screen, so the held size change goes to the page. A windowed page is covered by its picture instead (element/cef_surface_picture.rs).
+        */
+        let shown = self.browser.frames_shown();
+        let page_id = self.browser.identifier();
+        let frozen = shown && crate::cef::agent_holds_page_size(page_id);
+        if self.frame.borrow_mut().set_frozen(frozen) && shown {
+            crate::cef::note_page_view_on_screen(page_id, !frozen);
+        }
+        let browser = self.browser.clone();
+        let parent = self.parent.downgrade();
+        let surface_id = self.surface_id.clone();
+        let on_press: Rc<dyn Fn(&mut Window, &mut App)> = Rc::new(move |window, cx| {
+            /*
+            CDXC:FocusRouting 2026-12-09 WHY:
+            A press in a windowless page focuses the surface's GPUI handle (a CEF key context) and gives the page Chromium's focus, and counts as a press in a page for the popups drawn in this window (popup_dismissal::PagePointerPress). A windowed page's child view takes the press natively instead (`paint` below).
+            */
+            support_logs::append(
+                support_logs::GpuiSupportLog::TerminalFocus,
+                "gpui.cef.gpuiPointerFocusMatch",
+                serde_json::json!({
+                    "surfaceId": surface_id,
+                    "browserId": browser.identifier(),
+                    "windowless": true,
+                }),
+            );
+            browser.focus();
+            crate::app::window::popup_dismissal::note_page_pointer_press(
+                gpui::Window::window_handle(window).window_id(),
+                cx,
+            );
+            if let Some(handler) = parent
+                .upgrade()
+                .and_then(|parent| parent.read(cx).page_pointer_down.borrow().clone())
+            {
+                handler();
+            }
+        });
+        paint_page_frame(
+            &self.frame,
+            hitbox.bounds,
+            hitbox,
+            corners,
+            &self.focus_handle,
+            PageFrameHooks {
+                on_press: Some(on_press),
+            },
+            window,
+            cx,
+        );
     }
 }
 
@@ -1040,6 +1248,18 @@ impl Element for CefElement {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
+        if self.browser.is_windowless() {
+            if !self.parent.read(cx).visible {
+                self.browser.set_visible(false);
+                return None;
+            }
+            // Sized first, so the frame Chromium paints when the page comes back on screen is
+            // already the element's size (a frame of another size is not drawn).
+            self.browser.set_screen_origin(window.bounds().origin);
+            self.browser.set_bounds(bounds, window.scale_factor());
+            self.browser.set_visible(true);
+            return Some(window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal));
+        }
         crate::app::element::page_cover::begin_frame(window);
         let parent = self.parent.read(cx);
         if !parent.visible {
@@ -1102,6 +1322,12 @@ impl Element for CefElement {
         window: &mut Window,
         cx: &mut App,
     ) {
+        if self.browser.is_windowless() {
+            if let Some(hitbox) = hitbox.as_ref() {
+                self.paint_windowless(bounds, hitbox, window, cx);
+            }
+            return;
+        }
         let Some(hitbox) = hitbox.as_ref() else {
             window.with_content_mask(Some(ContentMask { bounds }), |_window| {});
             return;

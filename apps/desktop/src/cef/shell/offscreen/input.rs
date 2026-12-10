@@ -126,6 +126,11 @@ pub trait OffscreenPageInput {
         modifiers: u32,
     ) {
         if let Some(host) = self.page_host() {
+            // A person's press on this page, which a file chooser the page opens next may answer
+            // (hidden_page_dialogs.rs).
+            if !up {
+                super::super::note_real_user_press(super::super::host_view_key(&host));
+            }
             let modifiers = modifiers | button.flag();
             host.send_mouse_click_event(
                 Some(&MouseEvent { x, y, modifiers }),
@@ -170,6 +175,9 @@ pub trait OffscreenPageInput {
 
     fn key(&self, event: &OffscreenKey) {
         if let Some(host) = self.page_host() {
+            if event.kind == OffscreenKeyKind::RawKeyDown {
+                super::super::note_real_user_press(super::super::host_view_key(&host));
+            }
             host.send_key_event(Some(&event.cef()));
         }
     }
@@ -259,6 +267,9 @@ pub trait OffscreenPageInput {
     }
 
     fn set_focus(&self, focused: bool) {
+        if let Some(browser) = self.page_browser() {
+            super::super::note_windowless_page_focus(browser.identifier(), focused);
+        }
         if let Some(host) = self.page_host() {
             host.set_focus(c_int::from(focused));
         }

@@ -10,6 +10,9 @@ pub(crate) mod offscreen_page;
 pub(crate) mod page_cover;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub(crate) mod page_frame;
+// A focused windowless page gets its keys before Ghostex's shortcuts (page_frame.rs's pages).
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+pub(crate) mod page_keys;
 pub(crate) mod window_corner_pane;
 pub(crate) mod work_area_frame;
 

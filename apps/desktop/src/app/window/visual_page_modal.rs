@@ -94,7 +94,11 @@ pub(crate) const FLUSH_ON_QUIT_WAIT: Duration = Duration::from_millis(150);
 ///
 /// CDXC:SessionChat 2026-12-07 WHY:
 /// User, on the Linux desktop while gxserver was overloaded: "wtf is this status page? it's completely blank". Linux cannot hold the page's view see-through until the page paints (cef/shell/page_first_paint.rs), so the view went on screen at once, filled with the top colour of the page's own dusk or dawn, and stayed that way for as long as gxserver took to send the page: a window that looked exactly like a page with nothing on it, with only a small spinner in its band. There the view now stays off screen until the page's HTML is in (`html_arrived`, since 2026-12-08; before that until the whole load ended) or it has loaded (an unmapped X host window keeps loading, `set_native_view_visible` in cef/linux_x11.rs), and the window says "Opening the page…", then why it waits (`busy_screen.rs`). On macOS and Windows the view is see-through until the page paints, so the same message shows through it.
-const VIEW_WAITS_FOR_LOAD: bool = cfg!(target_os = "linux");
+/// A windowless page (Windowless web views on) is never drawn before its first paint
+/// (`hold_until_first_paint`) on any OS, Linux included, so it needs no wait.
+fn view_waits_for_load() -> bool {
+    cfg!(target_os = "linux") && !crate::cef::windowless_pages()
+}
 /// How long a page may take to arrive before the window says why it waits and offers a way out.
 const SLOW_OPEN_AFTER: Duration = Duration::from_secs(4);
 /// The waits between asking for a page that has not arrived again, the last one repeating. They
@@ -704,7 +708,7 @@ impl GpuiVisualPageModalWindow {
                 self.install_page_bridge(&surface, shown, window, cx);
                 surface.update(cx, |surface, _| {
                     surface.show_when_placed();
-                    if !VIEW_WAITS_FOR_LOAD {
+                    if !view_waits_for_load() {
                         surface.set_visible(true);
                     }
                 });
@@ -770,11 +774,11 @@ impl GpuiVisualPageModalWindow {
     }
 
     /// Puts the page's view on screen once its HTML is in or it has loaded, where it was held off
-    /// screen (`VIEW_WAITS_FOR_LOAD`).
+    /// screen (`view_waits_for_load`).
     fn reveal_page(&mut self, cx: &mut Context<Self>) {
         self.slow_open = false;
         self._slow_open_timer = None;
-        if !VIEW_WAITS_FOR_LOAD {
+        if !view_waits_for_load() {
             return;
         }
         if let Some(surface) = &self.surface {
@@ -786,7 +790,7 @@ impl GpuiVisualPageModalWindow {
     /// its pictures load in it.
     ///
     /// CDXC:SessionChat 2026-12-08 WHY:
-    /// Linux held the page off screen until its whole load ended (CDXC:SessionChat 2026-12-07 on `VIEW_WAITS_FOR_LOAD`), so a page with large pictures stayed behind "Opening the page…" after its text was already there. The blank window that rule fixed was gxserver not having sent the page yet; once the HTML is read, the page has something to paint, so it shows from then on.
+    /// Linux held the page off screen until its whole load ended (CDXC:SessionChat 2026-12-07 on `view_waits_for_load`), so a page with large pictures stayed behind "Opening the page…" after its text was already there. The blank window that rule fixed was gxserver not having sent the page yet; once the HTML is read, the page has something to paint, so it shows from then on.
     pub(super) fn html_arrived(&mut self, path: Option<&str>, cx: &mut Context<Self>) {
         if self.html_ready || self.loaded {
             return;
@@ -1187,7 +1191,7 @@ impl Render for GpuiVisualPageModalWindow {
                 }
             })
             // Under the page's view until the page's HTML is in: the view is see-through until it
-            // paints, or off screen (`VIEW_WAITS_FOR_LOAD`). Drawn only, never pressed.
+            // paints, or off screen (`view_waits_for_load`). Drawn only, never pressed.
             .when(self.page_pending(), |this| {
                 let busy = self.busy_screen();
                 this.relative().child(

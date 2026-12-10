@@ -5,8 +5,9 @@
 //! Browser pane, the page on the left and DevTools on the right, resizable, closed again with the
 //! same row. DevTools used to open as a window of its own with no link to the app. It is now a CEF
 //! child view of the same parent as the page (the way every page is attached), which GPUI places
-//! beside the page (`app/element/cef_surface.rs`). When CEF cannot make the child view, DevTools
-//! opens as the separate window it always was (`show_browser_dev_tools_window`).
+//! beside the page (`app/element/cef_surface.rs`); with Windowless web views on it is a windowless
+//! page like the page it inspects, which GPUI draws beside the page. When CEF cannot make it,
+//! DevTools opens as the separate window it always was (`show_browser_dev_tools_window`).
 //!
 //! SEE-ALSO: cef/shell/browser.rs (`CefBrowser` keeps one of these and mirrors its visibility,
 //! cover, slide and window moves onto it), cef/shell/browser_handlers.rs (Inspect element).
@@ -19,6 +20,13 @@ pub(crate) struct DockedDevTools {
     page_id: i32,
     /// The DevTools browser, from its creation until it closes.
     browser: RefCell<Option<cef::Browser>>,
+    /// DevTools is a windowless page (Windowless web views, cef/windowless_pages.rs).
+    windowless: bool,
+    /// What the windowless DevTools page shares with the element drawing it, while open.
+    view: RefCell<Option<Arc<OffscreenView>>>,
+    /// Wakes the pane's element when windowless DevTools has a new frame
+    /// (`CefBrowser::set_frame_waker`).
+    waker: RefCell<Option<Arc<dyn Fn() + Send + Sync>>>,
     /// The view this side holds a reference to (macOS), as `CefBrowser` does for its page.
     #[cfg(target_os = "macos")]
     retained_view: Cell<*mut c_void>,
@@ -53,6 +61,9 @@ impl DockedDevTools {
         let docked = StdRc::new(Self {
             page_id,
             browser: RefCell::new(None),
+            windowless: crate::cef::windowless_pages(),
+            view: RefCell::new(None),
+            waker: RefCell::new(None),
             #[cfg(target_os = "macos")]
             retained_view: Cell::new(std::ptr::null_mut()),
             parent: Cell::new(parent),
@@ -78,6 +89,9 @@ impl DockedDevTools {
             return;
         }
         self.parent.set(parent);
+        if self.windowless {
+            return;
+        }
         if let Some(view) = self.native_view()
             && platform::reparent_pane_native_view(view, parent, from)
         {
@@ -94,6 +108,13 @@ impl DockedDevTools {
         *self.on_change.borrow_mut() = Some(handler);
     }
 
+    pub(crate) fn set_waker(&self, waker: Arc<dyn Fn() + Send + Sync>) {
+        if let Some(view) = self.view.borrow().as_ref() {
+            view.frames().set_waker(waker.clone());
+        }
+        *self.waker.borrow_mut() = Some(waker);
+    }
+
     fn changed(&self) {
         let handler = self.on_change.borrow().clone();
         if let Some(handler) = handler {
@@ -105,13 +126,24 @@ impl DockedDevTools {
         self.browser.borrow().is_some()
     }
 
+    /// DevTools' own view, while it is open as a windowed child view.
     pub(crate) fn native_view(&self) -> Option<*mut c_void> {
+        if self.windowless {
+            return None;
+        }
         let browser = self.browser.borrow();
         browser
             .as_ref()
             .and_then(|browser| browser.host())
             .map(|host| platform::native_view_ptr(host.window_handle()))
             .filter(|view| !view.is_null())
+    }
+
+    /// The windowless DevTools page, while it is open beside the page.
+    pub(crate) fn page(&self) -> Option<(cef::Browser, Arc<OffscreenView>)> {
+        let browser = self.browser.borrow().clone()?;
+        let view = self.view.borrow().clone()?;
+        Some((browser, view))
     }
 
     /// Where GPUI last placed the view, while DevTools is open.
@@ -132,7 +164,7 @@ impl DockedDevTools {
             return false;
         };
         let parent = docked.parent.get();
-        if parent.is_null() {
+        if parent.is_null() && !docked.windowless {
             return false;
         }
         if docked.is_open() {
@@ -145,6 +177,9 @@ impl DockedDevTools {
         // A window from before (the fallback) goes; DevTools shows in one place at a time.
         if host.has_dev_tools() != 0 {
             host.close_dev_tools();
+        }
+        if docked.windowless {
+            return Self::open_windowless(docked, &host, inspect_at);
         }
         // Where GPUI will put it (the right part of the page's frame), so Chromium's first frame is
         // already the right size.
@@ -178,6 +213,7 @@ impl DockedDevTools {
             None,
             None,
             StdRc::new(Cell::new(false)),
+            None,
         ));
         let browser_settings = cef::BrowserSettings::default();
         host.show_dev_tools(
@@ -194,6 +230,76 @@ impl DockedDevTools {
         // CEF made the DevTools browser while showing it (`on_after_created`); a host that still
         // has none refused the child view.
         docked.is_open() || host.has_dev_tools() != 0
+    }
+
+    /// `open` for a windowless DevTools page (Windowless web views on).
+    fn open_windowless(
+        docked: &StdRc<Self>,
+        host: &cef::BrowserHost,
+        inspect_at: Option<&cef::Point>,
+    ) -> bool {
+        // The size GPUI will give it (the right part of the page's frame), so Chromium's first
+        // frame is already the right size.
+        let (width, height, scale) =
+            docked
+                .page_frame
+                .get()
+                .map_or((1, 1, 1.0), |(page, scale_factor)| {
+                    (
+                        ((page.size.width.as_f32() * DEFAULT_DEVTOOLS_FRACTION).round() as i32)
+                            .max(1),
+                        (page.size.height.as_f32().round() as i32).max(1),
+                        scale_factor,
+                    )
+                });
+        let view = OffscreenView::new(width, height, scale);
+        if let Some(waker) = docked.waker.borrow().clone() {
+            view.frames().set_waker(waker);
+        }
+        *docked.view.borrow_mut() = Some(view.clone());
+        let window_info =
+            windowless_window_info(platform::parent_window_handle(docked.parent.get()));
+        let mut client = Some(GhostexGpuiCefClient::new(
+            Some(GhostexDockedDevToolsLifeSpanHandler::new(StdRc::downgrade(
+                docked,
+            ))),
+            None,
+            Some(GhostexGpuiDisplayHandler::new(
+                None,
+                Cell::new(false),
+                StdRc::new(Cell::new(false)),
+                Some(view.clone()),
+            )),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(GhostexGpuiCefFocusHandler::new()),
+            surface_keyboard_handler(false, None, true),
+            None,
+            None,
+            StdRc::new(Cell::new(false)),
+            Some(view.render_handler()),
+        ));
+        let browser_settings = cef::BrowserSettings::default();
+        host.show_dev_tools(
+            Some(&window_info),
+            client.as_mut(),
+            Some(&browser_settings),
+            inspect_at,
+        );
+        docked.changed();
+        // CEF made the DevTools browser while showing it (`on_after_created`); a host that still
+        // has none refused it.
+        let opened = docked.is_open() || host.has_dev_tools() != 0;
+        if !opened {
+            *docked.view.borrow_mut() = None;
+        }
+        opened
     }
 
     /// Closes DevTools and gives its space back to the page.
@@ -217,6 +323,16 @@ impl DockedDevTools {
         self.last_bounds.set(None);
         self.shown.set(None);
         self.motion_hidden.set(false);
+        if self.windowless {
+            if let Some(view) = self.view.borrow_mut().take() {
+                view.frames().clear();
+            }
+            if let Some(host) = browser.host() {
+                unregister_native_view_browser(host_view_key(&host));
+            }
+            drop(browser);
+            return true;
+        }
         #[cfg(target_os = "macos")]
         {
             let retained = self.retained_view.replace(std::ptr::null_mut());
@@ -240,6 +356,22 @@ impl DockedDevTools {
         let Some(host) = browser.host() else {
             return;
         };
+        if self.windowless {
+            register_native_view_browser(host_view_key(&host), browser, false, false);
+            host.set_windowless_frame_rate(OFFSCREEN_FRAME_RATE);
+            *self.browser.borrow_mut() = Some(browser.clone());
+            crate::support_logs::append(
+                crate::support_logs::GpuiSupportLog::TerminalFocus,
+                "gpui.cef.dockedDevToolsCreated",
+                serde_json::json!({
+                    "pageBrowserId": self.page_id,
+                    "browserId": browser.identifier(),
+                    "windowless": true,
+                }),
+            );
+            self.changed();
+            return;
+        }
         let view = platform::native_view_ptr(host.window_handle());
         #[cfg(target_os = "macos")]
         self.retained_view.set(platform::retain_native_view(view));
@@ -267,6 +399,28 @@ impl DockedDevTools {
         let Some(host) = browser.as_ref().and_then(|browser| browser.host()) else {
             return;
         };
+        if self.windowless {
+            let Some(view) = self.view.borrow().clone() else {
+                return;
+            };
+            self.last_bounds.set(Some((bounds, scale_factor)));
+            let (resized, rescaled) = view.set_geometry(
+                (bounds.size.width.as_f32().round() as i32).max(1),
+                (bounds.size.height.as_f32().round() as i32).max(1),
+                scale_factor,
+                (
+                    bounds.origin.x.as_f32().round() as i32,
+                    bounds.origin.y.as_f32().round() as i32,
+                ),
+            );
+            if rescaled {
+                host.notify_screen_info_changed();
+            }
+            if resized || rescaled {
+                host.was_resized();
+            }
+            return;
+        }
         self.last_bounds.set(Some((bounds, scale_factor)));
         platform::set_native_view_frame(
             platform::native_view_ptr(host.window_handle()),
@@ -287,6 +441,21 @@ impl DockedDevTools {
     /// Puts the view on screen or takes it off, following the page (`CefBrowser`).
     pub(crate) fn set_shown(&self, shown: bool) {
         if self.shown.get() == Some(shown) {
+            return;
+        }
+        if self.windowless {
+            let browser = self.browser.borrow();
+            let Some(host) = browser.as_ref().and_then(|browser| browser.host()) else {
+                return;
+            };
+            self.shown.set(Some(shown));
+            set_cef_native_view_hidden(host_view_key(&host), !shown);
+            // Hidden only, at its full frame rate (CDXC:CefRuntime 2026-12-09 in browser.rs
+            // `set_visible`).
+            host.was_hidden(c_int::from(!shown));
+            if shown {
+                host.invalidate(cef::PaintElementType::VIEW);
+            }
             return;
         }
         let Some(view) = self.native_view() else {
@@ -414,9 +583,12 @@ wrap_life_span_handler! {
                     post_task(ThreadId::UI, Some(&mut task));
                 }
             }
-            #[cfg(target_os = "linux")]
-            return 0;
-            #[cfg(not(target_os = "linux"))]
+            // A windowless DevTools page has no window: returning 0 lets the close finish.
+            if cfg!(target_os = "linux")
+                || self.docked.upgrade().is_some_and(|docked| docked.windowless)
+            {
+                return 0;
+            }
             1
         }
 
@@ -425,10 +597,12 @@ wrap_life_span_handler! {
                 return;
             };
             if let Some(host) = browser.host() {
-                let view = platform::native_view_ptr(host.window_handle());
+                let view = host_view_key(&host);
                 unregister_native_view_browser(view);
                 #[cfg(target_os = "linux")]
-                platform::browser_native_close_finished(view);
+                if !is_windowless_view_key(view) {
+                    platform::browser_native_close_finished(view);
+                }
             }
             // Closed without the app asking (the page went first): give the space back.
             if let Some(docked) = self.docked.upgrade() {

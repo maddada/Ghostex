@@ -23,9 +23,15 @@ wrap_client! {
         download_handler: Option<DownloadHandler>,
         jsdialog_handler: Option<JsdialogHandler>,
         app_initiated_close: StdRc<Cell<bool>>,
+        // A windowless page's frames, cursor, popups and IME boxes (offscreen/render_handler.rs).
+        render_handler: Option<cef::RenderHandler>,
     }
 
     impl Client {
+        fn render_handler(&self) -> Option<cef::RenderHandler> {
+            self.render_handler.clone()
+        }
+
         fn focus_handler(&self) -> Option<FocusHandler> {
             self.focus_handler.clone()
         }
@@ -234,6 +240,14 @@ wrap_load_handler! {
                 && frame.is_main() != 0
             {
                 reapply_browser_page_backdrop_after_navigation(browser);
+                // A navigation can swap the page's renderer for one that starts unfocused; the
+                // page the user has in front gets Chromium's focus back (CDXC:FocusRouting
+                // 2026-12-09 in app/element/page_frame.rs).
+                if windowless_page_has_focus(browser.identifier())
+                    && let Some(host) = browser.host()
+                {
+                    host.set_focus(1);
+                }
             }
         }
 

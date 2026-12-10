@@ -85,6 +85,12 @@ pub trait GpuPageFrame: Send + Sync {
     fn read_back(&self) -> Option<CpuPageFrame> {
         None
     }
+
+    /// The buffer may still be filling on the GPU (Chromium hands it over before its drawing
+    /// finished): the element draws it again on the next frames while this says so.
+    fn settling(&self) -> bool {
+        false
+    }
 }
 
 /// What the element gets from `FrameSlot::take`.
@@ -130,6 +136,10 @@ pub struct FrameSlot {
     /// A wake is outstanding: the element has not taken the frame that sent it.
     woken: AtomicBool,
     waker: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
+    /// Counts the frames pushed, so a reader can tell a new frame came (`generation`).
+    pushed: std::sync::atomic::AtomicU64,
+    /// An element has drawn the page's area on screen (`note_shown`).
+    shown: AtomicBool,
 }
 
 impl FrameSlot {
@@ -168,8 +178,23 @@ impl FrameSlot {
         self.woken.store(false, Ordering::Release);
     }
 
+    /// An element drew the page's area on screen at a non-zero size. The first time arms the GPU
+    /// frame path's first-frame watchdog (`gpu_frames::page_shown`): a hidden page may get no
+    /// frame at all, so only a shown one can tell whether Chromium sends GPU frames.
+    pub fn note_shown(&self) {
+        if !self.shown.swap(true, Ordering::AcqRel) {
+            super::gpu_frames::page_shown();
+        }
+    }
+
+    /// Changes with every frame pushed.
+    pub fn generation(&self) -> u64 {
+        self.pushed.load(Ordering::Relaxed)
+    }
+
     /// A GPU frame from `gpu_frames/` (any thread). Latest wins: an untaken one is dropped.
     pub fn push_gpu(&self, frame: Arc<dyn GpuPageFrame>) {
+        self.pushed.fetch_add(1, Ordering::Relaxed);
         {
             let mut state = self.state();
             state.gpu = Some(frame);
@@ -202,6 +227,7 @@ impl FrameSlot {
         width: u32,
         height: u32,
     ) {
+        self.pushed.fetch_add(1, Ordering::Relaxed);
         {
             let mut state = self.state();
             if type_ == PaintElementType::VIEW {

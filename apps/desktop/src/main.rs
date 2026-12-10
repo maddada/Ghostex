@@ -410,6 +410,15 @@ fn main() {
     // Dictate's old default chord moves to Ctrl+Alt+Space once (voice_agent/dictate_hotkey.rs).
     #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     app::voice_agent::dictate_hotkey::move_old_default_chord_once();
+    // Windowless web views (Settings > Extensions > Experimental) is read once, before CEF starts
+    // (cef/windowless_pages.rs).
+    cef::set_windowless_pages(
+        shared_settings::shared_sidebar_settings_snapshot()
+            .object()
+            .get(cef::WINDOWLESS_WEB_VIEWS_KEY)
+            .and_then(serde_json::Value::as_bool)
+            == Some(true),
+    );
     cef::prepare_application();
     #[cfg(target_os = "macos")]
     reconcile_gpui_managed_ghostty_config();
@@ -459,6 +468,10 @@ fn main() {
         }
         // Every text field's right-click menu is Ghostex's own (window/text_field_menu.rs).
         crate::app::window::text_field_menu::install(cx);
+        // A focused windowless page gets its keys before Ghostex's shortcuts
+        // (element/page_keys.rs).
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        crate::app::element::page_keys::install(cx);
         crate::app::native_docs::grammars::register();
         // SQL, Kotlin, C#, Swift, Scala, C++, Ruby, PHP, Elixir and PowerShell colour once their
         // grammars are downloaded, the first time one is needed (native_docs/code_grammars.rs).

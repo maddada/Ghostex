@@ -47,7 +47,7 @@ pub(crate) fn forget_real_user_presses(native_view: *mut c_void) {
 
 /// How long ago a real person last pressed a key or mouse button on `browser`'s own page.
 fn since_real_press_on(browser: &cef::Browser) -> Option<std::time::Duration> {
-    let native_view = platform::native_view_ptr(browser.host()?.window_handle());
+    let native_view = host_view_key(&browser.host()?);
     REAL_PRESSES.with(|presses| {
         presses
             .borrow()
@@ -143,9 +143,9 @@ thread_local! {
 
 /// Whether `browser`'s page is not on screen (its view is hidden).
 pub(crate) fn browser_is_off_screen(browser: &cef::Browser) -> bool {
-    browser.host().is_some_and(|host| {
-        cef_native_view_is_hidden(platform::native_view_ptr(host.window_handle()))
-    })
+    browser
+        .host()
+        .is_some_and(|host| cef_native_view_is_hidden(host_view_key(&host)))
 }
 
 /// Holds a hidden page's download until the page is shown. Returns false when the page is on
@@ -158,7 +158,7 @@ pub(crate) fn hold_hidden_page_download(
     let Some(host) = browser.host() else {
         return HeldDownload::NotHidden;
     };
-    let native_view = platform::native_view_ptr(host.window_handle());
+    let native_view = host_view_key(&host);
     if !cef_native_view_is_hidden(native_view) {
         return HeldDownload::NotHidden;
     }

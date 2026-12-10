@@ -9,18 +9,21 @@
 //! `OffscreenBrowser` below, drawn by app/element/offscreen_page.rs. Both paint their frames
 //! through app/element/page_frame.rs.
 //!
-//! CDXC:Extensions 2026-12-09 DECISION:
-//! The user asked for HTML slots above the chat drawn with windowless Chromium (the decision is quoted in packages/gx-protocol/src/chat_extension.rs), so menus and popups draw over them like any other part of the chat. This reverses the 2026-10-11 "no windowless rendering" decision for these slots only: CEF's windowless rendering is switched on for the runtime (lifecycle.rs), every other page stays a windowed child view, and pictures of pages still come from windowed browsers (page_screenshot.rs).
+//! CDXC:CefRuntime 2026-12-09 DECISION:
+//! With Windowless web views on (cef/windowless_pages.rs, CDXC:CefRuntime 2026-12-10 DECISION there), every CEF page the app shows renders windowless and GPUI draws it in paint order, on every OS: the user asked for "the full thing running on the rune style windowless approach and tested on linux and on macos" after the chat extension slots (quoted in packages/gx-protocol/src/chat_extension.rs) showed menus and popups drawing over windowless pages like over anything else. The Browser view, work area pages, extension pages and modals, sidebar pages, visual pages and docked DevTools are then all windowless (`CefBrowser`, browser.rs), so there are no child views to place, clip, cover with pictures or hide behind menus. Only top-level windows stay windowed: the sign-in popup and the DevTools fallback window. This reverses the 2026-10-11 "no windowless rendering" decision for that setting.
+//! With the setting off (the default), only the chat extension slots are windowless (they are new and work only that way, so extensions work either way) and draw CPU frames; every other page stays a windowed child view, as before.
 //! SEE-ALSO: cef/offscreen_slot_bridge.rs (a slot page's host object), docs/2026-12-09/chat-extensions/WINDOWLESS.md.
 
 mod frame_slot;
 pub(crate) mod gpu_frames;
 mod input;
+mod key_routing;
 mod keys;
 mod render_handler;
 
 pub(crate) use frame_slot::*;
 pub(crate) use input::*;
+pub(crate) use key_routing::*;
 pub(crate) use keys::*;
 pub(crate) use render_handler::*;
 
@@ -31,9 +34,8 @@ use crate::cef::offscreen_slot_bridge::{
 };
 use cef::{PaintElementType, Rect};
 
-/// The frame rate Chromium paints a windowless page at while it is on screen, and while it is not.
+/// The frame rate Chromium paints a windowless page at (a hidden page is only marked hidden).
 pub(crate) const OFFSCREEN_FRAME_RATE: c_int = 60;
-pub(crate) const OFFSCREEN_HIDDEN_FRAME_RATE: c_int = 1;
 /// The profile slot pages use: the app UI's durable global context.
 const OFFSCREEN_PROFILE: &str = "session-chat";
 const OFFSCREEN_SCRIPT_URL: &str = "ghostex://gpui/offscreen-slot";
@@ -181,9 +183,15 @@ wrap_client! {
         context_menu_handler: ContextMenuHandler,
         jsdialog_handler: JsdialogHandler,
         load_handler: LoadHandler,
+        // Hands back the keys the slot's page did not take (key_routing.rs).
+        keyboard_handler: Option<KeyboardHandler>,
     }
 
     impl Client {
+        fn keyboard_handler(&self) -> Option<KeyboardHandler> {
+            self.keyboard_handler.clone()
+        }
+
         fn render_handler(&self) -> Option<cef::RenderHandler> {
             Some(self.render_handler.clone())
         }
@@ -298,6 +306,7 @@ impl OffscreenBrowser {
             GhostexOffscreenContextMenuHandler::new(),
             GhostexOffscreenJsdialogHandler::new(),
             GhostexOffscreenLoadHandler::new(shared.clone()),
+            surface_keyboard_handler(false, None, true),
         );
         // SAFETY: a null parent handle (a pointer or a window id, per OS) means "no parent window";
         // CEF then uses the main screen for monitor information.

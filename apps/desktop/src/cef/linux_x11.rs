@@ -590,6 +590,14 @@ pub(super) fn child_window_info(
     window_info
 }
 
+/// The handle a windowless page names as its parent (CEF's own menus and dialogs): the GPUI
+/// window's X11 id, which `cef_parent_native_view` carries.
+pub(super) fn parent_window_handle(
+    parent_native_view: *mut c_void,
+) -> cef::sys::cef_window_handle_t {
+    parent_native_view as usize as cef::sys::cef_window_handle_t
+}
+
 pub(super) fn native_view_ptr(handle: cef::sys::cef_window_handle_t) -> *mut c_void {
     handle as usize as *mut c_void
 }

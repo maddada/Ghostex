@@ -19,12 +19,19 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 static DISABLED: AtomicBool = AtomicBool::new(false);
 
+/// How long a new frame is drawn again on every display frame after it came.
+///
+/// CDXC:Browser 2026-12-09 WHY:
+/// Chromium calls `OnAcceleratedPaint` with an IOSurface its GPU process may still be drawing into, and hands no fence. A frame drawn once on arrival therefore showed the surface's older content: a page opened by `ghostex browser open` stayed blank until Reload, and a `<select>` showed the option before the one picked until the next paint. Drawing it again for a short while after it came shows the finished frame, as CPU frames already did with their one extra frame after an upload.
+pub(super) const SETTLE: Option<std::time::Duration> = Some(std::time::Duration::from_millis(150));
+
 pub(super) fn available() -> bool {
     !DISABLED.load(Ordering::Acquire)
 }
 
-pub(super) fn disable_for_new_pages() {
-    DISABLED.store(true, Ordering::Release);
+/// Returns whether GPU frames were on until now (so the caller logs the change once).
+pub(super) fn disable_for_new_pages() -> bool {
+    !DISABLED.swap(true, Ordering::AcqRel)
 }
 
 /// A wrapped frame. CoreVideo objects are reference counted and thread safe; the frames are only
@@ -63,10 +70,12 @@ pub(super) struct Frames {
 
 impl Frames {
     /// Keeps a frame; returns the view's size in pixels.
+    /// `_check_visible`: IOSurfaces are not read back; a frame that comes is trusted.
     pub(super) fn accept(
         &mut self,
         popup: bool,
         info: &AcceleratedPaintInfo,
+        _check_visible: bool,
     ) -> Result<(u32, u32)> {
         let frame = wrap(info)?;
         if popup {

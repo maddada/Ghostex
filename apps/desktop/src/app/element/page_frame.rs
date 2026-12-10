@@ -3,8 +3,9 @@
 //!
 //! The owner keeps a `SharedPageFrame` beside its browser, points it at the page
 //! (`PageFrame::set_target`), and from its element's paint calls `paint_page_frame` with the
-//! element's hitbox and focus handle. Keys come from the focused element's own key listeners
-//! (`page_key_down` / `page_key_up`), and file drops from the system through `page_file_drops` on
+//! element's hitbox and focus handle. Key downs reach the page whose element has focus before any
+//! Ghostex shortcut (page_keys.rs), key ups come from the element's own listener (`page_key_up`),
+//! and file drops from the system through `page_file_drops` on
 //! the element's div.
 //!
 //! CDXC:Browser 2026-12-09 WHY:
@@ -17,9 +18,8 @@ use crate::cef::{
 };
 use gpui::{
     App, Bounds, Corners, CursorStyle, DevicePixels, DispatchPhase, DynamicTexture, ExternalPaths,
-    FocusHandle, Hitbox, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, RenderImage, ScrollDelta, ScrollEvent, UTF16Selection, Window,
-    point, px, size,
+    FocusHandle, Hitbox, KeyUpEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    Pixels, Point, RenderImage, ScrollDelta, ScrollEvent, UTF16Selection, Window, point, px, size,
 };
 use std::cell::RefCell;
 use std::ops::Range;
@@ -37,6 +37,11 @@ pub(crate) struct PageTarget {
 impl PageTarget {
     pub(crate) fn new(browser: ::cef::Browser, view: Arc<OffscreenView>) -> Self {
         Self { browser, view }
+    }
+
+    /// The page's browser id (cef/shell/offscreen/key_routing.rs).
+    pub(crate) fn browser_id(&self) -> i32 {
+        ::cef::ImplBrowser::identifier(&self.browser)
     }
 
     pub(crate) fn view(&self) -> &Arc<OffscreenView> {
@@ -101,6 +106,14 @@ pub(crate) struct PageFrame {
     composing: Option<String>,
     /// Files from the system over the page: where they were last.
     file_drag: Option<Point<Pixels>>,
+    /// The owner keeps the page's frames off screen (a page held until its first paint).
+    held: bool,
+    /// The picture stays as it is while the page draws frames nobody should see (an agent's
+    /// size change, `agent_holds_page_size`).
+    frozen: bool,
+    /// A frame of the element's own size was drawn: until then frames of another size (the page
+    /// was made at a size it no longer has) are not drawn at all.
+    matched: bool,
 }
 
 pub(crate) type SharedPageFrame = Rc<RefCell<PageFrame>>;
@@ -127,6 +140,7 @@ impl PageFrame {
         self.focused = false;
         self.composing = None;
         self.file_drag = None;
+        self.matched = false;
     }
 
     pub(crate) fn target(&self) -> Option<&PageTarget> {
@@ -144,9 +158,29 @@ impl PageFrame {
         }
     }
 
+    /// Keeps the page's frames off screen while `held`.
+    pub(crate) fn set_held(&mut self, held: bool) {
+        self.held = held;
+    }
+
+    /// Keeps the picture as it is, taking no new frames, while `frozen`. True when that changed.
+    pub(crate) fn set_frozen(&mut self, frozen: bool) -> bool {
+        let changed = self.frozen != frozen;
+        self.frozen = frozen;
+        changed
+    }
+
     /// Tells the page whether it has the keyboard, when that changed.
     pub(crate) fn sync_focus(&mut self, focused: bool) {
-        if self.focused == focused {
+        // A page hidden while it had the keyboard was blurred (`CefBrowser::set_visible`) behind
+        // the element's back; shown again with GPUI's focus still on it, it gets Chromium's back.
+        let page_lost_focus = focused
+            && self.target.as_ref().is_some_and(|target| {
+                !crate::cef::windowless_page_has_focus(::cef::ImplBrowser::identifier(
+                    &target.browser,
+                ))
+            });
+        if self.focused == focused && !page_lost_focus {
             return;
         }
         self.focused = focused;
@@ -164,6 +198,9 @@ impl PageFrame {
         let Some(target) = self.target.as_ref() else {
             return false;
         };
+        if self.frozen {
+            return false;
+        }
         let frames = target.view.frames().clone();
         frames.woken_seen();
         let whole = !matches!(self.picture, Some(Picture::Texture { .. }));
@@ -171,8 +208,11 @@ impl PageFrame {
             None => false,
             Some(FrameUpdate::Gpu(frame)) => {
                 self.retire_picture();
+                // A buffer Chromium may still be drawing into is drawn again next frame
+                // (`GpuPageFrame::settling`); the slot hands it back on every paint until then.
+                let settling = frame.settling();
                 self.picture = Some(Picture::Gpu(frame));
-                false
+                settling
             }
             Some(FrameUpdate::Cpu { frame, dirty }) => self.upload_cpu(frame, dirty, window),
         }
@@ -288,6 +328,24 @@ pub(crate) struct PageFrameHooks {
     pub(crate) on_press: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
 }
 
+/// Runs `attempt` until it reaches the app, for a task that tells an element about its page.
+/// False when it never did (the element or its window is gone).
+///
+/// CDXC:CefRuntime 2026-12-09 WHY:
+/// A foreground task can be polled while an app update is still running (a nested run loop such as a macOS live resize), and then every update from it fails with "RefCell already borrowed". The page's frame and event tasks used to stop for good on the first failure, so the page stopped drawing; they try again a frame later instead.
+pub(crate) async fn retry_while_app_borrowed(
+    executor: gpui::BackgroundExecutor,
+    mut attempt: impl FnMut() -> bool,
+) -> bool {
+    for _ in 0..60 {
+        if attempt() {
+            return true;
+        }
+        executor.timer(std::time::Duration::from_millis(16)).await;
+    }
+    false
+}
+
 /// Draws the page's latest frame into `bounds` and hands it the pointer, its cursor and the
 /// input method. Call from the element's paint.
 #[allow(clippy::too_many_arguments)]
@@ -302,6 +360,7 @@ pub(crate) fn paint_page_frame(
     cx: &mut App,
 ) {
     sweep_retired(window, cx);
+    super::page_keys::note_page_focus_handle(focus, frame);
     let focused = focus.is_focused(window);
     let (target, cursor, needs_frame) = {
         let mut state = frame.borrow_mut();
@@ -314,6 +373,13 @@ pub(crate) fn paint_page_frame(
             }
         }
         let needs_frame = state.upload(window);
+        if !state.held
+            && bounds.size.width > px(0.0)
+            && bounds.size.height > px(0.0)
+            && let Some(target) = state.target.as_ref()
+        {
+            target.view.frames().note_shown();
+        }
         (
             state.target.clone(),
             state
@@ -347,20 +413,31 @@ fn paint_picture(
     corner_radii: Corners<Pixels>,
     window: &mut Window,
 ) {
-    let state = frame.borrow();
-    let Some(picture) = state.picture.as_ref() else {
+    let mut state = frame.borrow_mut();
+    if state.held {
+        return;
+    }
+    let Some((width, height)) = state.picture.as_ref().map(Picture::size) else {
         return;
     };
     let scale = window.scale_factor();
-    let (width, height) = picture.size();
     let frame_size = size(px(width as f32 / scale), px(height as f32 / scale));
-    // A frame for an older size draws at its own size; a matching one fills the element exactly.
+    // A frame for an older size draws at its own size (a live resize); a matching one fills the
+    // element exactly. Until one has matched, none is drawn.
     let close = (frame_size.width - bounds.size.width).abs() < px(1.0)
         && (frame_size.height - bounds.size.height).abs() < px(1.0);
+    if close {
+        state.matched = true;
+    } else if !state.matched {
+        return;
+    }
     let (draw_bounds, corners) = if close {
         (bounds, corner_radii)
     } else {
         (Bounds::new(bounds.origin, frame_size), Corners::default())
+    };
+    let Some(picture) = state.picture.as_ref() else {
+        return;
     };
     window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
         let painted = match picture {
@@ -450,7 +527,12 @@ fn register_pointer(
             window.focus(&focus, cx);
             {
                 let mut state = frame.borrow_mut();
-                state.sync_focus(true);
+                /*
+                CDXC:FocusRouting 2026-12-09 WHY:
+                Chromium's focus is given again before every press, not only when GPUI's focus changes: a navigation swaps the page's renderer for one that starts unfocused while the element keeps GPUI's focus, and a press into an unfocused page only focused it, so a `<select>` on a Live page loaded by its URL in the Browser opened on the second click.
+                */
+                state.focused = true;
+                target.set_focus(true);
                 let (x, y) = page_point(bounds, event.position);
                 let modifiers = cef::offscreen_modifiers(&event.modifiers, None);
                 target.mouse_click(x, y, button, false, event.click_count as i32, modifiers);
@@ -514,25 +596,6 @@ fn register_pointer(
     }
 }
 
-/// A key went down while the page's element has focus. Returns whether the page took it (stop
-/// propagation then); Ghostex's own shortcuts already ran as key bindings before this.
-pub(crate) fn page_key_down(frame: &SharedPageFrame, event: &KeyDownEvent) -> bool {
-    let state = frame.borrow();
-    let Some(target) = state.target.as_ref() else {
-        return false;
-    };
-    // macOS: Blink reads no Command shortcuts from key events; edit commands run on the frame.
-    if let Some(command) = cef::offscreen_edit_command(&event.keystroke) {
-        target.edit_command(command);
-        return true;
-    }
-    for key in cef::offscreen_key_events(&event.keystroke, true) {
-        target.key(&key);
-    }
-    // Command (Super elsewhere) chords not bound by Ghostex still reach the window's menus.
-    !event.keystroke.modifiers.platform
-}
-
 pub(crate) fn page_key_up(frame: &SharedPageFrame, event: &KeyUpEvent) {
     let state = frame.borrow();
     if let Some(target) = state.target.as_ref() {
@@ -540,6 +603,34 @@ pub(crate) fn page_key_up(frame: &SharedPageFrame, event: &KeyUpEvent) {
             target.key(&key);
         }
     }
+}
+
+/// Lets a trackpad pinch reach the page as Chromium's own pinch does: a Control wheel, which
+/// pages that zoom themselves (Excalidraw, maps) read as zoom.
+pub(crate) fn page_pinch<E>(element: E, frame: &SharedPageFrame) -> E
+where
+    E: gpui::InteractiveElement,
+{
+    let frame = frame.clone();
+    element.on_pinch(move |event, _, cx| {
+        let state = frame.borrow();
+        let Some(target) = state.target.as_ref() else {
+            return;
+        };
+        let (x, y) = page_point(state.bounds, event.position);
+        let mut modifiers = event.modifiers;
+        modifiers.control = true;
+        let modifiers = cef::offscreen_modifiers(&modifiers, None);
+        target.mouse_wheel(
+            x,
+            y,
+            0,
+            (event.delta * 100.0).round() as i32,
+            modifiers,
+            true,
+        );
+        cx.stop_propagation();
+    })
 }
 
 /// Lets files dragged in from the system drop on the page (CEF's drag target).

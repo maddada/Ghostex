@@ -116,7 +116,9 @@ mod imp {
             complete_close_now(browser, client, request_context, retained_native_view);
             return;
         }
-        platform::detach_native_view_without_release(retained_native_view);
+        if !retained_native_view.is_null() {
+            platform::detach_native_view_without_release(retained_native_view);
+        }
         if let Some(host) = browser.host() {
             host.set_audio_muted(1);
             if host.has_dev_tools() != 0 {

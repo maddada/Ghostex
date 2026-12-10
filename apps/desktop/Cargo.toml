@@ -202,7 +202,7 @@ plist = "1"
 # are already in the graph through gpui at these exact versions.
 objc2-core-foundation = { version = "=0.3.2", default-features = false, features = ["std"] }
 objc2-core-video = { version = "=0.3.2", default-features = false, features = ["std", "CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVPixelBufferIOSurface", "CVReturn", "objc2-io-surface"] }
-objc2-io-surface = { version = "=0.3.2", default-features = false, features = ["std", "IOSurfaceRef"] }
+objc2-io-surface = { version = "=0.3.2", default-features = false, features = ["std", "IOSurfaceRef", "objc2-core-foundation"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Windowless browser frames stay on the GPU: CEF's dmabufs are imported into GPUI's own wgpu

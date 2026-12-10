@@ -8,16 +8,16 @@
 //! SEE-ALSO: app/element/page_frame.rs (drawing and input), cef/shell/offscreen/ (the browser), cef/offscreen_slot_bridge.rs (the page's host object).
 
 use crate::app::element::page_frame::{
-    PageFrame, PageFrameHooks, PageTarget, SharedPageFrame, page_file_drops, page_key_down,
-    page_key_up, paint_page_frame,
+    PageFrame, PageFrameHooks, PageTarget, SharedPageFrame, page_file_drops, page_key_up,
+    paint_page_frame,
 };
 use crate::cef;
 use crate::cef::{OffscreenBrowser, OffscreenEvent};
 use futures::StreamExt as _;
 use gpui::{
     App, Bounds, Context, ElementId, Entity, FocusHandle, HitboxBehavior, InteractiveElement as _,
-    IntoElement, KeyDownEvent, KeyUpEvent, ParentElement as _, Pixels, RenderOnce, Styled as _,
-    Subscription, Task, WeakEntity, Window, div, px,
+    IntoElement, KeyUpEvent, ParentElement as _, Pixels, RenderOnce, Styled as _, Subscription,
+    Task, WeakEntity, Window, div, px,
 };
 use serde_json::Value;
 use std::rc::Rc;
@@ -122,20 +122,15 @@ impl RenderOnce for OffscreenPage {
             state.on_message = self.on_message;
             (state.focus.clone(), state.frame.clone())
         });
-        let down = frame.clone();
         let up = frame.clone();
+        // Key downs reach the page first (page_keys.rs); one it leaves alone, Escape included,
+        // goes on to the chat's own keys.
         let element = div()
             .id(self.id)
             .w_full()
             .h(self.height)
             .flex_none()
             .track_focus(&focus)
-            .on_key_down(move |event: &KeyDownEvent, _, cx| {
-                // Escape still reaches the chat (it closes what the chat has open).
-                if page_key_down(&down, event) && event.keystroke.key != "escape" {
-                    cx.stop_propagation();
-                }
-            })
             .on_key_up(move |event: &KeyUpEvent, _, _| page_key_up(&up, event));
         page_file_drops(element, &frame).child(page_canvas(state, frame, focus, self.corner_radius))
     }
