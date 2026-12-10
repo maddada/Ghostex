@@ -18,11 +18,13 @@ pub(super) fn sticky_section(
     header: AnyElement,
     body: Vec<AnyElement>,
     scroll: ScrollHandle,
+    top_inset: Pixels,
 ) -> StickySection {
     StickySection {
         header,
         body,
         scroll,
+        top_inset,
         header_layout: None,
         body_layouts: Vec::new(),
     }
@@ -32,6 +34,8 @@ pub(super) struct StickySection {
     header: AnyElement,
     body: Vec<AnyElement>,
     scroll: ScrollHandle,
+    /// The list's own top padding: a stuck header stays where it sat at rest, below it.
+    top_inset: Pixels,
     header_layout: Option<LayoutId>,
     body_layouts: Vec<LayoutId>,
 }
@@ -96,7 +100,7 @@ impl Element for StickySection {
             .header_layout
             .map_or(px(0.0), |id| window.layout_bounds(id).size.height);
         let room = (bounds.size.height - header_height).max(px(0.0));
-        let lift = (self.scroll.bounds().top() - bounds.top())
+        let lift = (self.scroll.bounds().top() + self.top_inset - bounds.top())
             .max(px(0.0))
             .min(room);
         // CDXC:Coordinators 2026-12-10 WHY: the header has no fill of its own (the user's

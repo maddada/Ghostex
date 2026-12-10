@@ -975,7 +975,7 @@ impl NativeChatView {
                 .track_scroll(&self.board.dock_scroll)
                 .flex()
                 .flex_col()
-                .p(px(4.0 * s));
+                .p(px(DOCK_LIST_PAD * s));
             // The Pings header over the asks (inbox_pings.rs), `null` from a core before it or
             // with no ping: then the rows sit straight under the Inbox bar, as before.
             let mut pings = if rows.is_empty() && beside_panel {
@@ -1202,8 +1202,13 @@ impl NativeChatView {
             .px(px(DOCK_LIST_PAD * s))
             .child(parts.remove(0))
             .into_any_element();
-        super::sticky_section::sticky_section(header, parts, self.board.dock_scroll.clone())
-            .into_any_element()
+        super::sticky_section::sticky_section(
+            header,
+            parts,
+            self.board.dock_scroll.clone(),
+            px(DOCK_LIST_PAD * s),
+        )
+        .into_any_element()
     }
 
     /// The dock's Snoozed row under the others (Q4686 A): "Snoozed" and its count badge with a
