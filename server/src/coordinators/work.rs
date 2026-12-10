@@ -3998,7 +3998,19 @@ pub fn handle_work_request(
             let words = param_text(params, "text").ok_or_else(|| bad("Say what you ask."))?;
             let detail = param_text(params, "detail").unwrap_or_default();
             let items = list_work_items(db, key)?;
-            if params.get("fromThread").is_none() {
+            // CDXC:Coordinators 2026-12-10 FIX:
+            // W182 (G5dug) asked "Narrow window: what gives way so the browser panel fits?" via
+            // `ghostex coordinator item ask` with "Options: (A, recommended)... (B)... (C)... (D)..."
+            // in --detail and no --answer flags, so the user's Inbox card showed only Done / Reply
+            // with no choices or dropdown ("i got this inbox question but issue is it didn't give
+            // me the choices as a dropdown there ... so it can fix this later pls").
+            // `handle_thread_work_request` sets `fromThread` so answers route back to the worker,
+            // and checking `fromThread.is_none()` here previously bypassed every ask guard for
+            // direct worker `item ask` calls. Only `session_needs_you/thread.rs` (which already
+            // ran `NewItem::checked()`) sets `fromNeedsYou: true`; direct worker `item ask` calls
+            // now run the full ask guard suite, including `decision_title_refusal`.
+            let from_needs_you = params.get("fromNeedsYou").and_then(Value::as_bool) == Some(true);
+            if !from_needs_you {
                 // The same question still open on this item is not asked twice (issue #971, the
                 // why is at `open_ask_repeat`): the open one's tag comes back, nothing changes.
                 let answers = param_text(params, "answers").unwrap_or_default();
@@ -4026,9 +4038,22 @@ pub fn handle_work_request(
                 if let Some(refusal) = super::ask_guard::answers_refusal(&answers) {
                     return Err(bad(refusal));
                 }
+                // A question or decision title (ending with "?" or opening with Decide/Choose/Pick/
+                // Should/Which/What should/How should) must carry real `--answer` choices unless
+                // `--free-text` is passed or `--tag` links an already-open chat question.
+                let free_text = params.get("freeText").and_then(Value::as_bool) == Some(true);
+                let links_chat_question = param_text(params, "tag")
+                    .and_then(|tag| question_tag(&tag))
+                    .is_some_and(|tag| chat_tags.get(&tag) == Some(&false));
+                if !links_chat_question {
+                    if let Some(refusal) =
+                        super::ask_guard::decision_title_refusal(&words, &answers, free_text)
+                    {
+                        return Err(bad(refusal));
+                    }
+                }
                 // Choices written only in the description go on the card as answers (the why is
                 // at `choices_refusal`); `--free-text` keeps a question answered in words.
-                let free_text = params.get("freeText").and_then(Value::as_bool) == Some(true);
                 if let Some(refusal) =
                     super::ask_guard::choices_refusal(&detail, &answers, free_text)
                 {

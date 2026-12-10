@@ -461,6 +461,16 @@ pub fn answers_refusal(answers: &[String]) -> Option<String> {
 // two short quoted choices joined by "or", or two or more bold-labelled bullets one of which is
 // marked "(recommended)". Fenced code is ignored. 2026-12-03: also two or more short inline `code`
 // spans the user is told to "reply with" (the why is at `decision_title_refusal`).
+// CDXC:Coordinators 2026-12-10 DECISION:
+// User, on W182 ("Narrow window: what gives way so the browser panel fits?", detail holding
+// "Options: (A, recommended) ...; (B) ...; (C) ...; (D) ..." with no `--answer`):
+// "i got this inbox question but issue is it didn't give me the choices as a dropdown there ... so
+// it can fix this later pls". Extended `listed_choices` to catch inline parenthesized/bracketed
+// option sequences (`(A, recommended) ...; (B) ...`, `(1) ...; (2) ...`, `[A] ... [B] ...`),
+// explicit `Options:` / `Choices:` headers followed by 2+ semicolon-separated or bulleted items,
+// and `Variant A` / `Alternative A` labels; added `what should` / `how should` to
+// `DECISION_LEADS`; and enforced `decision_title_refusal` + all ask guards on direct worker
+// `coordinator item ask` calls (work.rs).
 /// The phrases in `detail` that read as a list of choices, empty when none do.
 fn listed_choices(detail: &str) -> Vec<String> {
     let mut prose = Vec::new();
@@ -477,7 +487,8 @@ fn listed_choices(detail: &str) -> Vec<String> {
     }
     let mut found: Vec<String> = Vec::new();
 
-    // 1. "Option A", "option 2", "Choice B": a label word followed by one letter A-F or digit 1-6.
+    // 1. "Option A", "option 2", "Choice B", "Variant A", "Alternative B": a label word followed
+    //    by one letter A-F or digit 1-6.
     let words: Vec<String> = prose
         .join("\n")
         .split(|c: char| !c.is_alphanumeric())
@@ -492,7 +503,11 @@ fn listed_choices(detail: &str) -> Vec<String> {
             && mark
                 .chars()
                 .all(|c| matches!(c, 'A'..='F' | 'a'..='f' | '1'..='6'));
-        if matches!(lead.as_str(), "option" | "choice") && is_mark {
+        if matches!(
+            lead.as_str(),
+            "option" | "choice" | "variant" | "alternative"
+        ) && is_mark
+        {
             let label = format!("{} {}", pair[0], mark.to_ascii_uppercase());
             if !labels.iter().any(|seen| seen.eq_ignore_ascii_case(&label)) {
                 labels.push(label);
@@ -598,7 +613,179 @@ fn listed_choices(detail: &str) -> Vec<String> {
             );
         }
     }
+
+    // 6. Inline parenthesized or bracketed choice markers starting a sequence: "(A, recommended)
+    //    ...; (B) ...; (C) ...", "(1) ... (2) ...", "[A] ... [B] ...".
+    if found.is_empty() {
+        let inline_markers = inline_option_markers(&text);
+        if !inline_markers.is_empty() {
+            found.extend(inline_markers);
+        }
+    }
+
+    // 7. An explicit "Options:" or "Choices:" header followed by two or more semicolon-separated
+    //    items on the same line or two or more bullet/numbered lines immediately below.
+    if found.is_empty() && has_explicit_options_list(&prose) {
+        found.push("Options:/Choices: list".to_string());
+    }
     found
+}
+
+/// Inline parenthesized or bracketed choice sequences (`(A, recommended) ...; (B) ...`,
+/// `(1) ... (2) ...`, `[A] ... [B] ...`) found outside quotes and backticks. Requires a real
+/// sequence opening (`A` + `B`, or `1` + `2`) so single parenthetical notes never false-positive.
+fn inline_option_markers(text: &str) -> Vec<String> {
+    let cleaned = unquoted(text);
+    let chars: Vec<char> = cleaned.chars().collect();
+    let mut letters: Vec<char> = Vec::new();
+    let mut digits: Vec<char> = Vec::new();
+    let mut i = 0;
+    while i + 2 < chars.len() {
+        let open = chars[i];
+        let close = match open {
+            '(' => ')',
+            '[' => ']',
+            _ => {
+                i += 1;
+                continue;
+            }
+        };
+        if i > 0 && chars[i - 1].is_alphanumeric() {
+            i += 1;
+            continue;
+        }
+        let mark = chars[i + 1];
+        let after = chars[i + 2];
+        let is_upper = matches!(mark, 'A'..='F');
+        let is_lower = matches!(mark, 'a'..='f');
+        let is_digit = matches!(mark, '1'..='6');
+        if !(is_upper || is_lower || is_digit) {
+            i += 1;
+            continue;
+        }
+        let end = if after == close {
+            Some(i + 2)
+        } else if matches!(after, ',' | ':' | '-') || (after == ' ' && (is_upper || is_digit)) {
+            let max_end = (i + 28).min(chars.len());
+            let mut j = i + 3;
+            let mut found_close = None;
+            while j < max_end {
+                if chars[j] == close {
+                    found_close = Some(j);
+                    break;
+                }
+                if chars[j] == open || chars[j] == '\n' {
+                    break;
+                }
+                j += 1;
+            }
+            found_close.filter(|&close_idx| {
+                let tail: String = chars[i + 2..close_idx].iter().collect();
+                let tail_lower = tail.to_ascii_lowercase();
+                if after == ' ' {
+                    tail_lower.contains("recommended") || tail_lower.contains("default")
+                } else {
+                    !tail.trim().is_empty()
+                }
+            })
+        } else {
+            None
+        };
+        if let Some(close_idx) = end {
+            if is_digit {
+                if !digits.contains(&mark) {
+                    digits.push(mark);
+                }
+            } else {
+                let upper = mark.to_ascii_uppercase();
+                if !letters.contains(&upper) {
+                    letters.push(upper);
+                }
+            }
+            i = close_idx + 1;
+            continue;
+        }
+        i += 1;
+    }
+    if letters.len() >= 2 && letters.contains(&'A') && letters.contains(&'B') {
+        return letters.into_iter().map(|c| format!("({c})")).collect();
+    }
+    if digits.len() >= 2 && digits.contains(&'1') && digits.contains(&'2') {
+        return digits.into_iter().map(|c| format!("({c})")).collect();
+    }
+    Vec::new()
+}
+
+/// Whether `prose` contains an `Options:` or `Choices:` header introducing two or more choices
+/// (semicolon-separated on the same line, inline `A)` / `B)` / `1)` / `2)` items, or 2+ following
+/// bullet/numbered lines).
+fn has_explicit_options_list(prose: &[&str]) -> bool {
+    for (idx, line) in prose.iter().enumerate() {
+        let lower = line.to_ascii_lowercase();
+        let header_end = ["options:", "choices:"].iter().find_map(|needle| {
+            let mut search = 0;
+            while let Some(pos) = lower[search..].find(needle) {
+                let at = search + pos;
+                let left_ok = at == 0
+                    || !lower[..at]
+                        .chars()
+                        .next_back()
+                        .is_some_and(char::is_alphanumeric);
+                if left_ok {
+                    return Some(at + needle.len());
+                }
+                search = at + needle.len();
+            }
+            None
+        });
+        let Some(after_colon) = header_end else {
+            continue;
+        };
+        let tail = line[after_colon..].trim();
+        if !tail.is_empty() {
+            let semi_parts = tail
+                .split(';')
+                .map(str::trim)
+                .filter(|part| !part.is_empty())
+                .count();
+            if semi_parts >= 2 {
+                return true;
+            }
+            let tail_lower = tail.to_ascii_lowercase();
+            let has_inline_pair = (tail_lower.contains("a)") && tail_lower.contains("b)"))
+                || (tail_lower.contains("1)") && tail_lower.contains("2)"))
+                || (tail_lower.contains("1.") && tail_lower.contains("2."));
+            if has_inline_pair {
+                return true;
+            }
+        }
+        let mut bullet_count = 0usize;
+        for next in prose.iter().skip(idx + 1) {
+            let trimmed = next.trim_start();
+            if trimmed.is_empty() {
+                if bullet_count > 0 {
+                    break;
+                }
+                continue;
+            }
+            let is_bullet = trimmed.starts_with("- ")
+                || trimmed.starts_with("* ")
+                || trimmed.starts_with("+ ")
+                || (trimmed.len() >= 3
+                    && trimmed.as_bytes()[0].is_ascii_digit()
+                    && matches!(trimmed.as_bytes()[1], b'.' | b')')
+                    && trimmed.as_bytes()[2] == b' ');
+            if is_bullet {
+                bullet_count += 1;
+                if bullet_count >= 2 {
+                    return true;
+                }
+            } else {
+                break;
+            }
+        }
+    }
+    false
 }
 
 /// Words that tell the user to answer by typing one of the listed `code` spans.
@@ -637,13 +824,15 @@ fn inline_code_spans(text: &str) -> Vec<String> {
     spans
 }
 
-/// First words of a to-do title that ask the user to decide something.
+/// First words of a to-do or ask title that ask the user to decide something.
 const DECISION_LEADS: &[&str] = &[
     "decide",
     "choose",
     "pick",
     "should",
     "which",
+    "what should",
+    "how should",
     "do you want",
     "want",
     "would you like",
