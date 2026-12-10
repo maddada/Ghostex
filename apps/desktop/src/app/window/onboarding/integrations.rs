@@ -500,7 +500,7 @@ impl GpuiOnboardingWindow {
             .collect();
         let banner = docked.map(|permission| {
             let granted = self.integrations.states[permission.index()] == MacPermissionState::Granted;
-            // CDXC:Onboarding 2026-12-10 WHY: Grant… on Screen Recording asks macOS first, which already puts Ghostex in that list (switched off), so dragging the icon there is not needed; the 2nd-MacBook fresh-install smoke found Ghostex listed and only the switch left to flip.
+            // CDXC:Onboarding 2026-12-10 WHY: Grant… on Screen Recording asks macOS first, which already puts Ghostex in that list (switched off), so dragging the icon there is not needed; the 2nd-MacBook fresh-install smoke found Ghostex listed and only the switch left to flip. The drag stays as the fallback line: a macOS request box left open from earlier keeps the new request from listing Ghostex (seen on the smoke's re-run).
             let listed_by_request = permission == MacPermission::ScreenRecording;
             div()
                 .w_full()
@@ -528,15 +528,17 @@ impl GpuiOnboardingWindow {
                             "Drag the icon above into the list in System Settings.".to_string()
                         })),
                 )
-                .when(!granted && !listed_by_request, |this| {
+                .when(!granted, |this| {
                     this.child(
                         div()
                             .text_size(px(13.0))
                             .line_height(px(18.0))
                             .text_color(hsla(p.muted))
-                            .child(tr_text(
-                                "Don't use +, which adds the wrong part of Ghostex. Then switch Ghostex on.",
-                            )),
+                            .child(tr_text(if listed_by_request {
+                                "If Ghostex isn't there, drag the icon above into the list. Don't use +."
+                            } else {
+                                "Don't use +, which adds the wrong part of Ghostex. Then switch Ghostex on."
+                            })),
                     )
                 })
                 .into_any_element()
@@ -899,7 +901,7 @@ mod mac {
     /// Left of System Settings when there is room, else right of it; top-aligned with it and
     /// kept on the screen.
     ///
-    /// CDXC:Onboarding 2026-12-10 WHY: on a 14-inch screen (1512 points wide) System Settings sits in the middle with about 374 points free on each side, so the 900-point window fitted neither side, fell back to the screen's left edge and System Settings covered the icon the user has to drag (2nd-MacBook fresh-install smoke). When the full width fits neither side the window narrows to the wider free side (never under `MIN_WIDTH`) and the Manage permissions sheet narrows with it.
+    /// CDXC:Onboarding 2026-12-10 WHY: on a 14-inch screen (1512 points wide) System Settings sits in the middle with about 374 points free on each side, so the 900-point window fitted neither side, fell back to the screen's left edge and System Settings covered the icon the user has to drag (2nd-MacBook fresh-install smoke). When the full width fits neither side the window narrows to the wider free side (never under `MIN_WIDTH`) and the Manage permissions sheet narrows with it; the narrow sheet's rows wrap taller than the 700-point window (the re-run cut the icon off at the top), so a narrowed window also takes System Settings' height.
     pub(super) fn beside(settings: Bounds<Pixels>, own: Size<Pixels>) -> Bounds<Pixels> {
         const GAP: f32 = 12.0;
         const MIN_WIDTH: f32 = 340.0;
@@ -930,8 +932,15 @@ mod mac {
             let width = free_right.max(MIN_WIDTH).min(full_width);
             ((settings_right + GAP).min(max_x - width), width)
         };
+        let height = if width < full_width {
+            height
+                .max(f32::from(settings.size.height))
+                .min(max_y - min_y)
+        } else {
+            height
+        };
         let y = f32::from(settings.origin.y).min(max_y - height).max(min_y);
-        Bounds::new(point(px(x), px(y)), size(px(width), own.height))
+        Bounds::new(point(px(x), px(y)), size(px(width), px(height)))
     }
 
     pub(super) fn set_frame(view: *mut c_void, frame: Bounds<Pixels>) {
