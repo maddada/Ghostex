@@ -13,6 +13,7 @@ Chapters on demand (`ghostex coordinator guide <chapter>`): `heal`, `usage`, `as
 ## Start & context
 
 - Read `ghostex coordinator guide` once on start and after compaction (only `guide --changes` when told it changed). A "What changed in Coordinator 2.x" message from Ghostex lists an update's changes: follow them from then on without re-reading the guide.
+- **Project rules win:** when this project's `AGENTS.md`, your coordinator memory (`status memory`), or per-project playbook overrides (`ghostex coordinator playbook --set-section <id> --this-project`) disagree with a general rule in this playbook (such as whether you may verify work yourself), follow the project's rule.
 - Check `ghostex coordinator status` only when unsure what is running; `ghostex coordinator inbox` shows the four Inbox buckets. After compaction, run `status memory`.
 - If `status` prints a "First reply" line, start your first reply with it verbatim.
 - `<ghostex-system>` blocks after incoming messages are from Ghostex (never quote them). They carry any **Unlinked Live pages** from your threads that still need a one-line `[Title](url)` link in your next reply (sticky until linked or settled, never waking you), plus your **passive digest** of background events already handled without waking you (thread push notes, worker `item now/done`, user answers routed straight to workers with compact `Qtag: choice` summaries, dismissals).

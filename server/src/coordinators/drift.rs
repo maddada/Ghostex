@@ -1052,13 +1052,21 @@ pub fn coordinator_drift_delivery(
             let due = record
                 .reminded_at_turn
                 .is_none_or(|at| record.turns >= at + DRIFT_REMINDER_TURNS);
+            let is_v2 = super::v2_rollout::is_coordinator_v2(db, key);
             let mut slips = Vec::new();
             if due {
                 if asks_in_text(&reply) && !asked_this_turn(db, key) {
                     slips.push(DriftSlip::AskedInText);
                 }
                 if worked_itself(&messages, session) {
-                    slips.push(DriftSlip::WorkedItself);
+                    let server_id = session
+                        .get("serverId")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default();
+                    let repo = crate::domain::DomainRepository::new(db, server_id);
+                    if !is_v2 || !super::playbook::overrides_self_work_rule(db, &repo, key) {
+                        slips.push(DriftSlip::WorkedItself);
+                    }
                 }
                 if crate::agents::coordinator_marks_replies(paths) && misses_marked_sections(&reply)
                 {
@@ -1080,7 +1088,6 @@ pub fn coordinator_drift_delivery(
             // Q675: also catch replies naming specific phantom Q tags even when another unrelated
             // ask is open (where `unpinged_needs_you` stays silent).
             if !slips.contains(&DriftSlip::Unpinged) {
-                let is_v2 = super::v2_rollout::is_coordinator_v2(db, key);
                 let missing =
                     phantom_question_tags(&reply, written_at, &paths.root_dir, db, key, session);
                 if let Some(note) = phantom_tags_note_for(&missing, is_v2) {

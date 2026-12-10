@@ -352,19 +352,21 @@ fn open_questions_note(
     crate::coordinators::read_coordinator(db, &key.0, &key.1)
         .ok()
         .flatten()?;
-    // A message from another agent (a thread's report) answers nothing, whatever it quotes; it
-    // still carries the list held back from an idle coordinator (`send_ghostex_notes`).
+    // CDXC:Coordinators 2026-12-10 FIX:
+    // GitHub #1536 (@cagatay-io, user pick on Q1083): never attach the "Still open for the user ...
+    // close it" note to an incoming thread report or inter-agent message. A worker thread can never
+    // answer the user's open questions, and attaching the close-card instruction under a thread
+    // report caused coordinators to falsely close or withdraw open user cards.
     let from_agent = text
         .lines()
         .any(|line| line.trim() == crate::coordinators::AGENT_MESSAGE_OPENER);
-    let answered: Vec<(i64, String)> = if from_agent {
-        Vec::new()
-    } else {
-        crate::coordinators::chat_replies(text)
-            .into_iter()
-            .map(|(number, tag, _)| (number, tag))
-            .collect()
-    };
+    if from_agent {
+        return None;
+    }
+    let answered: Vec<(i64, String)> = crate::coordinators::chat_replies(text)
+        .into_iter()
+        .map(|(number, tag, _)| (number, tag))
+        .collect();
     let mut open: Vec<(String, String)> = Vec::new();
     for item in crate::coordinators::list_work_items(db, key).unwrap_or_default() {
         if item.finished_at.is_some() || item.dropped_at.is_some() {
