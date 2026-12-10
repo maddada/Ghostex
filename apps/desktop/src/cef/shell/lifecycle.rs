@@ -621,7 +621,7 @@ type SurfaceKeyOsEvent<'a> = Option<&'a mut cef::sys::XEvent>;
 /*
 CDXC:Browser 2026-09-09 SEE-ALSO:
 Browser CEF child views own page keystrokes, so history, reload (F5 and primary+R) and non-macOS find must be handled here as well as the GPUI Browser key context in main.rs.
-Other pages keep their page-owned shortcuts; Windows retains its existing surface zoom commands.
+Other pages keep their page-owned shortcuts; Windows and Linux keep the surface zoom commands (Ctrl+= / Ctrl+- / Ctrl+0).
 */
 wrap_keyboard_handler! {
     pub(crate) struct GhostexGpuiSurfaceKeyboardHandler {
@@ -724,7 +724,10 @@ wrap_keyboard_handler! {
                     browser.reload();
                     return 1;
                 }
-            #[cfg(target_os = "windows")]
+            // CDXC:Hotkeys 2026-12-10 WHY: Linux, like Windows, gives the page's keys to its
+            // Chromium child window before any GPUI binding, so Ctrl+= / Ctrl+- / Ctrl+0 zoom the
+            // page here on both (a Live page's zoom, asked for on macOS "like i can on windows").
+            #[cfg(any(target_os = "windows", target_os = "linux"))]
             if event.type_ == KeyEventType::RAWKEYDOWN
                 && self.zoom_enabled
                 && modifiers & control != 0
@@ -741,7 +744,7 @@ wrap_keyboard_handler! {
                     return 1;
                 }
             }
-            #[cfg(not(target_os = "windows"))]
+            #[cfg(target_os = "macos")]
             let _ = (browser, self.zoom_enabled);
             0
         }
@@ -752,7 +755,7 @@ pub(crate) fn surface_keyboard_handler(
     zoom_enabled: bool,
     page_metadata_handler: Option<BrowserPageMetadataHandler>,
 ) -> Option<KeyboardHandler> {
-    (page_metadata_handler.is_some() || (cfg!(target_os = "windows") && zoom_enabled))
+    (page_metadata_handler.is_some() || (cfg!(not(target_os = "macos")) && zoom_enabled))
         .then(|| GhostexGpuiSurfaceKeyboardHandler::new(zoom_enabled, page_metadata_handler))
 }
 pub(crate) fn cef_normalized_origin(value: &str) -> Option<String> {

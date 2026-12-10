@@ -119,7 +119,12 @@ impl CefBrowser {
         User: disable two-finger zoom in every built-in CEF view and modal, including Code, but preserve it in browser pages and custom views (2026-09-09); and "please allow me to pinch zoom in/out in Excalidraw" (2026-10-01). The Files embed showing a drawing lets the pinch reach the page, which cancels the browser's page zoom and leaves the pinch to Excalidraw's own canvas zoom (apps/desktop/views/manage/embed.tsx). Browser pages and custom views use system page appearance; extension payloads also keep their own gesture behavior.
         */
         #[cfg(target_os = "macos")]
+        // CDXC:CefRuntime 2026-12-10 DECISION: User: "in live page on macos i really want to be
+        // able to pinch to zoom". Live pages (the `visual-pages` profile: the Live page window,
+        // the chat's Live page and published pages) keep the trackpad pinch, as a Windows
+        // touchpad already gives them.
         let pinch_zoom_disabled = !uses_system_page_appearance
+            && profile != crate::app::window::visual_page_modal::VISUAL_PAGE_CEF_PROFILE_ID
             && extension_bridge_surface.is_none()
             && !(manage_docs_resource_scope.is_some() && files_embed_shows_drawing(url));
         /*

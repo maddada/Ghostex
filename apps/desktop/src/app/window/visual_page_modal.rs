@@ -917,6 +917,15 @@ impl GpuiVisualPageModalWindow {
             (self.host)(VisualPageModalCommand::Close, cx);
         }
     }
+
+    /// Zooms the page (the Zoom In, Zoom Out and Reset Zoom hotkeys); the glass follows the new
+    /// zoom on its next check (`glass.rs`).
+    fn zoom_page(&mut self, zoom: impl FnOnce(&mut CefSurface), cx: &mut Context<Self>) {
+        if let Some(surface) = &self.surface {
+            surface.update(cx, |surface, _| zoom(surface));
+            cx.notify();
+        }
+    }
 }
 
 impl GpuiVisualPageModalWindow {
@@ -1196,6 +1205,27 @@ impl Render for GpuiVisualPageModalWindow {
                         // The question keys step this page (question_steps.rs).
                         this.run_question_step(&action.action_id, cx);
                     }
+                },
+            ))
+            // CDXC:Hotkeys 2026-12-10 WHY: User: "in live page on macos i want to be able to do
+            // cmd + = and cmd + - and cmd + 0 (like i can on windows) to zoom the ui". The Zoom In,
+            // Zoom Out and Reset Zoom hotkeys zoom this window's page with Chromium's page zoom,
+            // the same call the Browser pane and the Windows page keyboard handler make
+            // (cef/shell/lifecycle.rs), instead of scaling the app's UI. Chromium keeps the level
+            // for the page's address, as it does on Windows and Linux.
+            .on_action(cx.listener(
+                |this, _: &crate::app::actions::ZoomInFocusedSurface, _, cx| {
+                    this.zoom_page(|surface| surface.zoom_in(), cx);
+                },
+            ))
+            .on_action(cx.listener(
+                |this, _: &crate::app::actions::ZoomOutFocusedSurface, _, cx| {
+                    this.zoom_page(|surface| surface.zoom_out(), cx);
+                },
+            ))
+            .on_action(cx.listener(
+                |this, _: &crate::app::actions::ResetFocusedSurfaceZoom, _, cx| {
+                    this.zoom_page(|surface| surface.reset_zoom(), cx);
                 },
             ))
             // A press anywhere in the window's own band closes the page's right-click menu.
