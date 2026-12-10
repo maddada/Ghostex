@@ -166,7 +166,9 @@ impl NativeChatView {
     /// Whether a press at `at` landed on the main transcript rather than the subagent viewer or a
     /// card below the list, the only place the transcript menu answers.
     pub(super) fn in_main_transcript(&self, at: Point<Pixels>) -> bool {
-        !self.snapshot["subagent"].is_object() && self.list.viewport_bounds().contains(&at)
+        !self.snapshot["subagent"].is_object()
+            && self.list.viewport_bounds().contains(&at)
+            && (!self.composer_overlay_active || !self.composer_outer_bounds.get().contains(&at))
     }
 
     /// Add to Chat: the controller appends the quoted selection to the current draft. `inline`

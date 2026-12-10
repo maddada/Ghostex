@@ -722,6 +722,58 @@ fn forget_artworks(cx: &mut App) {
     }
 }
 
+/// The crisp (unblurred) artwork aligned to the main window's coordinates, under the same dimming
+/// wash and work-area glass tint `root.rs` paints behind a workspace pane. Used as a seamless
+/// opaque backdrop behind overlaid pane chrome (such as the chat composer band) so the transcript
+/// underneath keeps fixed layout bounds while the composer animates without showing through.
+pub(crate) fn window_art_exact_backdrop(cx: &mut App) -> Option<AnyElement> {
+    if !window_art_active() {
+        return None;
+    }
+    let choice = (*WINDOW_ART.lock().ok()?)?;
+    let image = artwork_image(choice, cx)?;
+    let base = crate::app::helpers::workspace_background_color().opacity(1.0);
+    let wash = match choice.tone.style {
+        ArtStyle::Picture if choice.light => gpui::white(),
+        ArtStyle::Picture => gpui::black(),
+        ArtStyle::Ascii | ArtStyle::Dither => base,
+    };
+    let dim = f32::from(choice.dim) / 100.0;
+    let work_tint = crate::app::helpers::workspace_column_background();
+    Some(
+        gpui::canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _| {
+                window.paint_quad(gpui::fill(bounds, base));
+                let whole = gpui::Bounds {
+                    origin: gpui::point(gpui::px(0.0), gpui::px(0.0)),
+                    size: window.viewport_size(),
+                };
+                let placed = ObjectFit::Cover.get_bounds(whole, image.size(0));
+                let _ = window.paint_image(
+                    bounds,
+                    placed,
+                    gpui::Corners::default(),
+                    image.clone(),
+                    0,
+                    false,
+                );
+                if dim > 0.0 {
+                    window.paint_quad(gpui::fill(bounds, wash.opacity(dim)));
+                }
+                if work_tint.a > 0.0 {
+                    window.paint_quad(gpui::fill(bounds, work_tint));
+                }
+            },
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .into_any_element(),
+    )
+}
+
 /// The window's bottom layer while an artwork shows: the theme's own colour, the artwork covering
 /// the window (centred, cropped to fill; fading in when it appears where the window was solid,
 /// `keep_artwork`), and the dimming over

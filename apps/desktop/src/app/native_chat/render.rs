@@ -256,11 +256,25 @@ impl Render for NativeChatView {
         if maximized {
             self.pending_composer_frame = None;
             self.transcript_inset = 0.0;
+            self.current_transcript_inset.set(0.0);
         } else {
             let frame = self.composer_frame(cx);
             self.transcript_inset = frame.transcript_inset;
+            self.current_transcript_inset.set(frame.transcript_inset);
             self.pending_composer_frame = Some(frame);
         }
+        let rows = self.list.item_count();
+        // Overlay `ComposerHost` over full-height `TranscriptHost` whenever we can paint an opaque
+        // or art-matched backdrop behind the composer band. That keeps `TranscriptHost`'s bounds,
+        // content mask and list padding invariant across the 240ms collapse/expand animation so
+        // `TranscriptHost` replays from cache with zero row relayouts.
+        let can_overlay = !covered
+            && !maximized
+            && rows > 0
+            && !super::composer_scroll::keep_composer_expanded()
+            && (!glass || crate::app::helpers::window_art_active())
+            && self.composer_expanded_outer_height.get() > 0.0;
+        self.composer_overlay_active = can_overlay;
         crate::app::helpers::indicator_animation::render_indicator_frames_animation_only(
             cx.entity_id(),
         );
@@ -274,48 +288,10 @@ impl Render for NativeChatView {
         // Where the rows' moving parts are drawn this frame, decided before the rows are.
         let rows_in_place = self.sync_motion_in_place(window);
         let transcript = self.render_transcript_host(window, cx);
-        let rows = self.list.item_count();
         // The repeating indicators over the rows and in the composer's stack are drawn by the pane
         // over the chat when it can, so their ticks leave the chat cached (indicator_overlay.rs).
         let lifted = self.indicators_lifted(cx.entity_id());
         let overlay = self.indicator_overlay.clone();
-        let body = if covered {
-            overlay.set(indicator_overlay::ROW_MOTION, None);
-            None
-        } else {
-            let content = transcript;
-            // The ↓ button floats in the pane; it moved there from a frosted window of its own
-            // (helpers/floating_glass.rs, `frosted_hosting_active`).
-            let hosted = glass && crate::app::window::frosted_host::frosted_hosting_active();
-            let (jump_down, jump_down_in_pane) = self.render_jump_down(&p, hosted, cx);
-            // The ↓ drawn in the pane sits over the rows, so the pane must not draw above it.
-            let lift_rows = lifted && !jump_down_in_pane;
-            // The rows draw their moving parts themselves (`sync_motion_in_place`): no layer.
-            let in_place = |key: &'static str, layer: Option<indicator_overlay::Layer>| {
-                let layer = layer.filter(|_| !rows_in_place);
-                overlay.set(key, layer.clone().filter(|_| lift_rows));
-                layer.filter(|_| !lift_rows).map(|layer| layer())
-            };
-            let row_motion = in_place(indicator_overlay::ROW_MOTION, self.row_motion_layer());
-            Some(
-                div()
-                    .id("chat-transcript")
-                    .role(gpui::Role::Document)
-                    .aria_label("Conversation")
-                    .relative()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .min_h_0()
-                    .w_full()
-                    .child(content)
-                    // The running tool calls' shimmer and spinner, over their rows (row_motion.rs).
-                    .children(row_motion)
-                    .children(jump_down)
-                    .into_any_element(),
-            )
-        };
         if covered {
             if !maximized {
                 self.composer_painted_focused.set(false);
@@ -331,6 +307,126 @@ impl Render for NativeChatView {
             div().h(px(148.0 * s)).into_any_element()
         } else {
             div().into_any_element()
+        };
+        let (body, sibling_composer) = if covered {
+            overlay.set(indicator_overlay::ROW_MOTION, None);
+            (None, Some(composer))
+        } else {
+            let content = transcript;
+            // The ↓ button floats in the pane; it moved there from a frosted window of its own
+            // (helpers/floating_glass.rs, `frosted_hosting_active`).
+            let hosted = glass && crate::app::window::frosted_host::frosted_hosting_active();
+            let (jump_down, jump_down_in_pane) = self.render_jump_down(&p, hosted, cx);
+            // The ↓ drawn in the pane sits over the rows, so the pane must not draw above it.
+            let lift_rows = lifted && !jump_down_in_pane;
+            // The rows draw their moving parts themselves (`sync_motion_in_place`): no layer.
+            let in_place = |key: &'static str, layer: Option<indicator_overlay::Layer>| {
+                let layer = layer.filter(|_| !rows_in_place);
+                overlay.set(key, layer.clone().filter(|_| lift_rows));
+                layer.filter(|_| !lift_rows).map(|layer| layer())
+            };
+            let row_motion = in_place(indicator_overlay::ROW_MOTION, self.row_motion_layer());
+            if can_overlay {
+                let bottom_fade = (!glass).then(|| {
+                    div()
+                        .absolute()
+                        .bottom_0()
+                        .left_0()
+                        .right_0()
+                        .h(px(16.0 * s))
+                        .bg(gpui::linear_gradient(
+                            180.0,
+                            gpui::linear_color_stop(p.background.opacity(0.0), 0.0),
+                            gpui::linear_color_stop(p.background, 1.0),
+                        ))
+                        .into_any_element()
+                });
+                let composer_backdrop = if glass {
+                    crate::app::helpers::window_art_exact_backdrop(cx)
+                } else {
+                    None
+                };
+                let composer_art_panel = if glass {
+                    self.art_reading_panel(&p)
+                } else {
+                    None
+                };
+                let composer_overlay = div()
+                    .absolute()
+                    .bottom_0()
+                    .left_0()
+                    .right_0()
+                    .flex()
+                    .flex_col()
+                    .items_stretch()
+                    .child(
+                        div()
+                            .relative()
+                            .w_full()
+                            .h(px(0.0))
+                            .children(bottom_fade)
+                            .child(self.scroll_bottom_button(cx))
+                            .children(jump_down),
+                    )
+                    .child(
+                        div()
+                            .relative()
+                            .w_full()
+                            .flex_shrink_0()
+                            .overflow_hidden()
+                            .occlude()
+                            .when(!glass, |band| band.bg(p.background))
+                            .children(composer_backdrop)
+                            .children(composer_art_panel)
+                            .child(composer),
+                    );
+                let stage = div()
+                    .id("chat-transcript")
+                    .role(gpui::Role::Document)
+                    .aria_label("Conversation")
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .min_h_0()
+                    .w_full()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .min_h_0()
+                            .w_full()
+                            .mb(px(self.transcript_overlay_margin_bottom()))
+                            .child(content),
+                    )
+                    // The running tool calls' shimmer and spinner, over their rows (row_motion.rs).
+                    .children(row_motion)
+                    .child(composer_overlay)
+                    .child(self.transcript_scrollbar())
+                    .into_any_element();
+                (Some(stage), None)
+            } else {
+                let stage = div()
+                    .id("chat-transcript")
+                    .role(gpui::Role::Document)
+                    .aria_label("Conversation")
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .min_h_0()
+                    .w_full()
+                    .child(content)
+                    // The running tool calls' shimmer and spinner, over their rows (row_motion.rs).
+                    .children(row_motion)
+                    .children(jump_down)
+                    .into_any_element();
+                (Some(stage), Some(composer))
+            }
         };
         let bounds = self.bounds.clone();
         let picker_chat = cx.weak_entity();
@@ -473,7 +569,7 @@ impl Render for NativeChatView {
             // The transcript (or the welcome that stands in for an empty one), carrying the fork
             // button in its own top-right corner.
             .children(body)
-            .child(composer)
+            .children(sibling_composer)
             .children(suggestion_shadow)
             .child(selection_bar_listeners)
             .children(selection_bar)

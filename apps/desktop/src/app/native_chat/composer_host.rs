@@ -1,7 +1,10 @@
 //! The composer as its own view, so a keystroke redraws the chat box without telling the chat that
 //! anything the transcript reads changed.
 
-use gpui::{AnyElement, AppContext as _, Context, IntoElement, Render, WeakEntity, Window, div};
+use gpui::{
+    AnyElement, AppContext as _, Context, IntoElement, ParentElement as _, Render, Styled as _,
+    WeakEntity, Window, div,
+};
 
 use super::appearance::ChatAppearance;
 use super::state::NativeChatView;
@@ -15,12 +18,63 @@ pub(crate) struct ComposerHost {
 impl Render for ComposerHost {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         match self.chat.upgrade() {
-            Some(chat) => chat.update(cx, |chat, cx| {
-                let p = ChatAppearance::current(&chat.snapshot).on_window_glass(
-                    crate::app::helpers::window_glass_active_for(chat.main_window),
-                );
-                chat.render_composer(&p, window, cx)
-            }),
+            Some(chat) => {
+                let chat_weak = self.chat.clone();
+                chat.update(cx, |chat, cx| {
+                    let p = ChatAppearance::current(&chat.snapshot).on_window_glass(
+                        crate::app::helpers::window_glass_active_for(chat.main_window),
+                    );
+                    let maximized = chat.maximized_window.is_some();
+                    let content = chat.render_composer(&p, window, cx);
+                    if maximized {
+                        return content;
+                    }
+                    let inset = chat.current_transcript_inset.get();
+                    let animating = chat.composer_animation.is_animating();
+                    let outer_bounds = chat.composer_outer_bounds.clone();
+                    let expanded_height = chat.composer_expanded_outer_height.clone();
+                    let overlay_travel = chat.composer_overlay_travel.clone();
+                    let travel_now =
+                        ((chat.composer_animation.collapse_travel(p.scale) * 2.0).round() * 0.5)
+                            .max(0.0);
+                    let measure = gpui::canvas(
+                        move |bounds, window, cx| {
+                            outer_bounds.set(bounds);
+                            let h = bounds.size.height.as_f32();
+                            if h <= 0.0 || !h.is_finite() {
+                                return;
+                            }
+                            let prev = expanded_height.get();
+                            if prev > 0.0 && animating {
+                                return;
+                            }
+                            let next = ((h + inset) * 2.0).round() * 0.5;
+                            let next_travel = travel_now.min(next);
+                            let prev_travel = overlay_travel.get();
+                            if (prev - next).abs() < 1.0 && (prev_travel - next_travel).abs() < 1.0
+                            {
+                                return;
+                            }
+                            expanded_height.set(next);
+                            overlay_travel.set(next_travel);
+                            let chat_weak = chat_weak.clone();
+                            window.defer(cx, move |_, cx| {
+                                let _ = chat_weak.update(cx, |_, cx| cx.notify());
+                            });
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .inset_0();
+                    div()
+                        .relative()
+                        .w_full()
+                        .flex_shrink_0()
+                        .child(measure)
+                        .child(content)
+                        .into_any_element()
+                })
+            }
             None => div().into_any_element(),
         }
     }

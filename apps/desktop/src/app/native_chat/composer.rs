@@ -756,6 +756,8 @@ impl NativeChatView {
         let measurement = self.composer_measurement(p, window, cx);
         let composer_bounds = self.composer_bounds.clone();
         let chat = cx.weak_entity();
+        let watch_suggestions =
+            self.suggestion_popup_open() || self.snapshot["suggestions"]["open"] == true;
         let suggestion_anchor = gpui::canvas(
             move |bounds, _, cx| {
                 // The card's left and right edges under the top of the panels stacked on it, which
@@ -767,7 +769,7 @@ impl NativeChatView {
                     ),
                     _ => bounds,
                 };
-                if composer_bounds.replace(bounds) != bounds {
+                if composer_bounds.replace(bounds) != bounds && watch_suggestions {
                     let chat = chat.clone();
                     cx.defer(move |cx| {
                         let _ = chat.update(cx, |chat, cx| chat.sync_suggestion_window(cx));

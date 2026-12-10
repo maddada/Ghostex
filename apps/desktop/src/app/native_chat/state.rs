@@ -655,6 +655,21 @@ pub(crate) struct NativeChatView {
     pub(super) transcript_reveal: super::transcript_reveal::TranscriptReveal,
     /// The composer tween's bottom inset for the row list, computed once per chat render.
     pub(super) transcript_inset: f32,
+    /// Latest composer tween inset shared with cached transcript closures (e.g. `composer_band_sync`)
+    /// so `TranscriptHost` does not need to re-render during collapse/expand animations.
+    pub(super) current_transcript_inset: std::rc::Rc<std::cell::Cell<f32>>,
+    /// Painted bounds of the composer overlay band (`ComposerHost`) so pointer/wheel handlers in
+    /// the overlaid full-height transcript ignore events over the composer.
+    pub(super) composer_outer_bounds: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
+    /// Expanded outer height of `ComposerHost` (constant across collapse/expand animations), used
+    /// together with `composer_overlay_travel` so `TranscriptHost` keeps constant bounds and `pb`.
+    pub(super) composer_expanded_outer_height: std::rc::Rc<std::cell::Cell<f32>>,
+    /// Frozen collapse travel (expanded - collapsed height) matching `composer_expanded_outer_height`,
+    /// so `TranscriptHost` stops at the collapsed composer's top edge (zero hidden rows while
+    /// scrolling collapsed) while keeping constant bounds and `pb` during collapse/expand tweens.
+    pub(super) composer_overlay_travel: std::rc::Rc<std::cell::Cell<f32>>,
+    /// Whether this frame overlays `ComposerHost` on top of a fixed-height `TranscriptHost`.
+    pub(super) composer_overlay_active: bool,
     /// The transcript minimap's dashes, hover and measured column (minimap.rs).
     pub(super) minimap: super::minimap::MinimapState,
     /// The subagent viewer's list, kept apart so opening it never disturbs the main transcript's scroll.
@@ -1049,6 +1064,11 @@ impl NativeChatView {
             composer_host: None,
             transcript_reveal: Default::default(),
             transcript_inset: 0.0,
+            current_transcript_inset: Default::default(),
+            composer_outer_bounds: Default::default(),
+            composer_expanded_outer_height: Default::default(),
+            composer_overlay_travel: Default::default(),
+            composer_overlay_active: false,
             minimap: Default::default(),
             subagent_list,
             subagent_focus: cx.focus_handle(),

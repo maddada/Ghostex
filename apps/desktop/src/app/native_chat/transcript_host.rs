@@ -26,7 +26,7 @@ impl Render for TranscriptHost {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         match self.chat.upgrade() {
             Some(chat) => chat.update(cx, |chat, cx| {
-                self.drawn_inset = chat.transcript_inset;
+                self.drawn_inset = chat.transcript_bottom_pad();
                 chat.render_transcript_body(window, cx)
             }),
             None => div().into_any_element(),
@@ -80,7 +80,7 @@ impl NativeChatView {
             .flex_1()
             .min_h_0()
             .w_full()
-            .pb(px(self.transcript_inset));
+            .pb(px(self.transcript_bottom_pad()));
             self.scrollable_transcript(transcript, cx)
         };
         self.reveal_transcript(
@@ -98,9 +98,33 @@ impl NativeChatView {
         )
     }
 
+    /// Bottom padding on the transcript `List`: the frozen collapse travel when the composer
+    /// overlays the transcript (with `TranscriptHost` bottom-margined by the collapsed composer's
+    /// outer height so `margin + pb == expanded_outer_height`, keeping zero hidden rows behind a
+    /// collapsed composer and invariant layout across collapse/expand tweens), or the legacy tween
+    /// inset when drawn as a flex sibling.
+    pub(super) fn transcript_bottom_pad(&self) -> f32 {
+        if self.composer_overlay_active {
+            self.composer_overlay_travel.get()
+        } else {
+            self.transcript_inset
+        }
+    }
+
+    /// Bottom margin below `TranscriptHost` when overlaid: the collapsed composer's outer height
+    /// (`expanded_outer - collapse_travel`), constant across collapse/expand animations.
+    pub(super) fn transcript_overlay_margin_bottom(&self) -> f32 {
+        if self.composer_overlay_active {
+            (self.composer_expanded_outer_height.get() - self.composer_overlay_travel.get())
+                .max(0.0)
+        } else {
+            0.0
+        }
+    }
+
     /// The cached transcript view, created on the first draw, marked for drawing again when the
     /// chat was notified for this frame by something other than an indicator frame alone, or when
-    /// the composer inset under the rows moved.
+    /// the transcript's bottom padding changed.
     pub(super) fn render_transcript_host(
         &mut self,
         window: &mut Window,
@@ -116,9 +140,10 @@ impl NativeChatView {
                 })
             })
             .clone();
+        let bottom_pad = self.transcript_bottom_pad();
         if !indicator_animation::take_animation_only_render(cx.entity_id())
             && (window.view_was_notified(cx.entity_id())
-                || host.read(cx).drawn_inset != self.transcript_inset)
+                || (host.read(cx).drawn_inset - bottom_pad).abs() >= 0.5)
         {
             window.render_view_this_frame(host.entity_id());
         }

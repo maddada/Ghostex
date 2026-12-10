@@ -56,7 +56,11 @@ impl NativeChatView {
             .borrow_mut()
             .expand(crate::app::gx_chat::now_millis() as f64, editor);
         if was {
-            cx.notify();
+            if self.composer_overlay_active {
+                self.notify_composer(cx);
+            } else {
+                cx.notify();
+            }
         }
     }
 
@@ -83,14 +87,15 @@ impl NativeChatView {
     ///
     /// CDXC:SessionChat 2026-11-10 WHY: A collapsed box holds the expanded box's height as the list's end padding (`ComposerFrame::transcript_inset`). The wheel opens the box as the last row comes into view, but the list also gets there without a wheel: a scrollbar drag, a key, a jump from the minimap or the search, rows that left. The box then stayed one line high under an empty band until the next wheel. A viewport that shows any of that band has reached the end, so the box opens. A wheel collapse never lands there: it needs the last row a whole band below the expanded box's viewport first.
     pub(super) fn composer_band_sync(&self, cx: &Context<Self>) -> AnyElement {
-        if !self.composer_scroll_collapsed() {
-            return div().into_any_element();
-        }
         let list = self.list.clone();
-        let inset = self.transcript_inset;
+        let inset = self.current_transcript_inset.clone();
         let chat = cx.weak_entity();
         gpui::canvas(
             move |_, window, cx| {
+                let inset = inset.get();
+                if inset <= 0.0 {
+                    return;
+                }
                 let past_rows = -list.scroll_px_offset_for_scrollbar().y.as_f32()
                     - (list.max_offset_for_scrollbar().y.as_f32() - inset);
                 if past_rows <= 1.0 {
@@ -98,7 +103,11 @@ impl NativeChatView {
                 }
                 let chat = chat.clone();
                 window.defer(cx, move |_, cx| {
-                    let _ = chat.update(cx, |chat, cx| chat.expand_composer(false, cx));
+                    let _ = chat.update(cx, |chat, cx| {
+                        if chat.composer_scroll_collapsed() {
+                            chat.expand_composer(false, cx);
+                        }
+                    });
                 });
             },
             |_, _, _, _| {},
@@ -120,7 +129,9 @@ impl NativeChatView {
         let scale = super::appearance::ChatAppearance::current(&self.snapshot).scale;
         self.composer_animation
             .set_collapsed(self.composer_collapsed(), reduce_motion, scale);
-        self.composer_animation.advance(reduce_motion)
+        let frame = self.composer_animation.advance(reduce_motion);
+        self.current_transcript_inset.set(frame.transcript_inset);
+        frame
     }
 
     pub(super) fn scrollable_transcript(
@@ -133,6 +144,8 @@ impl NativeChatView {
             crate::app::helpers::window_glass_active_for(self.main_window),
         );
         let scale = p.scale;
+        let overlay = self.composer_overlay_active;
+        let composer_outer_bounds = self.composer_outer_bounds.clone();
         div()
             .relative()
             .flex()
@@ -150,9 +163,10 @@ impl NativeChatView {
             )
             .child(self.minimap_row(transcript.into_any_element(), cx))
             // Under window glass there is no solid colour to fade into; the ramp would paint a
-            // dark band above the composer instead.
+            // dark band above the composer instead. When the composer overlays the transcript,
+            // the fade, toast and scrollbar are drawn around the overlay in `render.rs`.
             .when(
-                !crate::app::helpers::window_glass_active_for(self.main_window),
+                !overlay && !crate::app::helpers::window_glass_active_for(self.main_window),
                 |this: gpui::Div| {
                     this.child(
                         // React masked the viewport's last rows into the composer band
@@ -176,8 +190,10 @@ impl NativeChatView {
                     )
                 },
             )
-            .child(self.transcript_scrollbar())
-            .child(self.scroll_bottom_button(cx))
+            .when(!overlay, |this| {
+                this.child(self.transcript_scrollbar())
+                    .child(self.scroll_bottom_button(cx))
+            })
             .child(self.scroll_bottom_sync(cx))
             .child(self.composer_band_sync(cx))
             .child(self.focused_field_hold_sync())
@@ -187,9 +203,12 @@ impl NativeChatView {
                     |bounds, _, _| bounds,
                     move |_, bounds, window, _| {
                         let chat = chat.clone();
+                        let composer_outer_bounds = composer_outer_bounds.clone();
                         window.on_mouse_event(move |event: &gpui::ScrollEvent, phase, _, cx| {
                             if phase != gpui::DispatchPhase::Capture
                                 || !bounds.contains(&event.position)
+                                || (overlay
+                                    && composer_outer_bounds.get().contains(&event.position))
                                 || event.modifiers.control
                             {
                                 return;
@@ -197,11 +216,11 @@ impl NativeChatView {
                             let Some(chat_entity) = chat.upgrade() else {
                                 return;
                             };
-                            let flipped = {
+                            let (flipped, notify_target) = {
                                 let chat = chat_entity.read(cx);
                                 chat.follow_tail_if_wheel_reaches_end(event, scale);
                                 let delta = event.delta.pixel_delta(px(16.0)).y.as_f32();
-                                if delta == 0.0 {
+                                let flipped = if delta == 0.0 {
                                     false
                                 } else {
                                     let offset =
@@ -228,10 +247,19 @@ impl NativeChatView {
                                         };
                                         chat.composer_wheel(delta, end_distance, can_scroll)
                                     }
-                                }
+                                };
+                                let target = if chat.composer_overlay_active {
+                                    chat.composer_host
+                                        .as_ref()
+                                        .map(|host| host.entity_id())
+                                        .unwrap_or_else(|| chat_entity.entity_id())
+                                } else {
+                                    chat_entity.entity_id()
+                                };
+                                (flipped, target)
                             };
                             if flipped {
-                                cx.notify(chat_entity.entity_id());
+                                cx.notify(notify_target);
                             }
                         });
                     },
@@ -254,13 +282,17 @@ impl NativeChatView {
         let open = self.composer_bounds.get().contains(&position);
         if self.short_pane_composer_open != open {
             self.short_pane_composer_open = open;
-            cx.notify();
+            if self.composer_overlay_active {
+                self.notify_composer(cx);
+            } else {
+                cx.notify();
+            }
         }
     }
 }
 
 /// `sessionChatKeepComposerExpanded`; a missing key reads as its default, off.
-fn keep_composer_expanded() -> bool {
+pub(super) fn keep_composer_expanded() -> bool {
     crate::shared_settings::shared_sidebar_settings_snapshot()
         .object()
         .get("sessionChatKeepComposerExpanded")

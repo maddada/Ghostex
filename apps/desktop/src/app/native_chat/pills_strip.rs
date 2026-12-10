@@ -751,7 +751,7 @@ impl NativeChatView {
             // Draw once more when the ease ends, so a strip that shrank away drops out.
             cx.spawn(async move |chat, cx| {
                 cx.background_executor().timer(duration).await;
-                let _ = chat.update(cx, |_, cx| cx.notify());
+                let _ = chat.update(cx, |chat, cx| chat.notify_composer(cx));
             })
             .detach();
         }
@@ -976,7 +976,12 @@ impl NativeChatView {
         let presets = cells.presets.clone();
         let end_room = cells.end_room.clone();
         let where_widths = cells.where_widths.clone();
-        let chat = cx.entity_id();
+        let notify_target = self
+            .composer_host
+            .as_ref()
+            .filter(|_| self.maximized_window.is_none())
+            .map(|host| host.entity_id())
+            .unwrap_or_else(|| cx.entity_id());
         div()
             .relative()
             .flex_1()
@@ -1049,7 +1054,7 @@ impl NativeChatView {
                         };
                         if next != current {
                             *plan.borrow_mut() = next;
-                            cx.notify(chat);
+                            cx.notify(notify_target);
                         }
                     },
                     |_, _, _, _| {},
