@@ -558,7 +558,8 @@ impl GpuiOnboardingWindow {
         );
         let sheet = div()
             .id("onboarding-permissions-sheet")
-            .w(px(620.0))
+            .w_full()
+            .max_w(px(620.0))
             .p(px(24.0))
             .flex()
             .flex_col()
@@ -589,6 +590,7 @@ impl GpuiOnboardingWindow {
             .top_0()
             .left_0()
             .size_full()
+            .px(px(12.0))
             .flex()
             .items_center()
             .justify_center()
@@ -664,10 +666,8 @@ impl GpuiOnboardingWindow {
                         return;
                     };
                     let own = window.bounds();
-                    if self.integrations.undocked_frame.is_none() {
-                        self.integrations.undocked_frame = Some(own);
-                    }
-                    let frame = mac::beside(settings, own.size);
+                    let target = self.integrations.undocked_frame.get_or_insert(own).size;
+                    let frame = mac::beside(settings, target);
                     if frame != own {
                         mac::set_frame(view, frame);
                     }
@@ -892,15 +892,18 @@ mod mac {
         })
     }
 
-    /// Left of System Settings when there is room, else right of it, else at the screen's left
-    /// edge; top-aligned with it and kept on the screen.
+    /// Left of System Settings when there is room, else right of it; top-aligned with it and
+    /// kept on the screen.
+    ///
+    /// CDXC:Onboarding 2026-12-10 WHY: on a 14-inch screen (1512 points wide) System Settings sits in the middle with about 374 points free on each side, so the 900-point window fitted neither side, fell back to the screen's left edge and System Settings covered the icon the user has to drag (2nd-MacBook fresh-install smoke). When the full width fits neither side the window narrows to the wider free side (never under `MIN_WIDTH`) and the Manage permissions sheet narrows with it.
     pub(super) fn beside(settings: Bounds<Pixels>, own: Size<Pixels>) -> Bounds<Pixels> {
         const GAP: f32 = 12.0;
-        let width = f32::from(own.width);
+        const MIN_WIDTH: f32 = 340.0;
+        let full_width = f32::from(own.width);
         let height = f32::from(own.height);
         let screen = screen_frame(settings);
-        let left = f32::from(settings.origin.x) - GAP - width;
-        let right = f32::from(settings.origin.x + settings.size.width) + GAP;
+        let settings_left = f32::from(settings.origin.x);
+        let settings_right = f32::from(settings.origin.x + settings.size.width);
         let (min_x, max_x, min_y, max_y) =
             screen.map_or((f32::MIN, f32::MAX, f32::MIN, f32::MAX), |s| {
                 (
@@ -910,15 +913,21 @@ mod mac {
                     f32::from(s.origin.y + s.size.height),
                 )
             });
-        let x = if left >= min_x {
-            left
-        } else if right + width <= max_x {
-            right
+        let free_left = settings_left - GAP - min_x;
+        let free_right = max_x - settings_right - GAP;
+        let (x, width) = if free_left >= full_width {
+            (settings_left - GAP - full_width, full_width)
+        } else if free_right >= full_width {
+            (settings_right + GAP, full_width)
+        } else if free_left >= free_right {
+            let width = free_left.max(MIN_WIDTH).min(full_width);
+            ((settings_left - GAP - width).max(min_x), width)
         } else {
-            min_x
+            let width = free_right.max(MIN_WIDTH).min(full_width);
+            ((settings_right + GAP).min(max_x - width), width)
         };
         let y = f32::from(settings.origin.y).min(max_y - height).max(min_y);
-        Bounds::new(point(px(x), px(y)), own)
+        Bounds::new(point(px(x), px(y)), size(px(width), own.height))
     }
 
     pub(super) fn set_frame(view: *mut c_void, frame: Bounds<Pixels>) {

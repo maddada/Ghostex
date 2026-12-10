@@ -214,6 +214,8 @@ pub fn run(hello: Hello, quit: mpsc::Receiver<()>) -> Result<(), String> {
         use tao::platform::macos::{ActivationPolicy, EventLoopExtMacOS as _};
         // A menu bar item only: no Dock icon, no app menu.
         event_loop.set_activation_policy(ActivationPolicy::Accessory);
+        // CDXC:Tray 2026-12-10 WHY: tao activates an app ignoring other apps when it launches by default, so the helper gxserver starts on a fresh install took the foreground from the Ghostex window the user had just opened; Ghostex then held first-run onboarding "until the user comes back" and setup never appeared until they clicked the window (2nd-MacBook fresh-install smoke). A menu bar item never needs to be the active app.
+        event_loop.set_activate_ignoring_other_apps(false);
     }
 
     let menu_proxy = event_loop.create_proxy();
