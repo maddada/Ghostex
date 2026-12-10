@@ -228,11 +228,15 @@ impl GhostexGpuiApp {
     ) -> AnyElement {
         let scale = appearance.scale;
         let section = snapshot.gbots.first();
+        // The main computer every GBot lives on: the header's pill and the card under it
+        // (gbots_main_card.rs).
+        let main = self.native_gbots_main_status(cx);
         let mut column = v_flex()
             .w_full()
             .pl(px(10.0 * scale))
             .pr(px(6.0 * scale))
-            .child(self.render_native_gbots_space_header(appearance, cx));
+            .child(self.render_native_gbots_space_header(main.as_ref(), appearance, cx))
+            .children(self.render_native_gbots_main_card(main.as_ref(), appearance, cx));
         let Some(section) = section else {
             return column
                 .child(self.render_native_gbots_space_empty(appearance, cx))
@@ -279,6 +283,7 @@ impl GhostexGpuiApp {
     /// "GBots" with its New GBot button; right-click for the team file.
     fn render_native_gbots_space_header(
         &self,
+        main: Option<&Value>,
         appearance: &SidebarAppearance,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
@@ -301,6 +306,7 @@ impl GhostexGpuiApp {
                     .text_color(appearance.foreground)
                     .child(ghostex_i18n::tr("GBots")),
             )
+            .children(self.render_native_gbots_main_pill(main, appearance, cx))
             .child(
                 div()
                     .id("native-sidebar-gbots-space-new")

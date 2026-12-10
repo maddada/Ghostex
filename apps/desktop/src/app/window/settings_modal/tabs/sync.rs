@@ -202,7 +202,7 @@ impl SyncTab {
         let now = status.get("nowMs").and_then(Value::as_u64).unwrap_or(0);
         let primary = status.get("primary").filter(|primary| !primary.is_null());
         let mut options = vec![SettingOption {
-            label: "No primary".to_string(),
+            label: "No main computer".to_string(),
             value: String::new(),
         }];
         for computer in list(&status, "computers") {
@@ -245,10 +245,10 @@ impl SyncTab {
         let this_name = text(&status, "name");
         let description = match primary {
             None => {
-                "Pick a computer whose settings your other computers and phones use.".to_string()
+                "Pick the computer your GBots live and run on. Your other computers and phones use its settings too.".to_string()
             }
             Some(primary) if flag(primary, "thisComputer") => {
-                "Your other computers and phones use this computer's settings for what is on below."
+                "Your GBots live and run on this computer, and your other computers and phones use its settings for what is on below."
                     .to_string()
             }
             Some(primary) => {
@@ -260,7 +260,7 @@ impl SyncTab {
                 );
                 match (in_touch, last_sync) {
                     (true, _) => format!(
-                        "This computer uses {name}'s settings for what is on below. A change here changes it on {name} too."
+                        "Your GBots live and run on {name}, and this computer uses its settings for what is on below. A change here changes it on {name} too."
                     ),
                     (false, Some(at)) => format!(
                         "{name} is offline. {this_name} keeps the settings it got from {name} {}.",
@@ -275,8 +275,8 @@ impl SyncTab {
         let row = setting_row(
             p,
             "syncPrimaryComputer",
-            RowSpec::new("Use settings from").description(
-                "The primary computer. Picking it here picks it on all your computers and phones. Settings that belong to one computer (the glass picture, interface scale and zoom) and sign-ins stay on each computer.",
+            RowSpec::new("Main computer").description(
+                "Your GBots live and run there, and your other computers and phones use its settings. Picking it here picks it on all your computers and phones. Settings that belong to one computer (the glass picture, interface scale and zoom) and sign-ins stay on each computer.",
             ),
             None,
             select,
@@ -284,7 +284,7 @@ impl SyncTab {
         );
         settings_section(
             p,
-            "Primary computer",
+            "Main computer",
             Some(description.into()),
             None,
             vec![row],

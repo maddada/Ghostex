@@ -985,9 +985,9 @@ How to use this file:
 - **Raw Easy Connect status** `rawStatus` (Settings UI row without a settings key; use `ghostex settings open`) [power user flag]: Raw Easy Connect status JSON for bug reports.
 ## Sync (tab `sync`)
 
-### Primary computer
+### Main computer
 
-- **Use settings from** `syncPrimaryComputer` (Settings UI row without a settings key; use `ghostex settings open`): Pick one of your computers as the primary: your other computers and phones use its settings for what is on under What syncs, and its switches there hold for every computer. Picking it on one computer picks it on all of them. A followed setting changed on another computer changes it on the primary too; while the primary is offline the others keep what they got from it. Settings that belong to one computer (the glass picture, interface scale and zoom) and sign-ins stay on each computer. No primary by default.
+- **Main computer** `syncPrimaryComputer` (Settings UI row without a settings key; use `ghostex settings open`): Pick one of your computers as your main computer: your GBots live and run there (New GBot on any computer or phone makes it there, and a card in the GBots space moves GBots from your other computers), and your other computers and phones use its settings for what is on under What syncs, and its switches there hold for every computer. Picking it on one computer picks it on all of them, and the GBots space's pill and the phone pick it too. With one computer, that computer is the main one. A followed setting changed on another computer changes it on the main computer too; while it is offline the others keep what they got from it. Settings that belong to one computer (the glass picture, interface scale and zoom) and sign-ins stay on each computer. No main computer by default when you have several.
 ### What syncs
 
 - **Sidebar organization** `syncSpaces` (boolean, default true): Keep the sidebar organized the same way on your computers while they are connected to each other: your Spaces (names, icons, colours, order and which projects are in each, in which order), project groups, Project or Unified sidebar, Computers (One list or A tab each) and the other sidebar settings that arrange it, and your Session Tags and their order. The sidebar's width, animations and card details stay on each computer. On by default.

@@ -15873,12 +15873,12 @@
     },
     {
       "key": "syncPrimaryComputer",
-      "title": "Use settings from",
-      "subtitle": "Pick one of your computers as the primary: your other computers and phones use its settings for what is on under What syncs, and its switches there hold for every computer. Picking it on one computer picks it on all of them. A followed setting changed on another computer changes it on the primary too; while the primary is offline the others keep what they got from it. Settings that belong to one computer (the glass picture, interface scale and zoom) and sign-ins stay on each computer. No primary by default.",
+      "title": "Main computer",
+      "subtitle": "Pick one of your computers as your main computer: your GBots live and run there (New GBot on any computer or phone makes it there, and a card in the GBots space moves GBots from your other computers), and your other computers and phones use its settings for what is on under What syncs, and its switches there hold for every computer. Picking it on one computer picks it on all of them, and the GBots space's pill and the phone pick it too. With one computer, that computer is the main one. A followed setting changed on another computer changes it on the main computer too; while it is offline the others keep what they got from it. Settings that belong to one computer (the glass picture, interface scale and zoom) and sign-ins stay on each computer. No main computer by default when you have several.",
       "tab": "sync",
       "tabTitle": "Sync",
       "section": "syncPrimary",
-      "sectionTitle": "Primary computer",
+      "sectionTitle": "Main computer",
       "type": "ui",
       "agentWritable": false
     },

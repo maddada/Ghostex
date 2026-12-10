@@ -191,6 +191,10 @@ fn run_remote(
         message: format!("SQLite gxserver state error: {error}"),
     })?;
     let repository = DomainRepository::new(&db, &state.metadata.server_id);
+    // The main computer's calls between the user's computers (main_computer/peer.rs).
+    if let Some(main) = params.get("main").and_then(Value::as_object) {
+        return super::super::main_computer::run_peer(state, &db, &repository, server_id, main);
+    }
     let chat =
         store::find_remote_chat(&db, server_id, &project_id, &session_id)?.ok_or_else(|| {
             DomainStateError {

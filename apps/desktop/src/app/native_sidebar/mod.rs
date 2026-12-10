@@ -22,6 +22,7 @@ pub(crate) mod extension_panel;
 pub(crate) mod focus_order;
 pub(crate) mod folder_mark;
 mod gbots_departments;
+mod gbots_main_card;
 pub(crate) mod gbots_rows;
 mod gbots_space;
 pub(crate) mod github_star;

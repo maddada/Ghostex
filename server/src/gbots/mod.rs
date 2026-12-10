@@ -36,6 +36,7 @@
 //!   the call's line in its daily log.
 //! - [`computer`]: where a GBot's chats run (this computer, a connected computer or a Cloud Box)
 //!   and computer use there.
+//! - [`main_computer`]: the one computer every GBot lives on, and moving GBots there.
 //! - [`retire`]: the one-time removal of the previous GBots; [`trash`]: folders to the Trash.
 //!
 //! CDXC:GBots 2026-11-08 DECISION:
@@ -57,6 +58,7 @@ mod endpoint;
 mod feature;
 mod folder;
 pub(crate) mod look;
+mod main_computer;
 mod markers;
 mod memory;
 mod presentation;

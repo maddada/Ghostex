@@ -309,6 +309,8 @@ impl GhostexGpuiApp {
         let bot_id = text("botId");
         match text("op").as_str() {
             "newGbot" => self.open_gpui_new_gbot_modal(cx),
+            // The main computer's card and pill (gbots_main_card.rs).
+            op if op.starts_with("main") => self.run_native_gbots_main_command(command, cx),
             "importTeam" => self.open_gpui_gbot_team_import(cx),
             "exportTeam" => self.open_gpui_gbot_team_export(cx),
             "settings" => self.open_gpui_gbot_settings_modal(bot_id, machine, cx),

@@ -6,6 +6,7 @@
 mod categories;
 mod engine;
 mod exchange;
+mod group_view;
 mod http;
 mod lists_bridge;
 mod primary;
@@ -15,6 +16,7 @@ mod spaces_bridge;
 mod store;
 
 pub(crate) use exchange::{handle_settings_sync_exchange, EXCHANGE_ENDPOINT};
-pub(crate) use http::{handle_settings_sync_http, SETTINGS_SYNC_ENDPOINTS};
+pub(crate) use group_view::{group_view, GroupComputer, GroupView};
+pub(crate) use http::{handle_settings_sync_http, set_main_computer, SETTINGS_SYNC_ENDPOINTS};
 pub(crate) use lists_bridge::agents_synced_from_elsewhere;
 pub(crate) use runner::{nudge_presence_sync, nudge_settings_sync, start_settings_sync};

@@ -89,31 +89,7 @@ pub(crate) fn handle_settings_sync_http(
             Ok(status(engine))
         }
         "/api/setSettingsSyncPrimary" => {
-            // This computer joins the group first, so it can be picked before its first sync round.
-            engine.export()?;
-            // An empty or missing serverId means no primary.
-            let value = match text("serverId") {
-                None => None,
-                Some(server_id) => {
-                    let name = engine
-                        .store
-                        .entries
-                        .get(&member_key(&server_id))
-                        .and_then(|entry| entry.value.as_ref())
-                        .and_then(|member| member.get("name"))
-                        .and_then(Value::as_str)
-                        .map(str::to_string)
-                        .filter(|_| !is_phone_member(&server_id) && !engine.removed(&server_id))
-                        .ok_or_else(|| {
-                            DomainStateError::bad_request(
-                                "serverId must be one of your computers in Settings > Sync.",
-                            )
-                        })?;
-                    Some(primary_value(&server_id, &name))
-                }
-            };
-            engine.edit(PRIMARY_KEY, value);
-            engine.import()?;
+            set_primary(engine, text("serverId"))?;
             Ok(status(engine))
         }
         "/api/deleteSyncedProjectGroup" => {
@@ -144,6 +120,45 @@ pub(crate) fn handle_settings_sync_http(
             rpc_error(error.code, error.message, Some(request_id)),
         ),
     }
+}
+
+/// Picks the primary (main) computer, or none for an empty or missing `server_id`.
+fn set_primary(engine: &mut Engine<'_>, server_id: Option<String>) -> Result<(), DomainStateError> {
+    // This computer joins the group first, so it can be picked before its first sync round.
+    engine.export()?;
+    let value = match server_id {
+        None => None,
+        Some(server_id) => {
+            let name = engine
+                .store
+                .entries
+                .get(&member_key(&server_id))
+                .and_then(|entry| entry.value.as_ref())
+                .and_then(|member| member.get("name"))
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .filter(|_| !is_phone_member(&server_id) && !engine.removed(&server_id))
+                .ok_or_else(|| {
+                    DomainStateError::bad_request(
+                        "serverId must be one of your computers in Settings > Sync.",
+                    )
+                })?;
+            Some(primary_value(&server_id, &name))
+        }
+    };
+    engine.edit(PRIMARY_KEY, value);
+    engine.import()
+}
+
+/// Picks the main computer from GBots (`/api/gbots` `mainPick`): the same pick as Settings >
+/// Sync's, so it holds on every computer and phone.
+pub(crate) fn set_main_computer(
+    state: &AppState,
+    server_id: Option<String>,
+) -> Result<(), DomainStateError> {
+    let result = with_engine(state, |engine| set_primary(engine, server_id));
+    super::nudge_settings_sync();
+    result
 }
 
 /// What Settings > Sync shows.

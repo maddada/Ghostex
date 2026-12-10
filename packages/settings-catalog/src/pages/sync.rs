@@ -9,12 +9,13 @@ pub(crate) fn page() -> Page {
     }
 }
 
-/// The primary computer (CDXC:SettingsSync 2026-12-05 in gx-core settings_sync/primary.rs).
+/// The main (primary) computer (CDXC:SettingsSync 2026-12-05 in gx-core settings_sync/primary.rs;
+/// it is where GBots live: CDXC:GBots 2026-12-10 in gxserver gbots/main_computer/mod.rs).
 fn primary() -> Section {
     section(
         "syncPrimary",
-        "Primary computer",
-        vec![row("syncPrimaryComputer", "Use settings from", "Pick one of your computers as the primary: your other computers and phones use its settings for what is on under What syncs, and its switches there hold for every computer. Picking it on one computer picks it on all of them. A followed setting changed on another computer changes it on the primary too; while the primary is offline the others keep what they got from it. Settings that belong to one computer (the glass picture, interface scale and zoom) and sign-ins stay on each computer. No primary by default.")],
+        "Main computer",
+        vec![row("syncPrimaryComputer", "Main computer", "Pick one of your computers as your main computer: your GBots live and run there (New GBot on any computer or phone makes it there, and a card in the GBots space moves GBots from your other computers), and your other computers and phones use its settings for what is on under What syncs, and its switches there hold for every computer. Picking it on one computer picks it on all of them, and the GBots space's pill and the phone pick it too. With one computer, that computer is the main one. A followed setting changed on another computer changes it on the main computer too; while it is offline the others keep what they got from it. Settings that belong to one computer (the glass picture, interface scale and zoom) and sign-ins stay on each computer. No main computer by default when you have several.")],
     )
 }
 

@@ -221,31 +221,11 @@ fn run(
                     "Only you and Ghostex AI can add GBots. Ask Ghostex AI for one.",
                 ));
             }
-            // Fields left out come from a preset (team_file/presets.rs), its starter notes after.
-            let (params, preset) = super::team_file::with_preset(&state.paths, params)?;
-            let mut answer = create(state, &db, &repository, asker, &params, asker.label())?;
-            super::team_file::after_preset_create(state, &db, &answer, preset.as_ref(), asker.label());
-            // New GBot asks the new bot to say hello in its main chat (look.rs).
-            if params.get("greet").and_then(Value::as_bool) == Some(true) {
-                if let Some(bot) = answer["bot"]["botId"]
-                    .as_str()
-                    .or_else(|| answer["bot"]["id"].as_str())
-                    .and_then(|id| super::record::read_bot(&db, id).ok().flatten())
-                {
-                    if let Ok((chat, _)) = super::look::open_main(
-                        state,
-                        &db,
-                        &repository,
-                        &bot,
-                        asker.label(),
-                        true,
-                    ) {
-                        answer["chat"] =
-                            super::session::chat_summary(&state.metadata.server_id, &chat);
-                    }
-                }
+            // New GBots are made on the main computer (main_computer/ops.rs).
+            if let Some(answer) = super::main_computer::create_on_main(state, asker, params)? {
+                return Ok(answer);
             }
-            Ok(answer)
+            create_op(state, &db, &repository, asker, params)
         }
         "edit" => {
             let mut by = asker.label().to_string();
@@ -259,6 +239,7 @@ fn run(
             }
             edit(state, &db, &repository, asker, &by, params)
         }
+        op if super::main_computer::handles(op) => super::main_computer::run(state, asker, op, params),
         op if super::look::handles(op) => super::look::run(
             state,
             &db,
@@ -511,9 +492,13 @@ fn list(
             summary
         })
         .collect::<Vec<_>>();
+    // Where the GBots live when that is another computer (main_computer/), so a list here can
+    // point there.
+    let main = super::main_computer::main_elsewhere(state);
     Ok(json!({
         "bots": bots,
         "departments": super::departments::list(db)?["departments"].take(),
+        "mainComputer": main,
     }))
 }
 
@@ -677,6 +662,35 @@ fn check_approval(asker: Asker, fields: &BotFields) -> Result<(), DomainStateErr
         ));
     }
     Ok(())
+}
+
+/// `create` here: a preset's fields, the new GBot, and its hello when asked (`greet`).
+pub(super) fn create_op(
+    state: &AppState,
+    db: &Connection,
+    repository: &DomainRepository<'_>,
+    asker: Asker,
+    params: &Map<String, Value>,
+) -> Result<Value, DomainStateError> {
+    // Fields left out come from a preset (team_file/presets.rs), its starter notes after.
+    let (params, preset) = super::team_file::with_preset(&state.paths, params)?;
+    let mut answer = create(state, db, repository, asker, &params, asker.label())?;
+    super::team_file::after_preset_create(state, db, &answer, preset.as_ref(), asker.label());
+    // New GBot asks the new bot to say hello in its main chat (look.rs).
+    if params.get("greet").and_then(Value::as_bool) == Some(true) {
+        if let Some(bot) = answer["bot"]["botId"]
+            .as_str()
+            .or_else(|| answer["bot"]["id"].as_str())
+            .and_then(|id| super::record::read_bot(db, id).ok().flatten())
+        {
+            if let Ok((chat, _)) =
+                super::look::open_main(state, db, repository, &bot, asker.label(), true)
+            {
+                answer["chat"] = super::session::chat_summary(&state.metadata.server_id, &chat);
+            }
+        }
+    }
+    Ok(answer)
 }
 
 pub(super) fn create(

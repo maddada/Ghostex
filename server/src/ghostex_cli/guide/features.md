@@ -6991,6 +6991,23 @@ you turn them back on.
   the GBots heading or Ghostex AI's header for New GBot. A GBot's folder never
   shows as a project. From a terminal: `ghostex gbots pin|unpin|pause|resume
   <bot>`, `ghostex gbots main <bot>` and `ghostex gbots clear-main <bot>`.
+- **On your main computer**: every GBot lives and runs on one computer, your
+  main computer (Settings > Sync > Main computer; with one computer it is that
+  one). With several computers, the GBots space's header shows "On <computer>"
+  (click it to pick another), every computer and the phone list the same GBots,
+  and New GBot on any of them makes the GBot on the main computer. Workers a
+  GBot starts can still run on any computer you allow. With several computers
+  and no main computer yet, a card asks you to pick one and suggests the one with
+  the most GBots. When GBots live on another computer (or you pick a new main
+  computer), a card offers Move N GBots, Choose GBots… or Not now: each GBot
+  finishes the reply it is giving (up to 10 minutes), its routines pause so none
+  runs twice, then its instructions, memory, files, routines, day watch, API
+  keys and change history move; a name already taken there gets a number ("Nova
+  2"). Its old chats close on the computer it left, which keeps its old folder
+  aside. If that computer is off, the move waits and goes on when it is back.
+  From a terminal: `ghostex gbots main-computer` (which computer, the GBots on
+  each), `--use <computer>`, `move [--from <computer>] [--bots <names>]` and
+  `cancel`.
 - **Its face**: a GBot wears a ghost in its colour (eyes, happy, wink, specs or
   cheek), an emoji, or your own picture. Pick it in GBot Settings > Profile >
   Face (Choose Picture… takes a PNG, JPEG or WebP and shrinks it), or run
@@ -8484,9 +8501,10 @@ agents, a connection from either side is enough.
   never connect to each other still match (phone Settings > Sync > Carry
   settings between computers, on by default); a computer's Settings > Sync
   lists the phone, and Remove stops it there. Sign-ins and secrets never sync.
-  To have one computer decide, pick it under Settings > Sync > Primary
-  computer > Use settings from (No primary by default). The pick holds for
-  all your computers and phones, and you can make it on any computer. The Sync
+  To have one computer decide, pick it under Settings > Sync > Main computer
+  (the primary; No main computer by default when you have several). It is
+  also where your GBots live (see GBots). The pick holds for all your
+  computers and phones, and you can make it on any computer or the phone. The Sync
   switches then become the primary's on every computer (the section reads
   What follows <name>), the primary's settings replace the others' for what is
   on (lists such as Spaces are merged, nothing is deleted), and a setting that follows it shows "From <name>" in Settings on the

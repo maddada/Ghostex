@@ -57,7 +57,7 @@ const HELP_TAIL: &str = "
 
 fn help() -> String {
     format!(
-        "{HELP_HEAD}{}{}{}{}{}{}{}{}{}{}{HELP_TAIL}",
+        "{HELP_HEAD}{}{}{}{}{}{}{}{}{}{}{}{HELP_TAIL}",
         super::gbots_look_cli::LOOK_HELP,
         super::gbots_department_cli::DEPARTMENT_HELP,
         super::gbots_memory_cli::MEMORY_HELP,
@@ -67,6 +67,7 @@ fn help() -> String {
         super::gbots_team_cli::TEAM_HELP,
         super::gbots_api_cli::API_HELP,
         super::gbots_computer_cli::COMPUTER_HELP,
+        super::gbots_main_cli::MAIN_HELP,
         super::gbots_voice_cli::VOICE_HELP
     )
 }
@@ -157,6 +158,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
         "problem" | "problems" => return super::gbots_problem_cli::run_problem(rest, &flags),
         "api" => return super::gbots_api_cli::run_api(rest, &flags),
         "computer" => return super::gbots_computer_cli::run_computer(rest, &flags),
+        "main-computer" => return super::gbots_main_cli::run_main(rest, &flags),
         "voice" => return super::gbots_voice_cli::run_voice(rest, &flags),
         "flag" => return super::gbots_problem_cli::run_flag(rest, &flags),
         "day-watch" => return super::gbots_day_watch_cli::run_day_watch(rest, &flags),
@@ -291,7 +293,10 @@ fn print_answer(verb: &str, answer: &Value) {
     match verb {
         "list" => {
             let bots = answer["bots"].as_array().cloned().unwrap_or_default();
-            if bots.is_empty() {
+            let main = text(&answer["mainComputer"], "name");
+            if !main.is_empty() {
+                println!("Your GBots live on {main}, your main computer: add --computer \"{main}\" to see them.");
+            } else if bots.is_empty() {
                 println!("No GBots yet. Add one with `ghostex gbots create --name <name>`.");
             }
             let row = |bot: &Value| {
@@ -374,13 +379,24 @@ fn print_answer(verb: &str, answer: &Value) {
         "brief" => print!("{}", text(answer, "brief")),
         "create" => {
             let bot = &answer["bot"];
-            println!(
-                "Added the GBot {} ({}). Its folder: {}\nOpen a chat with it: ghostex gbots new-chat \"{}\"",
-                text(bot, "name"),
-                text(bot, "botId"),
-                text(bot, "folder"),
-                text(bot, "name")
-            );
+            // Made on the main computer (gbots/main_computer/ops.rs `create_on_main`).
+            let main = text(&answer["computer"], "name");
+            if main.is_empty() {
+                println!(
+                    "Added the GBot {} ({}). Its folder: {}\nOpen a chat with it: ghostex gbots new-chat \"{}\"",
+                    text(bot, "name"),
+                    text(bot, "botId"),
+                    text(bot, "folder"),
+                    text(bot, "name")
+                );
+            } else {
+                println!(
+                    "Added the GBot {} ({}) on {main}, your main computer, where every GBot lives.\nOpen a chat with it: ghostex gbots new-chat \"{}\" --computer \"{main}\"",
+                    text(bot, "name"),
+                    text(bot, "botId"),
+                    text(bot, "name")
+                );
+            }
             // Chief of Staff's adds: the line its chat draws as the "GBot added" card.
             if answer["chatCard"].is_object() {
                 println!(
