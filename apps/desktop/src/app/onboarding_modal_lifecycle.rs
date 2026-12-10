@@ -128,8 +128,19 @@ impl GhostexGpuiApp {
         _system_light: bool,
         cx: &mut gpui::Context<Self>,
     ) {
+        self.refresh_gpui_onboarding_palette(cx);
+    }
+
+    /// CDXC:Onboarding 2026-12-10 WHY:
+    /// The setup window took a new palette only when the computer's appearance changed, so picking
+    /// Light (or a theme) on the Look screen repainted the app behind it while setup's own card
+    /// stayed dark grey (13.0.0 release smoke). Every saved look change repaints it too
+    /// (`refresh_open_gpui_app_modals_after_settings_change`), its window frame included.
+    pub(crate) fn refresh_gpui_onboarding_palette(&mut self, cx: &mut gpui::Context<Self>) {
         let palette = self.gpui_native_modal_palette();
-        self.update_gpui_onboarding(cx, move |view, cx| view.set_palette(palette, cx));
+        if self.update_gpui_onboarding(cx, move |view, cx| view.set_palette(palette, cx)) {
+            self.refresh_native_app_modal_frame_palette(KIND, cx);
+        }
     }
 
     pub(crate) fn show_gpui_onboarding_app_toast(

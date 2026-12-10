@@ -25,6 +25,8 @@ use std::sync::Arc;
 /// How many themes the row offers (the rest are in Settings > Themes).
 const THEME_COUNT: usize = 8;
 const THEME_COLUMNS: usize = 4;
+/// The gallery's Default look.
+pub(super) const DEFAULT_THEME: &str = "default";
 const PREVIEW_HEIGHT: f32 = 84.0;
 
 const SCHEMES: [(&str, &str); 3] = [
@@ -58,14 +60,19 @@ impl GpuiOnboardingWindow {
     }
 
     /// The themes the row shows: in Light or Dark only that mode's, in Auto the first ones.
+    /// Default (Ghostex's shipped colours, for either mode) leads every row, so a fresh install's
+    /// look has a tile to highlight in Light too.
     fn look_themes(&self) -> Vec<GalleryTheme> {
         let scheme = self.settings.sidebar_theme.as_str();
         gallery_themes()
             .into_iter()
-            .filter(|theme| match scheme {
-                "plain-light" => !theme.dark,
-                "system" => true,
-                _ => theme.dark,
+            .filter(|theme| {
+                theme.id == DEFAULT_THEME
+                    || match scheme {
+                        "plain-light" => !theme.dark,
+                        "system" => true,
+                        _ => theme.dark,
+                    }
             })
             .take(THEME_COUNT)
             .collect()
@@ -156,7 +163,12 @@ impl GpuiOnboardingWindow {
             .look_themes()
             .into_iter()
             .map(|theme| {
-                let picked = self.look.picked_theme.as_deref() == Some(theme.id.as_str());
+                let current = self
+                    .look
+                    .picked_theme
+                    .as_deref()
+                    .or(self.settings.applied_theme.as_deref());
+                let picked = current == Some(theme.id.as_str());
                 let values = gallery_theme_values(&theme);
                 let pictures = &mut self.look.pictures;
                 let mut artwork = |id: &str| -> Option<Arc<Image>> {
@@ -170,7 +182,13 @@ impl GpuiOnboardingWindow {
                     pictures.insert(id.to_string(), picture.clone());
                     Some(picture)
                 };
-                let preview = theme_preview(&values, theme.dark, &mut artwork, PREVIEW_HEIGHT, 8.0);
+                // Default sets only the dark colours, so in Light its light look is the shipped one.
+                let dark = if theme.id == DEFAULT_THEME {
+                    scheme != "plain-light"
+                } else {
+                    theme.dark
+                };
+                let preview = theme_preview(&values, dark, &mut artwork, PREVIEW_HEIGHT, 8.0);
                 let id = theme.id.clone();
                 let hover = css_mix(p.foreground, 0.04, p.panel);
                 div()

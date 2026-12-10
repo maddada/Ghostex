@@ -234,6 +234,9 @@ pub(crate) struct OnboardingSettings {
     pub(crate) sidebar_theme: String,
     pub(crate) window_glass: String,
     pub(crate) window_layout: String,
+    /// The built-in theme the saved colours are (`applied_theme`, as Settings > Themes marks it),
+    /// so the Look screen highlights it when it opens.
+    pub(crate) applied_theme: Option<String>,
 }
 
 impl OnboardingSettings {
@@ -263,6 +266,7 @@ impl OnboardingSettings {
             sidebar_theme: text("sidebarTheme").unwrap_or("dark-2").to_string(),
             window_glass: text("windowGlass").unwrap_or("frosted").to_string(),
             window_layout: text("windowLayout").unwrap_or("framedWorkArea").to_string(),
+            applied_theme: applied_theme_id(object),
         }
     }
 
@@ -297,4 +301,35 @@ impl OnboardingSettings {
             }
         }
     }
+}
+
+/// The gallery theme whose colours are saved now; with no theme colours saved at all, Default.
+fn applied_theme_id(object: &Map<String, Value>) -> Option<String> {
+    use super::super::settings_modal::store::SettingsValues;
+    use super::super::settings_modal::tabs::theme::prompt_gallery::{
+        applied_theme, gallery_themes,
+    };
+    let themes = gallery_themes();
+    let values = SettingsValues::from_map(object.clone());
+    if let Some((theme, _, _)) = applied_theme(&themes, &values) {
+        return Some(theme.id.clone());
+    }
+    let saved_colours = object
+        .get(ghostex_settings_catalog::theme_roles::THEME_ROLES_SETTING)
+        .and_then(Value::as_object)
+        .is_some_and(|roles| {
+            roles.values().any(|appearance| {
+                appearance
+                    .as_object()
+                    .is_some_and(|roles| !roles.is_empty())
+            })
+        });
+    (!saved_colours)
+        .then(|| {
+            themes
+                .iter()
+                .find(|theme| theme.id == super::look_step::DEFAULT_THEME)
+        })
+        .flatten()
+        .map(|theme| theme.id.clone())
 }
