@@ -207,25 +207,14 @@ pub(super) fn replace_chief(
     )?;
     move_coordinator(&db, &old.key(), &record.key())?;
     if old_alive {
-        retire_earlier(state, &db, &repository, &old);
-        let mut params = Map::new();
-        params.insert("projectId".into(), json!(old.project_id));
-        params.insert("sessionId".into(), json!(old.session_id));
-        params.insert("reason".into(), json!("chiefNewChat"));
-        let _ = dispatch_zmx_lifecycle_http_blocking(
-            state,
-            "/api/sleepSession".to_string(),
-            "chief-new-chat".to_string(),
-            params,
-        );
-        // Its coordinator fields and `chiefEarlier` changed with the record.
-        let _ = schedule_presentation_session_delta(
-            state,
-            &db,
-            &repository,
-            &old.project_id,
-            &old.session_id,
-        );
+        // CDXC:Chief 2026-12-10 DECISION: User, of New Chat on Ghostex AI's row: "should be instant
+        // when i click it please". The new chat is answered as soon as it exists, so the client
+        // opens it at once; retiring the old chat (its title, its pin, stopping its agent) follows
+        // on a thread of its own instead of holding that answer.
+        let (state, old) = (state.clone(), old.clone());
+        let _ = std::thread::Builder::new()
+            .name("chief-retire-earlier".to_string())
+            .spawn(move || put_earlier_chat_to_sleep(&state, &old));
     }
     Ok(json!({
         "status": "replaced",
@@ -233,6 +222,33 @@ pub(super) fn replace_chief(
         "previous": old,
         "providerStarted": started,
     }))
+}
+
+/// Retires the chat New Chat or Change Agent replaced ([`retire_earlier`]) and puts it to sleep.
+fn put_earlier_chat_to_sleep(state: &AppState, old: &ChiefRecord) {
+    let Ok(db) = database(state) else {
+        return;
+    };
+    let repository = DomainRepository::new(&db, &state.metadata.server_id);
+    retire_earlier(state, &db, &repository, old);
+    let mut params = Map::new();
+    params.insert("projectId".into(), json!(old.project_id));
+    params.insert("sessionId".into(), json!(old.session_id));
+    params.insert("reason".into(), json!("chiefNewChat"));
+    let _ = dispatch_zmx_lifecycle_http_blocking(
+        state,
+        "/api/sleepSession".to_string(),
+        "chief-new-chat".to_string(),
+        params,
+    );
+    // Its coordinator fields and `chiefEarlier` changed with the record.
+    let _ = schedule_presentation_session_delta(
+        state,
+        &db,
+        &repository,
+        &old.project_id,
+        &old.session_id,
+    );
 }
 
 /// The earlier chats that still exist (the user may have closed or removed some).
