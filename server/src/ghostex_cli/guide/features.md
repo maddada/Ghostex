@@ -9971,12 +9971,15 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   Open and Always first, and `--background` only adds the view's tab without showing
   it. A view already in front needs nothing, and your own terminal opens it at once.
   An extension's own server can do the same for its own view only, when you gave it
-  **Open its view in the side panel** (`views.open`) on its install card. With the
-  rail on, a view extension you install or turn on is pinned to the rail at once
-  (the end of its top group); unpin it and it waits in the rail's ⋯ menu under
-  Extensions, where every other enabled view extension is too: pin it to keep its
-  icon on the rail, and a click opens or focuses its view in the side panel. Turning
-  the extension off or uninstalling it takes the icon away. CLI: `ghostex extensions list`, `ghostex extensions open <id>`,
+  **Open its view in the side panel** (`views.open`) on its install card. A view
+  extension you install or turn on is pinned to the work area header at once, so
+  its icon sits there for the project you are in; right-click it and choose Unpin
+  from header to take it away (it stays unpinned until you turn the extension off
+  and on again, or set `pinned=true` with the CLI below). With the
+  rail on, every enabled view extension is also a row in the rail's ⋯ menu under
+  Extensions: pin it to keep its icon on the rail, and a click opens or focuses its
+  view in the side panel. Turning the extension off or uninstalling it takes the icon
+  away. CLI: `ghostex extensions list`, `ghostex extensions open <id>`,
   `ghostex extensions state <id> --set pinned=true`.
 - **Claude** is a built-in extension, off by default: turn it on with its switch
   in Settings > Extensions > Built-in to use claude.ai inside Ghostex.

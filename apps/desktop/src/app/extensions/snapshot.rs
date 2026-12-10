@@ -149,7 +149,7 @@ impl GhostexGpuiApp {
                     let views_before = enabled_extension_views(&this.extensions_snapshot);
                     let views_now = enabled_extension_views(&snapshot);
                     // The first read after the app starts is no change: what was on stays as the
-                    // user left it on the rail.
+                    // user left it in the header.
                     let seen_before = EXTENSIONS_SNAPSHOT_SEEN.swap(true, Ordering::Relaxed);
                     this.extensions_snapshot = snapshot;
                     this.forget_stopped_extension_view_runtimes(cx);
@@ -187,32 +187,27 @@ fn enabled_extension_views(snapshot: &GpuiExtensionsSnapshot) -> HashSet<String>
 }
 
 impl GhostexGpuiApp {
-    /// CDXC:Sidebar 2026-12-10 DECISION:
-    /// User, of the Mobile Emulators extension: "when this is enabled please pin it in the rail don't hide it". An extension view that turns on (installed, or switched on in Settings or with `ghostex extensions`) is pinned at the end of the rail's top group, instead of waiting under Extensions in ⋯. Unpinning it keeps it off until it is turned off and on again; extensions already on when the app starts are left as they are.
+    /// CDXC:Extensions 2026-12-10 DECISION:
+    /// User (Q1164): "it can't be rail man, because rail is for stuff that's more general (App wide stuff mostly). the header above makes more sense (the 3 dots allow u to pin and unpin whatever u want from the header) … this extension is for the current project only". An extension view that turns on (installed, or switched on in Settings or with `ghostex extensions`) is pinned to the work area header (its `pinned` state, the same pin "Unpin from header" clears), never to the rail; this supersedes the same day's rail auto-pin (e4b5e6092), and rail pins already saved are left alone. Unpinning it keeps it off until it is turned off and on again; extensions already on when the app starts are left as they are.
     fn pin_newly_enabled_extension_views(
         &mut self,
         before: &HashSet<String>,
         now: &HashSet<String>,
         cx: &mut gpui::Context<Self>,
     ) {
-        let mut turned_on: Vec<&String> = now.difference(before).collect();
-        if turned_on.is_empty() {
-            return;
-        }
+        let mut turned_on: Vec<String> = now
+            .difference(before)
+            .filter(|id| {
+                self.extensions_snapshot
+                    .installed
+                    .get(*id)
+                    .is_some_and(|extension| !extension.pinned)
+            })
+            .cloned()
+            .collect();
         turned_on.sort();
-        let mut layout = ghostex_gx_core::sidebar_rail::rail_layout(
-            crate::shared_settings::shared_sidebar_settings_snapshot().object(),
-        );
-        let mut changed = false;
         for id in turned_on {
-            let key = ghostex_gx_core::sidebar_rail::rail_extension_pin_key(id);
-            if !layout.contains(&key) {
-                layout = layout.push_in(ghostex_gx_core::sidebar_rail::RailSection::Top, &key);
-                changed = true;
-            }
-        }
-        if changed {
-            self.save_sidebar_rail_layout(&layout, cx);
+            self.update_extension_pin(id, true, cx);
         }
     }
 }
