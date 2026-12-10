@@ -36,6 +36,11 @@ mod platform;
 // libcef.so is loaded by full path when CEF starts (the app does not link it).
 #[cfg(target_os = "linux")]
 pub(crate) mod linux_libcef_loader;
+// The monitor refresh rate under an X11 window (windowless pages' frame rate).
+#[cfg(target_os = "linux")]
+mod linux_x11_refresh;
+#[cfg(target_os = "linux")]
+pub(crate) use linux_x11_refresh::x11_window_refresh_interval;
 // Pure bookkeeping for the X11 adapter, also compiled into tests on every OS.
 #[cfg(any(target_os = "linux", test))]
 mod linux_x11_lost_scroll;
