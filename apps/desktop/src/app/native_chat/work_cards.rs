@@ -1190,20 +1190,36 @@ impl NativeChatView {
     }
 
     /// An Inbox section (its header first, then its rows) whose header sticks to the top of the
-    /// Inbox's list while its rows scroll, on the chat box's colour made solid so rows don't show through
-    /// (sticky_section.rs). The fill reaches the list's padding on both sides.
+    /// Inbox's list while its rows scroll, over the blurred artwork (or the chat box's colour made
+    /// solid) so rows don't show through (sticky_section.rs). The fill reaches the list's padding on both sides.
     fn dock_sticky(&self, mut parts: Vec<AnyElement>, p: &ChatAppearance) -> AnyElement {
         if parts.is_empty() {
             return div().into_any_element();
         }
         let s = p.scale;
+        // CDXC:Coordinators 2026-12-10 DECISION: User, on the solid section headers: "i dont like
+        // how these have no opacity". Over an art theme a header shows the blurred artwork under
+        // the chat box's colour (helpers/floating_glass.rs), so it matches the dock yet the rows
+        // scrolling under it stay hidden; without artwork (or under window glass) it keeps the
+        // chat box's colour made solid.
+        let backdrop = (!p.window_glass)
+            .then(|| {
+                crate::app::helpers::floating_glass_backdrop(
+                    gpui::Corners::all(px(0.0)),
+                    p.composer_background,
+                    p.light,
+                )
+            })
+            .flatten();
         let header = div()
+            .relative()
             .min_w_0()
             .mx(px(-DOCK_LIST_PAD * s))
             .px(px(DOCK_LIST_PAD * s))
-            // The chat box's fill is see-through under glass and over an art theme; the stuck
-            // header takes it solid so the rows scrolling under it never show.
-            .bg(p.composer_background_opaque())
+            .map(|header| match backdrop {
+                Some(backdrop) => header.child(backdrop),
+                None => header.bg(p.composer_background_opaque()),
+            })
             .child(parts.remove(0))
             .into_any_element();
         super::sticky_section::sticky_section(header, parts, self.board.dock_scroll.clone())
@@ -1995,47 +2011,34 @@ impl NativeChatView {
         if !clear.is_object() && !catch_up.is_object() {
             return None;
         }
-        let controls = crate::app::window::page_controls::ControlGlass::for_theme(p.light);
-        let button = crate::app::window::page_controls::control_button(
+        // Catch up first, then Clear Inbox (Q776 C on `work_dock_header`).
+        let mut rows = Vec::new();
+        if catch_up.is_object() {
+            rows.push(json!({
+                "label": text(&catch_up, "label"),
+                "description": format!("{}, one at a time", text(&catch_up, "hint")),
+                "wrap": true,
+                "iconPath": super::inbox_catch_up::ICON,
+                "command": catch_up["command"],
+            }));
+        }
+        if clear.is_object() {
+            rows.push(json!({
+                "label": text(&clear, "label"),
+                "description": text(&clear, "hint"),
+                "wrap": true,
+                "iconPath": "titlebar/check.svg",
+                "command": clear["command"],
+            }));
+        }
+        Some(super::inbox_pings::dock_header_more_button(
             "work-dock-head-more",
-            "titlebar/dots.svg",
             "More Inbox actions",
-            controls,
-        )
-        .on_click(
-            cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-                cx.stop_propagation();
-                // Catch up first, then Clear Inbox (Q776 C on `work_dock_header`).
-                let mut rows = Vec::new();
-                if catch_up.is_object() {
-                    rows.push(json!({
-                        "label": text(&catch_up, "label"),
-                        "description": format!("{}, one at a time", text(&catch_up, "hint")),
-                        "wrap": true,
-                        "iconPath": super::inbox_catch_up::ICON,
-                        "command": catch_up["command"],
-                    }));
-                }
-                if clear.is_object() {
-                    rows.push(json!({
-                        "label": text(&clear, "label"),
-                        "description": text(&clear, "hint"),
-                        "wrap": true,
-                        "iconPath": "titlebar/check.svg",
-                        "command": clear["command"],
-                    }));
-                }
-                let in_main = this
-                    .open_main_window(cx)
-                    .is_none_or(|main| main == window.window_handle());
-                if in_main {
-                    this.show_chat_menu_at(rows, event.position(), 300.0, window, cx);
-                } else {
-                    this.show_chat_menu_in_window_at(rows, event.position(), 300.0, window, cx);
-                }
-            }),
-        );
-        Some(div().flex_shrink_0().child(button).into_any_element())
+            rows,
+            300.0,
+            p,
+            cx,
+        ))
     }
 
     /// Raises the app's toast with Undo (window/toast.rs `GpuiAppToastAction::ChatUndo`) once for

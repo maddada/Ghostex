@@ -3,8 +3,8 @@
 //! mark (a page, or a to-do's checkbox), its title, the thread that sent it and when. Its header
 //! folds it; a page's row opens its page, which moves it to Recent, and a to-do style one opens the
 //! to-do's floating card (dock_ask_modal.rs) with Seen in place of Done; under the pointer a row's
-//! time gives way to its Seen check; "N more" shows the rest in place; Mark all read clears them
-//! all with the Inbox's Undo toast. No right-click menu. The GPUI web build compiles this file too.
+//! time gives way to its Seen check; "N more" shows the rest in place; Mark all read (under the
+//! header's ⋯) clears them all with the Inbox's Undo toast. No right-click menu. The GPUI web build compiles this file too.
 //!
 //! CDXC:Coordinators 2026-12-06 SEE-ALSO: the user's decision lives in
 //! packages/gx-chat-core/src/extras/inbox_statuses.rs; the phone draws the same section
@@ -91,20 +91,18 @@ impl NativeChatView {
                     )),
             )
             .when(open && mark_all.is_object(), |header| {
-                header.child(
-                    div()
-                        .id("work-dock-statuses-mark-all")
-                        .role(gpui::Role::Button)
-                        .flex_shrink_0()
-                        .text_color(p.muted)
-                        .chat_cursor_pointer()
-                        .hover(|style| style.text_color(p.foreground))
-                        .child(mark_all_label)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.invoke(mark_all.clone(), cx);
-                        })),
-                )
+                header.child(super::inbox_pings::dock_header_more_button(
+                    "work-dock-statuses-more",
+                    "More status actions",
+                    vec![serde_json::json!({
+                        "label": mark_all_label,
+                        "iconPath": "titlebar/check.svg",
+                        "command": mark_all,
+                    })],
+                    200.0,
+                    p,
+                    cx,
+                ))
             })
             .child(
                 super::disclosure_motion::turned_chevron(turn, false)

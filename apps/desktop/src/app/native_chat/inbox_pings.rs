@@ -1,7 +1,7 @@
 //! The Inbox's Pings header (gx-chat-core `extras::inbox_pings`, the dock's `pings`): "Pings" over
 //! the asks at the top of the open Inbox, drawn as the Statuses header is. It folds the pings and,
-//! while they show, carries Snooze all (the dock row's snooze lengths in the chat's menu, led by
-//! "Snooze all N for") and Mark all read. The GPUI web build compiles this file too.
+//! while they show, carries a ⋯ left of the chevron with Snooze all (the dock row's snooze lengths
+//! as a submenu, led by "Snooze all N for") and Mark all read. The GPUI web build compiles this file too.
 //!
 //! CDXC:Coordinators 2026-12-07 SEE-ALSO: the user's decision lives in
 //! packages/gx-chat-core/src/extras/inbox_pings.rs; the phone draws the same header
@@ -24,8 +24,8 @@ pub(super) const PINGS_MOTION: &str = "work-dock:pings";
 const PINGS_ICON: &str = "titlebar/circle-dot.svg";
 
 impl NativeChatView {
-    /// The Pings header: its label, then (unfolded) Snooze all and Mark all read, and its chevron.
-    /// A click on the header folds or unfolds the pings; the two actions stop the click.
+    /// The Pings header: its label, then (unfolded) a ⋯ with Snooze all and Mark all read, and its
+    /// chevron. A click on the header folds or unfolds the pings; the ⋯ stops the click.
     pub(super) fn work_dock_pings_header(
         &self,
         value: &Value,
@@ -40,17 +40,6 @@ impl NativeChatView {
         let snooze_all = value["snoozeAll"].clone();
         let mark_all = value["markAllRead"]["command"].clone();
         let mark_all_label = text(&value["markAllRead"], "label").to_string();
-        let action = |id: &'static str, words: String| {
-            div()
-                .id(id)
-                .role(gpui::Role::Button)
-                .aria_label(words.clone())
-                .flex_shrink_0()
-                .text_color(p.muted)
-                .chat_cursor_pointer()
-                .hover(|style| style.text_color(p.foreground))
-                .child(words)
-        };
         div()
             .id("work-dock-pings")
             .role(gpui::Role::Button)
@@ -87,38 +76,44 @@ impl NativeChatView {
                     .items_center()
                     .child(dock_group_label(&label, p)),
             )
-            .when(open && snooze_all.is_object(), |header| {
-                let words = text(&snooze_all, "label").to_string();
-                header.child(
-                    action("work-dock-pings-snooze-all", words).on_click(cx.listener(
-                        move |this, event: &gpui::ClickEvent, window, cx| {
-                            cx.stop_propagation();
-                            let mut rows = vec![json!({
-                                "label": text(&snooze_all, "heading"),
-                                "heading": true,
-                            })];
-                            rows.extend(
-                                snooze_all["choices"].as_array().into_iter().flatten().map(
-                                    |choice| {
-                                        json!({
-                                            "label": text(choice, "label"),
-                                            "iconPath": "modals/settings/moon.svg",
-                                            "command": choice["command"],
-                                        })
-                                    },
-                                ),
-                            );
-                            this.show_dock_row_menu(rows, event.position(), window, cx);
+            .when(open && (snooze_all.is_object() || mark_all.is_object()), |header| {
+                // The header's actions sit under a ⋯ left of the chevron (Snooze all as a
+                // submenu of the dock row's snooze lengths, then Mark all read).
+                let mut rows = Vec::new();
+                if snooze_all.is_object() {
+                    let mut choices = vec![json!({
+                        "label": text(&snooze_all, "heading"),
+                        "heading": true,
+                    })];
+                    choices.extend(snooze_all["choices"].as_array().into_iter().flatten().map(
+                        |choice| {
+                            json!({
+                                "label": text(choice, "label"),
+                                "iconPath": "modals/settings/moon.svg",
+                                "command": choice["command"],
+                            })
                         },
-                    )),
-                )
-            })
-            .when(open && mark_all.is_object(), |header| {
-                header.child(action("work-dock-pings-mark-all", mark_all_label).on_click(
-                    cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.invoke(mark_all.clone(), cx);
-                    }),
+                    ));
+                    rows.push(json!({
+                        "label": text(&snooze_all, "label"),
+                        "iconPath": "modals/settings/moon.svg",
+                        "children": choices,
+                    }));
+                }
+                if mark_all.is_object() {
+                    rows.push(json!({
+                        "label": mark_all_label,
+                        "iconPath": "titlebar/check.svg",
+                        "command": mark_all,
+                    }));
+                }
+                header.child(dock_header_more_button(
+                    "work-dock-pings-more",
+                    "More ping actions",
+                    rows,
+                    200.0,
+                    p,
+                    cx,
                 ))
             })
             .child(
@@ -136,4 +131,62 @@ impl NativeChatView {
             }))
             .into_any_element()
     }
+}
+
+/// A quiet ⋯ for a dock header (the Inbox title, the Pings and Statuses headers): no fill, a hover
+/// wash, and the chat's dropdown with `rows` on click; it stops the header's own click.
+///
+/// CDXC:Coordinators 2026-12-10 DECISION: User: "please move snooze all and mark all read on the
+/// headers of pings and statuses to be under 3 dots that appear to the left of the chevron" and
+/// "remove the circle bg around the 3 dots next to the word Inbox". The phone matches
+/// (apps/mobile/app/src/chat/native/cards/InboxPings.tsx, InboxStatuses.tsx).
+pub(super) fn dock_header_more_button(
+    id: &'static str,
+    label: &'static str,
+    rows: Vec<Value>,
+    menu_width: f32,
+    p: &ChatAppearance,
+    cx: &mut Context<NativeChatView>,
+) -> AnyElement {
+    let s = p.scale;
+    div()
+        .id(id)
+        .role(gpui::Role::Button)
+        .aria_label(label)
+        .flex_shrink_0()
+        .w(px(22.0 * s))
+        .h(px(22.0 * s))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(6.0 * s))
+        .chat_cursor_pointer()
+        .hover(|style| style.bg(p.foreground.opacity(0.08)))
+        .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(label).build(window, cx))
+        .child(
+            svg()
+                .path("titlebar/dots.svg")
+                .size(px(14.0 * s))
+                .text_color(p.card_muted),
+        )
+        .on_click(
+            cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                cx.stop_propagation();
+                let in_main = this
+                    .open_main_window(cx)
+                    .is_none_or(|main| main == window.window_handle());
+                if in_main {
+                    this.show_chat_menu_at(rows.clone(), event.position(), menu_width, window, cx);
+                } else {
+                    this.show_chat_menu_in_window_at(
+                        rows.clone(),
+                        event.position(),
+                        menu_width,
+                        window,
+                        cx,
+                    );
+                }
+            }),
+        )
+        .into_any_element()
 }
