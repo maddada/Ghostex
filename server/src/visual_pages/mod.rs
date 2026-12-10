@@ -8,6 +8,7 @@ mod assets;
 mod autofix;
 mod builtin;
 mod delivery;
+mod draft_carry;
 mod drafts;
 mod exported;
 mod file_page;

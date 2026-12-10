@@ -463,6 +463,13 @@ fn push_state_script(
         }),
     };
     if let Some(record) = &record {
+        // Its Replaced banner and its Undo bar for answers brought over (draft_carry.rs).
+        for (key, value) in super::draft_carry::page_notices(record) {
+            if key == "carried" && answered_at.is_some() {
+                continue;
+            }
+            state[key] = value;
+        }
         // Only reader-facing status crosses into the page. The on-disk jobs also contain
         // internal send data and may include submissions by other visitors.
         if let Some(jobs) = record["answerDeliveries"].as_object() {

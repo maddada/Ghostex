@@ -40,6 +40,19 @@ pub(crate) async fn save(state: Arc<AppState>, path: String, body: Body) -> Rout
         );
     };
     let (draft, edited_at) = match serde_json::from_slice::<Value>(&bytes) {
+        // The reader dismissed the page's "brought over" bar or pressed its Undo
+        // (draft_carry.rs): it shows no more. Sent without a draft by newer page scripts only.
+        Ok(Value::Object(body))
+            if !body.contains_key("draft")
+                && body.get("carriedSeen").and_then(Value::as_bool) == Some(true) =>
+        {
+            let state_dir = state.paths.root_dir.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                super::draft_carry::note_carried_seen(&state_dir, &id)
+            })
+            .await;
+            return reply(StatusCode::OK, json!({"ok": true}));
+        }
         Ok(Value::Object(mut body)) if body.contains_key("draft") => (
             body.remove("draft").unwrap_or(Value::Null),
             body.get("editedAt").and_then(Value::as_u64),
@@ -52,8 +65,15 @@ pub(crate) async fn save(state: Arc<AppState>, path: String, body: Body) -> Rout
         }
     };
     let state_dir = state.paths.root_dir.clone();
-    let stored =
-        tokio::task::spawn_blocking(move || store_draft(&state_dir, &id, &draft, edited_at)).await;
+    let stored = tokio::task::spawn_blocking(move || {
+        let stored = store_draft(&state_dir, &id, &draft, edited_at);
+        // A page that was replaced hands what it saved on to the page that replaced it.
+        if matches!(stored, Ok(true)) {
+            super::draft_carry::forward_late_draft(&state_dir, &id);
+        }
+        stored
+    })
+    .await;
     match stored {
         // `kept: false`: gxserver already has a draft from a later edit, which stays.
         Ok(Ok(kept)) => reply(StatusCode::OK, json!({"ok": true, "kept": kept})),
@@ -96,14 +116,16 @@ pub(crate) async fn read(state: Arc<AppState>, path: String) -> RoutedResponse {
             json!({"ok": true, "answered": true, "draft": null, "editedAt": null}),
         );
     }
-    reply(
-        StatusCode::OK,
-        json!({
-            "ok": true,
-            "draft": record.get("draft").cloned().unwrap_or(Value::Null),
-            "editedAt": record.get("draftEditedAt").cloned().unwrap_or(Value::Null),
-        }),
-    )
+    let mut body = json!({
+        "ok": true,
+        "draft": record.get("draft").cloned().unwrap_or(Value::Null),
+        "editedAt": record.get("draftEditedAt").cloned().unwrap_or(Value::Null),
+    });
+    // `replacedBy` and `carried` (draft_carry.rs), so an open page learns of its replacement.
+    for (key, value) in super::draft_carry::page_notices(&record) {
+        body[key] = value;
+    }
+    reply(StatusCode::OK, body)
 }
 
 fn page_of(path: &str) -> Option<String> {

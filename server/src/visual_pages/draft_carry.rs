@@ -1,0 +1,670 @@
+//! Moves what the reader typed on a Live page onto the page that replaces it, so a newer version
+//! of a page never opens blank while the reader's answers sit on the old one.
+//!
+//! A draft (drafts.rs) lives on one page's record, and every publish makes a new page id with an
+//! empty draft. Here gxserver carries the reader's own edits (picks that differ from the page's
+//! prefill, notes and typed answers; never untouched Recommended picks) from an old page to its
+//! replacement, matching each question by tag, then by key or title, then by the issue number in
+//! its title (`#812`), so a Triage page that was renumbered still lands every note on its row.
+//! Whatever finds no question on the new page goes into its "Anything else?" box, so no word is
+//! dropped. The new page records `draftCarried` (where from, how many, and the draft it had
+//! before) for the page's quiet Undo bar (theme.rs `PAGE_API`), and the old one `replacedBy` for
+//! its Replaced banner. A draft that reaches the old page after it was replaced (a window left
+//! open, an offline phone or laptop catching up) is forwarded the same way, newer edits winning.
+//!
+//! CDXC:SessionChat 2026-12-10 DECISION:
+//! User approved Option F (Q1185 to Q1189) after losing every typed answer when a newer Triage page replaced the one they were answering: carry unsent edits across replacements and onto overlapping questions of a new page in the same chat, open the new page filled in with a quiet Undo bar, never retire a page that holds unsent typed answers (it stays in the Inbox), show a "Replaced" banner with "Open newest" inside an old page, refresh drafts when a page window comes back, and forward drafts that reach a replaced page (even after being offline) to its replacement.
+//! CDXC:SessionChat 2026-12-10 WHY:
+//! Only real edits move: the kit saves the whole form on the first click, Recommended picks included, so a value equal to the old page's prefill is the page's suggestion, not the reader's, and must not override the new page's updated recommendation.
+
+use std::path::Path;
+
+use serde_json::{json, Map, Value};
+
+use super::questions::{stored_page_questions, PageQuestion};
+use super::store::{read_record, record_created_at, update_record};
+
+/// The kit's answer values that are not a pick (kit.rs `SKIPPED`, `OTHER`, `LEGACY_OTHER`).
+const SKIPPED: &str = "skipped";
+const OTHER: &str = "Other";
+const LEGACY_OTHER: &str = "Other / none of these";
+/// The kit's free note box key (kit.rs `NOTES`), and a page that waits to be marked seen's.
+const NOTES: &str = "Additional notes";
+const SEEN_REPLY: &str = "reply";
+/// What starts the lines carried into the notes box for questions the new page no longer asks.
+const LEFTOVER_HEADING: &str = "From the earlier version of this page:";
+/// How far back a page in the same chat can lend its draft to a new page that names the same
+/// questions without replacing it.
+const OVERLAP_MAX_AGE_DAYS: i64 = 7;
+/// How many of the chat's most recent pages are looked at for that.
+const OVERLAP_MAX_PAGES: usize = 40;
+/// How many replacements a late draft follows to reach the newest page.
+const FORWARD_MAX_HOPS: usize = 8;
+
+/// One answer the reader really gave on a question.
+#[derive(Clone, Debug, PartialEq)]
+enum Answer {
+    Picks(Vec<String>),
+    Text(String),
+    Menus(Value),
+}
+
+#[derive(Clone, Debug)]
+struct Edit {
+    tag: String,
+    key: String,
+    title: String,
+    answer: Option<Answer>,
+    note: Option<String>,
+}
+
+/// How a draft may land on the page it goes to.
+#[derive(Clone, Copy, PartialEq)]
+enum Mode {
+    /// A replacement: fill what the reader has not answered on the new page yet.
+    Replace,
+    /// Questions of another page in the same chat that the new page asks too; strong matches only
+    /// (tag or issue number), and the other page's free notes stay there.
+    Overlap,
+    /// A draft that reached the old page after it was replaced: its edits win.
+    Forward,
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as u64)
+        .unwrap_or_default()
+}
+
+fn string_of(value: Option<&Value>) -> Option<String> {
+    value
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(str::to_string)
+}
+
+/// What the kit picks on its own when the page opens: the Recommended choice (the first one for a
+/// single-pick question). Choices marked `picked` are read as edits, which only ever carries a
+/// default the author set, never loses a reader's pick.
+fn prefill(question: &PageQuestion) -> Vec<String> {
+    let mut picks: Vec<String> = question
+        .choices
+        .iter()
+        .filter(|choice| choice.recommended)
+        .map(|choice| choice.value.clone())
+        .collect();
+    if !question.multiple {
+        picks.truncate(1);
+    }
+    picks
+}
+
+fn picks_of(value: &Value) -> Vec<String> {
+    let all: Vec<String> = match value {
+        Value::String(one) => vec![one.clone()],
+        Value::Array(many) => many
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .collect(),
+        _ => Vec::new(),
+    };
+    all.into_iter()
+        .filter(|pick| pick != SKIPPED && pick != OTHER && pick != LEGACY_OTHER)
+        .collect()
+}
+
+fn same_set(a: &[String], b: &[String]) -> bool {
+    let (mut a, mut b) = (a.to_vec(), b.to_vec());
+    a.sort();
+    b.sort();
+    a == b
+}
+
+/// The reader's own edits in a kit draft, and its free notes (every key no question owns).
+fn edits_in(kit: &Map<String, Value>, questions: &[PageQuestion]) -> (Vec<Edit>, Vec<String>) {
+    let mut edits = Vec::new();
+    let mut owned: Vec<String> = vec!["seen".to_string()];
+    for question in questions {
+        let note_key = format!("{} (note)", question.key);
+        owned.push(question.key.clone());
+        owned.push(note_key.clone());
+        let note = string_of(kit.get(&note_key));
+        let answer = match kit.get(&question.key) {
+            None => None,
+            Some(Value::String(text)) if text == SKIPPED => None,
+            Some(Value::Object(menus)) => note
+                .as_ref()
+                .map(|_| Answer::Menus(Value::Object(menus.clone()))),
+            Some(Value::String(text)) if question.choices.is_empty() => {
+                Some(Answer::Text(text.trim().to_string())).filter(|_| !text.trim().is_empty())
+            }
+            Some(value) => {
+                let picks = picks_of(value);
+                (!picks.is_empty() && !same_set(&picks, &prefill(question)))
+                    .then_some(Answer::Picks(picks))
+            }
+        };
+        if answer.is_some() || note.is_some() {
+            edits.push(Edit {
+                tag: question.tag.trim().to_ascii_uppercase(),
+                key: question.key.clone(),
+                title: question.title.clone(),
+                answer,
+                note,
+            });
+        }
+    }
+    let notes = kit
+        .iter()
+        .filter(|(key, _)| !owned.iter().any(|own| own == *key))
+        .filter_map(|(_, value)| string_of(Some(value)))
+        .collect();
+    (edits, notes)
+}
+
+/// The one issue number a title names (`#812 · Fix reconnect spinner`), if exactly one.
+fn issue_of(title: &str) -> Option<String> {
+    let mut found: Vec<String> = Vec::new();
+    let bytes = title.as_bytes();
+    for (at, byte) in bytes.iter().enumerate() {
+        if *byte != b'#' {
+            continue;
+        }
+        let digits: String = title[at + 1..]
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .collect();
+        if !digits.is_empty() && !found.contains(&digits) {
+            found.push(digits);
+        }
+    }
+    (found.len() == 1).then(|| found.remove(0))
+}
+
+fn normal(text: &str) -> String {
+    text.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+/// The question of the new page an edit belongs to: same tag, else (not for an overlap) same key
+/// or title, else the same issue number when only one question of each page names it.
+fn match_question(
+    edit: &Edit,
+    old_questions: &[PageQuestion],
+    new_questions: &[PageQuestion],
+    mode: Mode,
+) -> Option<usize> {
+    if !edit.tag.is_empty() {
+        if let Some(at) = new_questions
+            .iter()
+            .position(|q| q.tag.trim().eq_ignore_ascii_case(&edit.tag))
+        {
+            return Some(at);
+        }
+    }
+    if mode != Mode::Overlap {
+        if let Some(at) = new_questions
+            .iter()
+            .position(|q| normal(&q.key) == normal(&edit.key))
+            .or_else(|| {
+                (!edit.title.trim().is_empty())
+                    .then(|| {
+                        new_questions
+                            .iter()
+                            .position(|q| normal(&q.title) == normal(&edit.title))
+                    })
+                    .flatten()
+            })
+        {
+            return Some(at);
+        }
+    }
+    let issue = issue_of(&edit.title)?;
+    let unique = |questions: &[PageQuestion]| {
+        let mut at = questions
+            .iter()
+            .enumerate()
+            .filter(|(_, q)| issue_of(&q.title).as_deref() == Some(issue.as_str()))
+            .map(|(at, _)| at);
+        let first = at.next();
+        first.filter(|_| at.next().is_none())
+    };
+    unique(old_questions)?;
+    unique(new_questions)
+}
+
+fn describe(edit: &Edit, old_question: Option<&PageQuestion>) -> String {
+    let label = |value: &str| {
+        old_question
+            .and_then(|q| q.choices.iter().find(|choice| choice.value == value))
+            .map_or_else(|| value.to_string(), |choice| choice.label.clone())
+    };
+    let mut parts: Vec<String> = Vec::new();
+    match &edit.answer {
+        Some(Answer::Picks(picks)) => parts.push(
+            picks
+                .iter()
+                .map(|p| label(p))
+                .collect::<Vec<_>>()
+                .join(", "),
+        ),
+        Some(Answer::Text(text)) => parts.push(text.clone()),
+        Some(Answer::Menus(_)) | None => {}
+    }
+    if let Some(note) = &edit.note {
+        parts.push(note.clone());
+    }
+    let name = if edit.title.trim().is_empty() {
+        edit.key.as_str()
+    } else {
+        edit.title.trim()
+    };
+    format!("- {name}: {}", parts.join(" — "))
+}
+
+/// The key of the new page's free note box, as the kit picks it (kit.rs `notesKey`).
+fn notes_key(record: &Value, questions: &[PageQuestion]) -> String {
+    if record.get("awaitsSeen").and_then(Value::as_bool) == Some(true) {
+        return SEEN_REPLY.to_string();
+    }
+    let mut key = NOTES.to_string();
+    let mut copy = 2;
+    while questions
+        .iter()
+        .any(|q| q.key == key || format!("{} (note)", q.key) == key)
+    {
+        key = format!("{NOTES} ({copy})");
+        copy += 1;
+    }
+    key
+}
+
+/// Whether the page's record holds answers the reader typed or picked and has not sent.
+pub(crate) fn has_unsent_edits(gxserver_state_dir: &Path, id: &str) -> bool {
+    let Some(record) = read_record(gxserver_state_dir, id) else {
+        return false;
+    };
+    record_has_unsent_edits(gxserver_state_dir, id, &record)
+}
+
+fn record_has_unsent_edits(gxserver_state_dir: &Path, id: &str, record: &Value) -> bool {
+    if super::questions::answered_in(record) {
+        return false;
+    }
+    let Some(draft) = record.get("draft").and_then(Value::as_object) else {
+        return false;
+    };
+    if draft.get("page").is_some_and(|page| !page.is_null())
+        || draft
+            .get("fields")
+            .and_then(Value::as_object)
+            .is_some_and(|fields| !fields.is_empty())
+    {
+        return true;
+    }
+    let Some(kit) = draft.get("kit").and_then(Value::as_object) else {
+        return false;
+    };
+    let questions = stored_page_questions(gxserver_state_dir, id).unwrap_or_default();
+    let (edits, notes) = edits_in(kit, &questions);
+    !edits.is_empty() || !notes.is_empty()
+}
+
+/// Carries the reader's draft from `from` onto `to`. Returns how many answers landed.
+fn carry(gxserver_state_dir: &Path, from: &str, to: &str, mode: Mode) -> usize {
+    let Some(old) = read_record(gxserver_state_dir, from) else {
+        return 0;
+    };
+    if super::questions::answered_in(&old) {
+        return 0;
+    }
+    let Some(old_draft) = old.get("draft").and_then(Value::as_object).cloned() else {
+        return 0;
+    };
+    let old_questions = stored_page_questions(gxserver_state_dir, from).unwrap_or_default();
+    let new_questions = stored_page_questions(gxserver_state_dir, to).unwrap_or_default();
+    let empty = Map::new();
+    let old_kit = old_draft
+        .get("kit")
+        .and_then(Value::as_object)
+        .unwrap_or(&empty);
+    let (edits, old_notes) = edits_in(old_kit, &old_questions);
+    let from_title = old
+        .get("title")
+        .and_then(Value::as_str)
+        .unwrap_or("Live page")
+        .to_string();
+    let old_edited_at = old.get("draftEditedAt").and_then(Value::as_u64);
+
+    update_record(gxserver_state_dir, to, |record| {
+        if super::questions::answered_in(record) {
+            return None;
+        }
+        if mode == Mode::Forward {
+            // An older copy of the old page's draft never replaces what the reader did here since.
+            let here = record.get("draftEditedAt").and_then(Value::as_u64);
+            if let (Some(old_at), Some(here)) = (old_edited_at, here) {
+                if old_at <= here {
+                    return None;
+                }
+            }
+        }
+        let before = record.get("draft").cloned().unwrap_or(Value::Null);
+        let mut draft = before.as_object().cloned().unwrap_or_default();
+        let mut kit = draft
+            .get("kit")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        let (answered_here, _) = edits_in(&kit, &new_questions);
+        let mut count = 0;
+        let mut leftover: Vec<String> = Vec::new();
+        let mut used: Vec<usize> = Vec::new();
+        for edit in &edits {
+            let old_question = old_questions.iter().find(|q| q.key == edit.key);
+            let Some(at) = match_question(edit, &old_questions, &new_questions, mode)
+                .filter(|at| !used.contains(at))
+            else {
+                if mode != Mode::Overlap {
+                    leftover.push(describe(edit, old_question));
+                }
+                continue;
+            };
+            used.push(at);
+            let question = &new_questions[at];
+            if mode != Mode::Forward && answered_here.iter().any(|done| done.key == question.key) {
+                continue;
+            }
+            let note_key = format!("{} (note)", question.key);
+            let mut note = edit.note.clone();
+            match &edit.answer {
+                Some(Answer::Picks(picks)) if !question.choices.is_empty() => {
+                    let valid: Vec<String> = picks
+                        .iter()
+                        .filter(|pick| question.choices.iter().any(|c| &c.value == *pick))
+                        .cloned()
+                        .collect();
+                    if valid.is_empty() {
+                        leftover.push(describe(edit, old_question));
+                        continue;
+                    }
+                    kit.insert(
+                        question.key.clone(),
+                        if question.multiple {
+                            json!(valid)
+                        } else {
+                            json!(valid[0])
+                        },
+                    );
+                }
+                Some(Answer::Text(text)) if question.choices.is_empty() => {
+                    kit.insert(question.key.clone(), json!(text));
+                }
+                Some(Answer::Menus(menus)) if question.choices.is_empty() => {
+                    kit.insert(question.key.clone(), menus.clone());
+                }
+                Some(Answer::Picks(_)) | Some(Answer::Text(_)) => {
+                    // The question changed kind: what was given becomes its note.
+                    let given = describe(
+                        &Edit {
+                            note: None,
+                            ..edit.clone()
+                        },
+                        old_question,
+                    );
+                    let given = given
+                        .split_once(": ")
+                        .map_or(given.clone(), |(_, v)| v.to_string());
+                    note = Some(match note {
+                        Some(note) => format!("{given} — {note}"),
+                        None => given,
+                    });
+                }
+                Some(Answer::Menus(_)) | None => {}
+            }
+            if let Some(note) = note {
+                if question.choices.is_empty() && !kit.contains_key(&question.key) {
+                    kit.insert(question.key.clone(), json!(note));
+                } else {
+                    kit.insert(note_key, json!(note));
+                }
+            }
+            count += 1;
+        }
+        // Free notes, and what found no question, go into the new page's note box.
+        let mut carried_notes = String::new();
+        if mode != Mode::Overlap {
+            carried_notes = old_notes.join("\n\n");
+            if !leftover.is_empty() {
+                if !carried_notes.is_empty() {
+                    carried_notes.push_str("\n\n");
+                }
+                carried_notes.push_str(LEFTOVER_HEADING);
+                carried_notes.push('\n');
+                carried_notes.push_str(&leftover.join("\n"));
+            }
+        }
+        let previous_carried = record
+            .get("draftCarried")
+            .and_then(|carried| carried.get("notes"))
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        if !carried_notes.is_empty() {
+            let key = notes_key(record, &new_questions);
+            let here = string_of(kit.get(&key)).unwrap_or_default();
+            let merged = if here.is_empty()
+                || (mode == Mode::Forward && previous_carried.as_deref() == Some(here.as_str()))
+            {
+                Some(carried_notes.clone())
+            } else if here.contains(&carried_notes) {
+                None
+            } else {
+                Some(format!("{here}\n\n{carried_notes}"))
+            };
+            if let Some(merged) = merged {
+                kit.insert(key, json!(merged));
+                count += 1;
+            }
+        }
+        // The page's own saved state and its named fields outside the kit.
+        if mode != Mode::Overlap {
+            if let Some(page) = old_draft.get("page").filter(|page| !page.is_null()) {
+                if mode == Mode::Forward || draft.get("page").is_none_or(Value::is_null) {
+                    draft.insert("page".into(), page.clone());
+                    count += 1;
+                }
+            }
+            if let Some(fields) = old_draft.get("fields").and_then(Value::as_object) {
+                let mut here = draft
+                    .get("fields")
+                    .and_then(Value::as_object)
+                    .cloned()
+                    .unwrap_or_default();
+                let mut moved = false;
+                for (key, value) in fields {
+                    if mode == Mode::Forward || !here.contains_key(key) {
+                        here.insert(key.clone(), value.clone());
+                        moved = true;
+                    }
+                }
+                if moved {
+                    draft.insert("fields".into(), Value::Object(here));
+                    count += 1;
+                }
+            }
+        }
+        if count == 0 {
+            return None;
+        }
+        // Small copies of pasted pictures, so the carried notes still show their thumbnails.
+        if let Some(thumbs) = old_draft.get("thumbs").and_then(Value::as_object) {
+            let mut here = draft
+                .get("thumbs")
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default();
+            for (key, value) in thumbs {
+                here.entry(key.clone()).or_insert_with(|| value.clone());
+            }
+            draft.insert("thumbs".into(), Value::Object(here));
+        }
+        draft.insert("kit".into(), Value::Object(kit));
+        let edited_at = record
+            .get("draftEditedAt")
+            .and_then(Value::as_u64)
+            .map_or(now_ms(), |at| now_ms().max(at + 1));
+        // Undo puts back what the page had before the first carry, never an in-between state.
+        let undo_to = record
+            .get("draftCarried")
+            .and_then(|carried| carried.get("before"))
+            .cloned()
+            .unwrap_or(before);
+        record["draft"] = Value::Object(draft);
+        record["draftEditedAt"] = json!(edited_at);
+        record["draftCarried"] = json!({
+            "from": from,
+            "fromTitle": from_title,
+            "count": count,
+            "at": edited_at,
+            "before": undo_to,
+            "notes": carried_notes,
+        });
+        Some(count)
+    })
+    .unwrap_or(0)
+}
+
+/// Marks `old` replaced by `new`, for its Replaced banner and for forwarding late drafts.
+fn note_replaced(gxserver_state_dir: &Path, old: &str, new: &str) {
+    let title = read_record(gxserver_state_dir, new)
+        .and_then(|record| {
+            record
+                .get("title")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
+        .unwrap_or_else(|| "Live page".to_string());
+    update_record(gxserver_state_dir, old, |record| {
+        record["replacedBy"] = json!({"id": new, "title": title});
+        Some(())
+    });
+}
+
+/// Before `old` pages are retired because `newest` replaces them: their drafts move onto it and
+/// each is marked replaced by it.
+pub(super) fn carry_to_replacement(gxserver_state_dir: &Path, old: &[String], newest: &str) {
+    for id in old {
+        if id == newest || !super::store::is_page_id(id) {
+            continue;
+        }
+        // A page already replaced handed its draft on then; later drafts follow that line.
+        let replaced_elsewhere = read_record(gxserver_state_dir, id)
+            .and_then(|record| {
+                record
+                    .get("replacedBy")?
+                    .get("id")?
+                    .as_str()
+                    .map(str::to_string)
+            })
+            .is_some_and(|other| {
+                other != newest && super::store::page_exists(gxserver_state_dir, &other)
+            });
+        if replaced_elsewhere {
+            continue;
+        }
+        carry(gxserver_state_dir, id, newest, Mode::Replace);
+        note_replaced(gxserver_state_dir, id, newest);
+    }
+}
+
+/// A new page in a chat that asks some of the same questions (same tag or issue number) as
+/// another unsent page of that chat opens with the reader's answers to them. `candidates` are the
+/// chat's published pages, oldest first.
+pub(super) fn carry_overlapping(gxserver_state_dir: &Path, candidates: &[String], newest: &str) {
+    if stored_page_questions(gxserver_state_dir, newest)
+        .is_none_or(|questions| questions.is_empty())
+    {
+        return;
+    }
+    let oldest_allowed = chrono::Utc::now() - chrono::Duration::days(OVERLAP_MAX_AGE_DAYS);
+    for id in candidates.iter().rev().take(OVERLAP_MAX_PAGES) {
+        if id == newest {
+            continue;
+        }
+        let Some(record) = read_record(gxserver_state_dir, id) else {
+            continue;
+        };
+        if record.get("replacedBy").is_some()
+            || record_created_at(&record).is_none_or(|created| created < oldest_allowed)
+            || !record_has_unsent_edits(gxserver_state_dir, id, &record)
+        {
+            continue;
+        }
+        carry(gxserver_state_dir, id, newest, Mode::Overlap);
+    }
+}
+
+/// A draft just saved on `id`: when that page was replaced, the newest page in its line gets it
+/// too, newer edits winning. Runs after every draft save, so a window left open on an old page
+/// or an offline phone or laptop that catches up never strands what it typed.
+pub(super) fn forward_late_draft(gxserver_state_dir: &Path, id: &str) {
+    let mut from = id.to_string();
+    let mut target = None;
+    for _ in 0..FORWARD_MAX_HOPS {
+        let Some(next) = read_record(gxserver_state_dir, &from).and_then(|record| {
+            record
+                .get("replacedBy")?
+                .get("id")?
+                .as_str()
+                .map(str::to_string)
+        }) else {
+            break;
+        };
+        if next == id {
+            break;
+        }
+        target = Some(next.clone());
+        from = next;
+    }
+    if let Some(target) = target {
+        carry(gxserver_state_dir, id, &target, Mode::Forward);
+    }
+}
+
+/// What the page is told about a replacement and a carried draft (serve.rs and drafts.rs):
+/// `replacedBy` `{id, title}` for its banner, `carried` `{count, fromTitle}` for its Undo bar
+/// while the reader has not dismissed it.
+pub(super) fn page_notices(record: &Value) -> Map<String, Value> {
+    let mut out = Map::new();
+    if let Some(replaced) = record.get("replacedBy").filter(|value| value.is_object()) {
+        out.insert("replacedBy".into(), replaced.clone());
+    }
+    if let Some(carried) = record.get("draftCarried").and_then(Value::as_object) {
+        if carried.get("seen").and_then(Value::as_bool) != Some(true) {
+            out.insert(
+                "carried".into(),
+                json!({
+                    "count": carried.get("count").cloned().unwrap_or(json!(0)),
+                    "fromTitle": carried.get("fromTitle").cloned().unwrap_or(Value::Null),
+                    "before": carried.get("before").cloned().unwrap_or(Value::Null),
+                }),
+            );
+        }
+    }
+    out
+}
+
+/// The reader dismissed the Undo bar, or pressed Undo: it shows no more.
+pub(super) fn note_carried_seen(gxserver_state_dir: &Path, id: &str) -> bool {
+    update_record(gxserver_state_dir, id, |record| {
+        let carried = record.get_mut("draftCarried")?.as_object_mut()?;
+        carried.insert("seen".into(), json!(true));
+        Some(())
+    })
+    .is_some()
+}

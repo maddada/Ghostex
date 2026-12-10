@@ -97,6 +97,20 @@ pub(crate) fn retire_pages_with_flags(
             text("id")
         );
     }
+    for page in list("keptWithDraft") {
+        let text = |key: &str| {
+            page.get(key)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string()
+        };
+        println!(
+            "Kept {} ({}): the reader typed answers there that are not sent yet, so it stays in their Inbox. Publish its replacement with `ghostex show --replaces {}` to move the answers onto it.",
+            text("title"),
+            text("id"),
+            text("id")
+        );
+    }
     for id in list("noSession") {
         println!(
             "{}: no chat shows it and no session published it, so it waits on nobody.",

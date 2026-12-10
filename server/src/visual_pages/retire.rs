@@ -93,7 +93,41 @@ pub(crate) async fn handle_retire_visual_pages_http(
 /// has already been checked, e.g. when `ghostex question withdraw` withdraws a page's last open
 /// tag).
 pub(crate) fn retire_pages(state: &AppState, given: &[String]) -> Value {
-    retire(state, given)
+    let (allowed, kept) = keep_unsent(state, given.to_vec());
+    let mut out = if allowed.is_empty() {
+        json!({"retired": [], "notFound": [], "noSession": []})
+    } else {
+        retire(state, &allowed)
+    };
+    if !kept.is_empty() {
+        out["keptWithDraft"] = Value::Array(kept);
+    }
+    out
+}
+
+/// Splits `ids` into the pages that may be retired and the ones kept because the reader typed or
+/// picked answers there and has not sent them (`{id, title}` each), which stay in the Inbox.
+///
+/// CDXC:SessionChat 2026-12-10 DECISION:
+/// User approved Q1187: never retire a page that holds unsent typed answers; keep it in the Inbox until the reader sends or dismisses it. Untouched Recommended picks are not answers, so an unread page still retires (draft_carry.rs). A replacement retires the page after moving its draft (`carry_to_replacement`).
+fn keep_unsent(state: &AppState, ids: Vec<String>) -> (Vec<String>, Vec<Value>) {
+    let dir = &state.paths.root_dir;
+    let mut kept = Vec::new();
+    let allowed = ids
+        .into_iter()
+        .filter(|text| {
+            let Some(id) = page_id_of(text) else {
+                return true;
+            };
+            if !super::draft_carry::has_unsent_edits(dir, &id) {
+                return true;
+            }
+            let title = super::questions::page_title(dir, &id).unwrap_or_default();
+            kept.push(json!({"id": id, "title": title}));
+            false
+        })
+        .collect();
+    (allowed, kept)
 }
 
 /// Caller scope for [`retire_for_caller`].
@@ -341,11 +375,28 @@ pub(super) fn retire_for_caller(
         }
     }
 
+    let mut kept_with_draft = Vec::new();
+    match replaced_by {
+        Some((new_id, _)) => {
+            // A page no chat shows is not retired, but what the reader typed there still moves.
+            let unshown: Vec<String> = no_session
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect();
+            super::draft_carry::carry_to_replacement(&state.paths.root_dir, &allowed, new_id);
+            super::draft_carry::carry_to_replacement(&state.paths.root_dir, &unshown, new_id);
+        }
+        None => (allowed, kept_with_draft) = keep_unsent(state, allowed),
+    }
     let mut out = if allowed.is_empty() {
         json!({"retired": [], "notFound": [], "noSession": []})
     } else {
         retire(state, &allowed)
     };
+    if !kept_with_draft.is_empty() {
+        out["keptWithDraft"] = Value::Array(kept_with_draft);
+    }
     if let Some(retired_arr) = out.get_mut("retired").and_then(Value::as_array_mut) {
         for item in retired_arr.iter_mut() {
             let Some(id) = item.get("id").and_then(Value::as_str).map(str::to_string) else {
@@ -602,6 +653,7 @@ pub(crate) fn retire_earlier_in_candidates(
 ) {
     let earlier = earlier_pages_among(&state.paths.root_dir, candidates, source, newest);
     if !earlier.is_empty() {
+        super::draft_carry::carry_to_replacement(&state.paths.root_dir, &earlier, newest);
         retire(state, &earlier);
     }
 }
@@ -615,6 +667,7 @@ pub(crate) fn retire_earlier_from_same_file(state: &Arc<AppState>, newest: &str,
     tokio::task::spawn_blocking(move || {
         let earlier = earlier_pages_from(&state.paths.root_dir, &source, &newest);
         if !earlier.is_empty() {
+            super::draft_carry::carry_to_replacement(&state.paths.root_dir, &earlier, &newest);
             retire(&state, &earlier);
         }
     });

@@ -339,13 +339,13 @@ fn publish_page_detailed(
     // empty tags, AND automatically re-tag colliding question tags on worker-published pages so
     // parallel worker threads never collide or need `ghostex coordinator next-tag`.
     let (final_html, assigned_tags) = if let Some(key) = &publisher {
-        rewrite_question_tags_if_needed(state, key, html, source, worker_origin.is_some())
+        rewrite_question_tags_if_needed(state, key, html, source, worker_origin.is_some(), replaces)
     } else {
         (html.to_string(), Vec::new())
     };
     let tags = super::questions::page_tags(&final_html);
     if let (Some(key), false) = (&publisher, tags.is_empty()) {
-        if let Some(refusal) = taken_tag_refusal(state, key, &tags, source) {
+        if let Some(refusal) = taken_tag_refusal(state, key, &tags, source, replaces) {
             return Err(PublishError::Refused(refusal));
         }
     }
@@ -436,7 +436,14 @@ fn publish_page_detailed(
                     &filtered,
                     Some((&id, title)),
                 ),
-                None => super::retire::retire(state, &filtered),
+                None => {
+                    let ids: Vec<String> = filtered
+                        .iter()
+                        .filter_map(|text| super::retire::page_id_of(text))
+                        .collect();
+                    super::draft_carry::carry_to_replacement(&state.paths.root_dir, &ids, &id);
+                    super::retire::retire(state, &filtered)
+                }
             };
             retired = report["retired"].as_array().cloned().unwrap_or_default();
             retire_not_found = report["notFound"].as_array().cloned().unwrap_or_default();
@@ -451,6 +458,16 @@ fn publish_page_detailed(
                     }
                 }
             }
+        }
+    }
+    // Questions this page shares (same tag or issue number) with another unsent page of the chat
+    // open with the reader's answers to them (draft_carry.rs).
+    if let Some(key) = &publisher {
+        if let Ok(db) = crate::storage::open_gxserver_database(&state.paths) {
+            let mut candidates =
+                crate::session_chat_open_questions::read_published_page_ids(&db, &key.0, &key.1);
+            candidates.retain(|old_id| !replaced_ids.iter().any(|gone| gone == old_id));
+            super::draft_carry::carry_overlapping(&state.paths.root_dir, &candidates, &id);
         }
     }
     // A page the user was waiting for leaves In progress now that it is shown
@@ -571,6 +588,7 @@ fn rewrite_question_tags_if_needed(
     html: &str,
     source: Option<&std::path::Path>,
     retag_collisions: bool,
+    replaces: &[String],
 ) -> (String, Vec<String>) {
     if !html.contains("<gx-question") {
         return (html.to_string(), Vec::new());
@@ -581,7 +599,7 @@ fn rewrite_question_tags_if_needed(
     let existing = super::questions::page_tags(html);
     let has_collision = retag_collisions
         && !existing.is_empty()
-        && taken_tag_refusal(state, owner, &existing, source).is_some();
+        && taken_tag_refusal(state, owner, &existing, source, replaces).is_some();
     let has_placeholder = html.contains("tag=\"auto\"")
         || html.contains("tag='auto'")
         || html.contains("tag=\"AUTO\"")
@@ -628,7 +646,8 @@ fn rewrite_question_tags_if_needed(
                 || trimmed.eq_ignore_ascii_case("q?");
             let collides = retag_collisions
                 && !trimmed.is_empty()
-                && taken_tag_refusal(state, owner, &[trimmed.to_string()], source).is_some();
+                && taken_tag_refusal(state, owner, &[trimmed.to_string()], source, replaces)
+                    .is_some();
             if is_placeholder || collides {
                 if let Ok(num) = crate::session_needs_you::reserve_tag(&db, owner, floor) {
                     floor = floor.max(num);
@@ -944,6 +963,7 @@ fn taken_tag_refusal(
     key: &(String, String),
     tags: &[String],
     source: Option<&std::path::Path>,
+    replaces: &[String],
 ) -> Option<String> {
     let db = crate::storage::open_gxserver_database(&state.paths).ok()?;
     let todos = crate::session_needs_you::todo_tags(&db, key);
@@ -965,6 +985,24 @@ fn taken_tag_refusal(
     // Also allow republishing an earlier unanswered page in the transcript from the exact same
     // file when it was published before `sessionChatPublishedPages` existed.
     let mut same_file_open_tags = same_file_open_tags;
+    // A page named by `--replaces` is retired right after this one is stored, so its open tags
+    // pass to the new page instead of making it take new numbers (the reader's answers follow
+    // them, draft_carry.rs).
+    //
+    // CDXC:SessionChat 2026-12-10 WHY:
+    // The tag check ran before the replaced page was retired, so a worker's updated Triage page always took brand-new Q numbers for the same issues; the replaced page's tags are its own.
+    let replaced_open: Vec<String> = replaces
+        .iter()
+        .filter_map(|text| super::retire::page_id_of(text))
+        .filter(|old_id| !super::questions::page_answered(&state.paths.root_dir, old_id))
+        .collect();
+    for old_id in &replaced_open {
+        same_file_open_tags.extend(
+            super::questions::stored_page_tags(&state.paths.root_dir, old_id)
+                .into_iter()
+                .map(|tag| tag.to_ascii_uppercase()),
+        );
+    }
     if let Some(src) = source {
         let entries = crate::session_chat_resources::read_entries(&db, &key.0, &key.1);
         for entry in entries {
@@ -996,6 +1034,7 @@ fn taken_tag_refusal(
             }
             if let Some(other) = published.iter().find(|page| {
                 !page.retired
+                    && !replaced_open.iter().any(|old_id| old_id == &page.id)
                     && (page.answered || !same_source_file(source, page.source_path.as_deref()))
                     && page.tags.iter().any(|t| t.eq_ignore_ascii_case(&upper))
             }) {

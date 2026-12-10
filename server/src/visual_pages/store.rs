@@ -673,6 +673,23 @@ pub(super) fn note_delivery(gxserver_state_dir: &Path, id: &str, error: Option<&
     let _ = write_record(gxserver_state_dir, id, &record);
 }
 
+/// Changes one record under the write lock: `change` gets the record as it is on disk now and
+/// returns whether it changed anything, in which case it is written back. `None` when the page has
+/// no record or `change` left it as it was.
+pub(super) fn update_record<R>(
+    gxserver_state_dir: &Path,
+    id: &str,
+    change: impl FnOnce(&mut serde_json::Value) -> Option<R>,
+) -> Option<R> {
+    let _guard = RECORD_WRITE_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut record = read_record(gxserver_state_dir, id)?;
+    let result = change(&mut record)?;
+    write_record(gxserver_state_dir, id, &record).ok()?;
+    Some(result)
+}
+
 /// Notes on the record that its agent retired the page (`retire.rs`). Retiring it again keeps the
 /// first time.
 pub(super) fn note_retired(gxserver_state_dir: &Path, id: &str) {
@@ -701,7 +718,9 @@ pub(crate) fn source_key_of(source_path: &str) -> String {
     format!("{hash:016x}")
 }
 
-fn record_created_at(record: &serde_json::Value) -> Option<chrono::DateTime<chrono::Utc>> {
+pub(super) fn record_created_at(
+    record: &serde_json::Value,
+) -> Option<chrono::DateTime<chrono::Utc>> {
     record
         .get("createdAt")
         .and_then(serde_json::Value::as_str)

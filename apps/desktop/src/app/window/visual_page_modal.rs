@@ -86,6 +86,10 @@ pub(crate) const VISUAL_PAGE_CEF_PROFILE_ID: &str = "visual-pages";
 /// Saves what the reader typed that the page has not saved yet, synchronously (the page API's
 /// `__flush`, server/src/visual_pages/theme.rs).
 const FLUSH_DRAFT: &str = "window.ghostex&&ghostex.__flush&&ghostex.__flush();";
+/// Asks the page to read its draft from its computer again (server/src/visual_pages/theme.rs
+/// `__refresh`): typing done on the phone or another computer while this window was put aside
+/// shows when it comes back, and a page replaced meanwhile shows its Replaced banner.
+const REFRESH_DRAFT: &str = "window.ghostex&&ghostex.__refresh&&ghostex.__refresh();";
 /// How long the app's quit waits for the page's flush, inside GPUI's 200 ms `SHUTDOWN_TIMEOUT`.
 pub(crate) const FLUSH_ON_QUIT_WAIT: Duration = Duration::from_millis(150);
 
@@ -907,6 +911,11 @@ impl GpuiVisualPageModalWindow {
             // A page put aside before the pin was changed in another page window wears the
             // latest pick when it comes back.
             self.keep_open = keep_open();
+            if let Some(surface) = &self.surface {
+                surface.update(cx, |surface, _| {
+                    surface.execute_app_owned_script(REFRESH_DRAFT)
+                });
+            }
         }
     }
 
