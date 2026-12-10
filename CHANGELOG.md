@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### 🩹 Fixes and polish
+
+- **"Claude in Chrome" and "Full permissions when idle" no longer wait forever on a sleeping chat:** turning either switch on for a Native chat that Ghostex had put to sleep showed "Waiting for Claude to be idle" with the pill saying "Chrome on when idle", even after a full reload, while the choice was already saved for the chat's next start. The switch now settles at once and says it is on, and a chat already stuck shows its real state the next time it opens.
+
 ## 13.1.0 - 2026-12-11
 
 **Ghostex 13.1.0 is out.** GBots get a main computer, a desk above their chats and memory they keep on their own; automations can start when something happens; GitLab merge requests join pull requests; Catch up gets Reply; the Unified sidebar gets one-line cards; and chat scrolls and redraws more smoothly.

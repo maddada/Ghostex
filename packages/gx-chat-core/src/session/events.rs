@@ -854,6 +854,35 @@ fn light_seed_settled(
     if read.state.screen_probed == Some(true) {
         state.session.screen_probed = true;
     }
+    // CDXC:SessionChat 2026-12-11 WHY: a chat with no live stream (a sleeping Native chat has no
+    // follower, so its subscribe sends no snapshot) is never told what its Mode menu's restart
+    // switches became, and its saved copy kept "Chrome on when idle" across every reload while
+    // gxserver held nothing waiting (server/src/session_chat_chrome_switch.rs `answer`). Until a
+    // snapshot arrives, the read's switches are the newest word on them.
+    let mut switches_moved = false;
+    if !state.messages.position.frame_arrived {
+        if let Some(switch) = read
+            .state
+            .claude_chrome
+            .as_ref()
+            .filter(|switch| state.session.claude_chrome != **switch)
+        {
+            state.session.claude_chrome = switch.clone();
+            switches_moved = true;
+        }
+        if let Some(modes) = read
+            .state
+            .unavailable_modes
+            .as_ref()
+            .filter(|modes| state.session.unavailable_modes != **modes)
+        {
+            state.session.unavailable_modes = modes.clone();
+            switches_moved = true;
+        }
+    }
+    if switches_moved {
+        state.core.request_publish();
+    }
     if moved || before != FrameIdentity::capture(state) {
         state.core.request_render();
     }
@@ -1114,4 +1143,62 @@ fn loading_hold(state: &ChatState) -> bool {
         state.session.error.as_deref(),
     );
     view.kind == "loading" || view.kind == "starting"
+}
+
+#[cfg(test)]
+mod restart_switch_tests {
+    use super::*;
+    use ghostex_gx_protocol::{ClaudeChromeSwitch, ReadSessionChatResult};
+
+    fn read_with(switch: ClaudeChromeSwitch) -> ReadSessionChatResult {
+        serde_json::from_value(serde_json::json!({
+            "messages": [],
+            "status": "ready",
+            "claudeChrome": switch,
+        }))
+        .expect("a read result")
+    }
+
+    /// The user's ShortPoint chat: its saved copy said "Chrome on when idle", it slept, so no
+    /// snapshot came, and the reopen's light read said Chrome is on with nothing waiting.
+    #[test]
+    fn a_reopened_chat_without_a_live_stream_takes_the_switch_from_its_read() {
+        let mut state = ChatState::default();
+        state.session.claude_chrome = ClaudeChromeSwitch {
+            offered: true,
+            on: true,
+            pending: true,
+            ..Default::default()
+        };
+        let settled = ClaudeChromeSwitch {
+            offered: true,
+            on: true,
+            ..Default::default()
+        };
+        light_seed_settled(&mut state, &read_with(settled.clone()), &ChatContext::default());
+        assert_eq!(state.session.claude_chrome, settled);
+    }
+
+    /// A live stream's snapshot is newer than a read that lands after it.
+    #[test]
+    fn a_light_read_after_a_snapshot_leaves_the_switch_alone() {
+        let mut state = ChatState::default();
+        state.messages.position.frame_arrived = true;
+        let live = ClaudeChromeSwitch {
+            offered: true,
+            on: true,
+            pending: true,
+            ..Default::default()
+        };
+        state.session.claude_chrome = live.clone();
+        light_seed_settled(
+            &mut state,
+            &read_with(ClaudeChromeSwitch {
+                offered: true,
+                ..Default::default()
+            }),
+            &ChatContext::default(),
+        );
+        assert_eq!(state.session.claude_chrome, live);
+    }
 }

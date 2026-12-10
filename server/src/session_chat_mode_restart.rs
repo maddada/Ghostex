@@ -121,6 +121,16 @@ fn write_restart(
     );
 }
 
+/// The answer to a move of the switch: `pending` (read by chat cores before 2026-12-11) and
+/// `restart`, the switch as gxserver now holds it, which a chat core adopts at once
+/// (CDXC:SessionChat 2026-12-11 in session_chat_chrome_switch.rs `answer`).
+fn answer(state: &AppState, project_id: &str, session_id: &str) -> Value {
+    let restart = read_session(state, project_id, session_id)
+        .map(|session| read_restart(&session))
+        .unwrap_or_default();
+    json!({ "pending": restart.pending, "restart": restart })
+}
+
 /// The user's own clients: the desktop app, a paired phone, the CLI in their terminal.
 fn is_users_own_client(caller: &Principal) -> bool {
     matches!(
@@ -209,7 +219,7 @@ pub(crate) async fn handle_restart_session_in_mode_http(
         }
         if !enabled {
             write_restart(state, &project_id, &session_id, &Restart::default(), false);
-            return Ok(json!({ "pending": false }));
+            return Ok(answer(state, &project_id, &session_id));
         }
         if !is_users_own_client(caller) {
             return Err(DomainStateError::bad_request(
@@ -220,6 +230,19 @@ pub(crate) async fn handle_restart_session_in_mode_http(
             return Err(DomainStateError::bad_request(
                 "This Claude can't be restarted in Full permissions.",
             ));
+        }
+        // A chat that isn't running (a sleeping Native chat) starts in Bypass when it wakes: the
+        // switch settles here, as the Chrome switch's does (session_chat_chrome_switch.rs `answer`).
+        if session["lifecycleState"].as_str() != Some("running") {
+            write(
+                state,
+                &project_id,
+                &session_id,
+                START_IN_BYPASS_KEY,
+                Some(START_IN_BYPASS_ON),
+            );
+            write_restart(state, &project_id, &session_id, &Restart::default(), false);
+            return Ok(answer(state, &project_id, &session_id));
         }
         write_restart(
             state,
@@ -232,7 +255,7 @@ pub(crate) async fn handle_restart_session_in_mode_http(
             false,
         );
         spawn_restart(state, &project_id, &session_id);
-        Ok(json!({ "pending": true }))
+        Ok(answer(state, &project_id, &session_id))
     }
     .await;
     match outcome {

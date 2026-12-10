@@ -116,6 +116,12 @@ pub struct MenusState {
     pub can_send_key: bool,
     /// The option dispatch walking its steps, or `None`.
     pub dispatch_run: Option<crate::menus::dispatch_run::OptionDispatchRun>,
+    /// The Claude in Chrome switch's move in flight: its call and the switch as it was before the
+    /// row moved, which a refusal puts back (`menus/chrome_switch.rs` `settled`).
+    pub chrome_switch_request: Option<(u64, ghostex_gx_protocol::ClaudeChromeSwitch)>,
+    /// The restart-when-idle switch's move in flight: its call, the mode, and the switch as it was
+    /// before the row moved (`menus/mode_restart.rs` `settled`).
+    pub mode_restart_request: Option<(u64, String, Option<ghostex_gx_protocol::ModeRestart>)>,
 }
 
 /// The state a chat opens with.
@@ -154,6 +160,8 @@ impl Default for MenusState {
             option_dispatch_id: None,
             option_switching: false,
             dispatch_run: None,
+            chrome_switch_request: None,
+            mode_restart_request: None,
             can_send_key: true,
         }
     }
