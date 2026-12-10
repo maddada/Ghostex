@@ -2,7 +2,83 @@
 
 ## Unreleased
 
-- **DevTools opens in its own window again:** Toggle DevTools and Inspect element no longer quit the app; DevTools opens as a separate window instead of beside the page ([#1540](https://github.com/maddada/Ghostex/issues/1540), [#1507](https://github.com/maddada/Ghostex/issues/1507)).
+## 13.0.0 - 2026-12-10
+
+**Ghostex 13.0.0 is out.** A new first-run setup, GBots in a space of their own, extensions in the chat box, a tidier Settings with live previews, an Inbox split into Suggestions and Finished, Coordinator 2.16 to 2.21, and DevTools no longer quits the app.
+
+### 👋 First run
+
+- **A new setup:** a welcome video, then Look (scheme, glass, layout and theme, changing live), Integrations (Ghostex for agents, Full Disk Access, Screen Recording and Notifications, from a sheet docked beside System Settings), Bring your chats, Phone (store QR codes and pairing) and Done with three keys from your keymap. The star on an agent card picks the default agent used for titles, Ghostex AI and your first chats.
+- **Bring your chats to Ghostex:** setup imports your Claude Code, Claude desktop app, T3 Code, ChatGPT and Codex chats from every account, with a switch and a count per app and a date range.
+- **Setup opens by itself on a fresh install,** and on macOS the permissions window fits beside System Settings on a 14-inch screen, keeping its drag icon in view.
+
+### 🤖 GBots
+
+- **GBots get their own space on the rail:** each bot is one row with its face, last message, time and unread marks; clicking it opens the bot's main chat, its other chats fold under it, and pinned bots stay on top. The phone gets the same GBots list.
+- **New GBots say hello:** New GBot asks only for a name, then opens the bot's greeting. GBot Settings > Profile picks its face (a ghost in its colour, an emoji or your own picture), and Memory has a Shared by all GBots section you can edit.
+- **New `ghostex gbots` verbs:** face, pin, pause and main, for agents and scripts.
+
+### 🧩 Extensions
+
+- **Extensions in the chat box:** script extensions add actions to a new Extensions pill in the chat box (rewrite or insert into your draft, with Undo) and small panels above it. The old chat-bar placement is retired; older chat-bar extensions open as popups.
+- **Each extension says where it belongs:** project extensions (Mobile Emulators, Storybook, Lazygit and the like) launch from the work area header, and app-wide ones can sit on the rail. A view extension you turn on is pinned to the header.
+- **Community picks lead the Store:** Staff picks opens with featured community extensions, new ones carry a New pill, and an extension's tab shows its own icon instead of the puzzle piece.
+- **Extension views reconnect** after an extension is updated or turned off and on, instead of saying "refused to connect" until a restart.
+
+### ⚙️ Settings
+
+- **Chat Box and Chat Transcript pages,** each beside a live preview: pointing at a row outlines what it changes. The Experience, Chat Box and Chat Transcript previews stay pinned on top while only the rows scroll.
+- **Power User Flags replace the Advanced folds:** the rarely changed rows on each page move into its Power User Flags, and rows that only matter while another one is on carry a ↳ arrow.
+- **Theme previews drawn from the theme's own colours,** with the same little Ghostex window everywhere; the Theme page's editor is now called the Floating Editor.
+- **Grok Bot's start page and logins** move to Settings > Grok Bot Embed.
+- **Experimental: Windowless web views** (Settings > Extensions > Experimental, off by default, applies after a restart) draws every web page inside Ghostex's own window, at your display's refresh rate.
+- **Connectors:** disconnect one app without signing the whole workspace out, in Settings > Connectors or with `ghostex connectors disconnect <app>`. ([#1509](https://github.com/maddada/Ghostex/issues/1509))
+
+### 🧭 Coordinators and the Inbox
+
+- **Suggestions and Finished:** the Inbox's Statuses split into a Suggestions section and one Finished section, each with its own fold and Mark all read, on the computer and the phone.
+- **Done cards you can read:** a finished item's card says what changed in plain words, with a pill saying where it is (ready after the next rebuild, live in your app, shipped in a release, live on your phone), one action and the details folded away. Quiet results go straight to Recent.
+- **Coordinator 2.16 to 2.21:** coordinators delegate only to Ghostex threads you can see, questions always come with clickable choices, upgrades reach running coordinators reliably, and a thread's mid-work updates move its In progress line instead of asking for a page.
+- **Every report arrives:** a turn followed seconds later by another no longer loses its report, and a lead's report quotes the turn's real last message. ([#1525](https://github.com/maddada/Ghostex/issues/1525), [#1529](https://github.com/maddada/Ghostex/issues/1529))
+- **Usage limit cards offer a way out:** switch to Claude or Codex, another account, wait or stop, then Continue. The early usage warning shows once per account window, and putting it away hides it in every chat. ([#1520](https://github.com/maddada/Ghostex/issues/1520))
+- **Catch up** is a ▶ button with its count in the Inbox bar, lists items as quiet rows grouped by thread with Done at the bottom, and hides web pages it covers. ([#1518](https://github.com/maddada/Ghostex/issues/1518))
+- **Sends wait for open questions:** reports, notes and queued messages hold while a permission prompt or question is open, so they no longer cancel it. ([#1535](https://github.com/maddada/Ghostex/issues/1535))
+- **Steadier Inbox headers:** sticky headers stay put, never turn white under window glass, never draw blank after scrolling, and keep Snooze all and Mark all read under a ⋯; Pings shows its count like the others.
+
+### 💬 Chat
+
+- **Your Claude Code commands in the / list:** user and project commands show alongside skills, and plugins are found when an account moves Claude's plugin folder. ([#1516](https://github.com/maddada/Ghostex/issues/1516), [#1515](https://github.com/maddada/Ghostex/pull/1515)), thanks to @roypadina.
+- **The status line keeps its colours and styles,** and Chat Status Line text size sets its size, thanks to @roypadina.
+- **Forms open as a card:** a Ghostex form in the chat is one line that opens it floating above the chat, so the Inbox no longer squeezes it. ([#1526](https://github.com/maddada/Ghostex/issues/1526))
+- **Live pages:** every page opens at the zoom you left the last one at, pinch and Cmd+= / Cmd+- / Cmd+0 zoom them on macOS (Ctrl on Linux), a newer page keeps the answers you typed on the old one, and Reply in chat box names the page. ([#1531](https://github.com/maddada/Ghostex/issues/1531))
+- **Ghostex AI New Chat answers at once** instead of after about 13 seconds.
+- **Sign in again** on another computer's chat opens that computer's sign-in here, and a signed-out Claude no longer gets your first message twice.
+- **A custom Claude agent keeps its own CLAUDE_CONFIG_DIR in Native mode.** ([#1514](https://github.com/maddada/Ghostex/issues/1514))
+- **Agent replies in a bubble take the same fill as your messages.**
+
+### 🌿 Git and the work area
+
+- **Self-hosted GitLab says MR:** any GitLab host glab is signed in to is recognized, so the header button, the Git menu and the phone say Merge request and open the right links.
+- **Spaces:** the More dropdown keeps the Space you are in, ticked and tinted, thanks to @TheOrcDev.
+- **A narrow window** hides the docked sidebar beside an open view instead of cutting the view off, and a single click on the command pane's empty header folds it.
+- **Idle parking no longer parks chats you are using** after an update. ([#1544](https://github.com/maddada/Ghostex/issues/1544))
+
+### 📱 On the phone
+
+- **The phone matches the computer:** the Inbox's Suggestions and Finished sections, Pings' count badge, the GBots list and self-hosted GitLab merge request links.
+- **The Language card says why a download failed** (offline, blocked, a server error) with Try again, on the phone and in Settings and Extensions on the computer. ([#1538](https://github.com/maddada/Ghostex/issues/1538))
+
+### 🩹 Fixes and polish
+
+- **DevTools opens in its own window on every platform:** Toggle DevTools and Inspect element no longer quit the app on macOS. ([#1540](https://github.com/maddada/Ghostex/issues/1540), [#1507](https://github.com/maddada/Ghostex/issues/1507))
+- **Linux:** a second launch hands off to the running Ghostex, thread-start failures no longer crash it, and Hyprland no longer stalls the window. ([#1513](https://github.com/maddada/Ghostex/issues/1513)), thanks to @konton-developers.
+- **A Live page stays parked** while AeroSpace or another tiling manager parks Ghostex off screen, instead of flashing. ([#1517](https://github.com/maddada/Ghostex/issues/1517))
+- **Settings > Updates** shows a headless server's gxserver version instead of "can't tell its version". ([#1519](https://github.com/maddada/Ghostex/issues/1519))
+- **The sidebar usage pill** shows 5h and 7d (or Fable 7d and 7d) instead of swapping between them. ([#1523](https://github.com/maddada/Ghostex/issues/1523))
+- **Grok stays on the release channel it was installed from.** ([#1524](https://github.com/maddada/Ghostex/issues/1524))
+- **An expired login on a shared-history Claude account** marks the account and moves its chats to a ready one.
+- **The Agents Hub** drops its doubled frame and takes the chat's panels.
+- **A chat link to a file outside the project** opens in Files.
 
 ## 12.15.0 - 2026-12-09
 
