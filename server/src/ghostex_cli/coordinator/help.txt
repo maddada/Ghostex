@@ -35,7 +35,7 @@ USAGE
   ghostex coordinator note "<commit> <one line>" [--wake] [--json]
   ghostex coordinator next-tag [--json] [--coordinator <ref>]
   ghostex coordinator rename <thread-ref> "<title>" [--coordinator <ref>] [--json]
-  ghostex coordinator resolve <thread-ref> [--keep-open] [--json]
+  ghostex coordinator resolve <thread-ref> [--keep-open] [--force] [--json]
   ghostex coordinator reopen <thread-ref> [--json]
   ghostex coordinator import <from-coordinator-ref> [--dry-run] [--include-sleeping | --skip-sleeping]
                               [--no-page] [--no-note] [--coordinator <ref>] [--json]
@@ -327,6 +327,9 @@ THREADS
   chats to directly: it sits in the sidebar on its own and reports to nobody.
   resolve marks a finished thread done and closes its session, so it leaves the
   sidebar; it refuses while the thread is working or waiting for an answer.
+  When the thread is itself a coordinator, closing it stops the threads it
+  started, so resolve also refuses while any of them is still running and names
+  them; --force closes it anyway and lists the threads it stopped.
   Mark Thread Done and Reopen Thread on a thread's sidebar menu do the same.
   --keep-open only marks it done: its session stays open under its coordinator
   (a coordinator's threads are never moved to Parked). A closed thread keeps

@@ -22,6 +22,9 @@ pub(crate) const PEER_ALLOWED_ENDPOINTS: &[&str] = &[
     // `ghostex agents send --main-coordinator --computer <name>` finds that computer's main
     // coordinator of a project here (coordinators/main_coordinator.rs); ids, titles and goals.
     "/api/listCoordinators",
+    // `ghostex coordinator resolve <coordinator there>` asks first which of its threads are
+    // running, since closing it stops them (GitHub #1554); ids, titles and states.
+    "/api/readCoordinatorRunningThreads",
     "/api/readSessionChat",
     "/api/readSessionChatQueue",
     "/api/readSessionText",

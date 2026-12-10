@@ -928,6 +928,50 @@ pub(super) fn unlink(parsed: &ParsedArgs) -> CliResult<()> {
     Ok(())
 }
 
+/// The running threads of a coordinator on another computer that closing it there would stop,
+/// asked of that computer (GitHub #1554). One that runs an older Ghostex without the call is read
+/// from its coordinator list instead, which counts them without names; one that answers neither
+/// is closed as before.
+fn remote_running_threads(
+    remote: &RemoteRef,
+    flags: &crate::ghostex_cli::args::Flags,
+) -> CliResult<Vec<Value>> {
+    let ids = json!({ "projectId": remote.project_id, "sessionId": remote.session_id });
+    if let Ok(result) = call_gxserver_rpc("/api/readCoordinatorRunningThreads", &ids, flags) {
+        return Ok(result["threads"].as_array().cloned().unwrap_or_default());
+    }
+    let Ok(listed) = call_gxserver_rpc("/api/listCoordinators", &json!({}), flags) else {
+        return Ok(Vec::new());
+    };
+    let Some(row) = listed["coordinators"].as_array().and_then(|rows| {
+        rows.iter().find(|row| {
+            row["projectId"].as_str() == Some(remote.project_id.as_str())
+                && row["sessionId"].as_str() == Some(remote.session_id.as_str())
+        })
+    }) else {
+        return Ok(Vec::new());
+    };
+    let count = ["working", "waiting"]
+        .iter()
+        .map(|state| row["threadCounts"][state].as_u64().unwrap_or(0))
+        .sum::<u64>();
+    Ok((0..count)
+        .map(|_| json!({ "globalRef": "", "state": "working" }))
+        .collect())
+}
+
+/// ", and stopped 2 running threads: …" after a forced resolve, nothing otherwise.
+fn stopped_threads_suffix(stopped: &[Value]) -> String {
+    if stopped.is_empty() {
+        return String::new();
+    }
+    format!(
+        ", and stopped {} running: {}",
+        crate::coordinators::running_threads_count(stopped.len()),
+        crate::coordinators::running_threads_names(stopped)
+    )
+}
+
 /// `resolve` marks a thread done and closes its session (`--keep-open` only marks it done);
 /// `reopen` resumes a closed thread's session, then puts it back in its coordinator's tree.
 pub(super) fn set_resolved(parsed: &ParsedArgs, resolved: bool) -> CliResult<()> {
@@ -935,8 +979,24 @@ pub(super) fn set_resolved(parsed: &ParsedArgs, resolved: bool) -> CliResult<()>
     let reference = parsed.rest.first().cloned().ok_or_else(|| {
         CliError::Other(format!("Usage: ghostex coordinator {verb} <thread-ref>"))
     })?;
+    let force = parsed.flags.truthy("force");
     if let Some(remote) = remote_ref(&reference, true) {
         let close_session = resolved && !parsed.flags.truthy("keepOpen");
+        // Its computer closes the session itself, so ask it first which threads that would stop.
+        let stopped_threads = match (&remote.flags, close_session) {
+            (Some(flags), true) => {
+                let running = remote_running_threads(&remote, flags)?;
+                if !running.is_empty() && !force {
+                    return Err(CliError::Other(format!(
+                        "{reference} is a coordinator with {} running: {}. It was not marked done and its session was not closed, because closing it stops them. Wait for them, pass --keep-open to only mark it done, or --force to stop them too.",
+                        crate::coordinators::running_threads_count(running.len()),
+                        crate::coordinators::running_threads_names(&running)
+                    )));
+                }
+                running
+            }
+            _ => Vec::new(),
+        };
         let result = update_remote_thread(
             &remote.server_id,
             &remote.project_id,
@@ -969,6 +1029,9 @@ pub(super) fn set_resolved(parsed: &ParsedArgs, resolved: bool) -> CliResult<()>
         if parsed.flags.truthy("json") {
             let mut result = result;
             result["computerConnected"] = json!(!away);
+            if session_result.is_ok() {
+                result["stoppedThreads"] = json!(stopped_threads);
+            }
             print_json(&result);
         } else {
             match (resolved, close_session, away, &session_result) {
@@ -976,9 +1039,10 @@ pub(super) fn set_resolved(parsed: &ParsedArgs, resolved: bool) -> CliResult<()>
                     "{} {reference} here. Its computer isn't connected (or its Agent access is off), so its session there was left as it is.",
                     if resolved { "Marked done" } else { "Reopened" }
                 ),
-                (true, true, false, Ok(())) => {
-                    println!("Marked {reference} done and closed its session on its computer.")
-                }
+                (true, true, false, Ok(())) => println!(
+                    "Marked {reference} done and closed its session on its computer{}.",
+                    stopped_threads_suffix(&stopped_threads)
+                ),
                 (true, true, false, Err(error)) => println!(
                     "Marked {reference} done; its session on its computer did not close: {error}"
                 ),
@@ -1000,6 +1064,7 @@ pub(super) fn set_resolved(parsed: &ParsedArgs, resolved: bool) -> CliResult<()>
         "sessionId": thread["sessionId"],
         "resolved": resolved,
         "keepOpen": !close_session,
+        "force": force,
     });
     if let Some(caller) = std::env::var("GHOSTEX_GLOBAL_SESSION_REF")
         .ok()
@@ -1017,6 +1082,16 @@ pub(super) fn set_resolved(parsed: &ParsedArgs, resolved: bool) -> CliResult<()>
                     "{error} Close it with ghostex agents close {global_ref}."
                 ))
             }
+            (true, CliError::Rpc { response, .. })
+                if response.get("error").and_then(Value::as_str)
+                    == Some("coordinatorThreadsRunning") =>
+            {
+                let message = response
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .unwrap_or("It is a coordinator with running threads.");
+                CliError::Other(format!("{global_ref} was not marked done. {message}"))
+            }
             (true, _) => error,
             (false, _) => CliError::Other(format!("Could not reopen {global_ref}: {error}")),
         })?;
@@ -1024,8 +1099,13 @@ pub(super) fn set_resolved(parsed: &ParsedArgs, resolved: bool) -> CliResult<()>
     if parsed.flags.truthy("json") {
         print_json(&result);
     } else if close_session {
+        let stopped = result["stoppedThreads"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
         println!(
-            "Marked {global_ref} done and closed its session. `ghostex coordinator reopen {global_ref}` or a message resumes the same conversation."
+            "Marked {global_ref} done and closed its session{}. `ghostex coordinator reopen {global_ref}` or a message resumes the same conversation.",
+            stopped_threads_suffix(&stopped)
         );
     } else if resolved {
         println!("Marked {global_ref} done; its session stays open under its coordinator.");

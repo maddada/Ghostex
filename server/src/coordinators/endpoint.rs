@@ -29,6 +29,7 @@ pub struct CoordinatorEndpointOutput {
 pub const COORDINATOR_ENDPOINTS: &[&str] = &[
     "/api/readCoordinator",
     "/api/readCoordinatorThreads",
+    "/api/readCoordinatorRunningThreads",
     "/api/listCoordinators",
     "/api/updateCoordinator",
     "/api/linkCoordinatorThread",
@@ -228,6 +229,21 @@ pub fn handle_coordinator_endpoint(
             }
             Ok(CoordinatorEndpointOutput {
                 result,
+                changed_sessions: Vec::new(),
+            })
+        }
+        // `ghostex coordinator resolve` asks a thread's own computer this before closing it there
+        // (GitHub #1554): closing a coordinator stops these.
+        "/api/readCoordinatorRunningThreads" => {
+            let key = required_ids(params, "projectId", "sessionId")?;
+            let is_coordinator = read_coordinator(db, &key.0, &key.1)?.is_some();
+            let threads = if is_coordinator {
+                running_threads_views(db, repository, &key)?
+            } else {
+                Vec::new()
+            };
+            Ok(CoordinatorEndpointOutput {
+                result: json!({ "isCoordinator": is_coordinator, "threads": threads }),
                 changed_sessions: Vec::new(),
             })
         }
@@ -588,8 +604,23 @@ pub fn handle_coordinator_endpoint(
             };
             let close_session =
                 resolved && params.get("closeSession").and_then(Value::as_bool) == Some(true);
+            let mut stopped_threads = Vec::new();
             if close_session {
                 refuse_closing_unfinished(repository, &thread)?;
+                let running = running_threads_views(db, repository, &thread_key)?;
+                if !running.is_empty() {
+                    if params.get("force").and_then(Value::as_bool) != Some(true) {
+                        return Err(DomainStateError {
+                            code: "coordinatorThreadsRunning",
+                            message: format!(
+                                "It is a coordinator with {} running: {}. Its session was not closed, because closing it stops them. Wait for them, pass --keep-open to only mark it done, or --force to stop them too.",
+                                running_threads_count(running.len()),
+                                running_threads_names(&running)
+                            ),
+                        });
+                    }
+                    stopped_threads = running;
+                }
             }
             let held = (!resolved && thread.is_resolved())
                 .then(|| held_reply(repository, &thread))
@@ -607,7 +638,7 @@ pub fn handle_coordinator_endpoint(
                 .ok_or_else(|| DomainStateError::not_found("The thread disappeared."))?;
             let view = thread_view(repository, &thread)?;
             Ok(CoordinatorEndpointOutput {
-                result: json!({ "changed": changed, "thread": view }),
+                result: json!({ "changed": changed, "thread": view, "stoppedThreads": stopped_threads }),
                 changed_sessions: vec![thread_key],
             })
         }
@@ -722,6 +753,70 @@ fn refuse_closing_unfinished(
         )),
         _ => Ok(()),
     }
+}
+
+/// The running threads of a coordinator (`running_threads_under`), as short rows the CLI and the
+/// refusal name: an empty list for a session that is no coordinator.
+fn running_threads_views(
+    db: &Connection,
+    repository: &DomainRepository<'_>,
+    coordinator: &SessionKey,
+) -> Result<Vec<Value>, DomainStateError> {
+    if read_coordinator(db, &coordinator.0, &coordinator.1)?.is_none() {
+        return Ok(Vec::new());
+    }
+    let now = now_iso();
+    super::close::running_threads_under(db, repository, coordinator)?
+        .iter()
+        .map(|thread| {
+            let session = repository.get_session(&thread.project_id, &thread.session_id)?;
+            let progress = ThreadProgress {
+                resolved: false,
+                ..ThreadProgress::of(thread)
+            };
+            let state = super::live::classify_thread_live(session.as_ref(), progress, &now);
+            Ok(json!({
+                "globalRef": create_global_session_ref(repository.server_id.as_str(), &thread.project_id, &thread.session_id),
+                "projectId": thread.project_id,
+                "sessionId": thread.session_id,
+                "title": session.as_ref().map(session_title_of).unwrap_or_default(),
+                "state": state.as_str(),
+            }))
+        })
+        .collect()
+}
+
+/// "1 thread" / "3 threads".
+pub fn running_threads_count(count: usize) -> String {
+    if count == 1 {
+        "1 thread".to_string()
+    } else {
+        format!("{count} threads")
+    }
+}
+
+/// The running threads by title and ref, for a refusal or the `--force` report.
+pub fn running_threads_names(threads: &[Value]) -> String {
+    let names = threads
+        .iter()
+        .filter(|thread| !thread["globalRef"].as_str().unwrap_or_default().is_empty())
+        .map(|thread| {
+            let reference = thread["globalRef"].as_str().unwrap_or_default();
+            match thread["title"]
+                .as_str()
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+            {
+                Some(title) => format!("\"{title}\" ({reference})"),
+                None => reference.to_string(),
+            }
+        })
+        .collect::<Vec<_>>();
+    if names.is_empty() {
+        // A computer on an older Ghostex counts them without names (ghostex_cli/coordinator/threads.rs).
+        return "their names need a newer Ghostex on that computer".to_string();
+    }
+    names.join(", ")
 }
 
 /// Whether a thread classified as `Working` has actually finished its newest turn and is only

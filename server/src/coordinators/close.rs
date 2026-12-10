@@ -33,6 +33,37 @@ pub fn threads_open_under(
         .collect())
 }
 
+/// The threads open under a coordinator that are still mid-turn (working, or waiting on an
+/// answer): the ones closing the coordinator would stop. A Done thread still running counts too.
+///
+/// CDXC:Coordinators 2026-12-10 FIX:
+/// GitHub #1554: a main coordinator ran `ghostex coordinator resolve` on a project coordinator on another computer after each report, which closed its session and, by the 2026-12-05 close rule (server/coordinator_close.rs), every thread it had started, mid-command, five times overnight with no warning. Resolving (Mark Thread Done included) now refuses to close a coordinator's session while any of these is running and names them; `--force` closes it anyway and lists the threads it stopped. Closing a coordinator from its own Close still takes its threads with it.
+/// SEE-ALSO: server/src/coordinators/endpoint.rs (`setCoordinatorThreadResolved`, `readCoordinatorRunningThreads`), server/src/ghostex_cli/coordinator/threads.rs (`set_resolved`, its check on another computer).
+pub fn running_threads_under(
+    db: &Connection,
+    repository: &DomainRepository<'_>,
+    coordinator: &SessionKey,
+) -> Result<Vec<ThreadRecord>, DomainStateError> {
+    let now = now_iso();
+    Ok(threads_open_under(db, repository, coordinator)?
+        .into_iter()
+        .filter(|thread| {
+            let session = repository
+                .get_session(&thread.project_id, &thread.session_id)
+                .ok()
+                .flatten();
+            let progress = super::state::ThreadProgress {
+                resolved: false,
+                ..super::state::ThreadProgress::of(thread)
+            };
+            matches!(
+                super::live::classify_thread_live(session.as_ref(), progress, &now),
+                super::state::ThreadState::Working | super::state::ThreadState::Waiting
+            )
+        })
+        .collect())
+}
+
 /// Marks a thread as closed by its coordinator's close, so the restore brings it back (when it is
 /// not done) and the supervisor leaves it alone until then.
 pub fn mark_thread_closed_with_coordinator(

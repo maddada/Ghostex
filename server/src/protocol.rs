@@ -640,6 +640,7 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         */
         | "/api/readCoordinator"
         | "/api/readCoordinatorThreads"
+        | "/api/readCoordinatorRunningThreads"
         | "/api/listCoordinators"
         | "/api/updateCoordinator"
         | "/api/linkCoordinatorThread"
