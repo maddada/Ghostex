@@ -19,6 +19,8 @@
 //! - [`departments`]: GBots grouped under a name with shared instructions and a lead;
 //!   [`department_ops`] is their `/api/gbots` ops and the lead's right to change its members'
 //!   instructions.
+//! - [`desk`]: a GBot's desk (`/api/gbots` `desk`, `ghostex gbots desk`, `coordinatorThreads.gbotDesk`):
+//!   what it is doing, its next run, routines, open work, recent results, memory peek and files.
 //! - [`changes`]: the change journal read back, Undo, Chief of Staff's caps; [`card`]: the "GBot
 //!   added" card.
 //! - [`endpoint`]: `/api/gbots`.
@@ -54,6 +56,7 @@ mod computer;
 mod day_watch;
 mod department_ops;
 mod departments;
+mod desk;
 mod endpoint;
 mod feature;
 mod folder;
@@ -90,8 +93,11 @@ pub(crate) use call::{
     call_chat as gbot_call_chat, call_refusal as gbot_call_refusal, log_call as log_gbot_call,
     CallBot, CallRefusal,
 };
-pub(crate) use computer::{call_computer, handle_gbots_remote_http, GBOTS_REMOTE_ENDPOINT};
+pub(crate) use computer::{
+    app_state as computer_app_state, call_computer, handle_gbots_remote_http, GBOTS_REMOTE_ENDPOINT,
+};
 pub(crate) use day_watch::brief_turn_alerts as day_brief_turn_alerts;
+pub(crate) use desk::{chat_desk as gbot_chat_desk, desk_text as gbot_desk_text};
 pub(crate) use endpoint::{handle_gbots_http, GBOTS_ENDPOINT};
 pub(crate) use feature::{gbots_off_message, gbots_on, gbots_shown};
 pub(crate) use folder::gbots_dir as gbots_folder;

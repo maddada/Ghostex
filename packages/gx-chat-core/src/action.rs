@@ -113,6 +113,7 @@ action_kinds! {
     DismissBoostHint => "dismissBoostHint",
     DismissNativeSwitchOffer => "dismissNativeSwitchOffer",
     SetCoordinatorQualityCollapsed => "setCoordinatorQualityCollapsed",
+    SetGbotDeskOpen => "setGbotDeskOpen",
     SetCollabGuest => "setCollabGuest",
     ResolveCollabMessage => "resolveCollabMessage",
     ToggleBackgroundTasks => "toggleBackgroundTasks",

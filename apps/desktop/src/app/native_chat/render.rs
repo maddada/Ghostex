@@ -466,6 +466,8 @@ impl Render for NativeChatView {
         let board_dock = self.render_coordinator_board_dock(&p, cx);
         // A side chat says whose it is, with Bring back and Delete (side_chats.rs).
         let side_chat_bar = self.side_chat_bar(&p, cx);
+        // A GBot's chat shows its desk above the transcript (gbot_desk.rs).
+        let gbot_desk = self.gbot_desk(&p, cx);
         // Copy, Add to Chat and Reply by a transcript selection (selection_bar.rs).
         let selection_bar = if covered {
             self.close_selection_bar(cx);
@@ -564,6 +566,7 @@ impl Render for NativeChatView {
                     )
                 },
             )
+            .children(gbot_desk)
             .children(side_chat_bar)
             // The search bar is a sibling region above the list, never an overlay on it.
             .when_some(search_bar, |this, bar| this.child(bar))

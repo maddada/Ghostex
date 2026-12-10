@@ -123,6 +123,9 @@ pub fn handle_with_ids(
         ActionKind::SetCoordinatorQualityCollapsed => {
             crate::extras::coordinator_quality::set_collapsed(state, flag(action, "collapsed"))
         }
+        ActionKind::SetGbotDeskOpen => {
+            crate::extras::gbot_desk::set_open(state, flag(action, "open"))
+        }
         ActionKind::SetCollabGuest => crate::extras::collab::set_guest(state, action),
         ActionKind::ResolveCollabMessage => {
             crate::extras::collab::resolve(state, action, next_request_id())

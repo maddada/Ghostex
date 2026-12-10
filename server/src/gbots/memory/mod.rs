@@ -26,6 +26,9 @@ mod topics;
 pub(crate) use budget::{within_budget, MEMORY_MAX_BYTES, MEMORY_MAX_LINES};
 pub(crate) use log::append_line as append_log_line;
 pub(crate) use log::observe_activity;
+// A GBot's desk peeks at its notes and its daily log (gbots/desk.rs).
+pub(crate) use entries::{expired as memory_entry_expired, parse as parse_memory_entries};
+pub(crate) use log::recent as recent_log;
 pub(crate) use notify::{tell_every_bot, tell_open_chats};
 pub(crate) use ops::{coordinator_remember, handles, run, MemoryCaller};
 pub(crate) use prefs::PREFERENCES_MAX_LINES;

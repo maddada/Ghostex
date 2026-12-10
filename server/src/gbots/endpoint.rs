@@ -214,6 +214,15 @@ fn run(
             let bot = require_bot(&db, required(params, "bot")?)?;
             chats(state, &repository, &bot)
         }
+        // Its desk (desk.rs): a GBot's own chat may leave `bot` out.
+        "desk" => {
+            let bot = match (text(params, "bot"), own_bot(&db, caller)?) {
+                (Some(reference), _) => require_bot(&db, reference)?,
+                (None, Some(own)) => own,
+                (None, None) => return Err(DomainStateError::bad_request("Pass bot.")),
+            };
+            super::desk::desk_op(state, &db, &repository, &bot)
+        }
         "brief" => brief(state, &db, caller, asker, text(params, "bot")),
         "create" => {
             if !asker.may_manage() {
@@ -452,7 +461,7 @@ fn run(
             answer
         }
         other => Err(DomainStateError::bad_request(format!(
-            "Unknown GBots op {other}: use list, show, chats, brief, create, edit, remove, newChat, closeChat, setFace, pin, pause, openMain, clearMain, ask, assignments, changes, change, undo, a department op (departments, departmentCreate, …), a memory op (memoryShow, memoryAdd, …), a routine op, a problem op (problems, problemRetry, problemRebrief, problemClose), flag, a team op (teamExport, teamPreview, teamImport) or a preset op (presets, preset, presetSave, presetRemove, presetExport)."
+            "Unknown GBots op {other}: use list, show, chats, desk, brief, create, edit, remove, newChat, closeChat, setFace, pin, pause, openMain, clearMain, ask, assignments, changes, change, undo, a department op (departments, departmentCreate, …), a memory op (memoryShow, memoryAdd, …), a routine op, a problem op (problems, problemRetry, problemRebrief, problemClose), flag, a team op (teamExport, teamPreview, teamImport) or a preset op (presets, preset, presetSave, presetRemove, presetExport)."
         ))),
     }
 }

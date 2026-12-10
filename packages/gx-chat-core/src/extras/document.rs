@@ -251,6 +251,8 @@ pub fn document_with_board(
         .map(|threads| {
             crate::extras::chief_welcome::build(threads.get("chiefWelcome").unwrap_or(&Value::Null))
         });
+    // A GBot chat's desk (gbot_desk.rs).
+    into.gbot_desk = crate::extras::gbot_desk::build(state);
     into.loading_stage =
         (view_kind == "loading" && !show_welcome).then(|| extras.loading_stage.clone());
     // CDXC:SessionChat 2026-10-08 in `session/constants.rs`: while Ghostex's service is not

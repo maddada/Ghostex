@@ -24,6 +24,9 @@ USAGE
   ghostex gbots edit <bot> [any create flag]     Change a GBot (new chats pick it up)
   ghostex gbots remove <bot>                     Close its chats, remove it, folder to the Trash
   ghostex gbots chats <bot> [--json]             Its open chats and who opened them
+  ghostex gbots desk [<bot>] [--json]            Its desk: what it is doing, next run, routines,
+                                                 open work, recent results, memory and files
+                                                 (in a GBot's own chat, leave out <bot>)
   ghostex gbots new-chat <bot> [--task <text>]   Open another chat with it
   ghostex gbots close-chat <chat>                Close a chat (S…:P…:G… or its session id)
   ghostex gbots guide                            The playbook every GBot chat runs by
@@ -179,6 +182,13 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
             json!({ "op": "chats", "bot": bot_arg(rest, verb)? }),
             &flags,
         )?,
+        "desk" => {
+            let mut params = json!({ "op": "desk" });
+            if let Some(bot) = rest.get(1) {
+                params["bot"] = json!(bot);
+            }
+            gbots(params, &flags)?
+        }
         "brief" => {
             let mut params = json!({ "op": "brief" });
             if let Some(bot) = flags.string_value("bot") {
@@ -376,6 +386,7 @@ fn print_answer(verb: &str, answer: &Value) {
         "chats" => {
             print_chats(answer["chats"].as_array().map(Vec::as_slice).unwrap_or(&[]));
         }
+        "desk" => print!("{}", crate::gbots::gbot_desk_text(&answer["desk"])),
         "brief" => print!("{}", text(answer, "brief")),
         "create" => {
             let bot = &answer["bot"];

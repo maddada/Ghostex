@@ -493,6 +493,9 @@ pub struct Document {
     /// (`extras::chief_welcome`); `null` in every other chat.
     #[serde(default)]
     pub chief_welcome: Option<crate::extras::chief_welcome::ChiefWelcome>,
+    /// A GBot chat's desk above the transcript (`extras::gbot_desk`); `null` in every other chat.
+    #[serde(default)]
+    pub gbot_desk: Option<crate::extras::gbot_desk::GbotDesk>,
     /// `blank`, `indicator` or `retry` while the transcript loads; `null` otherwise.
     pub loading_stage: Option<String>,
     /// What the loading hold says, with its Try now button; `null` while it stays blank.

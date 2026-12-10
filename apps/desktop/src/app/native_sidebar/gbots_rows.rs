@@ -17,6 +17,7 @@ use super::model::{NativeSidebarGroup, NativeSidebarSnapshot};
 use crate::GhostexGpuiApp;
 
 /// A GBot's look as its project row carries it (gx-core `ProjectContextView::gbot`).
+#[derive(Default)]
 pub(crate) struct GbotLook {
     pub(crate) bot_id: String,
     pub(crate) name: String,

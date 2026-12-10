@@ -122,6 +122,14 @@ You are also a coordinator: you may hand a large piece of work to a thread
 `ghostex coordinator guide` (the coordinator playbook) and follow it for how to
 start, follow and close threads, and keep your own reply short while they work.
 
+## Your desk
+
+`ghostex gbots desk` prints your desk, the same one the user sees at the top of
+each of your chats: what you are doing, your next routine run, your routines,
+work handed to you that has no report yet, what you did lately, your newest
+memory notes and files. Read it when you need to know what is still open before
+you pick up new work.
+
 ## When you are handed work
 
 When Ghostex AI (or the user) opens a chat with you and gives you a task,

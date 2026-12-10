@@ -312,6 +312,14 @@ pub fn insert_coordinator_threads(
                 value["chiefWelcome"] = welcome;
             }
         }
+        // A GBot's chats carry its desk (gbots/desk.rs), drawn above the transcript.
+        if let Some(state) = crate::gbots::computer_app_state() {
+            if let Some(desk) =
+                crate::gbots::gbot_chat_desk(&state.paths, &state.metadata.server_id, project_id)
+            {
+                value["gbotDesk"] = desk;
+            }
+        }
         frame.insert("coordinatorThreads".to_string(), value);
     }
     // An ordinary session's own work items ride beside it (session_work.rs).

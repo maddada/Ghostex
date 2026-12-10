@@ -49,6 +49,8 @@ pub struct ExtrasState {
     pub chat_extensions: crate::extras::chat_extensions::ChatExtensionsState,
     /// A coordinator's relayed thread approval cards: answers in flight and refusals.
     pub relayed_approvals: crate::extras::relayed_approvals::RelayedApprovalsState,
+    /// Whether a GBot chat's desk is open below its strip (`extras/gbot_desk.rs`).
+    pub gbot_desk_open: bool,
     /// Whether this coordinator chat hid its model warning pill.
     pub coordinator_quality: crate::extras::coordinator_quality::CoordinatorQualityState,
     /// Canonical agent families whose "Switch to Native" chip was dismissed locally in this chat.

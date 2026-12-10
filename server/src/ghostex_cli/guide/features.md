@@ -7050,6 +7050,15 @@ you turn them back on.
   at once, all sharing its instructions and memory; `ghostex gbots chats <bot>`
   lists them and who opened them, and `ghostex gbots close-chat <chat>` closes
   one (Ghostex AI can close only the chats it opened).
+- **Its desk**: every chat of a GBot shows its desk at the top: a strip with its
+  face, what it is doing now (working on which chat, waiting on you, idle or
+  paused), its next routine run and counts of its open work, routines and memory
+  notes. Click the strip (tap it on the phone) to open the whole desk: its role,
+  the work handed to it that has no report yet and its problems, its routines with
+  their next and last run, what it did lately (its daily log), its newest memory
+  notes and topics, and its newest files (click one to open it; Open folder opens
+  its folder). From a terminal: `ghostex gbots desk <bot>` (inside a GBot's own
+  chat, `ghostex gbots desk`).
 - **Its folder**: each GBot has a folder holding its instructions (`SOUL.md`),
   its memory (`MEMORY.md` and `memory/`) and its working files (`files/`);
   `ghostex gbots show <bot>` says where. A new chat starts with its
