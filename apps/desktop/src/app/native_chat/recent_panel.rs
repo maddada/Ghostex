@@ -512,6 +512,14 @@ impl NativeChatView {
                 cx,
             ));
         }
+        let availability = text(row, "availability");
+        if !availability.is_empty() {
+            column = column.child(Self::status_availability_badge(&availability, p));
+        }
+        let details_body = text(row, "detailsBody");
+        if !details_body.is_empty() {
+            column = column.child(self.status_details_fold(&key, &details_body, p, cx));
+        }
         let command = text(read_only, "command");
         if !command.is_empty() {
             column = column.child(self.ask_markdown(
@@ -595,11 +603,23 @@ impl NativeChatView {
         }
 
         let show = row["showInChat"].clone();
-        let foot = show.is_object().then(|| {
+        let status_action = row["statusAction"]
+            .is_object()
+            .then(|| {
+                self.status_action_button(
+                    &format!("recent-answer:{key}:action"),
+                    &row["statusAction"],
+                    p,
+                    cx,
+                )
+            })
+            .flatten();
+        let foot = (show.is_object() || status_action.is_some()).then(|| {
             div()
                 .flex()
                 .flex_shrink_0()
-                .justify_end()
+                .items_center()
+                .justify_between()
                 .gap(px(8.0 * s))
                 .px(px(PANEL_PAD_X * s))
                 .py(px(12.0 * s))
@@ -607,34 +627,43 @@ impl NativeChatView {
                 .border_color(p.foreground.opacity(0.08))
                 .child(
                     div()
-                        .id("recent-answer-show")
-                        .role(gpui::Role::Button)
+                        .flex_shrink_0()
                         .flex()
                         .items_center()
-                        .gap(px(6.0 * s))
-                        .px(px(12.0 * s))
-                        .py(px(5.0 * s))
-                        .rounded(px(7.0 * s))
-                        .border_1()
-                        .border_color(p.foreground.opacity(0.1))
-                        .bg(p.foreground.opacity(0.05))
-                        .text_size(px(13.0 * s))
-                        .text_color(p.foreground)
-                        .chat_cursor_pointer()
-                        .hover(|style| style.bg(p.foreground.opacity(0.09)))
-                        .child(
-                            svg()
-                                .path("titlebar/message-share.svg")
-                                .size(px(13.0 * s))
-                                .text_color(p.muted),
-                        )
-                        .child("Show in chat")
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.close_dock_ask_modal(cx);
-                            this.invoke(show.clone(), cx);
-                        })),
+                        .children(status_action),
                 )
+                .when(show.is_object(), |foot| {
+                    foot.child(
+                        div()
+                            .id("recent-answer-show")
+                            .role(gpui::Role::Button)
+                            .flex()
+                            .items_center()
+                            .gap(px(6.0 * s))
+                            .px(px(12.0 * s))
+                            .py(px(5.0 * s))
+                            .rounded(px(7.0 * s))
+                            .border_1()
+                            .border_color(p.foreground.opacity(0.1))
+                            .bg(p.foreground.opacity(0.05))
+                            .text_size(px(13.0 * s))
+                            .text_color(p.foreground)
+                            .chat_cursor_pointer()
+                            .hover(|style| style.bg(p.foreground.opacity(0.09)))
+                            .child(
+                                svg()
+                                    .path("titlebar/message-share.svg")
+                                    .size(px(13.0 * s))
+                                    .text_color(p.muted),
+                            )
+                            .child("Show in chat")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.close_dock_ask_modal(cx);
+                                this.invoke(show.clone(), cx);
+                            })),
+                    )
+                })
         });
         let has_foot = foot.is_some();
         let measure = |part: usize, measured: Rc<Cell<(f32, f32, f32)>>| {

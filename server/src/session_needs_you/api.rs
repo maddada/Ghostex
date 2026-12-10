@@ -646,6 +646,22 @@ pub(crate) fn handle_needs_you_request(
                         if !note.detail.is_empty() {
                             row["detail"] = json!(note.detail);
                         }
+                        if !note.availability.is_empty() {
+                            row["availability"] = json!(note.availability);
+                        }
+                        if !note.details.is_empty() {
+                            row["details"] = json!(note.details);
+                        }
+                        if let Some(action) = note
+                            .action
+                            .as_ref()
+                            .filter(|a| !a.label.trim().is_empty() && !a.url.trim().is_empty())
+                        {
+                            row["action"] = json!({
+                                "label": action.label,
+                                "url": action.url,
+                            });
+                        }
                         row
                     })
                     .collect::<Vec<_>>(),
@@ -854,6 +870,15 @@ pub(crate) fn add_question_item(
     Ok(item.tag)
 }
 
+/// Optional additive fields for auto-posted status cards (Q1088 availability badge, Q1089
+/// collapsed Details Markdown and single footer action link).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct StatusNoteExtras {
+    pub(crate) availability: String,
+    pub(crate) details: String,
+    pub(crate) action: Option<store::StatusAction>,
+}
+
 /// Posts a silent to-do style status note (`S<n>`) directly into `session`'s Inbox Statuses
 /// section (used by Coordinators v2 for completed work items and `Suggestion:` extractions).
 /// Deduplicates against existing unseen/recent statuses with the same normalized title.
@@ -870,6 +895,37 @@ pub(crate) fn add_auto_status_note(
     kind: &str,
     item: &str,
 ) -> Option<String> {
+    add_auto_status_note_with_extras(
+        state,
+        db,
+        repository,
+        project_id,
+        session_id,
+        title,
+        detail,
+        thread,
+        kind,
+        item,
+        StatusNoteExtras::default(),
+    )
+}
+
+/// Like [`add_auto_status_note`], also recording additive availability badge, collapsed Details
+/// Markdown, and optional footer action link on the stored [`StatusNote`].
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn add_auto_status_note_with_extras(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    repository: &DomainRepository<'_>,
+    project_id: &str,
+    session_id: &str,
+    title: &str,
+    detail: &str,
+    thread: &str,
+    kind: &str,
+    item: &str,
+    extras: StatusNoteExtras,
+) -> Option<String> {
     let trimmed = title.split_whitespace().collect::<Vec<_>>().join(" ");
     if trimmed.is_empty() {
         return None;
@@ -882,6 +938,14 @@ pub(crate) fn add_auto_status_note(
         trimmed
     };
     let clean_detail: String = detail
+        .trim()
+        .replace("![", "[")
+        .replace("<img", "&lt;img")
+        .chars()
+        .take(3_800)
+        .collect();
+    let clean_details: String = extras
+        .details
         .trim()
         .replace("![", "[")
         .replace("<img", "&lt;img")
@@ -914,6 +978,11 @@ pub(crate) fn add_auto_status_note(
         .find(|existing| existing.id == note.id)
     {
         added.item = item.trim().to_string();
+        added.availability = extras.availability.trim().to_string();
+        added.details = clean_details;
+        added.action = extras
+            .action
+            .filter(|a| !a.label.trim().is_empty() && !a.url.trim().is_empty());
     }
     store::write(db, project_id, session_id, &record).ok()?;
     changed(state, db, repository, project_id, session_id, &record);

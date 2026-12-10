@@ -42,7 +42,7 @@ One `W<n>` per line of work (auto-created by `start-thread`, auto-linked to `R<n
 
 Statuses derived by Ghostex:
 - **In progress** (`moving` + pending pages): active work running right now.
-- **Statuses** (`finished` auto-posts `S<n>`): landed work (`--landed main|app|release|phone|none`), status Live pages, and `Suggestion:` notes.
+- **Statuses** (`finished` auto-posts `S<n>`): landed work (`--landed main|app|release|phone|none` shown as a plain availability label, plain outcome `--headline`, plain user summary saying what changed and where to see UI changes, optional `--note` + links tucked under Details, one footer action link), status Live pages, and `Suggestion:` notes.
 - **Blocked** (`--holds` open ask): stopped on user action only.
 - **Pings** (`needs`): open non-holding ask, question page, form, or approval card.
 - **Waiting**: external target (`item wait W<n> --on <W<m>|Q<n>|release|ota|rebuild>` or `--until YYYY-MM-DD [--every 7d]`). Use `item delivered release|ota|rebuild <name>` when it ships.

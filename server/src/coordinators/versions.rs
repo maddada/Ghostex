@@ -159,6 +159,11 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         instructions: "86f64134bcb5dcca",
         changes: "- **Real `--answer` choices required for decisions (coordinators and worker threads):** both `item ask` and `needs-you add` now enforce all choice guards for coordinators and worker threads alike (closing a gap where direct worker `item ask` bypassed guards), refusing decision titles (ending with `?` or starting with `Decide`/`Choose`/`Pick`/`Should`/`Which`/`What should`/`How should`) and inline option lists (`Options: (A, recommended) ...; (B) ...`, `(1) ...; (2) ...`, `Options:/Choices:` lists) unless real `--answer` labels (<=4, <=40 chars each) + `--recommended` are passed (or `--free-text` for open-ended text) so Inbox cards always offer clickable choices/dropdown.",
     },
+    CoordinatorRelease {
+        version: "2.20",
+        instructions: "1caf94eb218983ae",
+        changes: "- **Readable Done cards (`item done`):** Done status cards now show a plain 2-6 word outcome headline (no `Done:` prefix or task-instruction titles like `Review PR #...`), 1-2 plain user sentences saying what changed and where to see UI changes, a plain availability label (`Ready after next rebuild`, `Live in your app now`, `Shipped in <release>`, `Live on your phone`), one footer action link (such as `Open PR #1532`), and a collapsed **Details** section holding links, work IDs, and internal bookkeeping. Pass `--headline \"<outcome>\"` when the item title is a task instruction and `--note \"<bookkeeping>\"` for `Q#`/`W#`/`R#`/commit hashes; `item done` refuses raw internal refs or task-instruction titles in user-facing text.",
+    },
 ];
 
 /// A `major.minor` coordinator version.

@@ -201,6 +201,28 @@ pub fn note_rows(
         let sent_at = super::work_cards::at_ms(text(&note, "sentAt")).unwrap_or(now_ms);
         let title = text(&note, "title");
         let detail = text(&note, "detail");
+        let availability = text(&note, "availability");
+        let details_raw = text(&note, "details");
+        let details_body = crate::transcript::native_markdown::ask_markdown(details_raw);
+        let status_action = note
+            .get("action")
+            .and_then(Value::as_object)
+            .and_then(|action| {
+                let label = action.get("label").and_then(Value::as_str)?.trim();
+                let url = action.get("url").and_then(Value::as_str)?.trim();
+                (!label.is_empty() && !url.is_empty()).then(|| {
+                    json!({
+                        "label": label,
+                        "url": url,
+                        "command": {
+                            "type": "openMarkdownLink",
+                            "href": url,
+                            "external": true,
+                        },
+                    })
+                })
+            })
+            .unwrap_or(Value::Null);
         let key = note_key(id);
         let marked_here = state.extras.panels.board_answers.get(&key);
         let seen_here = marked_here.is_some();
@@ -232,6 +254,9 @@ pub fn note_rows(
                     "age": crate::transcript::message_time::age_label(now_ms, at),
                     "at": at,
                     "body": crate::transcript::native_markdown::ask_markdown(detail),
+                    "availability": availability,
+                    "detailsBody": details_body,
+                    "statusAction": status_action,
                     "readOnly": super::recent_answers::read_only(&[], ""),
                     "showInChat": Value::Null,
                     // Back under Statuses, unseen (`mark_note_seen`).
@@ -288,7 +313,10 @@ pub fn note_rows(
             "title": title,
             "titleRuns": crate::questions::form_links::word_runs(title),
             "body": crate::transcript::native_markdown::ask_markdown(detail),
-            "hasDetail": !detail.trim().is_empty(),
+            "availability": availability,
+            "detailsBody": details_body,
+            "statusAction": status_action,
+            "hasDetail": !detail.trim().is_empty() || !availability.is_empty() || !details_raw.trim().is_empty(),
             "detail": [],
             "thread": text(&note, "thread"),
             "sent": sent_label(sent_at, context),

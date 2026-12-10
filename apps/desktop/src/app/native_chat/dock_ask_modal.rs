@@ -34,6 +34,7 @@
 use super::chat_text_look::{PROSE_LINE_HEIGHT, PROSE_SIZE};
 use super::work_cards::{OPENED_ROW_GAP, answers_divider, pill_fit, pill_widths, row_mark};
 use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
+use crate::app::native_chat::cursor::ChatCursor as _;
 use crate::app::window::page_band_geometry::{CONTROL_INSET, TOP_BAND_HEIGHT};
 use crate::app::window::page_controls::{ControlGlass, control_button};
 use gpui::prelude::FluentBuilder as _;
@@ -147,6 +148,12 @@ fn estimated_panel_height(row: &Value, width: f32, scale: f32, main_height: f32)
         }
         body_unscaled += wrapped_lines(&detail_body, 6.8, body_col) * PROSE_LINE_HEIGHT;
     }
+    if !text(row, "availability").is_empty() {
+        body_unscaled += 28.0;
+    }
+    if !text(row, "detailsBody").is_empty() {
+        body_unscaled += 24.0;
+    }
     for line in row["detail"]
         .as_array()
         .into_iter()
@@ -168,11 +175,18 @@ fn estimated_panel_height(row: &Value, width: f32, scale: f32, main_height: f32)
     let has_action = !has_answers && row["needs"] == true;
     let has_reply = row["reply"].is_object();
     let has_pills = row["itemPills"].as_array().is_some_and(|p| !p.is_empty());
+    let has_status_action = row["statusAction"].is_object();
     let has_threads = !row["waitedBy"].is_array()
         && row["chips"]
             .as_array()
             .is_some_and(|chips| chips.iter().any(|chip| chip["kind"] == "thread"));
-    let foot = if has_answers || has_action || has_reply || has_pills || has_threads {
+    let foot = if has_answers
+        || has_action
+        || has_reply
+        || has_pills
+        || has_threads
+        || has_status_action
+    {
         (24.0 + 30.0 + 1.0) * scale
     } else {
         0.0
@@ -515,6 +529,9 @@ impl NativeChatView {
     }
 
     pub(super) fn open_dock_ask_modal_cx(&mut self, key: &str, cx: &mut Context<Self>) {
+        if self.board.dock_modal.as_deref() != Some(key) {
+            self.board.dock_modal_details_open = false;
+        }
         self.board.dock_modal = Some(key.to_owned());
         self.board.dock_modal_replied = self
             .dock_ask_row()
@@ -725,6 +742,7 @@ impl NativeChatView {
         let shown = shown.is_some();
         self.board.recent_search = None;
         self.board.recent_back = false;
+        self.board.dock_modal_details_open = false;
         self.board.dock_modal_closed = None;
         let Some(handle) = self.board.dock_modal_window.take() else {
             if shown {
@@ -1087,6 +1105,26 @@ impl NativeChatView {
                 cx,
             )));
         }
+        let availability = text(&row, "availability");
+        if !availability.is_empty() {
+            column = column.child(
+                div()
+                    .mt(px(if first_body { body_lead } else { 8.0 } * s))
+                    .child(Self::status_availability_badge(&availability, p)),
+            );
+            first_body = false;
+        }
+        let details_body = text(&row, "detailsBody");
+        if !details_body.is_empty() {
+            column = column.child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .mt(px(if first_body { body_lead } else { 8.0 } * s))
+                    .child(self.status_details_fold(&key, &details_body, p, cx)),
+            );
+            first_body = false;
+        }
         for (index, line) in row["detail"]
             .as_array()
             .into_iter()
@@ -1198,6 +1236,16 @@ impl NativeChatView {
             let logo = self.work_thread_logo(chip, &format!("dock-ask:{key}:t{index}"), p, cx);
             self.closes_panel(logo, cx)
         }));
+        if row["suggestion"].is_null() && row["statusAction"].is_object() {
+            if let Some(action_btn) = self.status_action_button(
+                &format!("dock-ask:{key}:action"),
+                &row["statusAction"],
+                p,
+                cx,
+            ) {
+                lead.push(action_btn);
+            }
+        }
         // A coordinator's suggestion: Not now at the left, Reply and Do it at the right
         // (suggestion_card.rs).
         if row["suggestion"].is_object() {
@@ -1310,6 +1358,158 @@ impl NativeChatView {
                 .when_some(foot, |panel, foot| {
                     panel.child(div().relative().child(foot).child(measure(2, measured)))
                 })
+                .into_any_element(),
+        )
+    }
+
+    /// Quiet neutral availability pill on a Done status card (Q1088 `plain-pill`).
+    pub(super) fn status_availability_badge(availability: &str, p: &ChatAppearance) -> AnyElement {
+        let s = p.scale;
+        div()
+            .flex()
+            .items_center()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0 * s))
+                    .px(px(8.0 * s))
+                    .py(px(2.5 * s))
+                    .rounded(px(6.0 * s))
+                    .bg(p.foreground.opacity(0.06))
+                    .text_size(px(12.0 * s))
+                    .line_height(px(16.0 * s))
+                    .text_color(p.muted)
+                    .child(
+                        div()
+                            .size(px(5.0 * s))
+                            .rounded_full()
+                            .bg(p.muted.opacity(0.85))
+                            .flex_shrink_0(),
+                    )
+                    .child(availability.to_string()),
+            )
+            .into_any_element()
+    }
+
+    /// Collapsed Details disclosure holding PR links, commit hashes, work IDs, and internal
+    /// `--note` bookkeeping on a Done status card (Q1089 `action-plus-details`).
+    pub(super) fn status_details_fold(
+        &self,
+        key: &str,
+        details: &str,
+        p: &ChatAppearance,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let s = p.scale;
+        let open = self.board.dock_modal_details_open;
+        let chevron = if open {
+            "titlebar/chevron-down.svg"
+        } else {
+            "titlebar/chevron-right.svg"
+        };
+        let mut wrap = div()
+            .w_full()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap(px(6.0 * s))
+            .child(
+                div()
+                    .id(gpui::SharedString::from(format!(
+                        "status-details-toggle:{key}"
+                    )))
+                    .role(gpui::Role::Button)
+                    .aria_expanded(open)
+                    .flex()
+                    .items_center()
+                    .gap(px(5.0 * s))
+                    .px(px(4.0 * s))
+                    .py(px(2.0 * s))
+                    .rounded(px(6.0 * s))
+                    .text_size(px(12.5 * s))
+                    .line_height(px(17.0 * s))
+                    .text_color(p.muted)
+                    .chat_cursor_pointer()
+                    .hover(|style| {
+                        style
+                            .bg(p.foreground.opacity(0.05))
+                            .text_color(p.foreground)
+                    })
+                    .child(
+                        svg()
+                            .path(chevron)
+                            .flex_shrink_0()
+                            .size(px(12.0 * s))
+                            .text_color(p.muted),
+                    )
+                    .child("Details")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.board.dock_modal_details_open = !this.board.dock_modal_details_open;
+                        cx.notify();
+                    })),
+            );
+        if open {
+            wrap = wrap.child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .px(px(10.0 * s))
+                    .py(px(8.0 * s))
+                    .rounded(px(8.0 * s))
+                    .bg(p.foreground.opacity(0.04))
+                    .border_1()
+                    .border_color(p.foreground.opacity(0.08))
+                    .child(self.ask_markdown(
+                        &format!("status-details:{key}"),
+                        details,
+                        p.muted,
+                        12.5,
+                        18.0,
+                        p,
+                        cx,
+                    )),
+            );
+        }
+        wrap.into_any_element()
+    }
+
+    /// Quiet single primary action link at the left of a Done status card's footer (Q1089).
+    pub(super) fn status_action_button(
+        &self,
+        id: &str,
+        action: &Value,
+        p: &ChatAppearance,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        let label = text(action, "label");
+        let command = action.get("command").filter(|c| c.is_object())?.clone();
+        if label.is_empty() {
+            return None;
+        }
+        let s = p.scale;
+        Some(
+            div()
+                .id(gpui::SharedString::from(id.to_string()))
+                .role(gpui::Role::Button)
+                .flex()
+                .items_center()
+                .px(px(6.0 * s))
+                .py(px(4.0 * s))
+                .rounded(px(7.0 * s))
+                .text_size(px(PROSE_SIZE * s))
+                .line_height(px(PROSE_LINE_HEIGHT * s))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(p.accent)
+                .chat_cursor_pointer()
+                .hover(|style| style.bg(p.foreground.opacity(0.06)))
+                .child(label)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.invoke(command.clone(), cx);
+                }))
                 .into_any_element(),
         )
     }
