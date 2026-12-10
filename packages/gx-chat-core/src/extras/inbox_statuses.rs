@@ -81,29 +81,24 @@ impl StatusesState {
 }
 
 /// The kinds Statuses is split into, in the order the Inbox shows them: the coordinator's
-/// suggestions (the only rows that want an answer), the `Done:` cards of finished work, and the
-/// reports (Live pages that ask nothing, and every other short status).
+/// suggestions (the only rows that want an answer), then everything finished: one row per finished
+/// piece of work, its report page when it has one, else its `Done:` card, and every other status.
 ///
 /// CDXC:Coordinators 2026-12-10 DECISION:
 /// User, on the Statuses page (W243): "right now im seeing a LOT show up there i think we can do
-/// better than this", then picked "By kind" (Q1199: Suggestions, Done and Reports sections, each
-/// with its own count, ⋯ Mark all read and fold) and Suggestions in their own section (Q1200).
-pub const KINDS: [(&str, &str); 3] = [
-    ("suggestions", "Suggestions"),
-    ("done", "Done"),
-    ("reports", "Reports"),
-];
+/// better than this", then picked "By kind" (Q1199) and Suggestions in their own section (Q1200).
+/// Then (W261 Q1218 "One Finished section"), seeing the same "work finished" news split between Done
+/// and Reports only by whether the thread made a page: one Finished section, one row per finished
+/// item that opens its page when it has one; progress updates never go in it. Supersedes the Done
+/// and Reports sections of Q1199.
+pub const KINDS: [(&str, &str); 2] = [("suggestions", "Suggestions"), ("finished", "Finished")];
 
 /// Which kind's section a status row goes in ([`KINDS`]).
 pub fn kind_of(row: &Value) -> &'static str {
-    if row["note"] == true {
-        match text(row, "noteKind") {
-            "suggestion" => return "suggestions",
-            "done" => return "done",
-            _ => {}
-        }
+    if row["note"] == true && text(row, "noteKind") == "suggestion" {
+        return "suggestions";
     }
-    "reports"
+    "finished"
 }
 
 fn text<'a>(value: &'a Value, key: &str) -> &'a str {
@@ -795,8 +790,7 @@ fn kind_sections(state: &ChatState, statuses: &[Value]) -> Vec<Value> {
                 .collect();
             let noun = match *id {
                 "suggestions" => ("suggestion", "suggestions"),
-                "done" => ("finished item", "finished items"),
-                _ => ("report", "reports"),
+                _ => ("finished item", "finished items"),
             };
             Some(json!({
                 "id": id,

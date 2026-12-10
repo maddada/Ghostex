@@ -332,6 +332,14 @@ fn check_long_reply_without_page(ctx: &StopCheckContext<'_>) -> Option<String> {
             ) {
                 return None;
             }
+            // CDXC:Coordinators 2026-12-10 DECISION:
+            // User (W261 Q1219 "Ask for the page only when finishing"): a thread still at work (its
+            // reply has an In progress or Kicked off section) is not told to make its requested page
+            // at every long turn, which made thin early pages; `item done` still refuses to finish
+            // while the page is unshown.
+            if super::report_page::reply_still_working(ctx.reply) {
+                return None;
+            }
             let thread_key = (ctx.project_id.to_string(), ctx.session_id.to_string());
             if let Some(page_title) =
                 super::coming_pages::unshown_page_title_for_thread(ctx.db, coord_key, &thread_key)
@@ -427,8 +435,14 @@ pub(crate) fn maybe_auto_convert_long_reply(state: &AppState, project_id: &str, 
     let v2_coord = v2_coordinator_key_for(&db, project_id, session_id, role);
     // Coordinator v2 worker threads do not auto-wrap ordinary coordinator reports into fallback
     // status pages in the user's Inbox (GitHub #1534, Q1081).
-    if role == StopRole::Thread && v2_coord.is_some() {
-        return;
+    if role == StopRole::Thread {
+        if let Some(coord_key) = &v2_coord {
+            let worker = (project_id.to_string(), session_id.to_string());
+            if super::progress_row::note_thread_progress(&db, coord_key, &worker, &reply) {
+                record_converted_identity(&db, project_id, session_id, &identity);
+            }
+            return;
+        }
     }
     let is_long = match (role, v2_coord.is_some()) {
         (StopRole::Coordinator, true) => is_long_reply_without_page_for_v2(&reply, role),

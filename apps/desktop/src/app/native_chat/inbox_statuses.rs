@@ -55,20 +55,12 @@ fn statuses_kind(id: &str) -> StatusesKind {
             more: "work-dock-statuses-suggestions-more",
             icon: SUGGESTION_ICON,
         },
-        "done" => StatusesKind {
-            id: Some("done"),
-            motion: "work-dock:statuses:done",
-            section: "statuses:done",
-            element: "work-dock-statuses-done",
-            more: "work-dock-statuses-done-more",
-            icon: NOTE_ICON,
-        },
-        "reports" => StatusesKind {
-            id: Some("reports"),
-            motion: "work-dock:statuses:reports",
-            section: "statuses:reports",
-            element: "work-dock-statuses-reports",
-            more: "work-dock-statuses-reports-more",
+        "finished" => StatusesKind {
+            id: Some("finished"),
+            motion: "work-dock:statuses:finished",
+            section: "statuses:finished",
+            element: "work-dock-statuses-finished",
+            more: "work-dock-statuses-finished-more",
             icon: STATUS_ICON,
         },
         _ => StatusesKind {
@@ -83,7 +75,7 @@ fn statuses_kind(id: &str) -> StatusesKind {
 }
 
 impl NativeChatView {
-    /// Statuses split by kind (Suggestions, Done, Reports; the user's W243 decision in
+    /// Statuses split by kind (Suggestions and Finished; the user's W243 and W261 decisions in
     /// gx-chat-core `inbox_statuses::KINDS`), each its own section; a core from before the split
     /// sends one. `value` is the dock's `statuses` with its rows held (inbox_hold.rs), so each
     /// kind takes its rows from it, in their held order.

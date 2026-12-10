@@ -546,7 +546,7 @@ impl WorkItem {
             .any(|thread| thread.project_id == project_id && thread.session_id == session_id)
     }
 
-    fn record(&mut self, kind: &str, text: impl Into<String>, at: &str) {
+    pub(super) fn record(&mut self, kind: &str, text: impl Into<String>, at: &str) {
         self.history.push(WorkEvent {
             at: at.to_string(),
             kind: kind.to_string(),

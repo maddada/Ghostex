@@ -1,0 +1,62 @@
+//! A worker thread's mid-work update moves its work item's In progress line instead of becoming a
+//! page or a status.
+//!
+//! CDXC:Coordinators 2026-12-10 DECISION:
+//! User (W261 Q1219 "Progress goes on the In progress row"), after a thread's "Both waits are
+//! running in the background" update was published as a one-line status page titled "Machine": a
+//! mid-work update changes that item's line in In progress, never a page or a status.
+//! SEE-ALSO: stop_guard.rs (calls it when a Coordinator v2 thread's turn ends),
+//! report_page.rs (`reply_still_working`, `progress_line`).
+
+use rusqlite::Connection;
+
+use super::records::{now_iso, SessionKey};
+use super::work::{list_work_items, write_work_item};
+
+/// Puts `reply`'s opening line on the In progress line of `worker`'s open work item on
+/// `coordinator`, when `reply` is a progress update (it has an In progress or Kicked off section).
+/// Returns whether the line changed.
+pub(super) fn note_thread_progress(
+    db: &Connection,
+    coordinator: &SessionKey,
+    worker: &SessionKey,
+    reply: &str,
+) -> bool {
+    if !super::report_page::reply_still_working(reply) {
+        return false;
+    }
+    let Some(line) = super::report_page::progress_line(reply) else {
+        return false;
+    };
+    let Ok(items) = list_work_items(db, coordinator) else {
+        return false;
+    };
+    let Some(mut item) = items
+        .into_iter()
+        .filter(|item| {
+            !item.for_thread
+                && item.dropped_at.is_none()
+                && item.finished_at.is_none()
+                && item.status != "finished"
+                && item.has_thread(&worker.0, &worker.1)
+        })
+        .max_by(|left, right| {
+            (left.status == "moving")
+                .cmp(&(right.status == "moving"))
+                .then_with(|| left.updated_at.cmp(&right.updated_at))
+                .then_with(|| left.number.cmp(&right.number))
+        })
+    else {
+        return false;
+    };
+    if item.now == line
+        || super::user_handoff::now_refusal(&item.reference(), &line, false).is_some()
+    {
+        return false;
+    }
+    let now = now_iso();
+    item.now = line.clone();
+    item.updated_at = now.clone();
+    item.record("now", line, &now);
+    write_work_item(db, coordinator, &item).is_ok()
+}

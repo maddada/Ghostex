@@ -27,6 +27,7 @@ mod main_coordinator;
 mod panel;
 mod playbook;
 mod presentation;
+mod progress_row;
 mod promote;
 mod question_ping;
 mod quiet_turn_end;

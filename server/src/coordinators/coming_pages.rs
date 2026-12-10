@@ -1101,7 +1101,14 @@ fn shown_page(
     let title = normalized(title);
     let all = list_open_coming_pages(db);
     let pages: Vec<&ComingPage> = all.values().flatten().collect();
-    // A thread showing a page shows its own page (the one of that title first).
+    // A thread showing a page shows its own page: the one of that title, else (only when the
+    // thread published a file itself) its first one.
+    //
+    // CDXC:Coordinators 2026-12-10 DECISION:
+    // User (W261 Q1219 "Only the real page clears coming"): a page counts as the one the user asked
+    // for only when its title matches or the thread names it. A page Ghostex built by itself from a
+    // thread's mid-work reply ("Machine") settled the requested "Fresh install on the 2nd MacBook:
+    // every step" page, so a page with no source file never takes a thread's page by position.
     let own: Vec<&&ComingPage> = pages
         .iter()
         .filter(|page| {
@@ -1111,7 +1118,7 @@ fn shown_page(
     if let Some(page) = own
         .iter()
         .find(|page| normalized(&page.title) == title)
-        .or(own.first())
+        .or(source.and(own.first()))
     {
         return Some(page.id);
     }
