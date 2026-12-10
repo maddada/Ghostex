@@ -1131,6 +1131,9 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         // an agent runs on this computer. The user's Done arrives as `/api/coordinatorBoard`.
         "/api/sessionNeedsYou" => full_local(path),
         "/api/agentReminders" => full_local(path),
+        // `ghostex automation-fire` (automations/events.rs): a script, CI step or agent on this
+        // computer fires an automation's event trigger.
+        "/api/fireAutomationEvent" => full_local(path),
         // `ghostex clear-command` (server/session_clear_http.rs): this computer only.
         "/api/clearSessionConversation" => full_local(path),
         // The user's numbered messages, read by the `ghostex message` an agent runs on this

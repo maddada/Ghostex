@@ -92,7 +92,13 @@ impl NativeAutomateView {
                     subtitle.push(project.label.clone());
                 }
                 subtitle.push(describe_schedule(&automation.schedule));
+                let event_trigger = matches!(
+                    automation.schedule,
+                    super::model::AutomationSchedule::Event { .. }
+                );
                 subtitle.push(match automation.next_run_at.as_deref() {
+                    _ if event_trigger && automation.enabled => "Listening".to_string(),
+                    _ if event_trigger => "Paused".to_string(),
                     Some(next) => format!("Next run {}", format_short_date(Some(next))),
                     None => "Not scheduled".to_string(),
                 });

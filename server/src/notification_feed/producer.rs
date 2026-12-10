@@ -49,6 +49,14 @@ pub(crate) fn observe_agent_activity_result(
     // A GBot's chat that finished a turn adds a line to the bot's daily log.
     if let Some(session) = result.get("session") {
         crate::gbots::observe_gbot_activity(&state.paths, previous, next, activity, session);
+        // Automations with an event trigger (server/src/automations/events.rs).
+        crate::automations::observe_session_activity(
+            previous,
+            next,
+            activity,
+            session,
+            params.get("event").and_then(Value::as_str) == Some("bell"),
+        );
     }
     // A thread's finished turn stored as already seen (Workers Off, Q3241 in
     // server/src/worker_alerts.rs) has no row; a phone whose own Workers choice is on still hears.

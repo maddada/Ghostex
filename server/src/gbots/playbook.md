@@ -208,6 +208,16 @@ ghostex gbots routine add --name "Inbox watch" \
   or `{"kind":"once","runAt":"<ISO time>"}`. Add `"timezone":"Asia/Dubai"` when
   the user names a zone; without it the routine runs on this computer's clock.
   Runs come at least 15 minutes apart, and at most 24 a day.
+- When the user wants you to act when something happens rather than on a clock
+  ("when a thread in my project finishes, review it", "when a PR changes, check
+  it"), give the routine an event trigger instead:
+  `{"kind":"event","event":"sessionFinished"}` (a session in your project
+  finishes a turn), `"sessionNeedsInput"` (one waits for input),
+  `"pullRequestChanged"` (a PR or merge request linked to a session changes) or
+  `"signal"` (a script or CI step runs `ghostex automation-fire <routine id>`).
+  Add `"sessionId":"G12"` to watch one session, `"allProjects":true` for every
+  project, and `"cooldownMinutes"` (15 or more for a routine). Events that come
+  together start one run that lists them all; your own chats never trigger you.
 - When the routine watches for something, add a check: it runs first, with no
   model, and a run starts only when it sees something new, so a quiet day costs
   nothing. `{"kind":"mail"}` (new Gmail), `{"kind":"calendar","withinHours":4}`,

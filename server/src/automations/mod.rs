@@ -4,6 +4,7 @@
 mod cron;
 mod definitions;
 mod endpoint;
+mod events;
 mod launch;
 mod precheck;
 mod records;
@@ -21,6 +22,10 @@ mod values;
 
 use definitions::*;
 pub use endpoint::*;
+use events::*;
+pub(crate) use events::{
+    listens_for_pull_requests, observe_pull_request_change, observe_session_activity,
+};
 use launch::*;
 use precheck::run_precheck;
 pub(crate) use precheck::{normalize_precheck, precheck_sentence, CALENDAR_TOOL, MAIL_TOOL};

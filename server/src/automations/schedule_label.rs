@@ -249,6 +249,7 @@ pub(crate) fn schedule_sentence(schedule: &Value) -> String {
                 zone_note(schedule)
             ),
         },
+        "event" => super::event_sentence(schedule),
         _ => "On a schedule Ghostex can't read".to_string(),
     }
 }

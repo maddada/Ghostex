@@ -75,7 +75,9 @@ pub(super) fn set_automation_enabled(
     enabled: bool,
 ) -> Result<(), DomainStateError> {
     let automation = read_automation(db, project, automation_id)?;
-    let next_run_at = if enabled {
+    let next_run_at = if enabled && is_event_schedule(&automation.schedule) {
+        None
+    } else if enabled {
         Some(
             compute_next_run_at(&automation.schedule, None).ok_or_else(|| {
                 DomainStateError::bad_request(

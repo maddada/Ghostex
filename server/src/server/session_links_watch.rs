@@ -17,7 +17,8 @@ use super::AppState;
 use crate::domain::{DomainRepository, DomainStateError};
 use crate::session_git_status::effective_session_git_cwd;
 use crate::session_links::{
-    pull_request_info, session_repo, stored_session_links, write_session_links, SessionLinkRef,
+    pull_request_info, session_link_entries, session_repo, stored_session_links,
+    write_session_links, SessionLinkKind, SessionLinkRef,
 };
 use crate::work_mode::WorkPullRequestInfo;
 
@@ -350,4 +351,76 @@ pub(crate) fn current_watch_snapshot(
 ) -> Option<Value> {
     let cwd = effective_session_git_cwd(session, Some(project));
     pull_request_info(link, cwd.as_deref()).map(|info| watch_snapshot(&info))
+}
+
+/// Where each PR linked in a project with a PR-change automation stood at the last pass, keyed by
+/// project and link (automations/events.rs: memory only, so a restart's first pass only records).
+fn automation_seen() -> &'static std::sync::Mutex<HashMap<(String, String), Value>> {
+    static SEEN: std::sync::OnceLock<std::sync::Mutex<HashMap<(String, String), Value>>> =
+        std::sync::OnceLock::new();
+    SEEN.get_or_init(Default::default)
+}
+
+/// Tells automations with a `pullRequestChanged` trigger what changed on the PRs and merge
+/// requests linked to their project's open sessions, watched or not, on what this pass just read.
+pub(crate) fn observe_pull_requests_for_automations(
+    projects_by_id: &HashMap<String, &Value>,
+    sessions: &[Value],
+) {
+    let mut seen_now: HashMap<(String, String), (Value, String, String)> = HashMap::new();
+    for session in sessions {
+        let Some(project_id) = session.get("projectId").and_then(Value::as_str) else {
+            continue;
+        };
+        if !crate::automations::listens_for_pull_requests(project_id) {
+            continue;
+        }
+        let Some(project) = projects_by_id.get(project_id) else {
+            continue;
+        };
+        let cwd = effective_session_git_cwd(session, Some(project));
+        let repo = session_repo(project, session);
+        for entry in session_link_entries(project, session) {
+            if entry.link.kind() != SessionLinkKind::PullRequest {
+                continue;
+            }
+            let key = (project_id.to_string(), entry.link.key());
+            if seen_now.contains_key(&key) {
+                continue;
+            }
+            let Some(info) = pull_request_info(&entry.link, cwd.as_deref()) else {
+                continue;
+            };
+            let base = info.base_ref.as_deref().unwrap_or("the base branch");
+            let mut label = entry.link.label(repo.as_deref());
+            if let Some(title) = info.title.as_deref() {
+                label = format!("{label} \"{title}\"");
+            }
+            if let Some(url) = info.url.clone().or_else(|| entry.link.web_url()) {
+                label = format!("{label} ({url})");
+            }
+            seen_now.insert(key, (watch_snapshot(&info), label, base.to_string()));
+        }
+    }
+    let Ok(mut seen) = automation_seen().lock() else {
+        return;
+    };
+    for (key, (now, label, base)) in &seen_now {
+        let before = seen.insert(key.clone(), now.clone());
+        let Some(before) = before.filter(|before| before != now) else {
+            continue;
+        };
+        let events = watch_events(&before, now);
+        if events.is_empty() {
+            continue;
+        }
+        let what = events
+            .iter()
+            .map(|event| event.words(base))
+            .collect::<Vec<_>>()
+            .join(", ");
+        crate::automations::observe_pull_request_change(&key.0, format!("PR {label}: {what}."));
+    }
+    // Forget PRs no longer linked in a listening project, so the map stays small.
+    seen.retain(|key, _| seen_now.contains_key(key));
 }

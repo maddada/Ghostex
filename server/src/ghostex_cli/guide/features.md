@@ -6836,11 +6836,30 @@ before it became Beads, the view starts on Board), Settings > Projects
 
 The sidebar All Automations page lists scheduled work across projects. The
 Automate view schedules agent work per project: a name, an agent, a
-prompt, a schedule (timer, once, interval, daily, weekly, or cron with a
-timezone), and an execution mode (local checkout, a fresh worktree with an
+prompt, a schedule (timer, once, interval, daily, weekly, cron with a
+timezone, or an event), and an execution mode (local checkout, a fresh worktree with an
 optional setup command, or an existing agent thread). Runs are listed with
 status, transcript, and an archive action; a run must end with an
 `AUTOMATION_RESULT: <status>` line.
+
+- **Event triggers**: pick **Event** under Timing to run an automation when
+  something happens instead of on a clock: **A session finishes a turn**, **A
+  session needs input** (any session in this project, in any project, or one
+  session you pick), **A linked PR changes** (checks fail or pass, a review or
+  comment, a conflict, merged or closed, for PRs and merge requests linked to
+  a session) or **A script or CI step fires it** (`ghostex automation-fire
+  <automationId> --detail "build 812 failed"` on this computer). The run's
+  prompt ends with what happened, naming each session or PR. Events that come
+  together start one run that lists them all, a run never starts while the last
+  one is still going, and **Wait between runs** (5 minutes by default) spaces
+  them out. With the **Thread** execution mode it wakes a session you already
+  have, such as a coordinator ("when any thread here finishes, check its work");
+  that session and the automation's own runs never trigger it. A GBot routine
+  takes the same trigger (`ghostex gbots routine add --schedule-json
+  '{"kind":"event","event":"sessionFinished"}'`), at least 15 minutes apart. The
+  list shows an event automation as Listening while it is on. Ask an agent "wake
+  me when a PR in this project changes" and it sets one up with
+  `ghostex automation-save`.
 
 - **Unread runs**: a run that ends with findings, needs attention or failed,
   or was skipped, is unread (a run with no findings is not). An unread run
@@ -6865,7 +6884,7 @@ status, transcript, and an archive action; a run must end with an
   `ghostex reminder cancel R<n>` list and cancel them.
 
 Everything is also scriptable: `ghostex automations --help` documents
-`automation-save`, `automation-run-now`, `automation-set-enabled`,
+`automation-save`, `automation-run-now`, `automation-fire`, `automation-set-enabled`,
 `automation-state`, `automation-mark-run-read`, `automation-archive-run`,
 `automation-cancel-reminder` and the `reminder` verbs.
 

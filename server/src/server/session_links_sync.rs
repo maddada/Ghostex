@@ -280,6 +280,7 @@ pub(crate) fn run_session_links_refresh_once(
         linear_budget,
     );
     super::session_links_watch::run_pull_request_watch(state, &db, &projects_by_id, &sessions)?;
+    super::session_links_watch::observe_pull_requests_for_automations(&projects_by_id, &sessions);
 
     let mut changed = Vec::new();
     if let Ok(mut published) = published_links().lock() {

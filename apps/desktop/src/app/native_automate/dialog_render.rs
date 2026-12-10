@@ -1,7 +1,7 @@
 //! Layout of the create/edit automation dialog, field for field the React `AutomationDialog`.
 
 use super::dialog::{AutomationDialog, DialogField, DialogSelect};
-use super::drafts::{ExecutionKind, ReportToKind, ScheduleMode, SchedulePreset};
+use super::drafts::{ExecutionKind, ReportToKind, ScheduleMode, SchedulePreset, TriggerEvent};
 use crate::app::window::{
     ModalButtonTone, ModalSegmentedItem, SwitchRowExt as _, bind_press, capture_child_bounds,
     hide_hosted_modal_popover, hsla, modal_action_button, modal_error, modal_footer, modal_header,
@@ -99,6 +99,7 @@ impl AutomationDialog {
             ScheduleMode::Repeat,
             ScheduleMode::Timer,
             ScheduleMode::Date,
+            ScheduleMode::Event,
         ];
         let segmented = modal_segmented_control(
             &self.palette,
@@ -115,6 +116,10 @@ impl AutomationDialog {
                 ModalSegmentedItem {
                     icon: None,
                     label: "Date",
+                },
+                ModalSegmentedItem {
+                    icon: None,
+                    label: "Event",
                 },
             ],
             modes
@@ -147,6 +152,44 @@ impl AutomationDialog {
             ])),
             ScheduleMode::Date => {
                 children.push(self.text_field("Run on", DialogField::RunAt, window, cx));
+            }
+            ScheduleMode::Event => {
+                let event = self.draft.trigger_event;
+                let mut fields =
+                    vec![self.select_field("When", DialogSelect::TriggerEvent, "", false, cx)];
+                if event != TriggerEvent::Signal {
+                    fields.push(self.select_field(
+                        if event.is_session_event() {
+                            "Which session"
+                        } else {
+                            "Where"
+                        },
+                        DialogSelect::TriggerScope,
+                        "",
+                        false,
+                        cx,
+                    ));
+                }
+                children.push(Self::grid(fields));
+                children.push(Self::grid(vec![
+                    self.text_field(
+                        "Wait between runs (minutes)",
+                        DialogField::Cooldown,
+                        window,
+                        cx,
+                    ),
+                    div().flex_1().into_any_element(),
+                ]));
+                let hint = match event {
+                    TriggerEvent::Signal => match self.draft.id.as_deref() {
+                        Some(id) => format!(
+                            "Fire it from a script or CI step on this computer: ghostex automation-fire {id} --detail \"what happened\""
+                        ),
+                        None => "After saving, fire it from a script or CI step on this computer with ghostex automation-fire <id>; the automation's id is in ghostex automation-state.".to_string(),
+                    },
+                    _ => "Events that arrive together start one run that lists them all. A run never starts while the last one is still going.".to_string(),
+                };
+                children.push(modal_hint(&self.palette, hint).into_any_element());
             }
         }
         self.section("Timing", children)
@@ -390,10 +433,11 @@ impl AutomationDialog {
 impl Render for AutomationDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let description = if self.all_projects {
-            "Schedule agent work once or repeatedly for a selected project.".to_string()
+            "Run agent work on a schedule, or when something happens, for a selected project."
+                .to_string()
         } else {
             format!(
-                "Schedule agent work once or repeatedly for {}.",
+                "Run agent work on a schedule, or when something happens, for {}.",
                 self.project_name
             )
         };

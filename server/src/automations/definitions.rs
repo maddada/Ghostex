@@ -55,7 +55,10 @@ pub(super) fn normalize_definition_payload(
         .and_then(Value::as_bool)
         .unwrap_or(false);
     let created_at = read_value_text(object, "createdAt").unwrap_or_else(|| now.clone());
-    let next_run_at = if enabled {
+    // An event trigger has no next run; it is on while it listens (events.rs).
+    let next_run_at = if enabled && is_event_schedule(&schedule) {
+        None
+    } else if enabled {
         let next_run_at = if is_one_shot_schedule(&schedule) {
             compute_next_run_at(&schedule, None)
         } else {
@@ -234,6 +237,7 @@ pub(super) fn normalize_schedule(value: Option<&Value>) -> Result<Value, DomainS
                 "timezone": read_value_text(schedule, "timezone").unwrap_or_else(|| "local".to_string()),
             }))
         }
+        "event" => normalize_event_schedule(schedule),
         "cron" => {
             let expression = read_value_text(schedule, "expression")
                 .ok_or_else(|| DomainStateError::bad_request("Cron expression is required."))?;

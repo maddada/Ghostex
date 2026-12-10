@@ -354,6 +354,15 @@ impl NativeAutomateView {
                 "Choose a chat to report to, or pick another Report to destination.".to_string(),
             );
         }
+        if draft.schedule_mode == super::drafts::ScheduleMode::Event
+            && !draft
+                .trigger_cooldown
+                .trim()
+                .parse::<i64>()
+                .is_ok_and(|minutes| (1..=1440).contains(&minutes))
+        {
+            return Err("Wait between runs must be 1 to 1440 minutes.".to_string());
+        }
         let definition = draft
             .to_definition_json(&self.default_agent_id(), &project_id)
             .ok_or_else(|| "Name, agent, prompt, and schedule are required.".to_string())?;

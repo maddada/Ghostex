@@ -132,6 +132,9 @@ impl AutomationRuntime {
                     _ = interval.tick() => {
                         let _ = runtime.run_scheduler_tick();
                     }
+                    _ = EVENT_KICK.notified() => {
+                        let _ = runtime.run_event_pass();
+                    }
                 }
             }
         });
@@ -142,6 +145,8 @@ impl AutomationRuntime {
         let repository = DomainRepository::new(&db, self.server_id.as_str());
         recover_running_automation_runs(self, &repository, &db)?;
         let _ = self.fire_due_reminders(&repository, &db);
+        let _ = refresh_event_listeners(&db);
+        let _ = self.drain_event_triggers(&repository, &db);
         let due = read_due_automations(&db)?;
         for automation in due {
             if automation.owner_bot_id.is_some() || automation.precheck.is_some() {
@@ -157,6 +162,13 @@ impl AutomationRuntime {
             update_automation_next_run_at(&db, &automation.project_id, &automation.id)?;
         }
         Ok(())
+    }
+
+    /// Starts the runs event triggers are waiting on (events.rs), between scheduler ticks.
+    fn run_event_pass(&self) -> Result<(), DomainStateError> {
+        let db = open_gxserver_database(&self.paths).map_err(internal_error)?;
+        let repository = DomainRepository::new(&db, self.server_id.as_str());
+        self.drain_event_triggers(&repository, &db)
     }
 
     /// Starts the watcher that delivers a run's prompt and reads its result. A run that already

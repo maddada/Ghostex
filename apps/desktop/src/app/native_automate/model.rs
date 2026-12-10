@@ -75,6 +75,18 @@ pub(crate) enum AutomationSchedule {
         #[serde(default)]
         timezone: String,
     },
+    /// An event trigger (server/src/automations/events.rs): runs when something happens.
+    Event {
+        event: String,
+        #[serde(default, rename = "sessionId")]
+        session_id: Option<String>,
+        #[serde(default, rename = "sessionProjectId")]
+        session_project_id: Option<String>,
+        #[serde(default, rename = "allProjects")]
+        all_projects: bool,
+        #[serde(default, rename = "cooldownMinutes")]
+        cooldown_minutes: Option<i64>,
+    },
 }
 
 impl AutomationSchedule {
@@ -100,6 +112,28 @@ impl AutomationSchedule {
             } => serde_json::json!({
                 "kind": "cron", "expression": expression, "timezone": timezone,
             }),
+            Self::Event {
+                event,
+                session_id,
+                session_project_id,
+                all_projects,
+                cooldown_minutes,
+            } => {
+                let mut value = serde_json::json!({ "kind": "event", "event": event });
+                if let Some(session_id) = session_id {
+                    value["sessionId"] = Value::String(session_id.clone());
+                    if let Some(project_id) = session_project_id {
+                        value["sessionProjectId"] = Value::String(project_id.clone());
+                    }
+                }
+                if *all_projects {
+                    value["allProjects"] = Value::Bool(true);
+                }
+                if let Some(minutes) = cooldown_minutes {
+                    value["cooldownMinutes"] = Value::from(*minutes);
+                }
+                value
+            }
         }
     }
 }

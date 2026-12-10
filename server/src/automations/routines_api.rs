@@ -32,6 +32,11 @@ fn bad(message: impl Into<String>) -> DomainStateError {
 
 /// Refuses a schedule whose runs come closer than 15 minutes.
 fn check_gap(schedule: &Value) -> Result<(), DomainStateError> {
+    // An event trigger's runs are paced by its cooldown, at least 15 minutes for a routine
+    // (events.rs `cooldown_ms`).
+    if is_event_schedule(schedule) {
+        return Ok(());
+    }
     let first = compute_next_run_at(schedule, None);
     let Some(first) = first.and_then(|at| chrono::DateTime::parse_from_rfc3339(&at).ok()) else {
         return Err(bad(

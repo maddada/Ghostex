@@ -201,6 +201,8 @@ mod share_popover_demo;
 #[path = "../app/window/share_popover_view.rs"]
 mod share_popover_view;
 // The work area header's jobs button and popover, drawn from the app's own view.
+#[path = "native_modal_demo/automation_dialog.rs"]
+mod automation_dialog_demo;
 #[path = "native_modal_demo/crash_report_core.rs"]
 mod crash_report_core;
 #[path = "native_modal_demo/crash_report.rs"]
@@ -1021,6 +1023,7 @@ fn open_demo(demo: &DemoEnv, cx: &mut App) -> bool {
         "page-window-menu" => page_window_menu_demo::open(&demo, cx),
         "page-window-busy" => page_window_busy_demo::open(&demo, cx),
         "session-note" => session_note_demo::open(&demo, cx),
+        "automation-dialog" => automation_dialog_demo::open(&demo, cx),
         "chief-row" => chief_row_demo::open(&demo, cx),
         "extension-menu" => extension_menu_demo::open(&demo, cx),
         "header-more" => header_more_demo::open(&demo, cx),

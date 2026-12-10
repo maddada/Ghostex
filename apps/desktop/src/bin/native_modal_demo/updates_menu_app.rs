@@ -88,6 +88,16 @@ pub(crate) mod helpers {
     use gpui::{FontWeight, Hsla, IntoElement, ParentElement as _, Styled as _, div, px, rgb, svg};
     use gpui_component::h_flex;
 
+    /// app/helpers/sidebar/env_and_bridge.rs's agent icons, for the Automate dialog's agent list.
+    #[allow(dead_code)]
+    pub(crate) fn gpui_sidebar_agent_icon(value: Option<&str>) -> Option<&'static str> {
+        match value?.trim().to_ascii_lowercase().as_str() {
+            "claude" => Some("claude"),
+            "codex" => Some("codex"),
+            _ => None,
+        }
+    }
+
     /// app/helpers/web_runtime_removed.rs: the preview's `browser-runtime-removed` and
     /// `extensions-browser-removed` states show the built-in browser uninstalled
     /// (settings_web_runtime.rs).
@@ -659,6 +669,10 @@ pub(crate) mod render {
 
 pub(crate) mod window {
     pub(crate) use crate::native_modal_kit;
+    /// The kit's controls where the app's own window module re-exports them, for the Automate
+    /// dialog's files (native_modal_demo/automation_dialog.rs).
+    #[allow(unused_imports)]
+    pub(crate) use crate::native_modal_kit::*;
     pub(crate) use crate::round_close_button;
 
     /// Settings previews leave the window position out of saved app state.

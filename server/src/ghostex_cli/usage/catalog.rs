@@ -110,6 +110,10 @@ pub(super) fn automation_help_commands() -> Vec<String> {
             "Queue a gxserver automation immediately",
         ),
         format_help_command(
+            "automation-fire <automationId> [--detail text] [--source name]",
+            "Fire an automation's event trigger from a script or CI step",
+        ),
+        format_help_command(
             "automation-set-enabled <automationId> <true|false> --path path",
             "Pause or resume a gxserver automation",
         ),

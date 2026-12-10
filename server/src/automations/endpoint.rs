@@ -19,6 +19,25 @@ pub async fn handle_automation_endpoint(
     let params = read_domain_rpc_params(body)?;
     let db = open_gxserver_database(&runtime.paths).map_err(internal_error)?;
     let repository = DomainRepository::new(&db, runtime.server_id.as_str());
+    let answer =
+        automation_endpoint_answer(runtime, endpoint_path, &params, &db, &repository, caller);
+    if matches!(
+        endpoint_path,
+        "/api/saveAutomation" | "/api/deleteAutomation" | "/api/setAutomationEnabled"
+    ) {
+        let _ = refresh_event_listeners(&db);
+    }
+    answer
+}
+
+fn automation_endpoint_answer(
+    runtime: &AutomationRuntime,
+    endpoint_path: &str,
+    params: &serde_json::Map<String, Value>,
+    db: &Connection,
+    repository: &DomainRepository<'_>,
+    caller: &crate::security::Principal,
+) -> Result<Value, DomainStateError> {
     match endpoint_path {
         "/api/readAutomationState" => {
             let project = resolve_automation_project(&repository, &params)?;
@@ -129,6 +148,8 @@ pub async fn handle_automation_endpoint(
         }
         // `ghostex reminder add|list|cancel`, for the session the agent runs in.
         "/api/agentReminders" => handle_agent_reminders(&repository, &db, &params),
+        // `ghostex automation-fire`: a script, CI step or agent on this computer fires a trigger.
+        "/api/fireAutomationEvent" => fire_signal(&db, &params),
         _ => Err(DomainStateError::not_found(format!(
             "{endpoint_path} is not a gxserver automation endpoint."
         ))),

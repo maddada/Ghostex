@@ -4,7 +4,7 @@ use super::drafts::{
     describe_mode, describe_report_to, describe_schedule, format_short_date, run_status_label,
 };
 use super::lists::agent_icon;
-use super::model::{AutomationExecutionMode, AutomationRun, AutomationState};
+use super::model::{AutomationExecutionMode, AutomationRun, AutomationSchedule, AutomationState};
 use super::style::{
     AutomatePalette, CARD_RADIUS, ICON_ARCHIVE, ICON_BELL, ICON_COPY, ICON_EXTERNAL,
     ICON_FOLDER_OPEN, ICON_PENCIL, ICON_PLAY, ICON_TRASH, ROW_RADIUS, detail_row, empty_state,
@@ -164,15 +164,18 @@ impl NativeAutomateView {
         {
             rows.push(detail_row(p, "Project", vec![text(project.label.clone())]));
         }
+        let event_trigger = matches!(automation.schedule, AutomationSchedule::Event { .. });
         rows.push(detail_row(
             p,
-            "Schedule",
+            if event_trigger { "Trigger" } else { "Schedule" },
             vec![text(describe_schedule(&automation.schedule))],
         ));
         rows.push(detail_row(
             p,
-            "Next run",
+            if event_trigger { "Status" } else { "Next run" },
             vec![text(match automation.next_run_at.as_deref() {
+                _ if event_trigger && automation.enabled => "Listening".to_string(),
+                _ if event_trigger => "Paused".to_string(),
                 Some(next) => format_short_date(Some(next)),
                 None => "Not scheduled".to_string(),
             })],
