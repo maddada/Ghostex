@@ -148,6 +148,12 @@ pub(super) fn show_project_icons(hud: &Value) -> bool {
     hud["settings"]["showProjectIcons"].as_bool() != Some(false)
 }
 
+/// Whether a card draws its last active time, as the Project sidebar's rows follow
+/// `hideLastActiveTimeOnSessionCards` (native_sidebar/sessions.rs).
+pub(super) fn show_last_active_time(hud: &Value) -> bool {
+    hud["settings"]["hideLastActiveTimeOnSessionCards"].as_bool() != Some(true)
+}
+
 /// The project's icon, or its repository's first letter on a tile when it has none.
 ///
 /// CDXC:Sidebar 2026-10-30 DECISION:
@@ -432,6 +438,7 @@ impl GhostexGpuiApp {
                         .child(
                             card.row
                                 .last_interaction_label(now.max(0) as u64)
+                                .filter(|_| show_last_active_time(hud))
                                 .unwrap_or_default(),
                         )
                         .into_any_element()

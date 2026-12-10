@@ -12,7 +12,7 @@ use ghostex_gx_core::unified_sidebar::{
     UnifiedShelf, unified_shelf_key, unified_shelf_label as shelf_label, unified_shelf_open,
 };
 
-use super::cards::{mark_active, now_ms, repo_tile, show_project_icons};
+use super::cards::{mark_active, now_ms, repo_tile, show_last_active_time, show_project_icons};
 use super::model::{UnifiedCard, UnifiedShelfView};
 use crate::GhostexGpuiApp;
 use crate::app::helpers::chrome_color;
@@ -164,6 +164,7 @@ impl GhostexGpuiApp {
                 .child(
                     card.row
                         .last_interaction_label(now.max(0) as u64)
+                        .filter(|_| show_last_active_time(hud))
                         .unwrap_or_default(),
                 )
                 .into_any_element(),
