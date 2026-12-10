@@ -3769,6 +3769,7 @@ pub struct DockInputs {
     command_runs: BTreeMap<String, Value>,
     inbox_pings_read: std::collections::BTreeSet<String>,
     inbox_statuses_all: bool,
+    inbox_statuses_section_all: std::collections::BTreeMap<String, bool>,
     being_built_reading: Option<String>,
     being_built_dropped: std::collections::BTreeSet<String>,
     being_built_restarted: std::collections::BTreeSet<String>,
@@ -3778,6 +3779,7 @@ pub struct DockInputs {
     work_dock_hidden: Option<std::collections::BTreeSet<String>>,
     inbox_pings_folded: bool,
     inbox_statuses_folded: bool,
+    inbox_statuses_section_folded: std::collections::BTreeMap<String, bool>,
     being_built_open: bool,
 }
 
@@ -3829,6 +3831,7 @@ impl DockInputs {
             command_runs: p.command_runs.clone(),
             inbox_pings_read: p.inbox_pings.read.clone(),
             inbox_statuses_all: p.inbox_statuses.all,
+            inbox_statuses_section_all: p.inbox_statuses.all_map(),
             being_built_reading: p.being_built.reading.clone(),
             being_built_dropped: p.being_built.dropped.clone(),
             being_built_restarted: p.being_built.restarted.clone(),
@@ -3837,6 +3840,7 @@ impl DockInputs {
             work_dock_hidden: p.work_dock_hidden.clone(),
             inbox_pings_folded: p.inbox_pings.folded,
             inbox_statuses_folded: p.inbox_statuses.folded,
+            inbox_statuses_section_folded: p.inbox_statuses.folded_map(),
             being_built_open: p.being_built.open,
         }
     }
@@ -3881,6 +3885,7 @@ impl DockInputs {
             command_runs,
             inbox_pings_read,
             inbox_statuses_all,
+            inbox_statuses_section_all,
             being_built_reading,
             being_built_dropped,
             being_built_restarted,
@@ -3889,6 +3894,7 @@ impl DockInputs {
             work_dock_hidden,
             inbox_pings_folded,
             inbox_statuses_folded,
+            inbox_statuses_section_folded,
             being_built_open,
         } = self;
         let base_same = *mark == turns_mark(turns)
@@ -3945,6 +3951,7 @@ impl DockInputs {
             || *command_runs != p.command_runs
             || *inbox_pings_read != p.inbox_pings.read
             || *inbox_statuses_all != p.inbox_statuses.all
+            || *inbox_statuses_section_all != p.inbox_statuses.all_map()
             || *being_built_reading != p.being_built.reading
             || *being_built_dropped != p.being_built.dropped
             || *being_built_restarted != p.being_built.restarted
@@ -3956,12 +3963,14 @@ impl DockInputs {
         let toggles_moved = *work_dock_hidden != p.work_dock_hidden
             || *inbox_pings_folded != p.inbox_pings.folded
             || *inbox_statuses_folded != p.inbox_statuses.folded
+            || *inbox_statuses_section_folded != p.inbox_statuses.folded_map()
             || *being_built_open != p.being_built.open;
         *panels_stamp = p_now;
         if toggles_moved {
             *work_dock_hidden = p.work_dock_hidden.clone();
             *inbox_pings_folded = p.inbox_pings.folded;
             *inbox_statuses_folded = p.inbox_statuses.folded;
+            *inbox_statuses_section_folded = p.inbox_statuses.folded_map();
             *being_built_open = p.being_built.open;
             DockMatch::OnlyToggles
         } else {
@@ -4104,6 +4113,18 @@ fn patch_dock_toggles(dock: &Value, state: &ChatState) -> Value {
             "type": "inboxStatuses",
             "op": if folded { "unfold" } else { "fold" },
         });
+        if let Some(sections) = next["statuses"]["sections"].as_array_mut() {
+            for section in sections {
+                let id = section["id"].as_str().unwrap_or_default().to_string();
+                let folded = p
+                    .inbox_statuses
+                    .sections
+                    .get(&id)
+                    .is_some_and(|fold| fold.folded);
+                section["folded"] = json!(folded);
+                section["toggle"] = super::inbox_statuses::section_toggle(&id, folded);
+            }
+        }
     }
     if next["beingBuilt"].is_object() {
         let open = p.being_built.open;

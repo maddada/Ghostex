@@ -42,11 +42,68 @@ pub const SHOWN: usize = 3;
 
 /// What this chat did to the Statuses section: folded to its header, or showing every status
 /// instead of the first [`SHOWN`]. Kept per chat for as long as the app runs, as Being built's
-/// open list is.
+/// open list is. `sections` holds the same for each kind's own section ([`KINDS`]); `folded` and
+/// `all` stay for a renderer from before them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct StatusesState {
     pub folded: bool,
     pub all: bool,
+    pub sections: std::collections::BTreeMap<String, SectionFold>,
+}
+
+/// One kind's section: folded to its header, or showing every row.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SectionFold {
+    pub folded: bool,
+    pub all: bool,
+}
+
+impl StatusesState {
+    /// Each kind's section's fold, for the dock's cache (a fold is a toggle it patches in place).
+    pub fn folded_map(&self) -> std::collections::BTreeMap<String, bool> {
+        self.sections
+            .iter()
+            .map(|(id, fold)| (id.clone(), fold.folded))
+            .collect()
+    }
+
+    /// Each kind's section's "show all", for the dock's cache (it changes the rows shown).
+    pub fn all_map(&self) -> std::collections::BTreeMap<String, bool> {
+        self.sections
+            .iter()
+            .map(|(id, fold)| (id.clone(), fold.all))
+            .collect()
+    }
+
+    fn fold_of(&self, id: &str) -> SectionFold {
+        self.sections.get(id).copied().unwrap_or_default()
+    }
+}
+
+/// The kinds Statuses is split into, in the order the Inbox shows them: the coordinator's
+/// suggestions (the only rows that want an answer), the `Done:` cards of finished work, and the
+/// reports (Live pages that ask nothing, and every other short status).
+///
+/// CDXC:Coordinators 2026-12-10 DECISION:
+/// User, on the Statuses page (W243): "right now im seeing a LOT show up there i think we can do
+/// better than this", then picked "By kind" (Q1199: Suggestions, Done and Reports sections, each
+/// with its own count, ⋯ Mark all read and fold) and Suggestions in their own section (Q1200).
+pub const KINDS: [(&str, &str); 3] = [
+    ("suggestions", "Suggestions"),
+    ("done", "Done"),
+    ("reports", "Reports"),
+];
+
+/// Which kind's section a status row goes in ([`KINDS`]).
+pub fn kind_of(row: &Value) -> &'static str {
+    if row["note"] == true {
+        match text(row, "noteKind") {
+            "suggestion" => return "suggestions",
+            "done" => return "done",
+            _ => {}
+        }
+    }
+    "reports"
 }
 
 fn text<'a>(value: &'a Value, key: &str) -> &'a str {
@@ -642,6 +699,9 @@ pub fn split(
     }
     let (notes_unread, notes_seen) = note_rows(state, context);
     unread.extend(notes_unread);
+    for (_, row) in unread.iter_mut() {
+        row["section"] = json!(kind_of(row));
+    }
     opened.extend(notes_seen);
     // Requested `--page` status pages stay ahead of unrequested proof/done rows before "N more",
     // ordered newest first within each group (W151 Q1059).
@@ -698,7 +758,76 @@ pub fn section(state: &ChatState, statuses: &[Value]) -> Value {
             "label": "Mark all read",
             "command": { "type": "markAllInboxRead", "pageIds": page_ids, "todoTags": [], "statusIds": status_ids, "undo": true },
         },
+        // The same rows split by kind ([`KINDS`]), each its own section; a renderer that reads
+        // them draws these in place of the one above.
+        "sections": kind_sections(state, statuses),
     })
+}
+
+/// One section per kind that has unread rows ([`KINDS`]), each shaped like [`section`]'s value
+/// with its `id`: its own count, fold, "N more" and Mark all read.
+fn kind_sections(state: &ChatState, statuses: &[Value]) -> Vec<Value> {
+    let panel = &state.extras.panels.inbox_statuses;
+    KINDS
+        .iter()
+        .filter_map(|(id, label)| {
+            let rows: Vec<Value> = statuses
+                .iter()
+                .filter(|row| kind_of(row) == *id)
+                .cloned()
+                .collect();
+            if rows.is_empty() {
+                return None;
+            }
+            let fold = panel.fold_of(id);
+            let count = rows.len();
+            let hidden = count.saturating_sub(SHOWN);
+            let all = fold.all && hidden > 0;
+            let page_ids: Vec<&str> = rows
+                .iter()
+                .map(|row| text(row, "pageId"))
+                .filter(|id| !id.is_empty())
+                .collect();
+            let status_ids: Vec<&str> = rows
+                .iter()
+                .map(|row| text(row, "statusId"))
+                .filter(|id| !id.is_empty())
+                .collect();
+            let noun = match *id {
+                "suggestions" => ("suggestion", "suggestions"),
+                "done" => ("finished item", "finished items"),
+                _ => ("report", "reports"),
+            };
+            Some(json!({
+                "id": id,
+                "label": label,
+                "count": count,
+                "countLabel": if count == 1 { format!("1 {}", noun.0) } else { format!("{count} {}", noun.1) },
+                "folded": fold.folded,
+                "toggle": section_toggle(id, fold.folded),
+                "rows": rows,
+                "shown": if all { count } else { SHOWN.min(count) },
+                "more": if hidden == 0 {
+                    Value::Null
+                } else {
+                    json!({
+                        "label": if all { "Show fewer".to_string() } else { format!("{hidden} more") },
+                        "expanded": all,
+                        "command": { "type": "inboxStatuses", "op": if all { "fewer" } else { "all" }, "section": id },
+                    })
+                },
+                "markAllRead": {
+                    "label": "Mark all read",
+                    "command": { "type": "markAllInboxRead", "pageIds": page_ids, "todoTags": [], "statusIds": status_ids, "undo": true },
+                },
+            }))
+        })
+        .collect()
+}
+
+/// A kind's section's header command.
+pub fn section_toggle(id: &str, folded: bool) -> Value {
+    json!({ "type": "inboxStatuses", "op": if folded { "unfold" } else { "fold" }, "section": id })
 }
 
 /// `inboxStatuses {op}`: fold or unfold the section, show every status or the first few, or answer
@@ -714,7 +843,23 @@ pub fn handle(
             .into_iter()
             .collect();
     }
+    let section = params
+        .get("section")
+        .and_then(Value::as_str)
+        .filter(|id| KINDS.iter().any(|(kind, _)| kind == id));
     let panel = &mut state.extras.panels.inbox_statuses;
+    if let Some(id) = section {
+        let fold = panel.sections.entry(id.to_string()).or_default();
+        match op {
+            "fold" => fold.folded = true,
+            "unfold" => fold.folded = false,
+            "all" => fold.all = true,
+            "fewer" => fold.all = false,
+            _ => return Vec::new(),
+        }
+        state.core.request_publish();
+        return Vec::new();
+    }
     match op {
         "fold" => panel.folded = true,
         "unfold" => panel.folded = false,

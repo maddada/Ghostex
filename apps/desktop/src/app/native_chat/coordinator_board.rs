@@ -4116,6 +4116,16 @@ impl NativeChatView {
                 "statuses" => dock["statuses"]
                     .is_object()
                     .then(|| dock["statuses"]["folded"] != true),
+                // One kind's own section of Statuses (inbox_statuses.rs `statuses_kind`).
+                kind if kind.starts_with("statuses:") => dock["statuses"]["sections"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .find(|section| {
+                        Some(section["id"].as_str().unwrap_or_default())
+                            == kind.strip_prefix("statuses:")
+                    })
+                    .map(|section| section["folded"] != true),
                 "beingBuilt" => dock["beingBuilt"]
                     .is_object()
                     .then(|| dock["beingBuilt"]["open"] == true),

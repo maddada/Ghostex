@@ -32,26 +32,116 @@ pub(super) const NOTE_ICON: &str = "titlebar/checkbox.svg";
 /// A coordinator suggestion status's mark, gray.
 const SUGGESTION_ICON: &str = "titlebar/bulb.svg";
 
+/// One kind's section of Statuses (gx-chat-core `inbox_statuses::KINDS`): its fold's motion key,
+/// its optimistic fold's name, its element id and its header's mark. `None` is the one Statuses
+/// section a core from before the split sends.
+#[derive(Clone, Copy)]
+struct StatusesKind {
+    id: Option<&'static str>,
+    motion: &'static str,
+    section: &'static str,
+    element: &'static str,
+    more: &'static str,
+    icon: &'static str,
+}
+
+fn statuses_kind(id: &str) -> StatusesKind {
+    match id {
+        "suggestions" => StatusesKind {
+            id: Some("suggestions"),
+            motion: "work-dock:statuses:suggestions",
+            section: "statuses:suggestions",
+            element: "work-dock-statuses-suggestions",
+            more: "work-dock-statuses-suggestions-more",
+            icon: SUGGESTION_ICON,
+        },
+        "done" => StatusesKind {
+            id: Some("done"),
+            motion: "work-dock:statuses:done",
+            section: "statuses:done",
+            element: "work-dock-statuses-done",
+            more: "work-dock-statuses-done-more",
+            icon: NOTE_ICON,
+        },
+        "reports" => StatusesKind {
+            id: Some("reports"),
+            motion: "work-dock:statuses:reports",
+            section: "statuses:reports",
+            element: "work-dock-statuses-reports",
+            more: "work-dock-statuses-reports-more",
+            icon: STATUS_ICON,
+        },
+        _ => StatusesKind {
+            id: None,
+            motion: STATUSES_MOTION,
+            section: "statuses",
+            element: "work-dock-statuses",
+            more: "work-dock-statuses-more",
+            icon: STATUS_ICON,
+        },
+    }
+}
+
 impl NativeChatView {
-    /// The Statuses header and, unfolded, its rows and "N more". With rows `above` it, the groups'
-    /// hairline runs along its top edge while it is open or moving.
-    pub(super) fn work_dock_statuses(
+    /// Statuses split by kind (Suggestions, Done, Reports; the user's W243 decision in
+    /// gx-chat-core `inbox_statuses::KINDS`), each its own section; a core from before the split
+    /// sends one. `value` is the dock's `statuses` with its rows held (inbox_hold.rs), so each
+    /// kind takes its rows from it, in their held order.
+    pub(super) fn work_dock_status_sections(
         &self,
         value: &Value,
         above: bool,
         p: &ChatAppearance,
         cx: &mut Context<Self>,
+    ) -> Vec<Vec<AnyElement>> {
+        let sections = value["sections"].as_array().cloned().unwrap_or_default();
+        if sections.is_empty() {
+            return vec![self.work_dock_statuses(value, "", above, p, cx)];
+        }
+        let mut above = above;
+        let mut out = Vec::new();
+        for mut section in sections {
+            let id = text(&section, "id");
+            section["rows"] = Value::Array(
+                value["rows"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|row| text(row, "section") == id)
+                    .cloned()
+                    .collect(),
+            );
+            out.push(self.work_dock_statuses(&section, &id, above, p, cx));
+            above = true;
+        }
+        out
+    }
+
+    /// A Statuses header and, unfolded, its rows and "N more". With rows `above` it, the groups'
+    /// hairline runs along its top edge while it is open or moving.
+    fn work_dock_statuses(
+        &self,
+        value: &Value,
+        kind: &str,
+        above: bool,
+        p: &ChatAppearance,
+        cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let s = p.scale;
+        let kind = statuses_kind(kind);
         let core_open = value["folded"] != true;
-        let open = self.effective_dock_section_open("statuses", core_open);
-        let (motion, turn) = self.dock_fold(STATUSES_MOTION, open, cx);
+        let open = self.effective_dock_section_open(kind.section, core_open);
+        let (motion, turn) = self.dock_fold(kind.motion, open, cx);
         let mark_all = value["markAllRead"]["command"].clone();
         let mark_all_label = text(&value["markAllRead"], "label");
         let header = div()
-            .id("work-dock-statuses")
+            .id(kind.element)
             .role(gpui::Role::Button)
-            .aria_label(format!("Statuses, {}", text(value, "countLabel")))
+            .aria_label(format!(
+                "{}, {}",
+                text(value, "label"),
+                text(value, "countLabel")
+            ))
             .aria_expanded(open)
             .relative()
             .w_full()
@@ -71,7 +161,7 @@ impl NativeChatView {
             })
             .child(
                 svg()
-                    .path(STATUS_ICON)
+                    .path(kind.icon)
                     .flex_shrink_0()
                     .size(px(13.0 * s))
                     .text_color(p.card_muted),
@@ -92,7 +182,7 @@ impl NativeChatView {
             )
             .when(open && mark_all.is_object(), |header| {
                 header.child(super::inbox_pings::dock_header_more_button(
-                    "work-dock-statuses-more",
+                    kind.more,
                     "More status actions",
                     vec![serde_json::json!({
                         "label": mark_all_label,
@@ -114,11 +204,12 @@ impl NativeChatView {
                 header.child(dock_group_line(p))
             })
             .on_click(cx.listener(move |this, _, _, cx| {
-                let next_open = this.toggle_optimistic_dock_section("statuses", core_open, cx);
-                this.invoke(
-                    serde_json::json!({ "type": "inboxStatuses", "op": if next_open { "unfold" } else { "fold" } }),
-                    cx,
-                );
+                let next_open = this.toggle_optimistic_dock_section(kind.section, core_open, cx);
+                let mut command = serde_json::json!({ "type": "inboxStatuses", "op": if next_open { "unfold" } else { "fold" } });
+                if let Some(id) = kind.id {
+                    command["section"] = serde_json::json!(id);
+                }
+                this.invoke(command, cx);
             }));
         let mut out = vec![header.into_any_element()];
         if open || motion.is_some() {
@@ -145,7 +236,7 @@ impl NativeChatView {
                         .pb(px(5.0 * s))
                         .child(
                             div()
-                                .id("work-dock-statuses-more")
+                                .id(gpui::SharedString::from(format!("{}-rows", kind.more)))
                                 .role(gpui::Role::Button)
                                 .pl(px(23.0 * s))
                                 .text_color(p.muted)
@@ -160,7 +251,7 @@ impl NativeChatView {
                 );
             }
             out.push(self.disclosure_body_motion(
-                STATUSES_MOTION,
+                kind.motion,
                 motion,
                 0.0,
                 body.into_any_element(),
@@ -215,9 +306,7 @@ impl NativeChatView {
             .when(!sent.is_empty(), |slot| {
                 slot.child(
                     div()
-                        .id(gpui::SharedString::from(format!(
-                            "dock-status-sent:{index}"
-                        )))
+                        .id(gpui::SharedString::from(format!("dock-status-sent:{key}")))
                         .text_color(p.muted)
                         .font_features(gpui::FontFeatures(vec![("tnum".into(), 1)].into()))
                         .when(seen.is_object(), |stamp| {

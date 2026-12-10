@@ -3947,6 +3947,20 @@ fn should_skip_done_status_for_live_page(
     if worker_scoped && coordinators::peek_thread_published_status_page(caller_key) {
         return true;
     }
+    if !coord_pid.is_empty()
+        && !coord_sid.is_empty()
+        && item_has_status_page(
+            state,
+            db,
+            worker_scoped,
+            caller_key,
+            coord_pid,
+            coord_sid,
+            result,
+        )
+    {
+        return true;
+    }
     if !landed.is_empty() && !landed.eq_ignore_ascii_case("none") {
         return false;
     }
@@ -4019,6 +4033,90 @@ fn should_skip_done_status_for_live_page(
             coord_sid,
             id,
         )
+    })
+}
+
+/// Whether a report page (a Live page that asks nothing) already tells the user about this work
+/// item: one named in the item's links or summary, or one its thread published in the
+/// coordinator's chat since the item was created. Then `item done` posts no `Done:` card, whatever
+/// landed.
+///
+/// CDXC:Coordinators 2026-12-10 DECISION:
+/// User (W243 Q1201 "Only the page"): when a finished piece of work has a report page, Statuses
+/// shows only the page, with no Done card; work with no page still gets its Done card. Extends the
+/// W186 rule that skipped it only for a page published in the same turn or a question page.
+fn item_has_status_page(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    worker_scoped: bool,
+    caller_key: &(String, String),
+    coord_pid: &str,
+    coord_sid: &str,
+    result: &Value,
+) -> bool {
+    let is_report = |id: &str| {
+        crate::visual_pages::published_page_summary(&state.paths.root_dir, id, coord_pid, coord_sid)
+            .is_some_and(|page| page.tags.is_empty() && !page.retired)
+    };
+    let mut named: Vec<String> = Vec::new();
+    for link in result
+        .get("links")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .chain(result.get("link").and_then(Value::as_str))
+        .chain(result.get("now").and_then(Value::as_str))
+    {
+        named.extend(coordinators::extract_visual_page_ids(link));
+    }
+    if named.iter().any(|id| is_report(id)) {
+        return true;
+    }
+    let mut threads: Vec<(String, String)> = Vec::new();
+    if worker_scoped {
+        threads.push(caller_key.clone());
+    }
+    for thread in result
+        .get("threads")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let pid = thread["projectId"].as_str().unwrap_or_default();
+        let sid = thread["sessionId"].as_str().unwrap_or_default();
+        if !pid.is_empty() && !sid.is_empty() {
+            threads.push((pid.to_string(), sid.to_string()));
+        }
+    }
+    if threads.is_empty() {
+        return false;
+    }
+    let Some(floor_ms) = result
+        .get("createdAt")
+        .and_then(Value::as_str)
+        .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+        .map(|at| at.timestamp_millis())
+    else {
+        return false;
+    };
+    let published =
+        crate::session_chat_open_questions::read_published_page_ids(db, coord_pid, coord_sid);
+    published.into_iter().rev().take(40).any(|id| {
+        crate::visual_pages::published_page_summary(
+            &state.paths.root_dir,
+            &id,
+            coord_pid,
+            coord_sid,
+        )
+        .is_some_and(|page| {
+            page.tags.is_empty()
+                && !page.retired
+                && page.created_ms.is_some_and(|created| created >= floor_ms)
+                && threads.iter().any(|(pid, sid)| {
+                    coordinators::from_thread_matches(page.from_thread.as_ref(), pid, sid)
+                })
+        })
     })
 }
 

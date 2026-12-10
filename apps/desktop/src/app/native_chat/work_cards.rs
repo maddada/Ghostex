@@ -1114,8 +1114,9 @@ impl NativeChatView {
                 pings.is_object() || rows.len().min(if all { rows.len() } else { limit }) > 0;
             // Statuses sit right under the asks (Q645 B), then Being built (Q609 A).
             if statuses.is_object() {
-                let parts = self.work_dock_statuses(&statuses, rows_above, p, cx);
-                list = list.child(self.dock_sticky(parts, p));
+                for parts in self.work_dock_status_sections(&statuses, rows_above, p, cx) {
+                    list = list.child(self.dock_sticky(parts, p));
+                }
             }
             let rows_above = rows_above || statuses.is_object();
             if being_built.is_object() {

@@ -5766,9 +5766,14 @@ version of the Projects features in Cursor and Claude Code.
   chat**, which point at the work item it reports. Point at a status on the
   computer and its time turns into a check: click it to mark it **Seen**; the
   phone shows that check at the end of every status. Statuses have no
-  right-click menu or swipe. It shows the three newest, then **N more**; **Mark
-  all read** marks them all seen. Click its header (tap it on the phone) to fold
-  it away; it stays folded while the app runs. Opening a status page counts as
+  right-click menu or swipe. Statuses are split into three sections by kind:
+  **Suggestions** (the coordinator's ideas, which want an answer), **Done** (one
+  card per finished piece of work) and **Reports** (the report pages and other
+  short statuses). Each shows its three newest, then **N more**, and its **⋯**
+  has **Mark all read**, which marks that section's statuses seen. Click a
+  section's header (tap it on the phone) to fold it away; it stays folded while
+  the app runs. When a finished piece of work already has a report page, only
+  the page shows: no separate Done card. Opening a status page counts as
   reading it, so it moves to Recent, as one marked Seen or read with Read, Catch
   up or Mark all read does. Agents send a to-do style status with `ghostex
   needs-you status "<outcome>" --detail "<markdown>"`. A coordinator's
