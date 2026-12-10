@@ -10627,6 +10627,19 @@ press Check now; until then the line under Updates says, for example,
 whichever check finds its update (`updatesCheckGhostex`, `updatesCheckAgents`,
 `updatesCheckTools`, `updatesCheckExtensions`).
 
+**Downloads.** **Download proxy**, under Checking for updates, is how Ghostex
+reaches GitHub to download language files, Collab, the Easy Connect helper and
+extensions. Computer's proxy variables (the default) uses `HTTPS_PROXY` (or
+`ALL_PROXY`) and skips the hosts listed in `NO_PROXY`; This address sends every
+one of those downloads through the **Proxy address** you type (for example
+`http://127.0.0.1:3067`), even when `NO_PROXY` lists github.com; Off connects
+directly. Proxy address shows only while Download proxy is This address, and
+saves with its Save button or Enter. The Code editor and the Chromium runtime,
+which the app downloads itself, don't use this setting. Settings keys:
+`downloadProxy` (`environment`, `custom`, `off`) and `downloadProxyUrl`, for
+example `ghostex settings set downloadProxy custom` then
+`ghostex settings set downloadProxyUrl http://127.0.0.1:3067`.
+
 **Pick a machine.** Once you have saved a remote machine, a Machine picker sits
 at the top of the page, the same one Settings > Agents, Integrations and
 Dictation use (picking a machine on one of those pages picks it on all of them
@@ -10796,8 +10809,11 @@ setting such as `NO_PROXY` listing github.com sends it around the proxy), the
 network blocked it (a firewall or proxy), the server answered with an error, or
 the file that arrived didn't match the release's fingerprint. Try again
 downloads it again, Details shows the raw error, and it tries again at the next
-start too. gxserver keeps the proxy settings it started with, so after changing
-them restart it (`ghostex server restart`) before Try again. The computer's files come from Ghostex's
+start too. Behind a proxy, set **Download proxy** in Settings > Updates >
+Downloads (below): a failed language file downloads again as soon as you change
+it. gxserver keeps the proxy variables it started with, so after changing
+`HTTPS_PROXY` or `NO_PROXY` themselves restart it (`ghostex server restart`)
+before Try again. The computer's files come from Ghostex's
 components repository, checked against the size, fingerprint and Ghostex
 signature sealed into the release (like the Code editor and Collab); the
 phone's come from its update server and are checked against the fingerprint in

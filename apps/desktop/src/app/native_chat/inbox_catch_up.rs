@@ -908,6 +908,9 @@ impl NativeChatView {
                                 .into_any_element(),
                         );
                     }
+                    if let Some(reply) = self.catch_up_reply_button(&ask, fills, p, cx) {
+                        right.push(reply);
+                    }
                 }
             }
             "pause" => {
@@ -979,6 +982,73 @@ impl NativeChatView {
                     .children(right),
             )
             .into_any_element()
+    }
+
+    /// CDXC:Coordinators 2026-12-10 DECISION:
+    /// User (W281 follow-up, #1553): a Reply button in Catch up next to Done, "behaving like the Inbox reply arrow (including the \"Reply in the chat\" setting from #771)", so replying needs no Pop out first. It is the bar's last button on an ask whose row can be replied to: the reply box at the press, or with Reply in the chat on, the reply goes into the chat box and Catch up closes so the chat box can be typed in (the row's floating panel steps aside the same way). Once replied it shows the words sent and takes no second reply, as the row's arrow does. The phone matches (InboxCatchUp.tsx).
+    fn catch_up_reply_button(
+        &self,
+        ask: &Value,
+        fills: super::appearance::ChatButtonFills,
+        p: &ChatAppearance,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let row = &ask["row"];
+        let reply = row["reply"].clone();
+        if !reply.is_object() {
+            return None;
+        }
+        let s = p.scale;
+        let replied = text(row, "replied");
+        let answer = Self::reply_answer(&reply, &replied, false);
+        let picked = answer["picked"] == true;
+        let label = if picked {
+            format!("Replied: {}", text(&answer, "label"))
+        } else {
+            "Reply".to_string()
+        };
+        let in_chat = self.snapshot["inboxReplyInChat"] == true;
+        let close = self.inbox_catch_up()["close"].clone();
+        Some(
+            plain_button("inbox-catch-up-reply", &label, fills, p)
+                .child(
+                    svg()
+                        .path(if picked {
+                            "titlebar/check.svg"
+                        } else {
+                            "titlebar/arrow-back-up.svg"
+                        })
+                        .size(px(13.0 * s))
+                        .flex_shrink_0()
+                        .text_color(p.card_muted),
+                )
+                .when(picked, |button| button.opacity(0.6))
+                .with_tip(if picked {
+                    "Already replied"
+                } else if in_chat {
+                    "Reply in the chat box"
+                } else {
+                    "Write a reply and send it"
+                })
+                .on_click(
+                    cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                        cx.stop_propagation();
+                        if picked {
+                            return;
+                        }
+                        let at = event.position();
+                        let command = json!({
+                            "question": reply.clone(),
+                            "at": [f32::from(at.x), f32::from(at.y)],
+                        });
+                        if this.snapshot["inboxReplyInChat"] == true {
+                            this.invoke(close.clone(), cx);
+                        }
+                        this.open_row_reply(&command, window, cx);
+                    }),
+                )
+                .into_any_element(),
+        )
     }
 
     /// Pop out for an ask: a page in its own window, any other ask in the Inbox's ask panel.

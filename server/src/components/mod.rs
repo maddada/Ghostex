@@ -18,6 +18,7 @@
 //! editor's code-server and CEF, which the desktop app runs.
 
 mod failure;
+pub(crate) mod proxy;
 
 pub(crate) use failure::{reason_for_request, DownloadError, DownloadFailureReason};
 
@@ -310,7 +311,7 @@ pub(crate) fn fetch_verified(
     // an entry Ghostex did not sign.
     verify_signature(component, title)
         .map_err(|error| DownloadError::new(DownloadFailureReason::Checksum, error))?;
-    let response = crate::http_agent::agent()
+    let response = proxy::agent()?
         .get(&component.url)
         .config()
         .timeout_global(None)

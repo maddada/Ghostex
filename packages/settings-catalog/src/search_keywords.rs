@@ -41,6 +41,15 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
             "plus",
         ],
         "updatesReleaseNotes" => RELEASE_NOTES,
+        // Settings > Updates > Downloads (CDXC:Updates 2026-12-10 in download_proxy.rs, #1538).
+        "downloadProxy" | "downloadProxyUrl" => &[
+            "proxy",
+            "http_proxy",
+            "https_proxy",
+            "no_proxy",
+            "network",
+            "firewall",
+        ],
         // Each language by its English name too, and the words people type for the row.
         "language" => &[
             "translate",

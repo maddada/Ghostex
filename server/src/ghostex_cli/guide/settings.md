@@ -417,6 +417,10 @@ How to use this file:
 - **Agents** `updatesCheckAgents` (one of 15m | 30m | 1h | 1d | manual; default 1h): How often Ghostex checks the agents turned on in Settings > Agents for updates. Agents you turned off are never checked, not even for their version. Option labels: 15m = Every 15 minutes, 30m = Every 30 minutes, 1h = Every hour, 1d = Every day, manual = Only on Check now.
 - **Tools** `updatesCheckTools` (one of 15m | 30m | 1h | 1d | manual; default 1h): How often Ghostex checks what it installed for you (account switchers, tools such as uv, the Easy Connect helper) for updates. Option labels: 15m = Every 15 minutes, 30m = Every 30 minutes, 1h = Every hour, 1d = Every day, manual = Only on Check now.
 - **Extensions** `updatesCheckExtensions` (one of 15m | 30m | 1h | 1d | manual; default 1h): How often Ghostex checks your extensions for updates. Option labels: 15m = Every 15 minutes, 30m = Every 30 minutes, 1h = Every hour, 1d = Every day, manual = Only on Check now.
+### Downloads
+
+- **Download proxy** `downloadProxy` (one of environment | custom | off; default environment): The proxy Ghostex uses to download language files, Collab, the Easy Connect helper and extensions from GitHub. Computer's proxy variables uses HTTPS_PROXY and skips the hosts in NO_PROXY. This address sends every download through the address you type, even when NO_PROXY lists GitHub. Off connects directly. Default: Computer's proxy variables. Option labels: environment = Computer's proxy variables, custom = This address, off = Off.
+- **Proxy address** `downloadProxyUrl` (text, default (empty)): The proxy downloads go through when Download proxy is This address, such as http://127.0.0.1:3067.
 ## Debugging (tab `debugging`)
 
 ### Debug controls

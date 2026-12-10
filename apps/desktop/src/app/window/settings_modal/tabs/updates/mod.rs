@@ -29,6 +29,7 @@
 //! SEE-ALSO: server/src/updates/mod.rs (all of the user's picks), app/updates/mod.rs.
 mod card;
 mod checks;
+mod downloads;
 mod go_back;
 mod release_notes;
 
@@ -896,6 +897,11 @@ impl Render for UpdatesTab {
             && let Some(fold) = self.checks_fold(&p, window, cx)
         {
             blocks.push(PageBlock::section(checks::CHECKS_SECTION, fold));
+        }
+        if shown_id == THIS_COMPUTER
+            && let Some(section) = self.downloads_section(&p, window, cx)
+        {
+            blocks.push(PageBlock::section(downloads::DOWNLOADS_SECTION, section));
         }
         if shown_id == THIS_COMPUTER
             && let Some(section) = self.go_back_section(&p, payload.as_ref(), cx)

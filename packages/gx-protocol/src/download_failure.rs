@@ -56,10 +56,10 @@ impl DownloadFailureReason {
     pub const fn sentence(self) -> &'static str {
         match self {
             Self::Offline => {
-                "This computer couldn't reach the download server, so check your internet connection or proxy settings (such as NO_PROXY) and try again."
+                "This computer couldn't reach the download server, so check your internet connection or Download proxy in Settings > Updates, and try again."
             }
             Self::Blocked => {
-                "Something on your network blocked the download, such as a firewall or proxy, so check your network settings and try again."
+                "Something on your network blocked the download, such as a firewall or proxy, so check Download proxy in Settings > Updates and try again."
             }
             Self::Server => {
                 "The download server answered with an error, which usually clears up in a few minutes."

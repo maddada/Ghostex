@@ -201,7 +201,7 @@ fn download_failure(id: &str, error: DownloadError) -> ExtensionError {
 }
 
 fn download_archive(url: &str, destination: &Path) -> Result<(), DownloadError> {
-    let response = crate::http_agent::agent()
+    let response = crate::components::proxy::agent()?
         .get(url)
         .config()
         .timeout_global(Some(Duration::from_secs(120)))

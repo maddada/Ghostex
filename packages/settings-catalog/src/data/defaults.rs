@@ -56,6 +56,9 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("updatesCheckAgents", J::Str("1h")),
     ("updatesCheckTools", J::Str("1h")),
     ("updatesCheckExtensions", J::Str("1h")),
+    // CDXC:Updates 2026-12-10 SEE-ALSO: Settings > Updates > Downloads (download_proxy.rs).
+    ("downloadProxy", J::Str("environment")),
+    ("downloadProxyUrl", J::Str("")),
     ("agentsTidyUpOfferDismissed", J::Bool(false)),
     ("agentManagerZoomPercent", J::Num(100.0)),
     ("defaultPromptAgentId", J::Str("claude")),

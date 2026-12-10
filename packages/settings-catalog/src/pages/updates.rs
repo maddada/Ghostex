@@ -1,3 +1,4 @@
+use crate::download_proxy::DOWNLOAD_PROXY_OPTIONS;
 use crate::rows::{row, section, Page};
 use crate::update_checks::UPDATE_CHECK_OPTIONS;
 
@@ -38,6 +39,14 @@ pub(crate) fn page() -> Page {
                     row("updatesCheckAgents", "Agents", "How often Ghostex checks the agents turned on in Settings > Agents for updates. Agents you turned off are never checked, not even for their version.").options(UPDATE_CHECK_OPTIONS),
                     row("updatesCheckTools", "Tools", "How often Ghostex checks what it installed for you (account switchers, tools such as uv, the Easy Connect helper) for updates.").options(UPDATE_CHECK_OPTIONS),
                     row("updatesCheckExtensions", "Extensions", "How often Ghostex checks your extensions for updates.").options(UPDATE_CHECK_OPTIONS),
+                ],
+            ),
+            section(
+                "downloads",
+                "Downloads",
+                vec![
+                    row("downloadProxy", "Download proxy", "The proxy Ghostex uses to download language files, Collab, the Easy Connect helper and extensions from GitHub. Computer's proxy variables uses HTTPS_PROXY and skips the hosts in NO_PROXY. This address sends every download through the address you type, even when NO_PROXY lists GitHub. Off connects directly. Default: Computer's proxy variables.").options(DOWNLOAD_PROXY_OPTIONS),
+                    row("downloadProxyUrl", "Proxy address", "The proxy downloads go through when Download proxy is This address, such as http://127.0.0.1:3067."),
                 ],
             ),
         ],

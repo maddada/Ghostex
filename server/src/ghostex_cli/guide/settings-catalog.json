@@ -10689,6 +10689,44 @@
       "agentWritable": true
     },
     {
+      "key": "downloadProxy",
+      "title": "Download proxy",
+      "subtitle": "The proxy Ghostex uses to download language files, Collab, the Easy Connect helper and extensions from GitHub. Computer's proxy variables uses HTTPS_PROXY and skips the hosts in NO_PROXY. This address sends every download through the address you type, even when NO_PROXY lists GitHub. Off connects directly. Default: Computer's proxy variables.",
+      "tab": "updates",
+      "tabTitle": "Updates",
+      "section": "downloads",
+      "sectionTitle": "Downloads",
+      "type": "enum",
+      "default": "environment",
+      "options": [
+        {
+          "label": "Computer's proxy variables",
+          "value": "environment"
+        },
+        {
+          "label": "This address",
+          "value": "custom"
+        },
+        {
+          "label": "Off",
+          "value": "off"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
+      "key": "downloadProxyUrl",
+      "title": "Proxy address",
+      "subtitle": "The proxy downloads go through when Download proxy is This address, such as http://127.0.0.1:3067.",
+      "tab": "updates",
+      "tabTitle": "Updates",
+      "section": "downloads",
+      "sectionTitle": "Downloads",
+      "type": "string",
+      "default": "",
+      "agentWritable": true
+    },
+    {
       "key": "debuggingMode",
       "title": "Show debug UI controls",
       "subtitle": "Show diagnostic logs. From the next start, also opens Chromium's DevTools port (9334) for developer tools.",

@@ -185,8 +185,8 @@ pub(crate) fn ensure(language: Language, retry: bool) {
 }
 
 /// The settings watch read the settings (at start, and after any change): the Language they name
-/// downloads if it is not here yet.
-pub(crate) fn settings_read(settings: Option<&Value>) {
+/// downloads if it is not here yet. `retry` (a new download proxy) tries a failed download again.
+pub(crate) fn settings_read(settings: Option<&Value>, retry: bool) {
     static LAST: Mutex<Option<Language>> = Mutex::new(None);
     let language = Language::from_setting(
         settings
@@ -199,7 +199,7 @@ pub(crate) fn settings_read(settings: Option<&Value>) {
         .unwrap_or_else(PoisonError::into_inner)
         .replace(language)
         != Some(language);
-    ensure(language, picked);
+    ensure(language, picked || retry);
 }
 
 /// `language`'s download as the Language row shows it. `reason` (since 2026-12-10, see
