@@ -1,6 +1,10 @@
 use std::{
     collections::HashMap,
-    sync::{OnceLock, mpsc},
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -58,18 +62,34 @@ enum Command {
 /// CDXC:Browser 2026-09-09 DECISION:
 /// User: save Browser history across projects and restarts, including page titles and favicons for the history popup.
 /// A separate visit store survives tab closure and back/forward-list truncation; the single database worker preserves navigation/metadata order without disk I/O on the UI thread.
-fn sender() -> &'static mpsc::Sender<Command> {
-    static SENDER: OnceLock<mpsc::Sender<Command>> = OnceLock::new();
-    SENDER.get_or_init(|| {
-        let (sender, receiver) = mpsc::channel();
-        if let Err(error) = std::thread::Builder::new()
-            .name("browser-history".into())
-            .spawn(move || run_worker(receiver))
-        {
-            eprintln!("Could not start browser history worker: {error}");
+///
+/// The worker is started on first use; when its thread cannot start, nothing is kept, so the next
+/// call tries again, and the failure is logged once.
+fn sender() -> Option<mpsc::Sender<Command>> {
+    static SENDER: Mutex<Option<mpsc::Sender<Command>>> = Mutex::new(None);
+    static LOGGED_START_FAILURE: AtomicBool = AtomicBool::new(false);
+    let mut slot = SENDER
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(sender) = slot.as_ref() {
+        return Some(sender.clone());
+    }
+    let (sender, receiver) = mpsc::channel();
+    match std::thread::Builder::new()
+        .name("browser-history".into())
+        .spawn(move || run_worker(receiver))
+    {
+        Ok(_) => {
+            *slot = Some(sender.clone());
+            Some(sender)
         }
-        sender
-    })
+        Err(error) => {
+            if !LOGGED_START_FAILURE.swap(true, Ordering::Relaxed) {
+                eprintln!("Could not start browser history worker: {error}");
+            }
+            None
+        }
+    }
 }
 
 fn run_worker(receiver: mpsc::Receiver<Command>) {
@@ -234,7 +254,10 @@ fn query_visits(
 }
 
 pub(crate) fn record(key: (u64, u64), page: HistoryPage, navigation: bool) {
-    if sender()
+    let Some(sender) = sender() else {
+        return;
+    };
+    if sender
         .send(Command::Record {
             key,
             page,
@@ -247,7 +270,10 @@ pub(crate) fn record(key: (u64, u64), page: HistoryPage, navigation: bool) {
 }
 
 pub(crate) fn import(pages: Vec<HistoryPage>) {
-    if sender().send(Command::Import(pages)).is_err() {
+    let Some(sender) = sender() else {
+        return;
+    };
+    if sender.send(Command::Import(pages)).is_err() {
         eprintln!("Browser history worker stopped");
     }
 }
@@ -259,6 +285,7 @@ pub(crate) async fn query(
 ) -> Result<HistoryQueryResult, String> {
     let (reply, response) = oneshot::channel();
     sender()
+        .ok_or_else(|| "The browser history worker could not start.".to_string())?
         .send(Command::Query {
             project_id,
             query,
@@ -272,6 +299,7 @@ pub(crate) async fn query(
 pub(crate) async fn get(id: i64) -> Result<Option<HistoryPage>, String> {
     let (reply, response) = oneshot::channel();
     sender()
+        .ok_or_else(|| "The browser history worker could not start.".to_string())?
         .send(Command::Get { id, reply })
         .map_err(|e| e.to_string())?;
     response.await.map_err(|e| e.to_string())?

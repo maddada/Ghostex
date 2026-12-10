@@ -393,8 +393,11 @@ fn run_gbot_computer_op(
                     .and_then(|approval| approval["id"].as_str())
                     .map(str::to_string)
                 {
-                    answer = match crate::app::window::collab_share::wait_for_approval(id.clone())
-                        .await
+                    answer = match crate::app::window::collab_share::wait_for_approval(
+                        id.clone(),
+                        cx.background_executor().clone(),
+                    )
+                    .await
                     {
                         Ok(()) => {
                             let mut again = op;
@@ -458,7 +461,11 @@ fn run_gbot_api_op(
                 .and_then(|approval| approval["id"].as_str())
                 .map(str::to_string)
             {
-                answer = match crate::app::window::collab_share::wait_for_approval(id.clone()).await
+                answer = match crate::app::window::collab_share::wait_for_approval(
+                    id.clone(),
+                    cx.background_executor().clone(),
+                )
+                .await
                 {
                     Ok(()) => {
                         let mut again = params;

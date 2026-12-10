@@ -122,6 +122,10 @@ impl AccountRuntime {
         }
         self.discover_all(home)
     }
+    /// CDXC:AgentProviders 2026-12-10 WHY:
+    /// `scope.spawn` panics when the system has no threads to give (EAGAIN at the user slice's pids.max), which took down the account recovery pass.
+    /// The threads here and in helpers.rs and helper_tools.rs start through `thread::Builder`, so a thread that cannot start is logged and its provider, account or tool reads as not completed, the same as a thread that panicked.
+    /// Supersedes CDXC:AgentProviders 2026-12-09, which read such a provider on the calling thread instead.
     fn discover_all(&self, home: &Path) -> Snapshot {
         let started = Instant::now();
         let mut next = Snapshot::default();
@@ -137,30 +141,28 @@ impl AccountRuntime {
             if !allowed {
                 return;
             }
-            // CDXC:AgentProviders 2026-12-09 WHY: `scope.spawn` panics when the system has no
-            // threads to give (EAGAIN at the user slice's pids.max), which took down the account
-            // recovery pass and returned HTTP 500 from /api/agentAccounts. A provider whose thread
-            // cannot start is read on this thread instead.
             let tasks: Vec<_> = [Provider::Claude, Provider::Codex]
                 .into_iter()
                 .map(|provider| {
                     let task = std::thread::Builder::new()
+                        .name(format!("gx-accounts-{}", provider.id()))
                         .spawn_scoped(scope, move || helpers::discover(home, provider))
-                        .map_err(|_| helpers::discover(home, provider));
+                        .inspect_err(|error| {
+                            eprintln!(
+                                "Could not start the {} account discovery thread: {error}",
+                                provider.id()
+                            );
+                        });
                     (provider, task)
                 })
                 .collect();
             for (provider, task) in tasks {
-                let result = match task {
-                    Ok(task) => task.join(),
-                    Err(inline) => Ok(inline),
-                };
-                match result {
-                    Ok(Ok(rows)) => next.accounts.extend(rows),
-                    Ok(Err(error)) => {
+                match task.ok().and_then(|task| task.join().ok()) {
+                    Some(Ok(rows)) => next.accounts.extend(rows),
+                    Some(Err(error)) => {
                         next.errors.insert(provider, error);
                     }
-                    Err(_) => {
+                    None => {
                         next.errors
                             .insert(provider, "Account discovery did not complete.".into());
                     }

@@ -88,13 +88,9 @@ const LINK_HANDOFF_RETRY: std::time::Duration = std::time::Duration::from_millis
 /// and given this launch's session links, and this process should exit.
 ///
 /// CDXC:PlatformSupport 2026-12-09 WHY:
-/// Since CEF moved off startup (`CDXC:CefRuntime 2026-09-28`), Chromium's profile lock no longer
-/// collapses a second Linux launch (`gxserver --at-login` racing desktop autostart, or opening
-/// `/opt/ghostex/Ghostex` directly). Without a per-data-folder lock matching
-/// `windows_single_instance.rs`, both processes opened windows, unlinked each other's
-/// `desktop-links.sock`, contended on `client-storage.sqlite3`, and the second failed CEF startup
-/// with `PROFILE_IN_USE` (exit code 21). `flock` on `desktop-app.lock` is held on an `O_CLOEXEC`
-/// descriptor for the life of the process and released by the kernel on exit or crash.
+/// Since CEF moved off startup (`CDXC:CefRuntime 2026-09-28`), Chromium's profile lock no longer collapses a second Linux launch (`gxserver --at-login` racing desktop autostart, or opening `/opt/ghostex/Ghostex` directly).
+/// Without a per-data-folder lock matching `windows_single_instance.rs`, both processes opened windows, unlinked each other's `desktop-links.sock`, contended on `client-storage.sqlite3`, and the second failed CEF startup with `PROFILE_IN_USE` (exit code 21).
+/// `flock` on `desktop-app.lock` is held on an `O_CLOEXEC` descriptor for the life of the process and released by the kernel on exit or crash.
 #[cfg(target_os = "linux")]
 pub(crate) fn hand_off_to_running_app(links: &[String]) -> bool {
     static INSTANCE_LOCK: std::sync::OnceLock<std::fs::File> = std::sync::OnceLock::new();
@@ -107,10 +103,15 @@ pub(crate) fn hand_off_to_running_app(links: &[String]) -> bool {
             let socket_path = link_socket_path();
             for _ in 0..LINK_HANDOFF_ATTEMPTS {
                 if hand_off_over_socket(&socket_path, links) {
-                    break;
+                    return true;
                 }
                 std::thread::sleep(LINK_HANDOFF_RETRY);
             }
+            eprintln!(
+                "Ghostex is already running but did not answer on {} after {LINK_HANDOFF_ATTEMPTS} tries; this launch exits without handing over its {} session link(s).",
+                socket_path.display(),
+                links.len()
+            );
             true
         }
         Err(_) => !links.is_empty() && hand_off_over_socket(&link_socket_path(), links),

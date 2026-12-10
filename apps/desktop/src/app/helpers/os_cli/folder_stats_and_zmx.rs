@@ -87,6 +87,9 @@ pub(crate) fn gpui_ghostex_folder_stats_message() -> serde_json::Value {
     })
 }
 
+/// CDXC:Zmx 2026-12-09 WHY:
+/// GitHub #1513: this runs on the GPUI main thread when a terminal takes focus, and `std::thread::spawn` panics when the system has no threads to give (EAGAIN at the user slice's pids.max), which closed the whole app.
+/// A refresh that cannot start a thread is logged as a launch failure, as one whose zmx process cannot start already is.
 pub(crate) fn gpui_spawn_zmx_refresh_if_stale_process(
     session_name: Option<String>,
     grid_size: Option<(u16, u16)>,
@@ -168,10 +171,6 @@ pub(crate) fn gpui_spawn_zmx_refresh_if_stale_process(
         return;
     };
     #[cfg(not(target_os = "windows"))]
-    // CDXC:Zmx 2026-12-09 WHY: GitHub #1513. This runs on the GPUI main thread when a terminal
-    // takes focus, and `std::thread::spawn` panics when the system has no threads to give (EAGAIN
-    // at the user slice's pids.max), which closed the whole app. A refresh that cannot start a
-    // thread is logged as a launch failure, as one whose zmx process cannot start already is.
     if std::thread::Builder::new()
         .name("ghostex-zmx-refresh".into())
         .spawn(move || {

@@ -491,16 +491,19 @@ fn response(home: &Path, fresh: bool) -> Value {
             .into_iter()
             .map(|provider| {
                 std::thread::Builder::new()
+                    .name(format!("gx-helper-tool-{}", provider.id()))
                     .spawn_scoped(scope, move || tool_view(home, provider, fresh))
-                    .map_err(|_| tool_view(home, provider, fresh))
+                    .inspect_err(|error| {
+                        eprintln!(
+                            "Could not start the {} helper tool thread: {error}",
+                            provider.id()
+                        );
+                    })
             })
             .collect();
         tasks
             .into_iter()
-            .filter_map(|task| match task {
-                Ok(task) => task.join().ok(),
-                Err(inline) => Some(inline),
-            })
+            .filter_map(|task| task.ok()?.join().ok())
             .collect()
     });
     json!({"accounts":[],"helpers":[],"defaults":{"claude":{},"codex":{}},"defaultAccounts":{},"newSessionAccounts":{},"helperTools":tools})

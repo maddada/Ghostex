@@ -100,11 +100,15 @@ fn revealed(share_id: &str) -> Option<(String, String)> {
 
 /// Waits for approval request `id` to be decided: `Ok` once approved (gxserver then makes the
 /// change itself), `Err` with a sentence when it was denied or lapsed. Polls
-/// `/api/readApprovalRequest` (the requester may read its own request).
-pub(crate) async fn wait_for_approval(id: String) -> Result<(), String> {
+/// `/api/readApprovalRequest` (the requester may read its own request) once a second on GPUI's
+/// timer, which starts no thread.
+pub(crate) async fn wait_for_approval(
+    id: String,
+    executor: gpui::BackgroundExecutor,
+) -> Result<(), String> {
     // A pending request lapses after 10 minutes.
     for _ in 0..(11 * 60) {
-        futures_timer_delay(Duration::from_secs(1)).await;
+        executor.timer(Duration::from_secs(1)).await;
         let Ok(answer) = gx_rpc(None, "/api/readApprovalRequest", json!({ "id": id })).await else {
             continue;
         };
@@ -116,17 +120,6 @@ pub(crate) async fn wait_for_approval(id: String) -> Result<(), String> {
         }
     }
     Err("The approval request ran out. Try again.".to_string())
-}
-
-async fn futures_timer_delay(duration: Duration) {
-    let (sender, receiver) = futures::channel::oneshot::channel::<()>();
-    let _ = std::thread::Builder::new()
-        .name("ghostex-collab-delay".into())
-        .spawn(move || {
-            std::thread::sleep(duration);
-            let _ = sender.send(());
-        });
-    let _ = receiver.await;
 }
 
 impl CollabSharePanel {
@@ -256,7 +249,8 @@ impl CollabSharePanel {
                 if !still {
                     return;
                 }
-                result = match wait_for_approval(id.clone()).await {
+                result = match wait_for_approval(id.clone(), cx.background_executor().clone()).await
+                {
                     Ok(()) => {
                         let mut again = params;
                         again["approvalId"] = json!(id);

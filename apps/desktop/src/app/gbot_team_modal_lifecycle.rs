@@ -216,7 +216,12 @@ fn run_gbots(params: Value, reply: GbotTeamReply, cx: &mut gpui::Context<Ghostex
             .and_then(|approval| approval["id"].as_str())
             .map(str::to_string)
         {
-            answer = match crate::app::window::collab_share::wait_for_approval(id.clone()).await {
+            answer = match crate::app::window::collab_share::wait_for_approval(
+                id.clone(),
+                cx.background_executor().clone(),
+            )
+            .await
+            {
                 Ok(()) => {
                     let mut again = params;
                     again["approvalId"] = json!(id);
