@@ -482,8 +482,19 @@ fn powershell_script_args(script: &str, profileless: bool) -> Vec<String> {
 
 /// CDXC:SessionTitles 2026-12-08 WHY:
 /// One-shot jobs run through `interactive_script_args` load the user's interactive startup files, and those can print terminal codes to stdout before the agent's answer (iTerm2 shell integration writes `ESC ] 1337;RemoteHost=user@host BEL`), so Generate Name returned that code as the title (GitHub #1410). Whoever reads such a job's stdout removes the codes first: CSI, OSC (ending at BEL or `ESC \`), DCS, SOS, PM, APC, two-byte escapes and other control characters, keeping line breaks and turning tabs into spaces.
-/// SEE-ALSO: the title job (server/title_generation/title_command.rs), Catch me up (session_chat_catch_up.rs), commit messages (server/commit_message_generation.rs) and the Chat Status Line command (agent_hooks/statusline_command.rs).
+/// SEE-ALSO: the title job (server/title_generation/title_command.rs), Catch me up (session_chat_catch_up.rs), commit messages (server/commit_message_generation.rs) and the Chat Status Line command (agent_hooks/statusline_styles.rs, which keeps colours).
 pub fn strip_terminal_escapes(output: &str) -> String {
+    strip_escapes(output, false)
+}
+
+/// [`strip_terminal_escapes`], except that SGR sequences (`ESC [ <digits ; :> m`) stay as they
+/// are, for a reader that draws the colours (the Chat Status Line command,
+/// agent_hooks/statusline_styles.rs).
+pub fn strip_terminal_escapes_keeping_sgr(output: &str) -> String {
+    strip_escapes(output, true)
+}
+
+fn strip_escapes(output: &str, keep_sgr: bool) -> String {
     let mut text = String::with_capacity(output.len());
     let mut chars = output.chars().peekable();
     while let Some(c) = chars.next() {
@@ -491,10 +502,21 @@ pub fn strip_terminal_escapes(output: &str) -> String {
             '\u{1b}' => match chars.next() {
                 // CSI: parameters up to a final byte in @..~.
                 Some('[') => {
+                    let mut params = String::new();
                     for c in chars.by_ref() {
                         if ('@'..='~').contains(&c) {
+                            let sgr = c == 'm'
+                                && params
+                                    .chars()
+                                    .all(|c| c.is_ascii_digit() || c == ';' || c == ':');
+                            if keep_sgr && sgr {
+                                text.push_str("\u{1b}[");
+                                text.push_str(&params);
+                                text.push('m');
+                            }
                             break;
                         }
+                        params.push(c);
                     }
                 }
                 // OSC ends at BEL or ESC \; DCS, SOS, PM and APC only at ESC \.

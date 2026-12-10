@@ -225,6 +225,11 @@ fn number_range(key: &str) -> Option<NumberRange> {
             MIN_AGENT_MANAGER_ZOOM_PERCENT,
             MAX_AGENT_MANAGER_ZOOM_PERCENT,
         ),
+        "chatStatusLineFontSize" => stepped(
+            crate::data::MIN_CHAT_STATUS_LINE_FONT_SIZE_PX,
+            crate::data::MAX_CHAT_STATUS_LINE_FONT_SIZE_PX,
+            1.0,
+        ),
         "commandsPanelDefaultHeightPx" => range(
             MIN_COMMANDS_PANEL_DEFAULT_HEIGHT_PX,
             MAX_COMMANDS_PANEL_DEFAULT_HEIGHT_PX,

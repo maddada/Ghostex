@@ -2,8 +2,9 @@ use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text}
 use crate::app::native_chat::cursor::ChatCursor as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, canvas, div, point, px,
+    AnyElement, Context, FontStyle, FontWeight, HighlightStyle, Hsla, InteractiveElement as _,
+    IntoElement, ParentElement as _, StatefulInteractiveElement as _, Styled as _, StyledText,
+    UnderlineStyle, canvas, div, point, px, rgb,
 };
 use serde_json::{Value, json};
 use std::{
@@ -14,6 +15,7 @@ use std::{
 /// CDXC:SessionChat 2026-09-23 DECISION:
 /// User: a loading agent chat must keep its composer and status line visible, using the existing skeleton treatment for unknown values. The pre-view shell uses this same geometry.
 pub(crate) fn status_line_skeleton(p: &ChatAppearance) -> AnyElement {
+    let scale = status_line_scale(p);
     static GEOMETRY: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| {
         serde_json::from_str(include_str!(
             "../../../../../packages/gx-chat-core/visual/status-line-skeleton.json"
@@ -24,12 +26,12 @@ pub(crate) fn status_line_skeleton(p: &ChatAppearance) -> AnyElement {
         .flex()
         .items_center()
         .justify_center()
-        .h(px(STATUS_LINE_ROW_HEIGHT * p.scale))
-        .gap(px(GEOMETRY["gap"].as_f64().unwrap() as f32 * p.scale))
+        .h(px(STATUS_LINE_ROW_HEIGHT * scale))
+        .gap(px(GEOMETRY["gap"].as_f64().unwrap() as f32 * scale))
         .children(GEOMETRY["widths"].as_array().unwrap().iter().map(|width| {
             div()
-                .w(px(width.as_f64().unwrap() as f32 * p.scale))
-                .h(px(GEOMETRY["height"].as_f64().unwrap() as f32 * p.scale))
+                .w(px(width.as_f64().unwrap() as f32 * scale))
+                .h(px(GEOMETRY["height"].as_f64().unwrap() as f32 * scale))
                 .rounded_full()
                 .bg(p.muted.opacity(0.24))
         }))
@@ -38,8 +40,85 @@ pub(crate) fn status_line_skeleton(p: &ChatAppearance) -> AnyElement {
 
 /// One status-line row: the value of `STATUS_LINE_ROW_HEIGHT_PX` in
 /// `packages/gx-chat-core/src/menus/context/meter.rs`, which React applied as the
-/// `min-height` of `.ghostex-chat-status-line.is-reserved`.
+/// `min-height` of `.ghostex-chat-status-line.is-reserved`. At the default text size; the whole
+/// row scales with Status line text size ([`status_line_scale`]).
 pub(super) const STATUS_LINE_ROW_HEIGHT: f32 = 16.0;
+
+/// Chat zoom times Status line text size (`chatStatusLineFontSize`) over its 11px default: every
+/// size in the row (text, height, separators, pen, skeleton) follows it, so the row keeps its
+/// proportions at any size.
+fn status_line_scale(p: &ChatAppearance) -> f32 {
+    p.scale * p.status_line_font_size
+        / ghostex_settings_catalog::DEFAULT_CHAT_STATUS_LINE_FONT_SIZE_PX as f32
+}
+
+/// The 16 named ANSI colours a status command's styles use, readable on a dark and on a light
+/// chat; 256-colour and RGB styles arrive as `#rrggbb` and draw as given.
+const STATUS_ANSI_DARK: [u32; 16] = [
+    0x52525b, 0xf87171, 0x4ade80, 0xfacc15, 0x60a5fa, 0xc084fc, 0x22d3ee, 0xd4d4d8, 0x71717a,
+    0xfca5a5, 0x86efac, 0xfde047, 0x93c5fd, 0xd8b4fe, 0x67e8f9, 0xfafafa,
+];
+const STATUS_ANSI_LIGHT: [u32; 16] = [
+    0x18181b, 0xdc2626, 0x16a34a, 0xca8a04, 0x2563eb, 0x9333ea, 0x0891b2, 0xa1a1aa, 0x52525b,
+    0xb91c1c, 0x15803d, 0xa16207, 0x1d4ed8, 0x7e22ce, 0x0e7490, 0xd4d4d8,
+];
+
+fn status_span_color(value: &Value, light: bool) -> Option<Hsla> {
+    let packed = match value {
+        Value::Number(index) => *(if light {
+            &STATUS_ANSI_LIGHT
+        } else {
+            &STATUS_ANSI_DARK
+        })
+        .get(usize::try_from(index.as_u64()?).ok()?)?,
+        Value::String(hex) => {
+            u32::from_str_radix(hex.strip_prefix('#').filter(|hex| hex.len() == 6)?, 16).ok()?
+        }
+        _ => return None,
+    };
+    Some(rgb(packed).into())
+}
+
+/// A status line item's value: the Status command's styled runs (`spans`, gx-chat-core
+/// preferences.rs) when its line has styles, else the plain value.
+fn status_item_value(item: &Value, p: &ChatAppearance) -> AnyElement {
+    let Some(spans) = item["spans"].as_array() else {
+        return text(item, "value").into_any_element();
+    };
+    let mut line = String::new();
+    let mut highlights = Vec::new();
+    for span in spans {
+        let Some(part) = span["text"].as_str().filter(|part| !part.is_empty()) else {
+            continue;
+        };
+        let start = line.len();
+        line.push_str(part);
+        let fg = status_span_color(&span["fg"], p.light);
+        let bg = status_span_color(&span["bg"], p.light);
+        let on = |key: &str| span[key] == true;
+        highlights.push((
+            start..line.len(),
+            HighlightStyle {
+                // A background without a colour of its own gets black or white text, whichever reads.
+                color: fg.or_else(|| {
+                    bg.map(|bg| rgb(if bg.l > 0.55 { 0x000000 } else { 0xffffff }).into())
+                }),
+                background_color: bg,
+                font_weight: on("bold").then_some(FontWeight::BOLD),
+                font_style: on("italic").then_some(FontStyle::Italic),
+                underline: on("underline").then(|| UnderlineStyle {
+                    thickness: px(1.0),
+                    ..UnderlineStyle::default()
+                }),
+                fade_out: on("dim").then_some(0.4),
+                ..HighlightStyle::default()
+            },
+        ));
+    }
+    StyledText::new(line)
+        .with_highlights(highlights)
+        .into_any_element()
+}
 
 /// The hover group of the status line, which reveals its edit pen.
 const CONTEXT_STATUS_GROUP: &str = "context-status";
@@ -165,7 +244,7 @@ impl NativeChatView {
     /// The pen at the status line's right end, outside the values it scrolls, which opens Context
     /// details: the same `contextEdit` the pen in the context meter popover sends.
     fn context_status_edit(appearance: &ChatAppearance, cx: &Context<Self>) -> AnyElement {
-        let scale = appearance.scale;
+        let scale = status_line_scale(appearance);
         div()
             .id("context-status-edit")
             .role(gpui::Role::Button)
@@ -211,7 +290,7 @@ impl NativeChatView {
         appearance: &ChatAppearance,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let scale = appearance.scale;
+        let scale = status_line_scale(appearance);
         // Drawn only while `status_line_shown`: no values yet means the chat is still loading.
         if self.snapshot["contextMeter"]["starred"]
             .as_array()
@@ -258,7 +337,7 @@ impl NativeChatView {
                 div()
                     .id(format!("context-status-{index}"))
                     .flex_shrink_0()
-                    .child(text(item, "value"))
+                    .child(status_item_value(item, appearance))
                     .tooltip(move |window, cx| {
                         gpui_component::tooltip::Tooltip::new(label.clone()).build(window, cx)
                     })

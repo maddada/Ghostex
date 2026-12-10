@@ -67,11 +67,24 @@ export interface SessionChatClaudeStatus {
   version?: string;
   /** The first line of Settings > Agents > Claude Code > Chat > Status line command, run by the status line helper. */
   statusCommand?: string;
+  /** `statusCommand`'s colours and text styles, present only when it has some; joined, the texts equal `statusCommand`. */
+  statusCommandSpans?: SessionChatStatusSpan[];
   repo?: { host?: string; owner?: string; name?: string };
   addedDirs?: string[];
   projectDir?: string;
   currentDir?: string;
   pr?: { number?: number; url?: string; reviewState?: string };
+}
+
+/** One styled run of the status line command's line. A colour is 0-15 (a named ANSI colour, drawn in the theme's palette) or `#rrggbb`. */
+export interface SessionChatStatusSpan {
+  text: string;
+  fg?: number | string;
+  bg?: number | string;
+  bold?: boolean;
+  dim?: boolean;
+  italic?: boolean;
+  underline?: boolean;
 }
 
 export interface SessionChatClaudeRateLimitWindow {

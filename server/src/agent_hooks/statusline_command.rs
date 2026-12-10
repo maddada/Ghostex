@@ -49,7 +49,6 @@ const STATUS_COMMAND_TIME_LIMIT: Duration = Duration::from_millis(1500);
 /// How often one Claude session runs the command at most. Claude refreshes its status line after
 /// every message, and an account or a badge changes far less often.
 const STATUS_COMMAND_INTERVAL: Duration = Duration::from_secs(5);
-const STATUS_COMMAND_MAX_CHARS: usize = 120;
 /// How much of what the command prints is read; only the first line is used.
 const STATUS_COMMAND_STDOUT_LIMIT: usize = 16 * 1024;
 
@@ -177,7 +176,8 @@ fn publish_line(payload_path: &Path, line: Option<String>, started: u64) {
     let _ = super::statusline::store_statusline_payload(payload_path, &payload, dated);
 }
 
-/// The first line `command` prints with `input` on stdin, or `None` when it cannot start, exits
+/// The first line `command` prints with `input` on stdin, its styles as canonical SGR
+/// (statusline_styles.rs), or `None` when it cannot start, exits
 /// non-zero, runs past the time limit or prints nothing. It is ended with every process it started
 /// at the time limit, and on Windows also when this helper ends first.
 fn run_status_command(command: &str, input: &str) -> Option<String> {
@@ -207,7 +207,8 @@ fn run_status_command(command: &str, input: &str) -> Option<String> {
     if !output.status.success() {
         return None;
     }
-    first_display_line(&String::from_utf8_lossy(&output.stdout))
+    super::statusline_styles::first_display_line(&String::from_utf8_lossy(&output.stdout))
+        .map(|line| line.to_sgr())
 }
 
 fn sibling(payload_path: &Path, extension: &str) -> PathBuf {
@@ -228,16 +229,4 @@ fn now_millis() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_millis() as u64)
-}
-
-/// The first non-empty line without terminal escapes or control characters, at most
-/// [`STATUS_COMMAND_MAX_CHARS`] characters. Escapes are removed from the whole output first, so
-/// one that holds a line break (an OSC title) never splits into two lines. gxserver applies it
-/// again to the stored value before the chat gets it.
-pub(crate) fn first_display_line(output: &str) -> Option<String> {
-    crate::platform::shell::strip_terminal_escapes(output)
-        .lines()
-        .map(str::trim)
-        .find(|line| !line.is_empty())
-        .map(|line| line.chars().take(STATUS_COMMAND_MAX_CHARS).collect())
 }

@@ -422,6 +422,9 @@ pub struct ContextDetailItem {
     pub value: String,
     /// Present when a click on the status line item copies something.
     pub copy: Option<(String, String)>,
+    /// The Status command item's styled runs on the status line, when its line has styles; every
+    /// other surface shows the plain `value`.
+    pub spans: Option<Value>,
 }
 
 impl ContextDetailItem {
@@ -433,6 +436,9 @@ impl ContextDetailItem {
         object.insert("value".into(), json!(self.value));
         if let Some((text, label)) = &self.copy {
             object.insert("copy".into(), json!({ "text": text, "label": label }));
+        }
+        if let Some(spans) = &self.spans {
+            object.insert("spans".into(), spans.clone());
         }
         Value::Object(object)
     }
@@ -502,6 +508,7 @@ pub fn resolve_context_detail_groups(
                     label: row.label.to_string(),
                     value,
                     copy: None,
+                    spans: None,
                 });
             }
         }
@@ -539,11 +546,15 @@ pub fn resolve_starred_context_details(
             continue;
         };
         let copy = row.copy.and_then(|copy| copy(&input));
+        let spans = (row.id == "statusCommand")
+            .then(|| status.status_command_spans.clone())
+            .flatten();
         items.push(ContextDetailItem {
             id: row.id.to_string(),
             label: row.label.to_string(),
             value,
             copy,
+            spans,
         });
     }
     items

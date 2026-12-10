@@ -3493,12 +3493,19 @@ Enter; Escape puts back the saved one), then pin Status command in Customize
 session details. The command runs like a Claude Code statusLine command, in the
 agent's own environment with Claude's status JSON on stdin, after Claude updates
 its status line, at most once every 5 seconds per chat; its first line shows,
-without colors, up to 120 characters. It gets 1.5 seconds: a command still
-running then is stopped, with everything it started, and shows nothing, as does
-one that fails or prints nothing. Only you can turn the
-switch on or change the command, in Ghostex's Settings window; an agent or the
-phone can turn it off. Settings keys: `chatStatusLineCommandEnabled`,
+up to 120 characters. Its colours (the 16 terminal colours, 256-colour and RGB),
+background colours, bold, dim, italic and underline show as the command prints
+them; the 16 terminal colours follow the chat's light or dark theme, and other
+terminal codes are removed. The phone shows the line without colours. It gets
+1.5 seconds: a command still running then is stopped, with everything it
+started, and shows nothing, as does one that fails or prints nothing. Only you
+can turn the switch on or change the command, in Ghostex's Settings window; an
+agent or the phone can turn it off. Settings keys: `chatStatusLineCommandEnabled`,
 `chatStatusLineCommand`.
+To make the whole status line bigger or smaller, set Settings > Chat > Status
+line text size (9 to 20 pixels, 11 by default, before Chat zoom); the row grows
+with it. It shows while the Chat Status Line is on. Settings key:
+`chatStatusLineFontSize`.
 
 Codex can ask questions while it keeps working. These appear above the composer,
 so you can keep writing your next message. Choose a suggested answer or write
