@@ -503,6 +503,9 @@ fn list(
                         .unwrap_or(0)
             );
             summary["computerInfo"] = super::computer::computer_status(state, db, &bot.bot_id);
+            let look = super::look::shown_look(db, &bot.bot_id);
+            summary["face"] = look["face"].clone();
+            summary["picture"] = look["picture"].clone();
             summary["voice"] = json!(super::call::read_voice(db, &bot.bot_id));
             summary["voiceChoices"] = crate::voice_agent::gbot_voice_choices(&state.paths);
             summary

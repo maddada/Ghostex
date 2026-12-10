@@ -70,6 +70,16 @@ fn read_look(db: &Connection, bot_id: &str) -> Look {
     .unwrap_or_default()
 }
 
+/// The face and picture `show` reports, for GBot Settings' Face row: the stored face, else the
+/// ghost it wears by default.
+pub(crate) fn shown_look(db: &Connection, bot_id: &str) -> Value {
+    let look = read_look(db, bot_id);
+    json!({
+        "face": look.face.unwrap_or_else(|| default_face(bot_id)),
+        "picture": look.picture,
+    })
+}
+
 /// The ghost a bot without a picked face wears: one of the expressions, from its id.
 fn default_face(bot_id: &str) -> String {
     let sum: u32 = bot_id.bytes().map(u32::from).sum();

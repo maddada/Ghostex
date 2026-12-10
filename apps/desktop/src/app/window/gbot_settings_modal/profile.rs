@@ -1,4 +1,4 @@
-//! The Profile tab: name, role and description, the look (icon and colour), the agent and model
+//! The Profile tab: name, role and description, the look (icon, colour and its face, face.rs), the agent and model
 //! it runs on, its approval level, the voice it answers calls in (voice.rs) and its department.
 use super::super::native_modal_kit::*;
 use super::model::*;
@@ -53,7 +53,18 @@ impl GpuiGbotSettingsModalWindow {
             vec![
                 wide_row(&p, "Icon", self.render_icon_grid(cx), None),
                 wide_row(&p, "Colour", self.render_swatches(cx), None),
-            ],
+            ]
+            .into_iter()
+            // A gxserver from before faces sends none; the row would have nothing to save.
+            .chain((!self.original.face.is_empty()).then(|| {
+                wide_row(
+                    &p,
+                    "Face",
+                    self.render_face_picker(cx),
+                    Some("How it looks in the GBots list.".into()),
+                )
+            }))
+            .collect(),
         );
         let runs = section(
             &p,

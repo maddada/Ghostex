@@ -1,6 +1,6 @@
 //! The Memory tab: what loads into the GBot when a chat starts (with the gauge of `MEMORY.md`
 //! against its 200 lines / 24 KB), `MEMORY.md` itself with an editor, its topic notes, its daily
-//! log and the journal of changes with Undo.
+//! log and the journal of changes with Undo; then the memory every GBot shares (shared_memory.rs).
 //!
 //! CDXC:GBots 2026-11-09 DECISION:
 //! User (Q2104 A, the mockup's Memory tab): the tab shows a gauge (lines and KB against the budget, amber from 80%), an editor that never overwrites what the bot wrote meanwhile, the topic list with Show in Finder, the daily log and Undo last change. The editor sends the text's hash from when it was read; gxserver refuses the save when MEMORY.md changed since, the tab keeps the typed text and says so, and Reload shows the newer file.
@@ -87,6 +87,7 @@ impl GpuiGbotSettingsModalWindow {
         }
         self.memory.requested = true;
         self.reload_memory(window, cx);
+        self.ensure_shared_memory(window, cx);
     }
 
     fn reload_memory(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -239,7 +240,8 @@ impl GpuiGbotSettingsModalWindow {
                     .child(self.render_memory_file(view, window, cx))
                     .child(self.render_topics(view, cx))
                     .child(self.render_log(view))
-                    .child(self.render_changes(view, cx));
+                    .child(self.render_changes(view, cx))
+                    .child(self.render_shared_memory(window, cx));
             }
         }
         div()
@@ -706,7 +708,7 @@ fn empty_row(p: &super::super::settings_modal::palette::SettingsPalette, text: &
 }
 
 /// A compact neutral button for a row (Edit, Show in Finder, Undo).
-fn small_button(
+pub(super) fn small_button(
     p: &super::super::settings_modal::palette::SettingsPalette,
     id: SharedString,
     label: &'static str,

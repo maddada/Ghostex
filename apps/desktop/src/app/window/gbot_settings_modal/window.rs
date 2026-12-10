@@ -152,6 +152,17 @@ pub(crate) enum GbotSettingsModalCommand {
     /// The Computer tab's Agent access card: Settings > Remote, where a connected computer's
     /// Agent access switch is. The window stays open.
     OpenRemoteSettings,
+    /// The Face row's Choose Picture… (face.rs): a file panel, the picture shrunk to a small JPEG
+    /// data URL, or `None` when cancelled.
+    ChoosePicture {
+        reply: super::face::GbotPictureReply,
+    },
+    /// The Memory tab's shared memory (shared_memory.rs): `prefsSet` with `text`, or a plain
+    /// `prefsShow` without; answers `preferences` as it is afterwards.
+    SharedMemory {
+        text: Option<String>,
+        reply: super::shared_memory::GbotSharedMemoryReply,
+    },
     Cancel,
 }
 
@@ -214,6 +225,7 @@ pub(crate) struct GpuiGbotSettingsModalWindow {
     pub(super) department: super::department::GbotDepartmentTab,
     pub(super) computer: super::computer::GbotComputerTab,
     pub(super) bot_api: super::bot_api::GbotApiTab,
+    pub(super) shared_memory: super::shared_memory::GbotSharedMemory,
     focus_handle: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
@@ -385,6 +397,7 @@ impl GpuiGbotSettingsModalWindow {
             department,
             computer: Default::default(),
             bot_api: Default::default(),
+            shared_memory: Default::default(),
             focus_handle,
             _subscriptions: subscriptions,
         }

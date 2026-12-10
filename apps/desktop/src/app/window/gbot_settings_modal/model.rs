@@ -111,7 +111,20 @@ pub(crate) struct GbotSettingsRecord {
     pub(crate) voice: String,
     /// What the voice picker offers (`show`'s `voiceChoices`; not saved).
     pub(crate) voice_choices: GbotVoiceChoices,
+    /// Its face in the GBots space: `ghost:<expression>`, `emoji:<emoji>` or `picture`
+    /// (server/src/gbots/look.rs); empty from a gxserver that predates faces, which hides the row.
+    pub(crate) face: String,
+    /// The picture as a data URL, when it has one.
+    pub(crate) picture: Option<String>,
 }
+
+/// The ghost expressions a face can take (server/src/gbots/look.rs `GHOST_FACES`).
+pub(crate) const GBOT_GHOST_FACES: [&str; 5] = ["eyes", "happy", "wink", "specs", "cheek"];
+
+/// The emoji the Face row offers.
+pub(crate) const GBOT_FACE_EMOJI: [&str; 12] = [
+    "🤖", "🦊", "🐙", "🦉", "🐝", "🍜", "📈", "🧠", "🛠️", "🎨", "📚", "🌱",
+];
 
 /// The voices a GBot may answer calls in: the Voice agent provider's, and the one it uses when
 /// none is picked.
@@ -185,6 +198,8 @@ impl GbotSettingsRecord {
             soul_drift_message: optional("soulDriftMessage"),
             voice: optional("voice").unwrap_or_default(),
             voice_choices: GbotVoiceChoices::from_show(bot.get("voiceChoices")),
+            face: optional("face").unwrap_or_default(),
+            picture: optional("picture"),
         })
     }
 
@@ -207,6 +222,13 @@ impl GbotSettingsRecord {
         text("approval", &self.approval, &before.approval);
         // Saved with `voiceSet`, not `edit` (gbot_settings_modal_lifecycle.rs).
         text("voice", &self.voice, &before.voice);
+        // Saved with `setFace`, not `edit` (gbot_settings_modal_lifecycle.rs).
+        if self.face != before.face || self.picture != before.picture {
+            changes.insert("face".to_string(), json!(self.face));
+            if self.face == "picture" && self.picture != before.picture {
+                changes.insert("picture".to_string(), json!(self.picture));
+            }
+        }
         if self.model.trim() != before.model.trim() {
             let model = self.model.trim();
             changes.insert(

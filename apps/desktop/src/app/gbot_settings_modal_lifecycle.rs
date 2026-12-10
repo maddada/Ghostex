@@ -123,6 +123,14 @@ impl GhostexGpuiApp {
                 let mut params = changes;
                 // The voice is its own op (server/src/gbots/call.rs); the rest is one `edit`.
                 let voice = params.remove("voice");
+                // So is the face (server/src/gbots/look.rs `setFace`).
+                let face = params.remove("face").map(|face| {
+                    let mut set = json!({ "op": "setFace", "bot": bot_id.clone(), "face": face });
+                    if let Some(picture) = params.remove("picture") {
+                        set["picture"] = picture;
+                    }
+                    set
+                });
                 params.insert("op".to_string(), json!("edit"));
                 params.insert("bot".to_string(), json!(bot_id.clone()));
                 let edits = params.len() > 2;
@@ -132,6 +140,12 @@ impl GhostexGpuiApp {
                     if let Some(voice) = voice {
                         let set = json!({ "op": "voiceSet", "bot": bot_id, "voice": voice });
                         saved = gx_rpc(remote.clone(), "/api/gbots", set)
+                            .await
+                            .map(|_| ())
+                            .map_err(|error| error.message);
+                    }
+                    if let (true, Some(face)) = (saved.is_ok(), face) {
+                        saved = gx_rpc(remote.clone(), "/api/gbots", face)
                             .await
                             .map(|_| ())
                             .map_err(|error| error.message);
@@ -206,6 +220,22 @@ impl GhostexGpuiApp {
             }
             GbotSettingsModalCommand::Reveal { path } => {
                 app.reveal_gbot_memory_file(remote.is_some(), &path, cx)
+            }
+            GbotSettingsModalCommand::ChoosePicture { reply } => choose_gbot_picture(reply, cx),
+            GbotSettingsModalCommand::SharedMemory { text, reply } => {
+                let params = match text {
+                    Some(text) => json!({ "op": "prefsSet", "text": text }),
+                    None => json!({ "op": "prefsShow" }),
+                };
+                let remote = remote.clone();
+                cx.spawn(async move |_this, cx| {
+                    let result = gx_rpc(remote, "/api/gbots", params)
+                        .await
+                        .map(|answer| answer["preferences"].clone())
+                        .map_err(|error| error.message);
+                    let _ = cx.update(|cx| reply.finish(result, cx));
+                })
+                .detach();
             }
             GbotSettingsModalCommand::OpenRemoteSettings => {
                 app.open_gbot_remote_settings(remote.is_some(), cx)
@@ -483,4 +513,78 @@ fn run_gbot_api_op(
         let _ = cx.update(|cx| reply.finish(result, cx));
     })
     .detach();
+}
+
+/// The longest side a GBot's picture is shrunk to; the sidebar draws it at 36px.
+const GBOT_PICTURE_SIDE: u32 = 96;
+
+/// Choose Picture… for a GBot's face: a file panel, then the picture cropped square, shrunk and
+/// sent back as a JPEG data URL small enough for gxserver (server/src/gbots/look.rs). The web
+/// build has no file panel, so it says where to do it.
+fn choose_gbot_picture(
+    reply: crate::app::window::gbot_settings_modal::GbotPictureReply,
+    cx: &mut gpui::Context<GhostexGpuiApp>,
+) {
+    #[cfg(ghostex_web)]
+    {
+        reply.finish(
+            Err("Choose a picture in the Ghostex app on your computer.".to_string()),
+            cx,
+        );
+    }
+    #[cfg(not(ghostex_web))]
+    {
+        let receiver = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Choose Picture".into()),
+        });
+        cx.spawn(async move |_this, cx| {
+            let path = match receiver.await {
+                Ok(Ok(Some(paths))) => paths.into_iter().next(),
+                _ => None,
+            };
+            let result = match path {
+                None => Ok(None),
+                Some(path) => {
+                    cx.background_executor()
+                        .spawn(async move { gbot_picture_data_url(&path).map(Some) })
+                        .await
+                }
+            };
+            let _ = cx.update(|cx| reply.finish(result, cx));
+        })
+        .detach();
+    }
+}
+
+#[cfg(not(ghostex_web))]
+fn gbot_picture_data_url(path: &std::path::Path) -> Result<String, String> {
+    use base64::Engine as _;
+    let picture = image::open(path).map_err(|_| {
+        "Ghostex couldn't read that picture. Pick a PNG, JPEG or WebP file.".to_string()
+    })?;
+    let side = picture.width().min(picture.height());
+    let square = picture.crop_imm(
+        (picture.width() - side) / 2,
+        (picture.height() - side) / 2,
+        side,
+        side,
+    );
+    let small = square
+        .resize_exact(
+            GBOT_PICTURE_SIDE,
+            GBOT_PICTURE_SIDE,
+            image::imageops::FilterType::Lanczos3,
+        )
+        .to_rgb8();
+    let mut bytes = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 85)
+        .encode_image(&small)
+        .map_err(|error| format!("Ghostex couldn't shrink that picture: {error}"))?;
+    Ok(format!(
+        "data:image/jpeg;base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    ))
 }

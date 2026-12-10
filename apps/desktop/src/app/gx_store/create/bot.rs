@@ -186,9 +186,13 @@ impl GhostexGpuiApp {
 }
 
 impl GhostexGpuiApp {
-    /// Makes a GBot (`/api/gbots` op `create`). Its row arrives under Chief of Staff through the
+    /// Makes a GBot (`/api/gbots` op `create`). Its row arrives in the GBots space through the
     /// presentation like any added project. The New GBot dialog closes once gxserver made it; a
     /// refusal shows in the dialog with gxserver's sentence (a toast only when the dialog is gone).
+    /// `greet` opens the bot's main chat with a hello as its first message, and the sidebar turns
+    /// to the GBots space with that chat open (CDXC:GBots 2026-12-10 DECISION in
+    /// packages/gx-core/src/sidebar_view/gbots.rs: "when i start a new bot it should send me a
+    /// message").
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn gx_store_create_gbot(
         &mut self,
@@ -206,6 +210,7 @@ impl GhostexGpuiApp {
             "title": title,
             "soul": instructions,
             "agentId": agent,
+            "greet": true,
         });
         // A preset fills the look, description and starter notes (server/src/gbots/team_file/).
         if let Some(preset) = preset {
@@ -240,7 +245,23 @@ impl GhostexGpuiApp {
                 };
             }
             let _ = this.update(cx, |this, cx| match created {
-                Ok(_) => {
+                Ok(answer) => {
+                    let chat = &answer["chat"];
+                    if let (Some(project_id), Some(session_id)) =
+                        (chat["projectId"].as_str(), chat["sessionId"].as_str())
+                    {
+                        this.dispatch_native_sidebar_ui(
+                            json!({"type": "setSidebarMode", "mode": "gbots"}),
+                            cx,
+                        );
+                        this.gx_store_focus_created_session(
+                            project_id,
+                            session_id,
+                            false,
+                            Some("chat"),
+                            cx,
+                        );
+                    }
                     if reply.finish(Ok(()), cx) {
                         this.release_native_app_modal_window(
                             crate::app::model::GpuiAppModalKind::NewGbot,
