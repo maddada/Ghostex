@@ -871,12 +871,15 @@ pub(crate) fn add_question_item(
 }
 
 /// Optional additive fields for auto-posted status cards (Q1088 availability badge, Q1089
-/// collapsed Details Markdown and single footer action link).
+/// collapsed Details Markdown and single footer action link, Q1091-Q1092 pre-seen Recent logging).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct StatusNoteExtras {
     pub(crate) availability: String,
     pub(crate) details: String,
     pub(crate) action: Option<store::StatusAction>,
+    /// When true, records the status already marked seen so it appears dimmed in Inbox > Recent
+    /// with zero unread Finished card and no Seen click required (Q1091-Q1092).
+    pub(crate) pre_seen: bool,
 }
 
 /// Posts a silent to-do style status note (`S<n>`) directly into `session`'s Inbox Statuses
@@ -963,15 +966,13 @@ pub(crate) fn add_auto_status_note_with_extras(
     {
         return None;
     }
-    let note = record
-        .add_status_with_kind(
-            &clipped_title,
-            &clean_detail,
-            thread,
-            &crate::coordinators::now_iso(),
-            kind,
-        )
-        .ok()?;
+    let now = crate::coordinators::now_iso();
+    let note = if extras.pre_seen {
+        record.add_seen_status_with_kind(&clipped_title, &clean_detail, thread, &now, kind)
+    } else {
+        record.add_status_with_kind(&clipped_title, &clean_detail, thread, &now, kind)
+    }
+    .ok()?;
     if let Some(added) = record
         .statuses
         .iter_mut()

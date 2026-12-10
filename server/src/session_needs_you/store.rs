@@ -265,6 +265,31 @@ impl NeedsYouRecord {
         at: &str,
         kind: &str,
     ) -> Result<StatusNote, DomainStateError> {
+        self.add_status_inner(title, detail, thread, at, kind, false)
+    }
+
+    /// Adds a status already marked seen at `at` (logged straight into Inbox > Recent without
+    /// creating an unread Finished card, Q1091-Q1092). Never counts against `MAX_UNSEEN_STATUSES`.
+    pub(crate) fn add_seen_status_with_kind(
+        &mut self,
+        title: &str,
+        detail: &str,
+        thread: &str,
+        at: &str,
+        kind: &str,
+    ) -> Result<StatusNote, DomainStateError> {
+        self.add_status_inner(title, detail, thread, at, kind, true)
+    }
+
+    fn add_status_inner(
+        &mut self,
+        title: &str,
+        detail: &str,
+        thread: &str,
+        at: &str,
+        kind: &str,
+        pre_seen: bool,
+    ) -> Result<StatusNote, DomainStateError> {
         let title = title.trim();
         if title.is_empty() {
             return Err(DomainStateError::bad_request(
@@ -287,15 +312,17 @@ impl NeedsYouRecord {
                 "Keep --detail under {MAX_STATUS_DETAIL_CHARS} characters. A longer report belongs on a Live page (`ghostex visual guide`)."
             )));
         }
-        let unseen = self
-            .statuses
-            .iter()
-            .filter(|note| note.seen_at.is_empty())
-            .count();
-        if unseen >= MAX_UNSEEN_STATUSES {
-            return Err(DomainStateError::bad_request(format!(
-                "This session already has {MAX_UNSEEN_STATUSES} unseen statuses. Wait for the user to read them."
-            )));
+        if !pre_seen {
+            let unseen = self
+                .statuses
+                .iter()
+                .filter(|note| note.seen_at.is_empty())
+                .count();
+            if unseen >= MAX_UNSEEN_STATUSES {
+                return Err(DomainStateError::bad_request(format!(
+                    "This session already has {MAX_UNSEEN_STATUSES} unseen statuses. Wait for the user to read them."
+                )));
+            }
         }
         self.status_last += 1;
         let note = StatusNote {
@@ -304,12 +331,36 @@ impl NeedsYouRecord {
             detail: detail.to_string(),
             sent_at: at.to_string(),
             thread: thread.trim().to_string(),
-            seen_at: String::new(),
+            seen_at: if pre_seen {
+                at.to_string()
+            } else {
+                String::new()
+            },
             kind: kind.trim().to_string(),
             ..StatusNote::default()
         };
         self.statuses.push(note.clone());
+        if pre_seen {
+            self.prune_seen_statuses();
+        }
         Ok(note)
+    }
+
+    fn prune_seen_statuses(&mut self) {
+        // The seen ones beyond what Recent keeps go, oldest first.
+        let seen = self
+            .statuses
+            .iter()
+            .filter(|note| !note.seen_at.is_empty())
+            .count();
+        let mut extra = seen.saturating_sub(SEEN_STATUSES_KEEP);
+        self.statuses.retain(|note| {
+            if extra > 0 && !note.seen_at.is_empty() {
+                extra -= 1;
+                return false;
+            }
+            true
+        });
     }
 
     /// Marks status `id` seen at `at` (`Some`) or unseen again (`None`, the Inbox's Undo). Returns
@@ -327,20 +378,7 @@ impl NeedsYouRecord {
             return false;
         }
         note.seen_at = now;
-        // The seen ones beyond what Recent keeps go, oldest first.
-        let seen = self
-            .statuses
-            .iter()
-            .filter(|note| !note.seen_at.is_empty())
-            .count();
-        let mut extra = seen.saturating_sub(SEEN_STATUSES_KEEP);
-        self.statuses.retain(|note| {
-            if extra > 0 && !note.seen_at.is_empty() {
-                extra -= 1;
-                return false;
-            }
-            true
-        });
+        self.prune_seen_statuses();
         true
     }
 

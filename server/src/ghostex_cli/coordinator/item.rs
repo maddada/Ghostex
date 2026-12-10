@@ -178,7 +178,6 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
         ("title", "title"),
         ("headline", "headline"),
         ("note", "note"),
-        ("status", "status"),
         ("until", "until"),
         ("every", "every"),
         ("steps", "steps"),
@@ -191,6 +190,15 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
     ] {
         if let Some(value) = flag_text(&parsed.flags, flag) {
             params.insert(key.into(), json!(value));
+        }
+    }
+    // `--status` is a string work-item status on `item edit` (`--status parked`), while on
+    // `item done` it is a boolean switch opting a `--landed none` finish into an unread Finished
+    // card (Q1091/Q1093). Keep it out of `params["status"]` for `done` so `switch()` can recover
+    // any positional summary that followed `--status`.
+    if verb != "done" {
+        if let Some(value) = flag_text(&parsed.flags, "status") {
+            params.insert("status".into(), json!(value));
         }
     }
     if parsed.flags.truthy("untested") {
@@ -626,8 +634,17 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
                         params.insert("wake".into(), json!(true));
                     }
                     let no_status = switch(parsed, "noStatus", &mut words);
+                    let post_status = switch(parsed, "status", &mut words);
+                    if no_status && post_status {
+                        return Err(usage_error(
+                            "Pass either --status or --no-status, not both.",
+                        ));
+                    }
                     if no_status {
                         params.insert("noStatus".into(), json!(true));
+                    }
+                    if post_status {
+                        params.insert("postStatus".into(), json!(true));
                     }
                     let no_page = switch(parsed, "noPage", &mut words);
                     if no_page {

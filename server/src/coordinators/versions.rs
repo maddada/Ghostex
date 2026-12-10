@@ -164,6 +164,11 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         instructions: "1caf94eb218983ae",
         changes: "- **Readable Done cards (`item done`):** Done status cards now show a plain 2-6 word outcome headline (no `Done:` prefix or task-instruction titles like `Review PR #...`), 1-2 plain user sentences saying what changed and where to see UI changes, a plain availability label (`Ready after next rebuild`, `Live in your app now`, `Shipped in <release>`, `Live on your phone`), one footer action link (such as `Open PR #1532`), and a collapsed **Details** section holding links, work IDs, and internal bookkeeping. Pass `--headline \"<outcome>\"` when the item title is a task instruction and `--note \"<bookkeeping>\"` for `Q#`/`W#`/`R#`/commit hashes; `item done` refuses raw internal refs or task-instruction titles in user-facing text.",
     },
+    CoordinatorRelease {
+        version: "2.21",
+        instructions: "620ac7065110733e",
+        changes: "- **Quiet non-code finishes (`--landed none` -> Recent) & no chat echoes:** `item done` now auto-posts an unread card under **Finished** only for landed code or builds (`--landed main|app|release|phone`). Coordination, triage, answered-page wrap-ups, and other `--landed none` finishes log quietly straight into **Inbox > Recent** (already seen, zero unread badge, no Seen click) unless you explicitly pass `--status` for a genuine unseen background finding; even `--status` stays quiet in Recent when the user just answered that item's Live page or ask (within 30 min). Also never post a chat reply just to echo what the user just clicked or answered when **In progress** already shows it.",
+    },
 ];
 
 /// A `major.minor` coordinator version.

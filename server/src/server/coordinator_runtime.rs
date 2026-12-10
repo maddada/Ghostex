@@ -3833,21 +3833,39 @@ pub(crate) fn handle_coordinator_http(
                 .map(str::trim)
                 .unwrap_or_default();
             let item_ref = output.result["ref"].as_str().unwrap_or_default();
-            let links: Vec<String> = output
-                .result
-                .get("links")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(ToOwned::to_owned)
-                .collect();
+            let links = result_link_urls(&output.result);
             let card = crate::coordinators::build_done_card(
                 headline, summary, note, landed, release, item_ref, &links,
             );
             let thread_label = output.result["threadTitle"].as_str().unwrap_or_default();
+            // CDXC:Coordinators 2026-12-10 DECISION:
+            // User, of a "Done: Triage GitHub issues and PRs" card sent right after they answered
+            // the Triage page themselves: "man this status you sent me is very bad because I 100%
+            // know that this happened man. I just did it I mean. so why are you telling me this?"
+            // On "When should a Done card show up?" (Q1091-Q1093) they picked:
+            // - Q1091 `landed-only-default`: auto-post an unread Finished card only for landed
+            //   code/builds (`main|app|release|phone`); `--landed none` skips the unread card by
+            //   default unless opted in with `--status`.
+            // - Q1092 `recent-dimmed`: skipped `--landed none` finishes go quietly straight into
+            //   Inbox > Recent as already-seen (zero unread badge, zero Seen click).
+            // - Q1093 `server-rule-default`, `skip-recent-user-answer`, `no-chat-echo`,
+            //   `keep-opt-in-flag`: enforced in gxserver; even `--status` stays quiet (Recent)
+            //   when `--landed none` closes an item whose Live page or ask the user just answered
+            //   (within 30 min).
+            let is_landed_none = landed.is_empty() || landed.eq_ignore_ascii_case("none");
+            let explicit_status = params.get("postStatus").and_then(Value::as_bool) == Some(true);
+            let recently_answered = is_landed_none
+                && item_recently_answered_by_user(
+                    state,
+                    db,
+                    worker_scoped,
+                    &caller_key,
+                    &coord_pid,
+                    &coord_sid,
+                    summary,
+                    &output.result,
+                );
+            let pre_seen = is_landed_none && (!explicit_status || recently_answered);
             if !coord_pid.is_empty()
                 && !coord_sid.is_empty()
                 && crate::coordinators::is_coordinator_v2(
@@ -3870,10 +3888,15 @@ pub(crate) fn handle_coordinator_http(
                         availability: card.availability,
                         details: card.details,
                         action: card.action,
+                        pre_seen,
                     },
                 ) {
                     if let Some(obj) = output.result.as_object_mut() {
                         obj.insert("statusId".to_string(), json!(status_id));
+                        obj.insert(
+                            "statusDelivery".to_string(),
+                            json!(if pre_seen { "recent" } else { "status" }),
+                        );
                     }
                 }
             }
@@ -3978,15 +4001,8 @@ fn should_skip_done_status_for_live_page(
             push_unique(id);
         }
     }
-    if let Some(links) = result.get("links").and_then(Value::as_array) {
-        for link in links.iter().filter_map(Value::as_str) {
-            for id in coordinators::extract_visual_page_ids(link) {
-                push_unique(id);
-            }
-        }
-    }
-    if let Some(link) = result.get("link").and_then(Value::as_str) {
-        for id in coordinators::extract_visual_page_ids(link) {
+    for link in result_link_urls(result) {
+        for id in coordinators::extract_visual_page_ids(&link) {
             push_unique(id);
         }
     }
@@ -4059,16 +4075,11 @@ fn item_has_status_page(
             .is_some_and(|page| page.tags.is_empty() && !page.retired)
     };
     let mut named: Vec<String> = Vec::new();
-    for link in result
-        .get("links")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .chain(result.get("link").and_then(Value::as_str))
-        .chain(result.get("now").and_then(Value::as_str))
-    {
-        named.extend(coordinators::extract_visual_page_ids(link));
+    for link in result_link_urls(result) {
+        named.extend(coordinators::extract_visual_page_ids(&link));
+    }
+    if let Some(now_text) = result.get("now").and_then(Value::as_str) {
+        named.extend(coordinators::extract_visual_page_ids(now_text));
     }
     if named.iter().any(|id| is_report(id)) {
         return true;
@@ -4117,6 +4128,156 @@ fn item_has_status_page(
                     coordinators::from_thread_matches(page.from_thread.as_ref(), pid, sid)
                 })
         })
+    })
+}
+
+/// Extracts normalized URLs from a work-item payload's `links` array (rendered as `{url, ...}`
+/// objects or plain strings) and legacy single `link` field, deduplicated in order.
+fn result_link_urls(result: &Value) -> Vec<String> {
+    let mut urls = Vec::new();
+    let mut push = |raw: &str| {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() && !urls.iter().any(|existing| existing == trimmed) {
+            urls.push(trimmed.to_string());
+        }
+    };
+    if let Some(entries) = result.get("links").and_then(Value::as_array) {
+        for entry in entries {
+            if let Some(url) = entry
+                .as_str()
+                .or_else(|| entry.get("url").and_then(Value::as_str))
+            {
+                push(url);
+            }
+        }
+    }
+    if let Some(url) = result.get("link").and_then(Value::as_str) {
+        push(url);
+    }
+    urls
+}
+
+/// Window in which a user's own answer on a work item's ask or Live page suppresses an unread
+/// `--landed none --status` echo card (Q1093 `skip-recent-user-answer`).
+const RECENT_USER_ANSWER_WINDOW_MS: i64 = 30 * 60 * 1_000;
+
+/// Whether the user recently answered a question ask or Live page belonging to this work item
+/// (within [`RECENT_USER_ANSWER_WINDOW_MS`]), so finishing the item with `--landed none` logs
+/// quietly to Recent even when `--status` is passed.
+#[allow(clippy::too_many_arguments)]
+fn item_recently_answered_by_user(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    worker_scoped: bool,
+    caller_key: &(String, String),
+    coord_pid: &str,
+    coord_sid: &str,
+    summary: &str,
+    result: &Value,
+) -> bool {
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let cutoff_ms = now_ms.saturating_sub(RECENT_USER_ANSWER_WINDOW_MS);
+    let is_recent_rfc3339 = |raw: &str| {
+        chrono::DateTime::parse_from_rfc3339(raw)
+            .ok()
+            .is_some_and(|at| at.timestamp_millis() >= cutoff_ms)
+    };
+    // 1. A work-item ask answered by the user (not withdrawn) within the recent window.
+    if let Some(asks) = result.get("asks").and_then(Value::as_array) {
+        let answered_recently = asks.iter().any(|ask| {
+            ask.get("withdrawn").and_then(Value::as_bool) != Some(true)
+                && ask
+                    .get("answered")
+                    .and_then(Value::as_str)
+                    .is_some_and(|ans| !ans.trim().is_empty())
+                && ask
+                    .get("settledAt")
+                    .and_then(Value::as_str)
+                    .is_some_and(is_recent_rfc3339)
+        });
+        if answered_recently {
+            return true;
+        }
+    }
+    // 2. An `answer` event recorded in the item's history within the recent window.
+    if let Some(history) = result.get("history").and_then(Value::as_array) {
+        let answered_in_history = history.iter().any(|ev| {
+            ev.get("kind").and_then(Value::as_str) == Some("answer")
+                && ev
+                    .get("at")
+                    .and_then(Value::as_str)
+                    .is_some_and(is_recent_rfc3339)
+        });
+        if answered_in_history {
+            return true;
+        }
+    }
+    // 3. A question Live page linked to the item or published by its thread(s) that the user
+    //    answered within the recent window.
+    if coord_pid.is_empty() || coord_sid.is_empty() {
+        return false;
+    }
+    let mut candidate_ids: Vec<String> = Vec::new();
+    let mut push_unique = |id: String| {
+        if !candidate_ids.iter().any(|existing| existing == &id) {
+            candidate_ids.push(id);
+        }
+    };
+    for link in result_link_urls(result) {
+        for id in coordinators::extract_visual_page_ids(&link) {
+            push_unique(id);
+        }
+    }
+    for id in coordinators::extract_visual_page_ids(summary) {
+        push_unique(id);
+    }
+    let mut threads: Vec<(String, String)> = Vec::new();
+    if worker_scoped {
+        threads.push(caller_key.clone());
+    }
+    for thread in result
+        .get("threads")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let pid = thread["projectId"].as_str().unwrap_or_default();
+        let sid = thread["sessionId"].as_str().unwrap_or_default();
+        if !pid.is_empty() && !sid.is_empty() {
+            threads.push((pid.to_string(), sid.to_string()));
+        }
+    }
+    if !threads.is_empty() {
+        let floor_ms = result
+            .get("createdAt")
+            .and_then(Value::as_str)
+            .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+            .map(|at| at.timestamp_millis())
+            .unwrap_or(cutoff_ms);
+        let published =
+            crate::session_chat_open_questions::read_published_page_ids(db, coord_pid, coord_sid);
+        for id in published.into_iter().rev().take(40) {
+            let Some(page) = crate::visual_pages::published_page_summary(
+                &state.paths.root_dir,
+                &id,
+                coord_pid,
+                coord_sid,
+            ) else {
+                continue;
+            };
+            if !page.retired
+                && page.created_ms.is_some_and(|created| created >= floor_ms)
+                && threads.iter().any(|(pid, sid)| {
+                    coordinators::from_thread_matches(page.from_thread.as_ref(), pid, sid)
+                })
+            {
+                push_unique(id);
+            }
+        }
+    }
+    candidate_ids.iter().any(|id| {
+        crate::visual_pages::page_answered_at_ms(&state.paths.root_dir, id)
+            .is_some_and(|answered_ms| answered_ms >= cutoff_ms)
     })
 }
 
