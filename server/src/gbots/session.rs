@@ -538,7 +538,8 @@ pub(crate) fn create_bot_chat_with(
     // nobody started. Its playbook comes from `ghostex gbots guide`.
     crate::session_chat_opencode::queue_start_model(db, &project, &session);
     let family = crate::agents::session_agent_family_id(&project, &session).or(family);
-    let first = first_message(bot, family.as_deref(), task);
+    let recalled = task.map(|task| super::memory::with_recall(&state.paths, bot, task, task));
+    let first = first_message(bot, family.as_deref(), recalled.as_deref());
     // On an agent Ghostex can't watch, the first message waits for the user's Start
     // (CDXC:GBots 2026-11-30 in user_start.rs).
     if super::chat_waits_for_user_start(&session) {

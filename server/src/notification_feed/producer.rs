@@ -49,6 +49,8 @@ pub(crate) fn observe_agent_activity_result(
     // A GBot's chat that finished a turn adds a line to the bot's daily log.
     if let Some(session) = result.get("session") {
         crate::gbots::observe_gbot_activity(&state.paths, previous, next, activity, session);
+        // ...and, once it stays quiet, a reflection that saves what it learned (gbots/memory/reflect.rs).
+        crate::gbots::observe_gbot_reflection(state, previous, next, activity, session);
         // Automations with an event trigger (server/src/automations/events.rs).
         crate::automations::observe_session_activity(
             previous,

@@ -181,6 +181,28 @@ impl GpuiGbotSettingsModalWindow {
         );
     }
 
+    fn toggle_auto_memory(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(on) = self.memory.view.as_ref().and_then(|view| view.auto_memory) else {
+            return;
+        };
+        if self.memory.busy {
+            return;
+        }
+        self.memory.busy = true;
+        self.memory.error = None;
+        self.pending_memory_op = Some(MemoryOpTag::Read);
+        cx.notify();
+        let reply = self.memory_reply(window, cx);
+        (self.host)(
+            GbotSettingsModalCommand::MemoryAuto {
+                bot_id: self.original.bot_id.clone(),
+                on: !on,
+                reply,
+            },
+            cx,
+        );
+    }
+
     fn reveal(&mut self, path: String, cx: &mut Context<Self>) {
         (self.host)(GbotSettingsModalCommand::Reveal { path }, cx);
     }
@@ -237,6 +259,9 @@ impl GpuiGbotSettingsModalWindow {
             Some(view) => {
                 column = column
                     .child(self.render_loads(view))
+                    .when_some(self.render_auto_memory(view, cx), |this, auto| {
+                        this.child(auto)
+                    })
                     .child(self.render_memory_file(view, window, cx))
                     .child(self.render_topics(view, cx))
                     .child(self.render_log(view))
@@ -377,6 +402,58 @@ impl GpuiGbotSettingsModalWindow {
                 row(&p, "Team", read_only(&p, team)),
             ],
         )
+    }
+
+    /// The "Saves memory on its own" switch (server/src/gbots/memory/reflect.rs, recall.rs).
+    fn render_auto_memory(
+        &self,
+        view: &GbotMemoryView,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let on = view.auto_memory?;
+        let p = self.palette;
+        let kit = self.kit;
+        let busy = self.memory.busy;
+        let label = "Saves memory on its own";
+        let switch_row = h_flex()
+            .id("gbot-memory-auto")
+            .role(gpui::Role::Switch)
+            .aria_toggled(a11y_toggled(on))
+            .aria_label(label)
+            .w_full()
+            .switch_row_press(
+                switch_row_wash(p.foreground),
+                busy,
+                bind_press(cx, |this: &mut Self, window, cx| {
+                    this.toggle_auto_memory(window, cx)
+                }),
+            )
+            .child(row(&p, label, modal_switch(&kit, on, busy)));
+        let note = if on {
+            "A few minutes after it finishes some work, it reads the conversation and keeps up to three notes worth remembering, marked (auto) under Changes. When work reaches it, it's told which older notes may matter. Uses your Quick tasks model (Settings > Agents)."
+        } else {
+            "It keeps only the notes it, you or Ghostex AI save."
+        };
+        Some(section(
+            &p,
+            "Remembering",
+            vec![
+                v_flex()
+                    .w_full()
+                    .child(switch_row)
+                    .child(
+                        div()
+                            .px(px(20.0))
+                            .pb(px(12.0))
+                            .mt(px(-6.0))
+                            .text_size(px(12.5))
+                            .line_height(px(17.5))
+                            .text_color(hsla(p.muted))
+                            .child(note),
+                    )
+                    .into_any_element(),
+            ],
+        ))
     }
 
     fn memory_error_line(&self, cx: &mut Context<Self>) -> AnyElement {

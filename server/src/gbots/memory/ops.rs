@@ -28,6 +28,7 @@ use super::topics::{self, ARCHIVE_STEM};
 use crate::domain::{DomainRepository, DomainStateError};
 use crate::gbots::folder::{bot_folder, MEMORY_FILE};
 use crate::gbots::record::{bot_summary, list_bots, require_bot, Bot};
+use crate::paths::GxserverPaths;
 use crate::server::AppState;
 
 /// Who asks, as memory's rules see it.
@@ -155,7 +156,7 @@ pub(crate) fn run(
                 "journal": journal::summaries(&folder, &entries, &bot.name, 100),
             }));
         }
-        "memoryAdd" => add(state, db, &bot, &folder, by, params)?,
+        "memoryAdd" => add(&state.paths, db, &bot, &folder, by, params)?,
         "memoryForget" => forget(state, db, &bot, &folder, by, params)?,
         "memoryEdit" => edit(state, db, &bot, &folder, by, params)?,
         "memoryUndo" => undo(state, db, &bot, &folder, by, params)?,
@@ -338,8 +339,8 @@ fn redacted_note(count: usize) -> Option<String> {
     })
 }
 
-fn add(
-    state: &AppState,
+pub(super) fn add(
+    paths: &GxserverPaths,
     db: &Connection,
     bot: &Bot,
     folder: &Path,
@@ -428,7 +429,7 @@ fn add(
         Some(stem) => format!("Added a note to {stem}"),
         None => "Added a note".to_string(),
     };
-    let entry = commit(&state.paths, db, bot, by, &what, changes, None)?;
+    let entry = commit(paths, db, bot, by, &what, changes, None)?;
     Ok(json!({
         "bot": bot_summary(bot),
         "added": true,
@@ -661,7 +662,7 @@ pub(crate) fn coordinator_remember(
     let folder = bot_folder(&state.paths, &bot.bot_id);
     let mut add_params = Map::new();
     add_params.insert("text".into(), json!(note));
-    let added = add(state, db, &bot, &folder, "self", &add_params)?;
+    let added = add(&state.paths, db, &bot, &folder, "self", &add_params)?;
     Ok(Some(
         json!({ "gbotsMemory": added, "coordinator": { "memory": [] } }),
     ))

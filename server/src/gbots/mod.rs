@@ -104,6 +104,7 @@ pub(crate) use folder::gbots_dir as gbots_folder;
 pub(crate) use markers::keep_gbot_marks;
 pub(crate) use memory::{
     coordinator_remember as gbot_coordinator_remember, observe_activity as observe_gbot_activity,
+    observe_reflection as observe_gbot_reflection,
 };
 pub(crate) use presentation::{
     insert_gbots_project_presentation, insert_gbots_session_presentation,

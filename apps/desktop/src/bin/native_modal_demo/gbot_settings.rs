@@ -86,6 +86,11 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
             GbotSettingsModalCommand::MemoryUndo { reply, .. } => {
                 reply.finish(Ok(memory_fixture("memory")), cx)
             }
+            GbotSettingsModalCommand::MemoryAuto { on, reply, .. } => {
+                eprintln!("auto memory {on}");
+                let state = if on { "memory" } else { "memory-auto-off" };
+                reply.finish(Ok(memory_fixture(state)), cx)
+            }
             GbotSettingsModalCommand::Routines { op, reply, .. } => {
                 if let Some(op) = op {
                     eprintln!("routine {op}");
@@ -286,8 +291,10 @@ fn memory_fixture(state: &str) -> serde_json::Value {
             { "date": "2026-11-08", "lines": ["17:30 · Flight options for March · Started a fare table in files/fares.md."] },
         ],
         "today": "2026-11-09",
+        "bot": { "autoMemory": state != "memory-auto-off" },
         "journal": [
-            { "id": "m6", "at": "2026-11-09T13:05:00Z", "byLabel": "Researcher", "what": "Added a note", "undoable": true },
+            { "id": "m7", "at": "2026-11-09T14:20:00Z", "byLabel": "Researcher (auto)", "what": "Added a note", "undoable": true },
+            { "id": "m6", "at": "2026-11-09T13:05:00Z", "byLabel": "Researcher", "what": "Added a note" },
             { "id": "m5", "at": "2026-11-09T09:40:00Z", "byLabel": "You", "what": "Edited MEMORY.md" },
             { "id": "m4", "at": "2026-11-08T16:31:00Z", "byLabel": "Ghostex AI", "what": "Added a note to lisbon" },
             { "id": "m3", "at": "2026-11-08T10:02:00Z", "byLabel": "Researcher", "what": "Forgot a note", "undone": true },

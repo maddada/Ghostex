@@ -207,6 +207,8 @@ pub(crate) fn by_label(by: &str, bot_name: &str) -> String {
         "user" => "You".to_string(),
         "chief" => "Ghostex AI".to_string(),
         "self" => bot_name.to_string(),
+        // Saved by the reflection after work (reflect.rs).
+        "auto" => format!("{bot_name} (auto)"),
         _ => "Another agent".to_string(),
     }
 }

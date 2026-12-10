@@ -7098,6 +7098,17 @@ you turn them back on.
   the newest change. On the phone the tab is read-only with Undo. From a
   terminal: `ghostex gbots memory show|add|forget|edit|undo|journal|topics|topic|log
   --bot <bot>`. Keys and passwords in a note are replaced with «redacted».
+- **Saves memory on its own**: you don't have to tell a GBot to remember. A few
+  minutes after it finishes some work (and nobody has written to it since),
+  Ghostex reads the conversation with your Quick tasks model (Settings >
+  Agents) and keeps up to three notes worth remembering: your preferences,
+  decisions and open loops. They show under Changes in the Memory tab marked
+  "(auto)", and Undo or `memory forget` removes one. When work reaches a GBot
+  (a task handed to it, a routine run, a new chat with a task), its message
+  ends with a line naming the topic notes and archived notes that match it.
+  Turn both off per GBot with the Saves memory on its own switch at the top of
+  its Memory tab (on the phone too) or `ghostex gbots edit <bot> --auto-memory
+  off`; with the Quick tasks model off, nothing is saved on its own.
 - **Preferences every GBot reads**: the shared memory, at the bottom of any
   GBot's Memory tab under Shared by all GBots (Edit, then Save), or `ghostex
   gbots prefs set --text "<how you like things>"` (you and Ghostex AI only), puts

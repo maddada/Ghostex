@@ -65,6 +65,7 @@ pub(crate) fn start_routine_run(
 ) -> Result<(String, String), DomainStateError> {
     let bot = require_bot(db, bot_id)?;
     let task = format!("Your routine \"{name}\" is due. {prompt}");
+    let task = super::memory::with_recall(&state.paths, &bot, prompt, &task);
     let (continuity, standing) = crate::automations::routine_continuity(db, automation_id);
     if continuity == "standing" {
         if let Some((project_id, session_id)) =

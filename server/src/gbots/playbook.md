@@ -100,6 +100,14 @@ ghostex gbots memory forget "weekly report"
   and passwords in a note are replaced with «redacted» before it is written.
 - When a queued line says your memory or instructions changed, run
   `ghostex gbots brief` again before you go on.
+- Unless the user turned it off, Ghostex also saves on its own: a few minutes
+  after you finish a piece of work it reads the conversation and adds up to
+  three notes (preferences, decisions, open loops) marked "(auto)" in the
+  journal. Still save anything the user asks you to remember yourself, and
+  `forget` an auto note that is wrong.
+- When work is handed to you, a line starting "From your memory, may matter
+  here:" names the topics and archived notes that match it. Read them before
+  you start.
 
 ## Your team and who directs you
 

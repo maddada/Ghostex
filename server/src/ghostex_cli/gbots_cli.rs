@@ -21,7 +21,10 @@ USAGE
                        [--soul-file <file> | --soul <text>] [--agent <id>] [--model <m>]
                        [--effort <e>] [--icon <icon>] [--color <colour>]
                        [--department <department> [--lead]] [--json]
-  ghostex gbots edit <bot> [any create flag]     Change a GBot (new chats pick it up)
+  ghostex gbots edit <bot> [any create flag] [--auto-memory on|off]
+                                                 Change a GBot (new chats pick it up);
+                                                 --auto-memory turns its memory reflection and
+                                                 recall on or off
   ghostex gbots remove <bot>                     Close its chats, remove it, folder to the Trash
   ghostex gbots chats <bot> [--json]             Its open chats and who opened them
   ghostex gbots desk [<bot>] [--json]            Its desk: what it is doing, next run, routines,
@@ -101,6 +104,7 @@ fn bot_fields(flags: &Flags, params: &mut Map<String, Value>) -> CliResult<()> {
         ("color", "color"),
         ("colour", "color"),
         ("approval", "approval"),
+        ("autoMemory", "autoMemory"),
     ] {
         if let Some(value) = flags.string_value(flag) {
             params.insert(key.to_string(), json!(value));
@@ -375,6 +379,9 @@ fn print_answer(verb: &str, answer: &Value) {
                 if !value.trim().is_empty() {
                     println!("{label}: {value}");
                 }
+            }
+            if let Some(on) = bot["autoMemory"].as_bool() {
+                println!("Auto memory: {}", if on { "on" } else { "off" });
             }
             if let Some(message) = bot["soulDriftMessage"].as_str() {
                 println!("\nNote: {message}");

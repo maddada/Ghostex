@@ -117,6 +117,12 @@ pub(crate) enum GbotSettingsModalCommand {
         change: String,
         reply: GbotMemoryReply,
     },
+    /// Turns the GBot's memory reflection and recall on or off (`edit` with `autoMemory`).
+    MemoryAuto {
+        bot_id: String,
+        on: bool,
+        reply: GbotMemoryReply,
+    },
     /// The Routines tab (routines.rs): `op` (none for a plain read), then `routines` as it is
     /// afterwards, or gxserver's refusal.
     Routines {

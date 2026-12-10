@@ -467,6 +467,7 @@ pub(super) fn ask(
     };
     let sender_block = message_sender(state, repository, &sender);
     let body = assignment_text(&assignment, sender_block.is_some());
+    let body = super::memory::with_recall(&state.paths, &bot, &task, &body);
     let message = match &sender_block {
         Some(from) => agent_message(from, &body),
         None => body,

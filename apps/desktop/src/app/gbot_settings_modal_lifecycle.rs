@@ -202,6 +202,13 @@ impl GhostexGpuiApp {
                 reply,
                 cx,
             ),
+            GbotSettingsModalCommand::MemoryAuto { bot_id, on, reply } => run_gbot_memory_op(
+                remote.clone(),
+                Some(json!({ "op": "edit", "bot": bot_id, "autoMemory": on })),
+                bot_id,
+                reply,
+                cx,
+            ),
             // The Routines tab: the op, then the routines as they are afterwards (routines.rs).
             GbotSettingsModalCommand::Routines { bot_id, op, reply } => {
                 run_gbot_routine_op(remote.clone(), op, bot_id, reply, cx)

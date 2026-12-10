@@ -206,7 +206,7 @@ pub(crate) fn update_bot(db: &Connection, bot: &Bot) -> Result<(), DomainStateEr
     db.execute(
         "UPDATE gbots_bots SET name = ?2, title = ?3, description = ?4, soul = ?5, icon = ?6, \
          color = ?7, agentId = ?8, model = ?9, effort = ?10, approval = ?11, projectId = ?12, \
-         pausedAt = ?13, updatedAt = ?14 WHERE botId = ?1",
+         pausedAt = ?13, updatedAt = ?14, memoryEnabled = ?15 WHERE botId = ?1",
         rusqlite::params![
             bot.bot_id,
             bot.name,
@@ -222,6 +222,7 @@ pub(crate) fn update_bot(db: &Connection, bot: &Bot) -> Result<(), DomainStateEr
             bot.project_id,
             bot.paused_at,
             bot.updated_at,
+            bot.memory_enabled as i64,
         ],
     )
     .map_err(sql)?;
@@ -303,6 +304,8 @@ pub(crate) struct BotFields {
     pub model: Option<Option<String>>,
     pub effort: Option<Option<String>>,
     pub approval: Option<String>,
+    /// `autoMemory`: memory reflection and recall on or off (memory/reflect.rs).
+    pub memory_enabled: Option<bool>,
 }
 
 impl BotFields {
@@ -328,6 +331,13 @@ impl BotFields {
             model: optional("model"),
             effort: optional("effort"),
             approval: text("approval"),
+            memory_enabled: params.get("autoMemory").and_then(|value| {
+                value.as_bool().or_else(|| match value.as_str()?.trim() {
+                    "on" | "true" | "yes" => Some(true),
+                    "off" | "false" | "no" => Some(false),
+                    _ => None,
+                })
+            }),
         }
     }
 
@@ -341,6 +351,9 @@ impl BotFields {
     /// Applies the fields to `bot`, checking every limit; the name's uniqueness is checked against
     /// `others` (every other bot).
     pub fn apply(self, bot: &mut Bot, others: &[Bot]) -> Result<(), DomainStateError> {
+        if let Some(enabled) = self.memory_enabled {
+            bot.memory_enabled = enabled;
+        }
         if let Some(name) = self.name {
             let name = name.trim().to_string();
             if let Some(problem) = name_problem(&name) {
@@ -457,6 +470,7 @@ pub(crate) fn bot_summary(bot: &Bot) -> Value {
         "computer": bot.computer,
         "projectId": bot.project_id,
         "paused": bot.paused_at.is_some(),
+        "autoMemory": bot.memory_enabled,
         "createdBy": bot.created_by,
         "createdAt": bot.created_at,
         "updatedAt": bot.updated_at,
