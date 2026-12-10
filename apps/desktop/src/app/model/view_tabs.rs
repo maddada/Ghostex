@@ -312,6 +312,8 @@ impl GpuiViewStripLayout {
 /// the live tab keeps rendering in the strip while it is dragged.
 pub(crate) struct ViewTabDragPreview {
     pub(crate) icon: &'static str,
+    /// An extension view's own manifest icon, drawn instead of `icon` (render/view_tab_strip.rs).
+    pub(crate) image: Option<std::sync::Arc<gpui::Image>>,
     pub(crate) label: String,
 }
 
@@ -327,8 +329,9 @@ impl Render for ViewTabDragPreview {
             .px(px(WORKAREA_VIEW_TAB_HORIZONTAL_PADDING))
             .text_size(px(12.5))
             .text_color(titlebar_active_text_color())
-            .child(crate::app::render::view_tab_strip::view_tab_icon(
+            .child(crate::app::render::view_tab_strip::view_tab_artwork(
                 self.icon,
+                self.image.clone(),
                 titlebar_icon_color(),
             ))
             .child(

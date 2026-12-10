@@ -262,6 +262,7 @@ impl GhostexGpuiApp {
             let _ = drag_app.update(cx, |app, _| app.session_popups.drag = Some(started));
             cx.new(|_| ViewTabDragPreview {
                 icon: icon_path,
+                image: None,
                 label: preview_label.clone(),
             })
         })

@@ -96,6 +96,7 @@ impl GhostexGpuiApp {
                 move |_dragged, _offset, _window, cx| {
                     cx.new(|_| ViewTabDragPreview {
                         icon,
+                        image: None,
                         label: preview_label.clone(),
                     })
                 },
