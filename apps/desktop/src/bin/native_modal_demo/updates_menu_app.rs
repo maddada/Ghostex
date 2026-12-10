@@ -125,6 +125,17 @@ pub(crate) mod helpers {
     /// `GHOSTEX_NATIVE_MODAL_DEMO_ARTWORK` names an artwork file (a `.webp` from
     /// components/theme-art): then Settings, GBot Settings and the theme editor take their
     /// over-artwork palette, and the backdrop is that picture blurred under the app's three fills.
+    /// app/helpers/space_tint.rs `sidebar_preview_chrome`: the demo has no theme artwork, Space or
+    /// chrome gradient, so Settings > Sidebar's preview takes the default dark or light sidebar.
+    pub(crate) fn sidebar_preview_chrome(
+        _amount: f32,
+        _cx: &mut gpui::App,
+    ) -> (Option<gpui::AnyElement>, Hsla, Hsla) {
+        let light = crate::app::helpers::chrome_uses_light_appearance();
+        let fill = Hsla::from(rgb(if light { 0xf3f3f3 } else { 0x141414 }));
+        (None, fill, fill)
+    }
+
     pub(crate) fn art_window_glass_ready() -> bool {
         demo_frosted_art().is_some()
     }

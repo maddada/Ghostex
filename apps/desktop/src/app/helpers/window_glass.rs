@@ -1090,17 +1090,19 @@ fn animated_glass_alpha(alpha: f32, light: bool) -> f32 {
 /// sidebar and by the chrome that belongs to its column (its resize divider, the floating panel's
 /// rail).
 pub(crate) fn sidebar_glass_tint() -> Hsla {
+    // The selected Space's colour, as the opaque fill takes it (helpers/space_tint.rs).
+    space_tinted(sidebar_glass_base(), SpaceTintPart::Chrome)
+}
+
+/// [`sidebar_glass_tint`] before the selected Space's colour.
+pub(crate) fn sidebar_glass_base() -> Hsla {
     let light = CHROME_LIGHT_APPEARANCE.load(Ordering::Relaxed);
     let alpha = if light {
         load_glass_alpha(&SIDEBAR_GLASS_PERCENT_LIGHT)
     } else {
         load_glass_alpha(&SIDEBAR_GLASS_PERCENT_DARK)
     };
-    // The selected Space's colour, as the opaque fill takes it (helpers/space_tint.rs).
-    space_tinted(
-        titlebar_background().opacity(animated_glass_alpha(alpha, light)),
-        SpaceTintPart::Chrome,
-    )
+    titlebar_background().opacity(animated_glass_alpha(alpha, light))
 }
 
 /// The workspace column's fill: under glass its own tint straight over the blurred desktop.

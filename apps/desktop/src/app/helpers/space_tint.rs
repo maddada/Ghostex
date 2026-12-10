@@ -64,6 +64,12 @@ pub(crate) fn space_tinted(base: Hsla, part: SpaceTintPart) -> Hsla {
     let Some(tint) = space_tint() else {
         return base;
     };
+    space_tinted_with(base, tint, part, 1.0)
+}
+
+/// [`space_tinted`] with a given Space colour at `amount` (0 to 1) of `part`'s strength, for a
+/// preview that fades the tint in and out (Settings > Sidebar).
+pub(crate) fn space_tinted_with(base: Hsla, tint: Hsla, part: SpaceTintPart, amount: f32) -> Hsla {
     let light = crate::app::helpers::chrome_uses_light_appearance();
     let alpha = base.a;
     let strength = if alpha >= 0.99 {
@@ -72,7 +78,7 @@ pub(crate) fn space_tinted(base: Hsla, part: SpaceTintPart) -> Hsla {
         (part.strength(light) / alpha.max(0.01)).min(1.0)
     };
     base.opacity(1.0)
-        .blend(tint.opacity(strength))
+        .blend(tint.opacity(strength * amount.clamp(0.0, 1.0)))
         .opacity(alpha)
 }
 
@@ -111,4 +117,26 @@ fn is_grey_space_color(color: &str) -> bool {
     };
     let (r, g, b) = ((value >> 16) & 0xff, (value >> 8) & 0xff, value & 0xff);
     r.max(g).max(b) - r.min(g).min(b) < 24
+}
+
+/// What Settings > Sidebar's preview paints its sidebar with, as the real sidebar is painted now:
+/// the theme's artwork (an element covering its parent) under the sidebar's glass tint, or the
+/// sidebar's chrome gradient stops (top, bottom) without an artwork, with the selected Space's
+/// colour at `amount` of its strength.
+pub(crate) fn sidebar_preview_chrome(
+    amount: f32,
+    cx: &mut gpui::App,
+) -> (Option<gpui::AnyElement>, Hsla, Hsla) {
+    let art = crate::app::helpers::window_art_backdrop(cx);
+    let (top, bottom) = if art.is_some() {
+        let glass = crate::app::helpers::sidebar_glass_base();
+        (glass, glass)
+    } else {
+        crate::app::helpers::sidebar_chrome_gradient_base_stops()
+    };
+    let tinted = |base: Hsla| match space_tint() {
+        Some(tint) => space_tinted_with(base, tint, SpaceTintPart::Chrome, amount),
+        None => base,
+    };
+    (art, tinted(top), tinted(bottom))
 }

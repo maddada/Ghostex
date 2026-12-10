@@ -129,6 +129,14 @@ pub(crate) fn sidebar_chrome_gradient_bottom_color() -> Hsla {
     )
 }
 
+/// The sidebar's chrome gradient stops (top, bottom) before the selected Space's colour.
+pub(crate) fn sidebar_chrome_gradient_base_stops() -> (Hsla, Hsla) {
+    (
+        rgb(GPUI_TITLEBAR_GRADIENT_LEFT_RGB.load(Ordering::Relaxed) as u32).into(),
+        rgb(GPUI_TITLEBAR_GRADIENT_RIGHT_RGB.load(Ordering::Relaxed) as u32).into(),
+    )
+}
+
 /// The line that shows where a dragged view-strip tab would land (see `view_strip_drop_line`).
 pub(crate) fn view_strip_drop_line_color() -> Hsla {
     rgb(if titlebar_uses_light_theme() {

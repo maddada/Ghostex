@@ -720,6 +720,7 @@ fn preview_column(
     page: &GeneralTab,
     g: &GeneralCx,
     shown: std::collections::HashMap<Part, bool>,
+    cx: &mut gpui::App,
 ) -> AnyElement {
     let motion = &page.sidebar_look;
     let state = PreviewState {
@@ -753,7 +754,7 @@ fn preview_column(
         .flex_shrink_0()
         .w(px(WIDTH))
         .gap(px(10.0))
-        .child(preview(&g.p, &state))
+        .child(preview(&g.p, &state, cx))
         .child(div().px(px(4.0)).child(caption))
         .into_any_element()
 }
@@ -785,7 +786,7 @@ pub(in super::super) fn sections(
         window.request_animation_frame();
     }
     // The preview stays on the left while only the rows and their fold scroll (page.rs).
-    page.pinned = Some(PinnedPreview::Left(preview_column(page, g, shown)));
+    page.pinned = Some(PinnedPreview::Left(preview_column(page, g, shown, cx)));
     settings_section(&g.p, "", None, None, rows)
         .map(|section| vec![PageBlock::section(SECTION, section)])
         .unwrap_or_default()

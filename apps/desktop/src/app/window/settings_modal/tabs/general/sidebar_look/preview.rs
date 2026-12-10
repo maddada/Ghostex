@@ -13,8 +13,8 @@ use super::super::super::super::palette::SettingsPalette;
 use super::motion::{Layout, Look, Part, SidebarLookMotion};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Rgba,
-    SharedString, Styled as _, div, px, rgb,
+    AnyElement, App, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
+    Rgba, SharedString, Styled as _, div, px, rgb,
 };
 use gpui_component::{h_flex, v_flex};
 use std::collections::HashMap;
@@ -49,8 +49,6 @@ struct Ink {
     pink: Rgba,
     added: Rgba,
     removed: Rgba,
-    /// The selected Space's colour, for its tint.
-    space: Rgba,
 }
 
 impl Ink {
@@ -71,7 +69,6 @@ impl Ink {
             pink: tone(0xe0679b, 0xc2407a),
             added: tone(0x7fbf7f, 0x2f7d32),
             removed: tone(0xc98585, 0xb44444),
-            space: tone(0x5b8def, 0x2f62c4),
         }
     }
 }
@@ -177,10 +174,20 @@ fn hover_only(content: gpui::Div, look: Look, on_hover: bool, group: &SharedStri
     })
 }
 
-pub(super) fn preview(p: &SettingsPalette, state: &PreviewState) -> AnyElement {
+/// CDXC:Settings 2026-12-10 DECISION:
+/// User, of this preview: "please make it not bluish make it match the current theme more pleease". The preview takes the real sidebar's fill (helpers/window_glass.rs `sidebar_chrome_fill`) and, on an art theme, the artwork behind it (helpers/space_tint.rs `sidebar_preview_chrome`), instead of the Settings window's colours with a fixed blue Space tint; the Space tint row fades in the selected Space's own colour, none when it has none.
+pub(super) fn preview(p: &SettingsPalette, state: &PreviewState, cx: &mut App) -> AnyElement {
     let ink = Ink::new(p);
+    let (art, top, bottom) =
+        crate::app::helpers::sidebar_preview_chrome(state.look(Part::SpaceTint).size, cx);
+    let fill = gpui::linear_gradient(
+        180.0,
+        gpui::linear_color_stop(top, 0.0),
+        gpui::linear_color_stop(bottom, 1.0),
+    );
     h_flex()
         .id("sidebar-look-preview")
+        .relative()
         .w(px(WIDTH))
         .h(z(HEIGHT))
         .flex_shrink_0()
@@ -190,6 +197,8 @@ pub(super) fn preview(p: &SettingsPalette, state: &PreviewState) -> AnyElement {
         .border_color(hsla(ink.line))
         .bg(hsla(ink.window))
         .overflow_hidden()
+        .children(art)
+        .child(div().absolute().top_0().left_0().size_full().bg(fill))
         .child(div().flex_shrink_0().w(z(44.0)).child(rail(&ink)))
         .child(sidebar(&ink, state))
         .into_any_element()
@@ -237,12 +246,10 @@ fn sidebar(ink: &Ink, state: &PreviewState) -> gpui::Div {
         .child(icon("titlebar/plus.svg", 14.0, ink.muted))
         .child(label("New session", 13.5, ink.fg));
     let tint = state.look(Part::SpaceTint);
-    let side = css_mix(ink.space, 0.09 * tint.size, ink.side);
     let column = v_flex()
         .size_full()
         .px(z(8.0))
         .py(z(10.0))
-        .bg(hsla(side))
         .child(top)
         .child(block_part(
             state.look(Part::SpacesBar),

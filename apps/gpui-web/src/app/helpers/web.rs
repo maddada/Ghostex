@@ -120,10 +120,15 @@ pub(crate) fn apply_frosted_tooltip_blur(_window: &gpui::Window) {}
 /// The sidebar's tint over an art theme's artwork (the desktop's `sidebar_glass_tint`).
 pub(crate) fn sidebar_glass_tint() -> gpui::Hsla {
     crate::app::helpers::space_tinted(
-        crate::app::helpers::titlebar_background()
-            .opacity(crate::app::helpers::window_art_sidebar_alpha()),
+        sidebar_glass_base(),
         crate::app::helpers::SpaceTintPart::Chrome,
     )
+}
+
+/// [`sidebar_glass_tint`] before the selected Space's colour (the desktop's `sidebar_glass_base`).
+pub(crate) fn sidebar_glass_base() -> gpui::Hsla {
+    crate::app::helpers::titlebar_background()
+        .opacity(crate::app::helpers::window_art_sidebar_alpha())
 }
 
 /// The work area's tint over an art theme's artwork (the desktop's `workspace_column_background`).
