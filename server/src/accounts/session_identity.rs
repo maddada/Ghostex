@@ -93,12 +93,24 @@ fn read_login_identity(provider: Provider, path: &Path) -> Option<String> {
 }
 
 /// The login of the CLI home the session's current transcript was written in, which is the login the running CLI uses whatever account the session is assigned to.
+///
+/// CDXC:AgentProviders 2026-12-10 WHY: `cswap run <N> --share-history` links the account's session profile `projects/` to the default `~/.claude/projects`, and the transcript path Ghostex records is that shared folder, so its home is the default Claude folder whatever account wrote it. Its `.claude.json` names the computer's default login, not the session's, so for a Claude session on a shared-history saved account the transcript names no login (`None`). On 2026-12-10 account 70's session hit "OAuth session expired" on Linux while the default login was account ST: the mismatch read as "another login wrote this", so the account was never marked Needs sign-in and the session never moved to a ready account.
 pub(crate) fn transcript_login_identity(
     provider: Provider,
     session: &Value,
     home: &Path,
 ) -> Option<String> {
-    login_identity(provider, &transcript_home(session, provider)?, home)
+    let root = transcript_home(session, provider)?;
+    if provider == Provider::Claude
+        && root == ghostex_paths::agent_homes::claude_default_home(home)
+        && session
+            .pointer("/runtimeSettings/accountCommand")
+            .and_then(Value::as_str)
+            .is_some_and(|command| command.contains("--share-history"))
+    {
+        return None;
+    }
+    login_identity(provider, &root, home)
 }
 
 /// The provider folder a session's agent runs in (`CODEX_HOME`, `CLAUDE_CONFIG_DIR`): the one its
