@@ -2782,7 +2782,12 @@ fn question_rows_of(
                 let mention = questions_mention(state, &asker, &title, form);
                 let tags = asker.waiting_tags();
                 let to = if tags.is_empty() {
-                    mention.clone()
+                    // A page by its short `page:<id>` link, not its full address: gxserver quotes
+                    // the page under the message (CDXC:Coordinators 2026-12-10 in `answer_pills`).
+                    (!form)
+                        .then(|| crate::transcript::item_references::page_link(&title, &asker.id))
+                        .flatten()
+                        .unwrap_or_else(|| mention.clone())
                 } else {
                     format!(
                         "{} ({})",
@@ -2797,6 +2802,11 @@ fn question_rows_of(
                     "to": to,
                     "name": reply_name(&title),
                 });
+                // A page's Reply in chat box pill names the page (`regarding:page:<id>`), not its
+                // open tags (CDXC:Coordinators 2026-12-10 in `questions::answer_pills`).
+                if !form && !tags.is_empty() {
+                    row["reply"]["page"] = json!(asker.id);
+                }
                 // Reference in chat and Copy reference name the page itself, or a form's questions
                 // (`item_references.rs`); `mention` above stays the Reply box's name for it.
                 let (pointed, copied) = if form {

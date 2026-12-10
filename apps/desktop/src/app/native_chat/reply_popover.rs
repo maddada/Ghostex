@@ -235,6 +235,8 @@ fn open_reply_rows(value: &serde_json::Value, rows: &mut HashSet<String>) {
 #[derive(Clone)]
 pub(super) struct QuestionReply {
     form: Option<String>,
+    /// A Live page's Reply (gx-chat-core `work_cards`): its id, which its pill names.
+    page: Option<String>,
     tag: String,
     /// A coordinator's work item ask (`W7`) and its card key: the words answer that ask
     /// (gx-chat-core `coordinator_board::answer` with op `reply`).
@@ -1019,6 +1021,10 @@ pub(super) fn question_reply_of(command: &Value) -> Option<QuestionReply> {
                 .to_owned(),
             questions: questions.clone(),
             form: command["question"]["form"].as_str().map(str::to_owned),
+            page: command["question"]["page"]
+                .as_str()
+                .filter(|id| !id.is_empty())
+                .map(str::to_owned),
             tag: tag.to_owned(),
             work: command["question"]["item"]
                 .as_str()
@@ -1040,6 +1046,11 @@ pub(super) fn question_reply_of(command: &Value) -> Option<QuestionReply> {
 /// tag, as a page that only waits to be seen.
 pub(super) fn answer_pill(question: &QuestionReply) -> Option<String> {
     let (tags, settles) = match (&question.questions, &question.work) {
+        // A Live page's: the page by its id, its open tags quoted by gxserver on delivery.
+        (Some(_), _) if question.page.is_some() => (
+            format!("page:{}", question.page.as_deref().unwrap_or_default()),
+            false,
+        ),
         (Some(_), _) => (question.tag.clone(), false),
         (None, Some((item, _))) => (format!("{item} {}", question.tag), true),
         (None, None) => (question.tag.clone(), true),
