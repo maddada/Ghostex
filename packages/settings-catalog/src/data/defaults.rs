@@ -136,6 +136,9 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     //
     // CDXC:Automations 2026-09-17:
     ("fasterRendering", J::Bool(false)),
+    // Off until the user has tested it (CDXC:CefRuntime 2026-12-10 DECISION in
+    // data/official_extensions.rs).
+    ("windowlessWebViews", J::Bool(false)),
     ("chatToolCallLines", J::Bool(false)),
     ("approvalsRequirePresence", J::Bool(false)),
     // CDXC:Extensions 2026-11-24 WHY:

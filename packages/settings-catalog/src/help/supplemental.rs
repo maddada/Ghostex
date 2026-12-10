@@ -658,6 +658,17 @@ pub(crate) const SUPPLEMENTAL_ROWS: &[Supplemental] = &[
         user_only: false,
     },
     Supplemental {
+        key: "windowlessWebViews",
+        tab: EXTENSIONS,
+        group: None,
+        section: "official",
+        section_title: "Experimental",
+        title: "Windowless web views",
+        subtitle: "Draw every web page (the Browser, Files, Live pages, extension pages and DevTools) as part of the Ghostex window itself, so menus, tooltips and popups show over pages; a page you clicked into still gets its keys first. Takes effect after you restart Ghostex. Experimental, off by default.",
+        options: &[],
+        user_only: false,
+    },
+    Supplemental {
         key: "chatToolCallLines",
         tab: EXTENSIONS,
         group: None,

@@ -9770,7 +9770,8 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   removed when it updates.
   Experimental holds features that are still early, each off until you turn it
   on: GBots (beta), Read aloud, Connectors, Default Apps, All Automations,
-  Terminal shaders (macOS), Faster rendering and Tool call lines. They replace
+  Terminal shaders (macOS), Faster rendering, Tool call lines and Windowless web
+  views. They replace
   the single Enable Experimental Features switch; anyone who had it on keeps
   each of these as it was.
   Built-in holds whole parts of Ghostex you can switch off to keep the app
@@ -9783,7 +9784,7 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   `openInTitlebarButtonHidden`, `sidebarSpacesEnabled`, `cloudBoxesEnabled`,
   `delayedSendEnabled`, `closeAfterDoneEnabled`, `workspacesHidden`; Experimental: `gbotsEnabled`, `readAloudHidden`, `connectorsHidden`, `osIntegrationHidden`,
   `allAutomationsEnabled`, `terminalShadersEnabled`, `fasterRendering`,
-  `chatToolCallLines`.
+  `chatToolCallLines`, `windowlessWebViews`.
   **Sidebar extensions** (such as Workbench) put their own content in the
   sidebar, drawn by Ghostex with its own rows and menus. One can add a button to
   the sidebar's top row that shows its panel instead of your projects (press it
@@ -11041,7 +11042,13 @@ prevents sleep while agents work or for a chosen duration.
 Faster rendering (Settings > Extensions > Experimental, off by default) redraws only the
 parts of a window that changed so Ghostex uses less CPU while agents stream and you scroll; it
 applies at once, and turning it off brings back the usual drawing if part of a window ever
-stops updating (`fasterRendering`). The separate Debugging page sits
+stops updating (`fasterRendering`).
+Windowless web views (Settings > Extensions > Experimental, off by default) draws every web
+page (the Browser and its side panel, Files, Live pages, extension pages and DevTools) as part
+of the Ghostex window itself, so menus, tooltips and popups show over pages and pages slide and
+clip with the rest of the app. A page you clicked into still gets its keys first; a shortcut
+the page does not use goes on to Ghostex. It takes effect after you restart Ghostex; turn it
+off if a page stops drawing or responding (`windowlessWebViews`). The separate Debugging page sits
 in the Settings sidebar's Extensions group and is listed
 while its Debugging extension is on (it is by default;
 switch it off in Settings > Extensions, or `debuggingHidden`, to drop the page). It starts with Show debug UI controls.

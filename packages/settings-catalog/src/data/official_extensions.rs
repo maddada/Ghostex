@@ -588,6 +588,21 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
         ("appWide", J::Bool(true)),
         ("title", J::Str("Faster rendering")),
     ]),
+    // CDXC:CefRuntime 2026-12-10 DECISION: User, on the "Windowless browser: what works today"
+    // page: "add a toggle that i can enable somewhere in the app in experimental place called
+    // "windowless web views" / I wanna test this for a while before I enable it for everyone".
+    // Off by default until they have tested it; off keeps today's web pages exactly. Read once at
+    // start, so it takes effect after a restart (apps/desktop/src/cef/windowless_pages.rs).
+    J::Obj(&[
+        ("description", J::Str("Draw every web page as part of the Ghostex window itself, so menus, tooltips and popups show over pages and pages slide and clip with the rest of the app. Takes effect after you restart Ghostex.")),
+        ("category", J::Str("experimental")),
+        ("id", J::Str("windowlessWebViews")),
+        ("placement", J::Str("feature")),
+        ("settingsKey", J::Str("windowlessWebViews")),
+        ("settingsKeyEnables", J::Bool(true)),
+        ("appWide", J::Bool(true)),
+        ("title", J::Str("Windowless web views")),
+    ]),
     // CDXC:SessionChat 2026-11-09 DECISION: User, after picking design C for the tool calls ("one
     // quiet line per run, rows inside"): "let's keep the current way how things work as is ... still
     // keep the new behavior under a toggle please". Off by default; the tool rows stay the look
