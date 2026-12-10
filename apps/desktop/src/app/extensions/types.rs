@@ -64,6 +64,15 @@ impl GpuiExtensionPlacement {
     }
 }
 
+/// Where an extension's launcher lives (gxserver `ExtensionScope`, CDXC:Extensions 2026-12-10 in
+/// server/src/extensions/types.rs): `Project` ones only in the work area header, `App` ones may
+/// also be pinned on the sidebar's rail.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum GpuiExtensionScope {
+    Project,
+    App,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct GpuiInstalledExtension {
     pub(crate) id: String,
@@ -82,6 +91,7 @@ pub(crate) struct GpuiInstalledExtension {
     pub(crate) enabled: bool,
     pub(crate) pinned: bool,
     pub(crate) terminal_pane: bool,
+    pub(crate) scope: GpuiExtensionScope,
     /*
     Read from the manifest, never guessed from the runtime URL: a `server.url`
     extension points the surface at a third-party page, which must not receive

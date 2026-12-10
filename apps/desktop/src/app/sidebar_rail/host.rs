@@ -97,8 +97,9 @@ impl GhostexGpuiApp {
         })
     }
 
-    /// Every enabled extension with a side panel view this project can show, by title: the rail's
-    /// Extensions rows in ⋯ (CDXC:Sidebar 2026-11-26 on gx-core `RAIL_EXTENSION_PIN_PREFIX`).
+    /// Every enabled app-wide extension with a side panel view this project can show, by title:
+    /// the rail's Extensions rows in ⋯ (CDXC:Sidebar 2026-12-10 on gx-core
+    /// `RAIL_EXTENSION_PIN_PREFIX`).
     pub(crate) fn sidebar_rail_extension_views(&self) -> Vec<RailExtensionView> {
         let mut views: Vec<RailExtensionView> = self
             .extensions_snapshot
@@ -128,14 +129,19 @@ impl GhostexGpuiApp {
         if !self.extension_view_installed(extension_id) || !self.titlebar_mode_available(mode) {
             return None;
         }
+        // A project extension launches from the work area header only; its saved rail pin is
+        // kept but not drawn (CDXC:Sidebar 2026-12-10 on gx-core `RAIL_EXTENSION_PIN_PREFIX`).
+        // A side panel the snapshot has not listed yet is a sidebar extension's: app-wide.
+        let extension = self.extensions_snapshot.installed.get(id);
+        if extension.is_some_and(|extension| {
+            extension.scope != crate::app::extensions::GpuiExtensionScope::App
+        }) {
+            return None;
+        }
         Some(RailExtensionView {
             id: id.to_string(),
             title: self.extension_view_title(extension_id),
-            image: self
-                .extensions_snapshot
-                .installed
-                .get(id)
-                .map(|extension| extension.icon_image.clone()),
+            image: extension.map(|extension| extension.icon_image.clone()),
             showing: self.active_mode == mode,
         })
     }

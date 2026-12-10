@@ -10,7 +10,8 @@ use crate::{ExtensionId, GhostexGpuiApp};
 
 use super::{
     GpuiExtensionPermission, GpuiExtensionPlacement, GpuiExtensionPopupSize,
-    GpuiExtensionProjectMetadata, GpuiExtensionsSnapshot, GpuiInstalledExtension,
+    GpuiExtensionProjectMetadata, GpuiExtensionScope, GpuiExtensionsSnapshot,
+    GpuiInstalledExtension,
 };
 
 /// `live_sessions`: the local machine's sessions from the app's live store, as the snapshot sends
@@ -188,26 +189,48 @@ fn enabled_extension_views(snapshot: &GpuiExtensionsSnapshot) -> HashSet<String>
 
 impl GhostexGpuiApp {
     /// CDXC:Extensions 2026-12-10 DECISION:
-    /// User (Q1164): "it can't be rail man, because rail is for stuff that's more general (App wide stuff mostly). the header above makes more sense (the 3 dots allow u to pin and unpin whatever u want from the header) … this extension is for the current project only". An extension view that turns on (installed, or switched on in Settings or with `ghostex extensions`) is pinned to the work area header (its `pinned` state, the same pin "Unpin from header" clears), never to the rail; this supersedes the same day's rail auto-pin (e4b5e6092), and rail pins already saved are left alone. Unpinning it keeps it off until it is turned off and on again; extensions already on when the app starts are left as they are.
+    /// User (Q1164): "it can't be rail man, because rail is for stuff that's more general (App wide stuff mostly). the header above makes more sense (the 3 dots allow u to pin and unpin whatever u want from the header) … this extension is for the current project only"; then (Q1181, option A) each extension says its scope and "New extensions land in the right place by themselves". An extension view that turns on (installed, or switched on in Settings or with `ghostex extensions`) is pinned where its scope says: a project extension to the work area header (its `pinned` state, the same pin "Unpin from header" clears), an app-wide one at the end of the rail's top group. Supersedes the same day's header-only rule. Unpinning it keeps it off until it is turned off and on again; extensions already on when the app starts are left as they are.
     fn pin_newly_enabled_extension_views(
         &mut self,
         before: &HashSet<String>,
         now: &HashSet<String>,
         cx: &mut gpui::Context<Self>,
     ) {
-        let mut turned_on: Vec<String> = now
+        let mut turned_on: Vec<&GpuiInstalledExtension> = now
             .difference(before)
-            .filter(|id| {
-                self.extensions_snapshot
-                    .installed
-                    .get(*id)
-                    .is_some_and(|extension| !extension.pinned)
-            })
-            .cloned()
+            .filter_map(|id| self.extensions_snapshot.installed.get(id))
             .collect();
-        turned_on.sort();
-        for id in turned_on {
+        turned_on.sort_by(|left, right| left.id.cmp(&right.id));
+        let mut header: Vec<String> = Vec::new();
+        let mut rail: Vec<String> = Vec::new();
+        for extension in turned_on {
+            match extension.scope {
+                GpuiExtensionScope::App => rail.push(extension.id.clone()),
+                GpuiExtensionScope::Project if !extension.pinned => {
+                    header.push(extension.id.clone())
+                }
+                GpuiExtensionScope::Project => {}
+            }
+        }
+        for id in header {
             self.update_extension_pin(id, true, cx);
+        }
+        if rail.is_empty() {
+            return;
+        }
+        let mut layout = ghostex_gx_core::sidebar_rail::rail_layout(
+            crate::shared_settings::shared_sidebar_settings_snapshot().object(),
+        );
+        let mut changed = false;
+        for id in rail {
+            let key = ghostex_gx_core::sidebar_rail::rail_extension_pin_key(&id);
+            if !layout.contains(&key) {
+                layout = layout.push_in(ghostex_gx_core::sidebar_rail::RailSection::Top, &key);
+                changed = true;
+            }
+        }
+        if changed {
+            self.save_sidebar_rail_layout(&layout, cx);
         }
     }
 }
@@ -281,11 +304,27 @@ fn parse_installed_extension(value: &serde_json::Value) -> Option<GpuiInstalledE
         pinned: state.get("pinned").and_then(serde_json::Value::as_bool) == Some(true),
         terminal_pane: manifest.get("kind").and_then(serde_json::Value::as_str)
             == Some("terminal-pane"),
+        scope: parse_scope(manifest),
         remote_url_server: manifest
             .get("server")
             .and_then(serde_json::Value::as_object)
             .is_some_and(|server| server.contains_key("url")),
     })
+}
+
+/// The manifest's `scope`, or the default for one without (or with a scope this app does not
+/// know): a sidebar extension has its own sidebar mode and is app-wide by nature; a view or
+/// terminal pane works on the project on screen, so it stays in the header unless it says
+/// otherwise. An older gxserver drops the field, and this gives the same default.
+fn parse_scope(manifest: &serde_json::Map<String, serde_json::Value>) -> GpuiExtensionScope {
+    match manifest.get("scope").and_then(serde_json::Value::as_str) {
+        Some("project") => GpuiExtensionScope::Project,
+        Some("app") => GpuiExtensionScope::App,
+        _ if manifest.get("kind").and_then(serde_json::Value::as_str) == Some("sidebar") => {
+            GpuiExtensionScope::App
+        }
+        _ => GpuiExtensionScope::Project,
+    }
 }
 
 fn extension_icon_image(id: &str, icon: &str) -> Option<std::sync::Arc<Image>> {

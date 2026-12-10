@@ -46,6 +46,37 @@ pub struct ExtensionManifest {
     /// while the extension is installed, on and granted `agents.note` (agents/ghostex_note.rs).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent_note: Option<String>,
+    /// Whether the extension is for the project on screen or for the whole app (`ExtensionScope`).
+    #[serde(
+        default,
+        deserialize_with = "lenient_extension_scope",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub scope: Option<ExtensionScope>,
+}
+
+/// Where an extension's launcher lives: `project` ones only in the work area header, `app` ones
+/// may also be pinned on the sidebar's rail. Without one, a sidebar extension is `app` and every
+/// other kind `project` (the desktop applies the default, so an older gxserver that drops the
+/// field gives the same answer).
+///
+/// CDXC:Extensions 2026-12-10 DECISION:
+/// User (Q1181, option A): "Each extension says its scope: an extension marks itself project or app-wide. Project ones (Mobile Emulators, Storybook…) live in the header only; app-wide ones (Tower, btop) can go on the rail. New extensions land in the right place by themselves", and "apply this change to say the scope please to existing extensions also that we have".
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ExtensionScope {
+    Project,
+    App,
+}
+
+/// A scope this gxserver does not know (one a later manifest adds) reads as none, so the
+/// extension still installs and takes the default instead of being refused.
+fn lenient_extension_scope<'de, D>(deserializer: D) -> Result<Option<ExtensionScope>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<Value>::deserialize(deserializer)?;
+    Ok(value.and_then(|value| serde_json::from_value(value).ok()))
 }
 
 /// The longest `agentNote` an extension may add to an agent's launch note.

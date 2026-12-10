@@ -106,7 +106,14 @@ interface GhostexExtensionManifestBase {
   categories: string[];
   preferences?: GhostexExtensionPreference[];
   permissions?: GhostexExtensionPermission[];
+  /**
+   * `project`: launched from the work area header only. `app`: may also be pinned on the
+   * sidebar's rail. Absent: `app` for sidebar extensions, `project` for every other kind.
+   */
+  scope?: GhostexExtensionScope;
 }
+
+export type GhostexExtensionScope = 'project' | 'app';
 
 export interface GhostexWebExtensionManifest extends GhostexExtensionManifestBase {
   placements: GhostexExtensionPlacement[];

@@ -240,8 +240,8 @@ impl GhostexGpuiApp {
         }
     }
 
-    /// The Extensions group of ⋯: every enabled extension with a side panel view that is not on
-    /// the rail, under its own heading, each with its pin (CDXC:Sidebar 2026-11-26 on gx-core
+    /// The Extensions group of ⋯: every enabled app-wide extension with a side panel view that is
+    /// not on the rail, under its own heading, each with its pin (CDXC:Sidebar 2026-12-10 on gx-core
     /// `RAIL_EXTENSION_PIN_PREFIX`). Nothing when there is none.
     fn push_sidebar_rail_extension_rows(&self, rows: &mut Vec<Value>, layout: &RailLayout) {
         let views: Vec<_> = self
