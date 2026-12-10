@@ -34,7 +34,8 @@ pub(crate) fn installation(
     {
         return None;
     }
-    if let Some(executable) = executable {
+    let dispatched = executable.and_then(super::catalog::omarchy_dispatched_cli);
+    if let Some(executable) = dispatched.as_deref().and_then(Path::to_str).or(executable) {
         let actual = canonical(executable);
         let expected = canonical(&path);
         // Activated shells can keep a previous mise version's directory on PATH until their next prompt.
@@ -60,6 +61,7 @@ pub(crate) fn installation(
         &[super::launch_path::mise_data_dir(home).join("shims")],
     );
     let executable = match (executable, shim) {
+        (Some(wrapper), _) if dispatched.is_some() => wrapper.to_string(),
         (Some(found), _) if is_shim(found, &mise) => found.to_string(),
         (_, Some(shim)) => shim.to_string_lossy().into_owned(),
         _ => crate::platform::live_path::runnable(&path),

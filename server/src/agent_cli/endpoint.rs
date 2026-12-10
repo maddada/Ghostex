@@ -719,7 +719,7 @@ async fn read_state_with(
 ) -> Result<Value, DomainStateError> {
     let _permit = PROBES.acquire().await.map_err(error)?;
     let owned_home = home.to_path_buf();
-    let (executable, mut methods, detected_method, path_directory, mise_tool, system) =
+    let (executable, methods, detected_method, path_directory, mise_tool, system) =
         tokio::task::spawn_blocking(move || {
             crate::agent_hooks::probing::refresh_cli_environment(&owned_home);
             let install_dirs = definition.install_dirs(&owned_home);
@@ -839,6 +839,7 @@ async fn read_state_with(
         .version_args
         .clone()
         .unwrap_or_else(|| vec!["--version".into()]);
+    let is_grok = definition.agent_id == "grok";
     let (version, latest_version) = tokio::join!(
         process::run_executable(&path, &args, home, version_timeout, move |chunk| {
             if let Ok(mut output) = capture.lock() {
@@ -849,7 +850,7 @@ async fn read_state_with(
         }),
         async {
             // The package manager, not the CLI's own release feed, says what is newer here.
-            if system.is_some() {
+            if system.is_some() || is_grok {
                 None
             } else {
                 latest::latest(definition).await
@@ -865,9 +866,6 @@ async fn read_state_with(
                 .find(|line| !line.is_empty() && line.chars().any(|ch| ch.is_ascii_digit()))
             {
                 state["version"] = json!(line.chars().take(160).collect::<String>());
-                // Grok on the unified build updates with plain `grok update` (catalog.rs `on_channel`).
-                definition.update_on_channel(line, &mut methods);
-                state["methods"] = json!(methods);
                 // A new agy version is when its model list is read again (Q5210).
                 if definition.agent_id == "antigravity" {
                     crate::agent_model_catalog::note_agy_version(line);
@@ -883,6 +881,16 @@ async fn read_state_with(
         }
         return Ok(state);
     }
+    let latest_version = if is_grok {
+        match state["version"].as_str() {
+            Some(installed) => {
+                latest::grok_latest(definition, installed, detected_method.as_deref()).await
+            }
+            None => None,
+        }
+    } else {
+        latest_version
+    };
     if let Some(latest_version) = latest_version {
         let current = state["version"].as_str().and_then(latest::version_in);
         state["updateAvailable"] = json!(current
