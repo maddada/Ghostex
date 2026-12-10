@@ -1185,36 +1185,21 @@ impl NativeChatView {
     }
 
     /// An Inbox section (its header first, then its rows) whose header sticks to the top of the
-    /// Inbox's list while its rows scroll, over the blurred artwork (or the chat box's colour made
-    /// solid) so rows don't show through (sticky_section.rs). The fill reaches the list's padding on both sides.
+    /// Inbox's list while its rows scroll (sticky_section.rs), with no band fill of its own.
     fn dock_sticky(&self, mut parts: Vec<AnyElement>, p: &ChatAppearance) -> AnyElement {
         if parts.is_empty() {
             return div().into_any_element();
         }
         let s = p.scale;
-        // CDXC:Coordinators 2026-12-10 DECISION: User, on the solid section headers: "i dont like
-        // how these have no opacity". Over an art theme a header shows the blurred artwork under
-        // the chat box's colour (helpers/floating_glass.rs), so it matches the dock yet the rows
-        // scrolling under it stay hidden; without artwork (or under window glass) it keeps the
-        // chat box's colour made solid.
-        let backdrop = (!p.window_glass)
-            .then(|| {
-                crate::app::helpers::floating_glass_backdrop(
-                    gpui::Corners::all(px(0.0)),
-                    p.composer_background,
-                    p.light,
-                )
-            })
-            .flatten();
+        // CDXC:Coordinators 2026-12-10 DECISION: User: "make them like the items below them even
+        // when expanded / we need to diffrentiate the headers anotehr way i think by just adding
+        // the circle with the number of how many they have". A section header has no band fill of
+        // its own (supersedes the blurred-art band of earlier today); its count badge sets it apart.
         let header = div()
             .relative()
             .min_w_0()
             .mx(px(-DOCK_LIST_PAD * s))
             .px(px(DOCK_LIST_PAD * s))
-            .map(|header| match backdrop {
-                Some(backdrop) => header.child(backdrop),
-                None => header.bg(p.composer_background_opaque()),
-            })
             .child(parts.remove(0))
             .into_any_element();
         super::sticky_section::sticky_section(header, parts, self.board.dock_scroll.clone())

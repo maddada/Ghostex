@@ -146,6 +146,7 @@ pub fn section(state: &ChatState, rows: &[Value]) -> Value {
     };
     json!({
         "label": crate::extras::work_panel::ASKS_GROUP_NAME,
+        "count": with_duplicates(rows).count(),
         "folded": folded,
         "toggle": { "type": "inboxPings", "op": if folded { "unfold" } else { "fold" } },
         "snoozeAll": snooze_all,

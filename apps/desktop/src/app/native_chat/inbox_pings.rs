@@ -74,7 +74,15 @@ impl NativeChatView {
                     .min_w_0()
                     .flex()
                     .items_center()
-                    .child(dock_group_label(&label, p)),
+                    .gap(px(6.0 * s))
+                    .child(dock_group_label(&label, p))
+                    .when(value["count"].as_u64().is_some_and(|count| count > 0), |row| {
+                        row.child(crate::app::element::count_badge(
+                            value["count"].as_u64().unwrap_or(0).to_string(),
+                            p.foreground,
+                            s,
+                        ))
+                    }),
             )
             .when(open && (snooze_all.is_object() || mark_all.is_object()), |header| {
                 // The header's actions sit under a ⋯ left of the chevron (Snooze all as a
