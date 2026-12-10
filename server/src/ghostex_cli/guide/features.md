@@ -10767,7 +10767,7 @@ coastline in sea glass blue and sand), Sage (Sage Hill, soft meadows in sage and
 on warm paper with a cinnabar accent); applying one sets the Light setup's colours and artwork,
 leaving the Dark setup as it was. Then come five **Agent-made** looks
 (Firefly, Ember, Synthwave, Inkstone and Orchid: Firefly Forest, Ember Forge, Synthwave '84,
-Inkstone and Orchid Dusk). Every card shows a screenshot of Ghostex in that theme.
+Inkstone and Orchid Dusk). Every card shows a little Ghostex window drawn in that theme's colours, over its artwork when it has one.
 **Community themes** come from the Ghostex extensions repository on GitHub, each credited to its
 author ("by Cagatay Ünlü"): Catppuccin Mocha, Latte, Macchiato and Frappé, Tokyo Night (Night,
 Storm, Moon and Day), Solarized Dark and Light, and Nord to start with, each with its picture, its

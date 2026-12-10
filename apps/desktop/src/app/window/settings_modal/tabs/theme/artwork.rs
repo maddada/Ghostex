@@ -23,7 +23,7 @@ use super::super::super::store::SettingsValues;
 use super::controls::indented_row;
 use super::library::page_arrows;
 use super::presets::{TileSpec, theme_tile};
-use super::prompt_gallery::{gallery_themes, screenshot_preview};
+use super::prompt_gallery::{gallery_themes, picture_preview};
 use super::transparency::StrengthLocation;
 use super::{ThemeCx, ThemeTab, gallery};
 use ghostex_settings_catalog::{YOUR_IMAGE_ART_ID, artwork_by_id, your_image_key};
@@ -503,7 +503,7 @@ impl ThemeTab {
             let preview = self
                 .artwork_thumbnail(artwork.id)
                 .map(|picture| {
-                    screenshot_preview(picture, is_busy(&format!("artwork-{}", artwork.id)))
+                    picture_preview(picture, is_busy(&format!("artwork-{}", artwork.id)))
                 })
                 .into_iter()
                 .collect();
@@ -613,7 +613,7 @@ impl ThemeTab {
                 cut: false,
             },
             poster
-                .map(|poster| screenshot_preview(poster, is_busy("artwork-live")))
+                .map(|poster| picture_preview(poster, is_busy("artwork-live")))
                 .into_iter()
                 .collect(),
             None,

@@ -16,13 +16,9 @@ use super::super::super::fields::{
 };
 use super::super::super::palette::SettingsPalette;
 use super::super::super::store::SettingsValues;
-use super::artwork::{Backdrop, backdrop, file_preview, your_image_path};
-use super::colours::{Rgb, accent_for_tint, preset_controls, preview_colours};
+use super::ThemeTab;
 use super::library::LibraryTab;
-use super::prompt_gallery::screenshot_preview;
-use super::role_defaults::role_default;
-use super::roles::{hex_of, saved_role};
-use super::{ThemeTab, gallery};
+use super::mini_window::theme_preview;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
@@ -177,190 +173,6 @@ pub(super) fn is_current(theme: &SavedTheme, values: &SettingsValues) -> bool {
         .settings
         .iter()
         .all(|(key, saved)| same_value(saved, &values.value(key)))
-}
-
-/// `#rrggbb` (or `#rrggbbaa`) as a colour.
-fn colour_of(hex: &str) -> gpui::Rgba {
-    let digits = hex.trim().trim_start_matches('#');
-    let channel = |start: usize| {
-        digits
-            .get(start..start + 2)
-            .and_then(|pair| u8::from_str_radix(pair, 16).ok())
-            .map_or(0.0, |value| f32::from(value) / 255.0)
-    };
-    gpui::Rgba {
-        r: channel(0),
-        g: channel(2),
-        b: channel(4),
-        a: 1.0,
-    }
-}
-
-fn rgb_u32(colour: Rgb) -> u32 {
-    let [r, g, b] = colour
-        .0
-        .map(|channel| channel.round().clamp(0.0, 255.0) as u32);
-    (r << 16) | (g << 8) | b
-}
-
-/// What a theme's little window paints: its sidebar, work area, text and accent, and how much of
-/// the backdrop each area hides (1 when the window is solid).
-struct MiniColours {
-    sidebar: gpui::Rgba,
-    work: gpui::Rgba,
-    ink: gpui::Rgba,
-    accent: gpui::Rgba,
-    sidebar_cover: f32,
-    work_cover: f32,
-}
-
-fn mini_colours(values: &SettingsValues, dark: bool, backdrop_shows: bool) -> MiniColours {
-    let (chrome, work, ink) = preview_colours(values, dark);
-    let light = !dark;
-    let roles = values.value(ghostex_settings_catalog::theme_roles::THEME_ROLES_SETTING);
-    let accent = saved_role(&roles, light, "accent")
-        .or_else(|| role_default(&roles, "accent", light))
-        .map(|role| colour_of(&hex_of(role, light, rgb_u32(chrome))))
-        .unwrap_or_else(|| {
-            let preset_key = if dark {
-                "darkThemePreset"
-            } else {
-                "lightThemePreset"
-            };
-            let preset = values.string(preset_key);
-            let tint = if preset == "custom" {
-                values.string(if dark {
-                    "customSidebarTitlebarBackgroundTintColor"
-                } else {
-                    "customSidebarTitlebarLightBackgroundTintColor"
-                })
-            } else {
-                preset_controls(dark, &preset)
-                    .map(|(_, tint)| tint)
-                    .unwrap_or_default()
-            };
-            accent_for_tint(&tint, light).gpui()
-        });
-    let cover = |key: &str| (values.f64(key) / 100.0).clamp(0.0, 1.0) as f32;
-    // Over artwork the little window's panels are kept lighter than the window's own tints, so
-    // the artwork reads at 80x48 and the tile is recognisable at a glance.
-    let cover = |key: &str| cover(key) * 0.6;
-    let (sidebar_cover, work_cover) = if backdrop_shows {
-        if dark {
-            (
-                cover("windowGlassSidebarOpacityDark"),
-                cover("windowGlassWorkAreaTintDark"),
-            )
-        } else {
-            (
-                cover("windowGlassSidebarOpacityLight"),
-                cover("windowGlassWorkAreaTintLight"),
-            )
-        }
-    } else {
-        (1.0, 1.0)
-    };
-    MiniColours {
-        sidebar: chrome.gpui(),
-        work: work.gpui(),
-        ink: ink.gpui(),
-        accent,
-        sidebar_cover,
-        work_cover,
-    }
-}
-
-/// A low-fidelity Ghostex window in a theme's colours, drawn `scale` times its 48-tall size with
-/// `corner` rounding: the sidebar with its rows, the work area with a reply, your message in the
-/// accent and the chat box, over the theme's backdrop.
-fn mini_window_scaled(
-    colours: &MiniColours,
-    backdrop: Option<AnyElement>,
-    scale: f32,
-    corner: f32,
-) -> AnyElement {
-    let s = |value: f32| px(value * scale);
-    let ink = hsla(colours.ink);
-    let bar = |width: f32, alpha: f32| {
-        div()
-            .h(s(2.5))
-            .w(gpui::relative(width))
-            .rounded(s(1.5))
-            .bg(ink.opacity(alpha))
-    };
-    let accent = hsla(colours.accent);
-    div()
-        .relative()
-        .size_full()
-        .overflow_hidden()
-        .rounded(px(corner))
-        .bg(hsla(colours.work))
-        .children(backdrop)
-        .child(
-            h_flex()
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full()
-                .child(
-                    v_flex()
-                        .w(s(24.0))
-                        .h_full()
-                        .flex_shrink_0()
-                        .px(s(3.0))
-                        .py(s(4.0))
-                        .gap(s(3.0))
-                        .bg(hsla(colours.sidebar).opacity(colours.sidebar_cover))
-                        .border_r_1()
-                        .border_color(ink.opacity(0.08))
-                        .child(h_flex().gap(s(1.5)).children(
-                            (0..3).map(|_| div().size(s(2.5)).rounded_full().bg(ink.opacity(0.3))),
-                        ))
-                        .child(
-                            div()
-                                .w_full()
-                                .h(s(6.0))
-                                .rounded(s(2.0))
-                                .bg(ink.opacity(0.16)),
-                        )
-                        .child(bar(0.8, 0.22))
-                        .child(bar(0.6, 0.16))
-                        .child(bar(0.7, 0.16)),
-                )
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .h_full()
-                        .min_w_0()
-                        .p(s(4.0))
-                        .gap(s(3.0))
-                        .bg(hsla(colours.work).opacity(colours.work_cover))
-                        .child(bar(0.7, 0.28))
-                        .child(bar(0.5, 0.2))
-                        .child(
-                            h_flex().w_full().justify_end().child(
-                                div()
-                                    .w(gpui::relative(0.55))
-                                    .h(s(7.0))
-                                    .rounded(s(3.0))
-                                    .bg(accent.opacity(0.4))
-                                    .border_1()
-                                    .border_color(accent.opacity(0.8)),
-                            ),
-                        )
-                        .child(
-                            div()
-                                .mt_auto()
-                                .w_full()
-                                .h(s(8.0))
-                                .rounded(s(3.0))
-                                .border_1()
-                                .border_color(ink.opacity(0.2))
-                                .bg(ink.opacity(0.05)),
-                        ),
-                ),
-        )
-        .into_any_element()
 }
 
 /// What Your themes is doing: naming a theme (a new one, or renaming `Some(id)`) and the saved
@@ -586,29 +398,6 @@ impl ThemeTab {
         self.save_saved_themes(&themes, cx);
     }
 
-    /// The backdrop a saved theme's little window shows in `dark` (or light) mode: its artwork's
-    /// thumbnail, Your image's picture or its Live poster.
-    fn mini_backdrop(&mut self, values: &SettingsValues, dark: bool) -> Option<AnyElement> {
-        match backdrop(values, dark) {
-            Backdrop::Artwork(id) => self
-                .artwork_thumbnail(id)
-                .map(|picture| screenshot_preview(picture, false)),
-            Backdrop::YourImage => {
-                your_image_path(values, dark).map(|path| file_preview(path, false))
-            }
-            Backdrop::Live => {
-                let style = values.string(if dark {
-                    "windowGlassLiveStyleDark"
-                } else {
-                    "windowGlassLiveStyleLight"
-                });
-                gallery::poster(if style == "video" { "ink" } else { &style }, !dark)
-                    .map(|poster| screenshot_preview(poster, false))
-            }
-            Backdrop::None => None,
-        }
-    }
-
     /// A saved theme's card picture: the theme as a little Ghostex window in the setup on show
     /// (`light` or dark), over its backdrop, filling a picture `height` tall.
     pub(super) fn saved_theme_preview(
@@ -621,10 +410,13 @@ impl ThemeTab {
         let mut map = values.map().clone();
         map.extend(theme.settings.clone());
         let theme_values = SettingsValues::from_map(map);
-        let dark = !light;
-        let backdrop_element = self.mini_backdrop(&theme_values, dark);
-        let colours = mini_colours(&theme_values, dark, backdrop_element.is_some());
-        mini_window_scaled(&colours, backdrop_element, (height / 48.0).max(1.0), 0.0)
+        theme_preview(
+            &theme_values,
+            !light,
+            &mut |id| self.artwork_thumbnail(id),
+            height.max(48.0),
+            0.0,
+        )
     }
 
     /// Whether saved theme `id`'s ⋯ menu is open (its ⋯ then stays on its picture).

@@ -19,6 +19,7 @@ mod font;
 pub(crate) mod gallery;
 mod interface_scale;
 mod library;
+pub(crate) mod mini_window;
 mod panels;
 pub(crate) mod presets;
 pub(crate) mod prompt_gallery;

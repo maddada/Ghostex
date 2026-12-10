@@ -4,7 +4,7 @@
 //! your own, opens a Help chat with its prompt as the draft.
 //!
 //! CDXC:Theming 2026-11-20 DECISION:
-//! User, of the presets row and the "Theme it in your words" card with its "A few starting points" gallery under it: "why do we have these 2 when they pretty much do very similar thing, pls fix". They are one gallery now: the six looks join the presets first, as their own family, drawn like a preset with their picture as the preview; a press applies one through `/api/theme` `set` like `ghostex theme set` (one change in the theme history). Make it your own replaces Copy prompt. Supersedes the 2026-11-18 card of framed pictures with Apply and Copy prompt (docs/2026-11-18/theme-by-prompt/index.html). The card's starter prompt, a Describe a look row until 2026-12-06, is the AI card at the top of the page since then (CDXC:Theming 2026-12-06 in ai_card.rs).
+//! User, of the presets row and the "Theme it in your words" card with its "A few starting points" gallery under it: "why do we have these 2 when they pretty much do very similar thing, pls fix". They are one gallery now: the six looks join the presets first, as their own family, drawn like a preset; a press applies one through `/api/theme` `set` like `ghostex theme set` (one change in the theme history). Make it your own replaces Copy prompt. Supersedes the 2026-11-18 card of framed pictures with Apply and Copy prompt (docs/2026-11-18/theme-by-prompt/index.html). The card's starter prompt, a Describe a look row until 2026-12-06, is the AI card at the top of the page since then (CDXC:Theming 2026-12-06 in ai_card.rs).
 //! SEE-ALSO: server/src/theme/endpoint.rs (the change and its Undo), apps/desktop/src/app/titlebar/help_menu.rs (`ask_ghostex_help`, the chat Make it your own opens).
 use super::super::super::catalog::{module, settings_catalog};
 use super::super::super::store::{SettingsValues, post_store_message, store_gxserver_rpc};
@@ -140,20 +140,6 @@ macro_rules! bundled_table {
             }
         }
     };
-}
-
-/// The screenshot of theme `id` in the app (rendered from the web build in that theme with its
-/// artwork behind it, tooling/theme-previews/), its tile's preview.
-///
-/// CDXC:Theming 2026-11-21 DECISION:
-/// User: "i want all the themes to have a screenshot preview please". Every tile of the row shows the app itself in that theme, rendered from the web build, in place of the drawn preview cards the presets had and the pictures the agent-made looks had.
-pub(crate) fn preview_bytes(id: &str) -> Option<&'static [u8]> {
-    let table = bundled_table!("theme-previews";
-        "default", "moonwater", "glasshouse", "red-earth", "deep-current", "night-garden",
-        "nocturne-canyon", "firefly-forest", "ember-forge", "synthwave-84", "polar-night",
-        "inkstone", "orchid-dusk", "morning-tide", "sage-hill", "lilac-hour", "rice-paper",
-    );
-    table(id)
 }
 
 /// The small thumbnail of artwork `id` (`ARTWORKS`), for the Backgrounds gallery; the artwork
@@ -329,11 +315,6 @@ impl ThemeTab {
         );
     }
 
-    /// Theme `id`'s screenshot, decoded once per page.
-    pub(super) fn gallery_picture(&mut self, id: &str) -> Option<Arc<Image>> {
-        self.bundled_picture("theme-preview", id, preview_bytes)
-    }
-
     /// Artwork `id`'s thumbnail, decoded once per page.
     pub(super) fn artwork_thumbnail(&mut self, id: &str) -> Option<Arc<Image>> {
         self.bundled_picture("theme-art", id, artwork_thumbnail_bytes)
@@ -355,8 +336,8 @@ impl ThemeTab {
     }
 }
 
-/// A tile's preview: the theme's screenshot filling it.
-pub(super) fn screenshot_preview(picture: Arc<Image>, busy: bool) -> AnyElement {
+/// A picture (an artwork's thumbnail or a Live poster) filling a tile's preview.
+pub(super) fn picture_preview(picture: Arc<Image>, busy: bool) -> AnyElement {
     div()
         .relative()
         .size_full()
