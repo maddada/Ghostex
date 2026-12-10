@@ -33,6 +33,12 @@ pub(crate) fn still_ignored(family: &str, saved: &str) -> Option<String> {
     let mut kept = Vec::new();
     let mut i = 0;
     while i < tokens.len() {
+        // Ghostex's own account wrapper, saved by launches before 2026-12-10
+        // (`spec::account_wrapper_width`).
+        if let width @ 1.. = super::spec::account_wrapper_width(family, &tokens[i..]) {
+            i += width;
+            continue;
+        }
         // Claude's `CLAUDE_CONFIG_DIR` is honored since 2026-12-09 (claude_config_dir.rs).
         if tokens[i]
             .strip_suffix("=...")

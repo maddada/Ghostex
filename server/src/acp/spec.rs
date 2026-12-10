@@ -823,6 +823,41 @@ pub(crate) fn resolve_account_wrapper_executable(family: &str) -> Option<String>
     Some(resolved)
 }
 
+/// How many leading words of a command are Ghostex's own account wrapper for the family
+/// (`<path/>cswap|xswap run <slot> [--share-history] --`, as accounts/launch.rs writes an
+/// account's command); 0 when the command does not start with one.
+///
+/// CDXC:NativeApprovals 2026-12-10 WHY:
+/// A Native Claude chat ("Maestro PM") showed "Custom flags ignored" naming `cswap run 3 --share-history --`: its saved command was an account's command Ghostex itself wrote, and the card read the wrapper as a custom binary and flags. Native runs a chat on its own account (`account_wrapper_from_ghostex_account`), so the wrapper is never a user's flag; only the CLI words after `--` are checked.
+pub(crate) fn account_wrapper_width<S: AsRef<str>>(family: &str, words: &[S]) -> usize {
+    let Some(helper) = account_wrapper_helper_name(family) else {
+        return 0;
+    };
+    let word = |at: usize| words.get(at).map(|w| w.as_ref());
+    let Some(first) = word(0) else {
+        return 0;
+    };
+    let base = first
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(first)
+        .to_ascii_lowercase();
+    if base != helper && base != format!("{helper}.exe") {
+        return 0;
+    }
+    if word(1) != Some("run") || !word(2).is_some_and(is_valid_account_wrapper_slot) {
+        return 0;
+    }
+    let mut at = 3;
+    if word(at) == Some("--share-history") {
+        at += 1;
+    }
+    if word(at) != Some("--") {
+        return 0;
+    }
+    at + 1
+}
+
 pub(crate) fn is_valid_account_wrapper(family: &str, wrapper: &AcpAccountWrapper) -> bool {
     matches!(family, "claude" | "codex") && is_valid_account_wrapper_slot(&wrapper.slot)
 }
@@ -1003,20 +1038,27 @@ pub(crate) fn ignored_owner_command_tokens(
     let Some(first) = base_tokens.first() else {
         return ignored;
     };
+    // Ghostex's own account wrapper is the CLI itself, followed by the CLI's own words.
+    let wrapper_width = account_wrapper_width(family, &base_tokens);
     // Plain bare CLI binary (or `command claude`) is normal; a path-qualified or custom wrapper
     // binary is ignored in Non-CLI mode.
-    let (cmd_tok, rest_start) = if first == "command" && base_tokens.len() > 1 {
-        (base_tokens[1].as_str(), 2usize)
+    let rest_start = if wrapper_width > 0 {
+        wrapper_width
     } else {
-        (first.as_str(), 1usize)
+        let (cmd_tok, rest_start) = if first == "command" && base_tokens.len() > 1 {
+            (base_tokens[1].as_str(), 2usize)
+        } else {
+            (first.as_str(), 1usize)
+        };
+        let lower_cmd = cmd_tok.to_ascii_lowercase();
+        let is_plain_default = !cmd_tok.contains('/')
+            && !cmd_tok.contains('\\')
+            && (lower_cmd == default_cli_bin || lower_cmd == format!("{default_cli_bin}.exe"));
+        if !is_plain_default {
+            ignored.push(cmd_tok.to_string());
+        }
+        rest_start
     };
-    let lower_cmd = cmd_tok.to_ascii_lowercase();
-    let is_plain_default = !cmd_tok.contains('/')
-        && !cmd_tok.contains('\\')
-        && (lower_cmd == default_cli_bin || lower_cmd == format!("{default_cli_bin}.exe"));
-    if !is_plain_default {
-        ignored.push(cmd_tok.to_string());
-    }
     let mut i = rest_start;
     // Terminal Kiro's saved command is `kiro-cli chat --agent <name>`; Native honors the agent.
     if family == "kiro" && base_tokens.get(i).map(String::as_str) == Some("chat") {

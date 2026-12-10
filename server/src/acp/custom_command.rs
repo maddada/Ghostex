@@ -42,7 +42,16 @@ pub(crate) fn is_valid_custom_agent_id(id: &str) -> bool {
 pub(crate) fn runs_own_command(family: &str, command: &str) -> bool {
     OWN_COMMAND_FAMILIES.contains(&family)
         && !command.trim().is_empty()
-        && !super::spec::ignored_owner_command_tokens(family, Some(command)).is_empty()
+        && (!super::spec::ignored_owner_command_tokens(family, Some(command)).is_empty()
+            // An account wrapper typed into a custom agent's command is its own command
+            // (the card ignores it only because Ghostex writes it for saved accounts).
+            || super::spec::account_wrapper_width(
+                family,
+                &super::spec::split_leading_env_assignments(super::spec::tokenize_cli_command(
+                    command,
+                ))
+                .1,
+            ) > 0)
 }
 
 fn store_path() -> PathBuf {
