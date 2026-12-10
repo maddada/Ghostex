@@ -32,6 +32,21 @@ fn queue_images(prompt: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// A queue row's text as gxserver hands it to the agent: each quote, review comment and terminal
+/// pill replaced by its block, the way the echo is drawn at Enter (`draw_at_enter` in
+/// composer/send.rs).
+///
+/// CDXC:SessionChat 2026-12-11 WHY: GitHub #1558. The queue keeps the draft as written, pills and
+/// all, and gxserver expands them only on the way to the agent. Reading the raw row replaced the
+/// echo's expanded text with the pill text, so a message with a quote pill sent while OpenCode
+/// worked never matched the turn OpenCode recorded (the plain `> ` quote), and its echo stayed
+/// under that turn as a second and third copy with a spinner.
+fn agent_text(text: &str) -> String {
+    crate::composer::quote_pills::expand_quote_pills(
+        &crate::composer::review_comments::expand_held_pills(text),
+    )
+}
+
 /// Reconstructs accepted sends and reconciles each receipt with the immediate local echo.
 ///
 /// CDXC:SessionChat 2026-09-27 WHY:
@@ -79,10 +94,8 @@ pub fn pending_with_startup_sends(
         }
         // A queue broadcast can beat the send response. Pair identical local sends one at a time
         // until their receipts arrive; the persisted identity is the row id.
-        let prompt_text = crate::composer::skill_invocation::agent_skill_text(
-            queue_field(prompt, "text").unwrap_or_default(),
-            agent,
-        );
+        let row_text = agent_text(queue_field(prompt, "text").unwrap_or_default());
+        let prompt_text = crate::composer::skill_invocation::agent_skill_text(&row_text, agent);
         let prompt_text = prompt_text.as_ref();
         // The row holds copies of the echo's pictures, so only their count can be compared.
         let images = queue_images(prompt);
@@ -108,10 +121,9 @@ pub fn pending_with_startup_sends(
             Some(at) => {
                 if !startup_send && !answers {
                     let existing = &entries[at];
-                    let was_answers = !crate::transcript::page_answers::answers_page_ids(
-                        &existing.text,
-                    )
-                    .is_empty();
+                    let was_answers =
+                        !crate::transcript::page_answers::answers_page_ids(&existing.text)
+                            .is_empty();
                     if existing.id.starts_with("startup:") || was_answers {
                         entries.remove(at);
                         continue;
