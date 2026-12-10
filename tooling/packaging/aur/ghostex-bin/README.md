@@ -36,7 +36,8 @@ even when the release runs from a newer checkout.
 ## What the package installs
 
 `ghostex-bin` repackages the official `ghostex-${pkgver}-linux-x64.tar.zst`
-release asset. That tarball is a prefix-preserving tree, and the Ghostex
+(`x86_64`) or `ghostex-${pkgver}-linux-arm64.tar.zst` (`aarch64`) release
+asset. Each tarball is a prefix-preserving tree, and the Ghostex
 binaries hardcode `/opt/ghostex`, so `package()` copies it into `$pkgdir`
 verbatim rather than relocating anything:
 
@@ -83,13 +84,14 @@ Alp. If he ever removes that line, every release's AUR step is refused again.
 ## How the automated bump works
 
 `.github/workflows/release-gpui-publish.yml` runs two AUR steps at the end of
-the `publish` job of the Linux x64 stage, right after that stage has uploaded
-the Linux assets, so the AUR has the release within a minute or two. They are
+the `publish` job of both the Linux x64 and Linux arm64 stages (they run
+concurrently; whichever finds both tarballs live pushes), so the AUR has the release within a minute or two. They are
 skipped, with a log line explaining why, unless all of these hold:
 
 - the publish is **not** a prerelease (`inputs.prerelease != true`): the AUR
   tracks stable releases only;
-- the published release actually contains `ghostex-${version}-linux-x64.tar.zst`;
+- the published release actually contains both `ghostex-${version}-linux-x64.tar.zst`
+  and `ghostex-${version}-linux-arm64.tar.zst`;
 - that release is the repository's latest (a recovery of an older release
   must not downgrade Arch users);
 - the `AUR_SSH_PRIVATE_KEY` secret is set.
@@ -148,7 +150,8 @@ node tooling/release-gpui/publish-aur.mjs --version 7.7.1 --publish
 
 ### Where the sha256 comes from
 
-The publisher resolves the tarball checksum in this order and prints which one
+The publisher resolves each tarball's checksum (x64 flags shown; arm64 takes
+`--sha256-arm64` / `--manifest-arm64`) in this order and prints which one
 it used:
 
 1. `--sha256 <hex>`: explicit override.
@@ -166,7 +169,8 @@ Edit `PKGBUILD.template` (or `ghostex-bin.install`) and commit it here. The next
 release picks the change up automatically; there is nothing to sync by hand.
 Two rules:
 
-- Keep `pkgver=@PKGVER@` and the `sha256sums` entry as `@SHA256@`; the renderer
+- Keep `pkgver=@PKGVER@` and the `sha256sums_x86_64` / `sha256sums_aarch64`
+  entries as `@SHA256_X86_64@` / `@SHA256_AARCH64@`; the renderer
   errors out on any unrendered `@PLACEHOLDER@` it finds.
 - Keep the template to plain `key=value` and `key=(...)` lines above the
   `package()` function. The `.SRCINFO` generator parses those directly and
@@ -221,8 +225,6 @@ each shared library. Keep the two in step when either changes.
 - **License identifier.** The repository's root `LICENSE` (the file this
   package installs) is MIT, so the template declares `license=('MIT')`. (The
   rpm spec's `License: Proprietary` label predates this and is stale.)
-- **`arch=('x86_64')` only.** The Ghostex Linux desktop release is x64-only
-  (`tooling/release-gpui/linux-stage.sh` refuses a non-`x86_64` runner). If an
-  `aarch64` tarball ever ships, add the architecture plus `source_x86_64` /
-  `source_aarch64` arrays; the `.SRCINFO` generator already emits arch-suffixed
-  arrays in makepkg's grouped-per-architecture order.
+- **`arch=('x86_64' 'aarch64')`.** Each architecture has its own
+  `source_<arch>` / `sha256sums_<arch>` pair pointing at the matching release
+  tarball; the `.SRCINFO` generator emits them in makepkg's grouped order.

@@ -173,15 +173,17 @@ jobs:
       # scriptlet, and the one-time AUR account setup live in
       # tooling/packaging/aur/ghostex-bin/. This never runs for a prerelease: Arch users
       # follow stable releases only.
-      # In a staged release only the linux stage runs this: the tarball is that
-      # stage's, and sibling stages would otherwise race to push the package.
+      # The package carries both the x64 and arm64 tarballs, and the linux and
+      # linux-arm64 stages publish concurrently, so both stages run this and only
+      # the one that finds both tarballs live pushes; the publisher skips when the
+      # AUR already has this version, so a tie pushes once.
       # CDXC:Release 2026-11-10 DECISION: User (Q2160): our release pushes ghostex-bin itself,
       # seconds after the Linux assets are live, and nothing here may fail or hold the release:
       # both AUR steps continue on error, the push is capped at 5 minutes (each git call at 2),
       # and the outcome goes to the run's summary and, when it fails, a warning annotation.
       - name: Decide whether the ghostex-bin AUR package can be updated
         id: aur_gate
-        if: ${{ !inputs.prerelease && (inputs.stage == '' || inputs.stage == 'linux') }}
+        if: ${{ !inputs.prerelease && (inputs.stage == '' || inputs.stage == 'linux' || inputs.stage == 'linux-arm64') }}
         continue-on-error: true
         env:
           # `if:` conditions cannot read `secrets`, so secret availability is
@@ -196,13 +198,14 @@ jobs:
             echo 'publish=false' >>"$GITHUB_OUTPUT"
             exit 0
           fi
-          asset="ghostex-${VERSION}-linux-x64.tar.zst"
-          if ! gh release view "v${VERSION}" --repo "${GITHUB_REPOSITORY}" --json assets \
-            --jq '.assets[].name' | grep -qxF "${asset}"; then
-            echo "v${VERSION} publishes no ${asset}; skipping the ghostex-bin AUR update."
-            echo 'publish=false' >>"$GITHUB_OUTPUT"
-            exit 0
-          fi
+          assets="$(gh release view "v${VERSION}" --repo "${GITHUB_REPOSITORY}" --json assets --jq '.assets[].name')"
+          for asset in "ghostex-${VERSION}-linux-x64.tar.zst" "ghostex-${VERSION}-linux-arm64.tar.zst"; do
+            if ! grep -qxF "${asset}" <<<"${assets}"; then
+              echo "v${VERSION} publishes no ${asset} yet; skipping the ghostex-bin AUR update (the other Linux stage pushes it)."
+              echo 'publish=false' >>"$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done
           # A publish-only recovery or an amend may target an older release. The
           # AUR carries exactly one version, so pushing one of those would
           # silently downgrade every Arch user.
@@ -238,9 +241,11 @@ jobs:
           # tarball product was reused rather than rebuilt there is no manifest
           # in this workspace, and the publisher falls back to the published
           # asset's own digest.
-          manifest="build/release-gpui/workflow-artifacts/release-linux-tar-x64/manifest.json"
           manifest_argument=()
-          if [ -f "${manifest}" ]; then manifest_argument=(--manifest "${manifest}"); fi
+          manifest="build/release-gpui/workflow-artifacts/release-linux-tar-x64/manifest.json"
+          if [ -f "${manifest}" ]; then manifest_argument+=(--manifest "${manifest}"); fi
+          manifest="build/release-gpui/workflow-artifacts/release-linux-tar-arm64/manifest.json"
+          if [ -f "${manifest}" ]; then manifest_argument+=(--manifest-arm64 "${manifest}"); fi
           if node tooling/release-gpui/publish-aur.mjs \
             --version "${VERSION}" "${manifest_argument[@]}" --publish 2>&1 | tee "$RUNNER_TEMP/aur.log"; then
             echo "AUR ghostex-bin: $(tail -n 1 "$RUNNER_TEMP/aur.log")" >>"$GITHUB_STEP_SUMMARY"

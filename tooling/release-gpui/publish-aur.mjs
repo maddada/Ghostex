@@ -106,26 +106,32 @@ export function assertSha256(value, label) {
   return value;
 }
 
-export function releaseAssetName(version) {
-  return `ghostex-${assertVersion(version)}-linux-x64.tar.zst`;
+/** The PKGBUILD's architectures and the release tarball suffix each one installs. */
+export const aurArchitectures = [
+  { arch: 'x86_64', suffix: 'x64', placeholder: '@SHA256_X86_64@' },
+  { arch: 'aarch64', suffix: 'arm64', placeholder: '@SHA256_AARCH64@' },
+];
+
+export function releaseAssetName(version, suffix = 'x64') {
+  return `ghostex-${assertVersion(version)}-linux-${suffix}.tar.zst`;
 }
 
-export function releaseAssetUrl(version, repo = defaultRepo) {
-  return `https://github.com/${repo}/releases/download/v${version}/${releaseAssetName(version)}`;
+export function releaseAssetUrl(version, repo = defaultRepo, suffix = 'x64') {
+  return `https://github.com/${repo}/releases/download/v${version}/${releaseAssetName(version, suffix)}`;
 }
 
 export function licenseUrl(version, repo = defaultRepo) {
   return `https://raw.githubusercontent.com/${repo}/v${assertVersion(version)}/LICENSE`;
 }
 
-export function renderPkgbuild(template, { licenseSha256, sha256, version }) {
+/** `sha256s` maps each PKGBUILD arch (x86_64, aarch64) to its tarball's sha256. */
+export function renderPkgbuild(template, { licenseSha256, sha256s, version }) {
   assertVersion(version);
-  assertSha256(sha256, 'sha256');
   assertSha256(licenseSha256, 'licenseSha256');
-  const rendered = template
-    .replaceAll('@PKGVER@', version)
-    .replaceAll('@SHA256@', sha256)
-    .replaceAll('@LICENSE_SHA256@', licenseSha256);
+  let rendered = template.replaceAll('@PKGVER@', version).replaceAll('@LICENSE_SHA256@', licenseSha256);
+  for (const { arch, placeholder } of aurArchitectures) {
+    rendered = rendered.replaceAll(placeholder, assertSha256(sha256s?.[arch], `sha256 for ${arch}`));
+  }
   const leftover = /@[A-Z0-9_]+@/u.exec(rendered);
   if (leftover) throw new Error(`PKGBUILD.template has an unrendered placeholder: ${leftover[0]}`);
   return rendered;
@@ -218,8 +224,8 @@ function expand(value, fields) {
   });
 }
 
-export function sha256FromManifest(manifest, version) {
-  const assetName = releaseAssetName(version);
+export function sha256FromManifest(manifest, version, suffix = 'x64') {
+  const assetName = releaseAssetName(version, suffix);
   const artifact = (manifest?.artifacts ?? []).find((entry) => entry.name === assetName);
   if (!artifact) {
     const seen = (manifest?.artifacts ?? []).map((entry) => entry.name).join(', ') || 'nothing';
@@ -248,24 +254,24 @@ function runGit(args, options = {}) {
   return result;
 }
 
-function sha256FromGitHubMetadata(version, repo) {
+function sha256FromGitHubMetadata(version, repo, suffix) {
   const result = spawnSync('gh', ['release', 'view', `v${version}`, '--repo', repo, '--json', 'assets,isDraft'], {
     encoding: 'utf8',
   });
   if (result.status !== 0) return null;
   const release = JSON.parse(result.stdout);
   if (release.isDraft) throw new Error(`v${version} is still a draft; refusing to publish it to the AUR`);
-  const asset = (release.assets ?? []).find((entry) => entry.name === releaseAssetName(version));
+  const asset = (release.assets ?? []).find((entry) => entry.name === releaseAssetName(version, suffix));
   if (!asset) {
-    throw new Error(`v${version} carries no ${releaseAssetName(version)}; refusing to publish it to the AUR`);
+    throw new Error(`v${version} carries no ${releaseAssetName(version, suffix)}; refusing to publish it to the AUR`);
   }
   const digest =
     typeof asset.digest === 'string' && asset.digest.startsWith('sha256:') ? asset.digest.slice('sha256:'.length) : '';
   return sha256Pattern.test(digest) ? digest : null;
 }
 
-async function sha256FromDownload(version, repo) {
-  return sha256OfUrl(releaseAssetUrl(version, repo));
+async function sha256FromDownload(version, repo, suffix) {
+  return sha256OfUrl(releaseAssetUrl(version, repo, suffix));
 }
 
 async function sha256OfUrl(url) {
@@ -279,17 +285,21 @@ async function sha256OfUrl(url) {
   return hash.digest('hex');
 }
 
-export async function resolveSha256({ manifest, repo, sha256, version }) {
-  if (sha256) return { source: '--sha256', value: assertSha256(sha256.toLowerCase(), '--sha256') };
+export async function resolveSha256({ manifest, repo, sha256, suffix = 'x64', version }) {
+  const flag = suffix === 'x64' ? '' : `-${suffix}`;
+  if (sha256) return { source: `--sha256${flag}`, value: assertSha256(sha256.toLowerCase(), `--sha256${flag}`) };
   if (manifest) {
     if (!existsSync(manifest)) {
-      throw new Error(`--manifest ${manifest} does not exist`);
+      throw new Error(`--manifest${flag} ${manifest} does not exist`);
     }
-    return { source: manifest, value: sha256FromManifest(JSON.parse(readFileSync(manifest, 'utf8')), version) };
+    return {
+      source: manifest,
+      value: sha256FromManifest(JSON.parse(readFileSync(manifest, 'utf8')), version, suffix),
+    };
   }
-  const fromGitHub = sha256FromGitHubMetadata(version, repo);
+  const fromGitHub = sha256FromGitHubMetadata(version, repo, suffix);
   if (fromGitHub) return { source: 'GitHub release asset digest', value: fromGitHub };
-  return { source: 'downloaded release asset', value: await sha256FromDownload(version, repo) };
+  return { source: 'downloaded release asset', value: await sha256FromDownload(version, repo, suffix) };
 }
 
 /*
@@ -449,16 +459,23 @@ async function main() {
   const options = parseArguments(process.argv.slice(2));
   const version = assertVersion(options.version);
   const outputDirectory = path.resolve(options.out ?? `build/release-gpui/${version}/aur`);
-  const { source, value: sha256 } = await resolveSha256({
-    manifest: options.manifest,
-    repo: options.repo,
-    sha256: options.sha256,
-    version,
-  });
-  process.stdout.write(`${releaseAssetName(version)} sha256=${sha256} (from ${source})\n`);
+  // x64 keeps the original --manifest/--sha256 flags; arm64 takes --manifest-arm64/--sha256-arm64.
+  const sha256s = {};
+  for (const { arch, suffix } of aurArchitectures) {
+    const flag = suffix === 'x64' ? '' : `-${suffix}`;
+    const { source, value } = await resolveSha256({
+      manifest: options[`manifest${flag}`],
+      repo: options.repo,
+      sha256: options[`sha256${flag}`],
+      suffix,
+      version,
+    });
+    sha256s[arch] = value;
+    process.stdout.write(`${releaseAssetName(version, suffix)} sha256=${value} (from ${source})\n`);
+  }
 
   const licenseSha256 = await sha256OfUrl(licenseUrl(version, options.repo));
-  const pkgbuild = renderPkgbuild(readFileSync(templatePath, 'utf8'), { licenseSha256, sha256, version });
+  const pkgbuild = renderPkgbuild(readFileSync(templatePath, 'utf8'), { licenseSha256, sha256s, version });
   const srcinfo = renderSrcinfo(pkgbuild);
   mkdirSync(outputDirectory, { recursive: true });
   writeFileSync(path.join(outputDirectory, 'PKGBUILD'), pkgbuild);
