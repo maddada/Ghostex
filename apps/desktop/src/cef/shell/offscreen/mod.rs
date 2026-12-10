@@ -47,6 +47,14 @@ pub enum OffscreenEvent {
 
 pub type OffscreenEventSink = Arc<dyn Fn(OffscreenEvent) + Send + Sync>;
 
+/// The cursor handle `DisplayHandler::on_cursor_change` takes: cef-rs gives macOS a raw byte
+/// pointer and the other systems `cef_cursor_handle_t`, and its handler macros reject `#[cfg]` on a
+/// parameter, so the handlers name this alias instead.
+#[cfg(target_os = "macos")]
+pub(crate) type CefCursorHandle = *mut u8;
+#[cfg(not(target_os = "macos"))]
+pub(crate) type CefCursorHandle = cef::sys::cef_cursor_handle_t;
+
 /// The latest picture of the page: BGRA, top row first, `width * height * 4` bytes.
 #[derive(Clone, Default)]
 pub struct OffscreenFrame {
@@ -250,7 +258,7 @@ wrap_display_handler! {
         fn on_cursor_change(
             &self,
             _browser: Option<&mut cef::Browser>,
-            _cursor: cef::sys::cef_cursor_handle_t,
+            _cursor: CefCursorHandle,
             type_: cef::CursorType,
             _custom_cursor_info: Option<&cef::CursorInfo>,
         ) -> c_int {

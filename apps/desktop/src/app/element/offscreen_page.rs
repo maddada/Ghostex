@@ -276,6 +276,24 @@ fn paint_page(
     });
 }
 
+/// Runs `attempt` until it reaches the app, for the task that tells the element about its page.
+/// False when it never did (the element or its window is gone).
+///
+/// CDXC:CefRuntime 2026-12-09 WHY:
+/// A foreground task can be polled while an app update is still running (a nested run loop such as a macOS live resize), and then every update from it fails with "RefCell already borrowed". The page's event task used to stop for good on the first failure, so the slot stopped drawing; it tries again a frame later instead.
+async fn retry_while_app_borrowed(
+    executor: gpui::BackgroundExecutor,
+    mut attempt: impl FnMut() -> bool,
+) -> bool {
+    for _ in 0..60 {
+        if attempt() {
+            return true;
+        }
+        executor.timer(Duration::from_millis(16)).await;
+    }
+    false
+}
+
 fn offscreen_button(button: MouseButton) -> Option<OffscreenMouseButton> {
     match button {
         MouseButton::Left => Some(OffscreenMouseButton::Left),
@@ -319,10 +337,17 @@ impl OffscreenPageState {
         });
         let events = cx.spawn_in(window, async move |this, cx| {
             while let Some(event) = receiver.next().await {
-                if this
-                    .update_in(cx, |state, window, cx| state.event(event, window, cx))
-                    .is_err()
-                {
+                let mut event = Some(event);
+                let delivered = retry_while_app_borrowed(cx.background_executor().clone(), || {
+                    this.update_in(cx, |state, window, cx| {
+                        if let Some(event) = event.take() {
+                            state.event(event, window, cx);
+                        }
+                    })
+                    .is_ok()
+                })
+                .await;
+                if !delivered {
                     break;
                 }
             }
