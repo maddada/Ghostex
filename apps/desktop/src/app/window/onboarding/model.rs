@@ -229,6 +229,11 @@ pub(crate) struct OnboardingSettings {
     pub(crate) permission_level: ghostex_settings_catalog::permission_level::PermissionLevel,
     /// Anonymous usage analytics (`analyticsEnabled`): default true.
     pub(crate) analytics_enabled: bool,
+    /// The look screen's three picks: `sidebarTheme` (system, plain-light, dark-2), `windowGlass`
+    /// (opaque, frosted) and `windowLayout` (framedWorkArea, floatingSidebar).
+    pub(crate) sidebar_theme: String,
+    pub(crate) window_glass: String,
+    pub(crate) window_layout: String,
 }
 
 impl OnboardingSettings {
@@ -255,6 +260,9 @@ impl OnboardingSettings {
                 .get("analyticsEnabled")
                 .and_then(Value::as_bool)
                 .unwrap_or(true),
+            sidebar_theme: text("sidebarTheme").unwrap_or("dark-2").to_string(),
+            window_glass: text("windowGlass").unwrap_or("frosted").to_string(),
+            window_layout: text("windowLayout").unwrap_or("framedWorkArea").to_string(),
         }
     }
 
@@ -278,6 +286,15 @@ impl OnboardingSettings {
         }
         if let Some(value) = patch.get("analyticsEnabled").and_then(Value::as_bool) {
             self.analytics_enabled = value;
+        }
+        for (key, field) in [
+            ("sidebarTheme", &mut self.sidebar_theme),
+            ("windowGlass", &mut self.window_glass),
+            ("windowLayout", &mut self.window_layout),
+        ] {
+            if let Some(value) = patch.get(key).and_then(Value::as_str) {
+                *field = value.to_string();
+            }
         }
     }
 }

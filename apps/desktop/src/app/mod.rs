@@ -112,6 +112,7 @@ pub(crate) mod new_gbot_modal_lifecycle;
 pub(crate) mod notice_modal_host;
 pub(crate) mod notice_modal_window;
 pub(crate) mod onboarding_modal_lifecycle;
+pub(crate) mod onboarding_permissions;
 pub(crate) mod onboarding_wrap_up;
 pub(crate) mod os_integration;
 pub(crate) mod owner_security;

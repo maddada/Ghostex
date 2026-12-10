@@ -296,9 +296,6 @@ pub(crate) enum GpuiAppToastAction {
         name: String,
         group_id: Option<String>,
     },
-    /// Yes on "Change how Ghostex looks?", asked once onboarding closes: opens the floating theme
-    /// editor (app/onboarding_wrap_up.rs).
-    ChangeLook,
     /// The release page of the update a failed AppImage update was installing (Linux).
     #[cfg_attr(not(all(target_os = "linux", not(ghostex_web))), allow(dead_code))]
     OpenUpdateDownloadPage,
@@ -405,7 +402,6 @@ impl GpuiAppToastAction {
             Self::OpenCanvas => "Open Canvas",
             Self::OpenAgentSettings => "Pick another agent",
             Self::InstallAgent { .. } => "Install",
-            Self::ChangeLook => "Yes",
             Self::OpenUpdateDownloadPage => "Open download page",
             Self::ChatUndo(undo) => undo.label.as_deref().unwrap_or("Undo"),
             Self::UndoSyncedChange { .. } => "Undo",

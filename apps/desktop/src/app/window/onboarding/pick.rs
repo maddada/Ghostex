@@ -6,9 +6,12 @@
 //!
 //! CDXC:Onboarding 2026-12-09 DECISION:
 //! User, on the More agents Live page (W169): "allow picking multiple from that page and say that they can install more in settings at any time". Every card on this screen and in More agents toggles, with a check mark, and Next sets up each agent picked in turn (Setting your agents up, then Sign in for each). The first one picked is the default, marked Default while more than one is picked. One line under the title says more agents can be installed in Settings > Agents at any time.
+//!
+//! CDXC:Onboarding 2026-12-10 DECISION:
+//! User, on the reference flow page (agent screens): "we should set the default agent (star on the icon of the agent they want to default to, use it for title gen and for ghostex ai and for the first sessions they create but keep eveyrthing else in the app as it is basically like when in a project i change the pick for the agent then when i create new session we use the latest i picked in that project u know)". Each card's logo carries a star; pressing it picks the agent and makes it the default (the first of `picked`). Next saves it as `defaultPromptAgentId` (new sessions until a project remembers its own last pick, and Ghostex AI) and as the Quick tasks model's agent (`sessionTitleGenerationAgent`, setting_up.rs) when that agent can run quick tasks.
 use super::super::native_modal_kit::words::tr_text;
 use super::super::native_modal_kit::{
-    ModalButtonTone, ModalPalette, a11y_toggled, bind_press, hsla, modal_icon,
+    BoundPress, ModalPalette, a11y_toggled, bind_press, hsla, modal_icon, stopping_press,
 };
 use super::model::{AgentFace, MoreAgent, OFFERED_AGENTS, OfferedAgent, offered_agent};
 use super::{GpuiOnboardingWindow, footer_row, ui};
@@ -64,6 +67,45 @@ impl GpuiOnboardingWindow {
         }
         self.picked_by_user = true;
         cx.notify();
+    }
+
+    /// The star on a logo: picks the agent (when it was not) and makes it the default.
+    fn make_default(&mut self, agent_id: &str, cx: &mut Context<Self>) {
+        self.picked.retain(|picked| picked != agent_id);
+        self.picked.insert(0, agent_id.to_string());
+        self.picked_by_user = true;
+        cx.notify();
+    }
+
+    /// The logo tile with its star in the corner: filled on the default agent.
+    fn starred_logo(
+        &self,
+        face: &AgentFace,
+        agent_id: &str,
+        tile: f32,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let p = self.palette;
+        let default = self.default_pick() == Some(agent_id);
+        let owned = agent_id.to_string();
+        div()
+            .flex_none()
+            .relative()
+            .child(ui::logo_tile(face, tile, &p))
+            .child(
+                div()
+                    .absolute()
+                    .top(px(-7.0))
+                    .right(px(-7.0))
+                    .child(star_button(
+                        &p,
+                        SharedString::from(format!("onboarding-star-{agent_id}")),
+                        default,
+                        stopping_press(bind_press(cx, move |this: &mut Self, _, cx| {
+                            this.make_default(&owned, cx)
+                        })),
+                    )),
+            )
     }
 
     fn open_more(&mut self, cx: &mut Context<Self>) {
@@ -123,7 +165,7 @@ impl GpuiOnboardingWindow {
 
     /// The card is the default among several picked agents.
     fn shows_default(&self, agent_id: &str) -> bool {
-        self.picked.len() > 1 && self.default_pick() == Some(agent_id)
+        self.default_pick() == Some(agent_id)
     }
 
     pub(super) fn render_pick(&mut self, cx: &mut Context<Self>) -> (AnyElement, AnyElement) {
@@ -152,12 +194,12 @@ impl GpuiOnboardingWindow {
                 .aria_toggled(a11y_toggled(picked))
                 .aria_label(SharedString::from(agent.name))
                 .w_full()
-                .h(px(124.0))
+                .h(px(96.0))
                 .px(px(20.0))
                 .flex()
                 .items_center()
                 .gap(px(16.0))
-                .child(ui::logo_tile(&AgentFace::offered(agent), 52.0, &p))
+                .child(self.starred_logo(&AgentFace::offered(agent), agent_id, 48.0, cx))
                 .child(
                     div()
                         .flex_1()
@@ -215,7 +257,7 @@ impl GpuiOnboardingWindow {
             .child(
                 ui::subtitle(
                     &p,
-                    "Pick one or more. You can install more in Settings > Agents at any time.",
+                    "Pick one or more, and star the one new chats start with. You can install more in Settings > Agents at any time.",
                 )
                 .mt(px(6.0)),
             )
@@ -372,7 +414,7 @@ impl GpuiOnboardingWindow {
                 .flex()
                 .items_center()
                 .gap(px(10.0))
-                .child(ui::logo_tile(&AgentFace::more(agent), 32.0, &p))
+                .child(self.starred_logo(&AgentFace::more(agent), &agent.agent_id, 32.0, cx))
                 .child(
                     div()
                         .flex_1()
@@ -423,27 +465,20 @@ impl GpuiOnboardingWindow {
         (body, self.pick_footer(true, cx))
     }
 
-    /// Next on the right (off while nothing is picked); Back too on the More agents list.
-    fn pick_footer(&self, with_back: bool, cx: &mut Context<Self>) -> AnyElement {
+    /// Back and Continue (off while nothing is picked).
+    fn pick_footer(&self, _more: bool, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
-        let back = with_back.then(|| {
-            ui::big_button(
-                &p,
-                "onboarding-more-back",
-                "Back",
-                ModalButtonTone::Neutral,
-                false,
-                false,
-                bind_press(cx, |this: &mut Self, _, cx| this.back(cx)),
-            )
-        });
+        let back = ui::back_button(
+            &p,
+            "onboarding-pick-back",
+            bind_press(cx, |this: &mut Self, _, cx| this.back(cx)),
+        );
         footer_row(
-            back,
-            vec![ui::big_button(
+            Some(back),
+            vec![ui::continue_button(
                 &p,
                 "onboarding-pick-next",
-                "Next",
-                ModalButtonTone::Primary,
+                "Continue",
                 false,
                 self.picked.is_empty(),
                 bind_press(cx, |this: &mut Self, _, cx| this.start_setup(cx)),
@@ -549,4 +584,38 @@ fn installed_info(agent: &OfferedAgent, installed: bool) -> String {
     } else {
         format!("{} Next installs it for you.", agent.about)
     }
+}
+
+/// The star on a logo tile: a small round button, filled on the default agent.
+fn star_button(p: &ModalPalette, id: SharedString, on: bool, press: BoundPress) -> AnyElement {
+    let hover = super::super::native_modal_kit::css_mix(p.foreground, 0.08, p.surface);
+    div()
+        .id(id)
+        .role(gpui::Role::Button)
+        .aria_label(SharedString::from(if on {
+            "Default agent"
+        } else {
+            "Make this the default agent"
+        }))
+        .size(px(22.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .bg(hsla(p.surface))
+        .border_1()
+        .border_color(hsla(p.hairline))
+        .cursor_pointer()
+        .hover(move |this| this.bg(hsla(hover)))
+        .on_click(move |_, window, app| press(window, app))
+        .child(modal_icon(
+            if on {
+                "modals/settings/star-filled.svg"
+            } else {
+                "modals/settings/star.svg"
+            },
+            13.0,
+            if on { gpui::rgb(0xf5b301) } else { p.muted },
+        ))
+        .into_any_element()
 }

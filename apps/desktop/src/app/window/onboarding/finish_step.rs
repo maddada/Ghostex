@@ -1,19 +1,21 @@
-//! Screen 4, You're all set: two switches (pair the phone after the first reply, anonymous usage
-//! data), More settings, and Start chatting.
+//! You're all set: the Ghostex icon with a check, three keys from the user's keymap, Start
+//! chatting (or Add a project) and a Back link. Also the switch row the Welcome screen's usage
+//! switch is drawn with.
+//!
+//! CDXC:Onboarding 2026-12-10 DECISION:
+//! User, on the reference flow page (step 11, keep): You're all set follows the reference: "A few keys worth knowing, from your keymap" with Quick Access, Recent sessions and New chat read from the user's own hotkeys, one main button and a Back link. The usage switch moved to Welcome, the phone switch to Ghostex on your phone, and More settings stays in the sidebar's menu. Supersedes the 2026-12-09 More settings button on this screen.
 //!
 //! CDXC:Onboarding 2026-12-06 DECISION:
 //! User (approved `finish_in_live_chat`): finishing setup never ends on an empty app. With a
 //! project (Main Hub counts), Start chatting closes setup and opens a new Native Chat with the
 //! picked agent in it, composer focused; without one, Add a project leads on to Add Project.
-//!
-//! CDXC:Onboarding 2026-12-09 DECISION:
-//! User (onboarding v2 brief): "Going to Settings must not close onboarding (it does today). Onboarding stays open or resumes where you were." More settings opens Settings and onboarding comes back on this screen when Settings closes (app/native_app_modal_lifecycle.rs).
+
 use super::super::native_modal_kit::words::tr_text;
 use super::super::native_modal_kit::{
-    ModalButtonTone, RowSwitchA11y, RowToggle, SwitchRowExt as _, bind_press, hsla, modal_panel,
-    modal_switch, ui_hover_wash,
+    RowSwitchA11y, RowToggle, SwitchRowExt as _, bind_press, hsla, modal_panel, modal_switch,
+    ui_hover_wash,
 };
-use super::{FinishTarget, GpuiOnboardingWindow, OnboardingCommand, footer_row, ui};
+use super::{FinishTarget, GpuiOnboardingWindow, footer_row, ui};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -22,12 +24,7 @@ use gpui::{
 use serde_json::Value;
 
 impl GpuiOnboardingWindow {
-    fn toggle_pair_phone(&mut self, cx: &mut Context<Self>) {
-        self.phone_queued = !self.phone_queued;
-        cx.notify();
-    }
-
-    fn toggle_analytics(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn toggle_analytics(&mut self, cx: &mut Context<Self>) {
         let next = !self.settings.analytics_enabled;
         self.update_one("analyticsEnabled", Value::Bool(next), cx);
     }
@@ -42,7 +39,8 @@ impl GpuiOnboardingWindow {
         self.finish(target, cx);
     }
 
-    fn switch_row(
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn switch_row(
         &self,
         id: &'static str,
         label: &'static str,
@@ -93,64 +91,57 @@ impl GpuiOnboardingWindow {
 
     pub(super) fn render_done(&mut self, cx: &mut Context<Self>) -> (AnyElement, AnyElement) {
         let p = self.palette;
-        let rows = modal_panel(&p)
-            .child(self.switch_row(
-                "onboarding-pair-phone",
-                "Pair my phone after my first reply",
-                "Once your agent first replies, Ghostex shows a code to connect the Ghostex phone app, so you can follow and answer your agents from your phone.",
-                self.phone_queued,
-                false,
-                |this, cx| this.toggle_pair_phone(cx),
-                cx,
-            ))
-            .child(self.switch_row(
-                "onboarding-analytics",
-                "Share anonymous usage data",
-                "Counts of which features get used and what breaks. Never your prompts, code, files or anything personal. Ghostex is open source, so you can check.",
-                self.settings.analytics_enabled,
-                true,
-                |this, cx| this.toggle_analytics(cx),
-                cx,
-            ));
+        let rows: Vec<AnyElement> = KEYS
+            .iter()
+            .enumerate()
+            .map(|(index, (action, label))| {
+                let _ = action;
+                let keys = self
+                    .done_keys
+                    .get(index)
+                    .cloned()
+                    .flatten()
+                    .unwrap_or_else(|| "—".to_string());
+                div()
+                    .w_full()
+                    .h(px(52.0))
+                    .px(px(18.0))
+                    .flex()
+                    .items_center()
+                    .when(index > 0, |this| {
+                        this.border_t_1().border_color(hsla(p.hairline))
+                    })
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_size(px(15.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(tr_text(*label)),
+                    )
+                    .child(keycaps(&p, &keys))
+                    .into_any_element()
+            })
+            .collect();
         let body = div()
             .size_full()
             .flex()
             .flex_col()
+            .items_center()
             .child(ui::title("You're all set"))
+            .child(ui::subtitle(&p, "A few keys worth knowing, from your keymap.").mt(px(6.0)))
             .child(
-                ui::subtitle(
-                    &p,
-                    if self.has_projects {
-                        "Start chatting, or change a few things first."
-                    } else {
-                        "Add a project folder to start chatting."
-                    },
-                )
-                .mt(px(6.0)),
+                div()
+                    .mt(px(26.0))
+                    .w(px(460.0))
+                    .child(modal_panel(&p).children(rows)),
             )
-            .child(div().mt(px(28.0)).w_full().child(rows))
+            .children((!self.has_projects).then(|| {
+                ui::subtitle(&p, "Add a project folder to start chatting.")
+                    .mt(px(16.0))
+                    .into_any_element()
+            }))
             .into_any_element();
-        let back = ui::big_button(
-            &p,
-            "onboarding-done-back",
-            "Back",
-            ModalButtonTone::Neutral,
-            false,
-            false,
-            bind_press(cx, |this: &mut Self, _, cx| this.back(cx)),
-        );
-        let settings = ui::big_button(
-            &p,
-            "onboarding-done-settings",
-            "More settings",
-            ModalButtonTone::Neutral,
-            false,
-            false,
-            bind_press(cx, |this: &mut Self, _, cx| {
-                this.send(OnboardingCommand::OpenSettings, cx)
-            }),
-        );
-        let start = ui::big_button(
+        let start = ui::continue_button(
             &p,
             "onboarding-done-start",
             if self.has_projects {
@@ -158,11 +149,66 @@ impl GpuiOnboardingWindow {
             } else {
                 "Add a project"
             },
-            ModalButtonTone::Primary,
             false,
             false,
             bind_press(cx, |this: &mut Self, _, cx| this.start_chatting(cx)),
         );
-        (body, footer_row(Some(back), vec![settings, start]))
+        let back = ui::link_button(
+            &p,
+            "onboarding-done-back",
+            "← Back",
+            bind_press(cx, |this: &mut Self, _, cx| this.back(cx)),
+        );
+        let footer = div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(8.0))
+            .child(footer_row(None, vec![start]))
+            .child(back)
+            .into_any_element();
+        (body, footer)
     }
+}
+
+/// The three keys You're all set shows, by hotkey action (`OnboardingConfig::done_keys` holds their
+/// labels from the user's keymap, in this order).
+pub(crate) const KEYS: [(&str, &str); 3] = [
+    ("openCommandPalette", "Quick Access"),
+    ("openSessionSearchPalette", "Recent sessions"),
+    ("createAgentSession", "New chat"),
+];
+
+/// A formatted accelerator (`⇧⌘P`, `Ctrl+Shift+P`) as one keycap per key.
+fn keycaps(p: &super::super::native_modal_kit::ModalPalette, label: &str) -> AnyElement {
+    let keys: Vec<String> = if label.contains('+') && label.chars().count() > 1 {
+        label
+            .split('+')
+            .filter(|part| !part.is_empty())
+            .map(str::to_string)
+            .collect()
+    } else {
+        label.chars().map(|key| key.to_string()).collect()
+    };
+    div()
+        .flex()
+        .gap(px(4.0))
+        .children(keys.into_iter().map(|key| {
+            div()
+                .min_w(px(26.0))
+                .h(px(26.0))
+                .px(px(7.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(6.0))
+                .border_1()
+                .border_color(hsla(p.hairline))
+                .bg(hsla(p.raised))
+                .text_size(px(13.0))
+                .font_weight(FontWeight::MEDIUM)
+                .child(key)
+        }))
+        .into_any_element()
 }

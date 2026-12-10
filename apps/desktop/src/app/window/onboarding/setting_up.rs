@@ -56,6 +56,10 @@ impl SetupState {
     }
 }
 
+/// The agents gxserver can run a quick task on (server/src/server/title_generation/title_command.rs
+/// `read_title_generation_command`).
+const QUICK_TASK_AGENTS: &[&str] = &["claude", "codex", "cursor", "grok", "pi", "empryo"];
+
 fn row_key(agent_id: &str) -> String {
     format!("setup:{agent_id}")
 }
@@ -73,6 +77,24 @@ impl GpuiOnboardingWindow {
                 serde_json::Value::String(agent_id.clone()),
                 cx,
             );
+        }
+        // The starred default also runs the quick tasks (titles, Catch me up) when it can
+        // (CDXC:Onboarding 2026-12-10 in pick.rs); its model goes back to the agent's quick default.
+        if QUICK_TASK_AGENTS.contains(&agent_id.as_str()) {
+            let mut patch = serde_json::Map::new();
+            patch.insert(
+                "sessionTitleGenerationAgent".to_string(),
+                serde_json::Value::String(agent_id.clone()),
+            );
+            patch.insert(
+                "sessionTitleGenerationModel".to_string(),
+                serde_json::Value::String(String::new()),
+            );
+            patch.insert(
+                "sessionTitleGenerationEffort".to_string(),
+                serde_json::Value::String(String::new()),
+            );
+            self.update_settings(patch, cx);
         }
         self.send(OnboardingCommand::EnableAgents(self.picked.clone()), cx);
         self.sign_in_index = 0;
@@ -325,13 +347,9 @@ impl GpuiOnboardingWindow {
                     }),
             )
             .into_any_element();
-        let back = ui::big_button(
+        let back = ui::back_button(
             &p,
             "onboarding-setup-back",
-            "Back",
-            ModalButtonTone::Neutral,
-            false,
-            false,
             bind_press(cx, |this: &mut Self, _, cx| this.back(cx)),
         );
         let mut right = Vec::new();

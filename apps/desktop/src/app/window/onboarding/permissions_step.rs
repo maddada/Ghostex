@@ -1,6 +1,7 @@
-//! The Permissions step: one pick of how agents ask before acting (Ask for everything, Ask for
-//! risky things, Skip permissions), with Ask for risky things picked for new users, and the
-//! one-time responsibility notice when someone picks Skip permissions.
+//! How agents ask: one pick of how agents ask before acting (Ask for everything, Ask for risky
+//! things, Skip permissions), shown as a row on Integrations & Permissions (integrations.rs), with
+//! Ask for risky things picked for new users, and the one-time responsibility notice when someone
+//! picks Skip permissions.
 //!
 //! CDXC:Onboarding 2026-12-06 DECISION:
 //! User: "in the onboarding ux i want people to pick which mode to run agents in and i want to have a mode literally called skip permissinos which allows everything through but we show a notice that it's the users responsiblity to run agents in sandbox, backup their data, etc." The Permissions design page: one step with the three levels (Q708; after Sign in since the 2026-12-09 v2 flow, with each level's explanation behind its info icon), Ask for risky things already picked (Q709) so Continue takes one click, and the notice only when Skip permissions is picked; confirming it asks once for Touch ID, Windows Hello or the computer password. Supersedes the 2026-10-11 decision that put a two-way Agent approvals toggle on the Preferences step and saved it at once without a notice.
@@ -8,12 +9,12 @@
 
 use super::super::native_modal_kit::words::tr_text;
 use super::super::native_modal_kit::{ModalButtonTone, bind_press, css_mix, hsla, rgba_of};
-use super::{GpuiOnboardingWindow, Screen, footer_row, ui};
+use super::{GpuiOnboardingWindow, ui};
 use ghostex_settings_catalog::permission_level::PermissionLevel;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, div, px,
+    StatefulInteractiveElement as _, Styled as _, div, px,
 };
 
 /// The step's own state: the level picked on it, and the notice.
@@ -50,7 +51,7 @@ impl GpuiOnboardingWindow {
         }
     }
 
-    fn pick_permission_level(&mut self, level: PermissionLevel, cx: &mut Context<Self>) {
+    pub(super) fn pick_permission_level(&mut self, level: PermissionLevel, cx: &mut Context<Self>) {
         let already_confirmed = self.permissions_step.confirmed_at.is_some()
             || (self.settings.permission_level == PermissionLevel::SkipPermissions);
         if level == PermissionLevel::SkipPermissions && !already_confirmed {
@@ -163,109 +164,6 @@ impl GpuiOnboardingWindow {
         self.update_settings(patch, cx);
     }
 
-    pub(super) fn render_permissions(
-        &mut self,
-        cx: &mut Context<Self>,
-    ) -> (AnyElement, AnyElement) {
-        let p = self.palette;
-        let picked = self
-            .permissions_step
-            .picked
-            .unwrap_or(PermissionLevel::AskRisky);
-        let cards: Vec<AnyElement> = PermissionLevel::ALL
-            .into_iter()
-            .map(|level| {
-                let group = SharedString::from(format!("onboarding-permission-{}", level.as_str()));
-                ui::choice_card(
-                    &p,
-                    group.clone(),
-                    group.clone(),
-                    level == picked,
-                    bind_press(cx, move |this: &mut Self, _, cx| {
-                        this.pick_permission_level(level, cx)
-                    }),
-                )
-                .aria_label(SharedString::from(level.label()))
-                .w_full()
-                .h(px(64.0))
-                .px(px(18.0))
-                .flex()
-                .items_center()
-                .gap(px(14.0))
-                .child(ui::radio_mark(&p, level == picked))
-                .child(
-                    div()
-                        .text_size(px(16.0))
-                        .line_height(px(22.0))
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(tr_text(level.label())),
-                )
-                .when(level == PermissionLevel::AskRisky, |this| {
-                    // The Agents Hub's `pill` shape (hairline chip, 11px medium) in the full
-                    // foreground: muted text on a wash vanished on the picked card's fill.
-                    this.child(
-                        div()
-                            .flex_shrink_0()
-                            .px(px(7.0))
-                            .py(px(1.0))
-                            .rounded(px(6.0))
-                            .border_1()
-                            .border_color(hsla(rgba_of(p.foreground, 0.28)))
-                            .text_size(px(11.0))
-                            .line_height(px(16.0))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(hsla(p.foreground))
-                            .whitespace_nowrap()
-                            .child(tr_text("Recommended")),
-                    )
-                })
-                .child(div().flex_1())
-                .child(ui::info_icon(
-                    &p,
-                    format!("onboarding-permission-info-{}", level.as_str()),
-                    group,
-                    level_info(level),
-                ))
-                .into_any_element()
-            })
-            .collect();
-        let body = div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .child(ui::title("How should agents ask?"))
-            .child(ui::subtitle(&p, "You can change this in Settings > Permissions.").mt(px(6.0)))
-            .child(
-                div()
-                    .mt(px(28.0))
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .gap(px(12.0))
-                    .children(cards),
-            )
-            .into_any_element();
-        let back = ui::big_button(
-            &p,
-            "onboarding-permissions-back",
-            "Back",
-            ModalButtonTone::Neutral,
-            false,
-            false,
-            bind_press(cx, |this: &mut Self, _, cx| this.back(cx)),
-        );
-        let next = ui::big_button(
-            &p,
-            "onboarding-permissions-next",
-            "Next",
-            ModalButtonTone::Primary,
-            false,
-            false,
-            bind_press(cx, |this: &mut Self, _, cx| this.go(Screen::Done, cx)),
-        );
-        (body, footer_row(Some(back), vec![next]))
-    }
-
     /// The one-time responsibility notice for Skip permissions, drawn over the screen. Solid, so
     /// the screen's own text never shows through (AGENTS.md: floating pieces without artwork take
     /// their solid colour).
@@ -366,16 +264,5 @@ impl GpuiOnboardingWindow {
             .on_click(cx.listener(|this, _, _, cx| this.close_skip_notice(cx)))
             .child(dialog)
             .into_any_element()
-    }
-}
-
-/// A level's info icon: what it allows, and what always asks.
-fn level_info(level: PermissionLevel) -> String {
-    match level {
-        PermissionLevel::SkipPermissions => level.description().to_string(),
-        _ => format!(
-            "{} Pairing and Collab approvals always ask.",
-            level.description()
-        ),
     }
 }

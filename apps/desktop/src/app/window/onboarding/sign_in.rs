@@ -121,7 +121,7 @@ impl GpuiOnboardingWindow {
             self.enter_sign_in(cx);
             cx.notify();
         } else {
-            self.go(Screen::Permissions, cx);
+            self.go(Screen::Integrations, cx);
         }
     }
 
@@ -582,13 +582,9 @@ impl GpuiOnboardingWindow {
             )
             .child(div().mt(px(28.0)).w_full().child(panel))
             .into_any_element();
-        let back = ui::big_button(
+        let back = ui::back_button(
             &p,
             "onboarding-sign-in-back",
-            "Back",
-            ModalButtonTone::Neutral,
-            false,
-            false,
             bind_press(cx, |this: &mut Self, _, cx| this.back(cx)),
         );
         let signed_out = state.read
@@ -598,11 +594,10 @@ impl GpuiOnboardingWindow {
             && state.needs_update.is_none();
         let mut right = Vec::new();
         if self.sign_in_ready() {
-            right.push(ui::big_button(
+            right.push(ui::continue_button(
                 &p,
                 "onboarding-sign-in-next",
-                "Next",
-                ModalButtonTone::Primary,
+                "Continue",
                 false,
                 false,
                 bind_press(cx, |this: &mut Self, _, cx| this.sign_in_next(cx)),

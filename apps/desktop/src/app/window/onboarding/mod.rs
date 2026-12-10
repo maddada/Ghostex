@@ -1,5 +1,9 @@
-//! Native GPUI Onboarding (v2): pick your agent, Setting your agents up, sign in, how agents ask,
-//! You're all set. One window in the look of Settings and the other app dialogs.
+//! Native GPUI Onboarding: Welcome, the look, pick your agents (Setting your agents up, sign in),
+//! Integrations & Permissions, Bring your setup over, Ghostex on your phone, You're all set. One
+//! window in the look of Settings and the other app dialogs.
+//!
+//! CDXC:Onboarding 2026-12-10 DECISION:
+//! User, on the "Onboarding: today vs the reference flow" Live page: "I want the EXACT same flow", then "Build this flow" with every step kept as proposed (Q1166 to Q1178). The flow follows the reference app's onboarding step for step, in Ghostex's own name, icon, words and look: Welcome (with the intro video as a card, Q1183 "Video card", playing in a popup, Q1184), Customize how Ghostex looks, the agent screens (pick with a star for the default agent, set up, sign in), Integrations & Permissions (Ghostex for agents, macOS permissions in a sheet with Grant…, the drag into System Settings, Granted, and a pointer at the Notifications banner; How agents ask as one row), Bring your setup to Ghostex, Ghostex on your phone (with the download QR sheet), and You're all set with three keys from the user's keymap. Supersedes the parts of the 2026-12-09 decision below that dropped the Welcome page, the intro video and the theme picker; the calm look (neutral fills, no blue, explanations behind info icons) stays.
 //!
 //! CDXC:Onboarding 2026-12-09 DECISION:
 //! User (onboarding v2 brief; the old flow had "too much on each screen, too much text, too many buttons, overly blue colours, and a right-side split panel with Ghostex graphics"): onboarding is four focused screens with few, big buttons: pick one of four agents as big cards (Next installs it when it is missing, on a "Setting your agents up" screen), sign in to it (its login starts by itself), how agents ask, and You're all set. Explanations sit behind an info icon that shows when the card or row is hovered. No split panel, no artwork, no blue: dark neutral surfaces, cards, buttons and type from `native_modal_kit`, as in Settings and the sidebar. No theme picker: once setup closes, a popup asks "Change how Ghostex looks?" and Yes opens the floating Theme Editor; then a short Live page explains the Ghostex way of working (app/onboarding_wrap_up.rs). More settings opens Settings while onboarding stays where it was (app/native_app_modal_lifecycle.rs). Supersedes the split stage, backdrop, progress dots and lockup (2026-09-12, 2026-09-15), the Welcome and Workspace pages, the intro video (2026-10-01, 2026-12-03), the Preferences step with its look card and Experience preset (2026-09-23 to 2026-11-25), Import chats on a reopen (CDXC:ChatImport 2026-12-06; ☰ Import Chats stays) and the 2026-11-24 streamlined flow.
@@ -9,14 +13,22 @@
 //! SEE-ALSO: apps/desktop/src/app/onboarding_modal_lifecycle.rs (open, first-run gating, host commands), apps/desktop/src/app/onboarding_wrap_up.rs (the look question and the Live page after setup), apps/desktop/src/bin/native_modal_demo/onboarding.rs (standalone preview).
 mod agent_cli;
 mod finish_step;
+mod integrations;
+mod intro_web_view;
+mod look_step;
+mod migrate;
 pub(crate) mod model;
 mod permissions_step;
+mod phone_step;
 mod pick;
 mod setting_up;
 mod sign_in;
 mod ui;
+mod welcome;
 
 pub(crate) use agent_cli::AgentCliRequest;
+pub(crate) use finish_step::KEYS as DONE_KEY_ACTIONS;
+pub(crate) use integrations::{MacPermission, MacPermissionState};
 pub(crate) use model::OnboardingSettings;
 
 use super::native_modal_kit::ModalPalette;
@@ -35,8 +47,8 @@ use std::time::{Duration, Instant};
 /// CDXC:Onboarding 2026-12-09 WHY: one column of big cards needs no wide stage; the window is a
 /// little larger than Settings' dialogs and shrinks to fit a small screen (the lifecycle's
 /// `gpui_onboarding_window_size`).
-pub(crate) const ONBOARDING_MODAL_WIDTH: f32 = 880.0;
-pub(crate) const ONBOARDING_MODAL_HEIGHT: f32 = 620.0;
+pub(crate) const ONBOARDING_MODAL_WIDTH: f32 = 900.0;
+pub(crate) const ONBOARDING_MODAL_HEIGHT: f32 = 700.0;
 
 /// What the app opens the onboarding with.
 pub(crate) struct OnboardingConfig {
@@ -51,6 +63,13 @@ pub(crate) struct OnboardingConfig {
     /// Say on the first screen that macOS will show a background activity notice for Ghostex's
     /// server (the automatic first run on macOS).
     pub(crate) background_notice: bool,
+    /// Integrations & Permissions offers macOS's permissions (macOS only).
+    pub(crate) macos_permissions: bool,
+    /// The intro video plays in a popup inside the window (macOS and Windows have a system web
+    /// view; Linux opens it in the browser).
+    pub(crate) video_popup: bool,
+    /// You're all set's three keys as the user's keymap labels them (finish_step.rs `KEYS`).
+    pub(crate) done_keys: Vec<Option<String>>,
 }
 
 /// Where the flow goes once it closes.
@@ -65,8 +84,16 @@ pub(crate) enum FinishTarget {
 /// What setup queued for after it closes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct AfterSetup {
-    /// "Pair my phone after my first reply": the Connect a Device window.
+    /// Pair… on the phone step: the Connect a Device window opens as soon as setup closes.
     pub(crate) pair_phone: bool,
+}
+
+/// What Bring your setup to Ghostex sends once setup closes: the picked agent runs the setup
+/// prompt in a chat of its own.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct MigrateRun {
+    pub(crate) agent_id: String,
+    pub(crate) prompt: String,
 }
 
 /// Commands the onboarding sends to the app.
@@ -84,11 +111,18 @@ pub(crate) enum OnboardingCommand {
     /// does.
     EnableAgents(Vec<String>),
     OpenExternalUrl(String),
-    /// More settings: Settings opens and onboarding waits where it was.
-    OpenSettings,
     /// `completeFirstLaunchSetup`, then open `FinishTarget` (and Add Project when the app has no
     /// project yet), and queue what setup asked for.
-    Finish(FinishTarget, AfterSetup),
+    Finish(FinishTarget, AfterSetup, Option<MigrateRun>),
+    /// Applies a built-in theme of Settings > Themes (`/api/theme`), the way its tile does.
+    ApplyTheme(String),
+    /// Asks the host for the state of macOS's permissions (`receive_mac_permissions`).
+    ReadMacPermissions,
+    /// Grant… on one permission row: macOS's own request where it has one, then its Privacy
+    /// pane, with the onboarding window moved beside System Settings.
+    GrantMacPermission(MacPermission),
+    /// Copies text to the clipboard (Copy prompt).
+    CopyText(String),
     /// Close without a project: setup is not marked finished, so it comes back on the next launch
     /// while there is still no project, and Add Project opens so the app is never an empty shell.
     Leave,
@@ -127,26 +161,16 @@ gpui::actions!(gx_onboarding, [FocusNext, FocusPrevious]);
 /// or Ghostex's helper.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Screen {
+    Welcome,
+    Look,
     Pick,
     SettingUp,
     SignIn,
-    Permissions,
+    Integrations,
+    Migrate,
+    Phone,
     Done,
 }
-
-impl Screen {
-    /// The step mark this screen lights (Setting your agents up belongs to the first step).
-    fn step(self) -> usize {
-        match self {
-            Screen::Pick | Screen::SettingUp => 1,
-            Screen::SignIn => 2,
-            Screen::Permissions => 3,
-            Screen::Done => 4,
-        }
-    }
-}
-
-const STEP_COUNT: usize = 4;
 
 /// A line at the bottom of the screen: an install's progress or outcome the app raised while
 /// onboarding is open.
@@ -195,7 +219,18 @@ pub(crate) struct GpuiOnboardingWindow {
     /// The box for the code the sign-in page shows (sign_in.rs).
     sign_in_code: sign_in::SignInCodeField,
     permissions_step: permissions_step::PermissionsStepState,
-    /// "Pair my phone after my first reply".
+    macos_permissions: bool,
+    video_popup: bool,
+    done_keys: Vec<Option<String>>,
+    /// The intro video's popup is open (welcome.rs).
+    video_open: bool,
+    /// The system web view the popup plays the video in.
+    intro_view: Option<Rc<intro_web_view::IntroWebView>>,
+    look: look_step::LookState,
+    integrations: integrations::IntegrationsState,
+    migrate: migrate::MigrateState,
+    phone: phone_step::PhoneState,
+    /// Pair… on the phone step's sheet: Connect a Device opens once setup closes.
     phone_queued: bool,
     notice: Option<Notice>,
     closed: bool,
@@ -217,6 +252,9 @@ impl GpuiOnboardingWindow {
         });
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
+        let macos_permissions = config.macos_permissions;
+        let video_popup = config.video_popup;
+        let done_keys = config.done_keys;
         let picked = vec![
             model::offered_agent(&config.settings.default_prompt_agent_id)
                 .map_or("claude", |agent| agent.agent_id)
@@ -231,7 +269,7 @@ impl GpuiOnboardingWindow {
             has_projects: config.has_projects,
             cli_available: config.cli_available,
             settings: config.settings,
-            screen: Screen::Pick,
+            screen: Screen::Welcome,
             picked,
             picked_by_user: false,
             more_agents: None,
@@ -246,7 +284,16 @@ impl GpuiOnboardingWindow {
             sign_in_index: 0,
             sign_in_code: Default::default(),
             permissions_step: Default::default(),
-            phone_queued: phone_pairing_default(),
+            macos_permissions,
+            video_popup,
+            done_keys,
+            video_open: false,
+            intro_view: None,
+            look: Default::default(),
+            integrations: Default::default(),
+            migrate: Default::default(),
+            phone: Default::default(),
+            phone_queued: false,
             notice: None,
             closed: false,
         };
@@ -256,6 +303,9 @@ impl GpuiOnboardingWindow {
         this.send(OnboardingCommand::TelemetryStep("started"), cx);
         this.send(OnboardingCommand::RescanAgents, cx);
         this.send(OnboardingCommand::ReadAgentRoster, cx);
+        if this.macos_permissions {
+            this.send(OnboardingCommand::ReadMacPermissions, cx);
+        }
         this
     }
 
@@ -332,8 +382,12 @@ impl GpuiOnboardingWindow {
         if screen == self.screen {
             return;
         }
-        if self.screen == Screen::Permissions {
+        if self.screen == Screen::Integrations {
             self.save_shown_permission_level(cx);
+            self.close_permissions_sheet(cx);
+        }
+        if self.screen == Screen::Welcome {
+            self.close_intro_video(cx);
         }
         if self.screen == Screen::SignIn {
             self.leave_sign_in(cx);
@@ -344,7 +398,11 @@ impl GpuiOnboardingWindow {
         self.screen = screen;
         match screen {
             Screen::SignIn => self.enter_sign_in(cx),
-            Screen::Permissions => self.mount_permissions_step(),
+            Screen::Integrations => {
+                self.mount_permissions_step();
+                self.enter_integrations(cx);
+            }
+            Screen::Migrate => self.enter_migrate(),
             _ => {}
         }
         self.notice = None;
@@ -353,13 +411,16 @@ impl GpuiOnboardingWindow {
 
     fn back(&mut self, cx: &mut Context<Self>) {
         let previous = match self.screen {
+            Screen::Welcome => return,
+            Screen::Look => Screen::Welcome,
             // The More agents list goes back to the four cards.
             Screen::Pick => {
                 if self.more_open {
                     self.more_open = false;
                     cx.notify();
+                    return;
                 }
-                return;
+                Screen::Look
             }
             // Sign in goes back through the agents it walked before going back to the first screen.
             Screen::SignIn if self.sign_in_index > 0 => {
@@ -370,8 +431,10 @@ impl GpuiOnboardingWindow {
                 return;
             }
             Screen::SettingUp | Screen::SignIn => Screen::Pick,
-            Screen::Permissions => Screen::SignIn,
-            Screen::Done => Screen::Permissions,
+            Screen::Integrations => Screen::SignIn,
+            Screen::Migrate => Screen::Integrations,
+            Screen::Phone => Screen::Migrate,
+            Screen::Done => Screen::Phone,
         };
         self.go(previous, cx);
     }
@@ -417,15 +480,17 @@ impl GpuiOnboardingWindow {
             return;
         }
         self.persist_analytics_choice(cx);
-        if self.screen == Screen::Permissions {
+        if self.screen == Screen::Integrations {
             self.save_shown_permission_level(cx);
         }
+        self.close_intro_video(cx);
         self.closed = true;
         let after = AfterSetup {
             pair_phone: self.phone_queued,
         };
+        let migrate = self.migrate_run();
         self.send(OnboardingCommand::TelemetryStep("completed"), cx);
-        self.send(OnboardingCommand::Finish(target, after), cx);
+        self.send(OnboardingCommand::Finish(target, after, migrate), cx);
     }
 
     /// Persist `analyticsEnabled` explicitly when finishing setup so gxserver's pre-onboarding
@@ -449,6 +514,7 @@ impl GpuiOnboardingWindow {
         if self.closed {
             return;
         }
+        self.close_intro_video(cx);
         self.closed = true;
         self.send(OnboardingCommand::TelemetryStep("skipped"), cx);
         self.send(OnboardingCommand::Leave, cx);
@@ -584,6 +650,10 @@ impl GpuiOnboardingWindow {
         if self.screen == Screen::SignIn {
             self.tick_sign_in(now, cx);
         }
+        if self.screen == Screen::Integrations {
+            self.tick_integrations(now, cx);
+        }
+        self.tick_migrate(now);
     }
 
     /// Whether the clock has anything to wait for, so the window asks for the next frame.
@@ -592,6 +662,8 @@ impl GpuiOnboardingWindow {
             || self.setup.waiting()
             || self.cli_rows.any_polling()
             || (self.screen == Screen::SignIn && self.sign_in.next_poll.is_some())
+            || (self.screen == Screen::Integrations && self.integrations.waiting())
+            || self.migrate.copied_at.is_some()
     }
 
     fn handle_key_down(
@@ -610,6 +682,10 @@ impl GpuiOnboardingWindow {
             cx.stop_propagation();
             return;
         }
+        if key == "escape" && self.close_top_sheet(cx) {
+            cx.stop_propagation();
+            return;
+        }
         if self.sign_in_code_focused(window, cx) {
             return;
         }
@@ -618,10 +694,12 @@ impl GpuiOnboardingWindow {
                 self.move_pick_focus(key, window, cx);
                 cx.stop_propagation();
             }
-            Screen::Permissions
-                if matches!(key, "up" | "down") && !self.permissions_step.notice_open =>
+            Screen::Integrations
+                if matches!(key, "left" | "right")
+                    && !self.permissions_step.notice_open
+                    && !self.integrations.sheet_open =>
             {
-                self.move_permission_pick(key == "down", cx);
+                self.move_permission_pick(key == "right", cx);
                 cx.stop_propagation();
             }
             // Enter with nothing else focused presses the screen's main button.
@@ -636,6 +714,8 @@ impl GpuiOnboardingWindow {
     /// The screen's main button.
     fn press_primary(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.screen {
+            Screen::Welcome => self.go(Screen::Look, cx),
+            Screen::Look => self.go(Screen::Pick, cx),
             Screen::Pick => self.start_setup(cx),
             Screen::SettingUp => {
                 if self.setup.failed() {
@@ -647,8 +727,18 @@ impl GpuiOnboardingWindow {
                     self.sign_in_next(cx);
                 }
             }
-            Screen::Permissions => {
-                if !self.permissions_step.notice_open {
+            Screen::Integrations => {
+                if !self.permissions_step.notice_open && !self.integrations.sheet_open {
+                    self.go(Screen::Migrate, cx);
+                }
+            }
+            Screen::Migrate => {
+                if self.migrate.ready() {
+                    self.go(Screen::Phone, cx);
+                }
+            }
+            Screen::Phone => {
+                if !self.phone.sheet_open {
                     self.go(Screen::Done, cx);
                 }
             }
@@ -688,14 +778,6 @@ impl GpuiOnboardingWindow {
     }
 }
 
-/// CDXC:Onboarding 2026-12-06 DECISION:
-/// User (approved phone push, Q5 `phone_pairing_push`): "Pair my phone after my first reply" is on
-/// by default. Almost every pairing happens on the first day, and the switch stayed off for most
-/// new users; it still opens only after the first reply and can be turned off on You're all set.
-fn phone_pairing_default() -> bool {
-    true
-}
-
 impl Focusable for GpuiOnboardingWindow {
     fn focus_handle(&self, _cx: &App) -> FocusHandle {
         self.focus_handle.clone()
@@ -709,16 +791,31 @@ impl Render for GpuiOnboardingWindow {
         if self.waiting_on_clock() {
             window.request_animation_frame();
         }
+        self.follow_system_settings(window);
         let p = self.palette;
         let (body, footer) = match self.screen {
+            Screen::Welcome => self.render_welcome(cx),
+            Screen::Look => self.render_look(cx),
             Screen::Pick => self.render_pick(cx),
             Screen::SettingUp => self.render_setting_up(cx),
             Screen::SignIn => self.render_sign_in(window, cx),
-            Screen::Permissions => self.render_permissions(cx),
+            Screen::Integrations => self.render_integrations(cx),
+            Screen::Migrate => self.render_migrate(cx),
+            Screen::Phone => self.render_phone(cx),
             Screen::Done => self.render_done(cx),
         };
-        let overlay = (self.screen == Screen::Permissions && self.permissions_step.notice_open)
-            .then(|| self.render_skip_notice(cx));
+        let overlay = match self.screen {
+            Screen::Integrations if self.permissions_step.notice_open => {
+                Some(self.render_skip_notice(cx))
+            }
+            Screen::Integrations if self.integrations.sheet_open => {
+                Some(self.render_permissions_sheet(cx))
+            }
+            Screen::Phone if self.phone.sheet_open => Some(self.render_phone_sheet(cx)),
+            Screen::Welcome if self.video_open => Some(self.render_video_popup(cx)),
+            _ => None,
+        };
+        let pointer = self.render_notification_pointer();
         div()
             .id("onboarding-root")
             .key_context(KEY_CONTEXT)
@@ -739,38 +836,63 @@ impl Render for GpuiOnboardingWindow {
                     .size_full()
                     .flex()
                     .flex_col()
-                    .px(px(40.0))
-                    .pt(px(32.0))
+                    .items_center()
+                    .px(px(48.0))
+                    .pt(px(36.0))
                     .pb(px(28.0))
-                    .child(ui::step_marks(&p, self.screen.step(), STEP_COUNT))
+                    .children(self.screen_icon().map(|icon| {
+                        div()
+                            .flex_none()
+                            .mb(px(16.0))
+                            .child(icon)
+                            .into_any_element()
+                    }))
                     .child(
                         div()
+                            .w_full()
+                            .max_w(px(760.0))
                             .flex_1()
                             .min_h_0()
-                            .mt(px(28.0))
                             .flex()
                             .flex_col()
                             .child(body),
                     )
-                    .children(
-                        self.render_notice()
-                            .map(|notice| div().pt(px(12.0)).child(notice).into_any_element()),
-                    )
-                    .child(
+                    .children(self.render_notice().map(|notice| {
                         div()
-                            .pt(px(20.0))
-                            .flex()
-                            .items_center()
-                            .gap(px(10.0))
-                            .child(footer),
-                    ),
+                            .w_full()
+                            .max_w(px(760.0))
+                            .pt(px(12.0))
+                            .child(notice)
+                            .into_any_element()
+                    }))
+                    .child(div().w_full().max_w(px(760.0)).pt(px(20.0)).child(footer)),
             )
             .children(overlay)
+            .children(pointer)
     }
 }
 
-/// The footer row: Back on the left (from the second screen on), then the screen's buttons on the
-/// right, the main one last.
+impl GpuiOnboardingWindow {
+    /// The large icon over the screen's title.
+    fn screen_icon(&self) -> Option<AnyElement> {
+        let p = &self.palette;
+        Some(match self.screen {
+            Screen::Welcome => ui::app_icon(p, 88.0, false),
+            Screen::Look => ui::step_icon(p, "modals/settings/palette.svg"),
+            Screen::Pick => ui::step_icon(p, "modals/settings/sparkles.svg"),
+            Screen::SignIn => ui::step_icon(p, "modals/settings/key.svg"),
+            Screen::Integrations => ui::step_icon(p, "modals/settings/puzzle.svg"),
+            Screen::Migrate => ui::step_icon(p, "modals/settings/arrow-up-right.svg"),
+            Screen::Phone => ui::step_icon(p, "modals/settings/device-mobile.svg"),
+            Screen::Done => ui::app_icon(p, 80.0, true),
+            // Setting your agents up shows the agent's own logo.
+            Screen::SettingUp => return None,
+        })
+    }
+}
+
+/// The footer row, centred: the round Back arrow (from the second screen on), then the screen's
+/// buttons, the main one last.
 ///
 /// CDXC:Onboarding 2026-09-15 DECISION: User: "remove the back button from the first page". Back
 /// shows from the second screen on.
@@ -779,9 +901,9 @@ fn footer_row(back: Option<AnyElement>, right: Vec<AnyElement>) -> AnyElement {
         .w_full()
         .flex()
         .items_center()
+        .justify_center()
         .gap(px(10.0))
         .children(back)
-        .child(div().flex_1())
         .children(right)
         .into_any_element()
 }

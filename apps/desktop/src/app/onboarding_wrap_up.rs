@@ -1,10 +1,10 @@
-//! What follows onboarding once it closes: the "Change how Ghostex looks?" question, then the
-//! "How Ghostex works" Live page (gxserver `/api/openGhostexWayPage`), each from a draw with
-//! Ghostex in front and nothing else open (render/root.rs, and `release_popups_held_for_return`
-//! when the user comes back). Also remembers that onboarding was hidden while Settings is open.
+//! What follows onboarding once it closes: the "How Ghostex works" Live page (gxserver
+//! `/api/openGhostexWayPage`), from a draw with Ghostex in front and nothing else open
+//! (render/root.rs, and `release_popups_held_for_return` when the user comes back). Also remembers
+//! that onboarding was hidden while Settings is open.
 //!
-//! CDXC:Onboarding 2026-12-09 DECISION:
-//! User (onboarding v2 brief): "No theme picker in onboarding. When onboarding ends, a small popup asks 'Change how Ghostex looks?'. Yes opens the floating theme editor Ghostex already has." and "After onboarding closes, open a short Live page that explains the Ghostex way of working: sessions and chat, coordinators and threads, the Inbox, Live pages." The question comes first; the page waits until it is answered and the theme editor (if Yes) is closed, so neither covers the other. Supersedes the look card of onboarding's Preferences step (2026-09-23 to 2026-11-25) and the theme editor queued after Add Project.
+//! CDXC:Onboarding 2026-12-10 DECISION:
+//! User (onboarding v2 brief, 2026-12-09): "After onboarding closes, open a short Live page that explains the Ghostex way of working: sessions and chat, coordinators and threads, the Inbox, Live pages." The "Change how Ghostex looks?" question that came before it is gone: the look is picked on onboarding's own Customize how Ghostex looks screen since the 2026-12-10 reference flow (window/onboarding/look_step.rs).
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -12,21 +12,14 @@ use gpui::Context;
 use serde_json::{Value, json};
 
 use crate::GhostexGpuiApp;
-use crate::app::window::{
-    GPUI_APP_TOAST_DEFAULT_DURATION_MS, GpuiAppToast, GpuiAppToastAction, GpuiAppToastLevel,
-};
 
-static LOOK_QUESTION_PENDING: AtomicBool = AtomicBool::new(false);
 static WAY_PAGE_PENDING: AtomicBool = AtomicBool::new(false);
 /// Onboarding's window is hidden, not closed, while Settings is open from it
 /// (native_app_modal_lifecycle.rs); Settings closing shows it again.
 static ONBOARDING_HIDDEN_FOR_SETTINGS: AtomicBool = AtomicBool::new(false);
 
-const LOOK_QUESTION_ID: &str = "gpui-app-toast-onboarding-change-look";
-
-/// Onboarding finished: ask about the look, then open the page.
+/// Onboarding finished: open the page.
 pub(crate) fn queue_onboarding_wrap_up() {
-    LOOK_QUESTION_PENDING.store(true, Ordering::Relaxed);
     WAY_PAGE_PENDING.store(true, Ordering::Relaxed);
 }
 
@@ -61,7 +54,7 @@ fn native_view(
 
 impl GhostexGpuiApp {
     /// CDXC:Onboarding 2026-12-09 DECISION:
-    /// User (onboarding v2 brief): "Going to Settings must not close onboarding. Onboarding stays open, or resumes where you were." Settings opening over onboarding (its More settings button, or any other way) hides onboarding's window, still running on the screen it was on, and Settings closing shows it again, as a hidden Live page comes back (app/visual_page_hidden.rs). Supersedes 2026-11-11's Add Project queued after Settings, which assumed setup ended there.
+    /// User (onboarding v2 brief): "Going to Settings must not close onboarding. Onboarding stays open, or resumes where you were." Settings opening over onboarding (any way it opens) hides onboarding's window, still running on the screen it was on, and Settings closing shows it again, as a hidden Live page comes back (app/visual_page_hidden.rs). Supersedes 2026-11-11's Add Project queued after Settings, which assumed setup ended there.
     pub(crate) fn hide_onboarding_for_settings(&mut self, cx: &mut Context<Self>) {
         let Some(window) = self
             .native_app_modal
@@ -110,35 +103,15 @@ impl GhostexGpuiApp {
         true
     }
 
-    /// Opens what onboarding left to show, one thing at a time.
+    /// Opens the page onboarding left to show.
     pub(crate) fn maybe_run_onboarding_wrap_up(&mut self, cx: &mut Context<Self>) {
-        let look = LOOK_QUESTION_PENDING.load(Ordering::Relaxed);
-        if !look && !WAY_PAGE_PENDING.load(Ordering::Relaxed) {
+        if !WAY_PAGE_PENDING.load(Ordering::Relaxed) {
             return;
         }
         if self.has_open_app_modal()
             || !self.app_notices.queue.is_empty()
             || !crate::app::window_activation::may_take_keyboard(cx)
         {
-            return;
-        }
-        if look {
-            LOOK_QUESTION_PENDING.store(false, Ordering::Relaxed);
-            self.upsert_gpui_app_toast(
-                GpuiAppToast {
-                    id: LOOK_QUESTION_ID.to_string(),
-                    level: GpuiAppToastLevel::Info,
-                    title: "Change how Ghostex looks?".to_string(),
-                    description: Some("Pick a theme and watch the window change.".to_string()),
-                    copy_text: None,
-                    action: Some(GpuiAppToastAction::ChangeLook),
-                    loading: false,
-                    persistent: true,
-                    duration_ms: GPUI_APP_TOAST_DEFAULT_DURATION_MS,
-                    epoch: 0,
-                },
-                cx,
-            );
             return;
         }
         WAY_PAGE_PENDING.store(false, Ordering::Relaxed);

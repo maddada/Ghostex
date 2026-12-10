@@ -1,6 +1,8 @@
-//! Preview host for the native Onboarding (v2: Pick your agents, Setting your agents up, Sign in,
-//! How should agents ask?, You're all set). States (`GHOSTEX_NATIVE_MODAL_DEMO_STATE`):
-//! `pick` (default; Claude Code and Codex installed), `pick-none-installed`, `pick-codex` (only
+//! Preview host for the native Onboarding (the 2026-12-10 reference flow: Welcome, Customize how
+//! Ghostex looks, Pick your agents, Setting your agents up, Sign in, Integrations & Permissions,
+//! Bring your setup to Ghostex, Ghostex on your phone, You're all set). States
+//! (`GHOSTEX_NATIVE_MODAL_DEMO_STATE`): `welcome` (default), `welcome-video` (the video popup,
+//! without its web view), `look`, `pick` (Claude Code and Codex installed), `pick-none-installed`, `pick-codex` (only
 //! Codex picked while it isn't installed), `pick-several` (Claude Code, Codex, Pi Agent and
 //! OpenCode picked), `pick-more` (the More agents list with Claude Code, Pi Agent and OpenCode
 //! picked), `pick-more-picked` (back on the four cards with only Pi Agent picked, from More agents;
@@ -9,8 +11,13 @@
 //! pressed: its install runs), `setting-up-failed` (the install fails), `setting-up-several`
 //! (Claude Code and Codex picked: Claude Code is ready, Codex installs, then the failure offers
 //! Skip Codex when `setting-up-failed-several`), `sign-in` (signed out: the login starts on its
-//! own), `signed-in`, `permissions`,
-//! `permissions-notice` (the Skip permissions question open), `done`, `done-no-project`.
+//! own), `signed-in`, `integrations` (none granted), `integrations-some` (two of three granted),
+//! `permissions-sheet`, `permissions-drag` (Full Disk Access's pane open: the drag banner),
+//! `permissions-granted` (Full Disk Access granted while docked), `permissions-notifications` (the
+//! pointer at macOS's banner), `permissions-notice` (the Skip permissions question open),
+//! `migrate`, `migrate-picked` (Claude Code picked, Run in a chat on), `phone`, `phone-sheet`,
+//! `phone-sheet-android`, `done`, `done-no-project`. The macOS permission card shows on every
+//! platform here.
 //! The host simulates the app: the agent scan answers at once (after 1.4s on a rescan), the helper
 //! connects after 0.9s, an install finishes about 5.5s after it starts, a started sign-in finishes
 //! 4s later, and closing the flow quits the demo.
@@ -298,12 +305,11 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
             }
             OnboardingCommand::EnableAgents(agent_ids) => eprintln!("enableAgents {agent_ids:?}"),
             OnboardingCommand::OpenExternalUrl(url) => eprintln!("open {url}"),
-            OnboardingCommand::OpenSettings => eprintln!("openSettings (onboarding waits)"),
             OnboardingCommand::OpenShownCommandTerminal(command_id) => {
                 eprintln!("openShownCommandTerminal {command_id}")
             }
-            OnboardingCommand::Finish(target, after) => {
-                eprintln!("finish -> {target:?}, after setup {after:?}");
+            OnboardingCommand::Finish(target, after, migrate) => {
+                eprintln!("finish -> {target:?}, after setup {after:?}, setup chat {migrate:?}");
                 cx.quit();
             }
             OnboardingCommand::Leave => {
@@ -375,6 +381,21 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                     });
                 });
             }
+            OnboardingCommand::ApplyTheme(id) => eprintln!("applyTheme {id}"),
+            OnboardingCommand::ReadMacPermissions => {}
+            OnboardingCommand::GrantMacPermission(permission) => {
+                eprintln!("grant {permission:?}");
+                later(cx, Duration::from_millis(1500), move |cx| {
+                    with_view(&host, cx, move |view, cx| {
+                        view.receive_mac_permissions(
+                            vec![(permission, MacPermissionState::Granted)],
+                            cx,
+                        );
+                        view.notifications_answered(cx);
+                    })
+                });
+            }
+            OnboardingCommand::CopyText(text) => eprintln!("copy {} chars", text.len()),
             OnboardingCommand::TelemetryStep(step) => eprintln!("onboardingStep {step}"),
         }
     });
@@ -386,6 +407,24 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
         cli_available: true,
         // The app shows it on macOS only; this state draws it anywhere.
         background_notice: state == "pick-background-notice",
+        macos_permissions: true,
+        video_popup: false,
+        // The catalog's default keys, as the app labels them.
+        done_keys: DONE_KEY_ACTIONS
+            .iter()
+            .map(|(action, _)| {
+                let defaults = ghostex_settings_catalog::default_hotkeys();
+                let (_, key) = defaults.iter().find(|(id, _)| id == action)?;
+                let key = ghostex_settings_catalog::platform_hotkey(
+                    action,
+                    key,
+                    ghostex_settings_catalog::Platform::current(),
+                );
+                Some(crate::hotkey_label::terminal_overlay_hotkey_chord_label(
+                    key,
+                ))
+            })
+            .collect(),
     };
     let host_for_window = host_state.clone();
     let (window, view) = super::open_modal_window(
@@ -404,13 +443,28 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
     let state = state.to_string();
     later(cx, Duration::from_millis(200), move |cx| {
         with_view(&host, cx, move |view, cx| match state.as_str() {
-            "pick-codex" => view.preview_pick(&["codex"], cx),
-            "pick-several" => view.preview_pick(&["claude", "codex", "pi", "opencode"], cx),
+            "welcome-video" => view.preview_open_video(cx),
+            "look" => view.preview_screen(Screen::Look, cx),
+            "pick" | "pick-none-installed" | "pick-background-notice" => {
+                view.preview_screen(Screen::Pick, cx)
+            }
+            "pick-codex" => {
+                view.preview_screen(Screen::Pick, cx);
+                view.preview_pick(&["codex"], cx)
+            }
+            "pick-several" => {
+                view.preview_screen(Screen::Pick, cx);
+                view.preview_pick(&["codex", "claude", "pi", "opencode"], cx)
+            }
             "pick-more" => {
+                view.preview_screen(Screen::Pick, cx);
                 view.preview_pick(&["claude", "pi", "opencode"], cx);
                 view.preview_open_more(cx);
             }
-            "pick-more-picked" => view.preview_pick(&["pi"], cx),
+            "pick-more-picked" => {
+                view.preview_screen(Screen::Pick, cx);
+                view.preview_pick(&["pi"], cx)
+            }
             "setting-up" | "setting-up-failed" => {
                 view.preview_pick(&["codex"], cx);
                 view.preview_next(cx);
@@ -420,10 +474,73 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                 view.preview_next(cx);
             }
             "sign-in" | "signed-in" => view.preview_screen(Screen::SignIn, cx),
-            "permissions" => view.preview_screen(Screen::Permissions, cx),
+            "integrations" => {
+                view.preview_screen(Screen::Integrations, cx);
+                view.preview_permissions(false, &[], None, false, cx);
+            }
+            "integrations-some" => {
+                view.preview_screen(Screen::Integrations, cx);
+                view.preview_permissions(
+                    false,
+                    &[MacPermission::FullDiskAccess, MacPermission::Notifications],
+                    None,
+                    false,
+                    cx,
+                );
+            }
+            "permissions-sheet" => {
+                view.preview_screen(Screen::Integrations, cx);
+                view.preview_permissions(true, &[], None, false, cx);
+            }
+            "permissions-drag" => {
+                view.preview_screen(Screen::Integrations, cx);
+                view.preview_permissions(true, &[], Some(MacPermission::FullDiskAccess), false, cx);
+            }
+            "permissions-granted" => {
+                view.preview_screen(Screen::Integrations, cx);
+                view.preview_permissions(
+                    true,
+                    &[MacPermission::FullDiskAccess],
+                    Some(MacPermission::FullDiskAccess),
+                    false,
+                    cx,
+                );
+            }
+            "permissions-notifications" => {
+                view.preview_screen(Screen::Integrations, cx);
+                view.preview_permissions(
+                    true,
+                    &[
+                        MacPermission::FullDiskAccess,
+                        MacPermission::ScreenRecording,
+                    ],
+                    None,
+                    true,
+                    cx,
+                );
+            }
             "permissions-notice" => {
-                view.preview_screen(Screen::Permissions, cx);
+                view.preview_screen(Screen::Integrations, cx);
+                view.preview_permissions(false, &[], None, false, cx);
                 view.preview_open_skip_notice(cx);
+            }
+            "migrate" => {
+                view.preview_pick(&["claude", "codex"], cx);
+                view.preview_screen(Screen::Migrate, cx);
+            }
+            "migrate-picked" => {
+                view.preview_pick(&["claude", "codex"], cx);
+                view.preview_screen(Screen::Migrate, cx);
+                view.preview_migrate(Some("claude"), true, cx);
+            }
+            "phone" => view.preview_screen(Screen::Phone, cx),
+            "phone-sheet" => {
+                view.preview_screen(Screen::Phone, cx);
+                view.preview_phone_sheet(false, cx);
+            }
+            "phone-sheet-android" => {
+                view.preview_screen(Screen::Phone, cx);
+                view.preview_phone_sheet(true, cx);
             }
             "done" | "done-no-project" => view.preview_screen(Screen::Done, cx),
             _ => {}

@@ -1,6 +1,6 @@
 //! The pieces every onboarding screen is built from, in the look of Settings and the other app
-//! dialogs (`native_modal_kit`): the screen title, the big buttons, the agent logo, the card a
-//! choice sits on, the info icon that shows on hover, and the step marks at the top.
+//! dialogs (`native_modal_kit`): the screen title, the pill buttons, the round Back arrow, the
+//! screen's icon, the agent logo, the card a choice sits on and the info icon that shows on hover.
 use super::super::native_modal_kit::words::tr_text;
 use super::super::native_modal_kit::{
     BoundPress, ICON_LOADER, ModalButtonTone, ModalPalette, PressExt as _, css_mix,
@@ -23,8 +23,12 @@ pub(super) const BUTTON_HEIGHT: f32 = 40.0;
 const BUTTON_MIN_WIDTH: f32 = 128.0;
 const INFO_ICON: &str = "modals/settings/info-circle.svg";
 
+/// CDXC:Onboarding 2026-12-10 DECISION:
+/// User, on the onboarding vs reference page (Q1166 to Q1178, "Build this flow"): every screen follows the reference flow's frame: a large icon at the top, the title and one line under it centred, one card of content, then a round Back arrow beside a Continue pill, with no step marks. Supersedes the left-aligned titles, the step marks and the corner buttons of onboarding v2 (2026-12-09).
 pub(super) fn title(text: impl Into<SharedString>) -> Div {
     div()
+        .w_full()
+        .text_center()
         .text_size(px(TITLE_SIZE))
         .line_height(px(TITLE_SIZE * 1.3))
         .font_weight(FontWeight::SEMIBOLD)
@@ -33,6 +37,8 @@ pub(super) fn title(text: impl Into<SharedString>) -> Div {
 
 pub(super) fn subtitle(p: &ModalPalette, text: impl Into<SharedString>) -> Div {
     div()
+        .w_full()
+        .text_center()
         .text_size(px(14.0))
         .line_height(px(20.0))
         .text_color(hsla(p.muted))
@@ -164,6 +170,127 @@ pub(super) fn big_button(
     disabled: bool,
     press: BoundPress,
 ) -> AnyElement {
+    pill_button(p, id, label, tone, busy, disabled, false, press)
+}
+
+/// The screen's Continue: the main pill with an arrow after its label.
+pub(super) fn continue_button(
+    p: &ModalPalette,
+    id: &'static str,
+    label: impl Into<SharedString>,
+    busy: bool,
+    disabled: bool,
+    press: BoundPress,
+) -> AnyElement {
+    pill_button(
+        p,
+        id,
+        label,
+        ModalButtonTone::Primary,
+        busy,
+        disabled,
+        true,
+        press,
+    )
+}
+
+/// The round Back arrow left of Continue.
+pub(super) fn back_button(p: &ModalPalette, id: &'static str, press: BoundPress) -> AnyElement {
+    let fills = neutral_button_fills(p.light);
+    let ring = p.focus_border;
+    div()
+        .id(id)
+        .role(gpui::Role::Button)
+        .aria_label(SharedString::from("Back"))
+        .accessibility_id(id)
+        .flex_none()
+        .size(px(BUTTON_HEIGHT))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .border_1()
+        .border_color(gpui::transparent_black())
+        .bg(hsla(fills.rest))
+        .cursor_pointer()
+        .hover(move |this| this.bg(hsla(fills.hover)))
+        .active(move |this| this.bg(hsla(fills.pressed)))
+        .focusable()
+        .tab_stop(true)
+        .focus_visible(move |this| {
+            this.border_color(hsla(ring))
+                .shadow(ui_focus_ring_inset(ring))
+        })
+        .on_bound_press(press)
+        .child(modal_icon(ARROW_LEFT, 18.0, p.foreground))
+        .into_any_element()
+}
+
+const ARROW_LEFT: &str = "modals/settings/arrow-left.svg";
+const ARROW_RIGHT: &str = "titlebar/arrow-right.svg";
+
+/// The large icon at the top of a screen: `icon` on a rounded tile.
+pub(super) fn step_icon(p: &ModalPalette, icon: &'static str) -> AnyElement {
+    div()
+        .flex_none()
+        .size(px(60.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(16.0))
+        .bg(hsla(p.raised))
+        .border_1()
+        .border_color(hsla(p.hairline))
+        .child(modal_icon(icon, 30.0, p.foreground))
+        .into_any_element()
+}
+
+/// The Ghostex app icon (the PNG the Dock shows), `size` square, with a green check on it when
+/// `done`.
+pub(super) fn app_icon(p: &ModalPalette, size: f32, done: bool) -> AnyElement {
+    div()
+        .flex_none()
+        .relative()
+        .size(px(size))
+        .child(
+            gpui::img("app-icon.png")
+                .size(px(size))
+                .rounded(px(size * 0.22)),
+        )
+        .when(done, |this| {
+            let badge = size * 0.34;
+            this.child(
+                div()
+                    .absolute()
+                    .right(px(-badge * 0.18))
+                    .bottom(px(-badge * 0.18))
+                    .size(px(badge))
+                    .rounded_full()
+                    .bg(hsla(p.surface))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(modal_icon(
+                        "modals/settings/circle-check-filled.svg",
+                        badge * 0.92,
+                        p.success,
+                    )),
+            )
+        })
+        .into_any_element()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn pill_button(
+    p: &ModalPalette,
+    id: &'static str,
+    label: impl Into<SharedString>,
+    tone: ModalButtonTone,
+    busy: bool,
+    disabled: bool,
+    arrow: bool,
+    press: BoundPress,
+) -> AnyElement {
     let label: SharedString = tr_text(label);
     let (fills, text) = match tone {
         ModalButtonTone::Neutral => (neutral_button_fills(p.light), p.foreground),
@@ -185,7 +312,7 @@ pub(super) fn big_button(
         .items_center()
         .justify_center()
         .gap(px(8.0))
-        .rounded(px(8.0))
+        .rounded_full()
         .border_1()
         .border_color(gpui::transparent_black())
         .bg(hsla(fills.rest))
@@ -209,6 +336,9 @@ pub(super) fn big_button(
         })
         .when(busy, |this| this.child(spinner(text, 15.0)))
         .child(label)
+        .when(arrow && !busy, |this| {
+            this.child(modal_icon(ARROW_RIGHT, 16.0, text))
+        })
         .into_any_element()
 }
 
@@ -256,48 +386,6 @@ pub(super) fn spinner(color: gpui::Rgba, size: f32) -> AnyElement {
                 )))
             },
         )
-        .into_any_element()
-}
-
-/// The step marks at the top: one short bar per step, the ones reached filled.
-pub(super) fn step_marks(p: &ModalPalette, step: usize, count: usize) -> AnyElement {
-    div()
-        .id("onboarding-steps")
-        .flex()
-        .gap(px(6.0))
-        .aria_label(SharedString::from(format!("Step {step} of {count}")))
-        .children((1..=count).map(|index| {
-            div()
-                .w(px(28.0))
-                .h(px(4.0))
-                .rounded_full()
-                .bg(hsla(if index <= step {
-                    rgba_of(p.foreground, 0.85)
-                } else {
-                    rgba_of(p.foreground, 0.14)
-                }))
-        }))
-        .into_any_element()
-}
-
-/// A round mark for the picked one of a list (Permissions).
-pub(super) fn radio_mark(p: &ModalPalette, picked: bool) -> AnyElement {
-    div()
-        .flex_none()
-        .size(px(18.0))
-        .rounded_full()
-        .border_1()
-        .border_color(hsla(if picked {
-            p.foreground
-        } else {
-            rgba_of(p.foreground, 0.35)
-        }))
-        .flex()
-        .items_center()
-        .justify_center()
-        .when(picked, |this| {
-            this.child(div().size(px(9.0)).rounded_full().bg(hsla(p.foreground)))
-        })
         .into_any_element()
 }
 

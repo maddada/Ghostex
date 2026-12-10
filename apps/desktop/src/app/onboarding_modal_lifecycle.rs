@@ -72,6 +72,12 @@ impl GhostexGpuiApp {
             palette: self.gpui_native_modal_palette(),
             cli_available: true,
             background_notice: first_run && cfg!(target_os = "macos"),
+            macos_permissions: cfg!(target_os = "macos"),
+            video_popup: cfg!(any(target_os = "macos", target_os = "windows")),
+            done_keys: crate::app::window::onboarding::DONE_KEY_ACTIONS
+                .iter()
+                .map(|(action, _)| crate::app::hotkeys::gpui_configured_hotkey_label(action))
+                .collect(),
         };
         let host: OnboardingHost = self.native_app_modal_host(cx, |app, command, cx| {
             app.handle_gpui_onboarding_command(command, cx);
@@ -164,7 +170,7 @@ impl GhostexGpuiApp {
         });
     }
 
-    fn update_gpui_onboarding(
+    pub(crate) fn update_gpui_onboarding(
         &mut self,
         cx: &mut gpui::Context<Self>,
         update: impl FnOnce(&mut GpuiOnboardingWindow, &mut gpui::Context<GpuiOnboardingWindow>),
@@ -246,12 +252,6 @@ impl GhostexGpuiApp {
                     })
                     .detach();
             }
-            OnboardingCommand::OpenSettings => {
-                self.open_app_modal_from_bridge(
-                    serde_json::json!({ "modal": "settings", "type": "open" }),
-                    cx,
-                );
-            }
             OnboardingCommand::OpenExternalUrl(url) => {
                 if let Err(error) = gpui_open_external_http_url(url.trim()) {
                     self.show_gpui_onboarding_app_toast(
@@ -269,15 +269,28 @@ impl GhostexGpuiApp {
                 self.close_gpui_onboarding_window(cx);
                 self.open_app_modal_from_bridge(GpuiAppModalKind::AddProject.open_message(), cx);
             }
-            OnboardingCommand::Finish(target, after) => {
+            OnboardingCommand::Finish(target, after, migrate) => {
                 let has_projects = self.gpui_onboarding_has_projects(cx);
                 self.complete_first_launch_setup();
                 self.close_gpui_onboarding_window(cx);
-                // "Pair my phone after my first reply": Connect a Device waits for the first reply
-                // (CDXC:RemotePairing 2026-11-10 in window/connect_device_modal.rs,
-                // os_integration/first_run_onboarding.rs).
-                self.queue_after_setup_devices(after);
-                // The look question, then the Ghostex way Live page (onboarding_wrap_up.rs).
+                // Pair… on the phone step (CDXC:Onboarding 2026-12-10 in
+                // window/onboarding/phone_step.rs): Connect a phone opens now when there is a
+                // project; without one Add Project opens instead, and Connect a phone waits for
+                // the first reply (os_integration/first_run_onboarding.rs).
+                if after.pair_phone && has_projects {
+                    self.defer_in_main_window(cx, |app, _window, cx| {
+                        app.open_app_modal_from_bridge(
+                            serde_json::json!({ "modal": "remoteSetup", "type": "open" }),
+                            cx,
+                        );
+                    });
+                } else {
+                    self.queue_after_setup_devices(after);
+                }
+                if let Some(run) = migrate {
+                    self.run_onboarding_setup_chat(run, cx);
+                }
+                // The Ghostex way Live page (onboarding_wrap_up.rs).
                 crate::app::onboarding_wrap_up::queue_onboarding_wrap_up();
                 // The picked agent is the one new chats start with, wherever the last pick was
                 // (CDXC:Onboarding 2026-12-09 in window/onboarding/pick.rs).
@@ -392,6 +405,14 @@ impl GhostexGpuiApp {
                     });
                 })
                 .detach();
+            }
+            OnboardingCommand::ApplyTheme(id) => self.apply_onboarding_theme(id, cx),
+            OnboardingCommand::ReadMacPermissions => self.read_onboarding_mac_permissions(cx),
+            OnboardingCommand::GrantMacPermission(permission) => {
+                self.grant_onboarding_mac_permission(permission, cx)
+            }
+            OnboardingCommand::CopyText(text) => {
+                gpui_copy_to_clipboard(gpui::ClipboardItem::new_string(text), cx);
             }
             OnboardingCommand::TelemetryStep(step) => {
                 record_gpui_onboarding_step_telemetry(step);

@@ -10395,32 +10395,48 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   in the menu. Settings at the end of the menu reaches that page too. There is
   no ⋯ button above the chat.
 - Welcome to Ghostex is the onboarding that opens the first time Ghostex
-  runs: four short screens, with any explanation behind the info icon that
-  shows when you point at a card or row. Pick your agents: big cards for
+  runs, one short screen at a time with a round Back arrow and Continue, and
+  any explanation behind the info icon that shows when you point at a card or
+  row. Welcome: a two-minute video of Ghostex (it plays in a window inside
+  setup on macOS and Windows, and in your browser on Linux), the anonymous
+  usage data switch (see "Usage analytics" below) and Skip for now. Customize
+  how Ghostex looks: Auto, Light or Dark, a solid or glass window, a framed or
+  floating sidebar layout, and a row of the built-in themes of Settings >
+  Themes; each pick changes the app at once. Pick your agents: big cards for
   Claude Code, Codex, Antigravity and Grok Build (marked "Formerly Cursor
   CLI"), each saying whether it is installed, and a More agents card under
-  them that lists every other agent Ghostex supports (Back returns to the
-  four). Pick one or more: each card toggles with a check mark, and more
-  agents can be installed in Settings > Agents at any time. The first agent
-  you pick becomes your default agent (marked Default when you pick several),
-  and Next turns every picked agent on; a "Setting your agents up" screen
-  installs each one that is missing in turn (and adds it to your PATH when
-  needed), with Try again and Run in terminal if an install fails, and Skip
-  for that agent when you picked others. Sign in, once for each picked agent:
-  the agent's own sign-in starts by itself in your browser (a box takes the
-  code when the page shows one), with Check again, Open the page again and
-  Skip for now; a saved account in Settings > Accounts counts as signed in.
-  How should agents
-  ask: Ask for everything, Ask for risky things (recommended) or Skip
-  permissions, the same choice as Settings > Permissions. You're all set: Pair
-  my phone after my first reply (it opens Connect a Phone once an agent first
-  replies), the anonymous usage data switch (see "Usage analytics" below),
-  More settings and Start chatting. More settings opens Settings and setup
-  comes back where you were when you close it. Start chatting closes setup and
-  opens a new chat with your default agent (in Main Hub on a new computer), ready to
-  type in; with no project yet the button is Add a project and Add Project
-  opens. Then Ghostex asks "Change how Ghostex looks?" (Yes opens the Theme
-  Editor) and opens the How Ghostex works page: six real ways to use Ghostex,
+  them that lists every other agent Ghostex supports. Pick one or more, and
+  press the star on a logo to make that agent your default: new chats start
+  with it (until a project remembers the agent you last picked there), Ghostex
+  AI uses it, and so do quick tasks such as session names when that agent can
+  run them. Continue turns every picked agent on; a "Setting your agents up"
+  screen installs each one that is missing in turn (and adds it to your PATH
+  when needed), with Try again and Run in terminal if an install fails, and
+  Skip for that agent when you picked others. Sign in, once for each picked
+  agent: the agent's own sign-in starts by itself in your browser (a box
+  takes the code when the page shows one), with Open the page again and Skip
+  for now; a saved account in Settings > Accounts counts as signed in.
+  Integrations & Permissions: Ghostex for agents (Install, or Installed), and
+  on macOS System permissions with how many are granted; Grant… opens a sheet
+  for Full Disk Access, Screen & System Audio Recording and Notifications.
+  Each Grant… asks macOS, opens its Privacy & Security pane and moves setup
+  beside System Settings: drag the Ghostex icon from the sheet into the list
+  and switch Ghostex on, and the row turns Granted. For Notifications, click
+  Options and then Allow on the macOS banner. Under the cards, How agents ask:
+  Ask for everything, Ask for risky things (recommended) or Skip permissions,
+  the same choice as Settings > Permissions. Bring your setup to Ghostex: pick
+  one of your agents (or Skip), then Copy prompt or Run in a chat, which starts
+  that agent in a Main Hub chat once setup ends; it moves key bindings, the
+  terminal font, cursor, colours and scrollback from Ghostty, iTerm2, tmux,
+  Kitty, WezTerm and Alacritty, and lists what it could not move. Ghostex on
+  your phone: Get the app… shows a code for the App Store or Google Play, with
+  both store links; Pair… opens Connect a Phone as soon as setup ends (once an
+  agent first replies, when there is no project yet). You're all set: three
+  keys from your own keymap (Quick Access, Recent sessions, New chat), Start
+  chatting and Back. Start chatting closes setup and opens a new chat with
+  your default agent (in Main Hub on a new computer), ready to type in; with
+  no project yet the button is Add a project and Add Project opens. Then
+  Ghostex opens the How Ghostex works page: six real ways to use Ghostex,
   each a line you can type (like "live page" for a report about everything,
   or "show me options") with a picture of what comes back. Closing the window
   instead (with no project yet) leaves setup unfinished and opens Add Project;
@@ -11157,7 +11173,7 @@ Ghostex has three telemetry states:
 1. **Full anonymous analytics (default ON):** Shares anonymous usage counts,
    OS/version, and closed-enum feature usage, plus `install.weekly_count`
    (`analytics_enabled: true`).
-2. **Settings switch OFF (`analyticsEnabled: false`, on onboarding's last screen
+2. **Settings switch OFF (`analyticsEnabled: false`, on onboarding's Welcome screen
    or in Settings > About):** Stops all usage and feature tracking immediately, drops
    queued product events, and wipes `analytics.state.v1` detail fields (retaining
    only `lastWeeklyCountAt`). Ghostex discards the full analytics ID and creates
@@ -11235,7 +11251,7 @@ To turn usage tracking off or stop all events completely:
 - **Settings switch (stops usage tracking; keeps 1 anonymous weekly count):**
   Turn off **Share 100% Fully Anonymous Usage Analytics to Support Ghostex
   Development** in **Settings > About**, or Share anonymous usage data on
-  onboarding's last screen (sets
+  onboarding's Welcome screen (sets
   `"analyticsEnabled": false` in `native-sidebar-settings.json`).
 - **Complete opt-out (0 events ever, stops even the weekly count):** Start
   Ghostex or `gxserver` with `DO_NOT_TRACK=1`, `GHOSTEX_TELEMETRY_DISABLED=1`,

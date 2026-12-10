@@ -271,9 +271,6 @@ impl GhostexGpuiApp {
                     cx,
                 );
             }
-            GpuiAppToastAction::ChangeLook => {
-                self.open_gpui_theme_editor_modal(&serde_json::Value::Null, cx);
-            }
             GpuiAppToastAction::OpenUpdateDownloadPage => {
                 #[cfg(target_os = "linux")]
                 self.open_linux_update_download_page(cx);

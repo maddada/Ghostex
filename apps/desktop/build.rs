@@ -1367,6 +1367,16 @@ fn main() {
         .file(gpui_text_replacements)
         .compile("ghostex_gpui_text_replacements");
 
+    // The onboarding Welcome's intro video popup (window/onboarding/intro_web_view.rs).
+    let gpui_intro_video_web_view = manifest_dir.join("native/macos/GpuiIntroVideoWebView.m");
+    println!(
+        "cargo:rerun-if-changed={}",
+        gpui_intro_video_web_view.display()
+    );
+    gpui_macos_objc_build()
+        .file(gpui_intro_video_web_view)
+        .compile("ghostex_gpui_intro_video_web_view");
+
     // The remote screen window's viewer (CDXC:RemoteScreen 2026-11-27 in the .m file).
     let gpui_remote_screen_web_view = manifest_dir.join("native/macos/GpuiRemoteScreenWebView.m");
     println!(
