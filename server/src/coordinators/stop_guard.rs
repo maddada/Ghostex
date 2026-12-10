@@ -42,9 +42,21 @@ const BLOCKING_STOP_HOOK_AGENTS: &[&str] = &["claude", "openclaude", "codex"];
 /// Non-empty prose line threshold (outside fenced code blocks) that counts as "over a few lines".
 const LONG_REPLY_LINES: usize = 8;
 
-/// Prose character threshold (outside fenced code blocks) that counts as a long text wall even
-/// when written in fewer paragraphs.
+/// Prose character threshold (outside fenced code blocks) for Coordinator v1 replies.
 pub(crate) const LONG_REPLY_CHARS: usize = 600;
+
+/// Prose character threshold (outside fenced code blocks, counting visible Markdown link labels
+/// rather than raw URLs) for Coordinator v2 replies (GitHub #1534, user pick
+/// `fix-v2-defaults-only` on Q1081).
+///
+/// CDXC:Coordinators 2026-12-10 DECISION:
+/// GitHub #1534 (@cagatay-io): 600 raw chars counted full Markdown URLs and blocked normal 4-line
+/// German answers, while worker threads without `item done` were still forced to build HTML status
+/// pages. User picked `fix-v2-defaults-only` (Q1081, no v1 changes and no new settings UI): on
+/// Coordinator v2, strip Markdown link URL targets before counting chars, raise the v2 ceiling to
+/// 1,000 chars (keeping 8 lines), and stop forcing v2 worker threads to build status pages on
+/// ordinary replies unless the task explicitly requested `--page "<title>"`.
+pub(crate) const LONG_REPLY_CHARS_V2: usize = 1_000;
 
 /// Fallback cooldown for the once-per-turn loop guard when a session has no `workingStartedAt`.
 const FALLBACK_TURN_LOCK: Duration = Duration::from_secs(60);
@@ -267,9 +279,76 @@ pub(crate) fn hook_stop_block(
     None
 }
 
+/// Returns the v2 coordinator key owning `(project_id, session_id)` (itself for a v2 coordinator,
+/// or its parent coordinator for a v2 worker thread), or `None` for v1 sessions.
+fn v2_coordinator_key_for(
+    db: &Connection,
+    project_id: &str,
+    session_id: &str,
+    role: StopRole,
+) -> Option<(String, String)> {
+    match role {
+        StopRole::Coordinator => {
+            let key = (project_id.to_string(), session_id.to_string());
+            super::v2_rollout::is_coordinator_v2(db, &key).then_some(key)
+        }
+        StopRole::Thread => {
+            let thread = read_thread(db, project_id, session_id).ok()??;
+            let coord_key = (thread.coordinator_project_id, thread.coordinator_session_id);
+            super::v2_rollout::is_coordinator_v2(db, &coord_key).then_some(coord_key)
+        }
+    }
+}
+
 /// Checks whether a coordinator or thread reply is long with no Live page attached.
 fn check_long_reply_without_page(ctx: &StopCheckContext<'_>) -> Option<String> {
-    if !is_long_reply_without_page(ctx.reply, ctx.role) {
+    let v2_coord = v2_coordinator_key_for(ctx.db, ctx.project_id, ctx.session_id, ctx.role);
+    // Coordinator v2 worker threads: do not force a Live status page on ordinary reports to the
+    // coordinator (they use `item done` for silent Done cards); only block when the task
+    // explicitly requested a named `--page "<title>"` that has not been shown yet (GitHub #1534).
+    if ctx.role == StopRole::Thread {
+        if let Some(ref coord_key) = v2_coord {
+            if !is_long_reply_without_page_for_v2(ctx.reply, ctx.role) {
+                return None;
+            }
+            if super::digest::peek_thread_handled_status(&(
+                ctx.project_id.to_string(),
+                ctx.session_id.to_string(),
+            )) || published_page_this_turn(
+                ctx.state,
+                ctx.db,
+                ctx.project_id,
+                ctx.session_id,
+                ctx.session,
+                ctx.role,
+            ) || reply_links_own_published_page(
+                ctx.state,
+                ctx.db,
+                ctx.project_id,
+                ctx.session_id,
+                ctx.session,
+                ctx.role,
+                ctx.reply,
+            ) {
+                return None;
+            }
+            let thread_key = (ctx.project_id.to_string(), ctx.session_id.to_string());
+            if let Some(page_title) =
+                super::coming_pages::unshown_page_title_for_thread(ctx.db, coord_key, &thread_key)
+            {
+                return Some(format!(
+                    "This task asked for the Live page \"{page_title}\". Build it with `ghostex visual build` and publish it with `ghostex show <file.html>` before ending your turn."
+                ));
+            }
+            return None;
+        }
+    }
+
+    let is_long = match (ctx.role, v2_coord.is_some()) {
+        (StopRole::Coordinator, true) => is_long_reply_without_page_for_v2(ctx.reply, ctx.role),
+        _ => is_long_reply_without_page(ctx.reply, ctx.role),
+    };
+    if !is_long {
         return None;
     }
     if ctx.role == StopRole::Thread
@@ -301,8 +380,7 @@ fn check_long_reply_without_page(ctx: &StopCheckContext<'_>) -> Option<String> {
     let lines = prose_line_count(&without_code(ctx.reply));
     Some(match ctx.role {
         StopRole::Coordinator => {
-            let key = (ctx.project_id.to_string(), ctx.session_id.to_string());
-            if super::v2_rollout::is_coordinator_v2(ctx.db, &key) {
+            if v2_coord.is_some() {
                 format!(
                     "Your reply is long ({lines} lines). Trim it to short one-line bullets (about 15 words max, single clause) and drop anything already shown in In progress, Statuses, or Pings. Keep non-empty marked sections when Marked handovers is on. Only publish a Live page with `ghostex show <file.html>` if you have a standalone report the Inbox does not hold, then end with a 1-line pointer."
                 )
@@ -346,7 +424,17 @@ pub(crate) fn maybe_auto_convert_long_reply(state: &AppState, project_id: &str, 
     if role == StopRole::Coordinator {
         extract_and_post_suggestions(state, &db, &repository, project_id, session_id, &reply);
     }
-    if !is_long_reply_without_page(&reply, role) {
+    let v2_coord = v2_coordinator_key_for(&db, project_id, session_id, role);
+    // Coordinator v2 worker threads do not auto-wrap ordinary coordinator reports into fallback
+    // status pages in the user's Inbox (GitHub #1534, Q1081).
+    if role == StopRole::Thread && v2_coord.is_some() {
+        return;
+    }
+    let is_long = match (role, v2_coord.is_some()) {
+        (StopRole::Coordinator, true) => is_long_reply_without_page_for_v2(&reply, role),
+        _ => is_long_reply_without_page(&reply, role),
+    };
+    if !is_long {
         return;
     }
     // If this session already handled Inbox delivery during this turn (worker `item done`
@@ -482,8 +570,23 @@ fn auto_page_refusal(title: &str, html: &str) -> Option<String> {
 }
 
 /// Whether `reply` is a long text wall (over a few lines, over `LONG_REPLY_CHARS` prose chars, or
-/// containing a multi-row Markdown table) with no Live page or question form attached.
+/// containing a multi-row Markdown table) with no Live page or question form attached (v1 limits).
 pub(crate) fn is_long_reply_without_page(reply: &str, role: StopRole) -> bool {
+    is_long_reply_without_page_with_limit(reply, role, LONG_REPLY_CHARS, false)
+}
+
+/// Same as [`is_long_reply_without_page`] with Coordinator v2 defaults (`LONG_REPLY_CHARS_V2`
+/// counted over visible Markdown text with link URL targets stripped).
+pub(crate) fn is_long_reply_without_page_for_v2(reply: &str, role: StopRole) -> bool {
+    is_long_reply_without_page_with_limit(reply, role, LONG_REPLY_CHARS_V2, true)
+}
+
+fn is_long_reply_without_page_with_limit(
+    reply: &str,
+    role: StopRole,
+    char_limit: usize,
+    strip_link_urls: bool,
+) -> bool {
     let lower = reply.to_ascii_lowercase();
     if lower.contains("```visual")
         || lower.contains("```html")
@@ -500,10 +603,48 @@ pub(crate) fn is_long_reply_without_page(reply: &str, role: StopRole) -> bool {
     if trimmed.is_empty() {
         return false;
     }
-    if prose_line_count(trimmed) > LONG_REPLY_LINES || trimmed.chars().count() > LONG_REPLY_CHARS {
+    let counted_chars = if strip_link_urls {
+        visible_markdown_text(trimmed).chars().count()
+    } else {
+        trimmed.chars().count()
+    };
+    if prose_line_count(trimmed) > LONG_REPLY_LINES || counted_chars > char_limit {
         return true;
     }
     has_markdown_table(trimmed)
+}
+
+/// Replaces Markdown link syntax `[label](url)` with its visible `label` so raw GitHub/Live-page
+/// URLs do not count against the Coordinator v2 reply character ceiling (GitHub #1534).
+fn visible_markdown_text(prose: &str) -> String {
+    let mut out = String::with_capacity(prose.len());
+    let mut rest = prose;
+    while let Some(open) = rest.find('[') {
+        out.push_str(&rest[..open]);
+        let after_open = &rest[open + 1..];
+        let matched = after_open.find("](").and_then(|close_label| {
+            let label = &after_open[..close_label];
+            if label.contains('[') || label.contains('\n') {
+                return None;
+            }
+            let after_paren = &after_open[close_label + 2..];
+            let close_url = after_paren.find(')')?;
+            let url = &after_paren[..close_url];
+            if url.contains('\n') {
+                return None;
+            }
+            Some((label, close_label + 2 + close_url + 1))
+        });
+        if let Some((label, consumed)) = matched {
+            out.push_str(label);
+            rest = &after_open[consumed..];
+        } else {
+            out.push('[');
+            rest = after_open;
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 fn mentions_html_page_file(lower: &str) -> bool {

@@ -155,9 +155,200 @@ fn is_pure_work_answer_line(line: &str) -> bool {
     false
 }
 
+/// Returns `true` when `collapsed` is clearly short conversational chatter, an acknowledgement,
+/// thanks, greeting, or emoji-only reaction rather than an actionable user request.
+///
+/// CDXC:Coordinators 2026-12-10 DECISION:
+/// GitHub #1536 (@cagatay-io, user pick `filter-only` on Q1082): recording every short
+/// acknowledgement or chatty reaction as `R<n>` caused coordinators to burn turns on `item skip`.
+/// Keep this filter conservative: anything with a URL, ticket/work ref, picture link, code
+/// backtick, file path, action verb/explicit "go"/"yes", or more than five words is always kept.
+fn is_non_request_chatter(collapsed: &str) -> bool {
+    if !collapsed.chars().any(char::is_alphanumeric) {
+        return true;
+    }
+    let lower = collapsed.to_ascii_lowercase();
+    if lower.contains("http://")
+        || lower.contains("https://")
+        || lower.contains('`')
+        || lower.contains('/')
+        || lower.contains('#')
+        || lower.contains("[image #")
+        || lower.contains("![")
+    {
+        return false;
+    }
+    let tokens: Vec<String> = collapsed
+        .split_whitespace()
+        .map(|raw| {
+            raw.trim_matches(|c: char| !c.is_alphanumeric())
+                .to_lowercase()
+        })
+        .filter(|tok| !tok.is_empty())
+        .collect();
+    if tokens.is_empty() {
+        return true;
+    }
+    if tokens.len() > 5 {
+        return false;
+    }
+    let joined = tokens.join(" ");
+    const EXACT_PHRASES: &[&str] = &[
+        "ok",
+        "okay",
+        "k",
+        "kk",
+        "thx",
+        "thanks",
+        "thank you",
+        "thanks a lot",
+        "thank you so much",
+        "thanks so much",
+        "ty",
+        "tyvm",
+        "tysm",
+        "np",
+        "no problem",
+        "no worries",
+        "got it",
+        "sounds good",
+        "makes sense",
+        "all good",
+        "nice",
+        "cool",
+        "great",
+        "awesome",
+        "perfect",
+        "sweet",
+        "good",
+        "lgtm",
+        "lol",
+        "lmao",
+        "haha",
+        "hahaha",
+        "hehe",
+        "hmm",
+        "hm",
+        "hi",
+        "hey",
+        "hello",
+        "yo",
+        "gm",
+        "good morning",
+        "gn",
+        "good night",
+        "bye",
+        "cya",
+        "brb",
+        "one sec",
+        "hold on",
+        "wait",
+        "wait a sec",
+        "nevermind",
+        "never mind",
+        "nvm",
+        "forget it",
+        "noted",
+        "understood",
+        "roger",
+        "ack",
+        "cheers",
+        "appreciated",
+        "danke",
+        "vielen dank",
+        "danke dir",
+        "danke sehr",
+        "alles klar",
+        "passt",
+        "super",
+        "perfekt",
+        "verstanden",
+        "kein problem",
+        "gerne",
+        "bitte",
+        "gut",
+        "hallo",
+        "moin",
+        "egal",
+        "schon gut",
+        "warte",
+        "moment",
+    ];
+    if EXACT_PHRASES.contains(&joined.as_str()) {
+        return true;
+    }
+    // Short multi-word combinations made exclusively of chatter tokens (e.g. "ok thanks fam",
+    // "cool, got it", "alles klar danke", "nice work bro").
+    const CHATTER_WORDS: &[&str] = &[
+        "ok",
+        "okay",
+        "k",
+        "kk",
+        "thx",
+        "thanks",
+        "thank",
+        "you",
+        "ty",
+        "tyvm",
+        "tysm",
+        "np",
+        "nice",
+        "cool",
+        "great",
+        "awesome",
+        "perfect",
+        "sweet",
+        "good",
+        "lol",
+        "lmao",
+        "haha",
+        "hahaha",
+        "hehe",
+        "hmm",
+        "hm",
+        "hi",
+        "hey",
+        "hello",
+        "yo",
+        "fam",
+        "bro",
+        "man",
+        "mate",
+        "dude",
+        "noted",
+        "understood",
+        "cheers",
+        "appreciated",
+        "danke",
+        "dank",
+        "vielen",
+        "sehr",
+        "dir",
+        "alles",
+        "klar",
+        "passt",
+        "super",
+        "perfekt",
+        "verstanden",
+        "gut",
+        "hallo",
+        "moin",
+        "gerne",
+        "bitte",
+        "nvm",
+        "nevermind",
+        "brb",
+        "bye",
+        "cya",
+    ];
+    tokens
+        .iter()
+        .all(|tok| CHATTER_WORDS.contains(&tok.as_str()))
+}
+
 /// Extracts the user's real request words from a message sent to a coordinator, or `None` when the
 /// message is only a slash/shell command, an agent message, a `<ghostex-page-answers>` envelope,
-/// Boost-only links, or pure `W7 Q12:` / `W7: Done` / `Q12:` answers.
+/// Boost-only links, pure `W7 Q12:` / `W7: Done` / `Q12:` answers, or short non-request chatter.
 pub fn extract_recordable_request_text(text: &str) -> Option<String> {
     let trimmed = text.trim();
     if trimmed.is_empty() {
@@ -186,7 +377,7 @@ pub fn extract_recordable_request_text(text: &str) -> Option<String> {
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ");
-    if collapsed.is_empty() {
+    if collapsed.is_empty() || is_non_request_chatter(&collapsed) {
         return None;
     }
     Some(clip_request_words(&collapsed))

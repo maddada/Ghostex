@@ -115,8 +115,16 @@ fn is_drift_reminder(paragraph: &str) -> bool {
 /// wrong answer to clear it), picked "Tell the coordinator what's still open": when he sends a
 /// message while questions wait on him, the coordinator is told which, by title, and closes any
 /// the message answered. The note is for the agent only; the chat hides it like the other notes.
+///
+/// CDXC:Coordinators 2026-12-10 DECISION:
+/// GitHub #1536 (@cagatay-io, user on Q1083: "i like A. but I don't want to add this option.
+/// please do that."): tighten the instruction so the coordinator closes a card ONLY when the
+/// user's message unmistakably answers that specific question (never guessing or withdrawing on
+/// tangential chat), and stop attaching it to incoming thread reports (`send.rs`). Keep matching
+/// [`OPEN_QUESTIONS_CLOSING_LEGACY`] in [`is_open_questions_note`] for pre-11.8 transcripts.
 const OPEN_QUESTIONS_OPENING: &str = "Still open for the user: ";
-const OPEN_QUESTIONS_CLOSING: &str = " If this message answers any of them, close it: `ghostex coordinator item ask <W7> --done <Q12>` for a work item's question, \"withdraw\" in a ```questions block for a form's or page's.";
+const OPEN_QUESTIONS_CLOSING_LEGACY: &str = " If this message answers any of them, close it: `ghostex coordinator item ask <W7> --done <Q12>` for a work item's question, \"withdraw\" in a ```questions block for a form's or page's.";
+const OPEN_QUESTIONS_CLOSING: &str = " Close one only if the user's message unmistakably answers that specific question (by tag, title, or direct answer); never guess or withdraw on unrelated or tangential chat, and leave it open when unsure: `ghostex coordinator item ask <W7> --done <Q12>` for a work item's question, `ghostex coordinator withdraw <Q12>` (or \"withdraw\" in a ```questions block) for a form's or page's.";
 /// The most questions the note names; the rest are counted ("and 3 more").
 const OPEN_QUESTIONS_NAMED: usize = 10;
 
@@ -198,7 +206,8 @@ const REOPENED_OPENING: &str =
 fn is_open_questions_note(paragraph: &str) -> bool {
     !paragraph.contains('\n')
         && paragraph.starts_with(OPEN_QUESTIONS_OPENING)
-        && paragraph.ends_with(OPEN_QUESTIONS_CLOSING)
+        && (paragraph.ends_with(OPEN_QUESTIONS_CLOSING)
+            || paragraph.ends_with(OPEN_QUESTIONS_CLOSING_LEGACY))
 }
 
 /// `rest` without the note gxserver added last: the fixed notes, a drift reminder, or the open
@@ -264,8 +273,11 @@ pub fn system_message(notes: &[&str]) -> Option<String> {
 /// User: "i dont like that we tell the agent to respond with ok in some cases", then picked "A +
 /// C" (Q3887): informational notes no longer wake an idle agent, the chat hides a bare "ok", and
 /// this line names "ok" only as the fallback.
-const NOTE_ONLY_REPLY: &str =
-    "From Ghostex, not the user: act on what it asks; if nothing is left to do, reply \"ok\".";
+///
+/// CDXC:Coordinators 2026-12-10 DECISION:
+/// GitHub #1536 (@cagatay-io, user pick `fix-all-three` on Q1084): soften "act on what it asks"
+/// to background-first wording so system notes do not read like mandatory work orders.
+const NOTE_ONLY_REPLY: &str = "From Ghostex, not the user: background context; only take action if a note explicitly asks you to, otherwise ignore it or reply \"ok\".";
 
 /// Whether `message` is a user row that holds only Ghostex's notes: no words of the user's, no
 /// picture. No chat draws it.

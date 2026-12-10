@@ -149,6 +149,11 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         instructions: "5066d6354fca925f",
         changes: "- **Bare file paths link in `--detail`:** a bare absolute path such as `/absolute/path/report.html` in a `needs-you` `--detail` now links too, as in chat; `[Report](</path with spaces/report.html>)` still works for paths with spaces.",
     },
+    CoordinatorRelease {
+        version: "2.18",
+        instructions: "5871c2d57c4fba6d",
+        changes: "- **Project rules win:** when this project's `AGENTS.md`, your coordinator memory, or per-project playbook overrides (`ghostex coordinator playbook --set-section <id> --this-project`) disagree with a general rule in this playbook (such as whether you may verify work yourself), follow the project's rule. Ghostex also skips the \"worked itself\" drift reminder when a project or coordinator override allows self-verification.\n- **Quieter guardrails & cleaner chat notes:** v2 reply-length checks now ignore raw Markdown URLs and allow up to 1,000 visible characters (still 8 lines max), v2 worker threads are no longer forced to build HTML status pages unless `--page \"<title>\"` was requested, short chatter (\"ok\", \"thanks\", emojis) no longer creates `R#` requests, incoming thread reports no longer carry the open-questions close note, and open cards should be closed only on an unmistakable user answer.",
+    },
 ];
 
 /// A `major.minor` coordinator version.
