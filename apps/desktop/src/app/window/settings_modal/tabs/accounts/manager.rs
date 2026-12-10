@@ -375,7 +375,7 @@ impl AccountsTab {
                     SharedString::from(format!("accounts-pick-{provider}")),
                     account_logo(p, provider, 18.0),
                     provider_label(provider).to_string(),
-                    usage_only.then(|| "Usage only".to_string()),
+                    usage_only.then(|| "Currently limited to 1 account per machine".to_string()),
                     super::super::super::fields::settings_icon(
                         "modals/settings/chevron-right.svg",
                         14.0,
@@ -501,7 +501,7 @@ impl AccountsTab {
                         } else {
                             format!("{} and {last}", rest.join(", "))
                         };
-                        lines.push(format!("{names} accounts only show their usage."));
+                        lines.push(format!("{names} are currently limited to one account per computer."));
                     }
                     lines.join(" ")
                 }
