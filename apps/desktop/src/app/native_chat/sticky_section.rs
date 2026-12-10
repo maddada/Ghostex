@@ -116,11 +116,11 @@ impl Element for StickySection {
         });
         let visible = window.with_content_mask(rows_mask.clone(), |window| {
             let mask = window.content_mask().bounds;
-            let offset = window.element_offset();
             let mut visible = Vec::with_capacity(self.body.len());
             for (row, layout_id) in self.body.iter_mut().zip(self.body_layouts.iter().copied()) {
-                let mut row_bounds = window.layout_bounds(layout_id);
-                row_bounds.origin += offset;
+                // `layout_bounds` already carries the scroll's element offset; adding it again
+                // judged rows of a scrolled Inbox off screen and left their sections blank.
+                let row_bounds = window.layout_bounds(layout_id);
                 let in_view =
                     row_bounds.bottom() >= mask.top() && row_bounds.top() <= mask.bottom();
                 visible.push(in_view);
