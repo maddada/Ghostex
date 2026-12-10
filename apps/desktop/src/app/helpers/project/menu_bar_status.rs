@@ -122,6 +122,24 @@ pub(crate) fn queue_gpui_os_integration_urls(urls: Vec<String>) {
         .detach();
 }
 
+pub(crate) fn queue_gpui_os_integration_activate() {
+    let Some(target) = gpui_os_integration_callback_target() else {
+        GPUI_PENDING_OS_INTEGRATION_ACTIVATE.with(|pending| pending.set(true));
+        return;
+    };
+    let app = target.app.clone();
+    let mut async_app = target.async_app.clone();
+    let foreground = target.async_app.foreground_executor().clone();
+    foreground
+        .spawn(async move {
+            let _ = app.update_in(&mut async_app, |_, window, cx| {
+                crate::app::window_activation::bring_ghostex_forward_for_user(cx, "second launch");
+                window.activate_window();
+            });
+        })
+        .detach();
+}
+
 #[cfg(target_os = "macos")]
 pub(crate) fn queue_gpui_menu_bar_status_project_click(project_id: String) {
     let Some(target) = gpui_menu_bar_status_callback_target() else {

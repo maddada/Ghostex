@@ -280,23 +280,33 @@ fn main() {
     // message shows before any window when it is due.
     let go_back_offer = go_back::note_launch();
     #[cfg(target_os = "windows")]
-    thread::spawn(windows_url_scheme::register_at_launch);
+    let _ = thread::Builder::new()
+        .name("ghostex-url-scheme".into())
+        .spawn(windows_url_scheme::register_at_launch);
     // Install missing `ghostex`/`gx` PATH wrappers and refresh stale
     // Ghostex-owned ones off the main thread so filesystem probing cannot
     // delay first paint, and only after the PATH normalization above so the
     // scan sees the user's standard tool directories.
     profiling::start();
-    thread::spawn(gpui_auto_install_ghostex_cli_wrappers);
+    let _ = thread::Builder::new()
+        .name("ghostex-cli-wrappers".into())
+        .spawn(gpui_auto_install_ghostex_cli_wrappers);
     // Tunnels a crashed or force-quit Ghostex left running (app/helpers/remote/tunnel_registry.rs).
-    thread::spawn(gpui_reap_orphaned_remote_tunnels);
+    let _ = thread::Builder::new()
+        .name("ghostex-reap-tunnels".into())
+        .spawn(gpui_reap_orphaned_remote_tunnels);
     // Saved-password helper folders a crashed or force-quit Ghostex left behind
     // (app/helpers/remote/askpass_broker.rs).
     #[cfg(any(target_os = "macos", target_os = "linux"))]
-    thread::spawn(gpui_sweep_stale_askpass_directories);
+    let _ = thread::Builder::new()
+        .name("ghostex-sweep-askpass".into())
+        .spawn(gpui_sweep_stale_askpass_directories);
     // Login Items names Ghostex, not the signing developer, for a gxserver job installed before
     // 11.1.2 (GitHub #510); never restarts gxserver.
     #[cfg(target_os = "macos")]
-    thread::spawn(app::helpers::board_gxserver::gpui_name_ghostex_in_gxserver_launch_agent);
+    let _ = thread::Builder::new()
+        .name("ghostex-launch-agent".into())
+        .spawn(app::helpers::board_gxserver::gpui_name_ghostex_in_gxserver_launch_agent);
     // Only finds the CEF runtime on disk; nothing starts or downloads it here
     // (CDXC:CefRuntime 2026-09-28 in app/helpers/web_runtime.rs).
     // A runtime the user uninstalled (or, on Windows, reinstalled) while it ran is removed first,

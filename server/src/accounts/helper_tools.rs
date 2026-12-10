@@ -489,11 +489,18 @@ fn response(home: &Path, fresh: bool) -> Value {
     let tools: Vec<Value> = std::thread::scope(|scope| {
         let tasks: Vec<_> = [Provider::Claude, Provider::Codex]
             .into_iter()
-            .map(|provider| scope.spawn(move || tool_view(home, provider, fresh)))
+            .map(|provider| {
+                std::thread::Builder::new()
+                    .spawn_scoped(scope, move || tool_view(home, provider, fresh))
+                    .map_err(|_| tool_view(home, provider, fresh))
+            })
             .collect();
         tasks
             .into_iter()
-            .filter_map(|task| task.join().ok())
+            .filter_map(|task| match task {
+                Ok(task) => task.join().ok(),
+                Err(inline) => Some(inline),
+            })
             .collect()
     });
     json!({"accounts":[],"helpers":[],"defaults":{"claude":{},"codex":{}},"defaultAccounts":{},"newSessionAccounts":{},"helperTools":tools})

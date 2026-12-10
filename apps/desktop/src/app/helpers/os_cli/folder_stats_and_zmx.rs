@@ -133,19 +133,25 @@ pub(crate) fn gpui_spawn_zmx_refresh_if_stale_process(
             );
             return;
         };
-        std::thread::spawn(move || {
-            let spawned = windows_terminal_backend::spawn_zmx_refresh(
-                distribution.as_str(),
-                session_name.as_str(),
-                rows,
-                columns,
-            );
-            let Ok(child) = spawned else {
-                gpui_record_zmx_refresh_launch_failure(rows, columns, reason);
-                return;
-            };
-            gpui_monitor_zmx_refresh_process(child, rows, columns, reason);
-        });
+        if std::thread::Builder::new()
+            .name("ghostex-zmx-refresh".into())
+            .spawn(move || {
+                let spawned = windows_terminal_backend::spawn_zmx_refresh(
+                    distribution.as_str(),
+                    session_name.as_str(),
+                    rows,
+                    columns,
+                );
+                let Ok(child) = spawned else {
+                    gpui_record_zmx_refresh_launch_failure(rows, columns, reason);
+                    return;
+                };
+                gpui_monitor_zmx_refresh_process(child, rows, columns, reason);
+            })
+            .is_err()
+        {
+            gpui_record_zmx_refresh_launch_failure(rows, columns, reason);
+        }
         return;
     }
     #[cfg(not(target_os = "windows"))]
@@ -162,24 +168,34 @@ pub(crate) fn gpui_spawn_zmx_refresh_if_stale_process(
         return;
     };
     #[cfg(not(target_os = "windows"))]
-    std::thread::spawn(move || {
-        let spawned = Command::new(&zmx_path)
-            .args([
-                "refresh-if-stale",
-                session_name.as_str(),
-                rows.to_string().as_str(),
-                columns.to_string().as_str(),
-            ])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn();
-        let Ok(child) = spawned else {
-            gpui_record_zmx_refresh_launch_failure(rows, columns, reason);
-            return;
-        };
-        gpui_monitor_zmx_refresh_process(child, rows, columns, reason);
-    });
+    // CDXC:Zmx 2026-12-09 WHY: GitHub #1513. This runs on the GPUI main thread when a terminal
+    // takes focus, and `std::thread::spawn` panics when the system has no threads to give (EAGAIN
+    // at the user slice's pids.max), which closed the whole app. A refresh that cannot start a
+    // thread is logged as a launch failure, as one whose zmx process cannot start already is.
+    if std::thread::Builder::new()
+        .name("ghostex-zmx-refresh".into())
+        .spawn(move || {
+            let spawned = Command::new(&zmx_path)
+                .args([
+                    "refresh-if-stale",
+                    session_name.as_str(),
+                    rows.to_string().as_str(),
+                    columns.to_string().as_str(),
+                ])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn();
+            let Ok(child) = spawned else {
+                gpui_record_zmx_refresh_launch_failure(rows, columns, reason);
+                return;
+            };
+            gpui_monitor_zmx_refresh_process(child, rows, columns, reason);
+        })
+        .is_err()
+    {
+        gpui_record_zmx_refresh_launch_failure(rows, columns, reason);
+    }
 }
 
 pub(crate) fn gpui_record_zmx_refresh_launch_failure(

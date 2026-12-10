@@ -137,17 +137,25 @@ impl AccountRuntime {
             if !allowed {
                 return;
             }
+            // CDXC:AgentProviders 2026-12-09 WHY: `scope.spawn` panics when the system has no
+            // threads to give (EAGAIN at the user slice's pids.max), which took down the account
+            // recovery pass and returned HTTP 500 from /api/agentAccounts. A provider whose thread
+            // cannot start is read on this thread instead.
             let tasks: Vec<_> = [Provider::Claude, Provider::Codex]
                 .into_iter()
                 .map(|provider| {
-                    (
-                        provider,
-                        scope.spawn(move || helpers::discover(home, provider)),
-                    )
+                    let task = std::thread::Builder::new()
+                        .spawn_scoped(scope, move || helpers::discover(home, provider))
+                        .map_err(|_| helpers::discover(home, provider));
+                    (provider, task)
                 })
                 .collect();
             for (provider, task) in tasks {
-                match task.join() {
+                let result = match task {
+                    Ok(task) => task.join(),
+                    Err(inline) => Ok(inline),
+                };
+                match result {
                     Ok(Ok(rows)) => next.accounts.extend(rows),
                     Ok(Err(error)) => {
                         next.errors.insert(provider, error);

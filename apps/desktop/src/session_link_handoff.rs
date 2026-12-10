@@ -45,32 +45,109 @@ pub(crate) fn decode_links(payload: &[u8]) -> Vec<String> {
 #[cfg(not(target_os = "macos"))]
 pub(crate) fn start_receiving(launch_links: Vec<String>, cx: &mut gpui::App) {
     use futures::StreamExt as _;
-    let (sender, mut receiver) = futures::channel::mpsc::unbounded::<String>();
+    let (sender, mut receiver) = futures::channel::mpsc::unbounded::<Option<String>>();
     for link in launch_links {
-        let _ = sender.unbounded_send(link);
+        let _ = sender.unbounded_send(Some(link));
     }
-    let deliver = move |link: String| {
-        let _ = sender.unbounded_send(link);
-    };
     #[cfg(target_os = "windows")]
-    crate::windows_single_instance::serve_links(deliver);
+    crate::windows_single_instance::serve_links(move |link| {
+        let _ = sender.unbounded_send(Some(link));
+    });
     #[cfg(target_os = "linux")]
-    if let Err(error) = serve_socket(&link_socket_path(), deliver) {
-        eprintln!("Ghostex could not listen for session links: {error}");
+    {
+        let activate_sender = sender.clone();
+        let deliver = move |link: String| {
+            let _ = sender.unbounded_send(Some(link));
+        };
+        let activate = move || {
+            let _ = activate_sender.unbounded_send(None);
+        };
+        if let Err(error) = serve_socket_with_activation(&link_socket_path(), deliver, activate) {
+            eprintln!("Ghostex could not listen for session links: {error}");
+        }
     }
     cx.spawn(async move |_| {
-        while let Some(link) = receiver.next().await {
-            crate::queue_gpui_os_integration_urls(vec![link]);
+        while let Some(event) = receiver.next().await {
+            match event {
+                Some(link) => crate::queue_gpui_os_integration_urls(vec![link]),
+                None => crate::queue_gpui_os_integration_activate(),
+            }
         }
     })
     .detach();
 }
 
-/// Passes the links to a Ghostex already running on this data folder. False when none answers, and
-/// this process should become the app. A launch with no links starts as it always has.
+/// How long a second Linux launch keeps trying to reach a Ghostex that just took the lock and is
+/// still opening its link socket.
+#[cfg(target_os = "linux")]
+const LINK_HANDOFF_ATTEMPTS: u32 = 30;
+#[cfg(target_os = "linux")]
+const LINK_HANDOFF_RETRY: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// True when another Ghostex already runs on this data folder: it has been asked to come forward
+/// and given this launch's session links, and this process should exit.
+///
+/// CDXC:PlatformSupport 2026-12-09 WHY:
+/// Since CEF moved off startup (`CDXC:CefRuntime 2026-09-28`), Chromium's profile lock no longer
+/// collapses a second Linux launch (`gxserver --at-login` racing desktop autostart, or opening
+/// `/opt/ghostex/Ghostex` directly). Without a per-data-folder lock matching
+/// `windows_single_instance.rs`, both processes opened windows, unlinked each other's
+/// `desktop-links.sock`, contended on `client-storage.sqlite3`, and the second failed CEF startup
+/// with `PROFILE_IN_USE` (exit code 21). `flock` on `desktop-app.lock` is held on an `O_CLOEXEC`
+/// descriptor for the life of the process and released by the kernel on exit or crash.
 #[cfg(target_os = "linux")]
 pub(crate) fn hand_off_to_running_app(links: &[String]) -> bool {
-    !links.is_empty() && hand_off_over_socket(&link_socket_path(), links)
+    static INSTANCE_LOCK: std::sync::OnceLock<std::fs::File> = std::sync::OnceLock::new();
+    match try_acquire_instance_lock(&instance_lock_path()) {
+        Ok(Some(lock)) => {
+            let _ = INSTANCE_LOCK.set(lock);
+            false
+        }
+        Ok(None) => {
+            let socket_path = link_socket_path();
+            for _ in 0..LINK_HANDOFF_ATTEMPTS {
+                if hand_off_over_socket(&socket_path, links) {
+                    break;
+                }
+                std::thread::sleep(LINK_HANDOFF_RETRY);
+            }
+            true
+        }
+        Err(_) => !links.is_empty() && hand_off_over_socket(&link_socket_path(), links),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn instance_lock_path() -> std::path::PathBuf {
+    crate::shared_settings::ghostex_storage_paths()
+        .gxserver_state_dir()
+        .join("desktop-app.lock")
+}
+
+#[cfg(any(target_os = "linux", all(unix, test)))]
+fn try_acquire_instance_lock(path: &std::path::Path) -> std::io::Result<Option<std::fs::File>> {
+    use std::os::fd::AsRawFd as _;
+    use std::os::unix::fs::OpenOptionsExt as _;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .mode(0o600)
+        .open(path)?;
+    // SAFETY: `file` is a valid open descriptor for the duration of the `flock` call.
+    let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+    if rc == 0 {
+        return Ok(Some(file));
+    }
+    let error = std::io::Error::last_os_error();
+    if error.kind() == std::io::ErrorKind::WouldBlock {
+        Ok(None)
+    } else {
+        Err(error)
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -90,17 +167,26 @@ fn hand_off_over_socket(path: &std::path::Path, links: &[String]) -> bool {
     socket.write_all(&encode_links(links)).is_ok()
 }
 
-#[cfg(any(target_os = "linux", all(unix, test)))]
+#[cfg(all(unix, test))]
 fn serve_socket(
     path: &std::path::Path,
+    deliver: impl FnMut(String) + Send + 'static,
+) -> std::io::Result<()> {
+    serve_socket_with_activation(path, deliver, || {})
+}
+
+#[cfg(any(target_os = "linux", all(unix, test)))]
+fn serve_socket_with_activation(
+    path: &std::path::Path,
     mut deliver: impl FnMut(String) + Send + 'static,
+    mut activate: impl FnMut() + Send + 'static,
 ) -> std::io::Result<()> {
     use std::io::Read as _;
     use std::os::unix::fs::PermissionsExt as _;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    // Reached only when no running app answered on it.
+    // Reached only when this process holds the data folder's single-instance lock.
     let _ = std::fs::remove_file(path);
     let listener = std::os::unix::net::UnixListener::bind(path)?;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
@@ -111,8 +197,13 @@ fn serve_socket(
                 let _ = socket.set_read_timeout(Some(std::time::Duration::from_secs(1)));
                 let mut payload = Vec::new();
                 let _ = (&socket).take(MAX_HANDOFF_BYTES).read_to_end(&mut payload);
-                for link in decode_links(&payload) {
-                    deliver(link);
+                let links = decode_links(&payload);
+                if links.is_empty() {
+                    activate();
+                } else {
+                    for link in links {
+                        deliver(link);
+                    }
                 }
             }
         })?;

@@ -79,15 +79,20 @@ pub(crate) fn browser_favicon_cache_store(cache_key: &str, format: ImageFormat, 
     let mut contents = format.mime_type().as_bytes().to_vec();
     contents.push(b'\n');
     contents.extend_from_slice(bytes);
-    std::thread::spawn(move || {
-        let written = path
-            .parent()
-            .map_or(Ok(()), std::fs::create_dir_all)
-            .and_then(|_| std::fs::write(&path, contents));
-        if let Err(error) = written {
-            eprintln!("Could not cache a browser favicon: {error}");
-        }
-    });
+    if let Err(error) = std::thread::Builder::new()
+        .name("ghostex-favicon-cache".into())
+        .spawn(move || {
+            let written = path
+                .parent()
+                .map_or(Ok(()), std::fs::create_dir_all)
+                .and_then(|_| std::fs::write(&path, contents));
+            if let Err(error) = written {
+                eprintln!("Could not cache a browser favicon: {error}");
+            }
+        })
+    {
+        eprintln!("Could not cache a browser favicon: {error}");
+    }
 }
 
 pub(crate) fn browser_favicon_cache_store_image(cache_key: &str, favicon: &BrowserFaviconImage) {
