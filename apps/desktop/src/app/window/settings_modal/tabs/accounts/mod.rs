@@ -231,7 +231,7 @@ impl AccountsTab {
             preview_applied: false,
             masked_inputs: HashMap::new(),
             hub_drafts: HashMap::new(),
-            cliproxy_card_collapsed: false,
+            cliproxy_card_collapsed: !cliproxy_guide::cliproxy_card_expanded_this_run(),
             cliproxy_guide_open: false,
             cliproxy_guide_needs_focus: false,
             cliproxy_guide_focus: cx.focus_handle(),
@@ -890,14 +890,14 @@ impl Render for AccountsTab {
         if !denied && let Some(section) = self.render_accounts_section(cx) {
             blocks.push(PageBlock::section("accounts", section));
         }
-        blocks.push(PageBlock::section(
-            "accounts-cliproxy",
-            self.render_cliproxy_card(&p, cx),
-        ));
         if self.client.read(cx).data.is_some() {
             let manager = self.render_manager(&p, window, cx);
             blocks.push(PageBlock::section("accounts-manager", manager));
         }
+        blocks.push(PageBlock::section(
+            "accounts-cliproxy",
+            self.render_cliproxy_card(&p, cx),
+        ));
         if let Some(guide) = self.render_guide(&p, window, cx) {
             blocks.push(PageBlock::plain(guide));
         }

@@ -17,6 +17,14 @@ use gpui::{
     px,
 };
 use gpui_component::{h_flex, v_flex};
+
+/// CDXC:AgentProviders 2026-12-10 DECISION: User: "please put this lower in the page below the accounts managemenet stuff and always collapse it unless i expand it in that run of the app then it goes back to collapsed later it's not needed for most ppl". The CLIProxyAPI card sits below the account sections and starts collapsed; expanding it lasts only for this run of the app (kept in memory, never saved).
+static CLIPROXY_CARD_EXPANDED_THIS_RUN: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+pub(super) fn cliproxy_card_expanded_this_run() -> bool {
+    CLIPROXY_CARD_EXPANDED_THIS_RUN.load(std::sync::atomic::Ordering::Relaxed)
+}
 use serde_json::json;
 use std::time::Duration;
 
@@ -196,6 +204,10 @@ impl AccountsTab {
             .hover(|this| this.bg(hsla(p.foreground_alpha(0.03))))
             .on_click(cx.listener(|page, _: &ClickEvent, _window, cx| {
                 page.cliproxy_card_collapsed = !page.cliproxy_card_collapsed;
+                CLIPROXY_CARD_EXPANDED_THIS_RUN.store(
+                    !page.cliproxy_card_collapsed,
+                    std::sync::atomic::Ordering::Relaxed,
+                );
                 cx.notify();
             }))
             .child(settings_icon("modals/settings/server.svg", 16.0, p.foreground))
