@@ -159,7 +159,7 @@ impl GpuiOnboardingWindow {
                     .line_height(px(17.0))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(hsla(gpui::rgb(0xffffff)))
-                    .child(tr_text("Watch the 2-minute tour")),
+                    .child(tr_text("Watch the 3-minute tour")),
             );
         let usage = modal_panel(&p).w(px(CARD_WIDTH)).child(self.switch_row(
             "onboarding-analytics",
@@ -274,7 +274,7 @@ impl GpuiOnboardingWindow {
                             .flex_1()
                             .text_size(px(15.0))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(tr_text("Ghostex in two minutes")),
+                            .child(tr_text("Ghostex in three minutes")),
                     )
                     .child(close),
             )
