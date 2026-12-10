@@ -5758,8 +5758,8 @@ version of the Projects features in Cursor and Claude Code.
   and statuses keep their places so a click never lands on the wrong one; ones
   that arrive meanwhile wait behind an **N new** pill over the list's top, and a
   click on it (or moving the pointer away) shows them. **Catch up**,
-  the first row of the open Inbox (and the first item of the header's **⋯** menu
-  while it is folded), goes through everything one at a time in one card of a
+  the **▶** button with a count in the Inbox bar (there whether the Inbox is
+  open or folded), goes through everything one at a time in one card of a
   fixed size centered over the window (the whole screen on the phone). Beside it a
   list shows everything it goes through, the current one marked and the ones done
   ticked with what happened; click one still to come to jump to it (the phone has

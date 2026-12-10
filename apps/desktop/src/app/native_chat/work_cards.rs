@@ -976,11 +976,6 @@ impl NativeChatView {
                 .flex()
                 .flex_col()
                 .p(px(4.0 * s));
-            // Catch up opens the Inbox's list (inbox_catch_up.rs, Q776 C on `work_dock_header`).
-            let catch_up = catch_up_button(dock, beside_panel);
-            if catch_up.is_object() {
-                list = list.child(self.work_dock_catch_up_row(&catch_up, p, cx));
-            }
             // The Pings header over the asks (inbox_pings.rs), `null` from a core before it or
             // with no ping: then the rows sit straight under the Inbox bar, as before.
             let mut pings = if rows.is_empty() && beside_panel {
@@ -1595,8 +1590,9 @@ impl NativeChatView {
         // itself), Catch up leaves the bar for the first row of the open Inbox and the first item
         // of the ⋯ menu, every item sits one even gap apart, and when the bar is short things drop
         // in a fixed order instead of overflowing: the statuses count, then the counts' words,
-        // then the Inbox word, then In progress; pings and blocked always stay. Supersedes Q649 B's
-        // Catch up button in the bar.
+        // then the Inbox word, then In progress; pings and blocked always stay. Catch up came back
+        // to the bar as a small ▶ with its count, always kept (Q1146 A, gx-chat-core
+        // `inbox_catch_up`), so its room is taken before anything else is fitted.
         // Beside the docked Work panel its header carries these counts.
         let counts: Vec<(&'static str, u64)> = if open || beside_panel {
             Vec::new()
@@ -1618,9 +1614,23 @@ impl NativeChatView {
             "blocked" => "blocked",
             _ => "in progress",
         };
-        let has_menu = self.snapshot["workDock"]["clearInbox"].is_object()
-            || catch_up_button(&self.snapshot["workDock"], beside_panel).is_object();
+        let has_menu = self.snapshot["workDock"]["clearInbox"].is_object();
         let bar_font = crate::assets::chat_working::VISUAL.font_size;
+        let catch_up = catch_up_button(&self.snapshot["workDock"], beside_panel);
+        let catch_up_width = if catch_up.is_object() {
+            let count = catch_up["count"].as_u64().unwrap_or(0);
+            HEAD_CHIP_PAD * 2.0
+                + 2.0
+                + 12.0
+                + if count > 0 {
+                    4.0 + dock_text_width(&count.to_string(), bar_font, p, cx)
+                } else {
+                    0.0
+                }
+                + HEAD_GAP
+        } else {
+            0.0
+        };
         // CDXC:Coordinators 2026-11-26 DECISION:
         // User, of the Inbox bar above the chat box: "keep inbox on the right side of the bar and
         // on the left side we should always have some text there with the spinner or an icon like
@@ -1646,6 +1656,7 @@ impl NativeChatView {
             } else {
                 0.0
             }
+            - catch_up_width
             - status_width;
         let chip_width = |number: String, word: Option<&str>| {
             HEAD_CHIP_PAD * 2.0
@@ -1938,6 +1949,9 @@ impl NativeChatView {
                     .child(inbox_badge)
                     .children(marks),
             )
+            .when(catch_up.is_object(), |head| {
+                head.child(self.work_dock_catch_up_button(&catch_up, HEAD_CHIP_PAD, p, cx))
+            })
             .children(self.work_dock_header_menu(p, cx));
         if collapsible {
             head = head
@@ -1991,10 +2005,9 @@ impl NativeChatView {
     }
 
     /// The Inbox header's ⋯: the round control the Work item pop-up and the page window wear
-    /// (page_controls.rs `control_button`), with Catch up (while there is something to go
-    /// through) and Clear Inbox, each with the line under it saying what it does (Clear Inbox: what
-    /// it marks and that nothing is deleted, gx-chat-core `clear_inbox_hint`). It shows only while
-    /// one of them does. Clear Inbox's Undo is the toast (`sync_inbox_undo_toast`).
+    /// (page_controls.rs `control_button`), with Clear Inbox and the line under it saying what it
+    /// marks and that nothing is deleted (gx-chat-core `clear_inbox_hint`). It shows only while
+    /// Clear Inbox does. Clear Inbox's Undo is the toast (`sync_inbox_undo_toast`).
     ///
     /// CDXC:Coordinators 2026-11-25 DECISION:
     /// User (Q4932): Archive all moves to a new ⋯ in the Inbox header; "pls name it correct so
@@ -2007,21 +2020,11 @@ impl NativeChatView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let clear = self.snapshot["workDock"]["clearInbox"].clone();
-        let catch_up = catch_up_button(&self.snapshot["workDock"], self.inbox_beside_work_panel());
-        if !clear.is_object() && !catch_up.is_object() {
+        if !clear.is_object() {
             return None;
         }
-        // Catch up first, then Clear Inbox (Q776 C on `work_dock_header`).
+        // Catch up is the bar's own ▶ (Q1146 A), so it is not repeated here.
         let mut rows = Vec::new();
-        if catch_up.is_object() {
-            rows.push(json!({
-                "label": text(&catch_up, "label"),
-                "description": format!("{}, one at a time", text(&catch_up, "hint")),
-                "wrap": true,
-                "iconPath": super::inbox_catch_up::ICON,
-                "command": catch_up["command"],
-            }));
-        }
         if clear.is_object() {
             rows.push(json!({
                 "label": text(&clear, "label"),

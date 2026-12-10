@@ -17,10 +17,11 @@
 //! status and the first ask with Go to the asks or Stop here (Q652 A); an ask opens full size with
 //! a thin Catch up strip (Q653 A); the end shows what was read, answered and kept, with the kept
 //! ones listed (Q654 A), and "close after 2 seconds of showing".
-//! CDXC:Coordinators 2026-12-08 DECISION: User, of the Inbox bar overflowing: "we should please
-//! move the catch up button, it is taking lots of space", picking Q776 C: `catchUpButton` is drawn
-//! as the first row of the open Inbox and the first item of the header's ⋯ menu, no longer in the
-//! bar. Supersedes Q649 B's placement; the run itself is unchanged.
+//! CDXC:Coordinators 2026-12-10 DECISION: User, asked "for the catch up i want to show it in a
+//! better way" and shown six places, picked Q1146 A "Inbox bar play button": `catchUpButton` is a
+//! small ▶ with its `count` (statuses and asks) in the Inbox bar, before ⋯, there open or folded,
+//! on desktop, web and phone. Supersedes Q649 B's wide button and Q776 C's first row of the open
+//! Inbox and ⋯ menu item (moved there because the wide button took too much of the bar).
 //! CDXC:Coordinators 2026-12-08 DECISION: User, of the Catch up card docked above the Inbox: "please
 //! show this catch up in the center of the screen instead of what you're showing also we need to
 //! show the cards for next previews top of the bar of live pages", and of "Open page" sending the
@@ -100,7 +101,7 @@ fn ask_rows(rows: &[Value]) -> Vec<&Value> {
         .collect()
 }
 
-/// The Inbox header's Catch up button, `null` when there is nothing to go through. Its
+/// The Inbox bar's Catch up button (▶ and its `count`), `null` when there is nothing to go through. Its
 /// `besidePanel` is the same button for an Inbox beside the docked Work panel: it counts and walks
 /// only the asks the panel does not list (`work_panel::lists_inbox_row`), `null` when that leaves
 /// nothing; a renderer without a docked panel ignores it.
@@ -129,6 +130,7 @@ fn button_for(rows: &[Value], statuses: &[Value], beside_panel: bool) -> Value {
     };
     json!({
         "label": "Catch up",
+        "count": statuses.len() + asks,
         "hint": match (statuses.len(), asks) {
             (0, asks) => plural(asks, "ask", "asks"),
             (statuses, 0) => plural(statuses, "status", "statuses"),
