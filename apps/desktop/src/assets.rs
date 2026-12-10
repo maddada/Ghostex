@@ -17,6 +17,7 @@ pub(crate) mod chat_working;
 // CDXC:Docs 2026-09-28 WHY: the Files view's icons live in files-view/ (they were in docs/), because the root .gitignore ignores every folder named docs/ and the old assets/docs/ icons never reached git (a fresh checkout drew Files without icons).
 #[include = "files-view/**/*.svg"]
 #[include = "capture/**/*.svg"]
+#[include = "gbots/**/*.svg"]
 #[include = "onboarding/*.webp"]
 struct GhostexEmbeddedAssets;
 
@@ -66,6 +67,7 @@ impl AssetSource for GhostexAssets {
             || path.starts_with("modals/")
             || path.starts_with("files-view/")
             || path.starts_with("capture/")
+            || path.starts_with("gbots/")
             || path.starts_with("onboarding/")
         {
             return GhostexEmbeddedAssets::get(path)

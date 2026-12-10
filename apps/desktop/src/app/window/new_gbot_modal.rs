@@ -1,5 +1,9 @@
-//! Native GPUI New GBot dialog: a GBot's name, its role, its instructions and the agent it runs
-//! on. Its look (icon and colour) and the rest are set in GBot Settings afterwards.
+//! Native GPUI New GBot dialog: a GBot's name and the agent it runs on, or a starter (a preset)
+//! that brings its role and instructions. Its role, instructions, look and the rest are set in GBot
+//! Settings afterwards.
+//!
+//! CDXC:GBots 2026-12-10 DECISION:
+//! User, on New GBot: "what it does and when it checks in isn't important honestly just name is enough", and "when i start a new bot it should send me a message". The dialog asks only for the name (and Runs on); a starter still fills its role and instructions out of sight, and creating sends `greet` so the bot says hello in its main chat, which opens. Supersedes plan piece 13's "fills the name, role and instructions, which you can still change" below.
 //!
 //! CDXC:GBots 2026-11-30 DECISION:
 //! User, on running GBots on other agents: "allow all please". Runs on lists every agent turned on in Settings > Agents (`gbotAgents` of `/api/chief {op:"status"}`), so it is the select GBot Settings uses rather than a segmented pick, opening on the user's default agent. Supersedes the 2026-11-06 decision ("creating a bot (name, instructions, agent)", Claude Code or Codex as a segmented pick).
@@ -23,12 +27,10 @@ pub(crate) const NEW_GBOT_MODAL_WIDTH: f32 = 540.0;
 pub(crate) const NEW_GBOT_MODAL_INITIAL_HEIGHT: f32 = 670.0;
 
 const TITLE: &str = "New GBot";
-const DESCRIPTION: &str = "A GBot keeps its name, instructions and memory in every chat. It runs on your own agent and sits under Ghostex AI.";
+const DESCRIPTION: &str = "Give it a name, or start from one of these. It says hello in its own chat, and you can change the rest in GBot Settings.";
 const FIELD_NAME: &str = "Name";
 const NAME_PLACEHOLDER: &str = "e.g. Researcher";
-const FIELD_ROLE: &str = "Role";
 const ROLE_PLACEHOLDER: &str = "e.g. Finds and compares options";
-const FIELD_INSTRUCTIONS: &str = "Instructions";
 const INSTRUCTIONS_PLACEHOLDER: &str =
     "What this GBot does, e.g. Compare flights and hotels and bring me a short list with prices.";
 const FIELD_AGENT: &str = "Runs on";
@@ -450,30 +452,8 @@ impl GpuiNewGbotModalWindow {
             .child(
                 v_flex()
                     .gap(px(8.0))
-                    .child(modal_section_title(&p, FIELD_ROLE))
-                    .child(modal_text_input(&p, &self.title_input, false, window, cx)),
-            )
-            .child(
-                v_flex()
-                    .gap(px(8.0))
                     .child(modal_section_title(&p, FIELD_AGENT))
                     .child(self.render_agent_trigger(cx)),
-            )
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_h_0()
-                    .gap(px(8.0))
-                    .line_height(px(20.3))
-                    .child(modal_section_title(&p, FIELD_INSTRUCTIONS))
-                    .child(modal_text_area(
-                        &p,
-                        &self.instructions_input,
-                        None,
-                        false,
-                        window,
-                        cx,
-                    )),
             )
             .when_some(self.error.clone(), |body, error| {
                 body.child(modal_error(&p, SharedString::from(error)))

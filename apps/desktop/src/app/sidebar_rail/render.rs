@@ -220,7 +220,9 @@ impl GhostexGpuiApp {
                 .snapshot
                 .as_ref()
                 .is_some_and(|snapshot| {
-                    crate::app::native_sidebar::chief_row_view::chief_row_shown(snapshot.bots_mode)
+                    crate::app::native_sidebar::chief_row_view::chief_row_shown(
+                        snapshot.bots_mode || snapshot.gbots_mode,
+                    )
                 })
     }
 

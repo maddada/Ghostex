@@ -111,7 +111,7 @@ impl GhostexGpuiApp {
         unified: bool,
         cx: &mut gpui::Context<Self>,
     ) -> Option<AnyElement> {
-        if !chief_row_shown(snapshot.bots_mode) {
+        if !chief_row_shown(snapshot.bots_mode || snapshot.gbots_mode) {
             return None;
         }
         // A computer with a home draws its Chief as the home's header in the list; the Unified
@@ -381,7 +381,7 @@ impl GhostexGpuiApp {
             .home_headers
             .iter()
             .find(|home| home.group_id == group.group_id)?;
-        if home.chief.is_some() || !chief_row_shown(snapshot.bots_mode) {
+        if home.chief.is_some() || !chief_row_shown(snapshot.bots_mode || snapshot.gbots_mode) {
             return None;
         }
         let scale = appearance.scale;

@@ -166,7 +166,14 @@ impl GpuiGbotSettingsModalWindow {
                 )
             })
             .collect::<Vec<_>>();
-        let emoji = GBOT_FACE_EMOJI
+        // The bot's own emoji leads when it is another one (set from the CLI), so it always shows.
+        let mut offered: Vec<&str> = GBOT_FACE_EMOJI.to_vec();
+        if let Some(own) = self.original.face.strip_prefix("emoji:") {
+            if !offered.contains(&own) {
+                offered.insert(0, own);
+            }
+        }
+        let emoji = offered
             .iter()
             .enumerate()
             .map(|(index, emoji)| {

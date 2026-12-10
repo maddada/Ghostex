@@ -74,7 +74,10 @@ impl GhostexGpuiApp {
         // The New session row sits right under the top row (new_session_row.rs); the computers and
         // the Spaces share the row that follows, `SIDEBAR_TOP_ROW_GAP` below it, and the list
         // starts `SIDEBAR_TOP_LIST_GAP` below the last.
-        let switch_row = self.render_native_sidebar_space_row(snapshot, appearance, true, cx);
+        // Spaces sort projects, so the GBots space, which lists no projects, has no Spaces row.
+        let switch_row = (!snapshot.gbots_mode)
+            .then(|| self.render_native_sidebar_space_row(snapshot, appearance, true, cx))
+            .flatten();
         let gap = |height: f32| div().h(px(height * scale)).flex_shrink_0();
         let row_gap = self.native_sidebar_space_row_gap();
         v_flex()
