@@ -9,7 +9,18 @@ pub(crate) fn show_browser_dev_tools(
     let Some(browser) = browser else {
         return false;
     };
-    if let Some(docked) = docked_devtools_for_page(browser) {
+    /*
+    CDXC:Browser 2026-12-10 WHY:
+    CEF 158 makes every DevTools through Chrome's DevTools window (chrome_browser_delegate.cc): it
+    logs "Parent window handle not supported for this DevTools window" (or "Windowless rendering is
+    not supported…") and then, on macOS, fails a CHECK right after creating it, which quit the app on
+    Inspect / Toggle DevTools in 12.14.0 and 12.15.0 (issues #1507, #1540). So macOS opens the
+    separate DevTools window, the fallback the 2026-12-08 decision in docked_devtools.rs names, until
+    DevTools can dock another way.
+    */
+    if !cfg!(target_os = "macos")
+        && let Some(docked) = docked_devtools_for_page(browser)
+    {
         if DockedDevTools::open(&docked, browser, inspect_element_at) {
             return true;
         }
