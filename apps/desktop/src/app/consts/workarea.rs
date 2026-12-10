@@ -13,6 +13,7 @@ pub(crate) const WORKAREA_AGENTS_COLUMN_MIN_WIDTH: f32 = PANE_RESIZE_MINIMUM_WID
 
 /// CDXC:Workarea 2026-09-16 DECISION:
 /// User: main panes in non-agent views, including Docs and Browser, have a minimum width of 455px.
+/// The split ratio keeps it whenever the window has room (`workarea_split_ratio_for_span`), and a window too narrow for the docked sidebar beside both columns hides the sidebar first (CDXC:Workarea 2026-12-10 in sidebar_dispatch/sidebar_divider.rs). Narrower still, the panel shrinks below it rather than run past the window's edge.
 pub(crate) const WORKAREA_VIEW_PANEL_MIN_WIDTH: f32 = 455.0;
 
 /// The picker's two card columns at their widest, matching the mockup's `minmax(0, 250px)` grid.

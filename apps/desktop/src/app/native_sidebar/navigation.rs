@@ -68,7 +68,7 @@ impl GhostexGpuiApp {
     /// zoomed: the window's, not the sidebar's); nothing for the floating sidebar, a card of its
     /// own. The web build draws the same frame (apps/gpui-web/src/shell.rs).
     pub(crate) fn native_sidebar_right_gutter(&self) -> f32 {
-        if !self.sidebar_collapsed {
+        if !self.sidebar_layout_collapsed() {
             WORK_AREA_FRAME_MARGIN
         } else {
             0.0
@@ -220,7 +220,7 @@ impl GhostexGpuiApp {
         appearance: &SidebarAppearance,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
-        let owns_window_corner = !self.sidebar_collapsed;
+        let owns_window_corner = !self.sidebar_layout_collapsed();
         self.render_native_sidebar_row(appearance, owns_window_corner, cx)
     }
 
@@ -356,8 +356,9 @@ impl GhostexGpuiApp {
         // the lights' line with as much room under them as above, and keeps the lights' inset on
         // its right (`floating_row_trailing_padding`). A panel under the header, while the window
         // keeps its own lights (`floating_sidebar_full_height`), keeps the plain row.
-        let floating_row =
-            !owns_window_corner && self.sidebar_collapsed && self.floating_sidebar_full_height();
+        let floating_row = !owns_window_corner
+            && self.sidebar_layout_collapsed()
+            && self.floating_sidebar_full_height();
         // CDXC:Sidebar 2026-11-21 DECISION:
         // User: "When the sidebar is collapsed and floats out on hover, show the sidebar expand
         // (toggle) button at the top of the floating sidebar, right of the macOS traffic lights, so

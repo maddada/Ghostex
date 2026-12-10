@@ -185,7 +185,10 @@ impl GhostexGpuiApp {
                         .flex_basis(relative(0.0))
                         .h(px(WORKAREA_VIEW_TAB_STRIP_HEIGHT))
                         .min_h_0()
-                        .min_w(px(WORKAREA_VIEW_PANEL_MIN_WIDTH))
+                        // The split ratio keeps the view's 455pt minimum whenever the window has room
+                        // (`workarea_split_ratio_for_span`); a hard minimum here ran the panel past the
+                        // window's right edge in a window too narrow for both columns.
+                        .min_w_0()
                         .overflow_hidden()
                         .child(
                             div()
@@ -284,10 +287,12 @@ impl GhostexGpuiApp {
     }
 
     fn workarea_header_row_width_with_reserve(&self, window: &Window, reserve: f32) -> f32 {
-        let band_width =
-            (command_pane_workspace_width(window, self.sidebar_width, self.sidebar_collapsed)
-                - reserve)
-                .max(0.0);
+        let band_width = (command_pane_workspace_width(
+            window,
+            self.sidebar_width,
+            self.sidebar_layout_collapsed(),
+        ) - reserve)
+            .max(0.0);
         if !self.workarea_header_hosts_view_tab_strip() {
             #[cfg(any(target_os = "windows", target_os = "linux"))]
             if reserve == 0.0 && app_draws_window_caption(window) {

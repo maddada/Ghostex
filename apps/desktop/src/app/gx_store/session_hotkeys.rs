@@ -60,7 +60,7 @@ impl GhostexGpuiApp {
             return false;
         };
         let scale = self.native_sidebar_menu_scale();
-        let card_bounds = (!self.sidebar_collapsed)
+        let card_bounds = (!self.sidebar_layout_collapsed())
             .then(|| {
                 self.native_sidebar
                     .session_card_bounds
@@ -68,7 +68,7 @@ impl GhostexGpuiApp {
                     .copied()
             })
             .flatten();
-        let fallback_x = if self.sidebar_collapsed {
+        let fallback_x = if self.sidebar_layout_collapsed() {
             24.0
         } else {
             self.sidebar_width + 24.0

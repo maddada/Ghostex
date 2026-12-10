@@ -184,6 +184,9 @@ impl GhostexGpuiApp {
                     .h_full()
                     .items_center()
                     .gap(px(WORKAREA_VIEW_TAB_GAP))
+                    // In a panel narrower than its tabs and buttons the row clips at its own edge,
+                    // so the `+` never draws over the buttons after it.
+                    .overflow_hidden()
                     .child(
                         h_flex()
                             .id("ghostex-gpui-view-tab-strip-tabs")

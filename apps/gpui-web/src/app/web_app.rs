@@ -230,6 +230,12 @@ impl GhostexGpuiApp {
         div().into_any_element()
     }
 
+    /// The desktop also leaves the sidebar out while the window is too narrow beside an open view
+    /// (app/sidebar_dispatch/sidebar_divider.rs); the page has no view panel, so only the toggle counts.
+    pub(crate) fn sidebar_layout_collapsed(&self) -> bool {
+        self.sidebar_collapsed
+    }
+
     /// Toggle sidebar at the rail's top (app/sidebar_rail/render.rs): the page has no Claude to
     /// leave, so it only shows or hides the sidebar, as the page header's own toggle does.
     pub(crate) fn toggle_sidebar_from_user(&mut self, cx: &mut Context<Self>) {

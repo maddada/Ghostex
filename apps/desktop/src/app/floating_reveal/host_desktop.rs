@@ -78,7 +78,7 @@ impl GhostexGpuiApp {
             // (`sidebar_rail_reveal_hover`).
             || self.sidebar_rail.reveal_half.is_some()
             // Beside a docked sidebar the pointer that opened the panel is still over the sidebar.
-            || (self.floating_reveal.sidebar_hovered && !self.sidebar_collapsed)
+            || (self.floating_reveal.sidebar_hovered && !self.sidebar_layout_collapsed())
             // A menu or a rename field opened from the floating sidebar owns the pointer for as
             // long as it is up; taking the panel away under it would close both.
             || self.native_sidebar.menu.is_some()

@@ -114,7 +114,7 @@ impl GhostexGpuiApp {
             // The Floating sidebar layout draws no step, but the floating panel's buttons start
             // past the lights' tab there too (`mac_lights_tab_button_x`), so the bell keeps the
             // same x past the tab, clear of the lights while the panel is open.
-            None if self.sidebar_collapsed && self.window_lights_in_rail() => {
+            None if self.sidebar_layout_collapsed() && self.window_lights_in_rail() => {
                 (mac_lights_tab_button_x()
                     - self.sidebar_rail_width()
                     - self.work_area_frame_left_gutter(false)
@@ -126,7 +126,7 @@ impl GhostexGpuiApp {
             // the window x `sidebar_toggle_leading_x` gives.
             // The rail stays left of the card when the sidebar hides (app/sidebar_rail/), and the
             // card starts at its edge with no gutter (`work_area_frame_left_gutter`).
-            None if self.sidebar_collapsed => {
+            None if self.sidebar_layout_collapsed() => {
                 (sidebar_toggle_leading_x(self.window_controls_reserved())
                     - self.sidebar_rail_width()
                     - self.work_area_frame_left_gutter(false)
@@ -149,7 +149,7 @@ impl GhostexGpuiApp {
             // (the rail has no bell by default; CDXC:Sidebar 2026-11-20 in
             // native_sidebar/navigation.rs), and Toggle sidebar is the rail's top button instead
             // (CDXC:Sidebar 2026-11-21 in app/sidebar_rail/render.rs).
-            .when(self.sidebar_collapsed, |this| {
+            .when(self.sidebar_layout_collapsed(), |this| {
                 let bell = self.workarea_header_rail_bell(window, cx);
                 // The window's traffic lights show here through the floating sidebar, so the
                 // toggles under them draw nothing meanwhile (`window_lights_over_header`).

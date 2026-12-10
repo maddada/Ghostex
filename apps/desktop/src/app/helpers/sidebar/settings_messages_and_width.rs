@@ -286,22 +286,42 @@ pub(crate) fn gpui_session_chat_background_rgb(
 
 /// CDXC:Workarea 2026-09-20 WHY:
 /// With a view open the workarea has to hold the Agents column, the split divider and the view panel,
-/// so the sidebar may only grow into what is left after all three.
+/// so the sidebar may only grow into what is left after all three (and the rail, which always sits
+/// left of it).
 pub(crate) fn current_sidebar_max_width(window: &Window, mode: TitlebarMode) -> f32 {
     let workspace_min_width = if mode.is_project_editor_mode() {
-        WORKAREA_AGENTS_COLUMN_MIN_WIDTH
-            + WORKSPACE_SPLIT_HANDLE_THICKNESS
-            + WORKAREA_VIEW_PANEL_MIN_WIDTH
+        workarea_min_width_beside_open_view()
     } else {
         WORKSPACE_MIN_WIDTH
     };
     let max_for_window = window.bounds().size.width.as_f32()
+        - crate::app::sidebar_rail::RAIL_WIDTH
         - SIDEBAR_DIVIDER_WIDTH
         - workspace_min_width
         - WORK_AREA_FRAME_GUTTER_WIDTH;
     SIDEBAR_MAX_WIDTH
         .min(max_for_window)
         .max(sidebar_min_width())
+}
+
+/// The narrowest workarea that holds the Agents column, the split handle and the view panel, each
+/// at its minimum.
+pub(crate) fn workarea_min_width_beside_open_view() -> f32 {
+    WORKAREA_AGENTS_COLUMN_MIN_WIDTH
+        + WORKSPACE_SPLIT_HANDLE_THICKNESS
+        + WORKAREA_VIEW_PANEL_MIN_WIDTH
+}
+
+/// Whether a window this wide holds the rail, the docked sidebar at its minimum with its divider and
+/// the frame's gutter, and the workarea beside an open view at its minimum
+/// (`GhostexGpuiApp::sync_sidebar_hidden_for_narrow_window`).
+pub(crate) fn docked_sidebar_fits_beside_open_view(window_width: f32) -> bool {
+    window_width
+        >= crate::app::sidebar_rail::RAIL_WIDTH
+            + sidebar_min_width()
+            + SIDEBAR_DIVIDER_WIDTH
+            + WORK_AREA_FRAME_GUTTER_WIDTH
+            + workarea_min_width_beside_open_view()
 }
 
 pub(crate) fn clamp_sidebar_width(width: f32, max_width: f32) -> f32 {

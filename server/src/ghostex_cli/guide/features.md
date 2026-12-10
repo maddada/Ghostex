@@ -88,7 +88,11 @@ Popped-out tabs go back to the panel when Ghostex restarts.
 The **view panel toggle** in the work area header (Cmd+Option+B,
 `toggleViewPanel`) opens and closes the whole panel; opening it comes back to
 the view this project last had open, and shows **Open a view** when the project
-has no tabs yet. Closing it leaves your sessions at full width. The header itself
+has no tabs yet. Closing it leaves your sessions at full width. When the window
+is too narrow for the sidebar, your sessions and an open view side by side, the
+sidebar hides itself (your sidebar setting stays as it was) and comes back when
+the window is wide enough; meanwhile hovering the window's left edge or pressing
+the sidebar button slides it in over the work area. The header itself
 carries the project breadcrumb, Start, Open and Commit, and the
 command terminal toggle. **Hide sidebar** sits at the top left of the
 sidebar, and moves to the start of the header while the sidebar is hidden. On a

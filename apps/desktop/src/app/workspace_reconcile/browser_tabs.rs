@@ -1148,7 +1148,7 @@ impl GhostexGpuiApp {
             look like it did nothing. (The reveal itself is still queued above, so
             the sections are already expanded when the sidebar comes back.)
             */
-            if !gpui_sidebar_chrome_visible(self.sidebar_collapsed) {
+            if !gpui_sidebar_chrome_visible(self.sidebar_layout_collapsed()) {
                 self.upsert_gpui_app_toast(
                     GpuiAppToast {
                         copy_text: None,

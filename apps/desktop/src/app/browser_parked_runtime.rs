@@ -465,7 +465,7 @@ impl GhostexGpuiApp {
         let workspace_width = crate::app::model::command_pane_workspace_width(
             window,
             self.sidebar_width,
-            self.sidebar_collapsed,
+            self.sidebar_layout_collapsed(),
         );
         let (x, width) = background_browser_page_columns(
             window_size.width.as_f32(),

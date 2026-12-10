@@ -16,7 +16,7 @@ impl GhostexGpuiApp {
         // User (ruling 7B): the floating reveal is on all three platforms, so Reveal Active Session
         // floats the sidebar everywhere and never changes its saved collapsed state. This
         // supersedes the Windows and Linux behaviour of expanding the docked sidebar instead.
-        if self.sidebar_collapsed {
+        if self.sidebar_layout_collapsed() {
             self.floating_reveal.want.sidebar = true;
             self.update_sidebar_reveal(true, false, cx);
         }

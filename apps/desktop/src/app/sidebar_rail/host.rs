@@ -255,7 +255,7 @@ impl GhostexGpuiApp {
         let Some(half) = top_half else {
             return;
         };
-        if !self.sidebar_collapsed
+        if !self.sidebar_layout_collapsed()
             || self.floating_reveal.panel.is_some()
             || self.sidebar_rail_menu_open()
         {
@@ -267,7 +267,7 @@ impl GhostexGpuiApp {
             let _ = app.update(cx, |app, cx| {
                 if app.sidebar_rail.reveal_generation != generation
                     || app.sidebar_rail.reveal_half != Some(half)
-                    || !app.sidebar_collapsed
+                    || !app.sidebar_layout_collapsed()
                     || app.floating_reveal.panel.is_some()
                     || app.sidebar_rail_menu_open()
                 {

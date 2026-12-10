@@ -99,8 +99,11 @@ impl GhostexGpuiApp {
         CDXC:CommandPane 2026-06-22-05:42:
         Command terminals render as a bottom workspace surface beside Agents and project/editor modes without entering the normal workspace tab tree. Pinned mode reserves height and pushes the active workspace area up, floating mode keeps a collapsed bottom strip while drawing the expanded command surface above the workspace, collapsed mode keeps the compact command strip visible while sessions exist, and the command surface disappears when its final session closes.
         */
-        let workspace_width =
-            command_pane_workspace_width(window, self.sidebar_width, self.sidebar_collapsed);
+        let workspace_width = command_pane_workspace_width(
+            window,
+            self.sidebar_width,
+            self.sidebar_layout_collapsed(),
+        );
         let layout_plan = command_pane_workspace_layout_plan(
             self.command_pane.mode,
             self.command_pane.has_panel_sessions(),

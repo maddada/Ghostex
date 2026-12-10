@@ -536,6 +536,12 @@ impl GhostexGpuiApp {
     /// `ghostex` toggle-sidebar): with Claude on and the sidebar hidden, showing it leaves Claude
     /// for where the user was before (the 2026-10-29 decision above). The left-edge peek never comes here.
     pub(crate) fn toggle_sidebar_from_user(&mut self, cx: &mut gpui::Context<Self>) {
+        // A sidebar hidden only because the window is too narrow floats out instead, leaving the
+        // setting alone (CDXC:Workarea 2026-12-10 in sidebar_dispatch/sidebar_divider.rs).
+        if !self.sidebar_collapsed && self.sidebar_hidden_for_narrow_window {
+            self.toggle_floating_sidebar_for_narrow_window(cx);
+            return;
+        }
         if self.claude_on()
             && self.sidebar_collapsed
             && !self

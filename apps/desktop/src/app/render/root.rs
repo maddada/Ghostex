@@ -256,6 +256,9 @@ impl Render for GhostexGpuiApp {
             self.sidebar_width,
             current_sidebar_max_width(window, self.active_mode),
         );
+        // Before anything lays out from the sidebar: a window too narrow for it beside an open view
+        // leaves it out of this frame (sidebar_dispatch/sidebar_divider.rs).
+        self.sync_sidebar_hidden_for_narrow_window(window, cx);
         self.sample_panel_motion(window, cx);
         self.sync_client_viewed_sessions(window, cx);
         // The shown sessions are reported to gxserver's Auto Sleep; while the selection is still moving that would happen once per tab step. The settle repaints, so the set is reported for the tab the user landed on.
@@ -272,7 +275,7 @@ impl Render for GhostexGpuiApp {
         self.drain_pending_keyboard_handoff_in_render(window, cx);
         self.sync_session_chat_pane_focus(window, cx);
         self.refresh_zmx_persistence_focused_terminal_if_changed(cx);
-        let sidebar_chrome_visible = gpui_sidebar_chrome_visible(self.sidebar_collapsed);
+        let sidebar_chrome_visible = gpui_sidebar_chrome_visible(self.sidebar_layout_collapsed());
         // The sidebar's peeking usage strip draws in a frosted window of its own, which outlives a
         // docked sidebar that is no longer drawn unless it is taken down here.
         if !sidebar_chrome_visible {
@@ -301,7 +304,7 @@ impl Render for GhostexGpuiApp {
         // The card steps around the macOS lights while it starts at the rail's edge, and while the
         // sidebar slides open, narrowing as the card moves right (`work_area_card_notch`); not while
         // the sidebar slides closed.
-        let card_notch = if card_left_gutter == 0.0 || !self.sidebar_collapsed {
+        let card_notch = if card_left_gutter == 0.0 || !self.sidebar_layout_collapsed() {
             self.work_area_card_notch()
         } else {
             None
@@ -655,7 +658,7 @@ impl Render for GhostexGpuiApp {
                                     {
                                         this.floating_reveal.sidebar_hovered = *hovered;
                                     }
-                                    if !*hovered && !this.sidebar_collapsed {
+                                    if !*hovered && !this.sidebar_layout_collapsed() {
                                         this.disarm_floating_reveal_edge();
                                     }
                                 }))

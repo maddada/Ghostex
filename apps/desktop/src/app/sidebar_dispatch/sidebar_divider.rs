@@ -141,7 +141,7 @@ impl GhostexGpuiApp {
     }
 
     pub(crate) fn sidebar_divider_contains_position(&self, position: gpui::Point<Pixels>) -> bool {
-        if !gpui_sidebar_chrome_visible(self.sidebar_collapsed) {
+        if !gpui_sidebar_chrome_visible(self.sidebar_layout_collapsed()) {
             return false;
         }
         let x = position.x.as_f32();
@@ -257,6 +257,53 @@ impl GhostexGpuiApp {
         self.sidebar_divider_hovering = false;
         self.sidebar_divider_hover_visible = false;
         self.sidebar_divider_hover_epoch = self.sidebar_divider_hover_epoch.wrapping_add(1);
+    }
+
+    /// Whether the docked sidebar is out of the layout this frame: collapsed by the user, or hidden
+    /// while the window is too narrow for it (`sync_sidebar_hidden_for_narrow_window`). Everything
+    /// that lays out or draws from the sidebar reads this; saving and the per-view layouts read
+    /// `sidebar_collapsed`, the user's own setting.
+    pub(crate) fn sidebar_layout_collapsed(&self) -> bool {
+        self.sidebar_collapsed || self.sidebar_hidden_for_narrow_window
+    }
+
+    /// CDXC:Workarea 2026-12-10 DECISION:
+    /// User (Q1074, "A"): "the docked sidebar hides itself while the window is too narrow for all three and comes back when it widens, without changing your sidebar setting". With a view open beside the Agents column (not maximised, not popped out), a window that cannot hold the rail, the docked sidebar at its minimum, the Agents column's 388pt and the view panel's 455pt leaves the sidebar out of the layout, as if collapsed, so the panel no longer runs past the window's right edge. `sidebar_collapsed` and everything saved from it stay as they are; the edge-hover floating sidebar and the sidebar toggle open it over the work area meanwhile (`toggle_sidebar_from_user`). The sidebar shrinks toward its minimum first (`current_sidebar_max_width`), and the hide and the return do not animate.
+    pub(crate) fn sync_sidebar_hidden_for_narrow_window(
+        &mut self,
+        window: &Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let view_beside_agents =
+            self.view_panel_open() && !self.view_panel_maximized() && !self.side_panel_popped_out();
+        let hidden = view_beside_agents
+            && !docked_sidebar_fits_beside_open_view(window.bounds().size.width.as_f32());
+        if hidden != self.sidebar_hidden_for_narrow_window {
+            self.sidebar_hidden_for_narrow_window = hidden;
+            self.panel_motion.sidebar.reset();
+            self.cancel_sidebar_divider_interaction_state();
+            // Wakes the floating reveal's parked sweep, which now has (or no longer has) an edge to watch.
+            cx.notify();
+        }
+    }
+
+    /// Toggle sidebar while the sidebar is hidden for a narrow window: floats it out as the edge
+    /// hover does, or takes the floating sidebar away when it is already out.
+    pub(crate) fn toggle_floating_sidebar_for_narrow_window(
+        &mut self,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let sidebar_out = self
+            .floating_reveal
+            .panel
+            .as_ref()
+            .is_some_and(|panel| panel.content.sidebar);
+        if sidebar_out {
+            self.close_floating_reveal(cx);
+            return;
+        }
+        self.floating_reveal.want.sidebar = true;
+        self.update_sidebar_reveal(true, false, cx);
     }
 
     pub(crate) fn toggle_gpui_sidebar_collapsed(&mut self, cx: &mut gpui::Context<Self>) {

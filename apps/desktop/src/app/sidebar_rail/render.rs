@@ -170,7 +170,7 @@ impl GhostexGpuiApp {
             return None;
         }
         let full = self.work_area_card_notch_full_width();
-        let width = if self.sidebar_collapsed {
+        let width = if self.sidebar_layout_collapsed() {
             full
         } else {
             let frame = self.panel_motion.sidebar.frame();
@@ -213,7 +213,7 @@ impl GhostexGpuiApp {
     /// CDXC:Sidebar 2026-11-21 DECISION:
     /// User (main-hub-rail page): hide the rail's Main Hub button in the Unified sidebar only, where the fixed Chief of Staff row already shows above the list. The Project sidebar keeps it, and so does a hidden or floating sidebar: there it is the only one-click way to Chief of Staff (it carries no status dot since 2026-11-27, host.rs). Only the rail button goes; the ⋯ menu still lists Main Hub with its pin.
     pub(super) fn sidebar_rail_main_hub_in_sidebar(&self) -> bool {
-        !self.sidebar_collapsed
+        !self.sidebar_layout_collapsed()
             && self.native_sidebar.unified.is_some()
             && self
                 .native_sidebar
@@ -666,7 +666,7 @@ impl GhostexGpuiApp {
                 },
             )
             .when(
-                !self.sidebar_collapsed && !crate::app::helpers::floating_sidebar_layout(),
+                !self.sidebar_layout_collapsed() && !crate::app::helpers::floating_sidebar_layout(),
                 |rail| {
                     rail.child(
                         div()

@@ -19,7 +19,9 @@ impl GhostexGpuiApp {
             .as_ref()
             .filter(|panel| panel.content.sidebar)
             .map(|panel| panel.window.into())
-            .or(self.main_window_handle.filter(|_| !self.sidebar_collapsed))
+            .or(self
+                .main_window_handle
+                .filter(|_| !self.sidebar_layout_collapsed()))
     }
 
     /// Whether `window` draws the sidebar now (native_sidebar/keyboard.rs ends an entry waiting in
@@ -52,7 +54,7 @@ impl GhostexGpuiApp {
             .panel
             .as_ref()
             .is_some_and(|panel| panel.content.sidebar);
-        if self.sidebar_collapsed && !panel_shows_sidebar {
+        if self.sidebar_layout_collapsed() && !panel_shows_sidebar {
             self.toggle_sidebar_from_user(cx);
         }
         let Some(owner) = self.sidebar_keyboard_window() else {

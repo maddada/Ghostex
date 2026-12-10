@@ -175,11 +175,11 @@ impl GhostexGpuiApp {
     pub(crate) fn floating_reveal_left_inset(&self) -> f32 {
         // The rail stays at the window's left edge, so a panel floats beside it (app/sidebar_rail/).
         let rail = self.sidebar_rail_width();
-        if self.sidebar_collapsed && rail > 0.0 {
+        if self.sidebar_layout_collapsed() && rail > 0.0 {
             // Beside the rail the work area card starts at the rail's edge with no gutter
             // (`work_area_frame_left_gutter`), and so does the panel, level with the card.
             rail
-        } else if self.sidebar_collapsed {
+        } else if self.sidebar_layout_collapsed() {
             rail + self
                 .floating_reveal_card_inset(self.floating_reveal_content())
                 .max(FLOATING_REVEAL_LEFT_GAP)
@@ -194,7 +194,7 @@ impl GhostexGpuiApp {
     /// With the rail on, the strip starts right of the rail (`floating_reveal_edge_x`), so it never
     /// covers the rail's buttons (app/sidebar_rail/).
     pub(crate) fn floating_reveal_edge_strip_visible(&self) -> bool {
-        self.sidebar_collapsed
+        self.sidebar_layout_collapsed()
     }
 
     /// Where the strip starts: the window's left edge, or right of the rail when it shows.
@@ -205,7 +205,7 @@ impl GhostexGpuiApp {
     /// The sidebar's left 10px arms the reveal of a folded sessions column while the sidebar is
     /// docked. The sidebar reads its own pointer position; nothing is layered over its rows.
     pub(crate) fn handle_floating_reveal_sidebar_edge_move(&mut self, x: f32) {
-        let armed = !self.sidebar_collapsed
+        let armed = !self.sidebar_layout_collapsed()
             && self.floating_reveal_available().agents_column
             // The sidebar starts right of the rail, when it shows (app/sidebar_rail/).
             && (0.0..FLOATING_REVEAL_EDGE_WIDTH).contains(&(x - self.sidebar_rail_width()));
@@ -263,7 +263,10 @@ impl GhostexGpuiApp {
     /// User, of the sidebar floating out over the work area on hover while collapsed in the Floating sidebar layout (at its own height and place): "what the is this man fix it like dont change the hight and position just minimzxe an dexpand". In that layout the collapsed sidebar never floats back: the card folds to the rail and Toggle sidebar opens it again in place. The Framed work area layout keeps the floating reveal.
     pub(crate) fn floating_reveal_available(&self) -> FloatingRevealContent {
         FloatingRevealContent {
-            sidebar: self.sidebar_collapsed && !crate::app::helpers::floating_sidebar_layout(),
+            // A sidebar hidden for a narrow window floats back in either layout: its place in the
+            // row is not there to open it in (sidebar_dispatch/sidebar_divider.rs).
+            sidebar: (self.sidebar_collapsed && !crate::app::helpers::floating_sidebar_layout())
+                || self.sidebar_hidden_for_narrow_window,
             agents_column: self.view_panel_maximized(),
         }
     }
@@ -415,7 +418,9 @@ impl GhostexGpuiApp {
     /// well (`floating_panel_joins_rail`); in full screen it keeps its place under the header.
     pub(crate) fn floating_reveal_full_height(&self, content: FloatingRevealContent) -> bool {
         let at_window_corner = content.sidebar
-            || (content.agents_column && self.sidebar_collapsed && self.window_lights_in_rail());
+            || (content.agents_column
+                && self.sidebar_layout_collapsed()
+                && self.window_lights_in_rail());
         at_window_corner && self.floating_sidebar_full_height()
     }
 

@@ -286,8 +286,11 @@ impl GhostexGpuiApp {
             return;
         }
 
-        let content_width =
-            command_pane_workspace_width(window, self.sidebar_width, self.sidebar_collapsed);
+        let content_width = command_pane_workspace_width(
+            window,
+            self.sidebar_width,
+            self.sidebar_layout_collapsed(),
+        );
         self.command_pane.resize_drag = Some(CommandPaneResizeDragState {
             side: GpuiCommandPaneSide::Right,
             start_position: event.position.x.as_f32(),
@@ -335,7 +338,7 @@ impl GhostexGpuiApp {
                     command_pane_workspace_width(
                         window,
                         self.sidebar_width,
-                        self.sidebar_collapsed,
+                        self.sidebar_layout_collapsed(),
                     ),
                 );
                 if (next_ratio - self.command_pane.width_ratio).abs() >= 0.001 {
