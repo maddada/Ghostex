@@ -246,7 +246,7 @@ pub(crate) fn settings_page(
                         let target = restore.top.min(max);
                         let reached = max + 0.5 >= restore.top;
                         restore.last = Some(target);
-                        let waiting = !reached && std::time::Instant::now() < restore.until;
+                        let waiting = !reached && web_time::Instant::now() < restore.until;
                         let mut tracker = tracker.borrow_mut();
                         tracker.restoring = waiting.then_some(restore);
                         tracker.last_offset = Some(-target);

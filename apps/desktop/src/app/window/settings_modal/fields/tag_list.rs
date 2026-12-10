@@ -512,8 +512,8 @@ fn write_custom_tags<V: SettingsPage>(page: &mut V, state: Value, cx: &mut Conte
 }
 
 fn random_token() -> String {
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    let nanos = web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
         .map(|duration| duration.as_nanos())
         .unwrap_or_default();
     let mut value = (nanos as u64) ^ 0x9e37_79b9_7f4a_7c15;
@@ -540,8 +540,8 @@ fn base36(mut value: u128) -> String {
 
 /// `createCustomSessionTag`.
 fn created_catalog(current: Option<&Value>, name: &str, icon: &str, color: &str) -> Value {
-    let millis = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    let millis = web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
         .map(|duration| duration.as_millis())
         .unwrap_or_default();
     let tag_id = format!("custom-{}{}", base36(millis), random_token());

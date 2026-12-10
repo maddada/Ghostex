@@ -934,8 +934,8 @@ fn base36(mut value: u128) -> String {
 
 /// `createRemoteMachineDraft`: `remote-<Date.now() base 36>-<5 random base-36 digits>`.
 pub(super) fn create_remote_machine_draft() -> MachineDraft {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    let now = web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
         .unwrap_or_default();
     let mut seed = (now.as_nanos() as u64) ^ 0x9e37_79b9_7f4a_7c15;
     let mut random = String::new();

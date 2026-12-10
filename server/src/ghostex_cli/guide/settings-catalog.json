@@ -9908,6 +9908,7 @@
       "sectionTitle": "Themes",
       "type": "number",
       "default": 1,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {

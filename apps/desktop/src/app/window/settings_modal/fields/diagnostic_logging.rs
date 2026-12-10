@@ -14,7 +14,7 @@ use gpui::{
 };
 use gpui_component::{h_flex, v_flex};
 use serde_json::{Map, Value, json};
-use std::time::{SystemTime, UNIX_EPOCH};
+use web_time::{SystemTime, UNIX_EPOCH};
 
 /// `DEFAULT_DIAGNOSTIC_LOGGING_ENABLE_DURATION`.
 const DEFAULT_DURATION: &str = "1h";

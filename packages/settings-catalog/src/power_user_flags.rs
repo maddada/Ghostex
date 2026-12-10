@@ -59,6 +59,7 @@ pub const PAGES: &[PageFlags] = &[
             "windowGlassMenuBlurRadiusLight",
             "themeRoles",
             "terminalBackgroundImage",
+            "terminalBackgroundImageOpacity",
             "terminalBackgroundOpacity",
         ],
     },

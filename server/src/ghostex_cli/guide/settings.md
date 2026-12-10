@@ -336,7 +336,7 @@ How to use this file:
 - **Terminal background color in light mode** `workspaceBackgroundColorLight` (text, default (empty)): Custom terminal background, painted behind terminal text in dark and light mode. Kept apart for the Light setup.
 - **Terminal background opacity (%)** `terminalBackgroundOpacity` (number default 100) [power user flag]: How much of the work area's glass tint terminals keep while transparency is on (Transparency, higher on this page). 100% matches the rest of the work area; lower shows more of what is behind the window. Off while transparency is off.
 - **Terminal background image** `terminalBackgroundImage` (text, default (empty)) [power user flag]: Absolute path to an image drawn behind terminal panes.
-- **Background image opacity** `terminalBackgroundImageOpacity` (number default 1): Blend the background image toward the terminal background color.
+- **Background image opacity** `terminalBackgroundImageOpacity` (number default 1) [power user flag]: Blend the background image toward the terminal background color.
 - **Custom dark mode depth (set by Colourfulness)** `customSidebarTitlebarBackgroundDarknessPercent` (number 85 to 100 default 96): How deep the custom dark mode colour is. Colourfulness sets it whenever it moves; it has no control of its own.
 - **Custom light mode depth (set by Colourfulness)** `customSidebarTitlebarLightBackgroundLightnessPercent` (number default 97): How deep the custom light mode colour is. Colourfulness sets it whenever it moves; it has no control of its own.
 - **Sidebar foreground color (derived)** `customSidebarTitlebarForegroundColor` (text, default #d8d8d8) [not agent-writable]: Derived from Background Contrast and Background Tint; change those instead.

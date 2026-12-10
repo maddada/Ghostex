@@ -677,8 +677,8 @@ fn base36(mut value: u128) -> String {
 
 /// `createSettingsReorderRequestId('agents')`.
 pub(super) fn reorder_request_id() -> String {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    let now = web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
         .unwrap_or_default();
     let millis = now.as_millis();
     let mut noise = (now.as_nanos() as u64) ^ 0x9e37_79b9_7f4a_7c15;

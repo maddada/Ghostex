@@ -27,7 +27,8 @@ use gpui::{
 use gpui_component::{h_flex, v_flex};
 use serde_json::{Map, Value, json};
 use std::collections::HashSet;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 mod boxes;
 mod cloud_box_list;

@@ -4,7 +4,7 @@
 
 use super::*;
 use gpui::Subscription;
-use std::time::Instant;
+use web_time::Instant;
 
 const ICON_ACCESSIBILITY: &str = "modals/settings/shield.svg";
 const ICON_SCREEN_RECORDING: &str = "modals/settings/eye.svg";

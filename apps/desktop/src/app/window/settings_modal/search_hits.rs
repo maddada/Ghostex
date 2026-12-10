@@ -10,7 +10,8 @@
 //! SEE-ALSO: apps/desktop/src/app/window/settings_modal/tabs/extensions/sections.rs
 //! (`official_cell`, the switch this row's Turn on writes), tabs/extensions/collab_card.rs (the
 //! Install this row's Install Collab asks gxserver for, with the owner's approval).
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{

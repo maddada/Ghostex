@@ -242,25 +242,22 @@ pub(crate) fn grouped_search(
 /// The fold's row is plain muted text with a chevron (CDXC:Settings 2026-12-07 DECISION in
 /// fields/advanced.rs), so it doesn't invite a click.
 ///
-/// The rows `ADVANCED_MAIN_SETTING_KEYS` still lists keep the Advanced fold, which always shows,
-/// so a page with both draws its Advanced fold and then its Power User Flags.
 /// CDXC:Coordinators 2026-12-04 DECISION:
 /// User (Q402): the coordinator rows (playbook, every effort level, board view, Quiet View for coordinators) live on Settings > Coordinators, not in a Chat page fold. Supersedes the 2026-11-27 "keep coordinator rows as is".
 ///
-/// Which rows a render pass draws: the everyday rows (the page body), the Advanced rows (the
-/// Advanced fold) or the Power User Flags (their fold). `None` draws all, for the search's own
+/// Which rows a render pass draws: the everyday rows (the page body) or the Power User Flags
+/// (their fold). `None` draws all, for the search's own
 /// bookkeeping.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RowTier {
     Everyday,
-    Advanced,
     PowerUserFlags,
 }
 
 impl RowTier {
     /// One of the folds at the bottom of the page, not its body.
     fn is_fold(self) -> bool {
-        matches!(self, Self::Advanced | Self::PowerUserFlags)
+        matches!(self, Self::PowerUserFlags)
     }
 }
 
@@ -278,11 +275,7 @@ pub(crate) fn should_show_section(result: &SectionSearch, tier: Option<RowTier>)
         Some(RowTier::Everyday) => result
             .visible_keys
             .iter()
-            .any(|key| !catalog.is_advanced(key) && !catalog.is_power_user_flag(key)),
-        Some(RowTier::Advanced) => result
-            .visible_keys
-            .iter()
-            .any(|key| catalog.is_advanced(key)),
+            .any(|key| !catalog.is_power_user_flag(key)),
         Some(RowTier::PowerUserFlags) => result
             .visible_keys
             .iter()
@@ -303,8 +296,7 @@ pub(crate) fn should_show_setting(
     let catalog = settings_catalog();
     match tier {
         None => true,
-        Some(RowTier::Everyday) => !catalog.is_advanced(key) && !catalog.is_power_user_flag(key),
-        Some(RowTier::Advanced) => catalog.is_advanced(key),
+        Some(RowTier::Everyday) => !catalog.is_power_user_flag(key),
         Some(RowTier::PowerUserFlags) => catalog.is_power_user_flag(key),
     }
 }
@@ -472,7 +464,7 @@ impl GeneralSearch {
         !js_trim(&self.query).is_empty()
     }
 
-    /// Whether this is a fold's pass (Advanced or Power User Flags). A row that is not a setting (a
+    /// Whether this is the Power User Flags fold's pass. A row that is not a setting (a
     /// link to another page, a button strip) belongs to the page body's pass only, or it draws
     /// twice with the same element ids once the fold opens.
     pub(crate) fn is_fold_pass(&self) -> bool {

@@ -14,7 +14,8 @@
 //! CDXC:Collab 2026-11-08 DECISION:
 //! User (#495, Q1730): "i'm fine to not include the code of collab in the app unless you enable it in extensions (when enabled, we need to show touch id / auth so we make sure it's the user enabling this feature and installing it not an agent)".
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use web_time::Instant;
 
 use gpui::{
     AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,

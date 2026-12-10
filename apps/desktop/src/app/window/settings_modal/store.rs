@@ -86,7 +86,7 @@ const SCROLL_RESTORE_WAIT: Duration = Duration::from_secs(3);
 #[derive(Clone, Copy)]
 pub(crate) struct ScrollRestore {
     pub(crate) top: f32,
-    pub(crate) until: std::time::Instant,
+    pub(crate) until: web_time::Instant,
     /// The offset this restore set last, to notice the user scrolling over it.
     pub(crate) last: Option<f32>,
 }
@@ -95,7 +95,7 @@ impl ScrollRestore {
     pub(crate) fn new(top: f32) -> Self {
         Self {
             top,
-            until: std::time::Instant::now() + SCROLL_RESTORE_WAIT,
+            until: web_time::Instant::now() + SCROLL_RESTORE_WAIT,
             last: None,
         }
     }
@@ -109,7 +109,7 @@ impl ScrollRestore {
 pub(crate) struct SmoothScroll {
     from: f32,
     to: f32,
-    start: std::time::Instant,
+    start: web_time::Instant,
     duration: f32,
     /// The offset this animation set last, to notice the user scrolling over it.
     pub(crate) last: f32,
@@ -122,7 +122,7 @@ impl SmoothScroll {
         Self {
             from,
             to,
-            start: std::time::Instant::now(),
+            start: web_time::Instant::now(),
             duration,
             last: from,
         }

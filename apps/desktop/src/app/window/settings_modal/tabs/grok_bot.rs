@@ -149,8 +149,8 @@ fn text(value: &Value, key: &str) -> String {
 
 /// "3 min ago" for a time in milliseconds since 1970.
 fn ago(at_ms: i64) -> String {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    let now = web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
         .map(|elapsed| elapsed.as_millis() as i64)
         .unwrap_or(at_ms);
     let seconds = ((now - at_ms) / 1000).max(0);

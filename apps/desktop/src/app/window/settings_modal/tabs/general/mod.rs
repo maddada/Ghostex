@@ -27,7 +27,7 @@ use super::super::fields::{
     BoolChoices, FieldStates, PageAction, RowSpec, SettingsPage, SliderBinding, bool_segmented_key,
     reset_key, segmented_field, select_field, slider_number_field, toggle_field,
 };
-use super::super::fields::{advanced_fold_header, power_user_flags_fold_header};
+use super::super::fields::power_user_flags_fold_header;
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
 use super::super::palette::SettingsPalette;
@@ -436,11 +436,10 @@ impl Render for GeneralTab {
         let has_visible = tab
             .general_group()
             .is_some_and(|group| g.search.group_visible(group));
-        // The everyday rows, then the Advanced rows for their fold, then the Power User Flags for
-        // theirs (CDXC:Settings 2026-11-27 in search.rs). A search renders every match in the first
-        // pass and nothing in the others. While the page's flags are hidden the store leaves them
-        // out (`hidden_keys`), so their pass draws nothing and their fold row stays out too; the
-        // Advanced fold always shows.
+        // The everyday rows, then the Power User Flags for their fold (CDXC:Settings 2026-11-27 in
+        // search.rs). A search renders every match in the first pass and nothing in the second.
+        // While the page's flags are hidden the store leaves them out (`hidden_keys`), so their
+        // pass draws nothing and their fold row stays out too.
         let everyday = GeneralCx {
             search: g.search.clone().with_tier(RowTier::Everyday),
             ..g.clone()
@@ -450,12 +449,6 @@ impl Render for GeneralTab {
             .iter()
             .filter_map(|block| block.anchor.clone())
             .collect();
-        let advanced = GeneralCx {
-            search: g.search.clone().with_tier(RowTier::Advanced),
-            shown_above_fold: above_folds.clone(),
-            ..g.clone()
-        };
-        let advanced_blocks = sections(self, &advanced, window, cx);
         let flags = GeneralCx {
             search: g.search.clone().with_tier(RowTier::PowerUserFlags),
             shown_above_fold: above_folds,
@@ -475,29 +468,6 @@ impl Render for GeneralTab {
                         .any(|block| block.anchor.as_deref() == Some(anchor))
             })
         };
-        if !advanced_blocks.is_empty() {
-            // A deep link to a section that only has advanced rows opens the fold.
-            if opens(&advanced_blocks, &blocks) {
-                self.store
-                    .update(cx, |store, _| store.open_advanced_fold(tab));
-            }
-            let open = self.store.read(cx).advanced_fold_open(tab);
-            blocks.push(PageBlock::section(
-                "advancedFold",
-                advanced_fold_header(
-                    &g.p,
-                    open,
-                    move |page: &mut Self, _window, cx| {
-                        let store = page.store.clone();
-                        store.update(cx, |store, cx| store.toggle_advanced_fold(tab, cx));
-                    },
-                    cx,
-                ),
-            ));
-            if open {
-                blocks.extend(advanced_blocks);
-            }
-        }
         if !flag_blocks.is_empty() {
             // A deep link to a section that only has Power User Flags opens the fold.
             if opens(&flag_blocks, &blocks) {

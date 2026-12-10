@@ -864,8 +864,8 @@ pub(crate) fn random_uuid() -> String {
     for chunk in bytes.chunks_mut(8) {
         let mut hasher = RandomState::new().build_hasher();
         hasher.write_u128(
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
+            web_time::SystemTime::now()
+                .duration_since(web_time::UNIX_EPOCH)
                 .unwrap_or_default()
                 .as_nanos(),
         );

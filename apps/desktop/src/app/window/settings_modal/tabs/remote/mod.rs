@@ -215,7 +215,7 @@ pub(crate) struct RemoteTab {
     folds_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// When a setup step's link last brought you to the Current machine card's SSH access row,
     /// which stays highlighted for `current_machine::SSH_HIGHLIGHT`.
-    pub(super) ssh_highlight: Option<std::time::Instant>,
+    pub(super) ssh_highlight: Option<web_time::Instant>,
     ssh_highlight_task: Option<Task<()>>,
     pending_scroll: Option<ScrollTarget>,
     pub(super) installs: HashMap<String, GxserverInstall>,
@@ -955,7 +955,7 @@ impl RemoteTab {
     pub(super) fn show_current_machine_ssh(&mut self, cx: &mut Context<Self>) {
         self.open_fold = Some(RemoteFold::ThisComputer);
         self.pending_scroll = Some(ScrollTarget::Folds);
-        self.ssh_highlight = Some(std::time::Instant::now());
+        self.ssh_highlight = Some(web_time::Instant::now());
         self.ssh_highlight_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(current_machine::SSH_HIGHLIGHT)
