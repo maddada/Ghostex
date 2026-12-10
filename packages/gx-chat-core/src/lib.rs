@@ -47,7 +47,7 @@
 //!   (`{id, text, remainingMs, command: {type: "undoChatExtension", id}}` or `null`; raise its
 //!   toast once per `id`). "Replace your draft?" is a `composerCards` card (id
 //!   `chatExtensionReplace`). A slot's answer goes back in as `applyChatExtensionEffects
-//!   {extension, effects, draftText, error?}` (`error`: a failed call's message, shown as a toast). Auto List is the `autoListNewline(text, caret)` query.
+//!   {extension, effects, draftText, error?}` (`error`: a failed call's message, shown as a toast).
 //! - No callbacks into the core, no generics and no lifetimes at the public boundary, so the same
 //!   API works over UniFFI.
 //!
