@@ -6943,22 +6943,33 @@ them on in Settings > Extensions, on the Experimental tab (for a connected
 computer, pick it at the top of that page first): they are off by
 default, and turning them on asks for your approval (Touch
 ID), so an agent can only ask. While GBots are off, nothing of
-GBots shows, on your computer or the phone: no GBots group in Ghostex AI, no GBot
+GBots shows, on your computer or the phone: no GBots button on the rail, no GBot
 menu items, cards or Settings rows beyond the switch. Their chats sleep and
 every `ghostex gbots` command stops; the bots and their memory stay for when
 you turn them back on.
 
-- **In the sidebar**: your GBots sit under Ghostex AI, in a
-  GBots group above its other rows. Each GBot's row shows its icon in
-  its colour, its name and a dot while one of its chats works or waits for
-  you; click it to fold its chats under it (a chat Ghostex AI opened says
-  "Chief"). Right-click a GBot for New Chat, GBot Settings… and Remove GBot…,
-  and right-click the GBots heading (or press its +) or Ghostex AI's header for New
-  GBot…. On the phone, GBots show the same way under Ghostex AI; long-press a GBot
-  for the same choices, and the GBots heading or Ghostex AI's header for New GBot. A
-  GBot's folder never shows as a project.
+- **In the sidebar**: your GBots have their own space: press the ghost button on
+  the rail (right-click the rail to pin it if it isn't there). Each GBot is one
+  row, like a chat app: its face, its name, its last message and when it came,
+  a blue count of unread replies and a dot while it waits for you; hover it for
+  its role and next routine run. Pinned GBots stay on top, the rest are sorted
+  by their latest message, and departments are small headings. Clicking a GBot
+  opens its main chat (one ongoing conversation); its other chats fold under it
+  behind the count on its row (a chat Ghostex AI opened says "Chief").
+  Right-click a GBot for New Chat, Call, Pin, Pause, Clear Chat (closes the main
+  chat and starts a fresh one; its memory stays), Change Face…, GBot Settings…,
+  Memory…, Department…, Computer… and Remove GBot…; press + at the top of the
+  space for New GBot…. A paused GBot opens no chats and runs no routines. On the
+  phone, GBots show under Ghostex AI; long-press a GBot for the same choices, and
+  the GBots heading or Ghostex AI's header for New GBot. A GBot's folder never
+  shows as a project. From a terminal: `ghostex gbots pin|unpin|pause|resume
+  <bot>`, `ghostex gbots main <bot>` and `ghostex gbots clear-main <bot>`.
+- **Its face**: a GBot wears a ghost in its colour (eyes, happy, wink, specs or
+  cheek), an emoji, or your own picture. Pick it in GBot Settings > Profile >
+  Face (Choose Picture… takes a PNG, JPEG or WebP and shrinks it), or run
+  `ghostex gbots face <bot> ghost:happy` or `emoji:🦊`.
 - **GBot Settings**: its own window, opened from the GBot's row (GBot
-  Settings…): Profile (name, role, description, icon and colour, the agent and
+  Settings…): Profile (name, role, description, icon, colour and face, the agent and
   model it runs on, how much it may do without asking), Instructions,
   Department, Memory, Routines, Computer and Bot API, each described below. A
   new GBot starts at Ask; a Codex GBot starts at Full permissions, because Codex's
@@ -6980,13 +6991,15 @@ you turn them back on.
   and memory), and its folder's CLAUDE.md and AGENTS.md hold the same brief for agents
   that read them. Turning off Computer use takes the screen tools away from Claude
   Code and Codex only; on other agents it asks the GBot not to use them.
-- **Adding a GBot**: press + on the GBots heading, ask Ghostex AI for one, or run
+- **Adding a GBot**: press + at the top of the GBots space (pick a starter under
+  Start from, or Blank), ask Ghostex AI for one, or run
   `ghostex gbots create --name <name> --title <role>` (add `--soul-file
   <file>` for its instructions, `--agent <id>` for what it runs on, `--icon`
   and `--color` for its look). From a terminal, Ghostex asks for your
   approval first (Ghostex AI adds one on its own, see Handing it work).
   Only you and Ghostex AI can add, change or remove GBots; a department's
   lead may change only its members' instructions, and other agents are refused.
+  A GBot added from New GBot says hello in its main chat, which opens.
 - **Chatting with it**: `ghostex gbots new-chat <bot>` opens a chat (add
   `--task "<text>"` to hand it something to do). A GBot can have several chats
   at once, all sharing its instructions and memory; `ghostex gbots chats <bot>`
@@ -7012,9 +7025,10 @@ you turn them back on.
   the newest change. On the phone the tab is read-only with Undo. From a
   terminal: `ghostex gbots memory show|add|forget|edit|undo|journal|topics|topic|log
   --bot <bot>`. Keys and passwords in a note are replaced with «redacted».
-- **Preferences every GBot reads**: `ghostex gbots prefs set --text "<how you
-  like things>"` (you and Ghostex AI only) puts up to 100 lines in every
-  GBot's brief; open chats are told to read it again.
+- **Preferences every GBot reads**: the shared memory, at the bottom of any
+  GBot's Memory tab under Shared by all GBots (Edit, then Save), or `ghostex
+  gbots prefs set --text "<how you like things>"` (you and Ghostex AI only), puts
+  up to 100 lines in every GBot's brief; open chats are told to read it again.
 - **Routines**: ask a GBot in its chat for something on a schedule ("every
   weekday at 8, check my inbox folder") and it sets a routine: each run is a
   chat of that GBot, and a "Routine set" card in its chat shows the schedule in
@@ -7090,8 +7104,8 @@ you turn them back on.
 - **Departments**: group GBots under a name, like Research or Writing. Every
   GBot in a department follows its shared instructions under its own, and a
   department can have one lead, marked with a small crown, who hands the
-  others work and may change their instructions (nothing else). Under Ghostex AI a
-  department is a small heading under GBots that folds its bots; right-click
+  others work and may change their instructions (nothing else). In the GBots space a
+  department is a small heading that folds its bots; right-click
   it for Department Settings… or Remove Department (it asks "Are you sure?" in
   its row; its GBots stay, in no department). Set a GBot's department, whether it leads, and the department's
   name and shared instructions in the Department tab of GBot Settings (on the
@@ -7130,7 +7144,7 @@ you turn them back on.
   being reported for an hour and you get one notification. From a terminal:
   `ghostex gbots problem list|retry|rebrief|close`.
 - **Team files**: share a team of GBots with another Ghostex, or keep a copy,
-  as one JSON file. Right-click the GBots heading under Ghostex AI and choose Export
+  as one JSON file. Right-click the top of the GBots space (or its +) and choose Export
   Team… (the whole team, a department, or one GBot as a preset; tick Include
   starter notes to add each GBot's memory and topic notes), then Save… or Copy;
   on the phone, long-press the GBots heading and choose Export Team to share the

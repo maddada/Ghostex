@@ -354,7 +354,7 @@ pub(crate) const SUPPLEMENTAL_ROWS: &[Supplemental] = &[
         section: "official",
         section_title: "Built-in",
         title: "GBots",
-        subtitle: "Turn GBots on or off: your own team of bots under Ghostex AI, running on any agent you have turned on. Off by default.",
+        subtitle: "Turn GBots on or off: your own team of bots with their own space on the rail, running on any agent you have turned on. Off by default.",
         options: &[],
         user_only: false,
     },

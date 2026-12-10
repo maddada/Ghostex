@@ -10,7 +10,7 @@ use crate::ghostex_cli::{
 };
 
 const HELP_HEAD: &str =
-    "GBots: your own team of bots, led by Ghostex AI in Main Hub. Each GBot keeps
+    "GBots: your own team of bots, in the GBots space on the rail and led by Ghostex AI. Each GBot keeps
 its name, instructions and memory in every chat; its chats run on any agent
 you have turned on in Settings > Agents.
 
@@ -57,7 +57,8 @@ const HELP_TAIL: &str = "
 
 fn help() -> String {
     format!(
-        "{HELP_HEAD}{}{}{}{}{}{}{}{}{}{HELP_TAIL}",
+        "{HELP_HEAD}{}{}{}{}{}{}{}{}{}{}{HELP_TAIL}",
+        super::gbots_look_cli::LOOK_HELP,
         super::gbots_department_cli::DEPARTMENT_HELP,
         super::gbots_memory_cli::MEMORY_HELP,
         super::gbots_routine_cli::ROUTINE_HELP,
@@ -164,6 +165,9 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
         }
         "team" => return super::gbots_team_cli::run_team(rest, &flags),
         "preset" | "presets" => return super::gbots_team_cli::run_preset(rest, &flags),
+        verb if super::gbots_look_cli::handles(verb) => {
+            return super::gbots_look_cli::run_look(rest, &flags)
+        }
         _ => {}
     }
     let answer = match verb {
