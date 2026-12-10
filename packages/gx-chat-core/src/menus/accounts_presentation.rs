@@ -25,7 +25,7 @@ pub struct AccountFigure {
 /// User: Codex account badges show the five-hour percentage on the second line when that limit
 /// exists; otherwise show available resets as "2rs" or "0rs". Use the main account windows so
 /// Spark's separate five-hour limit does not stand in for an absent account limit. Claude figures
-/// are the two tightest of weekly, five-hour, and Fable.
+/// are weekly plus five-hour, or Fable when the plan has no five-hour limit.
 pub fn account_figure_windows(account: &Account) -> [Option<usize>; 2] {
     let headline = account_headline_windows(account);
     [headline.first().copied(), headline.get(1).copied()]

@@ -312,11 +312,13 @@ pub fn fable_window(usage: &[UsageWindow]) -> Option<usize> {
 /// `accountHeadlineWindows`, as indexes into `account.usage` so a window picked twice keeps the
 /// identity the TypeScript's `Set` compares by.
 ///
-/// CDXC:AgentProviders 2026-09-11 DECISION:
-/// User: for Claude accounts the Fable limit is the most important number and must never be
-/// hidden. Wherever a Claude account shows two percentages, show the two tightest of the weekly,
-/// five-hour, and Fable limits, in that fixed order. Codex keeps its weekly window and five-hour
-/// window.
+/// CDXC:AgentProviders 2026-12-10 DECISION:
+/// User (issue #1523, supersedes the 2026-09-11 "two tightest of weekly, five-hour and Fable"
+/// rule, which silently swapped which limits showed): a Claude account whose plan reports a
+/// five-hour limit ($20 and $100 plans) always shows its weekly and five-hour limits; one that
+/// reports none ($200 plan) shows its weekly and Fable weekly limits. No setting. Codex keeps its
+/// weekly window and five-hour window. SEE-ALSO: `claude_headline_windows` in
+/// apps/desktop/src/app/titlebar/account_usage.rs.
 pub fn account_headline_windows(account: &Account) -> Vec<usize> {
     let main = || {
         account
@@ -334,25 +336,8 @@ pub fn account_headline_windows(account: &Account) -> Vec<usize> {
     if account.provider.as_deref() != Some("claude") {
         return [weekly, five_hour].into_iter().flatten().collect();
     }
-    let candidates: Vec<usize> = [weekly, five_hour, fable_window(&account.usage)]
-        .into_iter()
-        .flatten()
-        .collect();
-    // `toSorted((left, right) => right.usedPercent - left.usedPercent)`, which is stable; a NaN
-    // difference reads as equal, as the specification's comparator coercion makes it.
-    let mut sorted = candidates.clone();
-    sorted.sort_by(|left, right| {
-        let difference = account.usage[*right].used_percent.unwrap_or(f64::NAN)
-            - account.usage[*left].used_percent.unwrap_or(f64::NAN);
-        difference
-            .partial_cmp(&0.0)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
-    let tightest: Vec<usize> = sorted.into_iter().take(2).collect();
-    candidates
-        .into_iter()
-        .filter(|index| tightest.contains(index))
-        .collect()
+    let second = five_hour.or_else(|| fable_window(&account.usage));
+    [weekly, second].into_iter().flatten().collect()
 }
 
 /// `accountUsageLabel`: `7d`, `5h`, `Fable`, `<model> 7d`, or the window's own label.

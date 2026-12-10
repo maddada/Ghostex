@@ -595,8 +595,8 @@ fn badge_lines(account: &Value) -> Vec<String> {
     }
 }
 
-/// CDXC:AgentProviders 2026-09-11 DECISION:
-/// User: for Claude accounts the Fable limit is the most important number and must never be hidden. Wherever a Claude account shows two percentages, show the two tightest of the five-hour, weekly, and Fable limits, in that fixed order (five-hour first, as the usage popup lists them; changed from weekly first on 2026-11-22), so the number about to run out is always one of them. Port of `accountHeadlineWindows` in packages/shared/account-usage-windows.ts (deleted 2026-10-01); the popup in apps/desktop/src/app/window/account_usage/limits.rs shows all three as main bars.
+/// CDXC:AgentProviders 2026-12-10 DECISION:
+/// User (issue #1523, supersedes the 2026-09-11 "two tightest of five-hour, weekly and Fable" rule, which silently swapped which limits a tile showed): a Claude account whose plan reports a five-hour limit ($20 and $100 plans) always shows its five-hour and weekly limits; one that reports none ($200 plan) shows its Fable weekly limit and its weekly limit. No setting. Same rule as `account_headline_windows` in packages/gx-chat-core/src/menus/accounts_data.rs and packages/gx-core/src/sidebar_accounts/usage.rs; the popup in apps/desktop/src/app/window/account_usage/limits.rs still lists every limit.
 pub(crate) fn claude_headline_windows(windows: &[Value]) -> Vec<&Value> {
     let main: Vec<&Value> = windows.iter().filter(|w| w["model"].is_null()).collect();
     let weekly = main.iter().copied().find(|w| {
@@ -606,33 +606,19 @@ pub(crate) fn claude_headline_windows(windows: &[Value]) -> Vec<&Value> {
         .iter()
         .copied()
         .find(|w| text(w, "id") == "fiveHour" || w["limitWindowSeconds"].as_i64() == Some(18_000));
-    let scoped: Vec<&Value> = windows.iter().filter(|w| w["model"].is_string()).collect();
-    let fable = scoped
-        .iter()
-        .copied()
-        .find(|w| text(w, "model").to_lowercase().contains("fable"))
-        .or_else(|| scoped.first().copied());
-    let candidates: Vec<&Value> = [five_hour, weekly, fable].into_iter().flatten().collect();
-    let mut by_usage = candidates.clone();
-    by_usage.sort_by(|a, b| {
-        b["usedPercent"]
-            .as_f64()
-            .unwrap_or(0.)
-            .total_cmp(&a["usedPercent"].as_f64().unwrap_or(0.))
+    let first = five_hour.or_else(|| {
+        let scoped: Vec<&Value> = windows.iter().filter(|w| w["model"].is_string()).collect();
+        scoped
+            .iter()
+            .copied()
+            .find(|w| text(w, "model").to_lowercase().contains("fable"))
+            .or_else(|| scoped.first().copied())
     });
-    let tightest: Vec<*const Value> = by_usage
-        .iter()
-        .take(2)
-        .map(|w| *w as *const Value)
-        .collect();
-    candidates
-        .into_iter()
-        .filter(|w| tightest.contains(&(*w as *const Value)))
-        .collect()
+    [first, weekly].into_iter().flatten().collect()
 }
 
 /// One account's meter: the provider glyph with the account label on it and the two
-/// tightest numbers beside it, without any of the chrome its host puts around it.
+/// headline numbers beside it, without any of the chrome its host puts around it.
 pub(crate) struct GpuiAccountUsageMeter {
     pub(crate) id: ExtensionId,
     pub(crate) codex: bool,
