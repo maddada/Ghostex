@@ -156,7 +156,7 @@ impl ThemeTab {
                 rows.push(slider_number_field(
                     self,
                     &p,
-                    t.spec(key, label, description),
+                    t.spec(key, label, description).dependent(),
                     Some(reset_key::<Self>(key)),
                     SliderBinding {
                         key,

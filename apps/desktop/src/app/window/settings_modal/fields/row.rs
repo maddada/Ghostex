@@ -115,6 +115,10 @@ impl RowSpec {
         self
     }
 
+    /// The `↳` label of a row that shows only while the row it sits under is on or set that way.
+    ///
+    /// CDXC:Settings 2026-12-10 DECISION:
+    /// User (Q1147, the cascade-arrows page): "make the slider which cascades based on the one above it show an arrow like we do for other places we have cascading settings", then picked groups A to E: the Sidebar page's Project and Unified rows, Chat box matches transcript width and Ignored ports, Terminal width and WSL distribution, Transparency's rows and the per-area zooms, and the Accounts, Voice Agent and Dictation follow-on rows. A row whose parent sits on another page or is a page-wide switch keeps no arrow, and a row drawn in the Power User Flags fold away from its parent drops it. The Chat Status Line text size has none (Q1148), and Open files show as lost a stray one (Q1149).
     pub(crate) fn dependent(mut self) -> Self {
         self.dependent = true;
         self

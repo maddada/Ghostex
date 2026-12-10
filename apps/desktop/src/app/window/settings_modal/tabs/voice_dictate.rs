@@ -451,7 +451,7 @@ impl VoiceAgentTab {
         Some(setting_row(
             p,
             LANGUAGE,
-            RowSpec::new(title).description(subtitle),
+            RowSpec::new(title).description(subtitle).dependent(),
             None,
             control,
             cx,

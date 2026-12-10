@@ -125,7 +125,8 @@ fn sidebar_section(
             "sleepSessionWhenParking",
             "Sleep session when parking",
             "Sleep a session through its normal lifecycle immediately after it is parked.",
-            true,
+            // A ↳ of Enable session parking in the page body, not in the Power User Flags fold.
+            !g.search.is_fold_pass(),
             cx,
         ));
         // CDXC:Sessions 2026-12-03 DECISION in server/src/server/session_auto_park.rs (Q5429, tidy idle
@@ -148,7 +149,8 @@ fn sidebar_section(
             "autoParkWhenPullRequestMerges",
             "Park a session when its pull request merges",
             "Move a session to Parked when the pull request shown on its row is merged.",
-            true,
+            // A ↳ of Enable session parking in the page body, not in the Power User Flags fold.
+            !g.search.is_fold_pass(),
             cx,
         ));
     }
@@ -160,7 +162,8 @@ fn sidebar_section(
             "showTagMenuWhenParking",
             "Ask for a tag when parking or snoozing",
             "Open the Tag as menu when a session is parked or snoozed so it can be tagged right away.",
-            true,
+            // A ↳ of Enable session parking in the page body, not in the Power User Flags fold.
+            !g.search.is_fold_pass(),
             cx,
         ));
     } else {

@@ -325,6 +325,7 @@ impl AccountsTab {
                 p,
                 SharedString::from(format!("accounts-{provider}-policy-retry")),
                 RowSpec::new("Retry after temporary errors")
+                    .dependent()
                     .description(
                         "A lost connection or server error retries once the network is back, after 5s, 15s, 1m, 2m and 5m, then after 5, 10, 20, 40, then every 60 minutes. Other temporary errors use the slower schedule. Login and permission requests need your attention. Stop cancels recovery for the current task.",
                     )

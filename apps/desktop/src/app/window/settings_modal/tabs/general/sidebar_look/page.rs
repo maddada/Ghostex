@@ -503,7 +503,7 @@ fn layout_rows(
             "unifiedGroupByProject",
             "Group by project",
             "Put every machine's sessions of one repository under one header, with its Moving, Snoozed and Parked sections inside it. Drag the headers to arrange them. Drafts stay above the groups. While Group sessions by tags is on, each group lists its sessions under their projects' headings instead, and Pinned, Snoozed and Parked stay above and below the groups. Also in the sidebar's Sort & Filter menu. Shown while the Unified sidebar is selected.",
-            false,
+            true,
             cx,
         ) {
             rows.push(("unifiedGroupByProject", row));
@@ -514,7 +514,8 @@ fn layout_rows(
             "unifiedWorkingSection",
             "Group busy sessions in a Moving section",
             "In the Unified sidebar, move sessions whose agent is currently working (or running background tasks) into a collapsible Moving section at the bottom, so the top stays focused on sessions that need you. They jump back up when done or waiting for you. Shown while the Unified sidebar is selected.",
-            true,
+            // A ↳ of Sidebar in the page body, not in the Power User Flags fold.
+            !g.search.is_fold_pass(),
             cx,
         ) {
             rows.push(("unifiedWorkingSection", row));
@@ -539,14 +540,46 @@ fn layout_rows(
             "Order sessions by recent activity (a session moves to the top when you send it a message and when it finishes or needs you), alphabetically by title, or by when each was created, newest first. Alphabetical and Created never move a session when it works or finishes; turn off the Moving section too for a list that never moves. Pinned sessions follow Pinned order. Also in the sidebar's Sort & Filter menu.",
             g.options("UNIFIED_SESSION_ORDER_OPTIONS"),
             Some(256.0),
-            false,
+            true,
             window,
             cx,
         ) {
             rows.push(("unifiedSessionOrder", row));
         }
     }
-    // After the Unified sidebar's own rows, so their ↳ sits under Sidebar. One list for every
+    // The Project sidebar's own rows, right under the switch that selects it so their ↳ sits
+    // under Sidebar, as the Unified sidebar's do; the Unified sidebar lists sessions, so it has no
+    // empty projects.
+    if !unified {
+        if let Some(row) = page.toggle(
+            g,
+            s,
+            "sidebarHideProjectsWithoutSessions",
+            "Hide projects without sessions",
+            "Leave projects with no sessions out of the Project sidebar, whatever state a session is in; the open project always stays, and a Show all projects row at the end of the list brings them back. Also in the sidebar's Sort & Filter menu.",
+            true,
+            cx,
+        ) {
+            rows.push(("sidebarHideProjectsWithoutSessions", row));
+        }
+        // CDXC:Sidebar 2026-12-03 SEE-ALSO: gx-core sidebar_view/ordering.rs (Recent activity by
+        // default); the Unified sidebar's own row is `unifiedSessionOrder`.
+        if let Some(row) = page.select(
+            g,
+            s,
+            "projectSessionOrder",
+            "Session order",
+            "Order the Working and Sessions sections by recent activity (a session moves up when it needs you, starts working or you send it a message), alphabetically by title, or by when each was created, newest first. Alphabetical and Created never move a session when it works, finishes or you open it. Manual never moves one on its own either: drag sessions to arrange them, and a new session appears at the top. With Group working sessions on, a session still moves between Working and Sessions when it starts or stops working; the order within each section stays fixed. Pinned, Drafts, Parked and Snoozed sessions keep their own order. Applies to the phone too. Also in the sidebar's Sort & Filter menu.",
+            g.options("PROJECT_SESSION_ORDER_OPTIONS"),
+            Some(256.0),
+            true,
+            window,
+            cx,
+        ) {
+            rows.push(("projectSessionOrder", row));
+        }
+    }
+    // After the Sidebar switch's own rows (Unified's and Project's), so their ↳ sits under it. One list for every
     // computer unless this is on (CDXC:RemoteMachines 2026-11-05 in gx-core
     // sidebar_view/merged.rs).
     if let Some(row) = page.bool_choice(
@@ -570,10 +603,27 @@ fn layout_rows(
             "sidebarMergeRepositoryCopies",
             "Merge copies of the same repository",
             "Show two folders on this computer that are copies of the same repository (the same git remote, opened at the same folder inside it) as one project, with the sessions of both. Turn off to give each folder its own project with only its own sessions. Copies on different computers are one project either way. The phone follows this.",
-            false,
+            true,
             cx,
         ) {
             rows.push(("sidebarMergeRepositoryCopies", row));
+        }
+    }
+    if !unified {
+        // CDXC:RemoteMachines 2026-11-15 DECISION in gx-core sidebar_view/merged.rs (an advanced
+        // row, off by default); Separate by machine gives each computer its own tab instead.
+        if !g.values.bool("sidebarSeparateByMachine") {
+            if let Some(row) = page.toggle(
+                g,
+                s,
+                "sidebarHideDisconnectedMachines",
+                "Hide sessions and projects from computers that aren't connected",
+                "Leave a computer that isn't connected out of the Project sidebar: its sessions leave every project, and a project only it has is hidden. They come back when it reconnects. Off: its last sessions stay, faded. The Unified sidebar always leaves it out. The phone follows this.",
+                true,
+                cx,
+            ) {
+                rows.push(("sidebarHideDisconnectedMachines", row));
+            }
         }
     }
     // The sidebar's Sort & Filter menu writes the same setting (CDXC:Sidebar 2026-10-05 in gx-core
@@ -588,51 +638,6 @@ fn layout_rows(
         cx,
     ) {
         rows.push(("groupWorkingSessions", row));
-    }
-    // The Project sidebar's own; the Unified sidebar lists sessions, so it has no empty projects.
-    if !unified {
-        if let Some(row) = page.toggle(
-            g,
-            s,
-            "sidebarHideProjectsWithoutSessions",
-            "Hide projects without sessions",
-            "Leave projects with no sessions out of the Project sidebar, whatever state a session is in; the open project always stays, and a Show all projects row at the end of the list brings them back. Also in the sidebar's Sort & Filter menu.",
-            false,
-            cx,
-        ) {
-            rows.push(("sidebarHideProjectsWithoutSessions", row));
-        }
-        // CDXC:Sidebar 2026-12-03 SEE-ALSO: gx-core sidebar_view/ordering.rs (Recent activity by
-        // default); the Unified sidebar's own row is `unifiedSessionOrder`.
-        if let Some(row) = page.select(
-            g,
-            s,
-            "projectSessionOrder",
-            "Session order",
-            "Order the Working and Sessions sections by recent activity (a session moves up when it needs you, starts working or you send it a message), alphabetically by title, or by when each was created, newest first. Alphabetical and Created never move a session when it works, finishes or you open it. Manual never moves one on its own either: drag sessions to arrange them, and a new session appears at the top. With Group working sessions on, a session still moves between Working and Sessions when it starts or stops working; the order within each section stays fixed. Pinned, Drafts, Parked and Snoozed sessions keep their own order. Applies to the phone too. Also in the sidebar's Sort & Filter menu.",
-            g.options("PROJECT_SESSION_ORDER_OPTIONS"),
-            Some(256.0),
-            false,
-            window,
-            cx,
-        ) {
-            rows.push(("projectSessionOrder", row));
-        }
-        // CDXC:RemoteMachines 2026-11-15 DECISION in gx-core sidebar_view/merged.rs (an advanced
-        // row, off by default); Separate by machine gives each computer its own tab instead.
-        if !g.values.bool("sidebarSeparateByMachine") {
-            if let Some(row) = page.toggle(
-                g,
-                s,
-                "sidebarHideDisconnectedMachines",
-                "Hide sessions and projects from computers that aren't connected",
-                "Leave a computer that isn't connected out of the Project sidebar: its sessions leave every project, and a project only it has is hidden. They come back when it reconnects. Off: its last sessions stay, faded. The Unified sidebar always leaves it out. The phone follows this.",
-                false,
-                cx,
-            ) {
-                rows.push(("sidebarHideDisconnectedMachines", row));
-            }
-        }
     }
     // The Spaces switch, then its look rows while it is on (CDXC:Spaces 2026-12-07 DECISION in
     // packages/settings-catalog/src/spaces.rs). What switching Spaces does stays on Sessions.
@@ -655,7 +660,8 @@ fn layout_rows(
             ghostex_settings_catalog::spaces::ACTIVE_PROJECTS_KEY,
             "Show the Active projects star in the Spaces bar",
             "Add a star tab at the start of the Spaces bar that pulls together every project you are currently working on across all Spaces (any project with a busy or waiting session, or used in the last 8 hours), so you can switch between them without changing Spaces. Right-click the star to hide it.",
-            true,
+            // A ↳ of Spaces in the page body; in the Power User Flags fold Spaces is not above it.
+            !g.search.is_fold_pass(),
             cx,
         ) {
             rows.push(("sidebarActiveProjects", row));
@@ -666,7 +672,8 @@ fn layout_rows(
             ghostex_settings_catalog::spaces::TINT_KEY,
             "Tint the app with the Space's colour",
             "Give the sidebar, the top of the window and the selected rows a soft wash of the selected Space's colour, so you can see at a glance which Space you are in. Text keeps its colour.",
-            true,
+            // A ↳ of Spaces in the page body; in the Power User Flags fold Spaces is not above it.
+            !g.search.is_fold_pass(),
             cx,
         ) {
             rows.push(("sidebarSpaceTint", row));

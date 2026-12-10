@@ -22,9 +22,7 @@ use super::super::super::store::{SettingsStore, post_store_message};
 use super::colours::{
     STRENGTH_MAX, STRENGTH_MIN, STRENGTH_STEP, strength_from_settings_in, strength_patch_in,
 };
-use super::controls::{
-    ICON_BEHIND_GLASS, ICON_BLUR, ICON_STRENGTH, ICON_TRANSPARENCY, more_options_button, subhead,
-};
+use super::controls::{ICON_TRANSPARENCY, more_options_button, subhead};
 use super::{MoreGroup, ThemeCx, ThemeTab, art, artwork, gallery, more_has_hit};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -342,7 +340,7 @@ impl ThemeTab {
                         "How soft the wallpaper or video behind the window looks, in points. 0 shows it sharp. Fully transparent uses your system's own blur."
                     },
                 )
-                .icon(ICON_BLUR),
+                .dependent(),
                 Some(reset_key::<Self>("windowGlassBlurRadius")),
                 SliderBinding {
                     key: "windowGlassBlurRadius",
@@ -359,7 +357,7 @@ impl ThemeTab {
             rows.push(windows_blur_field(
                 &p,
                 t.spec_plain("windowGlassWindowsBlur", "Blur", WINDOWS_BLUR_DESCRIPTION)
-                    .icon(ICON_BLUR),
+                    .dependent(),
                 &values,
                 Some(reset_key::<Self>("windowGlassWindowsBlur")),
                 |page: &mut Self, next, _window, cx| {
@@ -429,11 +427,8 @@ impl ThemeTab {
             "windowGlassSidebarOpacityDark"
         };
         let spec = t.spec_plain(sidebar_key, "Strength", description);
-        let spec = if location == StrengthLocation::Transparency {
-            spec.icon(ICON_STRENGTH)
-        } else {
-            spec.dependent()
-        };
+        // Under Transparency, Artwork or Animated alike it is a ↳ row of the control above it.
+        let spec = spec.dependent();
         slider_number_field_with(
             self,
             &p,
@@ -599,7 +594,7 @@ impl ThemeTab {
             &p,
             "windowGlassSource",
             t.spec_plain("windowGlassSource", "Show behind", description)
-                .icon(ICON_BEHIND_GLASS)
+                .dependent()
                 .wide(),
             Some(reset_key::<Self>("windowGlassSource")),
             h_flex()
@@ -642,7 +637,8 @@ impl ThemeTab {
                         "Picture position"
                     },
                     "Stays with the desktop can trail the window while you drag it.",
-                ),
+                )
+                .dependent(),
                 Some(reset_key::<Self>("windowGlassImagePlacement")),
                 &options,
                 &values.choice("windowGlassImagePlacement", &allowed),
@@ -712,7 +708,7 @@ impl ThemeTab {
             rows.push(slider_number_field(
                 self,
                 &p,
-                t.spec(key, &label, &description),
+                t.spec(key, &label, &description).dependent(),
                 Some(reset_key::<Self>(key)),
                 SliderBinding {
                     key,

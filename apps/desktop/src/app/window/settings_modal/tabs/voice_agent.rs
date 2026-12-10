@@ -539,6 +539,7 @@ impl VoiceAgentTab {
         &mut self,
         p: &super::super::palette::SettingsPalette,
         key: &'static str,
+        dependent: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -550,9 +551,12 @@ impl VoiceAgentTab {
             self,
             p,
             key,
-            RowSpec::new(title)
-                .description(subtitle)
-                .keyed(&values, key),
+            {
+                let spec = RowSpec::new(title)
+                    .description(subtitle)
+                    .keyed(&values, key);
+                if dependent { spec.dependent() } else { spec }
+            },
             Some(reset_key::<Self>(key)),
             &options,
             &value,
@@ -692,7 +696,8 @@ impl VoiceAgentTab {
         Some(setting_row(
             p,
             row_key,
-            RowSpec::new(title).wide(),
+            // Under the picker that needs it: Provider here, Engine on Dictation.
+            RowSpec::new(title).wide().dependent(),
             None,
             control,
             cx,
@@ -839,7 +844,8 @@ impl VoiceAgentTab {
             };
             if shown
                 && search.row_visible("provider", key)
-                && let Some(row) = self.select_row(p, key, window, cx)
+                && let Some(row) =
+                    self.select_row(p, key, matches!(key, XAI_VOICE | OPENAI_VOICE), window, cx)
             {
                 provider_rows.push(row);
             }
@@ -944,7 +950,7 @@ impl VoiceAgentTab {
         {
             let key: &'static str = row.key.as_str();
             if search.row_visible(READ_OUT, key)
-                && let Some(row) = self.select_row(p, key, window, cx)
+                && let Some(row) = self.select_row(p, key, false, window, cx)
             {
                 read_out_rows.push(row);
             }

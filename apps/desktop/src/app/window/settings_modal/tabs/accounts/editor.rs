@@ -701,6 +701,7 @@ impl AccountsTab {
             SharedString::from(format!("account-editor-{}-claude-ai", account.id())),
             RowSpec::new("claude.ai in Ghostex")
                 .description(description)
+                .dependent()
                 .inset_x(0.0),
             None,
             h_flex()
@@ -786,12 +787,13 @@ impl AccountsTab {
             ),
             cx,
         ));
-        // claude.ai in Ghostex: the sign-in this Claude account's cloud pages use.
-        // It is this computer's Browser profile, so another computer's account has none here.
+        rows.push(self.render_use_row(p, account, draft, busy, window, cx));
+        // claude.ai in Ghostex: the sign-in this Claude account's cloud pages use, a ↳ row of Use
+        // this account. It is this computer's Browser profile, so another computer's account has
+        // none here.
         if enabled && account.provider() == "claude" && self.client.read(cx).machine().is_none() {
             rows.push(self.render_claude_ai_row(p, account, cx));
         }
-        rows.push(self.render_use_row(p, account, draft, busy, window, cx));
         // Show usage in the sidebar means nothing while the account is paused.
         if enabled {
             // Show usage in the sidebar.
@@ -802,6 +804,7 @@ impl AccountsTab {
                 SharedString::from(format!("account-editor-{id}-sidebar")),
                 RowSpec::new("Show usage in the sidebar")
                     .description("Keeps this account's usage bars at the bottom of the sidebar.")
+                    .dependent()
                     .inset_x(0.0),
                 None,
                 switch_control(

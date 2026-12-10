@@ -165,14 +165,14 @@ fn chat_section(
     // CDXC:Settings 2026-11-14 DECISION (AGENTS.md, Q3107): only while Transcript width is a
     // percentage, the only time it does anything.
     if g.values.bool("sessionChatCustomTranscriptWidthEnabled") {
-        rows.extend(page.toggle(g, s, "chatComposerMatchesTranscriptWidth", "Chat box matches transcript width", "When Transcript width is set to a percentage, the chat box takes the same width instead of its standard width.", false, cx));
+        rows.extend(page.toggle(g, s, "chatComposerMatchesTranscriptWidth", "Chat box matches transcript width", "When Transcript width is set to a percentage, the chat box takes the same width instead of its standard width.", true, cx));
     }
     // Hidden while the Chat Status Line extension is off (its `settingKeys`).
     rows.extend(page.slider(
         g,
         s,
         "chatStatusLineFontSize",
-        "Status line text size (px)",
+        "Chat Status Line text size (px)",
         "The size of the text in the Chat Status Line under the chat box, in pixels before Chat zoom. The line grows or shrinks with it. Shown while the Chat Status Line is on.",
         (
             ghostex_settings_catalog::MIN_CHAT_STATUS_LINE_FONT_SIZE_PX,
@@ -465,7 +465,8 @@ fn dev_servers_section(
             "terminalDevServerIgnoredPortRules",
             "Ignored ports",
             "Servers on these ports are hidden from the server menu. Enter a port or an inclusive range.",
-        );
+        )
+        .dependent();
         let value = g.values.value("terminalDevServerIgnoredPortRules");
         rows.push(ignored_ports_field(
             page,
@@ -829,7 +830,7 @@ fn file_opening_section(
         "Open files show as",
         "A list: the Open Files list in the files sidebar. Tabs: a row of tabs above the document in Files.",
         [("A list", false), ("Tabs", true)],
-        true,
+        false,
         cx,
     ));
     settings_section(&g.p, g.section_title("fileOpening", "File opening"),
