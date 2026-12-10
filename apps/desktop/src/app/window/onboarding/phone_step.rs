@@ -219,29 +219,34 @@ impl GpuiOnboardingWindow {
             .on_click(|_, _, cx| cx.stop_propagation())
             .child(ui::app_icon(&p, 56.0, false))
             .child(ui::title("Ghostex for iPhone and Android"))
-            .child(ui::subtitle(
-                &p,
-                if android {
-                    "Point your phone's camera at this code to download the app from GitHub."
-                } else {
-                    "Point your phone's camera at this code."
-                },
-            ))
+            // CDXC:Onboarding 2026-12-10 WHY: the subtitle and the Android note keep the same room on both platforms (two lines each), so switching iPhone/Android doesn't make the sheet and its Pair…/Done buttons jump (2nd-MacBook fresh-install smoke).
+            .child(
+                ui::subtitle(
+                    &p,
+                    if android {
+                        "Point your phone's camera at this code to download the app from GitHub."
+                    } else {
+                        "Point your phone's camera at this code."
+                    },
+                )
+                .min_h(px(40.0)),
+            )
             .child(div().w(px(240.0)).child(platform))
             .child(code)
-            .when(android, |this| {
-                this.child(
-                    div()
-                        .max_w(px(380.0))
-                        .text_center()
-                        .text_size(px(12.0))
-                        .line_height(px(17.0))
-                        .text_color(hsla(p.muted))
-                        .child(tr_text(
+            .child(
+                div()
+                    .max_w(px(380.0))
+                    .min_h(px(34.0))
+                    .text_center()
+                    .text_size(px(12.0))
+                    .line_height(px(17.0))
+                    .text_color(hsla(p.muted))
+                    .when(android, |this| {
+                        this.child(tr_text(
                             "It isn't on Google Play yet. Your phone asks once to allow installing apps from your browser.",
-                        )),
-                )
-            })
+                        ))
+                    }),
+            )
             .child(stores)
             .child(
                 div()
