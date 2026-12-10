@@ -2,8 +2,8 @@
 //! composer reuses the rows instead of laying every visible one out again.
 
 use gpui::{
-    AnyElement, AppContext as _, Context, IntoElement, ParentElement as _, Render, Styled as _,
-    WeakEntity, Window, div, list, px,
+    AnyElement, AppContext as _, Context, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div, list, px,
 };
 
 use super::appearance::ChatAppearance;
@@ -58,7 +58,20 @@ impl NativeChatView {
             if self.transcript_loading_stage(&state).is_some() {
                 return self.render_loading_hold(&state, &p, cx);
             }
-            self.render_empty_transcript_region(&state, &p, cx)
+            /*
+            CDXC:SessionChat 2026-12-09 WHY:
+            The welcome (Ask Ghostex AI's card, a new chat's tips) is centred in the room above the chat box and never shrinks, and nothing clipped it: when the box's stack grew (an error card, the chat extension slot strip) or the pane was short, its prompt cards drew down over the stack, which looked like the chat box and its cards left over from another chat. It scrolls in its own room instead, centred while it fits.
+            */
+            div()
+                .id("chat-empty-transcript")
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .overflow_y_scroll()
+                .child(self.render_empty_transcript_region(&state, &p, cx))
+                .into_any_element()
         } else {
             let transcript = list(
                 self.list.clone(),
