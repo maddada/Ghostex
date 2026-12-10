@@ -222,10 +222,14 @@ pub fn changes_between(from: Release, to: Release) -> Vec<(&'static str, &'stati
         .collect()
 }
 
+/// Prefix shared by every automatic minor-upgrade message sent to a running coordinator.
+pub const VERSION_UPGRADE_MESSAGE_PREFIX: &str =
+    "Ghostex: your instructions were updated from Coordinator ";
+
 /// The message a coordinator on `from` gets once it is idle, to bring it to `to`.
 pub fn upgrade_message(from: Release, to: Release) -> String {
     let mut message = format!(
-        "Ghostex: your instructions were updated from Coordinator {from} to {to}. Only the changes are below; follow them from now on. You don't need to re-read your whole guide."
+        "{VERSION_UPGRADE_MESSAGE_PREFIX}{from} to {to}. Only the changes are below; follow them from now on. You don't need to re-read your whole guide."
     );
     for (version, changes) in changes_between(from, to) {
         message.push_str(&format!(
