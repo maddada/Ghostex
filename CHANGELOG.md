@@ -2,6 +2,64 @@
 
 ## Unreleased
 
+## 13.1.0 - 2026-12-11
+
+**Ghostex 13.1.0 is out.** GBots get a main computer, a desk above their chats and memory they keep on their own; automations can start when something happens; GitLab merge requests join pull requests; Catch up gets Reply; the Unified sidebar gets one-line cards; and chat scrolls and redraws more smoothly.
+
+### 🤖 GBots
+
+- **One main computer where GBots live:** Settings > Sync's Primary computer is now Main computer, and GBots live and run there. With several computers, the GBots space asks once which one, and GBots on another computer get a Move card that carries their memory, files, routines and keys over.
+- **A GBot's desk above each of its chats:** a strip with its face, what it is doing and its next routine run, which opens into its role, open work, routines, recent results, a memory peek and its newest files. On the computer and the phone.
+- **GBots remember on their own:** after a piece of work, a GBot saves up to three lasting notes (preferences, decisions, open loops) as undoable auto notes, and recalls the matching ones when new work arrives. Turn it off per bot in its Memory tab, on the computer or the phone.
+- **GBots reply in short plain text** instead of long marked handovers.
+
+### ⏰ Automations
+
+- **Automations can start when something happens,** not only on a clock: when a session finishes, when one needs your input, when a pull request changes, or on a signal from `ghostex automation-fire`. Pick Event in the Automate dialog; waiting events fold into one run, with a wait between runs you choose.
+
+### 🔗 Pull requests and merge requests
+
+- **GitLab merge requests work like pull requests:** link a session to one by its URL or `!123`, and its chip, checks, review state, Fix, Resolve, Watch, Merge, Ready and Close work through the `glab` CLI, on gitlab.com or your own GitLab. The phone shows the merge request badge too.
+
+### 📥 Catch up and Inbox
+
+- **Reply next to Done on an ask in Catch up,** opening the same reply box as the Inbox, or the chat box when Reply in the chat is on. The phone matches.
+- **Catch up stays open when you come back from another app,** and its header gets a ⋯ menu with Pop out, a Keep open pin and ×.
+- **The card you are reading stays in Catch up** when an agent retires or replaces its page, marked Retired or Replaced, until you move on; an agent's task pages no longer land in Needs you.
+
+### 🧭 Coordinators
+
+- **Per-project coordinator checks:** Settings > Coordinators > Power User Flags > Checks per project turns the reply-length check (with its own limits) and coordinator reminders on or off for one project.
+- **Resolving a coordinator no longer stops its running threads without a word:** `ghostex coordinator resolve` and Mark Thread Done name the threads still working and ask you to use `--force` to close them anyway.
+
+### 🗂️ Sidebar and Settings
+
+- **One-line cards for the Unified sidebar:** an optional setting under Settings > Sidebar shows each card's agent, title, computer, pull request and status on a single line.
+- **Settings dropdowns and menus match the sidebar's menu,** the Projects picker groups worktrees under their project, and Ghostex's own scratch folders no longer turn into projects.
+- **Settings search finds every built-in extension,** Experimental switches included.
+- **Setup's Look step gets an Artwork switch:** hide the artwork and an art theme applies with its own glass or solid background instead.
+
+### 💬 Chat
+
+- **New session and Ghostex AI's New Chat open at once and take typing straight away,** instead of pausing while the agent starts.
+- **Chat scrolls, opens and folds more smoothly,** with less redrawing while you scroll, type or collapse the chat box, and less work while the window sits idle; the Notifications list scrolls smoothly however long it gets.
+
+### 🔌 Connectors
+
+- **Native Antigravity, Grok Build and OpenCode chats reach your connected apps** while Connectors is on, as Claude and Codex chats already do.
+
+### 🩹 Fixes and polish
+
+- **`ghostex terminal` starts the terminal and runs its command** again, instead of only adding a row.
+- **A queued message with a quote no longer shows three times** under the agent's turn.
+- **A one-turn chat's reply no longer sits under a "Previous turn" heading.**
+- **Setup repaints in the theme you pick** (Light included), and the Look step highlights the current theme.
+- **A Live page's link to another page opens from any computer,** not only the one that made it.
+- **Unified sidebar cards follow the Last active time setting.**
+- **Native chats on a saved Claude or Codex account no longer show a Custom flags ignored card** for Ghostex's own account command.
+- **Antigravity chats on Full permissions stop with an Allow / Deny card when one of your Antigravity hooks asks,** as Claude's do, showing the hook's reason.
+- **Linux: the AUR `ghostex-bin` package installs on ARM64 computers** from the ARM64 build.
+
 ## 13.0.0 - 2026-12-10
 
 **Ghostex 13.0.0 is out.** A new first-run setup, GBots in a space of their own, extensions in the chat box, a tidier Settings with live previews, an Inbox split into Suggestions and Finished, Coordinator 2.16 to 2.21, and DevTools no longer quits the app.
