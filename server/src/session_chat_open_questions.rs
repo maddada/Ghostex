@@ -1546,6 +1546,21 @@ fn unpasted_past_grace(
     }
 }
 
+/// Whether a page is titled as an agent's own task ("Task: … (READ-ONLY)"): the first line of a
+/// thread's brief, which the long-reply fallback (coordinators/report_page.rs) or an agent's stray
+/// `ghostex show` takes as the title. Such a page restates what the agent was told to do.
+///
+/// CDXC:Coordinators 2026-12-10 DECISION:
+/// Issue #1549 (the user's brief W280): "an agent's own task page shows up in Needs you; it should
+/// not." A page whose ```visual block was never pasted is added to Needs you on its own; one titled
+/// as an agent's task is left out of that, so it never lands in the Inbox as an item of its own.
+fn is_agent_task_page(title: &str) -> bool {
+    title
+        .trim_start()
+        .get(..5)
+        .is_some_and(|start| start.eq_ignore_ascii_case("task:"))
+}
+
 /// Pages published by `(project_id, session_id)` via `ghostex show` whose ```visual block never
 /// appeared in a reply, past the mid-turn grace window. Surfaced into Needs you via the existing
 /// `linked_from` resource-index entry so every client (desktop, web, installed phones) shows them.
@@ -1653,7 +1668,7 @@ fn unpasted_published_pages(
                 simple_tags.insert(tag.to_ascii_uppercase(), summary.answered);
             }
         }
-        if pasted.contains(id.as_str()) {
+        if pasted.contains(id.as_str()) || is_agent_task_page(&summary.title) {
             continue;
         }
         let thread_ref = summary.from_thread.as_ref().and_then(|from| {

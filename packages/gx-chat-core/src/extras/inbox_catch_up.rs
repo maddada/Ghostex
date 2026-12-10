@@ -82,6 +82,9 @@ pub struct CatchUpState {
     pub settled: Vec<(String, String)>,
     /// The list's Done section is open (`showRead`), showing what was gone through.
     pub show_read: bool,
+    /// Every row it started with as it read then (a status's row by page id, an ask's dock row by
+    /// key), so the card it is on can still be drawn after its agent retires or replaces it.
+    pub rows: Vec<(String, Value)>,
 }
 
 fn text<'a>(value: &'a Value, key: &str) -> &'a str {
@@ -150,42 +153,179 @@ struct Now<'a> {
     asks_left: Vec<&'a Value>,
     /// The asks it started with that left the Inbox (answered or dismissed).
     answered: usize,
+    /// The card the run is on is a page its agent retired or replaced since (the first of
+    /// `statuses_left` or `asks_left`, drawn from the row it started with).
+    gone: bool,
 }
 
-fn now<'a>(run: &'a CatchUpState, rows: &'a [Value], statuses: &[Value]) -> Now<'a> {
+/// The pages their agents retired or replaced, lower case (gxserver's `retiredPageIds`).
+fn retired_ids(state: &ChatState) -> std::collections::BTreeSet<String> {
+    state
+        .session
+        .retired_page_ids
+        .iter()
+        .map(|id| id.to_ascii_lowercase())
+        .collect()
+}
+
+/// The row the run started with for `id` (a status's page id or an ask's key).
+fn started_row<'a>(run: &'a CatchUpState, id: &str) -> Option<&'a Value> {
+    run.rows
+        .iter()
+        .find(|(known, _)| known == id)
+        .map(|(_, row)| row)
+}
+
+/// CDXC:Coordinators 2026-12-10 DECISION:
+/// Issue #1549 (the user's brief W280): "When the user is reading a Live page and it gets retired or
+/// replaced, keep it in view, marked "Retired" or "Replaced" (with a way to open the new one),
+/// instead of it vanishing." Catch up worked out its card from what is still in the Inbox, so an
+/// agent's `ghostex page retire` (or a newer copy) took the page being read away and the run jumped
+/// to the next card on its own. The card the run is on stays, drawn from the row it started with,
+/// until the reader moves on (Read, Later, Next or Stop); retired cards it has not reached yet still
+/// drop out, and a status read or an ask answered anywhere else still moves on as before.
+fn now<'a>(
+    run: &'a CatchUpState,
+    rows: &'a [Value],
+    statuses: &[Value],
+    retired: &std::collections::BTreeSet<String>,
+) -> Now<'a> {
     let unread: std::collections::BTreeSet<&str> =
         statuses.iter().map(|row| text(row, "pageId")).collect();
-    let statuses_left = run
+    let is_retired = |id: &str| retired.contains(&id.to_ascii_lowercase());
+    let mut statuses_left: Vec<&(String, String)> = run
         .statuses
         .iter()
         .filter(|(id, _)| {
-            unread.contains(id.as_str())
+            (unread.contains(id.as_str()) || is_retired(id))
                 && !run.later.contains(id)
                 && !run.read.iter().any(|(read, _)| read == id)
         })
         .collect();
+    let mut status_gone = false;
+    let mut index = 0;
+    statuses_left.retain(|(id, _)| {
+        let keep = unread.contains(id.as_str()) || (index == 0 && started_row(run, id).is_some());
+        if keep && index == 0 && !unread.contains(id.as_str()) {
+            status_gone = true;
+        }
+        if keep {
+            index += 1;
+        }
+        keep
+    });
     let open = ask_rows(rows);
-    let asks_left = run
-        .asks
-        .iter()
-        .filter(|key| !run.kept.contains(key))
-        .filter_map(|key| {
-            open.iter()
-                .copied()
-                .find(|row| text(row, "key") == key.as_str())
-        })
-        .collect();
+    let mut ask_gone = false;
+    let mut asks_left: Vec<&Value> = Vec::new();
+    for key in &run.asks {
+        if run.kept.contains(key) || run.settled.iter().any(|(settled, _)| settled == key) {
+            continue;
+        }
+        if let Some(row) = open
+            .iter()
+            .copied()
+            .find(|row| text(row, "key") == key.as_str())
+        {
+            asks_left.push(row);
+            continue;
+        }
+        // Only the first card can be one whose page was retired under the reader.
+        if !asks_left.is_empty() || ask_gone {
+            continue;
+        }
+        if let Some(row) =
+            started_row(run, key).filter(|row| is_retired(text(&row["open"]["page"], "pageId")))
+        {
+            asks_left.push(row);
+            ask_gone = true;
+        }
+    }
+    // A retired card is kept only while it is the one shown: the first status while statuses are
+    // the phase, the first ask once the asks started (`value` shows the pause card before that).
+    if ask_gone && !run.asks_started {
+        asks_left.remove(0);
+        ask_gone = false;
+    }
+    let statuses_first = !run.asks_started || asks_left.is_empty();
+    if status_gone && !statuses_first {
+        statuses_left.remove(0);
+        status_gone = false;
+    }
+    let gone = if statuses_first {
+        status_gone
+    } else {
+        ask_gone
+    };
     let answered = run
         .opened_asks
         .iter()
         .filter(|key| !run.kept.contains(key))
         .filter(|key| !run.settled.iter().any(|(settled, _)| settled == *key))
         .filter(|key| !open.iter().any(|row| text(row, "key") == key.as_str()))
+        .filter(|key| {
+            !(ask_gone
+                && asks_left
+                    .first()
+                    .is_some_and(|row| text(row, "key") == key.as_str()))
+        })
         .count();
     Now {
         statuses_left,
         asks_left,
         answered,
+        gone,
+    }
+}
+
+/// What the card says when its page was taken back: Replaced, with Open newest, when this chat
+/// knows a newer page from the same file; Retired otherwise (a page replaced from another file
+/// says so itself, with its own Open newest, `visual_pages/theme.rs`).
+fn gone_notice(state: &ChatState, page_id: &str) -> Value {
+    let view = state.session.resource_index.view();
+    let records = view.records();
+    let retired = retired_ids(state);
+    let newest = records
+        .iter()
+        .find(|entry| entry.id.eq_ignore_ascii_case(page_id))
+        .and_then(|old| {
+            old.source
+                .clone()
+                .filter(|source| !source.trim().is_empty())
+        })
+        .and_then(|source| {
+            records
+                .iter()
+                .filter(|entry| {
+                    entry.kind == "page"
+                        && !entry.id.eq_ignore_ascii_case(page_id)
+                        && entry.source.as_deref() == Some(source.as_str())
+                        && !retired.contains(&entry.id.to_ascii_lowercase())
+                })
+                .max_by_key(|entry| entry.at_ms.unwrap_or(0))
+        });
+    match newest {
+        Some(entry) => {
+            let url = crate::questions::open_questions::page_url(state, &entry.id)
+                .or_else(|| entry.url.clone());
+            let command = match url {
+                Some(url) => json!({
+                    "type": "openResource",
+                    "id": entry.id,
+                    "page": { "url": url, "title": entry.title, "pageId": entry.id },
+                }),
+                None => json!({ "type": "openResource", "id": entry.id }),
+            };
+            json!({
+                "label": "Replaced",
+                "line": "A newer version replaced this page. It stays here until you move on.",
+                "newest": { "label": "Open newest", "command": command },
+            })
+        }
+        None => json!({
+            "label": "Retired",
+            "line": "Its agent took this page back. It stays here until you move on.",
+            "newest": Value::Null,
+        }),
     }
 }
 
@@ -201,7 +341,7 @@ pub fn value(
     if !run.open {
         return Value::Null;
     }
-    let now = now(run, rows, statuses);
+    let now = now(run, rows, statuses, &retired_ids(state));
     let close = json!({ "type": "inboxCatchUp", "op": "close" });
     let read = run.read.len();
     let later = run.later.len();
@@ -240,6 +380,7 @@ pub fn value(
             let row = statuses
                 .iter()
                 .find(|row| text(row, "pageId") == id.as_str())
+                .or_else(|| started_row(run, id))
                 .cloned()
                 .unwrap_or(Value::Null);
             let from_thread = run
@@ -276,6 +417,8 @@ pub fn value(
                 "laterLabel": "Later",
                 "openLabel": "Pop out",
                 "hint": "Swipe right to read, left for later",
+                // Its agent retired or replaced it while it was open here (#1549).
+                "gone": if now.gone { gone_notice(state, id) } else { Value::Null },
             });
             return out;
         }
@@ -298,6 +441,9 @@ pub fn value(
     }
     if let Some(row) = now.asks_left.first() {
         let key = text(row, "key");
+        // Its page was retired or replaced while it was open here (#1549): it stays until Next,
+        // and the row's own Snooze and Not needed have nothing left to act on.
+        let gone = now.gone;
         // Counted by how many are through, so an ask jumped to reads as the next one.
         let place = asks_done + 1;
         out["phase"] = json!("ask");
@@ -312,10 +458,15 @@ pub fn value(
             "panel": if row["open"]["page"]["url"].is_string() { Value::Null } else { json!(key) },
             "seq": format!("{place}:{key}"),
             "openLabel": "Pop out",
-            "later": { "label": "Later", "command": { "type": "inboxCatchUp", "op": "askLater", "key": key } },
+            "later": if gone {
+                json!({ "label": "Next", "command": { "type": "inboxCatchUp", "op": "pass", "key": key } })
+            } else {
+                json!({ "label": "Later", "command": { "type": "inboxCatchUp", "op": "askLater", "key": key } })
+            },
             "stop": { "label": "Stop", "command": close },
+            "gone": if gone { gone_notice(state, text(&row["open"]["page"], "pageId")) } else { Value::Null },
             // The bar's Snooze lengths and Not needed (or Dismiss), each noted by the run first.
-            "snooze": row["snooze"].as_array().map(|lengths| {
+            "snooze": row["snooze"].as_array().filter(|_| !gone).map(|lengths| {
                 lengths
                     .iter()
                     .map(|length| json!({
@@ -324,7 +475,7 @@ pub fn value(
                     }))
                     .collect::<Vec<_>>()
             }),
-            "dismiss": if row["dismiss"].is_object() {
+            "dismiss": if row["dismiss"].is_object() && !gone {
                 json!({
                     "label": row["dismissLabel"],
                     "command": { "type": "inboxCatchUp", "op": "settle", "key": key, "how": "dismissed", "command": row["dismiss"] },
@@ -385,6 +536,7 @@ fn queue(run: &CatchUpState, now: &Now, statuses: &[Value]) -> Vec<Value> {
         let row = statuses
             .iter()
             .find(|row| text(row, "pageId") == id.as_str())
+            .or_else(|| started_row(run, id))
             .cloned()
             .unwrap_or(Value::Null);
         json!({
@@ -535,7 +687,7 @@ fn chips(counts: &[(usize, &str)]) -> Value {
 }
 
 /// `inboxCatchUp {op}`: `start`, `read`, `later`, `undo`, `asks` (Go to the asks), `askLater {key}`,
-/// `opened {key}` (a renderer opened that ask), `showRead` (fold or open the list's Done section), `jump {id}` (a card in the strip: a status's page
+/// `opened {key}` (a renderer opened that ask), `pass {key}` (Next on an ask whose page was retired), `showRead` (fold or open the list's Done section), `jump {id}` (a card in the strip: a status's page
 /// id or an ask's key comes next) and `close`.
 pub fn handle(
     state: &mut ChatState,
@@ -606,12 +758,23 @@ pub fn handle(
                 row["open"]["page"]["url"].is_string(),
             )
         }));
+        let mut started: Vec<(String, Value)> = status_rows
+            .iter()
+            .filter(|row| !text(row, "pageId").is_empty())
+            .map(|row| (text(row, "pageId").to_string(), row.clone()))
+            .collect();
+        started.extend(
+            walked
+                .iter()
+                .map(|row| (text(row, "key").to_string(), (*row).clone())),
+        );
         state.extras.panels.inbox_catch_up = CatchUpState {
             open: true,
             asks_started: statuses.is_empty(),
             statuses,
             asks,
             order,
+            rows: started,
             ..CatchUpState::default()
         };
         state.core.request_publish();
@@ -636,7 +799,7 @@ pub fn handle(
                 .cloned()
                 .unwrap_or_default();
             let run = &state.extras.panels.inbox_catch_up;
-            let Some((id, _)) = now(run, &rows, &statuses)
+            let Some((id, _)) = now(run, &rows, &statuses, &retired_ids(state))
                 .statuses_left
                 .first()
                 .map(|entry| (*entry).clone())
@@ -646,6 +809,7 @@ pub fn handle(
             let title = statuses
                 .iter()
                 .find(|row| text(row, "pageId") == id.as_str())
+                .or_else(|| started_row(&state.extras.panels.inbox_catch_up, &id))
                 .map(|row| text(row, "title").to_string())
                 .unwrap_or_default();
             if op == "read" {
@@ -743,6 +907,15 @@ pub fn handle(
                 run.settled.push((key, how));
             }
             effects.extend(crate::dispatch::actions::dispatch(state, &command, context));
+        }
+        // Next on an ask whose page its agent retired or replaced while it was open here (#1549):
+        // the run goes on, and the list counts it with what was not needed.
+        "pass" => {
+            let key = field("key");
+            let run = &mut state.extras.panels.inbox_catch_up;
+            if !key.is_empty() && !run.settled.iter().any(|(settled, _)| *settled == key) {
+                run.settled.push((key, "dismissed".to_string()));
+            }
         }
         "opened" => {
             let key = field("key");

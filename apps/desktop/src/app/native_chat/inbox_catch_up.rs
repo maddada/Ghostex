@@ -720,7 +720,11 @@ impl NativeChatView {
                     left.push(key_button(
                         "inbox-catch-up-ask-later",
                         &text(&ask["later"], "label"),
-                        "Skip it; it stays in your Inbox",
+                        if ask["gone"].is_object() {
+                            "Go on to the next one"
+                        } else {
+                            "Skip it; it stays in your Inbox"
+                        },
                         "\u{2190}",
                         true,
                         ask["later"]["command"].clone(),
@@ -769,7 +773,9 @@ impl NativeChatView {
                         .as_array()
                         .cloned()
                         .unwrap_or_default();
-                    if has_page || buttons.is_empty() {
+                    if ask["gone"].is_object() {
+                        // Its page was taken back: Next (the left key) moves on.
+                    } else if has_page || buttons.is_empty() {
                         right.push(quiet_text(
                             if has_page {
                                 "Answer on the page to move on"
@@ -966,7 +972,71 @@ impl NativeChatView {
             .collect::<Vec<_>>()
             .join(" \u{b7} ");
         let page = self.catch_up_page_area(url, &page_id, &card, p, cx);
-        page_column(&text(&card, "title"), &meta, page, s, p)
+        let notice = self.catch_up_gone_notice(&card["gone"], p, cx);
+        page_column(&text(&card, "title"), &meta, notice, page, s, p)
+    }
+
+    /// The line over a page its agent retired or replaced while the run was on it (gx-chat-core
+    /// `inbox_catch_up::gone_notice`): Retired or Replaced, what that means, and Open newest when
+    /// the newer copy is known. The page stays until the reader moves on.
+    fn catch_up_gone_notice(
+        &self,
+        gone: &Value,
+        p: &ChatAppearance,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if !gone.is_object() {
+            return None;
+        }
+        let s = p.scale;
+        let newest = gone["newest"]["command"].clone();
+        Some(
+            div()
+                .id("inbox-catch-up-gone")
+                .w_full()
+                .flex()
+                .items_center()
+                .gap(px(10.0 * s))
+                .px(px(10.0 * s))
+                .py(px(6.0 * s))
+                .rounded(px(8.0 * s))
+                .border_1()
+                .border_color(p.composer_border)
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .px(px(6.0 * s))
+                        .rounded(px(4.0 * s))
+                        .border_1()
+                        .border_color(p.composer_border)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(p.foreground)
+                        .child(text(gone, "label")),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(p.card_muted)
+                        .child(text(gone, "line")),
+                )
+                .when(newest.is_object(), |row| {
+                    row.child(
+                        plain_button(
+                            "inbox-catch-up-open-newest",
+                            &text(&gone["newest"], "label"),
+                            p.neutral_button_fills(),
+                            p,
+                        )
+                        .with_tip("Open the newer version")
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| this.invoke(newest.clone(), cx)),
+                        ),
+                    )
+                })
+                .into_any_element(),
+        )
     }
 
     /// An ask that is a page: its title and the page itself. Answering it on the page moves the
@@ -982,9 +1052,11 @@ impl NativeChatView {
         let ask = value["ask"].clone();
         let page_id = text(&ask["open"]["page"], "pageId");
         let page = self.catch_up_page_area(url, &page_id, &ask, p, cx);
+        let notice = self.catch_up_gone_notice(&ask["gone"], p, cx);
         page_column(
             &text(&ask, "title"),
             &text(&ask["row"], "thread"),
+            notice,
             page,
             s,
             p,
@@ -1246,6 +1318,7 @@ fn undo_bar(undo: &Value, p: &ChatAppearance, cx: &mut Context<NativeChatView>) 
 fn page_column(
     title: &str,
     meta: &str,
+    notice: Option<AnyElement>,
     page: AnyElement,
     s: f32,
     p: &ChatAppearance,
@@ -1283,6 +1356,7 @@ fn page_column(
                         .child(meta.to_string()),
                 ),
         )
+        .children(notice)
         .child(page)
         .into_any_element()
 }

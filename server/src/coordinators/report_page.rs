@@ -101,7 +101,16 @@ pub(super) fn fallback_status_page(
 /// CDXC:Coordinators 2026-12-07 WHY:
 /// A coordinator's reply with no heading got its session's name as the title ("Arch PM"), which says nothing about what happened, and "<name> report" or "<name>: Findings" were no better. With no title that names the outcome there is no page: the reply stays in the chat (stop_guard.rs).
 fn page_title(task: Option<&str>, session_title: &str, reply: &str) -> Option<String> {
-    let from_task = task.and_then(|task| first_heading(task).or_else(|| first_line(task)));
+    // A brief's "Task: …" line names what the agent was told, not what happened: a page under it
+    // read as the agent's own task page in the Inbox (#1549), so the reply's heading is used instead.
+    let from_task = task
+        .and_then(|task| first_heading(task).or_else(|| first_line(task)))
+        .filter(|line| {
+            !line
+                .trim_start()
+                .get(..5)
+                .is_some_and(|start| start.eq_ignore_ascii_case("task:"))
+        });
     [from_task, first_heading(reply)]
         .into_iter()
         .flatten()
