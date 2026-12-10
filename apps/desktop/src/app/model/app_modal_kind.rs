@@ -236,7 +236,7 @@ impl GpuiAppModalKind {
             Self::SecurityUpgrade => "Ghostex Pair Your Devices Again",
             Self::EasyConnectHelperNotice => "Ghostex Easy Connect Is More Secure",
             Self::Settings => "Ghostex Settings",
-            Self::ThemeEditor => "Ghostex Theme Editor",
+            Self::ThemeEditor => "Ghostex Floating Editor",
             Self::Hotkeys => "Ghostex Hotkeys",
             Self::MissingProjectFolder => "Ghostex Project Folder Missing",
             Self::CommandPalette

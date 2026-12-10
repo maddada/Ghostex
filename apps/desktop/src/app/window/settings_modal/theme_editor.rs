@@ -1170,7 +1170,7 @@ impl GpuiThemeEditorWindow {
                 ),
             )
             .child(
-                icon_btn("theme-editor-close", ICON_CLOSE, "Close theme editor", true).on_click(
+                icon_btn("theme-editor-close", ICON_CLOSE, "Close floating editor", true).on_click(
                     cx.listener(|editor, _: &ClickEvent, window, cx| {
                         editor.close_window(window, cx);
                     }),

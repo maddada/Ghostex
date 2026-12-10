@@ -854,7 +854,7 @@ projects. It gets a small red dot while one of those chats needs you. The rail i
 its ⋯ menu, which opens right beside ⋯, lists those, Commands, Settings, Voice Call,
 Links, Layout (Add separator / Add separator at bottom, and Remove separators while
 the rail has any) and, last, Appearance
-with Theme. Theme opens the compact Theme editor right beside ⋯ (beside its own
+with Theme. Theme opens the compact Floating Editor right beside ⋯ (beside its own
 icon when you pin Theme to the rail); drag it anywhere from there. The side panel views (Files, Changes, Browser, Project
 Board, Dev servers, Resources, Extensions) are not on the rail, not even while
 one is open, and Notifications is not either: the bell is in the sidebar's top
@@ -10845,7 +10845,7 @@ set. Agents set them with `ghostex theme set` ("the borders are too bright" beco
 Text, Grey text and the others. It is closed each time the app starts; opened or closed, it stays that
 way until you quit, and its summary says how many of them are set. Every colour
 has a swatch that opens the colour picker, a box for an exact value, an opacity slider once it is
-set and Reset, with one line per appearance the app shows. The **Theme editor** button by the
+set and Reset, with one line per appearance the app shows. The **Floating Editor** button by the
 setup's title changes them in a small window over the app, so you see every change live. They change the
 computer's own window and the web app; the phone keeps its own look. When a colour makes text hard
 to read (under 4.5:1 for text, 3:1 for grey text, the accent, links and status colours, the text

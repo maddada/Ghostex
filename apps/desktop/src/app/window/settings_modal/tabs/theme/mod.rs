@@ -742,7 +742,7 @@ impl ThemeTab {
         let editor = super::super::fields::settings_sized_button(
             p,
             "theme-open-floating-editor",
-            "Theme editor",
+            "Floating Editor",
             Some(ICON_COLOURFULNESS),
             None,
             super::super::fields::SizedButtonVariant::Secondary,
