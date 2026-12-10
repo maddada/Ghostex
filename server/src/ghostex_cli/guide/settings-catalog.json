@@ -323,6 +323,7 @@
       "min": 9,
       "max": 20,
       "step": 1,
+      "powerUserFlag": true,
       "agentWritable": true
     },
     {

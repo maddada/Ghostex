@@ -162,15 +162,6 @@ fn chat_section(
         ));
     }
     rows.extend(page.toggle(g, s, "chatAgentReplyBubble", "Agent replies in a bubble", "Show each agent reply in a grey bubble, like your own messages, so replies stand apart from the work around them and from each other.", false, cx));
-    rows.extend(page.toggle(
-        g,
-        s,
-        "chatStatusInTranscript",
-        "Status line in the chat",
-        "Show what the agent is doing as the last line of the chat instead of above the chat box.",
-        false,
-        cx,
-    ));
     // CDXC:Settings 2026-11-14 DECISION (AGENTS.md, Q3107): only while Transcript width is a
     // percentage, the only time it does anything.
     if g.values.bool("sessionChatCustomTranscriptWidthEnabled") {

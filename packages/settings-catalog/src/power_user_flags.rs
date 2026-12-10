@@ -84,6 +84,7 @@ pub const PAGES: &[PageFlags] = &[
             "sessionChatCustomTranscriptWidthEnabled",
             "sessionChatTranscriptWidthPercent",
             "chatComposerMatchesTranscriptWidth",
+            "chatStatusLineFontSize",
             "chatMessageLayout",
             "chatUserMessageStyle",
             "chatMessageSpacing",
