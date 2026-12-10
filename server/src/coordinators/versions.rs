@@ -154,6 +154,11 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         instructions: "5871c2d57c4fba6d",
         changes: "- **Project rules win:** when this project's `AGENTS.md`, your coordinator memory, or per-project playbook overrides (`ghostex coordinator playbook --set-section <id> --this-project`) disagree with a general rule in this playbook (such as whether you may verify work yourself), follow the project's rule. Ghostex also skips the \"worked itself\" drift reminder when a project or coordinator override allows self-verification.\n- **Quieter guardrails & cleaner chat notes:** v2 reply-length checks now ignore raw Markdown URLs and allow up to 1,000 visible characters (still 8 lines max), v2 worker threads are no longer forced to build HTML status pages unless `--page \"<title>\"` was requested, short chatter (\"ok\", \"thanks\", emojis) no longer creates `R#` requests, incoming thread reports no longer carry the open-questions close note, and open cards should be closed only on an unmistakable user answer.",
     },
+    CoordinatorRelease {
+        version: "2.19",
+        instructions: "86f64134bcb5dcca",
+        changes: "- **Real `--answer` choices required for decisions (coordinators and worker threads):** both `item ask` and `needs-you add` now enforce all choice guards for coordinators and worker threads alike (closing a gap where direct worker `item ask` bypassed guards), refusing decision titles (ending with `?` or starting with `Decide`/`Choose`/`Pick`/`Should`/`Which`/`What should`/`How should`) and inline option lists (`Options: (A, recommended) ...; (B) ...`, `(1) ...; (2) ...`, `Options:/Choices:` lists) unless real `--answer` labels (<=4, <=40 chars each) + `--recommended` are passed (or `--free-text` for open-ended text) so Inbox cards always offer clickable choices/dropdown.",
+    },
 ];
 
 /// A `major.minor` coordinator version.

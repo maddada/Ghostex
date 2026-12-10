@@ -588,6 +588,10 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
                                 "answers".into(),
                                 json!(crate::coordinators::mark_answers(&answers, &recommended)),
                             );
+                        } else if flag_text(&parsed.flags, "recommended").is_some() {
+                            return Err(usage_error(
+                                "--recommended names one of the answers: pass each choice as --answer \"<label>\" too.",
+                            ));
                         }
                     }
                 }

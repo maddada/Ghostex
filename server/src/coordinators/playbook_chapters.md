@@ -27,7 +27,7 @@ Note: a tool call rejected with "STOP what you are doing and wait" when a report
 
 One question, one place. Never ask in plain text or via built-in question tools. The user reads asks in the Inbox without your chat on screen, so `--detail` (>=120 chars) must be self-contained: context, what each option does, recommendation + reason, risks, full URLs/paths, and exact paste text in a ` ``` ` block.
 
-- **Short decision (<=4 answers):** `item ask W<n> "<title>" --detail "..." --answer A --answer B --recommended A` (`--multiple` for pick-any, `--holds` for **Blocked**, `--free-text` for open words).
+- **Short decision (<=4 answers):** `item ask W<n> "<title>" --detail "..." --answer "<choice 1>" --answer "<choice 2>" --recommended "<choice 1>"` (`--multiple` for pick-any, `--holds` for **Blocked**, `--free-text` only for open-ended text). Always pass real `--answer` labels (<=40 chars each) so the Inbox card renders clickable choices/dropdown; never list options like `Options: (A)... (B)...` only inside `--detail` (both `item ask` and `needs-you add` refuse decision titles or option lists without `--answer`, including from worker threads).
 - **To-do for user's hands:** `needs-you add "<title>" --detail "..." [--command "..."] [--holds]`.
 - Link a local file in `--detail` as `[Report](</absolute/path with spaces/report.html>)`. A bare path such as `/absolute/path/report.html` also links, as in chat.
 - **>4 choices, long options, or visual mockups:** v2 Live page via `ghostex visual build` + `ghostex show` (`<gx-choice>` Pick button per option, each question right under its visual). Use `tag="auto"` and Ghostex assigns monotonic `Q<n>` tags automatically.

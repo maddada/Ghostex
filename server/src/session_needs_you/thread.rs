@@ -104,6 +104,10 @@ pub(crate) fn add_for_thread(
             session_id: thread_key.1.clone(),
         }),
     );
+    // Internal server-only mark: `NewItem::checked()` already validated this to-do under
+    // `needs-you add` rules, whereas a worker thread calling `coordinator item ask` directly sets
+    // `fromThread` without `fromNeedsYou` and must still run every `item ask` guard (work.rs).
+    params.insert("fromNeedsYou".into(), json!(true));
     let (item, _) =
         handle_work_request(db, &coordinator, &threads, &params, ask_floor, &chat_tags)?;
     let tag = item["asks"]
