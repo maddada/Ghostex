@@ -36,10 +36,10 @@ impl NativeChatView {
     }
 
     /// Collapsed by the scroll gesture, which is not a short pane's resting shape.
-    fn composer_scroll_collapsed(&self) -> bool {
+    pub(super) fn composer_scroll_collapsed(&self) -> bool {
         !self.composer_height_constrained()
             && self.composer_collapse_eligible()
-            && self.composer_collapse.collapsed
+            && self.composer_collapse.borrow().collapsed
     }
 
     /// CDXC:SessionChat 2026-11-10 WHY: The collapse rule (`ComposerCollapse` in packages/gx-chat-core/src/composer/layout.rs) runs here, on the view's own copy, and the box moves in the frame of the wheel event or the press. As a `composerScroll` / `composerExpand` action it went to the chat host's thread and came back as a document, behind every other chat's events and one whole-chat pass per wheel event, so on a long chat on a busy computer the box stayed closed over the empty band for seconds after the reader reached the end.
@@ -51,8 +51,9 @@ impl NativeChatView {
         if self.snapshot["subagent"].is_object() {
             return;
         }
-        let was = self.composer_collapse.collapsed;
+        let was = self.composer_collapse.borrow().collapsed;
         self.composer_collapse
+            .borrow_mut()
             .expand(crate::app::gx_chat::now_millis() as f64, editor);
         if was {
             cx.notify();
@@ -60,28 +61,22 @@ impl NativeChatView {
     }
 
     /// One wheel event over the transcript, measured before the list applies it.
-    fn composer_wheel(
-        &mut self,
-        delta: f32,
-        distance_to_end: f32,
-        can_scroll: bool,
-        cx: &mut Context<Self>,
-    ) {
+    /// Returns true when the collapsed state changed (so callers can notify without taking a
+    /// mutable entity borrow on every wheel event).
+    fn composer_wheel(&self, delta: f32, distance_to_end: f32, can_scroll: bool) -> bool {
         if self.snapshot["subagent"].is_object() {
-            return;
+            return false;
         }
-        let was = self.composer_collapse.collapsed;
-        self.composer_collapse
-            .wheel(&ghostex_gx_chat_core::composer::layout::ComposerWheel {
-                now_ms: crate::app::gx_chat::now_millis() as f64,
-                delta_px: f64::from(delta),
-                distance_to_end_px: f64::from(distance_to_end),
-                can_scroll,
-                eligible: self.composer_collapse_eligible(),
-            });
-        if self.composer_collapse.collapsed != was {
-            cx.notify();
-        }
+        let mut collapse = self.composer_collapse.borrow_mut();
+        let was = collapse.collapsed;
+        collapse.wheel(&ghostex_gx_chat_core::composer::layout::ComposerWheel {
+            now_ms: crate::app::gx_chat::now_millis() as f64,
+            delta_px: f64::from(delta),
+            distance_to_end_px: f64::from(distance_to_end),
+            can_scroll,
+            eligible: self.composer_collapse_eligible(),
+        });
+        collapse.collapsed != was
     }
 
     /// Paints nothing; placed after the list so its prepaint reads the layout this frame just made.
@@ -199,35 +194,45 @@ impl NativeChatView {
                             {
                                 return;
                             }
-                            let _ = chat.update(cx, |chat, cx| {
+                            let Some(chat_entity) = chat.upgrade() else {
+                                return;
+                            };
+                            let flipped = {
+                                let chat = chat_entity.read(cx);
                                 chat.follow_tail_if_wheel_reaches_end(event, scale);
                                 let delta = event.delta.pixel_delta(px(16.0)).y.as_f32();
                                 if delta == 0.0 {
-                                    return;
-                                }
-                                let offset = -chat.list.scroll_px_offset_for_scrollbar().y.as_f32();
-                                // The list's end padding is the band a collapsed box left
-                                // behind (`ComposerFrame::transcript_inset`), not transcript:
-                                // the gesture measures to the last row's end, so a collapsed
-                                // box expands again as soon as the rows are all in view.
-                                let maximum = (chat.list.max_offset_for_scrollbar().y.as_f32()
-                                    - chat.composer_animation.current_transcript_inset())
-                                .max(0.0);
-                                let end_distance = (maximum - offset).max(0.0);
-                                // CDXC:SessionChat 2026-09-23 WHY: A wheel in either direction that leaves an expanded box's list inside the band the collapsed box would only fill with the held inset is not a collapse gesture. Collapsing there uncovers no rows. Upward, a small wobble at the edge flipped the box on every reversal; downward, a box that had just expanded one band short of the real end collapsed again on the next 24px toward the end and re-expanded at once. Supersedes the 2026-09-21 upward-only guard.
-                                if !chat.composer_collapsed()
-                                    && (end_distance + delta).max(0.0)
-                                        < chat.composer_animation.collapse_travel(scale)
-                                {
-                                    return;
-                                }
-                                let can_scroll = if delta > 0.0 {
-                                    offset > 0.0
+                                    false
                                 } else {
-                                    end_distance > 0.0
-                                };
-                                chat.composer_wheel(delta, end_distance, can_scroll, cx);
-                            });
+                                    let offset =
+                                        -chat.list.scroll_px_offset_for_scrollbar().y.as_f32();
+                                    // The list's end padding is the band a collapsed box left
+                                    // behind (`ComposerFrame::transcript_inset`), not transcript:
+                                    // the gesture measures to the last row's end, so a collapsed
+                                    // box expands again as soon as the rows are all in view.
+                                    let maximum = (chat.list.max_offset_for_scrollbar().y.as_f32()
+                                        - chat.composer_animation.current_transcript_inset())
+                                    .max(0.0);
+                                    let end_distance = (maximum - offset).max(0.0);
+                                    // CDXC:SessionChat 2026-09-23 WHY: A wheel in either direction that leaves an expanded box's list inside the band the collapsed box would only fill with the held inset is not a collapse gesture. Collapsing there uncovers no rows. Upward, a small wobble at the edge flipped the box on every reversal; downward, a box that had just expanded one band short of the real end collapsed again on the next 24px toward the end and re-expanded at once. Supersedes the 2026-09-21 upward-only guard.
+                                    if !chat.composer_collapsed()
+                                        && (end_distance + delta).max(0.0)
+                                            < chat.composer_animation.collapse_travel(scale)
+                                    {
+                                        false
+                                    } else {
+                                        let can_scroll = if delta > 0.0 {
+                                            offset > 0.0
+                                        } else {
+                                            end_distance > 0.0
+                                        };
+                                        chat.composer_wheel(delta, end_distance, can_scroll)
+                                    }
+                                }
+                            };
+                            if flipped {
+                                cx.notify(chat_entity.entity_id());
+                            }
                         });
                     },
                 )

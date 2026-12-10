@@ -313,7 +313,7 @@ impl NativeChatView {
         );
         let rows = self.transcript_list_rows();
         self.in_subagent = false;
-        self.detail_rows.start_row(true, index, rows);
+        self.detail_rows.borrow_mut().start_row(true, index, rows);
         let item = self.sent_rows().nth(at).and_then(|send| {
             let [plain, on_its_way] = send.rows.as_ref()?;
             Some(if send.left.elapsed() >= SPINNER_AFTER {
@@ -324,7 +324,7 @@ impl NativeChatView {
         });
         // A row the list still holds for a moment after the core's took its place draws nothing.
         let content = item.map(|item| self.item_content(&item, None, true, &p, window, cx));
-        self.detail_rows.end_row();
+        self.detail_rows.borrow_mut().end_row();
         div()
             .w_full()
             .flex()

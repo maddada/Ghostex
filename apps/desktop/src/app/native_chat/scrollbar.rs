@@ -78,7 +78,7 @@ impl NativeChatView {
         let mut bar = app_vertical_scrollbar_for(&self.list, self.scrollbar_light())
             .id("chat-transcript-scrollbar")
             .viewport_from_layout()
-            .shown_by_host_scroll(self.transcript_scrolled_at);
+            .shown_by_host_scroll(self.transcript_scrolled_at.get());
         if measured {
             let list = self.list.clone();
             bar = bar

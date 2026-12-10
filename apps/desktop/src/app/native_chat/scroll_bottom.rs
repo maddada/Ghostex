@@ -331,13 +331,25 @@ impl NativeChatView {
         let list = self.list.clone();
         let spliced = self.spliced_height.clone();
         let drawn = self.scroll_bottom_drawn.clone();
+        let at_top = self.transcript_at_top.clone();
+        let app = self.config.app.clone();
         let chat = cx.entity_id();
         let scale = ChatAppearance::current(&self.snapshot).scale;
         gpui::canvas(
             move |_, _, cx| {
                 spliced.laid_out();
-                if transcript_left_bottom(&list, &spliced, scale) != drawn.get() {
+                let left = transcript_left_bottom(&list, &spliced, scale);
+                if drawn.replace(left) != left {
                     cx.notify(chat);
+                }
+                let top = list.logical_scroll_top();
+                let now_top = top.item_ix == 0 && top.offset_in_item <= px(0.0);
+                if at_top.replace(now_top) != now_top
+                    && let Some(app) = app.as_ref().and_then(|app| app.upgrade())
+                {
+                    cx.defer(move |cx| {
+                        let _ = app.update(cx, |_, cx| cx.notify());
+                    });
                 }
             },
             |_, _, _, _| {},
@@ -358,11 +370,6 @@ impl NativeChatView {
         // shows the blurred artwork under that colour (helpers/floating_glass.rs).
         let p = ChatAppearance::current(&self.snapshot).on_window_glass(hosted);
         let toast = self.pill_toast();
-        self.scroll_bottom_drawn.set(transcript_left_bottom(
-            &self.list,
-            &self.spliced_height,
-            p.scale,
-        ));
         let shown = toast.is_some();
         if hosted {
             let label = toast.map_or_else(String::new, |toast| toast.text);
@@ -431,8 +438,7 @@ impl NativeChatView {
         cx: &mut Context<Self>,
     ) -> (Option<AnyElement>, bool) {
         let overlay = super::frosted_overlay_window::FrostedOverlay::JumpDown;
-        let shown = self.list.item_count() > 0
-            && transcript_left_bottom(&self.list, &self.spliced_height, p.scale);
+        let shown = self.list.item_count() > 0 && self.scroll_bottom_drawn.get();
         let s = p.scale;
         let button = if glass {
             let shown = shown && !self.frosted_overlay_covered(overlay, cx);

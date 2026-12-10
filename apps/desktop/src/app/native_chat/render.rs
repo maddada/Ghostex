@@ -143,9 +143,39 @@ impl NativeChatView {
         }
     }
 
+    /// Whether the transcript list sits at its very top; cached outside render so reading this
+    /// from `GhostexGpuiApp::render` never registers a GPUI Fast scroll-offset dependency on the
+    /// root window.
     pub(crate) fn transcript_scrolled_to_top(&self) -> bool {
+        self.transcript_at_top.get()
+    }
+
+    pub(super) fn list_is_at_top(&self) -> bool {
         let top = self.list.logical_scroll_top();
         top.item_ix == 0 && top.offset_in_item <= px(0.0)
+    }
+
+    /// Re-checks the top/bottom edge booleans outside render and notifies only on transitions.
+    pub(super) fn sync_scroll_edge_flags(&mut self, cx: &mut Context<Self>) {
+        let now_top = self.list_is_at_top();
+        if self.transcript_at_top.replace(now_top) != now_top
+            && let Some(app) = self.config.app.as_ref().and_then(|app| app.upgrade())
+        {
+            app.update(cx, |_, cx| cx.notify());
+        }
+        let scale = super::appearance::ChatAppearance::current(&self.snapshot).scale;
+        let left_bottom =
+            super::scroll_bottom::transcript_left_bottom(&self.list, &self.spliced_height, scale);
+        if self.scroll_bottom_drawn.replace(left_bottom) != left_bottom {
+            cx.notify();
+        }
+        if self.composer_scroll_collapsed() {
+            let past_rows = -self.list.scroll_px_offset_for_scrollbar().y.as_f32()
+                - (self.list.max_offset_for_scrollbar().y.as_f32() - self.transcript_inset);
+            if past_rows > 1.0 {
+                self.expand_composer(false, cx);
+            }
+        }
     }
 
     /// How wide the columns docked at the chat's right edge (the coordinator board and Session
@@ -162,11 +192,13 @@ impl Render for NativeChatView {
         super::tray_hotkeys::register(cx);
         super::search::register(cx);
         super::zoom::register(cx);
+        let first_render = self.last_render.is_none();
         self.last_render = Some(web_time::Instant::now());
-        self.schedule_row_detail_sync(window, cx);
-        self.refresh_issue_links(cx);
-        self.refresh_links_pill(cx);
-        self.refresh_minimized_pages(cx);
+        if first_render || window.view_was_notified(cx.entity_id()) {
+            self.refresh_issue_links(cx);
+            self.refresh_links_pill(cx);
+            self.refresh_minimized_pages(cx);
+        }
         self.note_drawn_in(window, cx);
         if self.maximized_window.is_none() {
             self.ensure_input_in_render(window, cx);

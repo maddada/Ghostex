@@ -284,18 +284,20 @@ impl NativeChatView {
                         ),
                 );
             }
-            card = card.child(
-                list(
-                    self.subagent_list.clone(),
-                    cx.processor(|this, index, window, cx| {
-                        let items = this.subagent_items.clone();
-                        this.transcript_item_row(&items, index, false, window, cx)
-                    }),
+            card = card
+                .child(
+                    list(
+                        self.subagent_list.clone(),
+                        cx.processor(|this, index, window, cx| {
+                            let items = this.subagent_items.clone();
+                            this.transcript_item_row(&items, index, false, window, cx)
+                        }),
+                    )
+                    .flex_1()
+                    .min_h_0()
+                    .w_full(),
                 )
-                .flex_1()
-                .min_h_0()
-                .w_full(),
-            );
+                .child(self.row_detail_sync(cx));
         }
         // The line saying the reader cannot write to this agent (the core's `readOnlyNote`:
         // Antigravity's helpers), under the transcript and on one line.

@@ -394,10 +394,16 @@ pub(crate) struct NativeChatView {
     pub(super) scrollbar_track: std::rc::Rc<std::cell::Cell<gpui::Pixels>>,
     /// When the reader last scrolled the transcript, the only thing that shows its scrollbar.
     /// `instant::Instant` because gpui-component's scrollbar takes that type; it is std's on native and a browser clock on wasm32.
-    pub(super) transcript_scrolled_at: Option<instant::Instant>,
+    /// Kept in a cell so `list.set_scroll_handler` updates it synchronously for `TranscriptHost`
+    /// without notifying `NativeChatView` on every wheel tick.
+    pub(super) transcript_scrolled_at: std::rc::Rc<std::cell::Cell<Option<instant::Instant>>>,
     /// Whether the list was following its tail when last asked, so older history is let go once
     /// per return to the newest rows (pagination.rs).
     pub(super) history_release_following: bool,
+    /// Whether the transcript list is scrolled to its very top (`render.rs`, `overlap.rs`).
+    /// Kept in a cell updated outside render so `GhostexGpuiApp::render` never records a
+    /// scroll-offset dependency on `self.list` during GPUI Fast view retention.
+    pub(super) transcript_at_top: std::rc::Rc<std::cell::Cell<bool>>,
     /// Whether the last render drew the "Scroll to bottom" pill (scroll_bottom.rs).
     pub(super) scroll_bottom_drawn: std::rc::Rc<std::cell::Cell<bool>>,
     /// The height rows replaced since the list's last layout took out below the reader, which the
@@ -611,7 +617,7 @@ pub(crate) struct NativeChatView {
     pub(super) detail_demand: std::collections::BTreeMap<String, Value>,
     pub(super) detail_sent: std::collections::BTreeMap<String, Value>,
     /// Which transcript row asked for each detail, and the rows drawn since the last sync (row_details.rs).
-    pub(super) detail_rows: super::row_details::DetailRows,
+    pub(super) detail_rows: std::cell::RefCell<super::row_details::DetailRows>,
     pub(super) detail_sync_scheduled: bool,
     /// Armed Delayed Send / Close After Done labels drawn on the working card, set by the app (session_chat_armed_actions.rs).
     pub(crate) armed_actions: Value,
@@ -676,7 +682,8 @@ pub(crate) struct NativeChatView {
     pub(crate) short_pane_composer_open: bool,
     /// Whether a scroll collapsed the chat box, and the wheel gesture deciding it: the chat
     /// core's rule, run in this view so the box moves with the wheel (composer_scroll.rs).
-    pub(super) composer_collapse: ghostex_gx_chat_core::composer::layout::ComposerCollapse,
+    pub(super) composer_collapse:
+        std::cell::RefCell<ghostex_gx_chat_core::composer::layout::ComposerCollapse>,
     pub(crate) focus_requested: bool,
     pub(crate) subscriptions: Vec<Subscription>,
     /// When this view last rendered; a parked chat keeps applying frames without redrawing the window.
@@ -753,24 +760,35 @@ impl NativeChatView {
         let chat = cx.weak_entity();
         // The header's fade is painted by the app, so the app repaints when the list reaches or
         // leaves its top (`transcript_scrolled_to_top`).
-        let at_top = std::rc::Rc::new(std::cell::Cell::new(true));
-        list.set_scroll_handler(move |_, _, cx| {
+        let transcript_at_top = std::rc::Rc::new(std::cell::Cell::new(true));
+        let scroll_bottom_drawn = std::rc::Rc::new(std::cell::Cell::new(false));
+        let at_top = transcript_at_top.clone();
+        let bottom_drawn = scroll_bottom_drawn.clone();
+        let was_following = std::rc::Rc::new(std::cell::Cell::new(true));
+        let transcript_scrolled_at = std::rc::Rc::new(std::cell::Cell::new(None));
+        let scrolled_at = transcript_scrolled_at.clone();
+        list.set_scroll_handler(move |event, _, cx| {
+            // `List::scroll` already schedules a redraw on `TranscriptHost` (or advances GPUI
+            // Fast's scroll layer directly); recording the timestamp synchronously avoids
+            // notifying `NativeChatView` on every wheel tick.
+            scrolled_at.set(Some(instant::Instant::now()));
+            let following_changed =
+                was_following.replace(event.is_following_tail) != event.is_following_tail;
+            let near_top = event.visible_range.start <= 12 || at_top.get();
+            let near_bottom = event.is_following_tail
+                || event.visible_range.end.saturating_add(4) >= event.count
+                || !bottom_drawn.get();
+            if !following_changed && !near_top && !near_bottom {
+                return;
+            }
             let chat = chat.clone();
-            let at_top = at_top.clone();
             cx.defer(move |cx| {
                 let _ = chat.update(cx, |chat, cx| {
-                    chat.transcript_scrolled_at = Some(instant::Instant::now());
-                    if chat.list.is_following_tail() && chat.composer_collapse.collapsed {
+                    if chat.list.is_following_tail() && chat.composer_collapse.borrow().collapsed {
                         chat.expand_composer(false, cx);
                     }
                     chat.load_earlier_if_near_top(cx);
-                    let now = chat.transcript_scrolled_to_top();
-                    if at_top.replace(now) != now
-                        && let Some(app) = chat.config.app.as_ref().and_then(|app| app.upgrade())
-                    {
-                        app.update(cx, |_, cx| cx.notify());
-                    }
-                    cx.notify();
+                    chat.sync_scroll_edge_flags(cx);
                 });
             });
         });
@@ -909,9 +927,10 @@ impl NativeChatView {
             frame_text_width: 0.0,
             window_width: 0.0,
             scrollbar_track: Default::default(),
-            transcript_scrolled_at: None,
+            transcript_scrolled_at,
             history_release_following: false,
-            scroll_bottom_drawn: Default::default(),
+            transcript_at_top,
+            scroll_bottom_drawn,
             spliced_height: Default::default(),
             input_needs_sync: false,
             input_placeholder: String::new(),

@@ -167,7 +167,7 @@ impl NativeChatView {
         } else {
             items.len()
         };
-        self.detail_rows.start_row(main, index, rows);
+        self.detail_rows.borrow_mut().start_row(main, index, rows);
         let item = &items[index];
         let mut p = ChatAppearance::current(&self.snapshot).on_window_glass(
             crate::app::helpers::window_glass_active_for(self.main_window),
@@ -189,7 +189,7 @@ impl NativeChatView {
             Some(place) => match self.quiet_row_content(items, index, place, &p, window, cx) {
                 Some(content) => content,
                 None => {
-                    self.detail_rows.end_row();
+                    self.detail_rows.borrow_mut().end_row();
                     self.row_find = None;
                     self.row_label_find = None;
                     return div().w_full().into_any_element();
@@ -198,7 +198,7 @@ impl NativeChatView {
             None => self.item_content(item, items.get(index + 1), main, &p, window, cx),
         };
         let bottom = main.then(|| self.quiet_row_bottom(index, &p)).flatten();
-        self.detail_rows.end_row();
+        self.detail_rows.borrow_mut().end_row();
         self.row_find = None;
         self.row_label_find = None;
         if self.disclosure_motion.borrow().running() {

@@ -3,7 +3,7 @@
 //! CDXC:SessionChat 2026-09-21 DECISION: User chose to stop sending text a collapsed row never shows. A row asks for its detail while it is drawn open (or, with File edit previews on, while a file card is on screen), and the host sends only those (`rowDetails` in gx-chat-core).
 
 use super::state::NativeChatView;
-use gpui::{Context, ListState, Window};
+use gpui::{AnyElement, Context, IntoElement as _, ListState, Styled as _};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
@@ -58,8 +58,9 @@ impl NativeChatView {
         message_id: &str,
         index: u64,
     ) -> Value {
-        if let Some(row) = self.detail_rows.drawing {
-            self.detail_rows.owners.insert(key.to_string(), row);
+        let mut rows = self.detail_rows.borrow_mut();
+        if let Some(row) = rows.drawing {
+            rows.owners.insert(key.to_string(), row);
         }
         self.detail_demand.insert(
             key.to_string(),
@@ -91,43 +92,75 @@ impl NativeChatView {
         })
     }
 
-    /// After this frame's rows are drawn, tell the host which details they asked for, if that changed.
+    /// Paints nothing; placed after a transcript list so its prepaint runs after this frame's rows
+    /// have been drawn, and defers the `rowDetails` sync without waking an extra display frame.
     ///
     /// CDXC:SessionChat 2026-10-01 WHY:
     /// Not being drawn is not the same as closing. gpui's list keeps the rows in its overdraw (the band just above and below the viewport) at the size they were last drawn and draws them again only once they are remeasured, so an open row there asked for its detail on the frame after a remeasure and was silent on the next. Taking that silence for "closed" dropped the detail, the host's reply remeasured the list, the row was drawn again without it and asked again: its height flipped on every sync, the transcript's height with it, and the scrollbar thumb jumped between two sizes and places for as long as the row sat just off screen. So a detail goes only when its own row is drawn without asking, or on a frame that drew every row the list holds (the one after any remeasure), which is when a row that scrolled away lets go.
-    pub(super) fn schedule_row_detail_sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.detail_sync_scheduled {
-            return;
-        }
-        self.detail_sync_scheduled = true;
+    pub(super) fn row_detail_sync(&self, cx: &Context<Self>) -> AnyElement {
         let chat = cx.weak_entity();
-        window.on_next_frame(move |_, cx| {
-            let _ = chat.update(cx, |chat, cx| {
-                chat.detail_sync_scheduled = false;
-                let mut demand = std::mem::take(&mut chat.detail_demand);
-                let mut rows = std::mem::take(&mut chat.detail_rows);
-                let every_held_row_drawn = Self::drew_every_held_row(&chat.list, &rows.drawn_main)
-                    && (!chat.snapshot["subagent"].is_object()
-                        || Self::drew_every_held_row(&chat.subagent_list, &rows.drawn_subagent));
-                for (key, row) in &chat.detail_sent {
-                    if !demand.contains_key(key)
-                        && !chat.detail_released(key, &rows, every_held_row_drawn)
-                    {
-                        demand.insert(key.clone(), row.clone());
-                    }
-                }
-                rows.owners.retain(|key, _| demand.contains_key(key));
-                chat.detail_rows = DetailRows {
-                    owners: rows.owners,
-                    ..DetailRows::default()
+        gpui::canvas(
+            move |_, _, cx| {
+                let Some(entity) = chat.upgrade() else {
+                    return;
                 };
-                if demand == chat.detail_sent {
+                let should_sync = {
+                    let chat = entity.read(cx);
+                    if chat.detail_demand.is_empty() && chat.detail_sent.is_empty() {
+                        let mut rows = chat.detail_rows.borrow_mut();
+                        rows.drawn_main.clear();
+                        rows.drawn_subagent.clear();
+                        false
+                    } else {
+                        !chat.detail_sync_scheduled
+                    }
+                };
+                if !should_sync {
                     return;
                 }
-                let open: Vec<Value> = demand.values().cloned().collect();
-                chat.detail_sent = demand;
-                chat.invoke(json!({"type":"rowDetails","open":open}), cx);
-            });
-        });
+                let _ = chat.update(cx, |chat, _| {
+                    chat.detail_sync_scheduled = true;
+                });
+                let chat_ref = chat.clone();
+                cx.defer(move |cx| {
+                    let _ = chat_ref.update(cx, |chat, cx| {
+                        chat.flush_row_detail_sync(cx);
+                    });
+                });
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_0()
+        .into_any_element()
+    }
+
+    fn flush_row_detail_sync(&mut self, cx: &mut Context<Self>) {
+        self.detail_sync_scheduled = false;
+        let mut demand = std::mem::take(&mut self.detail_demand);
+        let mut rows = std::mem::take(&mut *self.detail_rows.borrow_mut());
+        if demand.is_empty() && self.detail_sent.is_empty() {
+            return;
+        }
+        let every_held_row_drawn = Self::drew_every_held_row(&self.list, &rows.drawn_main)
+            && (!self.snapshot["subagent"].is_object()
+                || Self::drew_every_held_row(&self.subagent_list, &rows.drawn_subagent));
+        for (key, row) in &self.detail_sent {
+            if !demand.contains_key(key) && !self.detail_released(key, &rows, every_held_row_drawn)
+            {
+                demand.insert(key.clone(), row.clone());
+            }
+        }
+        rows.owners.retain(|key, _| demand.contains_key(key));
+        *self.detail_rows.borrow_mut() = DetailRows {
+            owners: rows.owners,
+            ..DetailRows::default()
+        };
+        if demand == self.detail_sent {
+            return;
+        }
+        let open: Vec<Value> = demand.values().cloned().collect();
+        self.detail_sent = demand;
+        self.invoke(json!({"type":"rowDetails","open":open}), cx);
     }
 }

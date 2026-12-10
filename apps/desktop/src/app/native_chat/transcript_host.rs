@@ -91,6 +91,7 @@ impl NativeChatView {
                 .flex()
                 .flex_col()
                 .child(content)
+                .child(self.row_detail_sync(cx))
                 .child(self.answer_hold_sync())
                 .child(self.reply_hold_sync()),
             window,
