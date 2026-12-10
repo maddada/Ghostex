@@ -46,7 +46,7 @@ impl IntoElement for StickySection {
 
 impl Element for StickySection {
     type RequestLayoutState = ();
-    type PrepaintState = Vec<bool>;
+    type PrepaintState = (Vec<bool>, Option<gpui::ContentMask<Pixels>>);
 
     fn id(&self) -> Option<gpui::ElementId> {
         None
@@ -91,19 +91,7 @@ impl Element for StickySection {
         _request_layout: &mut (),
         window: &mut Window,
         cx: &mut App,
-    ) -> Vec<bool> {
-        let mask = window.content_mask().bounds;
-        let offset = window.element_offset();
-        let mut visible = Vec::with_capacity(self.body.len());
-        for (row, layout_id) in self.body.iter_mut().zip(self.body_layouts.iter().copied()) {
-            let mut row_bounds = window.layout_bounds(layout_id);
-            row_bounds.origin += offset;
-            let in_view = row_bounds.bottom() >= mask.top() && row_bounds.top() <= mask.bottom();
-            visible.push(in_view);
-            if in_view {
-                row.prepaint(window, cx);
-            }
-        }
+    ) -> Self::PrepaintState {
         let header_height = self
             .header_layout
             .map_or(px(0.0), |id| window.layout_bounds(id).size.height);
@@ -111,10 +99,37 @@ impl Element for StickySection {
         let lift = (self.scroll.bounds().top() - bounds.top())
             .max(px(0.0))
             .min(room);
+        // CDXC:Coordinators 2026-12-10 WHY: the header has no fill of its own (the user's
+        // "make them like the items below them"), so the rows are clipped below the stuck header
+        // instead of being covered; otherwise they show through it while the list scrolls.
+        let rows_mask = (lift > px(0.0)).then(|| {
+            let mut clip = window.content_mask().bounds;
+            let top = bounds.top() + lift + header_height;
+            let bottom = clip.bottom();
+            clip.origin.y = top.max(clip.origin.y);
+            clip.size.height = (bottom - clip.origin.y).max(px(0.0));
+            gpui::ContentMask { bounds: clip }
+        });
+        let visible = window.with_content_mask(rows_mask.clone(), |window| {
+            let mask = window.content_mask().bounds;
+            let offset = window.element_offset();
+            let mut visible = Vec::with_capacity(self.body.len());
+            for (row, layout_id) in self.body.iter_mut().zip(self.body_layouts.iter().copied()) {
+                let mut row_bounds = window.layout_bounds(layout_id);
+                row_bounds.origin += offset;
+                let in_view =
+                    row_bounds.bottom() >= mask.top() && row_bounds.top() <= mask.bottom();
+                visible.push(in_view);
+                if in_view {
+                    row.prepaint(window, cx);
+                }
+            }
+            visible
+        });
         window.with_element_offset(point(px(0.0), lift), |window| {
             self.header.prepaint(window, cx)
         });
-        visible
+        (visible, rows_mask)
     }
 
     fn paint(
@@ -123,15 +138,17 @@ impl Element for StickySection {
         _inspector_id: Option<&InspectorElementId>,
         _bounds: Bounds<Pixels>,
         _request_layout: &mut (),
-        visible: &mut Vec<bool>,
+        (visible, rows_mask): &mut (Vec<bool>, Option<gpui::ContentMask<Pixels>>),
         window: &mut Window,
         cx: &mut App,
     ) {
-        for (row, &in_view) in self.body.iter_mut().zip(visible.iter()) {
-            if in_view {
-                row.paint(window, cx);
+        window.with_content_mask(rows_mask.clone(), |window| {
+            for (row, &in_view) in self.body.iter_mut().zip(visible.iter()) {
+                if in_view {
+                    row.paint(window, cx);
+                }
             }
-        }
+        });
         self.header.paint(window, cx);
     }
 }
