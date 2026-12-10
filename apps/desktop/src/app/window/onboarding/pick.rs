@@ -502,7 +502,7 @@ impl GpuiOnboardingWindow {
                 .line_height(px(18.0))
                 .text_color(hsla(p.muted))
                 .child(tr_text(
-                    "macOS will say Ghostex can run in the background. That's expected.",
+                    "macOS says Ghostex can run in the background. That's expected.",
                 ))
                 .child(ui::info_icon_shown(
                     &p,
