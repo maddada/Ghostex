@@ -176,6 +176,14 @@ export interface GxserverPresentationProject {
     computer?: { kind: 'this' | 'computer' | 'cloudBox'; name: string; computerUse?: true };
     /** Its chats on other computers, nested under its row from those computers' own rows. */
     remoteChats?: { serverId: string; projectId: string; sessionId: string }[];
+    /** Its face in the GBots space: `ghost:<expression>`, `emoji:<emoji>` or `picture` (server/src/gbots/look.rs); absent from older computers. */
+    face?: string;
+    /** The picture a `picture` face shows, a small data URL. */
+    picture?: string;
+    /** Pinned to the top of the GBots space. */
+    pinned?: true;
+    /** Its soonest routine run, which its row's tooltip names. */
+    nextRun?: { at: string; name: string; schedule: string };
   };
   /** The project is a GBot's folder (published whether GBots are on or off); clients never list it as a project. */
   gbotsProject?: true;
@@ -527,7 +535,14 @@ export interface GxserverPresentationSession {
   forkFamilySessionIds?: GxserverSessionId[];
   /** `coordinator` or `thread`; absent for every other session (gxserver `coordinators/presentation.rs`). */
   /** A chat of a GBot: its bot and who opened it (`user`, `chief`, …); absent otherwise and while GBots are off. */
-  gbotsChat?: { botId: string; openedBy: string };
+  gbotsChat?: {
+    botId: string;
+    openedBy: string;
+    /** Its bot's main chat, the one the bot's row opens (server/src/gbots/look.rs). */
+    main?: true;
+    /** What the bot said last in it, as one line (`at` in milliseconds). */
+    lastMessage?: { text: string; at?: number };
+  };
   coordinatorRole?: 'coordinator' | 'thread';
   /** Started as a coordinator's thread, also by a coordinator on another computer; absent otherwise (gxserver `coordinators/user_lists.rs`). */
   startedByCoordinator?: boolean;

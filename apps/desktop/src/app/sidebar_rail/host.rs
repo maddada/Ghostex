@@ -56,6 +56,11 @@ impl GhostexGpuiApp {
                 state.available = snapshot.is_some_and(|snapshot| snapshot.bots_enabled);
                 state.showing = snapshot.is_some_and(|snapshot| snapshot.bots_mode);
             }
+            // The GBots space (CDXC:GBots 2026-12-10 in gx-core sidebar_view/gbots.rs).
+            "gbots" => {
+                state.available = snapshot.is_some_and(|snapshot| snapshot.gbots_available);
+                state.showing = snapshot.is_some_and(|snapshot| snapshot.gbots_mode);
+            }
             // CDXC:Autopilot 2026-12-05 DECISION in gx-core sidebar_view/chief.rs
             // `split_autopilot_rows`: shown while some computer has an Autopilot row; on while the
             // sidebar shows only those rows; a dot while one of them needs the user.
@@ -216,6 +221,7 @@ impl GhostexGpuiApp {
             "agentsHub" => self.toggle_takeover_page(TakeoverPage::AgentsHub, window, cx),
             "allAutomations" => self.toggle_takeover_page(TakeoverPage::AllAutomations, window, cx),
             "hermes" => self.toggle_native_sidebar_bots_mode(cx),
+            "gbots" => self.toggle_native_sidebar_gbots_mode(cx),
             "autopilot" => self.toggle_native_sidebar_autopilot_mode(cx),
             "voiceCall" => self.toggle_voice_agent_conversation(cx),
             "usage" => self.toggle_usage_takeover(cx),

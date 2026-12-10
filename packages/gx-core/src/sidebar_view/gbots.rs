@@ -1,31 +1,31 @@
-//! Main Hub's GBots section: each GBot's project (`gbotsBot` on the project row) is drawn as the
-//! bot's row under Chief of Staff, with the bot's chats folding under it like a project's
-//! sessions, and never in the projects list, a Space or the Bots space.
+//! The rail's GBots space: each GBot's project (`gbotsBot` on the project row) is drawn as the
+//! bot's row, with its chats folding under it like a project's sessions, and never in the
+//! projects list, a Space, Ghostex AI's group or the Bots space.
 //!
 //! The bot groups are ordinary project groups (built, focused, counted and walked like any), so a
 //! bot chat's row, menu, status and next/previous order come for free; only where they are drawn
-//! differs: right after the home group (and its session groups) in `SidebarView::order`, while
-//! neither the home group nor the GBots heading is folded.
+//! differs: alone, in `SidebarMode::Gbots`, pinned bots first, then the rest by their latest
+//! message, then each department.
 //!
-//! CDXC:GBots 2026-11-09 DECISION:
-//! User (Q2101 A): GBots show "under Chief of Staff in Main Hub": a GBots group between Chief of Staff and the loose sessions, each bot's chats folding under its row like a project's sessions; hidden with Main Hub. With Main Hub's group not drawn (another Space, the computers' homes not shown) no GBot is drawn either, and the Bots space keeps only Hermes, so a bot never shows twice.
-//! CDXC:GBots 2026-11-09 DECISION:
-//! User (plan piece 6, mockup Q2101 A): departments are small sub-headings under the GBots heading, each folding its bots; the GBots of no department come first, right under the heading, then each department in its order with its lead first (marked with a crown), the rest by name. A department never shows outside GBots.
-//! SEE-ALSO: server/src/gbots/presentation.rs (`gbotsBot`, `gbotsProject`), apps/desktop/src/app/native_sidebar/gbots_rows.rs (the renderer), apps/mobile/app/src/contract/gbots.ts (the phone's same placement).
+//! CDXC:GBots 2026-12-10 DECISION:
+//! User (Q1210 "Own space on the rail", Q1211 "Friendly rows", Q1214 departments kept): GBots leave Ghostex AI for their own space: the rail's GBots button puts the sidebar in [`SidebarMode::Gbots`], which lists only the bots, as friendly rows (face, name, last message, time, unread). Pinned bots come first, then the bots of no department by their latest message, then each department under a small heading with its lead first (a crown), the rest by latest message. Supersedes the 2026-11-09 Q2101 A placement "under Chief of Staff in Main Hub".
+//! SEE-ALSO: server/src/gbots/look.rs (`face`, `pinned`, `main`, `lastMessage`), apps/desktop/src/app/native_sidebar/gbots_rows.rs (the renderer), apps/mobile/app/src/contract/gbots.ts (the phone's same space).
 
 use ghostex_gx_protocol::presentation::PresentationProject;
 
-/// The GBots heading of one home group, and the bot groups drawn under it.
+/// The GBots space's list: the bot groups, pinned first.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct GbotsSectionView {
-    /// The home group this section is drawn in.
+    /// Empty: the space is drawn alone, in no home group (kept for the fold keys).
     pub home_group_id: String,
     /// The heading's fold key in `collapsedGroupsById` (`ToggleGroupCollapsed`).
     pub storage_id: String,
     pub collapsed: bool,
     /// Every bot group, in drawing order; their rows are drawn only while `collapsed` is off.
     pub group_ids: Vec<String>,
-    /// The bots of no department, drawn right under the heading.
+    /// The pinned bots, drawn first under a Pinned heading, by latest message.
+    pub pinned_group_ids: Vec<String>,
+    /// The bots of no department that are not pinned, by latest message.
     pub loose_group_ids: Vec<String>,
     /// The departments, each a sub-heading over its bots.
     pub departments: Vec<GbotsDepartmentView>,
@@ -41,7 +41,7 @@ pub struct GbotsDepartmentView {
     /// Its fold key in `collapsedGroupsById` (`ToggleGroupCollapsed`).
     pub storage_id: String,
     pub collapsed: bool,
-    /// Its bots, the lead first, then by name.
+    /// Its bots that are not pinned, the lead first, then by latest message.
     pub group_ids: Vec<String>,
 }
 
@@ -78,4 +78,23 @@ pub(crate) fn order_gbot_projects(projects: Vec<&PresentationProject>) -> Vec<St
         .into_iter()
         .map(|project| project.project_id.clone())
         .collect()
+}
+
+/// When a bot group last heard from its bot: the newest `lastMessage` time of its chats, else
+/// their latest activity.
+pub(crate) fn latest_ms(group: &super::view::GroupView) -> i64 {
+    group
+        .core
+        .sessions
+        .iter()
+        .filter_map(|session| {
+            session
+                .row
+                .gbots_last_message
+                .as_ref()
+                .and_then(|(_, at)| *at)
+                .or(session.row.timing.last_interaction_ms)
+        })
+        .max()
+        .unwrap_or_default()
 }

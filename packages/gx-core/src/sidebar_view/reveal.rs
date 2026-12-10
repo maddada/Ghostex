@@ -183,6 +183,10 @@ pub fn reveal_plan(
         false if !inputs.settings.unified_sidebar && row_is_autopilot(core, sidebar_session_id) => {
             SidebarMode::Autopilot
         }
+        // A GBot's chat is only in the GBots space (gbots.rs).
+        false if !inputs.settings.unified_sidebar && row_is_gbot(core, sidebar_session_id) => {
+            SidebarMode::Gbots
+        }
         false => SidebarMode::Projects,
     };
     let select_mode = (row_mode != effective_sidebar_mode(&inputs.settings, &inputs.ui))
@@ -322,9 +326,10 @@ pub fn space_for_focused_row(
     // remember; asking a build would only find that out the slow way.
     if matches!(
         effective_sidebar_mode(&inputs.settings, &inputs.ui),
-        SidebarMode::Bots | SidebarMode::Autopilot
+        SidebarMode::Bots | SidebarMode::Autopilot | SidebarMode::Gbots
     ) || row_is_bot(core, sidebar_session_id)
         || row_is_autopilot(core, sidebar_session_id)
+        || row_is_gbot(core, sidebar_session_id)
     {
         return None;
     }
@@ -406,6 +411,16 @@ fn row_is_autopilot(core: &Core, sidebar_session_id: &str) -> bool {
             .loaded(&key.machine)
             .and_then(|loaded| loaded.project(&key.project_id))
             .is_some_and(|project| project.autopilot_supervisor_project)
+    })
+}
+
+/// The row is a GBot's chat: a session of a bot's project, while GBots are on.
+fn row_is_gbot(core: &Core, sidebar_session_id: &str) -> bool {
+    SessionKey::parse_sidebar_session_id(sidebar_session_id).is_some_and(|key| {
+        core.presentation()
+            .loaded(&key.machine)
+            .and_then(|loaded| loaded.project(&key.project_id))
+            .is_some_and(|project| project.gbots_bot.is_some())
     })
 }
 

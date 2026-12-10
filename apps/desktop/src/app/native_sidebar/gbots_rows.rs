@@ -1,25 +1,20 @@
-//! Main Hub's GBots section: the GBots heading under Chief of Staff, then one row per GBot (its
-//! icon in its colour, its name, a status dot while a chat works or waits) whose chats fold under
-//! it like a project's sessions. A bot row's menu has New Chat, GBot Settings…, Memory…,
-//! Department… and Remove GBot…; the heading's has New GBot…, Import Team… and Export Team…. Department sub-headings are
-//! gbots_departments.rs.
+//! A GBot's row in the rail's GBots space (gbots_space.rs draws it): its look as its project
+//! row carries it, its menu (New Chat, Pin, Pause, Clear Chat, Change Face, GBot Settings…,
+//! Memory…, Department…, Computer…, Remove GBot…), its other chats folding under it, and the
+//! `gbots` commands those run. Department sub-headings are gbots_departments.rs.
 //!
-//! CDXC:GBots 2026-11-09 DECISION:
-//! User (Q2101 A, Q2102 A, Q2104 A): GBots sit under Chief of Staff in Main Hub, between Chief of Staff and Main Hub's loose sessions; a bot is marked by "an icon and a colour"; its settings open "in their own window from its row" (right-click, GBot Settings…). A bot's chats are ordinary session rows (their own menus, status and click), folding under the bot's row the way a project's sessions fold under its header.
+//! CDXC:GBots 2026-12-10 DECISION in packages/gx-core/src/sidebar_view/gbots.rs: the bots left
+//! Main Hub for their own space; a row opens the bot's main chat and its other chats fold under
+//! it. Supersedes the 2026-11-09 Q2101 A rows under Chief of Staff. Still from 2026-11-09 (Q2102 A, Q2104 A): a bot is marked by its colour, and its settings open "in their own window from its row" (right-click, GBot Settings…).
 //! SEE-ALSO: packages/gx-core/src/sidebar_view/gbots.rs (which groups, in what order), server/src/gbots/ (`/api/gbots`), apps/desktop/src/app/gbot_settings_modal_lifecycle.rs (the settings window), apps/mobile/app/src/components/sessions/GbotsRows.tsx (the phone's same rows).
 
-use gpui::prelude::FluentBuilder;
-use gpui::{
-    AnyElement, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement,
-    StatefulInteractiveElement, Styled, div, px, svg,
-};
-use gpui_component::{ElementExt as _, h_flex, v_flex};
+use gpui::{AnyElement, IntoElement, ParentElement, Styled, div, px};
+use gpui_component::v_flex;
 use serde_json::{Value, json};
 
 use super::appearance::SidebarAppearance;
 use super::model::{NativeSidebarGroup, NativeSidebarSnapshot};
 use crate::GhostexGpuiApp;
-use crate::app::{consts::*, helpers::*};
 
 /// A GBot's look as its project row carries it (gx-core `ProjectContextView::gbot`).
 pub(crate) struct GbotLook {
@@ -36,6 +31,13 @@ pub(crate) struct GbotLook {
     pub(crate) computer: Option<(String, String)>,
     /// It may use that computer's screen and apps.
     pub(crate) computer_use: bool,
+    /// Its face: `ghost:<expression>`, `emoji:<emoji>` or `picture` (server/src/gbots/look.rs).
+    pub(crate) face: String,
+    /// The picture a `picture` face shows (a data URL).
+    pub(crate) picture: Option<String>,
+    pub(crate) pinned: bool,
+    /// Its next routine run: name, ISO time and schedule in words.
+    pub(crate) next_run: Option<(String, String, String)>,
 }
 
 impl NativeSidebarGroup {
@@ -72,6 +74,22 @@ impl NativeSidebarGroup {
                 .pointer("/computer/computerUse")
                 .and_then(Value::as_bool)
                 == Some(true),
+            face: text("face").to_string(),
+            picture: Some(text("picture").to_string()).filter(|picture| !picture.is_empty()),
+            pinned: gbot.get("pinned").and_then(Value::as_bool) == Some(true),
+            next_run: gbot.get("nextRun").and_then(|next| {
+                let field = |key: &str| {
+                    next.get(key)
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_string()
+                };
+                Some((
+                    field("name"),
+                    Some(field("at")).filter(|at| !at.is_empty())?,
+                    field("schedule"),
+                ))
+            }),
         })
     }
 
@@ -168,13 +186,25 @@ pub(super) fn gbots_command(op: &str, extra: Value) -> Value {
 }
 
 /// A bot row's menu (the sessions sidebar's menu builder draws it).
-fn gbot_menu(look: &GbotLook, machine_id: &str) -> Value {
+pub(super) fn gbot_menu(look: &GbotLook, machine_id: &str) -> Value {
     let target = json!({ "botId": look.bot_id, "name": look.name, "machineId": machine_id });
+    let with = |extra: Value| {
+        let mut target = target.clone();
+        if let (Some(target), Some(extra)) = (target.as_object_mut(), extra.as_object()) {
+            target.extend(extra.clone());
+        }
+        target
+    };
     let mut items = vec![
         json!({ "label": "New Chat", "icon": "plus", "disabled": look.paused, "command": gbots_command("newChat", target.clone()) }),
     ];
     items.extend(call_item(look, &target));
     items.extend([
+        json!({ "label": if look.pinned { "Unpin" } else { "Pin" }, "icon": if look.pinned { "pin-outline" } else { "pin-filled" }, "command": gbots_command("pin", with(json!({ "pinned": !look.pinned }))) }),
+        json!({ "label": if look.paused { "Resume" } else { "Pause" }, "icon": if look.paused { "player-play" } else { "player-pause" }, "command": gbots_command("pause", with(json!({ "paused": !look.paused }))) }),
+        json!({ "label": "Clear Chat", "icon": "eraser", "disabled": look.paused, "command": gbots_command("clearMain", target.clone()) }),
+        json!({ "label": "Change Face…", "icon": "ghost", "command": gbots_command("settings", target.clone()) }),
+        json!({ "separator": true }),
         json!({ "label": "GBot Settings…", "icon": "settings", "command": gbots_command("settings", target.clone()) }),
         json!({ "label": "Memory…", "icon": "brain", "command": gbots_command("memory", target.clone()) }),
         json!({ "label": "Department…", "icon": "users", "command": gbots_command("department", target.clone()) }),
@@ -199,203 +229,7 @@ fn call_item(look: &GbotLook, target: &Value) -> Option<Value> {
     })
 }
 
-/// The GBots heading's menu.
-fn heading_menu() -> Value {
-    json!([
-        { "label": "New GBot…", "icon": "plus", "command": gbots_command("newGbot", json!({})) },
-        { "separator": true },
-        { "label": "Import Team…", "icon": "download", "command": gbots_command("importTeam", json!({})) },
-        { "label": "Export Team…", "icon": "upload", "command": gbots_command("exportTeam", json!({})) },
-    ])
-}
-
 impl GhostexGpuiApp {
-    /// The GBots section drawn inside `home` (Main Hub's group), or `None` when that group has none.
-    pub(crate) fn render_native_gbots_section(
-        &self,
-        home: &NativeSidebarGroup,
-        snapshot: &NativeSidebarSnapshot,
-        appearance: &SidebarAppearance,
-        cx: &mut gpui::Context<Self>,
-    ) -> Option<AnyElement> {
-        let section = snapshot
-            .gbots
-            .iter()
-            .find(|section| section.home_group_id == home.group_id)?;
-        let key = format!("group:{}", section.storage_id);
-        let bots = self
-            .native_sidebar
-            .disclosures
-            .present(&key, section.collapsed)
-            .then(|| {
-                // The GBots of no department, then each department's sub-heading and bots
-                // (gbots_departments.rs).
-                let rows = v_flex()
-                    .w_full()
-                    .children(self.render_native_gbot_blocks(
-                        &section.loose_group_ids,
-                        snapshot,
-                        appearance,
-                        cx,
-                    ))
-                    .children(section.departments.iter().map(|department| {
-                        self.render_native_gbots_department(department, snapshot, appearance, cx)
-                    }))
-                    .into_any_element();
-                self.render_native_disclosure(key, rows, cx)
-            });
-        Some(
-            v_flex()
-                .w_full()
-                .flex_shrink_0()
-                .child(self.render_native_gbots_heading(
-                    &section.storage_id,
-                    section.collapsed,
-                    folded_summary(snapshot, &section.group_ids),
-                    appearance,
-                    cx,
-                ))
-                .children(bots)
-                .into_any_element(),
-        )
-    }
-
-    /// "GBots", in the look of a section heading: a click folds every bot, the "+" and the
-    /// right-click menu add one.
-    fn render_native_gbots_heading(
-        &self,
-        storage_id: &str,
-        collapsed: bool,
-        folded: FoldedSummary,
-        appearance: &SidebarAppearance,
-        cx: &mut gpui::Context<Self>,
-    ) -> AnyElement {
-        let scale = appearance.scale;
-        let hover_key = format!("gbots-heading-{storage_id}");
-        let hovered = self.native_sidebar.hovered_section.as_ref() == Some(&hover_key);
-        let fold_id = storage_id.to_string();
-        let stop_key = format!("gbots-heading:{storage_id}");
-        let owner = super::menus::MenuOwner::default();
-        let menu_owner = owner.clone();
-        h_flex()
-            .id(format!("native-sidebar-gbots-heading-{storage_id}"))
-            .on_prepaint(super::menus::record_menu_owner(&owner))
-            .role(gpui::Role::Button)
-            .aria_label("GBots")
-            .aria_expanded(!collapsed)
-            .mx(px(3.0 * scale))
-            .mt(px(4.0 * scale))
-            // A section heading's measures (sections.rs, 2026-11-21).
-            .h(px(super::sections::SECTION_HEADING_HEIGHT * scale))
-            .when(!collapsed, |row| {
-                row.mb(px(super::sections::SECTION_HEADING_GAP_BELOW * scale))
-            })
-            .pl(px(5.0 * scale))
-            .pr(px(6.0 * scale))
-            .gap(px(5.0 * scale))
-            .font_weight(FontWeight::LIGHT)
-            .text_color(chrome_color(0xd8d8d8, 0x292929).opacity(0.34))
-            .rounded(px(super::appearance::SIDEBAR_ROW_RADIUS * scale))
-            .hover(|row| {
-                row.bg(chrome_ink().opacity(0.06))
-                    .text_color(chrome_color(0xd8d8d8, 0x292929).opacity(0.58))
-            })
-            .child(ghostex_i18n::tr("GBots"))
-            .when(hovered, |row| {
-                row.child(titlebar_svg_icon(
-                    if collapsed {
-                        COMMAND_ICON_CHEVRON_RIGHT
-                    } else {
-                        COMMAND_ICON_CHEVRON_DOWN
-                    },
-                    14.0 * scale,
-                    appearance.muted,
-                ))
-            })
-            .child(div().flex_1())
-            // Folded, the heading carries overlapping status dots on the far right (hiding the
-            // count until hover, matching sections.rs), or the count when idle.
-            .when(collapsed, |row| {
-                if !hovered && folded.any() {
-                    row.child(super::status::folded_status_indicator(
-                        folded.working,
-                        folded.attention,
-                        folded.background_work,
-                        folded.question,
-                        folded.approval,
-                        scale,
-                        titlebar_background(),
-                    ))
-                } else {
-                    row.child(super::sessions::section_count_label(folded.bots, scale))
-                }
-            })
-            .when(hovered, |row| {
-                row.child(
-                    div()
-                        .id(format!("native-sidebar-gbots-add-{storage_id}"))
-                        .size(px(16.0 * scale))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(4.0 * scale))
-                        .hover(|button| {
-                            button.bg(chrome_ink()
-                                .opacity(crate::app::window::native_modal_kit::UI_HOVER_WASH_ALPHA))
-                        })
-                        .child(titlebar_svg_icon(
-                            "titlebar/plus.svg",
-                            12.0 * scale,
-                            appearance.muted,
-                        ))
-                        .on_click(cx.listener(|app, _, window, cx| {
-                            cx.stop_propagation();
-                            app.run_native_sidebar_gbots_command(
-                                &gbots_command("newGbot", json!({})),
-                                window,
-                                cx,
-                            );
-                        })),
-                )
-            })
-            .on_hover(cx.listener(move |app, hovered, _, cx| {
-                if *hovered {
-                    app.native_sidebar.hovered_section = Some(hover_key.clone());
-                } else if app.native_sidebar.hovered_section.as_ref() == Some(&hover_key) {
-                    app.native_sidebar.hovered_section = None;
-                }
-                cx.notify();
-            }))
-            .on_click(cx.listener(move |app, _, _, cx| {
-                cx.stop_propagation();
-                app.dispatch_native_sidebar_ui(
-                    json!({"type": "toggleGroup", "groupId": fold_id}),
-                    cx,
-                );
-            }))
-            .on_mouse_down(MouseButton::Right, move |event, window, cx| {
-                cx.stop_propagation();
-                Self::show_native_sidebar_context_menu(
-                    &heading_menu(),
-                    menu_owner.get(),
-                    event.position,
-                    scale,
-                    window,
-                    cx,
-                );
-            })
-            .map(|row| {
-                self.sidebar_focus_stop(
-                    row,
-                    stop_key,
-                    super::focus_order::SidebarStopPlace::List,
-                    appearance,
-                    cx,
-                )
-            })
-            .into_any_element()
-    }
-
     /// The bot blocks of `group_ids`, in that order.
     pub(super) fn render_native_gbot_blocks(
         &self,
@@ -416,7 +250,8 @@ impl GhostexGpuiApp {
             .collect()
     }
 
-    /// One bot: its row and, while it is open or folding, its chats.
+    /// One bot: its friendly row (gbots_space.rs) and, while unfolded, its chats other than the
+    /// main one.
     fn render_native_gbot_block(
         &self,
         group: &NativeSidebarGroup,
@@ -424,249 +259,33 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
         let key = format!("group:{}", group.group_id);
-        let body = self
-            .native_sidebar
-            .disclosures
-            .present(&key, group.collapsed)
+        let main = super::gbots_space::main_session(group).map(|main| main.session_id.clone());
+        let others: Vec<_> = group
+            .sessions
+            .iter()
+            .filter(|session| Some(&session.session_id) != main.as_ref())
+            .cloned()
+            .collect();
+        let body = (!others.is_empty())
             .then(|| {
-                let content = if group.sessions.is_empty() {
-                    self.render_native_gbot_empty(group, appearance, cx)
-                } else {
-                    self.render_native_session_rows(group, group.sessions.clone(), appearance, cx)
-                };
-                let content = div()
-                    .w_full()
-                    .pl(px(12.0 * appearance.scale))
-                    .child(content)
-                    .into_any_element();
-                self.render_native_disclosure(key, content, cx)
-            });
+                self.native_sidebar
+                    .disclosures
+                    .present(&key, group.collapsed)
+                    .then(|| {
+                        let content = div()
+                            .w_full()
+                            .pl(px(44.0 * appearance.scale))
+                            .child(self.render_native_session_rows(group, others, appearance, cx))
+                            .into_any_element();
+                        self.render_native_disclosure(key, content, cx)
+                    })
+            })
+            .flatten();
         v_flex()
             .w_full()
             .flex_shrink_0()
-            .child(self.render_native_gbot_row(group, appearance, cx))
+            .child(self.render_native_gbot_friendly_row(group, appearance, cx))
             .children(body)
-            .into_any_element()
-    }
-
-    /// The bot's own row: chevron on hover, its icon in its colour, its name, and its status.
-    fn render_native_gbot_row(
-        &self,
-        group: &NativeSidebarGroup,
-        appearance: &SidebarAppearance,
-        cx: &mut gpui::Context<Self>,
-    ) -> AnyElement {
-        let scale = appearance.scale;
-        let Some(look) = group.gbot() else {
-            return div().into_any_element();
-        };
-        let machine_id = group.machine_id();
-        let menu = gbot_menu(&look, &machine_id);
-        let hover_key = format!("gbot-{}", group.group_id);
-        let hovered = self.native_sidebar.hovered_section.as_ref() == Some(&hover_key);
-        let count = |key: &str| group.summary[key].as_u64().unwrap_or_default() > 0;
-        let status = super::status::folded_status_indicator(
-            count("workingCount"),
-            count("attentionCount"),
-            count("backgroundWorkCount"),
-            count("questionCount"),
-            count("approvalCount"),
-            scale,
-            titlebar_background(),
-        );
-        let busy = [
-            "workingCount",
-            "attentionCount",
-            "backgroundWorkCount",
-            "questionCount",
-            "approvalCount",
-        ]
-        .iter()
-        .any(|key| count(key));
-        let fold_id = group.group_id.clone();
-        let stop_key = format!("gbot:{}", group.group_id);
-        let mut tooltip = if look.title.is_empty() {
-            look.name.clone()
-        } else {
-            format!("{} · {}", look.name, look.title)
-        };
-        if look.is_lead {
-            tooltip.push_str(" · Leads its department");
-        }
-        if look.computer_use {
-            tooltip.push_str(" · May use the screen and apps");
-        }
-        let computer_chip = look.computer.clone();
-        let owner = super::menus::MenuOwner::default();
-        let menu_owner = owner.clone();
-        h_flex()
-            .id(format!("native-sidebar-gbot-{}", group.group_id))
-            .on_prepaint(super::menus::record_menu_owner(&owner))
-            .role(gpui::Role::Button)
-            .aria_label(look.name.clone())
-            .aria_expanded(!group.collapsed)
-            .mx(px(3.0 * scale))
-            .h(px(32.0 * scale))
-            .pl(px(5.0 * scale))
-            .pr(px(6.0 * scale))
-            .gap(px(7.0 * scale))
-            .rounded(px(super::appearance::SIDEBAR_ROW_RADIUS * scale))
-            .text_color(appearance.foreground)
-            .when(look.paused, |row| row.opacity(0.55))
-            .hover(|row| row.bg(appearance.hover))
-            .child(
-                div()
-                    .size(px(16.0 * scale))
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(if hovered {
-                        titlebar_svg_icon(
-                            if group.collapsed {
-                                COMMAND_ICON_CHEVRON_RIGHT
-                            } else {
-                                COMMAND_ICON_CHEVRON_DOWN
-                            },
-                            12.0 * scale,
-                            appearance.muted,
-                        )
-                        .into_any_element()
-                    } else {
-                        svg()
-                            .size(px(15.0 * scale))
-                            .path(format!("titlebar/{}.svg", look.icon))
-                            .text_color(look.color)
-                            .into_any_element()
-                    }),
-            )
-            .child(div().min_w_0().truncate().child(look.name.clone()))
-            // Its department's lead: a small crown after the name.
-            .when(look.is_lead, |row| {
-                row.child(
-                    svg()
-                        .flex_shrink_0()
-                        .size(px(12.0 * scale))
-                        .path("titlebar/coordinator-crown.svg")
-                        .text_color(appearance.muted),
-                )
-            })
-            .child(div().flex_1())
-            // Where its chats run when that isn't this computer: the computer's or box's name.
-            .when_some(computer_chip, |row, (kind, name)| {
-                row.child(
-                    h_flex()
-                        .flex_shrink_1()
-                        .min_w_0()
-                        .max_w(px(96.0 * scale))
-                        .gap(px(3.0 * scale))
-                        .items_center()
-                        .text_size(px(11.0 * scale))
-                        .text_color(appearance.muted)
-                        .child(
-                            svg()
-                                .flex_shrink_0()
-                                .size(px(11.0 * scale))
-                                .path(if kind == "cloudBox" {
-                                    "titlebar/cloud.svg"
-                                } else {
-                                    "titlebar/device-laptop.svg"
-                                })
-                                .text_color(appearance.muted),
-                        )
-                        .child(div().min_w_0().truncate().child(name)),
-                )
-            })
-            .when(look.paused, |row| {
-                row.child(
-                    div()
-                        .flex_shrink_0()
-                        .text_size(px(11.0 * scale))
-                        .text_color(appearance.muted)
-                        .child(ghostex_i18n::tr("Paused")),
-                )
-            })
-            .when(busy, |row| row.child(status))
-            .tooltip(move |window, cx| {
-                super::tooltips::sidebar_style_tooltip(tooltip.clone(), window, cx)
-            })
-            .on_hover(cx.listener(move |app, hovered, _, cx| {
-                if *hovered {
-                    app.native_sidebar.hovered_section = Some(hover_key.clone());
-                } else if app.native_sidebar.hovered_section.as_ref() == Some(&hover_key) {
-                    app.native_sidebar.hovered_section = None;
-                }
-                cx.notify();
-            }))
-            .on_click(cx.listener(move |app, _, _, cx| {
-                cx.stop_propagation();
-                app.dispatch_native_sidebar_ui(
-                    json!({"type": "toggleGroup", "groupId": fold_id}),
-                    cx,
-                );
-            }))
-            .on_mouse_down(MouseButton::Right, move |event, window, cx| {
-                cx.stop_propagation();
-                Self::show_native_sidebar_context_menu(
-                    &menu,
-                    menu_owner.get(),
-                    event.position,
-                    scale,
-                    window,
-                    cx,
-                );
-            })
-            .map(|row| {
-                self.sidebar_focus_stop(
-                    row,
-                    stop_key,
-                    super::focus_order::SidebarStopPlace::List,
-                    appearance,
-                    cx,
-                )
-            })
-            .into_any_element()
-    }
-
-    /// A bot with no open chat: a "New Chat" row that opens one, like an empty project's New Session.
-    fn render_native_gbot_empty(
-        &self,
-        group: &NativeSidebarGroup,
-        appearance: &SidebarAppearance,
-        cx: &mut gpui::Context<Self>,
-    ) -> AnyElement {
-        let scale = appearance.scale;
-        let Some(look) = group.gbot() else {
-            return div().into_any_element();
-        };
-        let command = gbots_command(
-            "newChat",
-            json!({ "botId": look.bot_id, "name": look.name, "machineId": group.machine_id() }),
-        );
-        div()
-            .id(format!("native-sidebar-gbot-empty-{}", group.group_id))
-            .h(px(super::session_list::SESSION_HEIGHT * scale))
-            .mx(px(3.0 * scale))
-            .pl(px(26.0 * scale))
-            .flex()
-            .items_center()
-            .rounded(px(super::appearance::SIDEBAR_ROW_RADIUS * scale))
-            .text_color(appearance.muted)
-            .hover(|row| row.bg(appearance.hover))
-            .child(ghostex_i18n::tr("New Chat"))
-            .on_click(cx.listener(move |app, _, window, cx| {
-                cx.stop_propagation();
-                app.run_native_sidebar_gbots_command(&command, window, cx);
-            }))
-            .map(|row| {
-                self.sidebar_focus_stop(
-                    row,
-                    format!("gbot-empty:{}", group.group_id),
-                    super::focus_order::SidebarStopPlace::List,
-                    appearance,
-                    cx,
-                )
-            })
             .into_any_element()
     }
 
@@ -718,6 +337,36 @@ impl GhostexGpuiApp {
                 cx,
             ),
             "newChat" => self.start_native_sidebar_gbot_chat(&machine, bot_id, cx),
+            "pin" | "pause" => {
+                let (key, failed) = if text("op") == "pin" {
+                    ("pinned", "GBot not pinned")
+                } else {
+                    ("paused", "GBot not paused")
+                };
+                let on = command.get(key).and_then(Value::as_bool).unwrap_or(true);
+                self.call_native_sidebar_gbots(
+                    &machine,
+                    json!({ "op": text("op"), "bot": bot_id, key: on }),
+                    failed,
+                    |_, _, _| {},
+                    cx,
+                );
+            }
+            "clearMain" => {
+                let name = text("name");
+                self.gx_store_confirm_in_app(
+                    ghostex_gx_core::CloseConfirmation {
+                        title: format!("Clear your chat with {name}?"),
+                        message: "The chat closes and a fresh one starts. Its memory stays."
+                            .to_owned(),
+                        confirm_label: "Clear Chat".to_owned(),
+                    },
+                    Box::new(move |app, cx| {
+                        app.clear_native_sidebar_gbot_main(&machine, bot_id, cx)
+                    }),
+                    cx,
+                );
+            }
             #[cfg(not(ghostex_web))]
             "call" => self.call_gbot(&machine, bot_id, text("name"), window, cx),
             "remove" => {
@@ -751,11 +400,57 @@ impl GhostexGpuiApp {
         bot_id: String,
         cx: &mut gpui::Context<Self>,
     ) {
-        let machine_for_row = machine.to_string();
-        self.call_native_sidebar_gbots(
+        self.open_native_sidebar_gbot_chat_op(
             machine,
             json!({ "op": "newChat", "bot": bot_id }),
             "Chat not opened",
+            cx,
+        );
+    }
+
+    /// The bot's main chat, opened when it has none yet, and focused (its row's click).
+    pub(crate) fn open_native_sidebar_gbot_main(
+        &mut self,
+        machine: &str,
+        bot_id: String,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.open_native_sidebar_gbot_chat_op(
+            machine,
+            json!({ "op": "openMain", "bot": bot_id }),
+            "Chat not opened",
+            cx,
+        );
+    }
+
+    /// Clear Chat: closes the main chat, starts a fresh one and focuses it.
+    fn clear_native_sidebar_gbot_main(
+        &mut self,
+        machine: &str,
+        bot_id: String,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.open_native_sidebar_gbot_chat_op(
+            machine,
+            json!({ "op": "clearMain", "bot": bot_id }),
+            "Chat not cleared",
+            cx,
+        );
+    }
+
+    /// Runs an `/api/gbots` op that answers with `chat` and focuses that chat's row.
+    fn open_native_sidebar_gbot_chat_op(
+        &mut self,
+        machine: &str,
+        params: Value,
+        failed: &'static str,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let machine_for_row = machine.to_string();
+        self.call_native_sidebar_gbots(
+            machine,
+            params,
+            failed,
             move |app, result, cx| {
                 let chat = &result["chat"];
                 if let (Some(project_id), Some(session_id)) =
@@ -772,14 +467,7 @@ impl GhostexGpuiApp {
                         session_id: session_id.to_string(),
                     }
                     .to_sidebar_session_id();
-                    app.dispatch_native_sidebar_ui(
-                        json!({ "type": "selectSession", "sessionId": row_id, "mode": "focus" }),
-                        cx,
-                    );
-                    #[cfg(not(ghostex_web))]
-                    {
-                        let _ = app.react_to_native_sidebar_session_click(&row_id, cx);
-                    }
+                    app.focus_native_sidebar_gbot_chat(&row_id, cx);
                 }
             },
             cx,

@@ -218,6 +218,33 @@ pub struct PresentationGbotsBot {
     /// `coordinator_remote_threads`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub remote_chats: Vec<PresentationRemoteThread>,
+    /// Its face in the GBots space: `ghost:<expression>`, `emoji:<emoji>` or `picture`
+    /// (server/src/gbots/look.rs); empty from a computer older than the GBots space.
+    #[serde(default, deserialize_with = "crate::de::null_as_default")]
+    pub face: String,
+    /// The picture a `picture` face shows, a small data URL.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picture: Option<String>,
+    /// Pinned to the top of the GBots space.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub pinned: bool,
+    /// Its soonest routine run, which its row's tooltip names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_run: Option<PresentationGbotsNextRun>,
+}
+
+/// A GBot's next routine run (`gbotsBot.nextRun`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PresentationGbotsNextRun {
+    /// When, as an ISO time.
+    #[serde(default, deserialize_with = "crate::de::null_as_default")]
+    pub at: String,
+    #[serde(default, deserialize_with = "crate::de::null_as_default")]
+    pub name: String,
+    /// Its schedule in words ("Every day at 8:00").
+    #[serde(default, deserialize_with = "crate::de::null_as_default")]
+    pub schedule: String,
 }
 
 /// Where a GBot's chats run (`gbotsBot.computer`).
@@ -244,6 +271,23 @@ pub struct PresentationGbotsChat {
     /// `user`, `chief`, or later `bot:<id>`, `routine:<id>`, `room:<id>`, `api:<id>`.
     #[serde(default, deserialize_with = "crate::de::null_as_default")]
     pub opened_by: String,
+    /// Its bot's main chat, the one the bot's row opens (server/src/gbots/look.rs).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub main: bool,
+    /// What the bot said last in it, as one line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_message: Option<PresentationGbotsLastMessage>,
+}
+
+/// A GBot chat's newest reply (`gbotsChat.lastMessage`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PresentationGbotsLastMessage {
+    #[serde(default, deserialize_with = "crate::de::null_as_default")]
+    pub text: String,
+    /// When, in milliseconds, when the transcript says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<i64>,
 }
 
 /// Sanitized git preferences published on the presentation project.

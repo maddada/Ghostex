@@ -144,7 +144,11 @@ impl GhostexGpuiApp {
                 view.revision,
                 window,
             );
-        } else if list_classic && !content.bots_mode && !content.autopilot_mode {
+        } else if list_classic
+            && !content.bots_mode
+            && !content.autopilot_mode
+            && !content.gbots_mode
+        {
             for section in extension_view
                 .sections_top
                 .iter()
@@ -404,7 +408,8 @@ impl GhostexGpuiApp {
                                     .when(
                                         list_classic
                                             && !content.bots_mode
-                                            && !content.autopilot_mode,
+                                            && !content.autopilot_mode
+                                            && !content.gbots_mode,
                                         |column| {
                                             column.children(self.render_native_extension_sections(
                                                 &extension_view.sections_top,
@@ -420,8 +425,18 @@ impl GhostexGpuiApp {
                                             cx,
                                         ))
                                     })
+                                    // The rail's GBots space draws its own list
+                                    // (gbots_space.rs).
+                                    .when(list_classic && content.gbots_mode, |column| {
+                                        column.child(self.render_native_gbots_space(
+                                            &content,
+                                            &appearance,
+                                            cx,
+                                        ))
+                                    })
                                     .when(
                                         classic
+                                            && !content.gbots_mode
                                             && content.order.is_empty()
                                             && content.machine_notice.is_none(),
                                         |column| {
@@ -486,7 +501,8 @@ impl GhostexGpuiApp {
                                     .when(
                                         list_classic
                                             && !content.bots_mode
-                                            && !content.autopilot_mode,
+                                            && !content.autopilot_mode
+                                            && !content.gbots_mode,
                                         |column| {
                                             column.children(self.render_native_extension_sections(
                                                 &extension_view.sections_bottom,
@@ -517,6 +533,7 @@ impl GhostexGpuiApp {
                                         list_classic
                                             && !content.bots_mode
                                             && !content.autopilot_mode
+                                            && !content.gbots_mode
                                             && !content.order.is_empty(),
                                         |column| {
                                             column.children(

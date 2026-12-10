@@ -80,6 +80,7 @@ pub(crate) fn rail_item_icon(key: &str) -> &'static str {
         "allAutomations" => "titlebar/clock.svg",
         "commands" => "titlebar/bolt.svg",
         "hermes" => "agent-icons/hermes-agent.svg",
+        "gbots" => "titlebar/ghost.svg",
         // Autopilot's mark everywhere else (Settings, the chat's pill).
         "autopilot" => "titlebar/plane.svg",
         "claude" => "agent-icons/claude.svg",

@@ -233,4 +233,5 @@ pub const GXSERVER_MIGRATION_IDS: &[&str] = &[
     "0098_coordinator_coming_page_request",
     "0099_agent_reminders",
     "0100_automation_report_to",
+    "0101_gbots_face",
 ];

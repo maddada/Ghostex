@@ -42,6 +42,10 @@ pub struct SidebarView {
     pub autopilot_available: bool,
     /// The list shows only the Autopilot rows (`SidebarMode::Autopilot`).
     pub autopilot_mode: bool,
+    /// GBots are on and some computer has one, so the rail draws the GBots button (gbots.rs).
+    pub gbots_available: bool,
+    /// The list shows only the GBots, the rail's GBots space (`SidebarMode::Gbots`).
+    pub gbots_mode: bool,
     /// How the Autopilot rows count, for the Autopilot button's dot.
     pub autopilot_counts: MachineSummary,
     /// The Bots list starts with the pinned Automations row: Bots and Bot automations are both on.
@@ -64,7 +68,7 @@ pub struct SidebarView {
     /// The selected remote machine is not connected, so the list says why above whatever it still
     /// holds (`machines::machine_notice`). Absent for this computer and a connected machine.
     pub machine_notice: Option<MachineNotice>,
-    /// Main Hub's GBots section (`gbots.rs`): at most one, under the drawn home group.
+    /// The GBots space's list (`gbots.rs`): one section while `gbots_mode`, else none.
     pub gbots: Vec<super::gbots::GbotsSectionView>,
     /// Chief's rows (`chief.rs`): the selected machine's, or with computers combined this
     /// computer's first and then each other computer's. Drawn under the Spaces bar whether or
@@ -1042,6 +1046,10 @@ pub struct SessionRow {
     /// A GBot chat Chief of Staff opened (gxserver's `gbotsChat.openedBy`): its row carries a small
     /// "Chief" tag under the bot (apps/desktop/src/app/native_sidebar/gbots_rows.rs).
     pub opened_by_chief: bool,
+    /// Its GBot's main chat (`gbotsChat.main`), the one the bot's row opens (gbots.rs).
+    pub gbots_main: bool,
+    /// What its GBot said last in it (`gbotsChat.lastMessage`): the text and, when known, when.
+    pub gbots_last_message: Option<(String, Option<i64>)>,
     /// gxserver's `sidebarOrder`: the manual place the Project sidebar gives the row among its
     /// project's rows (and the order of its Pinned), which the Unified sidebar's pinned cards
     /// follow too (unified_sidebar/build.rs). `None` when the row has none.

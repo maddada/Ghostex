@@ -160,6 +160,8 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> SidebarView {
         )
     };
     let bots_mode = effective_sidebar_mode(input.settings, input.ui) == SidebarMode::Bots;
+    // The rail's GBots space: only the bots (gbots.rs).
+    let gbots_mode = effective_sidebar_mode(input.settings, input.ui) == SidebarMode::Gbots;
     // Autopilot's list: only the Ghostex AI entry, which holds nothing but Autopilot's rows then
     // (`chief.rs` `split_autopilot_rows`).
     let autopilot_mode = input.autopilot.mode;
@@ -423,10 +425,10 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> SidebarView {
             }
             continue;
         }
-        // A GBot follows Main Hub wherever it is drawn: no Space, Bots mode or hiding of projects
-        // without sessions applies to it (gbots.rs).
+        // A GBot is drawn only in the GBots space, where no Space or hiding of projects without
+        // sessions applies to it (gbots.rs).
         if is_gbot_group(&plan.group_id) {
-            if !bots_mode && !build.tag_filtered_out {
+            if gbots_mode && !build.tag_filtered_out {
                 groups.push(GroupView {
                     core: build.core.clone(),
                     collection_color: None,
@@ -437,7 +439,7 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> SidebarView {
             }
             continue;
         }
-        if is_bot_group(&plan.group_id) != bots_mode {
+        if gbots_mode || is_bot_group(&plan.group_id) != bots_mode {
             continue;
         }
         if let Some(selection) = selection.as_ref().filter(|_| !bots_mode) {
@@ -530,34 +532,24 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> SidebarView {
             id: group_id.clone(),
         });
     }
-    // Autopilot's list draws no GBots heading under its rows.
-    let gbots = if autopilot_mode {
-        Vec::new()
+    let gbots = if gbots_mode {
+        gbots_section(&rendered_ids, &gbot_groups, &gbot_looks, &groups, input.ui)
     } else {
-        gbots_section(
-            &home_ids,
-            &rendered_ids,
-            &gbot_groups,
-            &gbot_looks,
-            input.ui,
-        )
+        Vec::new()
     };
-    for section in gbots.iter().filter(|section| {
-        !section.collapsed
-            && !input
-                .ui
-                .collapse
-                .collapsed_groups
-                .contains(&section.home_group_id)
-    }) {
+    for section in &gbots {
         // A folded department hides its bots' rows from the walk too.
-        let drawn = section.loose_group_ids.iter().chain(
-            section
-                .departments
-                .iter()
-                .filter(|department| !department.collapsed)
-                .flat_map(|department| department.group_ids.iter()),
-        );
+        let drawn = section
+            .pinned_group_ids
+            .iter()
+            .chain(section.loose_group_ids.iter())
+            .chain(
+                section
+                    .departments
+                    .iter()
+                    .filter(|department| !department.collapsed)
+                    .flat_map(|department| department.group_ids.iter()),
+            );
         order.extend(drawn.map(|group_id| OrderItem {
             kind: OrderKind::Project,
             id: group_id.clone(),
@@ -758,6 +750,7 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> SidebarView {
             match &selection {
                 _ if bots_mode => "bots",
                 _ if autopilot_mode => "autopilot",
+                _ if gbots_mode => "gbots",
                 Some(selection) => selection.space_id(),
                 None => "all",
             }
@@ -771,6 +764,8 @@ pub(crate) fn assemble(input: AssembleInput<'_>) -> SidebarView {
         autopilot_available: input.autopilot.available,
         autopilot_mode,
         autopilot_counts: input.autopilot.counts,
+        gbots_available: input.settings.gbots_enabled,
+        gbots_mode,
         // Bot automations is Hermes' cron feed.
         automations_row: bots_mode && input.settings.bot_automations_enabled,
         automations_today: bot_runs_today,
@@ -1009,21 +1004,15 @@ pub fn collection_groups<'a>(
     })
 }
 
-/// Main Hub's GBots section: the drawn bot groups under the first drawn home group (one per list:
-/// with the computers combined the homes are one group). Empty without a drawn home or a bot.
+/// The GBots space's list: the drawn bot groups, pinned first, then the bots of no department and
+/// each department, each by its latest message (gbots.rs). Empty without a drawn bot.
 fn gbots_section(
-    home_ids: &[String],
     rendered_ids: &[String],
     gbot_groups: &[&str],
     gbot_looks: &BTreeMap<&str, &ghostex_gx_protocol::presentation::PresentationGbotsBot>,
+    groups: &[GroupView],
     ui: &SidebarUiState,
 ) -> Vec<super::gbots::GbotsSectionView> {
-    let Some(home) = home_ids
-        .iter()
-        .find(|group_id| owner_project_group_id(group_id).is_none())
-    else {
-        return Vec::new();
-    };
     let group_ids: Vec<String> = gbot_groups
         .iter()
         .filter(|group_id| rendered_ids.iter().any(|rendered| rendered == *group_id))
@@ -1032,12 +1021,28 @@ fn gbots_section(
     if group_ids.is_empty() {
         return Vec::new();
     }
-    // The groups come in drawing order (gbots.rs `order_gbot_projects`): the loose bots, then
-    // each department's bots together.
+    let latest = |group_id: &str| {
+        groups
+            .iter()
+            .find(|group| group.core.group_id == group_id)
+            .map(super::gbots::latest_ms)
+            .unwrap_or_default()
+    };
+    let newest_first = |ids: &mut Vec<String>| {
+        ids.sort_by_cached_key(|group_id| std::cmp::Reverse(latest(group_id)));
+    };
+    const SPACE: &str = "space";
+    let mut pinned_group_ids = Vec::new();
     let mut loose_group_ids = Vec::new();
     let mut departments: Vec<super::gbots::GbotsDepartmentView> = Vec::new();
+    // The groups come in department order (gbots.rs `order_gbot_projects`): the loose bots, then
+    // each department's bots together.
     for group_id in &group_ids {
         let look = gbot_looks.get(group_id.as_str());
+        if look.is_some_and(|bot| bot.pinned) {
+            pinned_group_ids.push(group_id.clone());
+            continue;
+        }
         let Some((department_id, bot)) = look.and_then(|bot| {
             bot.department_id
                 .as_ref()
@@ -1054,7 +1059,7 @@ fn gbots_section(
             department.group_ids.push(group_id.clone());
             continue;
         }
-        let storage_id = super::gbots::gbots_department_storage_id(home, &department_id);
+        let storage_id = super::gbots::gbots_department_storage_id(SPACE, &department_id);
         departments.push(super::gbots::GbotsDepartmentView {
             name: bot
                 .department_name
@@ -1068,12 +1073,26 @@ fn gbots_section(
             group_ids: vec![group_id.clone()],
         });
     }
-    let storage_id = super::gbots::gbots_section_storage_id(home);
+    newest_first(&mut pinned_group_ids);
+    newest_first(&mut loose_group_ids);
+    for department in &mut departments {
+        let lead = department.group_ids.first().cloned().filter(|first| {
+            gbot_looks
+                .get(first.as_str())
+                .is_some_and(|bot| bot.is_lead)
+        });
+        department.group_ids.retain(|id| Some(id) != lead.as_ref());
+        newest_first(&mut department.group_ids);
+        if let Some(lead) = lead {
+            department.group_ids.insert(0, lead);
+        }
+    }
     vec![super::gbots::GbotsSectionView {
-        home_group_id: home.clone(),
-        collapsed: ui.collapse.collapsed_groups.contains(&storage_id),
-        storage_id,
+        home_group_id: String::new(),
+        storage_id: super::gbots::gbots_section_storage_id(SPACE),
+        collapsed: false,
         group_ids,
+        pinned_group_ids,
         loose_group_ids,
         departments,
     }]

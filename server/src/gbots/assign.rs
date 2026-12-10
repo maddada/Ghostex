@@ -501,6 +501,7 @@ pub(super) fn ask(
                     purpose: Some(if consult { "consult" } else { "task" }),
                     from: Some(&from),
                     standing: !consult && chat == "standing",
+                    main: false,
                     link,
                     title: None,
                     approval: None,

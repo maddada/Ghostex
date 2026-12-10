@@ -23,6 +23,11 @@ impl GhostexGpuiApp {
                 state.available = snapshot.is_some_and(|snapshot| snapshot.bots_enabled);
                 state.showing = snapshot.is_some_and(|snapshot| snapshot.bots_mode);
             }
+            // The GBots space (CDXC:GBots 2026-12-10 in gx-core sidebar_view/gbots.rs).
+            "gbots" => {
+                state.available = snapshot.is_some_and(|snapshot| snapshot.gbots_available);
+                state.showing = snapshot.is_some_and(|snapshot| snapshot.gbots_mode);
+            }
             "autopilot" => {
                 state.available = snapshot.is_some_and(|snapshot| snapshot.autopilot_available);
                 state.showing = snapshot.is_some_and(|snapshot| snapshot.autopilot_mode);
@@ -56,6 +61,7 @@ impl GhostexGpuiApp {
             }
             "theme" => self.open_web_theme_editor_modal(cx),
             "hermes" => self.toggle_native_sidebar_bots_mode(cx),
+            "gbots" => self.toggle_native_sidebar_gbots_mode(cx),
             "autopilot" => self.toggle_native_sidebar_autopilot_mode(cx),
             _ => {}
         }

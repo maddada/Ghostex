@@ -396,6 +396,13 @@ pub(crate) fn session_row(
             .gbots_chat
             .as_ref()
             .is_some_and(|chat| chat.opened_by == "chief"),
+        gbots_main: session.gbots_chat.as_ref().is_some_and(|chat| chat.main),
+        gbots_last_message: session
+            .gbots_chat
+            .as_ref()
+            .and_then(|chat| chat.last_message.as_ref())
+            .filter(|last| !last.text.is_empty())
+            .map(|last| (last.text.clone(), last.at)),
         sidebar_order: session
             .sidebar_order
             .filter(|order| order.is_finite())

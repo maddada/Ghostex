@@ -78,6 +78,9 @@ pub const RAIL_ITEMS: &[RailItem] = &[
     item("commands", "Commands", "Go to"),
     item("usage", "Usage", "Go to"),
     item("settings", "Settings", "Go to"),
+    // The GBots space (CDXC:GBots 2026-12-10 in packages/settings-catalog/src/lib.rs
+    // `pin_gbots_on_saved_rail_pins`); drawn only while GBots are on.
+    item("gbots", "GBots", "Agents"),
     item("hermes", "Hermes bots", "Agents"),
     // Shows only Autopilot's rows in the sidebar (CDXC:Autopilot 2026-12-05 in
     // sidebar_view/chief.rs `split_autopilot_rows`); drawn only while some computer has one.
@@ -95,6 +98,7 @@ pub const RAIL_ITEMS: &[RailItem] = &[
 pub const RAIL_DEFAULT_PINS: &[&str] = &[
     "search",
     "mainHub",
+    "gbots",
     "agentsHub",
     "allAutomations",
     "hermes",

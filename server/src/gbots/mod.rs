@@ -11,6 +11,7 @@
 //! - [`project`]: the bot's project (`launchSettings.gbotsBotId`).
 //! - [`session`]: its chats (create, list, close), the Chief of Staff way.
 //! - [`presentation`]: `gbotsBot` on the project row, `gbotsChat` on each chat.
+//! - [`look`]: the GBots space's faces, pins, main chats, last replies and a new GBot's hello.
 //! - [`feature`]: on only while Main Hub and the GBots switch are both on; [`sweep`] keeps that
 //!   current and puts bot chats to sleep when GBots go off.
 //! - [`assign`]: `ghostex gbots ask`, work handed to a bot or a question asked of it, reported back
@@ -55,6 +56,7 @@ mod departments;
 mod endpoint;
 mod feature;
 mod folder;
+pub(crate) mod look;
 mod markers;
 mod memory;
 mod presentation;

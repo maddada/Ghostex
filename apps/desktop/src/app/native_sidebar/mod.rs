@@ -23,6 +23,7 @@ pub(crate) mod focus_order;
 pub(crate) mod folder_mark;
 mod gbots_departments;
 pub(crate) mod gbots_rows;
+mod gbots_space;
 pub(crate) mod github_star;
 mod host;
 pub(crate) mod hover_actions;

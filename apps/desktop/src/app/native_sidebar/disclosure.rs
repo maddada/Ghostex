@@ -44,7 +44,7 @@ impl SidebarDisclosures {
                 );
             }
         }
-        // Main Hub's GBots heading folds every bot (native_sidebar/gbots_rows.rs).
+        // The GBots space's department sub-headings fold their bots (native_sidebar/gbots_departments.rs).
         for section in &snapshot.gbots {
             next.insert(
                 format!("group:{}", section.storage_id),

@@ -423,6 +423,8 @@ pub(super) fn snapshot_from_view(
         bots_mode: view.bots_mode,
         autopilot_available: view.autopilot_available,
         autopilot_mode: view.autopilot_mode,
+        gbots_available: view.gbots_available,
+        gbots_mode: view.gbots_mode,
         autopilot_needs_you: view.autopilot_counts.approval_count
             + view.autopilot_counts.question_count
             + view.autopilot_counts.failed_count
@@ -698,7 +700,7 @@ fn project_context(group: &GroupView) -> Option<Value> {
         // New bot's "A copy of" names this bot's profile (new_bot_modal_lifecycle.rs).
         object.insert("botProfile".to_string(), Value::String(profile.clone()));
     }
-    // A GBot's look, which Main Hub's GBots section draws its row from (native_sidebar/gbots_rows.rs).
+    // A GBot's look, which the GBots space draws its row from (native_sidebar/gbots_rows.rs).
     if let Some(gbot) = &context.gbot {
         object.insert(
             "gbot".to_string(),
@@ -969,6 +971,19 @@ fn build_session(
     // A GBot chat Chief of Staff opened: the row's "Chief" tag (native_sidebar/gbots_rows.rs).
     if row.opened_by_chief {
         details.insert("openedByChief".to_string(), Value::Bool(true));
+    }
+    // Its GBot's main chat and what the bot said last (native_sidebar/gbots_rows.rs).
+    if row.gbots_main {
+        details.insert("gbotsMain".to_string(), Value::Bool(true));
+    }
+    if let Some((text, at)) = &row.gbots_last_message {
+        details.insert("gbotsLastMessage".to_string(), Value::String(text.clone()));
+        if let Some(at) = at {
+            details.insert("gbotsLastMessageAt".to_string(), Value::from(*at));
+        }
+    }
+    if let Some(at) = row.timing.last_interaction_ms {
+        details.insert("lastInteractionMs".to_string(), Value::from(at));
     }
     // The coordinator tree (gx-core `RowNesting`), drawn by native_sidebar/threads.rs.
     if row.is_coordinator {

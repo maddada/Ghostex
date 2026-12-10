@@ -223,8 +223,28 @@ fn run(
             }
             // Fields left out come from a preset (team_file/presets.rs), its starter notes after.
             let (params, preset) = super::team_file::with_preset(&state.paths, params)?;
-            let answer = create(state, &db, &repository, asker, &params, asker.label())?;
+            let mut answer = create(state, &db, &repository, asker, &params, asker.label())?;
             super::team_file::after_preset_create(state, &db, &answer, preset.as_ref(), asker.label());
+            // New GBot asks the new bot to say hello in its main chat (look.rs).
+            if params.get("greet").and_then(Value::as_bool) == Some(true) {
+                if let Some(bot) = answer["bot"]["botId"]
+                    .as_str()
+                    .or_else(|| answer["bot"]["id"].as_str())
+                    .and_then(|id| super::record::read_bot(&db, id).ok().flatten())
+                {
+                    if let Ok((chat, _)) = super::look::open_main(
+                        state,
+                        &db,
+                        &repository,
+                        &bot,
+                        asker.label(),
+                        true,
+                    ) {
+                        answer["chat"] =
+                            super::session::chat_summary(&state.metadata.server_id, &chat);
+                    }
+                }
+            }
             Ok(answer)
         }
         "edit" => {
@@ -239,6 +259,15 @@ fn run(
             }
             edit(state, &db, &repository, asker, &by, params)
         }
+        op if super::look::handles(op) => super::look::run(
+            state,
+            &db,
+            &repository,
+            asker.may_manage(),
+            asker.label(),
+            op,
+            params,
+        ),
         op if super::department_ops::handles(op) => super::department_ops::run(
             state,
             &db,
@@ -435,9 +464,14 @@ fn run(
         // "Keep an eye on my day" (day_watch/).
         op if super::day_watch::handles(op) => super::day_watch::run(state, &db, &repository, asker, op, params),
         // A GBot's routines (routines.rs).
-        op if op.starts_with("routine") => super::routines::run(state, &db, &repository, caller, asker, op, params),
+        op if op.starts_with("routine") => {
+            let answer = super::routines::run(state, &db, &repository, caller, asker, op, params);
+            // A row's tooltip names the next run (look.rs).
+            super::presentation::refresh_presented_bots(&db);
+            answer
+        }
         other => Err(DomainStateError::bad_request(format!(
-            "Unknown GBots op {other}: use list, show, chats, brief, create, edit, remove, newChat, closeChat, ask, assignments, changes, change, undo, a department op (departments, departmentCreate, …), a memory op (memoryShow, memoryAdd, …), a routine op, a problem op (problems, problemRetry, problemRebrief, problemClose), flag, a team op (teamExport, teamPreview, teamImport) or a preset op (presets, preset, presetSave, presetRemove, presetExport)."
+            "Unknown GBots op {other}: use list, show, chats, brief, create, edit, remove, newChat, closeChat, setFace, pin, pause, openMain, clearMain, ask, assignments, changes, change, undo, a department op (departments, departmentCreate, …), a memory op (memoryShow, memoryAdd, …), a routine op, a problem op (problems, problemRetry, problemRebrief, problemClose), flag, a team op (teamExport, teamPreview, teamImport) or a preset op (presets, preset, presetSave, presetRemove, presetExport)."
         ))),
     }
 }

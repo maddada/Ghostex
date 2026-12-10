@@ -1452,4 +1452,8 @@ pub const GXSERVER_STORAGE_MIGRATIONS: &[Migration] = &[
         id: "0100_automation_report_to",
         sql: include_str!("migrations/0100_automation_report_to.sql"),
     },
+    Migration {
+        id: "0101_gbots_face",
+        sql: include_str!("migrations/0101_gbots_face.sql"),
+    },
 ];

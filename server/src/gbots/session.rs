@@ -379,6 +379,8 @@ pub(crate) struct ChatOpening<'a> {
     pub from: Option<&'a str>,
     /// The sender's standing chat with this bot (`ask --chat standing`).
     pub standing: bool,
+    /// The bot's main chat (look.rs `openMain`): the one its row opens.
+    pub main: bool,
     /// The chat's title instead of the first line of its task (a routine's "<name> · <date>").
     pub title: Option<&'a str>,
     /// Linked as this coordinator's thread (its project and session ids) with this task before its
@@ -483,6 +485,9 @@ pub(crate) fn create_bot_chat_with(
         }
         if opening.standing {
             record["standing"] = json!(true);
+        }
+        if opening.main {
+            record["main"] = json!(true);
         }
         // Whether its launch keeps the screen tools (agents/gbot_computer_use.rs).
         record["computerUse"] = json!(super::computer::computer_use(db, &bot.bot_id));

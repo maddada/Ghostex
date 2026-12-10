@@ -188,6 +188,8 @@ pub enum SidebarMode {
     Bots,
     /// Only the Autopilot rows, one per computer (`chief.rs` `split_autopilot_rows`).
     Autopilot,
+    /// Only the GBots, the rail's GBots space (`gbots.rs`).
+    Gbots,
     Extension(String),
 }
 
@@ -197,6 +199,7 @@ impl SidebarMode {
             "projects" => Some(SidebarMode::Projects),
             "bots" => Some(SidebarMode::Bots),
             "autopilot" => Some(SidebarMode::Autopilot),
+            "gbots" => Some(SidebarMode::Gbots),
             other => other
                 .strip_prefix(EXTENSION_MODE_PREFIX)
                 .filter(|id| !id.is_empty())
@@ -210,6 +213,7 @@ impl SidebarMode {
             SidebarMode::Projects => "projects".to_string(),
             SidebarMode::Bots => "bots".to_string(),
             SidebarMode::Autopilot => "autopilot".to_string(),
+            SidebarMode::Gbots => "gbots".to_string(),
             SidebarMode::Extension(id) => format!("{EXTENSION_MODE_PREFIX}{id}"),
         }
     }
@@ -469,6 +473,8 @@ pub struct SidebarSettings {
     pub bots_enabled: bool,
     /// The Bot automations extension is on (`botAutomationsHidden` is false). It needs Bots too.
     pub bot_automations_enabled: bool,
+    /// The GBots extension is on, so the rail offers the GBots space (gbots.rs).
+    pub gbots_enabled: bool,
     /// The Actions extension is on: project headers show pinned Actions.
     pub actions_enabled: bool,
     /// The Open In extension is on: menus offer Open In.
@@ -553,6 +559,7 @@ impl Default for SidebarSettings {
             subproject_session_groups: false,
             bots_enabled: false,
             bot_automations_enabled: false,
+            gbots_enabled: false,
             actions_enabled: false,
             open_in_enabled: true,
             session_notes_enabled: false,
@@ -718,6 +725,10 @@ impl SidebarSettings {
             actions_enabled: built_in_extensions::enabled_in_value(
                 Some(settings),
                 built_in_extensions::ACTIONS,
+            ),
+            gbots_enabled: built_in_extensions::enabled_in_value(
+                Some(settings),
+                built_in_extensions::GBOTS,
             ),
             open_in_enabled: built_in_extensions::enabled_in_value(
                 Some(settings),
@@ -906,6 +917,7 @@ pub(crate) fn effective_sidebar_mode(
         // Autopilot's list is the projects' with only the Autopilot rows kept (`chief.rs`
         // `split_autopilot_rows`), which knows whether any computer has one.
         SidebarMode::Autopilot => SidebarMode::Autopilot,
+        SidebarMode::Gbots if settings.gbots_enabled => SidebarMode::Gbots,
         // The list under an extension's mode is the projects (`extension_panel.rs` draws the mode).
         _ => SidebarMode::Projects,
     }
