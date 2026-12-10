@@ -475,7 +475,10 @@ pub(crate) fn paste_refusal(
         .find(|verb| **verb == first.as_str() || **verb == two.as_str())?;
     let has_link = detail.contains("http://") || detail.contains("https://");
     let has_code = detail.contains("```") || detail.matches('`').count() >= 2;
-    if has_link || has_code {
+    if has_link
+        || has_code
+        || ghostex_gx_chat_core::transcript::native_markdown::ask_detail_has_file_link(detail)
+    {
         return None;
     }
     let lead = title.split_whitespace().next().unwrap_or(title);

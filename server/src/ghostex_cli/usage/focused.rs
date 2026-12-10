@@ -1029,7 +1029,9 @@ often in another chat: its title names what it is about ("Run the signing setup 
 never "it", "this" or "that" without the thing. --command shows as a chip the user clicks to copy.
 --detail says what it is about and why, always, and holds everything the user needs to do it: the
 text to paste or post somewhere else (in a ``` block, which gets a Copy button), the link, the
-code, the steps. The row above the chat shows the title only; the detail is in Details. A to-do
+code, the steps. The row above the chat shows the title only; the detail is in Details.
+For a local file in a to-do or status, write [Report](</absolute/path with spaces/report.html>).
+Bare paths such as /absolute/path/report.html also link, as in chat. A to-do
 whose title starts with paste, post, copy, send, reply, run, type, enter, sign in or open is
 refused until --detail holds a ``` block, a link or `code`, or --command is set.
 A decision gets buttons: --answer (repeated) puts each choice on its own button instead of a single

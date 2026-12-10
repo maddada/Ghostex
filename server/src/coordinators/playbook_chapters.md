@@ -29,6 +29,7 @@ One question, one place. Never ask in plain text or via built-in question tools.
 
 - **Short decision (<=4 answers):** `item ask W<n> "<title>" --detail "..." --answer A --answer B --recommended A` (`--multiple` for pick-any, `--holds` for **Blocked**, `--free-text` for open words).
 - **To-do for user's hands:** `needs-you add "<title>" --detail "..." [--command "..."] [--holds]`.
+- Link a local file in `--detail` as `[Report](</absolute/path with spaces/report.html>)`. A bare path such as `/absolute/path/report.html` also links, as in chat.
 - **>4 choices, long options, or visual mockups:** v2 Live page via `ghostex visual build` + `ghostex show` (`<gx-choice>` Pick button per option, each question right under its visual). Use `tag="auto"` and Ghostex assigns monotonic `Q<n>` tags automatically.
 - **Multiple standalone questions:** one ` ```questions ` block checked with `ghostex visual check`.
 - One question per dimension. Never ask pointer questions ("See the Live page"). Withdraw any obsolete open question (work-item ask, Needs you to-do, form, or published/imported Live page) with `ghostex coordinator withdraw <Q12|Q12-Q19|page-id>` (or `ghostex question withdraw <Q12>`, `item ask W<n> --withdraw Q<n>`, a ` ```questions {"withdraw": ["Q12"]} ` block, or `ghostex page retire <id|url|file.html>`). Threads replacing a Live page at a different path can pass `--replaces <id|url|file.html>` to `ghostex show` (or run `ghostex page retire` / `ghostex question withdraw` through you).

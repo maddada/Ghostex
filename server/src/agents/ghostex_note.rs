@@ -55,7 +55,7 @@ pub const LASTING_PROCESSES_NOTE: &str = "Start anything meant to keep running a
 /// User (Q4347, Q4348 "launch note"): these two rules move out of the user's own global instructions into the note every session gets, so every agent in Ghostex follows them. Ghostex writes the image folder's real path (`<data dir>/i`, which follows `GHOSTEX_HOME` and `XDG_DATA_HOME`), the folder storage_cleanup/images.rs keeps for 60 days.
 fn links_note(images_dir: &Path) -> String {
     format!(
-        "In your replies, link what you made or mention so the user can click it: a file by its absolute path ([label](/abs/path)), a PR, issue, commit or run as a Markdown link with the full URL, never a bare #123, short SHA or plain path. Before you show an image you made, copy it to {}/ with a descriptive name and link that copy, never one in /tmp or a cache.",
+        "In your replies, link what you made or mention so the user can click it: a file by its absolute path ([label](</abs/path>)), a PR, issue, commit or run as a Markdown link with the full URL, never a bare #123, short SHA or plain path. Before you show an image you made, copy it to {}/ with a descriptive name and link that copy, never one in /tmp or a cache.",
         images_dir.display()
     )
 }

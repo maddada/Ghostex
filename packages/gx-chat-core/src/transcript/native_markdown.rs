@@ -43,7 +43,7 @@ use crate::transcript::json_text::stringify_pairs;
 use crate::transcript::jsstr::{
     ascii_lower, decode_uri, is_js_space, js_trim, split_lf, utf16_len, utf16_take,
 };
-use crate::transcript::links::plain_local_file_uri_path;
+use crate::transcript::links::{classify_link_href, plain_local_file_uri_path, LinkTarget};
 
 /// Private-use character: never written by an agent, never rendered.
 pub const NATIVE_MARK: char = '\u{e000}';
@@ -1361,7 +1361,18 @@ fn literal_windows_line(line: &str) -> String {
 /// shown next to code ones like this one show the button to send that text to terminal like we do
 /// for commands in the chat transcript". A fence in an ask is judged by the transcript's own rule
 /// (`run_command::fence_command`).
+///
+/// CDXC:Coordinators 2026-12-10 DECISION:
+/// For #1530, the user chose to link bare paths in to-do details using the chat's own rule.
 pub fn ask_markdown(markdown: &str) -> String {
+    mark_ask_markdown(markdown, has_path_evidence(markdown))
+}
+
+pub fn ask_title_markdown(markdown: &str) -> String {
+    mark_ask_markdown(markdown, false)
+}
+
+fn mark_ask_markdown(markdown: &str, bare_paths: bool) -> String {
     if markdown.is_empty() {
         return String::new();
     }
@@ -1374,13 +1385,15 @@ pub fn ask_markdown(markdown: &str) -> String {
     };
     let commands = has_inline_code_command_evidence(markdown);
     let fences = markdown.contains("```") || markdown.contains("~~~");
-    let links =
-        commands || has_run_link_evidence(markdown) || has_inline_code_path_evidence(markdown);
+    let links = bare_paths
+        || commands
+        || has_run_link_evidence(markdown)
+        || has_inline_code_path_evidence(markdown);
     if !links && !fences {
         return markdown.to_string();
     }
     let linked = if links {
-        link_file_references(markdown, false, &[], commands)
+        link_file_references(markdown, bare_paths, &[], commands)
     } else {
         markdown.to_string()
     };
@@ -1389,6 +1402,23 @@ pub fn ask_markdown(markdown: &str) -> String {
     } else {
         linked
     }
+}
+
+/// Whether the detail gives the reader a clickable local file, for the to-do's content guard.
+pub fn ask_detail_has_file_link(detail: &str) -> bool {
+    fn has_file_link(node: &Node) -> bool {
+        match node {
+            Node::Link(link) => matches!(classify_link_href(&link.url), LinkTarget::File(_)),
+            _ => node
+                .children()
+                .is_some_and(|children| children.iter().any(has_file_link)),
+        }
+    }
+    if !has_path_evidence(detail) {
+        return false;
+    }
+    markdown::to_mdast(&ask_markdown(detail), &ParseOptions::default())
+        .is_ok_and(|tree| has_file_link(&tree))
 }
 
 /// Only the fence headers of `mark_blocks` (a named file, a command's Run), for a Markdown view

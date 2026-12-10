@@ -1414,7 +1414,7 @@ pub(super) fn title_markdown(title: &str, runs: &Value) -> String {
     }
     // The core's marks for an ask's text, as its description gets them: a command in a code span
     // becomes the chat's command chip, a file in one its pill.
-    ghostex_gx_chat_core::transcript::native_markdown::ask_markdown(&out)
+    ghostex_gx_chat_core::transcript::native_markdown::ask_title_markdown(&out)
 }
 
 #[cfg(test)]
