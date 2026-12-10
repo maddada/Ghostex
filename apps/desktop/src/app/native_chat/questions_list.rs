@@ -138,6 +138,13 @@ impl QuestionList {
     fn folded(&self, section: &str) -> bool {
         folded_by_default(section) ^ self.toggled.contains(section)
     }
+
+    /// Whether `section` (a section of the document's `openQuestions`) hides its rows. A group
+    /// drawn without a header (alone under a filter, e.g. Starred) is never folded: a fold the
+    /// reader set under All would otherwise hide its rows with no header to open them again.
+    fn section_folded(&self, section: &Value) -> bool {
+        !text(section, "title").is_empty() && self.folded(&text(section, "id"))
+    }
 }
 
 /// The list's content height (unscaled) for `open` (the document's
@@ -160,7 +167,7 @@ pub(super) fn questions_menu_height(open: &Value, list: &QuestionList) -> Option
     let rows: f32 = sections
         .iter()
         .map(|section| {
-            let shown = if list.folded(&text(section, "id")) {
+            let shown = if list.section_folded(section) {
                 0
             } else {
                 section["rows"].as_array().map_or(0, Vec::len)
@@ -171,7 +178,7 @@ pub(super) fn questions_menu_height(open: &Value, list: &QuestionList) -> Option
             } else {
                 SECTION_HEIGHT
             };
-            let more = if !list.folded(&text(section, "id"))
+            let more = if !list.section_folded(section)
                 && section["remaining"].as_u64().unwrap_or(0) > 0
             {
                 ROW_HEIGHT
@@ -419,8 +426,7 @@ impl NativeChatView {
         let mut y = 0.0f32;
         if let Some(sections) = sections {
             for (section_idx, section) in sections.iter().enumerate() {
-                let id = section["id"].as_str().unwrap_or_default();
-                let folded = self.question_list.folded(id);
+                let folded = self.question_list.section_folded(section);
                 let headed = !section["title"].as_str().unwrap_or_default().is_empty();
                 if headed {
                     entries.push(QuestionListEntry::SectionHeader {
