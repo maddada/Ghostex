@@ -109,7 +109,7 @@ pub(crate) fn auto_park_reason(
         return None;
     }
     let record = session.pointer("/runtimeSettings/autoPark");
-    let last_activity_ms = session_last_activity_ms(session, now_iso);
+    let last_activity_ms = auto_park_activity_ms(session, now_iso);
     if settings.on_merge {
         if let Some(key) = merged_pull_request {
             let parked_for = record
@@ -136,6 +136,26 @@ pub(crate) fn auto_park_reason(
         return None;
     }
     Some(AutoParkReason::Idle)
+}
+
+/// CDXC:Sessions 2026-12-10 WHY:
+/// Issue #1544: after updating, every recently used chat came back Parked. The idle clock was the
+/// sidebar's sort clock alone (`session_last_activity_ms`), which skips working stints shorter
+/// than the meaningful threshold and waking or opening a chat (a plain terminal's clock even falls
+/// back to its creation time), so a chat used an hour ago could read as idle for weeks. "Idle for
+/// N days" means nothing happened there for N days, so the clock is the latest of that sort clock,
+/// `lastActiveAt` (the last time the agent worked or asked), and the agent activity's own last
+/// change (any turn, wake, terminal title activity or acknowledgement).
+fn auto_park_activity_ms(session: &Value, now_iso: &str) -> Option<i64> {
+    let parse = |value: Option<&Value>| value.and_then(Value::as_str).and_then(parse_iso_ms);
+    [
+        session_last_activity_ms(session, now_iso),
+        parse(session.get("lastActiveAt")),
+        parse(session.pointer("/runtimeSettings/agentActivity/lastChangedAt")),
+    ]
+    .into_iter()
+    .flatten()
+    .max()
 }
 
 fn db_error(error: impl std::fmt::Display) -> DomainStateError {
@@ -223,7 +243,7 @@ pub(crate) fn run_session_auto_park_once(state: &Arc<AppState>) -> Result<(), Do
         update.insert("sessionId".to_string(), json!(session_id));
         update.insert("isParked".to_string(), Value::Bool(true));
         repository.update_session(&update)?;
-        let activity_at = session_last_activity_ms(&session, &now_iso)
+        let activity_at = auto_park_activity_ms(&session, &now_iso)
             .map(crate::session_status::iso_from_ms)
             .unwrap_or_else(|| now_iso.clone());
         let previous_pull_request = session
