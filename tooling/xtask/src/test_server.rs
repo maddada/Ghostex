@@ -1069,6 +1069,12 @@ fn is_inherited_variable(key: &str) -> bool {
     if key == "GHOSTEX_COMMUNITY_THEMES_CATALOG_URL" {
         return false;
     }
+    // The same for the extensions store: a locally built catalog (Ghostex-extensions'
+    // `tooling/build-catalog.mjs`), so an extension's Store card and install can be tried before it is
+    // merged (server/src/extensions/catalog.rs).
+    if key == "GHOSTEX_EXTENSIONS_CATALOG_URL" {
+        return false;
+    }
     // Test-only active-presence window for phone-quiet-at-pc checks (server/src/client_presence.rs).
     if key == "GHOSTEX_PUSH_TEST_ACTIVE_WINDOW_MS" {
         return false;
