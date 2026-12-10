@@ -48,25 +48,27 @@ pub fn armed_actions_by_session(
             continue;
         };
         for session in loaded.server_sessions() {
+            let close = CloseAfterDoneInput::from_session(session);
+            let close = close.as_ref();
+            let has_server_armed = close.is_some()
+                || session.delayed_send_deadline_at.is_some()
+                || session.delayed_send_remaining_label.is_some()
+                || session.delayed_send_remaining_ms.is_some()
+                || session.send_when_all_project_sessions_stop_active == Some(true)
+                || session.send_when_agent_stops_active == Some(true);
+            // Common idle case: no server-side armed timer and no local delayed sends anywhere,
+            // so skip allocating `SessionKey` and formatting `sidebar_session_id`.
+            if !has_server_armed && host.local_delayed_sends.is_empty() {
+                continue;
+            }
             let key = SessionKey {
                 machine: machine.clone(),
                 project_id: session.project_id.clone(),
                 session_id: session.session_id.clone(),
             };
             let sidebar_session_id = key.to_sidebar_session_id();
-            let close = CloseAfterDoneInput::from_session(session);
-            let close = close.as_ref();
             let local = host.local_delayed_sends.get(&sidebar_session_id);
-            // Nothing to say about this row at all: the common case, and the one that keeps a tick
-            // over a workspace with hundreds of sessions to one map lookup each.
-            if close.is_none()
-                && local.is_none()
-                && session.delayed_send_deadline_at.is_none()
-                && session.delayed_send_remaining_label.is_none()
-                && session.delayed_send_remaining_ms.is_none()
-                && session.send_when_all_project_sessions_stop_active != Some(true)
-                && session.send_when_agent_stops_active != Some(true)
-            {
+            if !has_server_armed && local.is_none() {
                 continue;
             }
             // The row as the sidebar would build it: a locally hidden session has none.

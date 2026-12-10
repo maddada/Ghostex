@@ -8,9 +8,9 @@
 
 use super::state::NativeChatView;
 use gpui::{
-    AnyElement, App, AvailableSpace, Bounds, ContentMask, Element, EntityId, GlobalElementId,
-    InspectorElementId, IntoElement, LayoutId, ParentElement as _, Pixels, Styled as _, Window,
-    div, point, px, size,
+    AnyElement, App, AvailableSpace, Bounds, ContentMask, Context, Element, Entity, EntityId,
+    GlobalElementId, InspectorElementId, IntoElement, LayoutId, ParentElement as _, Pixels, Render,
+    Styled as _, WeakEntity, Window, div, point, px, size,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -28,6 +28,8 @@ pub(super) const WORKING_LEAD: &str = "working-lead";
 pub(super) const WORKING_TRACK: &str = "working-track";
 /// The running tool calls' shimmer and spinner (row_motion.rs).
 pub(super) const ROW_MOTION: &str = "row-motion";
+/// The Send button's one-time tip breathing ring (send_tip.rs).
+pub(super) const SEND_TIP: &str = "send-tip";
 
 thread_local! {
     /// Each chat view's overlay, for the pane that draws the chat.
@@ -43,9 +45,41 @@ pub(crate) struct IndicatorOverlay {
     /// The window draws views again from last frame (Faster rendering): nothing is lifted.
     retained: Cell<bool>,
     layers: RefCell<BTreeMap<&'static str, Layer>>,
+    /// Dedicated leaf view that renders [`OverlayLayers`] so 30 FPS indicator ticks notify only
+    /// this view rather than `GhostexGpuiApp` (which would otherwise bust `NativeSidebarHost`'s
+    /// dependency cache and rebuild the whole sidebar 30 times a second).
+    host: RefCell<Option<WeakEntity<IndicatorOverlayHost>>>,
+}
+
+/// Leaf view that hosts a chat's lifted indicator layers inside `hosted_chat`.
+pub(crate) struct IndicatorOverlayHost {
+    overlay: Rc<IndicatorOverlay>,
+}
+
+impl IndicatorOverlayHost {
+    pub(super) fn new(overlay: Rc<IndicatorOverlay>) -> Self {
+        Self { overlay }
+    }
+}
+
+impl Render for IndicatorOverlayHost {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        OverlayLayers {
+            overlay: self.overlay.clone(),
+            drawn: Vec::new(),
+        }
+    }
 }
 
 impl IndicatorOverlay {
+    pub(super) fn set_host(&self, host: WeakEntity<IndicatorOverlayHost>) {
+        *self.host.borrow_mut() = Some(host);
+    }
+
+    fn host(&self) -> Option<Entity<IndicatorOverlayHost>> {
+        self.host.borrow().as_ref().and_then(WeakEntity::upgrade)
+    }
+
     /// Lets the pane that draws the chat `chat` find this overlay; call it from the chat's render.
     pub(super) fn register(self: &Rc<Self>, chat: EntityId) {
         OVERLAYS.with_borrow_mut(|overlays| {
@@ -81,14 +115,22 @@ pub(crate) fn hosted_chat(chat_view: EntityId, chat: AnyElement) -> AnyElement {
     if let Some(overlay) = &overlay {
         overlay.hosted.set(true);
     }
+    let overlay_el = overlay.map(|overlay| {
+        if let Some(host) = overlay.host() {
+            div().absolute().size_0().child(host).into_any_element()
+        } else {
+            OverlayLayers {
+                overlay,
+                drawn: Vec::new(),
+            }
+            .into_any_element()
+        }
+    });
     div()
         .size_full()
         .relative()
         .child(chat)
-        .children(overlay.map(|overlay| OverlayLayers {
-            overlay,
-            drawn: Vec::new(),
-        }))
+        .children(overlay_el)
         .into_any_element()
 }
 

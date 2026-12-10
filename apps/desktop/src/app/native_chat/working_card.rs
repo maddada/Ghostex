@@ -650,6 +650,8 @@ impl NativeChatView {
             .set(indicator_overlay::WORKING_LEAD, None);
         self.indicator_overlay
             .set(indicator_overlay::WORKING_TRACK, None);
+        self.indicator_overlay
+            .set(indicator_overlay::SEND_TIP, None);
         self.working_card.capsule_lead.forget_box();
     }
 

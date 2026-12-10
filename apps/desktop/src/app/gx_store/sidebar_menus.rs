@@ -29,14 +29,18 @@ use crate::app::helpers::{
     gpui_visible_open_targets_from_current_settings, titlebar_open_target_icon_for_id,
 };
 
-/// How long the two client-storage values are reused. Reading them is one indexed row each on an
-/// open connection, and an install can run several times a second.
+/// How long the in-memory menu host facts are reused between installs.
 const HOST_STATE_MAX_AGE: Duration = Duration::from_millis(1000);
+/// How often idle client-storage polling hits SQLite for out-of-band Keep Awake / launcher writes;
+/// in-app writes clear `storage_read_at` in `gx_store_note_menu_host_write` so they refresh on the
+/// next 1s tick.
+const HOST_STORAGE_POLL_INTERVAL: Duration = Duration::from_secs(5);
 
 /// The client-storage half of the menu host, kept between installs.
 #[derive(Default)]
 pub(super) struct MenuHostCache {
     read_at: Option<Instant>,
+    storage_read_at: Option<Instant>,
     /// A background read of the two client-storage values is under way.
     reading: bool,
     /// The first read has landed. Until then an install reads storage itself, once, so the first
@@ -145,10 +149,15 @@ impl GhostexGpuiApp {
     /// launch noted a newer pick while it ran.
     fn gx_store_refresh_menu_host_storage(&mut self, cx: &mut gpui::Context<Self>) {
         let cache = &mut self.gx_store.menu_host;
-        if cache.reading {
+        if cache.reading
+            || cache
+                .storage_read_at
+                .is_some_and(|at| at.elapsed() < HOST_STORAGE_POLL_INTERVAL)
+        {
             return;
         }
         cache.reading = true;
+        cache.storage_read_at = Some(Instant::now());
         let noted = cache.noted;
         let read = cx
             .background_executor()
@@ -198,6 +207,7 @@ impl GhostexGpuiApp {
         };
         if writes {
             self.gx_store.menu_host.read_at = None;
+            self.gx_store.menu_host.storage_read_at = None;
         }
     }
 

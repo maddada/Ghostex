@@ -15,6 +15,7 @@
 //! would come back on every load.
 
 use super::appearance::{ChatAppearance, ChatFilledButton as _};
+use super::indicator_overlay;
 use super::state::NativeChatView;
 use crate::app::helpers::{ThrottledAnimationExt as _, gpui_macos_reduce_motion_enabled};
 use crate::app::native_chat::cursor::ChatCursor as _;
@@ -23,6 +24,7 @@ use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, anchored, deferred, div, point, px,
 };
+use std::rc::Rc;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::Duration;
 
@@ -114,17 +116,15 @@ impl NativeChatView {
     ) -> AnyElement {
         let s = p.scale;
         let color = dot_color(p.light);
-        // The ring breathes out of the dot's centre (7px into the 14px click area) and fades.
-        let ring_at = move |ring: gpui::Div, diameter: f32| {
-            ring.left(px((7.0 - diameter / 2.0) * s))
-                .top(px((7.0 - diameter / 2.0) * s))
-                .size(px(diameter * s))
-        };
-        let ring = div().absolute().rounded_full().bg(color);
-        let ring = if gpui_macos_reduce_motion_enabled() {
-            ring_at(ring, 8.0).opacity(0.0).into_any_element()
-        } else {
-            ring_at(ring, 8.0)
+        let background = p.background;
+        let build_breathe_ring = move || {
+            // The ring breathes out of the dot's centre (7px into the 14px click area) and fades.
+            let ring_at = move |ring: gpui::Div, diameter: f32| {
+                ring.left(px((7.0 - diameter / 2.0) * s))
+                    .top(px((7.0 - diameter / 2.0) * s))
+                    .size(px(diameter * s))
+            };
+            ring_at(div().absolute().rounded_full().bg(color), 8.0)
                 .with_throttled_animation(
                     "chat-send-tip-breathe",
                     Duration::from_millis(1_800),
@@ -133,8 +133,44 @@ impl NativeChatView {
                         ring_at(ring, 8.0 * (1.0 + 1.6 * grow)).opacity(0.7 * (1.0 - grow))
                     },
                 )
+                .keep_phase()
                 .into_any_element()
         };
+        let build_solid_dot = move || {
+            div()
+                .size(px(10.0 * s))
+                .rounded_full()
+                .bg(color)
+                .border(px(1.5 * s))
+                .border_color(background)
+                .into_any_element()
+        };
+        let reduced_motion = gpui_macos_reduce_motion_enabled();
+        let lifted = show_dot && !reduced_motion && self.indicators_lifted(cx.entity_id());
+        if lifted {
+            // Lift the 30 FPS breathing ring + dot visual into `IndicatorOverlay` so a pending
+            // send tip never wakes `NativeChatView` or `ComposerHost` while the chat is idle.
+            let place = self.send_tip_ring.clone();
+            self.indicator_overlay.set(
+                indicator_overlay::SEND_TIP,
+                Some(Rc::new(move || {
+                    place.draw(
+                        div()
+                            .relative()
+                            .size(px(14.0 * s))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(build_breathe_ring())
+                            .child(build_solid_dot())
+                            .into_any_element(),
+                    )
+                })),
+            );
+        } else {
+            self.indicator_overlay
+                .set(indicator_overlay::SEND_TIP, None);
+        }
         // The dot's click area is 14px, a little bigger than the 8px dot, over Send's corner; it
         // takes the mouse so a click on it never also sends.
         let dot = div()
@@ -154,15 +190,11 @@ impl NativeChatView {
                 gpui_component::tooltip::Tooltip::new("New: two more ways to send")
                     .build(window, cx)
             })
-            .child(ring)
-            .child(
-                div()
-                    .size(px(10.0 * s))
-                    .rounded_full()
-                    .bg(color)
-                    .border(px(1.5 * s))
-                    .border_color(p.background),
-            )
+            .when(lifted, |this| this.child(self.send_tip_ring.recorder()))
+            .when(!lifted, |this| {
+                this.when(!reduced_motion, |this| this.child(build_breathe_ring()))
+                    .child(build_solid_dot())
+            })
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(|this, _, _, cx| {
                 mark_send_tip_seen();

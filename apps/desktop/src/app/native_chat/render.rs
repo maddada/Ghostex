@@ -300,6 +300,7 @@ impl Render for NativeChatView {
             self.set_where_pill_shows_project(false, cx);
             overlay.set(indicator_overlay::WORKING_LEAD, None);
             overlay.set(indicator_overlay::WORKING_TRACK, None);
+            overlay.set(indicator_overlay::SEND_TIP, None);
         }
         let composer = if !covered {
             self.render_composer_host(cx)

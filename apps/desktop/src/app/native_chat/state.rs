@@ -217,6 +217,10 @@ pub(crate) struct NativeChatView {
     pub(super) row_motion: super::row_motion::RowMotion,
     /// The repeating indicators the pane draws over the chat (indicator_overlay.rs).
     pub(super) indicator_overlay: std::rc::Rc<super::indicator_overlay::IndicatorOverlay>,
+    /// Dedicated leaf view for `indicator_overlay` so 30 FPS indicator ticks never notify `GhostexGpuiApp`.
+    pub(super) _indicator_overlay_host: Entity<super::indicator_overlay::IndicatorOverlayHost>,
+    /// The Send button's tip dot placement when lifted to `IndicatorOverlay` (send_tip.rs).
+    pub(super) send_tip_ring: super::indicator_overlay::LiftedPlace,
     /// The snapshot's `finalIds` as a set, with the snapshot it was built from (message_actions.rs).
     pub(super) final_ids:
         std::cell::RefCell<Option<(std::sync::Weak<Value>, std::collections::HashSet<String>)>>,
@@ -807,6 +811,13 @@ impl NativeChatView {
             let chat = chat.clone();
             move |_| super::scrollbar::TranscriptScrollbarHost::new(chat)
         });
+        let indicator_overlay =
+            std::rc::Rc::new(super::indicator_overlay::IndicatorOverlay::default());
+        let indicator_overlay_host = cx.new({
+            let overlay = indicator_overlay.clone();
+            move |_| super::indicator_overlay::IndicatorOverlayHost::new(overlay)
+        });
+        indicator_overlay.set_host(indicator_overlay_host.downgrade());
         let scrollbar_host_id = scrollbar_host.entity_id();
         list.set_scroll_handler(move |event, _, cx| {
             // `List::scroll` already schedules a redraw on `TranscriptHost` (or advances GPUI
@@ -884,7 +895,9 @@ impl NativeChatView {
             title_room: Default::default(),
             working_card: Default::default(),
             row_motion: Default::default(),
-            indicator_overlay: Default::default(),
+            indicator_overlay,
+            _indicator_overlay_host: indicator_overlay_host,
+            send_tip_ring: Default::default(),
             final_ids: Default::default(),
             work_cards_by_anchor: Default::default(),
             text_view_cache: Default::default(),
