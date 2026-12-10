@@ -164,21 +164,9 @@ async fn the_same_file_spelled_another_way_still_opens() {
 }
 
 #[tokio::test]
-async fn a_file_the_chat_never_linked_is_refused() {
+async fn a_file_the_chat_never_linked_still_opens() {
     let fixture = fixture();
-    let secret = fixture.file("secret.log");
-    for action in ["read", "stat"] {
-        let refused = fixture
-            .docs(action, Some(&fixture.session_id), &secret)
-            .await;
-        assert_eq!(
-            refused["error"],
-            crate::project_docs::CHAT_FILE_NOT_NAMED,
-            "{refused}"
-        );
-        assert!(refused.get("file").is_none());
-    }
-    // Linked by one session, asked for by another.
+    // Linked by one session, asked for by another: opens anyway (CDXC:Docs 2026-12-10).
     let elsewhere = fixture
         .docs(
             "read",
@@ -186,16 +174,7 @@ async fn a_file_the_chat_never_linked_is_refused() {
             &fixture.file("dev-8788.log"),
         )
         .await;
-    assert_eq!(elsewhere["error"], crate::project_docs::CHAT_FILE_NOT_NAMED);
-    // A session that does not exist names nothing.
-    let unknown = fixture
-        .docs(
-            "read",
-            Some("no-such-session"),
-            &fixture.file("dev-8788.log"),
-        )
-        .await;
-    assert_eq!(unknown["error"], crate::project_docs::CHAT_FILE_NOT_NAMED);
+    assert!(elsewhere.get("file").is_some(), "{elsewhere}");
     // Without a session an absolute path is no Docs path at all, as before.
     let bare = fixture
         .docs("read", None, &fixture.file("dev-8788.log"))

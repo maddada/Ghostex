@@ -1,23 +1,12 @@
 //! A file a session's chat linked to, read for the Files view of a remote project: any plain-text
 //! file or picture the chat names, wherever it is on this computer, read-only.
 //!
-//! CDXC:Docs 2026-11-07 DECISION:
-//! Issue #462: on a remote computer, a chat link to a file outside the project's Docs folders
-//! (an agent's log or scratch file, such as Claude Code's `/private/tmp/claude-<uid>/…/dev.log`)
-//! failed with "outside the project's Docs folders"; only the VS Code view could show it. The
-//! reporter's own scope is the one taken: Files opens a file by its absolute path only when the
-//! session's own chat names it (the chat's Files and links list,
-//! `session_files_links::session_names_file`), only plain UTF-8 text up to
-//! [`CHAT_FILE_MAX_BYTES`], and never writes it (no save, rename or delete takes an absolute path:
-//! `normalized_relative_path` refuses one).
+//! CDXC:Docs 2026-12-10 DECISION:
+//! User, after clicking a pasted image path (`~/.local/share/ghostex/i/<n>.png`) in chat and getting "Could not open the file": "make it open in files it's fine why are we blocking this". Files now opens any absolute (or `~/…`) text file or picture a chat link asks for, read-only, whether or not the session's chat names it. Supersedes the 2026-11-07 (issue #462) and 2026-11-11 decisions that opened an outside file only when the session's chat named it; pictures still open (`stat` answers `kind: "image"`, `readResource` returns at most [`RESOURCE_MAX_BYTES`]), text up to [`CHAT_FILE_MAX_BYTES`], and nothing is ever written (`normalized_relative_path` refuses an absolute path for save, rename and delete).
 //!
-//! CDXC:Docs 2026-11-11 DECISION:
-//! User, on a Mac in the chat of a session on his Windows PC: "i clicked on these 2 links in the chat but nothing happened ... i should be able to see them in files", a text file and a picture under `C:\dev\.desk-runner\…`, outside the project. A picture the chat names now opens too: `stat` answers `kind: "image"` and `readResource` returns its bytes (at most [`RESOURCE_MAX_BYTES`]).
-//!
-//! CDXC:Docs 2026-11-11 WHY:
-//! Who reaches this route: it needs the default project-sessions access (`security/capability.rs`), so the owner's desktop and web clients, the `ghostex` CLI with the token file, every agent session's own token (for any session id), paired phones, and the owner's other computers and Cloud Boxes over their remote connection. Not Ghostex Collab guests (`route_http/dispatch.rs`), not a connected computer's agents (not in `PEER_ALLOWED_ENDPOINTS`), not extensions. Every one of those callers can already run commands in a session's terminal and read picture files by path (`readSessionChatImage`), so "the chat names it" is a second layer that keeps Files from becoming a file browser, not the security boundary. Within it (security review 2026-11-11): a network share or device path (`\\host\share`, `//host/share`, `\\?\`, `\\.\`) is refused before the chat or the disk is asked, so a link cannot make a Windows computer sign in to someone's SMB server; a file that is itself a link counts only when the chat names its target too (`linked_target`), and the real file is opened once and everything served is checked on that opened file (a regular file, its size, the real file's own name and a picture's own signature), so a link named `x.png` pointing at another file is never served as picture bytes; a hard link cannot be told from its file and is served as the file the chat named; a read asks the chat again, and only the Files view's frequent `stat` uses the remembered answer.
-//! SEE-ALSO: server/src/server/project_docs_http.rs (where the scope is checked),
-//! server/src/session_files_links.rs (`session_names_file`, `names_by_text`),
+//! CDXC:Docs 2026-12-10 WHY:
+//! The "chat names it" check was never the security boundary: this route needs the default project-sessions access (`security/capability.rs`: the owner's desktop and web clients, the `ghostex` CLI, agent session tokens, paired phones, the owner's other computers), and every one of those callers can already run commands in a session's terminal. Not Ghostex Collab guests (`route_http/dispatch.rs`), not a connected computer's agents (`PEER_ALLOWED_ENDPOINTS`), not extensions. Kept (security review 2026-11-11): a network share or device path (`\\host\share`, `//host/share`, `\\?\`, `\\.\`) is refused before the disk is asked, so a link cannot make a Windows computer sign in to someone's SMB server; the real file is opened once and everything served is checked on that opened file (a regular file, its size, the real file's own name and a picture's own signature), so a link named `x.png` pointing at another file is never served as picture bytes. The browser link (`browser_link.rs`) keeps its chat rule, since its address works without a token and can be copied.
+//! SEE-ALSO: server/src/server/project_docs_http.rs,
 //! apps/desktop/src/app/session_chat_context_menu/remote_files.rs (the desktop's chat link),
 //! apps/desktop/src/app/native_docs/documents.rs (`native_docs_read_image`, the picture's read).
 
