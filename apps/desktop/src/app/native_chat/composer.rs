@@ -63,6 +63,16 @@ impl NativeChatView {
         // One line per send, always kept (send_watch.rs).
         self.log_send(mode, interrupt);
         if !self.composer_ready {
+            // A user who starts typing and presses Enter immediately in a staged new session
+            // should not lose their send while the session binds and `composerInit` lands.
+            let has_content = !self.draft.trim().is_empty()
+                || self.attachments_on_their_way()
+                || (self.draft_coordinator_mode && mode == "send");
+            if has_content {
+                let requested = if interrupt { "interrupt" } else { mode };
+                self.held_send = Some(requested.to_owned());
+                cx.notify();
+            }
             return;
         }
         // Pictures whose upload failed go up again, and this send takes them along

@@ -37,6 +37,7 @@ impl GhostexGpuiApp {
     pub(crate) fn stage_native_chat_launch(
         &mut self,
         shell_session_id: TerminalSessionId,
+        machine_id: &str,
         project_id: &str,
         agent_id: &str,
         name: &str,
@@ -51,14 +52,17 @@ impl GhostexGpuiApp {
             Some(icon) => icon,
             None => agent_id,
         };
+        let remote = (machine_id != crate::app::gx_chat::LOCAL_MACHINE_ID)
+            .then(|| self.gpui_remote_gxserver_request_target(machine_id))
+            .flatten();
         let config = NativeChatConfig {
-            machine_id: crate::app::gx_chat::LOCAL_MACHINE_ID.into(),
+            machine_id: machine_id.into(),
             project_id: project_id.into(),
             session_id: String::new(),
             sidebar_session_id: String::new(),
             shell_session_id,
             client_id: format!("native-desktop-{}", std::process::id()),
-            remote: None,
+            remote,
             app: Some(cx.weak_entity()),
             parent_native_view: self.parent_ns_view,
             initial_snapshot: None,

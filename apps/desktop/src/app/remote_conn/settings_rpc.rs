@@ -277,6 +277,18 @@ impl GhostexGpuiApp {
                 return;
             }
         };
+        if path == "/api/uninstallAgentHooks" {
+            let agent_ids: Option<Vec<String>> = params
+                .get("agentIds")
+                .and_then(Value::as_array)
+                .map(|rows| {
+                    rows.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect()
+                });
+            self.gx_store_clear_verified_hook_agents(Some(&machine_id), agent_ids.as_deref());
+        }
         let background = cx.background_executor().clone();
         cx.spawn(async move |_, cx| {
             let result = background

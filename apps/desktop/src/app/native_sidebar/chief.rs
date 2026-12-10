@@ -1074,6 +1074,69 @@ impl GhostexGpuiApp {
             return;
         };
         let machine = machine_id.to_string();
+        let staged_group_id = {
+            #[cfg(not(ghostex_web))]
+            {
+                let op = params.get("op").and_then(Value::as_str).unwrap_or_default();
+                if matches!(op, "newChat" | "setAgent" | "open") {
+                    let project_key = self
+                        .native_sidebar
+                        .snapshot
+                        .as_ref()
+                        .and_then(|snapshot| {
+                            snapshot
+                                .home_headers
+                                .iter()
+                                .find(|home| home.machine_id == machine)
+                                .and_then(|home| {
+                                    ghostex_gx_core::ProjectKey::parse_sidebar_group_id(
+                                        &home.group_id,
+                                    )
+                                })
+                        })
+                        .or_else(|| {
+                            self.native_sidebar_chief_of(&machine).and_then(|chief| {
+                                ghostex_gx_core::SessionKey::parse_sidebar_session_id(
+                                    &chief.sidebar_session_id,
+                                )
+                                .map(|session| session.project_key())
+                            })
+                        });
+                    let agent_id = params
+                        .get("agentId")
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                        .or_else(|| self.native_sidebar.chief_agent_id.clone())
+                        .or_else(|| {
+                            self.gx_store
+                                .runtime_facts
+                                .hud()
+                                .and_then(|hud| hud["defaultAgentId"].as_str())
+                                .map(str::to_string)
+                        })
+                        .unwrap_or_else(|| "claude".to_string());
+                    if let Some(project_key) = project_key {
+                        let group_id = project_key.to_sidebar_group_id();
+                        self.stage_agent_launch_placeholder_for_project(
+                            project_key,
+                            &agent_id,
+                            None,
+                            true,
+                            cx,
+                        );
+                        Some(group_id)
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            }
+            #[cfg(ghostex_web)]
+            {
+                None::<String>
+            }
+        };
         cx.spawn(async move |this, cx| {
             let answer = crate::app::gx_store::gx_rpc(target, "/api/chief", params).await;
             let _ = this.update(cx, |app, cx| match answer {
@@ -1085,6 +1148,9 @@ impl GhostexGpuiApp {
                     let Some((project_id, session_id)) =
                         chief["projectId"].as_str().zip(chief["sessionId"].as_str())
                     else {
+                        if let Some(group_id) = staged_group_id.as_deref() {
+                            app.cancel_agent_launch_placeholder_for_group(Some(group_id), cx);
+                        }
                         return;
                     };
                     // CDXC:Chief 2026-11-22 WHY: a chat gxserver just made (first open, New Chat,
@@ -1095,6 +1161,9 @@ impl GhostexGpuiApp {
                     // first message out of the agent's box into the chat box.
                     let created = matches!(result["status"].as_str(), Some("created" | "replaced"));
                     if !created {
+                        if let Some(group_id) = staged_group_id.as_deref() {
+                            app.cancel_agent_launch_placeholder_for_group(Some(group_id), cx);
+                        }
                         let row_id =
                             Self::native_sidebar_chief_row_id(&machine, project_id, session_id);
                         app.focus_native_sidebar_chief(&row_id, cx);
@@ -1107,6 +1176,9 @@ impl GhostexGpuiApp {
                             cx,
                         );
                     } else {
+                        app.adopt_remote_agent_launch_placeholder(
+                            &machine, project_id, session_id, cx,
+                        );
                         let session = ghostex_gx_core::SessionKey::remote(
                             machine.clone(),
                             project_id.to_string(),
@@ -1123,12 +1195,17 @@ impl GhostexGpuiApp {
                         );
                     }
                 }
-                Err(error) => app.dispatch_gpui_app_modal_toast(
-                    "warning",
-                    "Ghostex AI didn't start",
-                    &error.message,
-                    cx,
-                ),
+                Err(error) => {
+                    if let Some(group_id) = staged_group_id.as_deref() {
+                        app.cancel_agent_launch_placeholder_for_group(Some(group_id), cx);
+                    }
+                    app.dispatch_gpui_app_modal_toast(
+                        "warning",
+                        "Ghostex AI didn't start",
+                        &error.message,
+                        cx,
+                    );
+                }
             });
         })
         .detach();

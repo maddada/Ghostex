@@ -78,10 +78,11 @@ impl NativeChatView {
         let stop = (self.snapshot["working"] == true || self.stop_cooldown_task.is_some())
             && !has_draft
             && !self.collab_guest();
+        let staged_launch = !self.composer_ready && self.snapshot["status"] == "starting";
         let disabled = if stop {
             self.stop_cooldown_task.is_some()
         } else {
-            !has_draft || !self.composer_ready
+            !has_draft || (!self.composer_ready && !staged_launch)
         };
         let blocked = !stop && self.snapshot["sendBlockedReason"].is_string();
         let clear_stop = stop && !p.light;
@@ -136,10 +137,11 @@ impl NativeChatView {
         let stop = (self.snapshot["working"] == true || self.stop_cooldown_task.is_some())
             && !has_draft
             && !self.collab_guest();
+        let staged_launch = !self.composer_ready && self.snapshot["status"] == "starting";
         let disabled = if stop {
             self.stop_cooldown_task.is_some()
         } else {
-            !has_draft || !self.composer_ready
+            !has_draft || (!self.composer_ready && !staged_launch)
         };
         let blocked = !stop && self.snapshot["sendBlockedReason"].is_string();
         // With words to send, pointing at Send (or right-clicking it) opens its popup, which names

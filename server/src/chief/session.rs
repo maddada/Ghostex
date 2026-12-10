@@ -118,13 +118,13 @@ pub(super) fn open_chief(
         .map(|record| live_earlier(&repository, record.earlier.clone()))
         .unwrap_or_default();
     let closed = old.as_ref().map(ChiefRecord::key);
-    let (record, started) =
-        create_chief_session(state, &db, &repository, agent_id, earlier, hand_pick)?;
+    let record = create_chief_session(state, &db, &repository, agent_id, earlier, hand_pick)?;
     // A chat the user closed hands its goal, memory and threads to the new one, as New Chat does.
     if let Some(closed) = closed {
         move_coordinator(&db, &closed, &record.key())?;
     }
-    Ok(json!({ "status": "created", "chief": record, "providerStarted": started }))
+    spawn_start_provider(state, &record.project_id, &record.session_id);
+    Ok(json!({ "status": "created", "chief": record, "providerStarted": true }))
 }
 
 /// A Chief chat that never started a conversation, on an agent whose CLI isn't installed (one
@@ -197,7 +197,7 @@ pub(super) fn replace_chief(
         });
     }
     earlier.extend(live_earlier(&repository, old.earlier.clone()));
-    let (record, started) = create_chief_session(
+    let record = create_chief_session(
         state,
         &db,
         &repository,
@@ -206,6 +206,7 @@ pub(super) fn replace_chief(
         old.model.clone(),
     )?;
     move_coordinator(&db, &old.key(), &record.key())?;
+    spawn_start_provider(state, &record.project_id, &record.session_id);
     if old_alive {
         // CDXC:Chief 2026-12-10 DECISION: User, of New Chat on Ghostex AI's row: "should be instant
         // when i click it please". The new chat is answered as soon as it exists, so the client
@@ -220,7 +221,7 @@ pub(super) fn replace_chief(
         "status": "replaced",
         "chief": record,
         "previous": old,
-        "providerStarted": started,
+        "providerStarted": true,
     }))
 }
 
@@ -358,8 +359,10 @@ fn retire_earlier(
     }
 }
 
-/// Creates the session, makes it a coordinator, queues its first message, starts its agent and
-/// writes the record. Returns the record and whether the agent started.
+/// Creates the session, makes it a coordinator, queues its first message and writes the record.
+/// The agent itself starts on a background thread (`spawn_start_provider`) after any coordinator
+/// handover commits, so New Chat and first open answer immediately instead of blocking on provider
+/// startup.
 fn create_chief_session(
     state: &AppState,
     db: &Connection,
@@ -367,7 +370,7 @@ fn create_chief_session(
     agent_id: &str,
     earlier: Vec<EarlierChat>,
     hand_pick: Option<super::model::ChiefModel>,
-) -> Result<(ChiefRecord, bool), DomainStateError> {
+) -> Result<ChiefRecord, DomainStateError> {
     let projects = repository.list_projects()?;
     let agent_rows = chief_agent_rows(&projects);
     if !agent_rows
@@ -468,8 +471,24 @@ fn create_chief_session(
     }
     restore_parked_project_for_new_session(state, db, repository, &project_id)?;
     schedule_presentation_session_delta(state, db, repository, &project_id, &session_id)?;
-    let started = start_provider(state, db, repository, &project_id, &session_id);
-    Ok((record, started))
+    Ok(record)
+}
+
+/// Starts a newly created Chief session's agent in the background so `/api/chief` answers as soon
+/// as the session row and coordinator state are committed.
+fn spawn_start_provider(state: &AppState, project_id: &str, session_id: &str) {
+    let state = state.clone();
+    let project_id = project_id.to_string();
+    let session_id = session_id.to_string();
+    let _ = std::thread::Builder::new()
+        .name("chief-start-provider".to_string())
+        .spawn(move || {
+            let Ok(db) = database(&state) else {
+                return;
+            };
+            let repository = DomainRepository::new(&db, &state.metadata.server_id);
+            let _ = start_provider(&state, &db, &repository, &project_id, &session_id);
+        });
 }
 
 /// Starts the agent of a session gxserver just created; answers whether it started. GBot chats

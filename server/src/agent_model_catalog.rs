@@ -288,20 +288,6 @@ fn lineup_read_gate(agent: &str) -> Option<&'static std::sync::Mutex<()>> {
         .get(index)
 }
 
-/// Whether a read of `agent`'s lineup has ended this boot, answered or not.
-fn lineup_read_once(agent: &str) -> Option<&'static std::sync::atomic::AtomicBool> {
-    static READ: OnceLock<Vec<std::sync::atomic::AtomicBool>> = OnceLock::new();
-    let agents = crate::agent_model_lineups::RUNTIME_AGENTS;
-    let index = agents.iter().position(|known| *known == agent)?;
-    READ.get_or_init(|| {
-        agents
-            .iter()
-            .map(|_| std::sync::atomic::AtomicBool::new(false))
-            .collect()
-    })
-    .get(index)
-}
-
 /// Reads one agent's lineup and, when it changed, serves it, caches it and tells every client.
 /// `Some(changed)` when the CLI answered, `None` when it did not (its last lineup stays).
 fn read_and_adopt_lineup(
@@ -313,11 +299,8 @@ fn read_and_adopt_lineup(
 ) -> Option<bool> {
     let gate = lineup_read_gate(agent)?;
     let _reading = gate.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let entry = crate::agent_model_lineups::read_lineup(agent, &paths.app_cache_dir, fresh);
-    if let Some(read_once) = lineup_read_once(agent) {
-        read_once.store(true, std::sync::atomic::Ordering::Release);
-    }
-    let entry = entry.filter(is_valid_agent)?;
+    let entry = crate::agent_model_lineups::read_lineup(agent, &paths.app_cache_dir, fresh)
+        .filter(is_valid_agent)?;
     let changed = adopt_lineup(agent, entry);
     if changed {
         write_cached_lineups(paths);
@@ -379,16 +362,11 @@ pub(crate) fn ensure_lineup(
     let Some(gate) = lineup_read_gate(agent) else {
         return;
     };
-    let read_once =
-        lineup_read_once(agent).is_some_and(|read| read.load(std::sync::atomic::Ordering::Acquire));
     match gate.try_lock() {
-        // This boot's first read is under way: its lineup is the one to start on. A later read
-        // (a retry of a CLI that did not answer) is not waited for.
-        Err(std::sync::TryLockError::WouldBlock) => {
-            if !read_once {
-                drop(gate.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
-            }
-        }
+        // A lineup read is already running in the background: never block the new-chat click path
+        // on a slow CLI `/model` read (can take 5-13s right after a rebuild/restart); proceed with
+        // the lineup already loaded and adopt the refreshed one as soon as the read finishes.
+        Err(std::sync::TryLockError::WouldBlock) => {}
         _ => {
             let (agent, paths, event_hub, server_id) = (
                 agent.to_string(),

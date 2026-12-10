@@ -56,6 +56,84 @@ impl GhostexGpuiApp {
         if !launch || cfg!(target_os = "windows") {
             return;
         }
+        let target_project = self.resolve_agent_launch_placeholder_project(command, picker_launch);
+        let Some(project_key) = target_project else {
+            return;
+        };
+        self.stage_agent_launch_placeholder_for_project(
+            project_key,
+            agent_id,
+            command["runLocation"].as_str(),
+            false,
+            cx,
+        );
+    }
+
+    fn resolve_agent_launch_placeholder_project(
+        &self,
+        command: &Value,
+        picker_launch: bool,
+    ) -> Option<ghostex_gx_core::ProjectKey> {
+        if let Some(group_id) = command["groupId"].as_str() {
+            if let Some(project) = ghostex_gx_core::ProjectKey::parse_sidebar_group_id(group_id) {
+                return Some(project);
+            }
+        }
+        if let Some(snapshot) = self.native_sidebar.snapshot.as_ref() {
+            if let Some(group) = snapshot.groups.iter().find(|group| {
+                match command["groupId"].as_str() {
+                    Some(group_id) => group.group_id == group_id,
+                    None => picker_launch && group.is_active,
+                }
+            }) {
+                if let Some(project) =
+                    ghostex_gx_core::ProjectKey::parse_sidebar_group_id(&group.group_id)
+                {
+                    return Some(project);
+                }
+                if let Some(remote) = group.remote_machine_context.as_ref() {
+                    if let (Some(machine_id), Some(project_id)) = (
+                        remote["machineId"].as_str(),
+                        remote["projectId"].as_str(),
+                    ) {
+                        return Some(ghostex_gx_core::ProjectKey::remote(
+                            machine_id.to_string(),
+                            project_id.to_string(),
+                        ));
+                    }
+                }
+                if let Some(project_id) = group
+                    .project_context
+                    .as_ref()
+                    .and_then(|project| project["editor"]["projectId"].as_str())
+                {
+                    return Some(ghostex_gx_core::ProjectKey::local(project_id.to_string()));
+                }
+            }
+        }
+        if picker_launch {
+            return self
+                .gx_store_new_session_default_group_id()
+                .and_then(|id| ghostex_gx_core::ProjectKey::parse_sidebar_group_id(&id));
+        }
+        None
+    }
+
+    /// Stages an instant mounting chat (or local terminal) tab for `project_key` and `agent_id`,
+    /// switching the workspace to that project immediately if needed. Works for local projects
+    /// (including merged repo copies, home/No-project headers and cross-project launches), connected
+    /// remote projects, and Ghostex AI New Chat (`force_chat = true`).
+    pub(crate) fn stage_agent_launch_placeholder_for_project(
+        &mut self,
+        project_key: ghostex_gx_core::ProjectKey,
+        agent_id: &str,
+        run_location: Option<&str>,
+        force_chat: bool,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if cfg!(target_os = "windows") || agent_id.trim().is_empty() {
+            return;
+        }
         // Only the shown project's tabs can be looked up by number; another project's placeholder
         // is judged once its project is shown again.
         let shown_project = self.agents_workspace_project_id.as_deref();
@@ -66,41 +144,88 @@ impl GhostexGpuiApp {
                     .pane_id_for_session(placeholder.shell_session_id)
                     .is_some()
         });
-        let Some(snapshot) = self.native_sidebar.snapshot.clone() else {
-            return;
-        };
-        let Some(group) = snapshot.groups.iter().find(|group| {
-            match command["groupId"].as_str() {
-                Some(group_id) => group.group_id == group_id,
-                // The New Thread picker targets the active group.
-                None => picker_launch && group.is_active,
+        let (machine_id, raw_project_id, workspace_project_id, is_remote) = match project_key.machine
+        {
+            ghostex_gx_core::MachineId::Local => (
+                crate::app::gx_chat::LOCAL_MACHINE_ID.to_string(),
+                project_key.project_id.clone(),
+                project_key.project_id,
+                false,
+            ),
+            ghostex_gx_core::MachineId::Remote(machine_id) => {
+                // Only stage a remote placeholder when the tunnel is connected; otherwise the
+                // launch will toast "not connected" right away.
+                if self.gpui_remote_gxserver_request_target(&machine_id).is_none() {
+                    return;
+                }
+                let workspace_id =
+                    gpui_remote_scoped_project_id(&machine_id, &project_key.project_id);
+                (machine_id, project_key.project_id, workspace_id, true)
             }
-        }) else {
-            return;
         };
-        if group.remote_machine_context.is_some() {
-            return;
-        }
-        let Some(project_id) = group
-            .project_context
+        let hud_agent = self
+            .native_sidebar
+            .snapshot
             .as_ref()
-            .and_then(|project| project["editor"]["projectId"].as_str())
-            .map(str::to_owned)
-        else {
-            return;
-        };
-        if self.agents_workspace_project_id.as_deref() != Some(project_id.as_str()) {
-            return;
-        }
-        let agent = snapshot.hud["agents"]
-            .as_array()
-            .and_then(|agents| agents.iter().find(|agent| agent["agentId"] == agent_id));
-        let name = agent
+            .and_then(|snapshot| {
+                snapshot.hud["agents"]
+                    .as_array()
+                    .and_then(|agents| agents.iter().find(|agent| agent["agentId"] == agent_id))
+                    .cloned()
+            })
+            .or_else(|| {
+                self.gx_store_launch_hud().and_then(|hud| {
+                    hud["agents"]
+                        .as_array()
+                        .and_then(|agents| agents.iter().find(|agent| agent["agentId"] == agent_id))
+                        .cloned()
+                })
+            })
+            .or_else(|| {
+                self.new_thread_picker_agents.as_ref().and_then(|agents| {
+                    agents
+                        .iter()
+                        .find(|agent| agent["agentId"] == agent_id)
+                        .cloned()
+                })
+            });
+        let name = hud_agent
+            .as_ref()
             .and_then(|agent| agent["name"].as_str())
             .map(str::trim)
             .filter(|name| !name.is_empty())
-            .unwrap_or("Agent");
-        let icon = gpui_sidebar_agent_icon(agent.and_then(|agent| agent["icon"].as_str()));
+            .unwrap_or("Agent")
+            .to_string();
+        let icon = gpui_sidebar_agent_icon(
+            hud_agent
+                .as_ref()
+                .and_then(|agent| agent["icon"].as_str())
+                .or(Some(agent_id)),
+        );
+        let settings = shared_settings::shared_sidebar_settings_snapshot();
+        let interface = if force_chat {
+            GpuiPreferredAgentInterface::Chat
+        } else {
+            gpui_preferred_agent_interface_override_from_settings(settings.object(), agent_id)
+                .unwrap_or_else(|| {
+                    gpui_effective_preferred_agent_interface_for_agent_icon(settings.object(), icon)
+                })
+        };
+        // A box session has no transcript on this computer for Chat View to read; it opens in the
+        // terminal (CDXC:AgentBox in gx-core agentbox.rs).
+        let box_launch = ghostex_gx_core::is_agentbox_run_location(run_location);
+        let open_in_chat = (force_chat || (interface == GpuiPreferredAgentInterface::Chat && !box_launch))
+            && icon
+                .and_then(crate::app::session_chat_surfaces::session_chat_agent_for_icon)
+                .is_some();
+        // Remote terminal-only launches keep their own SSH attach path.
+        if is_remote && !open_in_chat {
+            return;
+        }
+        self.note_opened_session(crate::app::claude_web::OpenedSession::Created, cx);
+        if self.agents_workspace_project_id.as_deref() != Some(workspace_project_id.as_str()) {
+            self.swap_agents_workspace_to_project_id(Some(workspace_project_id.clone()), cx);
+        }
         let focused_pane = self.agents_workspace.focused_pane;
         let Some(shell_session_id) = self
             .agents_workspace
@@ -122,29 +247,29 @@ impl GhostexGpuiApp {
                 false,
             );
         }
-        let settings = shared_settings::shared_sidebar_settings_snapshot();
-        let interface =
-            gpui_preferred_agent_interface_override_from_settings(settings.object(), agent_id)
-                .unwrap_or_else(|| {
-                    gpui_effective_preferred_agent_interface_for_agent_icon(settings.object(), icon)
-                });
-        // A box session has no transcript on this computer for Chat View to read; it opens in the
-        // terminal (CDXC:AgentBox in gx-core agentbox.rs).
-        let box_launch = ghostex_gx_core::is_agentbox_run_location(command["runLocation"].as_str());
-        if interface == GpuiPreferredAgentInterface::Chat
-            && !box_launch
+        if open_in_chat
             && self
                 .agents_session_chat_transcript_agent(shell_session_id)
                 .is_some()
         {
             self.agents_chat_mode_sessions.insert(shell_session_id);
-            self.stage_native_chat_launch(shell_session_id, &project_id, agent_id, name, icon, cx);
-            self.track_untouched_agent_chat(
+            self.stage_native_chat_launch(
                 shell_session_id,
-                project_id.clone(),
-                agent_id.to_string(),
+                &machine_id,
+                &raw_project_id,
+                agent_id,
+                &name,
+                icon,
                 cx,
             );
+            if !is_remote {
+                self.track_untouched_agent_chat(
+                    shell_session_id,
+                    raw_project_id,
+                    agent_id.to_string(),
+                    cx,
+                );
+            }
         }
         let Some(pane_id) = self.agents_workspace.pane_id_for_session(shell_session_id) else {
             return;
@@ -158,10 +283,11 @@ impl GhostexGpuiApp {
         self.update_active_mode_cef_child_visibility(cx);
         self.agent_launch_placeholders
             .push_back(AgentLaunchPlaceholder {
-                project_id,
+                project_id: workspace_project_id,
                 shell_session_id,
                 staged_at: Instant::now(),
             });
+        self.focus_staged_chat_after_picker(cx);
         cx.notify();
         cx.spawn(async move |this, cx| {
             cx.background_executor()
@@ -181,7 +307,6 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         if self.agent_launch_placeholders.is_empty()
-            || !message.keep_view
             || message.placement_target_session_id.is_some()
             || message.force_remount
             || message.startup_restore
@@ -223,6 +348,127 @@ impl GhostexGpuiApp {
             self.reconcile_agents_pane_surfaces(cx);
             cx.notify();
         }
+    }
+
+    /// The remote twin of [`Self::adopt_agent_launch_placeholder`]: binds the staged chat tab to
+    /// the newly created remote session as soon as `/api/createAgentSession` (or `/api/chief`)
+    /// returns, so the chat connects and hydrates immediately while the SSH attach runs behind it.
+    pub(crate) fn adopt_remote_agent_launch_placeholder(
+        &mut self,
+        remote_machine_id: &str,
+        project_id: &str,
+        session_id: &str,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        if self.agent_launch_placeholders.is_empty() {
+            return false;
+        }
+        let key = GpuiRemoteAttachSessionKey {
+            remote_machine_id: remote_machine_id.to_string(),
+            project_id: project_id.to_string(),
+            session_id: session_id.to_string(),
+        };
+        if self.remote_attach_sessions.contains_key(&key) {
+            return false;
+        }
+        let workspace_project_id = gpui_remote_scoped_project_id(remote_machine_id, project_id);
+        let Some(index) = self
+            .agent_launch_placeholders
+            .iter()
+            .position(|placeholder| {
+                placeholder.project_id == workspace_project_id
+                    && self.agent_launch_placeholder_shown(placeholder)
+                    && (placeholder.staged_at.elapsed() < AGENT_LAUNCH_PLACEHOLDER_TIMEOUT
+                        || self
+                            .native_chat_views
+                            .contains_key(&placeholder.shell_session_id))
+                    && self
+                        .agents_workspace
+                        .pane_id_for_session(placeholder.shell_session_id)
+                        .is_some()
+            })
+        else {
+            return false;
+        };
+        let Some(placeholder) = self.agent_launch_placeholders.remove(index) else {
+            return false;
+        };
+        self.remote_attach_sessions
+            .insert(key, placeholder.shell_session_id);
+        if self
+            .agents_chat_mode_sessions
+            .contains(&placeholder.shell_session_id)
+        {
+            self.reconcile_agents_pane_surfaces(cx);
+            cx.notify();
+        }
+        true
+    }
+
+    /// Tears down an unbound placeholder tab when its background launch failed, was refused, or
+    /// stopped on the Hooks Required modal before creating a session.
+    pub(crate) fn cancel_agent_launch_placeholder_for_workspace_project(
+        &mut self,
+        workspace_project_id: &str,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let Some(index) = self
+            .agent_launch_placeholders
+            .iter()
+            .rposition(|placeholder| placeholder.project_id == workspace_project_id)
+        else {
+            return;
+        };
+        let Some(placeholder) = self.agent_launch_placeholders.remove(index) else {
+            return;
+        };
+        if !self.agent_launch_placeholder_shown(&placeholder) {
+            return;
+        }
+        let shell_session_id = placeholder.shell_session_id;
+        if self
+            .local_workspace_session_mappings
+            .values()
+            .any(|mapped| *mapped == shell_session_id)
+            || self
+                .remote_attach_sessions
+                .values()
+                .any(|mapped| *mapped == shell_session_id)
+        {
+            return;
+        }
+        let Some(pane_id) = self.agents_workspace.pane_id_for_session(shell_session_id) else {
+            return;
+        };
+        self.agents_chat_mode_sessions.remove(&shell_session_id);
+        self.remove_agents_chat_surface_for_session(shell_session_id, cx);
+        self.agents_workspace.close_tab(pane_id, shell_session_id);
+        self.persist_shell_layout_state();
+        cx.notify();
+    }
+
+    /// Cancels an unbound placeholder staged for a sidebar `group_id`.
+    pub(crate) fn cancel_agent_launch_placeholder_for_group(
+        &mut self,
+        group_id: Option<&str>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let project = group_id
+            .and_then(ghostex_gx_core::ProjectKey::parse_sidebar_group_id)
+            .or_else(|| {
+                self.gx_store_new_session_default_group_id()
+                    .and_then(|id| ghostex_gx_core::ProjectKey::parse_sidebar_group_id(&id))
+            });
+        let Some(project) = project else {
+            return;
+        };
+        let workspace_project_id = match project.machine {
+            ghostex_gx_core::MachineId::Local => project.project_id,
+            ghostex_gx_core::MachineId::Remote(machine_id) => {
+                gpui_remote_scoped_project_id(&machine_id, &project.project_id)
+            }
+        };
+        self.cancel_agent_launch_placeholder_for_workspace_project(&workspace_project_id, cx);
     }
 
     fn expire_agent_launch_placeholder(

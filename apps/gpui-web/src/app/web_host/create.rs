@@ -75,6 +75,23 @@ impl GhostexGpuiApp {
     ) {
     }
 
+    pub(crate) fn adopt_remote_agent_launch_placeholder(
+        &mut self,
+        _remote_machine_id: &str,
+        _project_id: &str,
+        _session_id: &str,
+        _cx: &mut Context<Self>,
+    ) -> bool {
+        false
+    }
+
+    pub(crate) fn cancel_agent_launch_placeholder_for_group(
+        &mut self,
+        _group_id: Option<&str>,
+        _cx: &mut Context<Self>,
+    ) {
+    }
+
     /// The desktop selects a new terminal's tab before its attach returns; the page's open already shows the session.
     pub(crate) fn show_created_terminal_tab_while_attaching(
         &mut self,

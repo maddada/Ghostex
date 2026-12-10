@@ -30,6 +30,10 @@ pub(crate) struct CreateHost {
     pub(super) board_link_checks: super::board::LinkChecks,
     /// The Ask Ghostex open being timed (help_chat_timing.rs).
     pub(super) help_chat_timing: super::help_chat_timing::HelpChatTiming,
+    /// `(machine_key, hook_agent_id)` pairs already verified as `"installed"` or `"notRequired"`
+    /// in this app run, so subsequent launches do not block on `/api/readAgentHookStatus` before
+    /// `/api/createAgentSession`. Cleared on hook uninstall or remote reconnect.
+    pub(super) verified_hook_agents: std::collections::HashSet<(String, String)>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

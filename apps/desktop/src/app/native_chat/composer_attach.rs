@@ -931,7 +931,7 @@ impl NativeChatView {
     /// after every reference and count change).
     pub(super) fn release_held_send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         super::paste_watch::watch();
-        if self.held_send.is_none() {
+        if self.held_send.is_none() || !self.composer_ready {
             return;
         }
         // A reference's file still being copied to the session's computer
