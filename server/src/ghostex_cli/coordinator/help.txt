@@ -65,7 +65,7 @@ USAGE
   ghostex coordinator item done [<W7>] "<what changed for the user>" [--headline "<2-6 word outcome>"]
                               [--note "<internal bookkeeping>"] [--landed main|app|release|phone|none]
                               [--release <name>] [--link <url|path>] [--final] [--force] [--wake]
-                              [--no-status] [--no-page] [--json]
+                              [--status | --no-status] [--no-page] [--json]
   ghostex coordinator item drop <W7> [--json]
   ghostex coordinator item restore <W7> [--json]
   ghostex coordinator item edit <W7> [--title "<name>"] [--status <status>] [--link <url|path>]...
@@ -526,11 +526,16 @@ WORK ITEMS
   link. It refuses while an attached thread is still working/waiting or a linked
   PR is open/draft (pass --force to override), and `item edit --status finished`
   directs to `item done`.
-  From a v2 coordinator's thread, done finishes silently (posting to Statuses
-  without waking the coordinator); pass --wake to wake the coordinator with the
-  turn-end report instead (for example on a merge or blocker). On v2 coordinators,
-  --no-status skips posting the automatic Statuses note, and inside a thread
-  --no-page bypasses the unshown Live page check for draft-only tasks.
+  From a v2 coordinator's thread, done finishes silently (without waking the
+  coordinator); pass --wake to wake the coordinator with the turn-end report
+  instead (for example on a merge or blocker). On v2 coordinators, `--landed
+  main|app|release|phone` auto-posts an unread Done card under Finished, while
+  `--landed none` (triage, handoffs, coordination, answered-page wrap-ups) logs
+  quietly straight into Inbox > Recent (already seen, zero unread badge) unless
+  `--status` is passed for a genuine unseen finding; even `--status` stays quiet
+  in Recent when the user just answered that item's Live page or ask (within 30
+  minutes). `--no-status` skips posting any status record at all, and inside a
+  thread `--no-page` bypasses the unshown Live page check for draft-only tasks.
   Items finished on `main` show as "in your app after the next rebuild" until rebuilt.
   Re-running done on an already-finished item is idempotent, and a follow-up thread
   that becomes active after done resurfaces the item as In progress (flagged in
