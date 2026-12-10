@@ -1,5 +1,6 @@
-//! Import Chats: bring chats from Claude Code (the CLI and the Claude desktop app's Code tab) and
-//! T3 Code into the sidebar, each in its project folder.
+//! Import Chats: bring chats from Claude Code (the CLI and the Claude desktop app's Code tab),
+//! T3 Code and Codex (the CLI and the ChatGPT and Codex desktop apps) into the sidebar, each in its
+//! project folder, from every account signed in on this computer (accounts.rs).
 //!
 //! CDXC:ChatImport 2026-12-03 DECISION:
 //! User (import page Q6000 to Q6008): imported chats go inside their project folder as sleeping
@@ -12,6 +13,7 @@
 //! server/src/external_sessions.rs (`scan_claude_conversations`, the one Claude Code reader),
 //! server/src/zmx/provider.rs (such a chat starts no agent until its first message hands it over).
 
+mod accounts;
 mod claude_desktop;
 pub(crate) mod continued;
 mod locations;
@@ -35,7 +37,7 @@ use serde_json::{json, Value};
 use crate::domain::DomainStateError;
 
 /// `runtimeSettings` key naming the app an imported chat came from (`claudeCode`,
-/// `claudeDesktop`, `t3Code`).
+/// `claudeDesktop`, `t3Code`, `codex`).
 ///
 /// CDXC:ChatImport 2026-12-04 DECISION:
 /// User: "please no tags on pc and on mobile". Imported chats show in their project like any
@@ -58,16 +60,24 @@ pub(crate) enum Source {
     ClaudeCode,
     ClaudeDesktop,
     T3Code,
+    /// Codex chats: the CLI's and the ChatGPT and Codex desktop apps', which share `~/.codex`.
+    Codex,
 }
 
 impl Source {
-    pub(crate) const ALL: [Source; 3] = [Self::ClaudeCode, Self::ClaudeDesktop, Self::T3Code];
+    pub(crate) const ALL: [Source; 4] = [
+        Self::ClaudeCode,
+        Self::ClaudeDesktop,
+        Self::T3Code,
+        Self::Codex,
+    ];
 
     pub(crate) fn id(self) -> &'static str {
         match self {
             Self::ClaudeCode => "claudeCode",
             Self::ClaudeDesktop => "claudeDesktop",
             Self::T3Code => "t3Code",
+            Self::Codex => "codex",
         }
     }
 
@@ -76,6 +86,7 @@ impl Source {
             Self::ClaudeCode => "Claude Code",
             Self::ClaudeDesktop => "Claude desktop app",
             Self::T3Code => "T3 Code",
+            Self::Codex => "ChatGPT and Codex",
         }
     }
 
@@ -106,7 +117,7 @@ pub(crate) struct Candidate {
     pub(crate) agent_session_id: Option<String>,
     /// The agent's own transcript on disk.
     pub(crate) transcript: Option<PathBuf>,
-    /// The Claude Code folder the transcript is under, when it is not the default one.
+    /// The Claude Code or Codex folder the transcript is under, when it is not the default one.
     pub(crate) agent_home: Option<PathBuf>,
     pub(crate) cwd: String,
     pub(crate) title: String,
@@ -202,12 +213,28 @@ fn read_sources(db: &Connection, locations: &Locations) -> Result<Discovery, Dom
             db,
             &locations.home,
             locations.use_environment,
+            locations.claude_accounts.clone(),
         )?
         .into_iter()
         .map(|conversation| (conversation.id.clone(), conversation))
         .collect();
     if !cli.is_empty() {
         detected.insert(Source::ClaudeCode);
+    }
+    let default_codex = ghostex_paths::agent_homes::codex_default_home(&locations.home);
+    let default_codex = std::fs::canonicalize(&default_codex).unwrap_or(default_codex);
+    let mut codex: HashMap<String, crate::external_sessions::Conversation> =
+        crate::external_sessions::scan_codex_conversations(
+            db,
+            &locations.home,
+            locations.use_environment,
+            locations.codex_accounts.clone(),
+        )?
+        .into_iter()
+        .map(|conversation| (conversation.id.to_lowercase(), conversation))
+        .collect();
+    if !codex.is_empty() {
+        detected.insert(Source::Codex);
     }
     let claude_candidate =
         |source: Source,
@@ -265,9 +292,14 @@ fn read_sources(db: &Connection, locations: &Locations) -> Result<Discovery, Dom
                         ),
                         None => (None, None),
                     },
-                    ("codex", Some(id)) => {
-                        (crate::agent_transcripts::find_codex_transcript(id), None)
-                    }
+                    ("codex", Some(id)) => match codex.remove(&id.to_lowercase()) {
+                        Some(conversation) => (
+                            Some(conversation.path.clone()),
+                            (conversation.agent_home != default_codex)
+                                .then(|| conversation.agent_home.clone()),
+                        ),
+                        None => (crate::agent_transcripts::find_codex_transcript(id), None),
+                    },
                     _ => (None, None),
                 };
                 candidates.push(Candidate {
@@ -303,6 +335,25 @@ fn read_sources(db: &Connection, locations: &Locations) -> Result<Discovery, Dom
             id.clone(),
             conversation,
         ));
+    }
+    // What is left of Codex: the CLI's and the ChatGPT and Codex desktop apps' chats.
+    for conversation in codex.into_values() {
+        candidates.push(Candidate {
+            source: Source::Codex,
+            native_id: conversation.id.clone(),
+            agent: "codex".to_string(),
+            agent_session_id: Some(conversation.id.clone()),
+            transcript: Some(conversation.path.clone()),
+            agent_home: (conversation.agent_home != default_codex)
+                .then(|| conversation.agent_home.clone()),
+            folder_exists: Path::new(&conversation.cwd).is_dir(),
+            updated: DateTime::parse_from_rfc3339(&conversation.updated)
+                .map(|time| time.with_timezone(&Utc))
+                .unwrap_or_else(|_| Utc::now()),
+            title: conversation.title,
+            cwd: conversation.cwd,
+            t3: None,
+        });
     }
     candidates.sort_by(|a, b| b.updated.cmp(&a.updated));
     Ok(Discovery {

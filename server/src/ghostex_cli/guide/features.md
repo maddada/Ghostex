@@ -2178,15 +2178,17 @@ first, and repeats send only turns added since the last Bring back:
   sessions, Discord threads only bots wrote in, and scripted one-shot runs
   (`hermes chat -q`) are left out.
 - Import Chats brings chats from Claude Code (the CLI and the Claude desktop
-  app's Code tab) and T3 Code into the sidebar, each inside its project folder
-  as a sleeping chat with its original title and date. In the desktop app it is
+  app's Code tab), T3 Code, and Codex (the CLI and the ChatGPT and Codex
+  desktop apps) into the sidebar, from every Claude and Codex account signed in
+  on this computer (the default login, `~/.claude-profiles`, `~/.codex-profiles`
+  and each account saved in Settings > Accounts), each inside its project
+  folder as a sleeping chat with its original title and date. In the desktop app it is
   Import Chats... in the sidebar's menu (More Options, the three-lines button):
   one window lists each app with its new chats and the ones already in Ghostex,
   a date range (Last 7 days, Last 30 days, All time), Skip duplicates, Active
   folders and the projects to bring in, then imports with live progress.
-  Setup reopened from Quick Access > Commands > Setup offers the same as its
-  Import chats step (right after Agents, only when one of those apps has chats
-  on this computer; the first run leaves it out), and while you have fewer
+  Setup's Bring your chats to Ghostex step offers the same with a switch per
+  app and the date range, and while you have fewer
   than three chats a "Bring your chats over" card under Add Project offers it
   until you import or dismiss it. Imported chats sit in their project like any
   other chat, with no tag. On the phone, Import from computer in the ☰ menu (after
@@ -2196,7 +2198,7 @@ first, and repeats send only turns added since the last Bring back:
   and asks to update Ghostex on a computer whose Ghostex has no Import Chats
   yet; imported chats show in the phone's list like any other. Opening one resumes it
   with the agent it was made with (`claude --resume <id>`, or `codex resume
-  <id>` for a T3 Code Codex chat), in Native chat when that is on. A chat whose
+  <id>` for a Codex chat), in Native chat when that is on. A chat whose
   agent transcript is gone (a T3 Code thread whose Claude or Codex history was
   cleaned up) shows its messages and pictures in its chat like any other and
   continues when you send it a message: Ghostex writes the old chat as a
@@ -10424,13 +10426,13 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   and switch Ghostex on, and the row turns Granted. For Notifications, click
   Options and then Allow on the macOS banner. Under the cards, How agents ask:
   Ask for everything, Ask for risky things (recommended) or Skip permissions,
-  the same choice as Settings > Permissions. Bring your setup to Ghostex: pick
-  one of your agents (or Skip), then Copy prompt or Run in a chat, which starts
-  that agent in a Main Hub chat once setup ends; it moves key bindings, the
-  terminal font, cursor, colours and scrollback from Ghostty, iTerm2, tmux,
-  Kitty, WezTerm and Alacritty, and lists what it could not move. Ghostex on
-  your phone: Get the app… shows a code for the App Store or Google Play, with
-  both store links; Pair… opens Connect a Phone as soon as setup ends (once an
+  the same choice as Settings > Permissions. Bring your chats to Ghostex:
+  switch on the apps whose chats you want (Claude Code, the Claude desktop app,
+  T3 Code, and the ChatGPT and Codex apps), pick Last 7 days, Last 30 days or
+  All time, and Import brings them in from every account signed in on this
+  computer, each into its project folder, the same as Import Chats. Ghostex on
+  your phone: Get the app… shows a code for the App Store or, for Android, the
+  app from GitHub (it isn't on Google Play yet), with both links; Pair… opens Connect a Phone as soon as setup ends (once an
   agent first replies, when there is no project yet). You're all set: three
   keys from your own keymap (Quick Access, Recent sessions, New chat), Start
   chatting and Back. Start chatting closes setup and opens a new chat with

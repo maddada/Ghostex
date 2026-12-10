@@ -1,9 +1,9 @@
 //! Native GPUI Onboarding: Welcome, the look, pick your agents (Setting your agents up, sign in),
-//! Integrations & Permissions, Bring your setup over, Ghostex on your phone, You're all set. One
+//! Integrations & Permissions, Bring your chats to Ghostex, Ghostex on your phone, You're all set. One
 //! window in the look of Settings and the other app dialogs.
 //!
 //! CDXC:Onboarding 2026-12-10 DECISION:
-//! User, on the "Onboarding: today vs the reference flow" Live page: "I want the EXACT same flow", then "Build this flow" with every step kept as proposed (Q1166 to Q1178). The flow follows the reference app's onboarding step for step, in Ghostex's own name, icon, words and look: Welcome (with the intro video as a card, Q1183 "Video card", playing in a popup, Q1184), Customize how Ghostex looks, the agent screens (pick with a star for the default agent, set up, sign in), Integrations & Permissions (Ghostex for agents, macOS permissions in a sheet with Grant…, the drag into System Settings, Granted, and a pointer at the Notifications banner; How agents ask as one row), Bring your setup to Ghostex, Ghostex on your phone (with the download QR sheet), and You're all set with three keys from the user's keymap. Supersedes the parts of the 2026-12-09 decision below that dropped the Welcome page, the intro video and the theme picker; the calm look (neutral fills, no blue, explanations behind info icons) stays.
+//! User, on the "Onboarding: today vs the reference flow" Live page: "I want the EXACT same flow", then "Build this flow" with every step kept as proposed (Q1166 to Q1178). The flow follows the reference app's onboarding step for step, in Ghostex's own name, icon, words and look: Welcome (with the intro video as a card, Q1183 "Video card", playing in a popup, Q1184), Customize how Ghostex looks, the agent screens (pick with a star for the default agent, set up, sign in), Integrations & Permissions (Ghostex for agents, macOS permissions in a sheet with Grant…, the drag into System Settings, Granted, and a pointer at the Notifications banner; How agents ask as one row), Bring your chats to Ghostex (CDXC:Onboarding 2026-12-10 in migrate.rs), Ghostex on your phone (with the download QR sheet), and You're all set with three keys from the user's keymap. Supersedes the parts of the 2026-12-09 decision below that dropped the Welcome page, the intro video and the theme picker; the calm look (neutral fills, no blue, explanations behind info icons) stays.
 //!
 //! CDXC:Onboarding 2026-12-09 DECISION:
 //! User (onboarding v2 brief; the old flow had "too much on each screen, too much text, too many buttons, overly blue colours, and a right-side split panel with Ghostex graphics"): onboarding is four focused screens with few, big buttons: pick one of four agents as big cards (Next installs it when it is missing, on a "Setting your agents up" screen), sign in to it (its login starts by itself), how agents ask, and You're all set. Explanations sit behind an info icon that shows when the card or row is hovered. No split panel, no artwork, no blue: dark neutral surfaces, cards, buttons and type from `native_modal_kit`, as in Settings and the sidebar. No theme picker: once setup closes, a popup asks "Change how Ghostex looks?" and Yes opens the floating Theme Editor; then a short Live page explains the Ghostex way of working (app/onboarding_wrap_up.rs). More settings opens Settings while onboarding stays where it was (app/native_app_modal_lifecycle.rs). Supersedes the split stage, backdrop, progress dots and lockup (2026-09-12, 2026-09-15), the Welcome and Workspace pages, the intro video (2026-10-01, 2026-12-03), the Preferences step with its look card and Experience preset (2026-09-23 to 2026-11-25), Import chats on a reopen (CDXC:ChatImport 2026-12-06; ☰ Import Chats stays) and the 2026-11-24 streamlined flow.
@@ -88,14 +88,6 @@ pub(crate) struct AfterSetup {
     pub(crate) pair_phone: bool,
 }
 
-/// What Bring your setup to Ghostex sends once setup closes: the picked agent runs the setup
-/// prompt in a chat of its own.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct MigrateRun {
-    pub(crate) agent_id: String,
-    pub(crate) prompt: String,
-}
-
 /// Commands the onboarding sends to the app.
 #[derive(Clone, Debug)]
 pub(crate) enum OnboardingCommand {
@@ -113,7 +105,7 @@ pub(crate) enum OnboardingCommand {
     OpenExternalUrl(String),
     /// `completeFirstLaunchSetup`, then open `FinishTarget` (and Add Project when the app has no
     /// project yet), and queue what setup asked for.
-    Finish(FinishTarget, AfterSetup, Option<MigrateRun>),
+    Finish(FinishTarget, AfterSetup),
     /// Applies a built-in theme of Settings > Themes (`/api/theme`), the way its tile does.
     ApplyTheme(String),
     /// Asks the host for the state of macOS's permissions (`receive_mac_permissions`).
@@ -121,8 +113,10 @@ pub(crate) enum OnboardingCommand {
     /// Grant… on one permission row: macOS's own request where it has one, then its Privacy
     /// pane, with the onboarding window moved beside System Settings.
     GrantMacPermission(MacPermission),
-    /// Copies text to the clipboard (Copy prompt).
-    CopyText(String),
+    /// `/api/scanImportableChats` with these params (Bring your chats; `receive_chat_scan`).
+    ScanChats(Value),
+    /// `/api/startChatImport` with these params (`receive_chat_import`).
+    ImportChats(Value),
     /// Close without a project: setup is not marked finished, so it comes back on the next launch
     /// while there is still no project, and Add Project opens so the app is never an empty shell.
     Leave,
@@ -228,7 +222,7 @@ pub(crate) struct GpuiOnboardingWindow {
     intro_view: Option<Rc<intro_web_view::IntroWebView>>,
     look: look_step::LookState,
     integrations: integrations::IntegrationsState,
-    migrate: migrate::MigrateState,
+    chats: migrate::ChatsState,
     phone: phone_step::PhoneState,
     /// Pair… on the phone step's sheet: Connect a Device opens once setup closes.
     phone_queued: bool,
@@ -291,7 +285,7 @@ impl GpuiOnboardingWindow {
             intro_view: None,
             look: Default::default(),
             integrations: Default::default(),
-            migrate: Default::default(),
+            chats: Default::default(),
             phone: Default::default(),
             phone_queued: false,
             notice: None,
@@ -402,7 +396,7 @@ impl GpuiOnboardingWindow {
                 self.mount_permissions_step();
                 self.enter_integrations(cx);
             }
-            Screen::Migrate => self.enter_migrate(),
+            Screen::Migrate => self.enter_migrate(cx),
             _ => {}
         }
         self.notice = None;
@@ -488,9 +482,8 @@ impl GpuiOnboardingWindow {
         let after = AfterSetup {
             pair_phone: self.phone_queued,
         };
-        let migrate = self.migrate_run();
         self.send(OnboardingCommand::TelemetryStep("completed"), cx);
-        self.send(OnboardingCommand::Finish(target, after, migrate), cx);
+        self.send(OnboardingCommand::Finish(target, after), cx);
     }
 
     /// Persist `analyticsEnabled` explicitly when finishing setup so gxserver's pre-onboarding
@@ -653,7 +646,6 @@ impl GpuiOnboardingWindow {
         if self.screen == Screen::Integrations {
             self.tick_integrations(now, cx);
         }
-        self.tick_migrate(now);
     }
 
     /// Whether the clock has anything to wait for, so the window asks for the next frame.
@@ -663,7 +655,6 @@ impl GpuiOnboardingWindow {
             || self.cli_rows.any_polling()
             || (self.screen == Screen::SignIn && self.sign_in.next_poll.is_some())
             || (self.screen == Screen::Integrations && self.integrations.waiting())
-            || self.migrate.copied_at.is_some()
     }
 
     fn handle_key_down(
@@ -732,11 +723,7 @@ impl GpuiOnboardingWindow {
                     self.go(Screen::Migrate, cx);
                 }
             }
-            Screen::Migrate => {
-                if self.migrate.ready() {
-                    self.go(Screen::Phone, cx);
-                }
-            }
+            Screen::Migrate => self.continue_from_chats(cx),
             Screen::Phone => {
                 if !self.phone.sheet_open {
                     self.go(Screen::Done, cx);

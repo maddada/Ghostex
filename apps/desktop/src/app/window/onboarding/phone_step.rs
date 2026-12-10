@@ -1,8 +1,9 @@
 //! Ghostex on your phone: a picture of the phone app beside the computer, Get the app… and the
-//! download sheet (a QR code for the App Store or Google Play, both store links, Done and Pair…).
+//! download sheet (a QR code for the App Store or the Android app on GitHub, both links, Done and
+//! Pair…).
 //!
 //! CDXC:Onboarding 2026-12-10 DECISION:
-//! User, on the reference flow page (steps 9 and 10, keep): the phone gets a step of its own, as the reference's "Install on iOS and iPadOS" step, with a sheet whose QR code downloads the app; an iPhone / Android switch picks which store the code opens. Pair… queues Connect a phone to open as soon as setup closes (only one app dialog can be open at a time, so it cannot open over setup). Supersedes the 2026-12-06 "Pair my phone after my first reply" switch on You're all set (Q5 `phone_pairing_push`), which is gone.
+//! User, on the reference flow page (steps 9 and 10, keep): the phone gets a step of its own, as the reference's "Install on iOS and iPadOS" step, with a sheet whose QR code downloads the app; an iPhone / Android switch picks what the code opens. On the new flow page (step 8) the user added: "the android app is from github should give apk cuz we didn't get it on the store just yet", so Android's code and link download the APK from GitHub (`GHOSTEX_ANDROID_INSTALL_URL`) and the sheet says it isn't on Google Play yet. Pair… queues Connect a phone to open as soon as setup closes (only one app dialog can be open at a time, so it cannot open over setup). Supersedes the 2026-12-06 "Pair my phone after my first reply" switch on You're all set (Q5 `phone_pairing_push`), which is gone.
 use super::super::connect_device_modal::{GHOSTEX_ANDROID_INSTALL_URL, GHOSTEX_IPHONE_INSTALL_URL};
 use super::super::native_modal_kit::words::tr_text;
 use super::super::native_modal_kit::{
@@ -22,7 +23,7 @@ const QR_SIZE: f32 = 196.0;
 #[derive(Default)]
 pub(crate) struct PhoneState {
     pub(crate) sheet_open: bool,
-    /// The sheet's code opens Google Play instead of the App Store.
+    /// The sheet's code downloads the Android app (APK) instead of opening the App Store.
     android: bool,
 }
 
@@ -161,7 +162,7 @@ impl GpuiOnboardingWindow {
             .gap(px(4.0))
             .text_size(px(13.0))
             .text_color(hsla(p.muted))
-            .child(tr_text("Or get it from"))
+            .child(tr_text("Or get it on"))
             .child(ui::link_button(
                 &p,
                 "onboarding-phone-app-store",
@@ -176,8 +177,8 @@ impl GpuiOnboardingWindow {
             .child(tr_text("or"))
             .child(ui::link_button(
                 &p,
-                "onboarding-phone-google-play",
-                "Google Play",
+                "onboarding-phone-android-apk",
+                "GitHub for Android",
                 bind_press(cx, |this: &mut Self, _, cx| {
                     this.send(
                         OnboardingCommand::OpenExternalUrl(GHOSTEX_ANDROID_INSTALL_URL.to_string()),
@@ -218,9 +219,29 @@ impl GpuiOnboardingWindow {
             .on_click(|_, _, cx| cx.stop_propagation())
             .child(ui::app_icon(&p, 56.0, false))
             .child(ui::title("Ghostex for iPhone and Android"))
-            .child(ui::subtitle(&p, "Point your phone's camera at this code."))
+            .child(ui::subtitle(
+                &p,
+                if android {
+                    "Point your phone's camera at this code to download the app from GitHub."
+                } else {
+                    "Point your phone's camera at this code."
+                },
+            ))
             .child(div().w(px(240.0)).child(platform))
             .child(code)
+            .when(android, |this| {
+                this.child(
+                    div()
+                        .max_w(px(380.0))
+                        .text_center()
+                        .text_size(px(12.0))
+                        .line_height(px(17.0))
+                        .text_color(hsla(p.muted))
+                        .child(tr_text(
+                            "It isn't on Google Play yet. Your phone asks once to allow installing apps from your browser.",
+                        )),
+                )
+            })
             .child(stores)
             .child(
                 div()

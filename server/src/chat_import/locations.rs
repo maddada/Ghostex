@@ -7,7 +7,8 @@
 //! another OS's layout through the scan's `osLayout`. The folders: Claude Code `~/.claude` (or
 //! `CLAUDE_CONFIG_DIR`, plus `~/.claude-profiles/*`), the Claude desktop app's Code tab sessions in
 //! its own app-data folder (the Windows MSIX package folder first, then the classic one), and
-//! T3 Code's `~/.t3/userdata` (or `$T3CODE_HOME/userdata`).
+//! T3 Code's `~/.t3/userdata` (or `$T3CODE_HOME/userdata`), and Codex's `~/.codex` (shared by the
+//! CLI and the ChatGPT and Codex desktop apps).
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -64,6 +65,10 @@ pub(crate) struct Locations {
     pub(crate) claude_desktop_sessions: Vec<PathBuf>,
     /// T3 Code's state folders (`userdata`), most specific first.
     pub(crate) t3_state_dirs: Vec<PathBuf>,
+    /// Every saved Claude and Codex account's own folder (accounts.rs); empty for another OS's
+    /// layout.
+    pub(crate) claude_accounts: Vec<PathBuf>,
+    pub(crate) codex_accounts: Vec<PathBuf>,
 }
 
 impl Locations {
@@ -121,14 +126,19 @@ impl Locations {
             use_environment,
             claude_desktop_sessions,
             t3_state_dirs,
+            claude_accounts: Vec::new(),
+            codex_accounts: Vec::new(),
         }
     }
 
     /// The folders on this computer.
     pub(crate) fn this_computer() -> Self {
         let home = ghostex_paths::agent_homes::claude_user_home(&crate::resume_lookup::home_dir());
-        Self::for_layout(OsLayout::this_computer(), &home, true, &|name| {
+        let mut locations = Self::for_layout(OsLayout::this_computer(), &home, true, &|name| {
             std::env::var_os(name)
-        })
+        });
+        locations.claude_accounts = super::accounts::claude_account_folders();
+        locations.codex_accounts = super::accounts::codex_account_folders(&home);
+        locations
     }
 }

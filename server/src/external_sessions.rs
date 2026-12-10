@@ -304,23 +304,56 @@ fn claude_roots(home: &Path, use_environment: bool) -> Vec<PathBuf> {
     roots
 }
 
-/// Every top-level Claude Code conversation under `home`'s Claude folders (subagent side-threads
-/// and Ghostex's own background jobs left out), read through the discovery scan cache.
+/// Every top-level Claude Code conversation under `home`'s Claude folders and `extra_roots` (one
+/// saved account's config folder each; subagent side-threads and Ghostex's own background jobs
+/// left out), read through the discovery scan cache.
 pub(crate) fn scan_claude_conversations(
     db: &Connection,
     home: &Path,
     use_environment: bool,
+    extra_roots: Vec<PathBuf>,
+) -> Result<Vec<Conversation>, DomainStateError> {
+    let mut roots = claude_roots(home, use_environment);
+    roots.extend(extra_roots);
+    scan_agent_conversations(db, "claude", roots)
+}
+
+/// Codex's own folders for `home`: `~/.codex`, every `~/.codex-profiles/*`, and `CODEX_HOME`
+/// when `use_environment`.
+fn codex_roots(home: &Path, use_environment: bool) -> Vec<PathBuf> {
+    let mut roots = vec![ghostex_paths::agent_homes::codex_default_home(home)];
+    roots.extend(directories(&home.join(".codex-profiles")));
+    if use_environment {
+        if let Some(root) = std::env::var_os("CODEX_HOME") {
+            roots.push(root.into());
+        }
+    }
+    roots
+}
+
+/// Every Codex conversation (the CLI's and the ChatGPT and Codex desktop apps', which share
+/// Codex's folder) under `home`'s Codex folders and `extra_roots`, as
+/// [`scan_claude_conversations`] reads Claude Code's.
+pub(crate) fn scan_codex_conversations(
+    db: &Connection,
+    home: &Path,
+    use_environment: bool,
+    extra_roots: Vec<PathBuf>,
+) -> Result<Vec<Conversation>, DomainStateError> {
+    let mut roots = codex_roots(home, use_environment);
+    roots.extend(extra_roots);
+    scan_agent_conversations(db, "codex", roots)
+}
+
+fn scan_agent_conversations(
+    db: &Connection,
+    agent: &'static str,
+    roots: Vec<PathBuf>,
 ) -> Result<Vec<Conversation>, DomainStateError> {
     let mut cache = ScanCache::load(db)?;
     let mut conversations = HashMap::new();
     let mut visited = HashSet::new();
-    scan_roots(
-        "claude",
-        claude_roots(home, use_environment),
-        &mut cache,
-        &mut conversations,
-        &mut visited,
-    )?;
+    scan_roots(agent, roots, &mut cache, &mut conversations, &mut visited)?;
     cache.save(db)?;
     Ok(conversations.into_values().flatten().collect())
 }
@@ -333,13 +366,7 @@ fn scan(
     cache: &mut ScanCache,
 ) -> Result<Vec<Conversation>, DomainStateError> {
     let claude_roots = claude_roots(home, use_environment);
-    let mut codex_roots = vec![ghostex_paths::agent_homes::codex_default_home(home)];
-    codex_roots.extend(directories(&home.join(".codex-profiles")));
-    if use_environment {
-        if let Some(root) = std::env::var_os("CODEX_HOME") {
-            codex_roots.push(root.into());
-        }
-    }
+    let codex_roots = codex_roots(home, use_environment);
     let mut conversations = HashMap::new();
     let mut visited = HashSet::new();
     for (agent, roots) in [("claude", claude_roots), ("codex", codex_roots)] {

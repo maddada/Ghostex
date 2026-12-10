@@ -1,9 +1,9 @@
 //! The host's side of onboarding's newer steps: macOS's permission states and requests
-//! (Integrations & Permissions), a built-in theme applied from Customize how Ghostex looks, Copy
-//! prompt, and the setup chat Bring your setup to Ghostex runs once setup closes.
-//! SEE-ALSO: apps/desktop/src/app/window/onboarding/integrations.rs (CDXC:Onboarding 2026-12-10, the sheet), apps/desktop/src/app/window/onboarding/migrate.rs (the prompt), apps/desktop/src/app/window/settings_modal/tabs/theme/prompt_gallery.rs (`apply_gallery_theme`, which a theme tile runs).
+//! (Integrations & Permissions), a built-in theme applied from Customize how Ghostex looks, and
+//! Bring your chats to Ghostex's scan and import (Import Chats' own routes).
+//! SEE-ALSO: apps/desktop/src/app/window/onboarding/integrations.rs (CDXC:Onboarding 2026-12-10, the sheet), apps/desktop/src/app/window/onboarding/migrate.rs (the chats step), apps/desktop/src/app/window/settings_modal/tabs/theme/prompt_gallery.rs (`apply_gallery_theme`, which a theme tile runs).
 use crate::app::helpers::*;
-use crate::app::window::onboarding::{MacPermission, MacPermissionState, MigrateRun};
+use crate::app::window::onboarding::{MacPermission, MacPermissionState};
 use crate::app::window::settings_modal::tabs::theme::prompt_gallery::gallery_themes;
 use crate::*;
 use serde_json::json;
@@ -180,52 +180,27 @@ impl GhostexGpuiApp {
         .detach();
     }
 
-    /// Bring your setup to Ghostex's Run in a chat: a chat in Main Hub with the picked agent,
-    /// started on the prompt, while the user goes on.
-    pub(crate) fn run_onboarding_setup_chat(
+    /// Bring your chats to Ghostex: `path` (`/api/scanImportableChats` or `/api/startChatImport`)
+    /// with `params`, answered to the onboarding window by `receive`.
+    pub(crate) fn onboarding_chats_rpc(
         &mut self,
-        run: MigrateRun,
+        path: &'static str,
+        params: serde_json::Value,
+        receive: fn(
+            &mut crate::app::window::onboarding::GpuiOnboardingWindow,
+            Result<serde_json::Value, String>,
+            &mut gpui::Context<crate::app::window::onboarding::GpuiOnboardingWindow>,
+        ),
         cx: &mut gpui::Context<Self>,
     ) {
-        let request = cx.background_executor().spawn(async move {
-            let timeout = Duration::from_secs(30);
-            let created = gpui_gxserver_rpc_result(
-                "/api/createAgentSession",
-                &json!({
-                    "projectId": "no-project",
-                    "agentId": run.agent_id,
-                    "title": "Bring my setup to Ghostex",
-                    "runtimeSettings": { "titleSource": "user" },
-                }),
-                timeout,
-            )?;
-            let session = created
-                .get("session")
-                .cloned()
-                .ok_or_else(|| "Ghostex couldn't create the chat.".to_string())?;
-            let reference = json!({
-                "globalRef": session["globalRef"],
-                "projectId": session["projectId"],
-                "sessionId": session["sessionId"],
-            });
-            gpui_gxserver_rpc_result("/api/startSessionProvider", &reference, timeout)?;
-            let mut message = reference;
-            message["text"] = json!(run.prompt);
-            message["sendRequestId"] = json!(uuid::Uuid::new_v4().to_string());
-            message["startupSend"] = json!(true);
-            gpui_gxserver_rpc_result("/api/sendSessionChatMessage", &message, timeout)
-        });
+        let request = cx
+            .background_executor()
+            .spawn(async move { gpui_gxserver_rpc_result(path, &params, Duration::from_secs(60)) });
         cx.spawn(async move |this, cx| {
-            if let Err(error) = request.await {
-                let _ = this.update(cx, |app, cx| {
-                    app.dispatch_gpui_app_modal_toast(
-                        "warning",
-                        "Setup chat didn't start",
-                        &error,
-                        cx,
-                    )
-                });
-            }
+            let result = request.await;
+            let _ = this.update(cx, |app, cx| {
+                app.update_gpui_onboarding(cx, move |view, cx| receive(view, result, cx));
+            });
         })
         .detach();
     }

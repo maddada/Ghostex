@@ -15,7 +15,8 @@
 //! `permissions-sheet`, `permissions-drag` (Full Disk Access's pane open: the drag banner),
 //! `permissions-granted` (Full Disk Access granted while docked), `permissions-notifications` (the
 //! pointer at macOS's banner), `permissions-notice` (the Skip permissions question open),
-//! `migrate`, `migrate-picked` (Claude Code picked, Run in a chat on), `phone`, `phone-sheet`,
+//! `migrate` (Bring your chats: Claude Code, the Claude app and Codex found), `migrate-importing`
+//! (the import started), `migrate-none` (nothing found), `phone`, `phone-sheet`,
 //! `phone-sheet-android`, `done`, `done-no-project`. The macOS permission card shows on every
 //! platform here.
 //! The host simulates the app: the agent scan answers at once (after 1.4s on a rescan), the helper
@@ -247,6 +248,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
         signing_in: false,
     }));
     let host_for_commands = host_state.clone();
+    let chats_none = state == "migrate-none";
     let host: OnboardingHost = Rc::new(move |command, cx: &mut App| {
         let host = host_for_commands.clone();
         match command {
@@ -308,8 +310,8 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
             OnboardingCommand::OpenShownCommandTerminal(command_id) => {
                 eprintln!("openShownCommandTerminal {command_id}")
             }
-            OnboardingCommand::Finish(target, after, migrate) => {
-                eprintln!("finish -> {target:?}, after setup {after:?}, setup chat {migrate:?}");
+            OnboardingCommand::Finish(target, after) => {
+                eprintln!("finish -> {target:?}, after setup {after:?}");
                 cx.quit();
             }
             OnboardingCommand::Leave => {
@@ -395,7 +397,23 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                     })
                 });
             }
-            OnboardingCommand::CopyText(text) => eprintln!("copy {} chars", text.len()),
+            OnboardingCommand::ScanChats(params) => {
+                eprintln!("scanImportableChats {params}");
+                let none = chats_none;
+                later(cx, Duration::from_millis(300), move |cx| {
+                    with_view(&host, cx, move |view, cx| {
+                        view.receive_chat_scan(Ok(chats_scan(none)), cx)
+                    });
+                });
+            }
+            OnboardingCommand::ImportChats(params) => {
+                eprintln!("startChatImport {params}");
+                later(cx, Duration::from_millis(300), move |cx| {
+                    with_view(&host, cx, move |view, cx| {
+                        view.receive_chat_import(Ok(json!({ "jobId": 1, "total": 41 })), cx)
+                    });
+                });
+            }
             OnboardingCommand::TelemetryStep(step) => eprintln!("onboardingStep {step}"),
         }
     });
@@ -528,10 +546,13 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                 view.preview_pick(&["claude", "codex"], cx);
                 view.preview_screen(Screen::Migrate, cx);
             }
-            "migrate-picked" => {
-                view.preview_pick(&["claude", "codex"], cx);
+            "migrate-importing" => {
                 view.preview_screen(Screen::Migrate, cx);
-                view.preview_migrate(Some("claude"), true, cx);
+                view.preview_chats(chats_scan(false), Some(41), cx);
+            }
+            "migrate-none" => {
+                view.preview_screen(Screen::Migrate, cx);
+                view.preview_chats(chats_scan(true), None, cx);
             }
             "phone" => view.preview_screen(Screen::Phone, cx),
             "phone-sheet" => {
@@ -546,4 +567,20 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
             _ => {}
         })
     });
+}
+
+/// A Bring your chats scan: Claude Code, the Claude desktop app and Codex found, T3 Code not
+/// (`none`: nothing found anywhere).
+fn chats_scan(none: bool) -> Value {
+    let source = |id: &str, name: &str, new: u64| json!({ "id": id, "name": name, "detected": new > 0, "new": new });
+    let count = |n: u64| if none { 0 } else { n };
+    json!({
+        "allowed": true,
+        "sources": [
+            source("claudeCode", "Claude Code", count(23)),
+            source("claudeDesktop", "Claude desktop app", count(6)),
+            source("t3Code", "T3 Code", 0),
+            source("codex", "ChatGPT and Codex", count(12)),
+        ],
+    })
 }

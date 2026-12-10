@@ -269,7 +269,7 @@ impl GhostexGpuiApp {
                 self.close_gpui_onboarding_window(cx);
                 self.open_app_modal_from_bridge(GpuiAppModalKind::AddProject.open_message(), cx);
             }
-            OnboardingCommand::Finish(target, after, migrate) => {
+            OnboardingCommand::Finish(target, after) => {
                 let has_projects = self.gpui_onboarding_has_projects(cx);
                 self.complete_first_launch_setup();
                 self.close_gpui_onboarding_window(cx);
@@ -286,9 +286,6 @@ impl GhostexGpuiApp {
                     });
                 } else {
                     self.queue_after_setup_devices(after);
-                }
-                if let Some(run) = migrate {
-                    self.run_onboarding_setup_chat(run, cx);
                 }
                 // The Ghostex way Live page (onboarding_wrap_up.rs).
                 crate::app::onboarding_wrap_up::queue_onboarding_wrap_up();
@@ -411,9 +408,18 @@ impl GhostexGpuiApp {
             OnboardingCommand::GrantMacPermission(permission) => {
                 self.grant_onboarding_mac_permission(permission, cx)
             }
-            OnboardingCommand::CopyText(text) => {
-                gpui_copy_to_clipboard(gpui::ClipboardItem::new_string(text), cx);
-            }
+            OnboardingCommand::ScanChats(params) => self.onboarding_chats_rpc(
+                "/api/scanImportableChats",
+                params,
+                GpuiOnboardingWindow::receive_chat_scan,
+                cx,
+            ),
+            OnboardingCommand::ImportChats(params) => self.onboarding_chats_rpc(
+                "/api/startChatImport",
+                params,
+                GpuiOnboardingWindow::receive_chat_import,
+                cx,
+            ),
             OnboardingCommand::TelemetryStep(step) => {
                 record_gpui_onboarding_step_telemetry(step);
             }
