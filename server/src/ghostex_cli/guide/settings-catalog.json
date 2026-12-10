@@ -3550,32 +3550,6 @@
       "agentWritable": true
     },
     {
-      "key": "grokWebStartPage",
-      "title": "Grok Bot start page",
-      "subtitle": "The page the Grok Bot view opens on, for every Grok Bot login: grok.com, or a page of your own such as one of your Grok bots. Left empty, or not a web address, it opens grok.com. Shown while the Grok Bot extension is on.",
-      "tab": "tools",
-      "tabTitle": "Files & Links",
-      "section": "grokWeb",
-      "sectionTitle": "Grok Bot",
-      "type": "string",
-      "default": "https://grok.com/",
-      "powerUserFlag": true,
-      "agentWritable": true
-    },
-    {
-      "key": "grokWebLogins",
-      "title": "Grok Bot logins",
-      "subtitle": "The Grok Bot logins the bar above the Grok Bot page switches between, each with its own sign-in. Add one there or here; removing one signs it out. Shown while the Grok Bot extension is on.",
-      "tab": "tools",
-      "tabTitle": "Files & Links",
-      "section": "grokWeb",
-      "sectionTitle": "Grok Bot",
-      "type": "json",
-      "default": [],
-      "powerUserFlag": true,
-      "agentWritable": false
-    },
-    {
       "key": "codeServerLinkVscodeUserConfig",
       "title": "Use VS Code settings",
       "subtitle": "Use the VS Code settings from the local VS Code install.",
@@ -4438,6 +4412,30 @@
       "powerUserFlag": true,
       "agentWritable": true,
       "availability": "Only on macOS."
+    },
+    {
+      "key": "grokWebStartPage",
+      "title": "Grok Bot start page",
+      "subtitle": "The page the Grok Bot view opens on, for every Grok Bot login: grok.com, or a page of your own such as one of your Grok bots. Left empty, or not a web address, it opens grok.com. Shown while the Grok Bot extension is on.",
+      "tab": "grokWeb",
+      "tabTitle": "Grok Bot Embed",
+      "section": "grokWeb",
+      "sectionTitle": "Grok Bot",
+      "type": "string",
+      "default": "https://grok.com/",
+      "agentWritable": true
+    },
+    {
+      "key": "grokWebLogins",
+      "title": "Grok Bot logins",
+      "subtitle": "The Grok Bot logins the bar above the Grok Bot page switches between, each with its own sign-in. Add one there or here; removing one signs it out. Shown while the Grok Bot extension is on.",
+      "tab": "grokWeb",
+      "tabTitle": "Grok Bot Embed",
+      "section": "grokWeb",
+      "sectionTitle": "Grok Bot",
+      "type": "json",
+      "default": [],
+      "agentWritable": false
     },
     {
       "key": "sidebarTheme",
@@ -14630,7 +14628,7 @@
     {
       "key": "grokWebHidden",
       "title": "Turn off Grok Bot Embed",
-      "subtitle": "Turn off Grok Bot Embed: the Grok Bot button in the header and the Grok Bot view, which shows grok.com with a bar to switch between your Grok logins, each signed in on its own. Off by default; every login's sign-in is kept. Its start page and logins are on Settings > Files & Links > Browser.",
+      "subtitle": "Turn off Grok Bot Embed: the Grok Bot button in the header and the Grok Bot view, which shows grok.com with a bar to switch between your Grok logins, each signed in on its own. Off by default; every login's sign-in is kept. Its start page and logins are on its own page, Settings > Grok Bot Embed, while it is on.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",
@@ -14726,7 +14724,7 @@
     {
       "key": "chatToolCallLines",
       "title": "Tool call lines",
-      "subtitle": "Draw each run of an agent's tool calls as one quiet line that says what it is doing or did, with the calls as rows under it. Detailed view opens the lines, Simple keeps them shut. Off keeps the tool rows. Settings > Chat > Agent work set to Reduced or Quiet replaces these lines. Experimental, off by default.",
+      "subtitle": "Draw each run of an agent's tool calls as one quiet line that says what it is doing or did, with the calls as rows under it. Detailed view opens the lines, Simple keeps them shut. Off keeps the tool rows. Experimental, off by default.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",

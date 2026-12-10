@@ -69,6 +69,9 @@ pub(crate) enum SettingsTabId {
     Actions,
     OpenTargets,
     Beads,
+    /// Grok Bot Embed (id `grokWeb`): the Grok Bot view's rows, the Grok Bot Embed built-in
+    /// extension's own page (packages/settings-catalog general/tools.rs `grok_web`).
+    GrokWeb,
     Hotkeys,
     Debugging,
     About,
@@ -208,7 +211,7 @@ impl SettingsTabId {
     /// The rail order across all its entries (CDXC:Settings 2026-12-05 at `RailTier`). Pages the
     /// shell filters (Collab while uninstalled, OS Integration, Connectors, the built-in
     /// extensions' pages while off) leave the rail while hidden.
-    pub(crate) const RAIL_ORDER: [SettingsTabId; 46] = [
+    pub(crate) const RAIL_ORDER: [SettingsTabId; 47] = [
         SettingsTabId::Updates,
         SettingsTabId::Experience,
         SettingsTabId::Theme,
@@ -226,7 +229,7 @@ impl SettingsTabId {
         SettingsTabId::Terminal,
         SettingsTabId::FilesLinks,
         // CDXC:Settings 2026-11-26 DECISION:
-        // User (Q5021-Q5023, #762): a Settings > Browser page gathers the Browser's settings, in the Working group right after Files & Links: Let agents open and switch pages without asking (new, `agentPagesOpenWithoutAsking`) and Agents open pages in; Open links in and Open session links in (from Files & Links > Browser); Show pages in their own row and Reload open pages on launch (from Files & Links > Browser), and Browser sleeps after (from Power & Sleep > Auto Sleep, whose Views auto sleep after still sets it); the Chromium runtime (CEF) row (from Integrations > Embedded browser, which keeps a line pointing here because the runtime also serves the VS Code view, website views and HTML in Files); and this window's workspace's Browser sign-ins and Site permissions (Workspaces keeps them for every workspace). The Grok Bot rows stay on Files & Links. It is a catalog group like the other General pages (packages/settings-catalog/src/general/browser.rs), so search, the Help files and `initialTab`/`initialSection: "browser"` reach it.
+        // User (Q5021-Q5023, #762): a Settings > Browser page gathers the Browser's settings, in the Working group right after Files & Links: Let agents open and switch pages without asking (new, `agentPagesOpenWithoutAsking`) and Agents open pages in; Open links in and Open session links in (from Files & Links > Browser); Show pages in their own row and Reload open pages on launch (from Files & Links > Browser), and Browser sleeps after (from Power & Sleep > Auto Sleep, whose Views auto sleep after still sets it); the Chromium runtime (CEF) row (from Integrations > Embedded browser, which keeps a line pointing here because the runtime also serves the VS Code view, website views and HTML in Files); and this window's workspace's Browser sign-ins and Site permissions (Workspaces keeps them for every workspace). The Grok Bot rows stay on Files & Links (superseded 2026-12-10: they are the Grok Bot Embed extension's own page, CDXC:Settings in the catalog's general/tools.rs `grok_web`). It is a catalog group like the other General pages (packages/settings-catalog/src/general/browser.rs), so search, the Help files and `initialTab`/`initialSection: "browser"` reach it.
         SettingsTabId::Browser,
         // CDXC:Browser 2026-12-06 DECISION:
         // User (#1261): "This settings page needs to be next to the browser-related pages, like files and links. We can have one there called \"Browser Profiles\"". Its rows are packages/settings-catalog/src/pages/browser_profiles.rs; the page is tabs/browser_profiles.rs.
@@ -263,6 +266,8 @@ impl SettingsTabId {
         SettingsTabId::Actions,
         SettingsTabId::OpenTargets,
         SettingsTabId::Beads,
+        // CDXC:Settings 2026-12-10 DECISION (in the settings catalog's general/tools.rs `grok_web`): the Grok Bot Embed extension's own page, listed while it is on.
+        SettingsTabId::GrokWeb,
         SettingsTabId::OsIntegration,
         SettingsTabId::Debugging,
         SettingsTabId::About,
@@ -274,13 +279,14 @@ impl SettingsTabId {
     /// CDXC:VoiceMode 2026-10-25 DECISION:
     /// User: "voice agent needs to be moved under extensions in the sidebar of the settings of the gpui app too". Voice agent is the group's first page now that the voice agent is a built-in extension (official_extensions.rs). Deep links (`initialTab: "voiceAgent"`, the voice panel's Open Settings, `ghostex settings open --tab voiceAgent`) open the group like any page in it.
     /// CDXC:VoiceMode 2026-11-08 DECISION: User: "we need to call Voice page in settings "Dictation" and have "Voice Agent" as a separate page"; Q1710: Voice Agent sits right under Dictation, both in the App tier after Power & Sleep. Dictation has the new `dictation` id and `voice` opens it; Voice Agent keeps `voiceAgent` and leaves the rail while its extension is off (`settingsPages` in official_extensions.rs), since Dictation now holds the keys it needs and the Dictation history. Supersedes Q1269's single Voice page (2026-11-05) and the 2026-10-25 move under Extensions. The two pages sit in the rail's Input group (Keyboard & voice until 2026-12-05), after Hotkeys (CDXC:Settings 2026-11-11 at `RailTier`), Voice Agent still right under Dictation.
-    pub(crate) const EXTENSIONS_GROUP: [SettingsTabId; 8] = [
+    pub(crate) const EXTENSIONS_GROUP: [SettingsTabId; 9] = [
         SettingsTabId::Workspaces,
         SettingsTabId::CloudBoxes,
         SettingsTabId::Connectors,
         SettingsTabId::Actions,
         SettingsTabId::OpenTargets,
         SettingsTabId::Beads,
+        SettingsTabId::GrokWeb,
         SettingsTabId::OsIntegration,
         SettingsTabId::Debugging,
     ];
@@ -340,6 +346,7 @@ impl SettingsTabId {
             | SettingsTabId::Actions
             | SettingsTabId::OpenTargets
             | SettingsTabId::Beads
+            | SettingsTabId::GrokWeb
             | SettingsTabId::OsIntegration
             | SettingsTabId::Debugging => RailTier::Extensions,
         }
@@ -359,6 +366,7 @@ impl SettingsTabId {
             SettingsTabId::FilesLinks => Some("tools"),
             SettingsTabId::Browser => Some("browser"),
             SettingsTabId::PowerSleep => Some("system"),
+            SettingsTabId::GrokWeb => Some("grokWeb"),
             _ => None,
         }
     }
@@ -417,6 +425,7 @@ impl SettingsTabId {
             SettingsTabId::Actions => "actions",
             SettingsTabId::OpenTargets => "openTargets",
             SettingsTabId::Beads => "beads",
+            SettingsTabId::GrokWeb => "grokWeb",
             SettingsTabId::Hotkeys => "hotkeys",
             SettingsTabId::Debugging => "debugging",
             SettingsTabId::About => "about",
@@ -491,6 +500,7 @@ impl SettingsTabId {
             SettingsTabId::Actions => "Actions",
             SettingsTabId::OpenTargets => "Open In",
             SettingsTabId::Beads => "Beads",
+            SettingsTabId::GrokWeb => "Grok Bot Embed",
             SettingsTabId::Hotkeys => "Hotkeys",
             SettingsTabId::Debugging => "Debugging",
             SettingsTabId::About => "About",
@@ -544,6 +554,7 @@ impl SettingsTabId {
             SettingsTabId::Actions => "modals/settings/player-play.svg",
             SettingsTabId::OpenTargets => "modals/settings/external-link.svg",
             SettingsTabId::Beads => "titlebar/route.svg",
+            SettingsTabId::GrokWeb => "agent-icons/grok-build.svg",
             SettingsTabId::Hotkeys => "modals/settings/keyboard.svg",
             SettingsTabId::Debugging => "modals/settings/bug.svg",
             SettingsTabId::About => "modals/settings/info-circle.svg",
@@ -900,6 +911,7 @@ mod tests {
                         "Actions",
                         "Open In",
                         "Beads",
+                        "Grok Bot Embed",
                         "Default Apps",
                         "Debugging"
                     ]

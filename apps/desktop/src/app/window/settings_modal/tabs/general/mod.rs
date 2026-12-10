@@ -1,7 +1,7 @@
 //! The pages the General page split into (CDXC:Settings 2026-10-29 in model.rs), one `GeneralTab`
 //! per page: Chat; Chat Box and Chat Transcript (chat_look/: each beside a preview); Sidebar (sidebar_look/: the sidebar's look beside a preview); Sidebar & Sessions (Sidebar, Session Cards, Sidebar Tags, Sleeping Sessions);
 //! Terminal (Terminal, Terminal Behavior, Terminal Scrolling); Notifications (Sounds); Files &
-//! Links (File opening, Grok Bot, Editor, Dev Servers); Browser (Agents, Links, Pages, Web runtime,
+//! Links (File opening, Editor, Dev Servers); Grok Bot Embed (the Grok Bot view's rows); Browser (Agents, Links, Pages, Web runtime,
 //! Sign-ins: browser.rs); Power & Sleep (When your computer starts, Memory, Auto Sleep, Power). They
 //! share the General search (`GeneralSearch`). Each page's Power User Flags render in a second pass
 //! into a collapsed Power User Flags fold at its bottom, shown on Experience > Advanced or while one
@@ -13,6 +13,7 @@ mod chat_tools;
 mod commands_pane;
 mod computer_startup;
 mod experience;
+mod look_preview;
 mod marked_sections_preview;
 mod memory_guard;
 mod powershell;
@@ -59,6 +60,9 @@ pub(crate) struct GeneralTab {
     sidebar_look: sidebar_look::SidebarLookMotion,
     /// How the Chat Box or Chat Transcript page's preview is moving (chat_look/motion.rs).
     chat_look: chat_look::ChatLookMotion,
+    /// The preview the Sidebar, Chat Box or Chat Transcript page drew this frame, put beside the
+    /// whole page (look_preview.rs).
+    look_preview: look_preview::LookPreview,
 }
 
 impl GeneralTab {
@@ -87,6 +91,7 @@ impl GeneralTab {
             experience: Default::default(),
             sidebar_look: Default::default(),
             chat_look: Default::default(),
+            look_preview: Default::default(),
         };
         if tab == SettingsTabId::Terminal
             && settings_catalog().flag(module::SEARCH_CATALOG, "IS_WINDOWS_HOST")
@@ -436,6 +441,7 @@ impl Render for GeneralTab {
             SettingsTabId::Terminal => terminal::sections(page, g, window, cx),
             SettingsTabId::Notifications => system::notifications_sections(page, g, window, cx),
             SettingsTabId::FilesLinks => chat_tools::files_links_sections(page, g, window, cx),
+            SettingsTabId::GrokWeb => chat_tools::grok_web_sections(page, g, window, cx),
             SettingsTabId::Browser => browser::sections(page, g, window, cx),
             SettingsTabId::PowerSleep => system::power_sleep_sections(page, g, window, cx),
             _ => Vec::new(),
@@ -497,6 +503,11 @@ impl Render for GeneralTab {
             if open {
                 blocks.extend(flag_blocks);
             }
+        }
+        // The Sidebar, Chat Box and Chat Transcript pages' preview beside all of the above.
+        if let Some(anchor) = tab.general_group() {
+            let store = self.store.clone();
+            blocks = self.look_preview.wrap(&store, tab, anchor, blocks, cx);
         }
         if !has_visible {
             let store = self.store.clone();

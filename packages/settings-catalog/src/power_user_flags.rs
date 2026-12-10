@@ -246,8 +246,6 @@ pub const PAGES: &[PageFlags] = &[
             "audioFileOpenTarget",
             "fileChangesOpenTarget",
             "terminalDevServerDetectionEnabled",
-            "grokWebStartPage",
-            "grokWebLogins",
         ],
     },
     PageFlags {

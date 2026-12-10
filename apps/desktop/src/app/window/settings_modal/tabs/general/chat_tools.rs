@@ -1,5 +1,5 @@
-//! Chat and the Tools group of General (Files & Links): File opening, Grok Bot, Editor and Dev
-//! Servers. The Browser's rows are on their own page (browser.rs).
+//! Chat, the Tools group of General (Files & Links: File opening, Editor and Dev Servers) and the
+//! Grok Bot Embed page. The Browser's rows are on their own page (browser.rs).
 use super::super::super::catalog::SettingOption;
 use super::super::super::catalog::settings_catalog;
 use super::super::super::fields::{
@@ -182,18 +182,18 @@ fn read_aloud_rows(
 /// than the usual select.
 const READ_ALOUD_VOICE_WIDTH: f32 = 280.0;
 
-/// The Grok Bot view's rows (claude_web/grok.rs), shown while the Grok Bot extension is on: the
-/// catalog hides a feature's `settingKeys` while the feature is off. They stayed here when the
-/// Browser's rows moved to Settings > Browser (CDXC:Settings 2026-11-26 in browser.rs).
-fn grok_web_section(
+/// Settings > Grok Bot Embed: the Grok Bot view's rows (claude_web/grok.rs), the extension's own
+/// page, listed while it is on (CDXC:Settings 2026-12-10 in the settings catalog's general/tools.rs
+/// `grok_web`, which moved them here from Files & Links).
+pub(super) fn grok_web_sections(
     page: &mut GeneralTab,
     g: &GeneralCx,
     window: &mut Window,
     cx: &mut Context<GeneralTab>,
-) -> Option<PageBlock> {
+) -> Vec<PageBlock> {
     let s = "grokWeb";
     if !g.search.subsection_visible(s, g.power_visible) {
-        return None;
+        return Vec::new();
     }
     let mut rows: Vec<AnyElement> = Vec::new();
     if g.visible(s, "grokWebStartPage") {
@@ -228,8 +228,12 @@ fn grok_web_section(
             page, &g.p, spec, None, &value, window, cx,
         ));
     }
-    settings_section(&g.p, g.section_title(s, "Grok Bot"), None, None, rows)
+    // No heading: it would repeat the page title (CDXC:Settings 2026-11-11 at fields/row.rs
+    // `settings_section`).
+    settings_section(&g.p, "", None, None, rows)
         .map(|section| PageBlock::section(s, section))
+        .into_iter()
+        .collect()
 }
 
 fn dev_servers_section(
@@ -701,7 +705,7 @@ fn marked_handovers_section(
 }
 
 /// The Files & Links page (the old Tools group: CDXC:Settings 2026-10-29 in model.rs): where
-/// files open, the Grok Bot view's rows, the editor rows, then dev servers.
+/// files open, the editor rows, then dev servers.
 pub(super) fn files_links_sections(
     page: &mut GeneralTab,
     g: &GeneralCx,
@@ -710,7 +714,6 @@ pub(super) fn files_links_sections(
 ) -> Vec<PageBlock> {
     [
         file_opening_section(page, g, window, cx),
-        grok_web_section(page, g, window, cx),
         editor_section(page, g, cx),
         dev_servers_section(page, g, window, cx),
     ]

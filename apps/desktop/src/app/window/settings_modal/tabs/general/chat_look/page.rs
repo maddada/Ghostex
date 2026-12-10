@@ -130,15 +130,11 @@ pub(super) fn page_sections(
         .w(px(WIDTH))
         .gap(px(10.0))
         .child(draw(&g.p, &state))
-        .child(div().px(px(4.0)).child(caption));
-    let settings = settings_section(&g.p, "", None, None, rows);
-    vec![PageBlock::section(
-        section,
-        h_flex()
-            .w_full()
-            .items_start()
-            .gap(px(16.0))
-            .child(preview)
-            .child(div().flex_1().min_w_0().children(settings)),
-    )]
+        .child(div().px(px(4.0)).child(caption))
+        .into_any_element();
+    // The page puts the preview beside its rows and their fold (look_preview.rs).
+    page.look_preview.element = Some(preview);
+    settings_section(&g.p, "", None, None, rows)
+        .map(|block| vec![PageBlock::section(section, block)])
+        .unwrap_or_default()
 }

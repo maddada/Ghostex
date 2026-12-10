@@ -24,9 +24,11 @@ pub(crate) fn file_opening() -> Section {
     )
 }
 
-/// The Grok Bot view's rows, shown while the Grok Bot extension is on. They stayed on Files &
-/// Links when the Browser's rows moved to their own page (CDXC:Settings 2026-11-26 in
-/// general/browser.rs).
+/// The Grok Bot view's rows: the Grok Bot Embed built-in extension's own page, listed under
+/// Extensions while it is on (its `settingsPages`).
+///
+/// CDXC:Settings 2026-12-10 DECISION:
+/// User (on the Power User Flags picker): "move grok bot stuff to be under a settings page for that extension instead of here in files and links / do this for all other very similar cases in settings". Keys and defaults are unchanged. On their own page the two rows are everyday rows, not Power User Flags: the page only shows while the extension is on, and a page whose rows are all flags would leave the rail at Regular. Supersedes their place on Files & Links (CDXC:Settings 2026-11-26 in general/browser.rs).
 pub(crate) fn grok_web() -> Section {
     section(
         "grokWeb",

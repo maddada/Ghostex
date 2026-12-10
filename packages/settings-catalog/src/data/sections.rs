@@ -564,8 +564,6 @@ pub const MAIN_SETTINGS_SCROLL_TARGET_SETTING_KEYS: &[(&str, &[&str])] = &[
     (
         "tools",
         &[
-            "grokWebStartPage",
-            "grokWebLogins",
             "codeServerLinkVscodeUserConfig",
             "codeServerUseVscodeInsidersUserConfig",
             "codeServerNewWindowsAsTabs",
@@ -1133,8 +1131,6 @@ pub const MAIN_SETTINGS_SECTION_SETTING_KEYS: &[(&str, &[&str])] = &[
     (
         "tools",
         &[
-            "grokWebStartPage",
-            "grokWebLogins",
             "codeServerLinkVscodeUserConfig",
             "codeServerUseVscodeInsidersUserConfig",
             "codeServerNewWindowsAsTabs",
@@ -1215,6 +1211,7 @@ pub const MAIN_SETTINGS_SECTION_SETTING_KEYS: &[(&str, &[&str])] = &[
             "keepAwakeDeactivateOnUserSwitch",
         ],
     ),
+    ("grokWeb", &["grokWebStartPage", "grokWebLogins"]),
 ];
 
 /// CDXC:Settings 2026-08-19:
@@ -1300,7 +1297,6 @@ pub const MAIN_SETTINGS_SUBSECTION_NAVIGATION: J = J::Obj(&[
                 ("id", J::Str("fileOpening")),
                 ("title", J::Str("File opening")),
             ]),
-            J::Obj(&[("id", J::Str("grokWeb")), ("title", J::Str("Grok Bot"))]),
             J::Obj(&[("id", J::Str("editor")), ("title", J::Str("Editor"))]),
             J::Obj(&[
                 ("id", J::Str("terminalDevServers")),
@@ -1344,7 +1340,6 @@ pub const MAIN_SETTINGS_SUBSECTION_PARENT_IDS: &[(&str, &str)] = &[
     ("terminal", "terminal"),
     ("terminalBehavior", "terminal"),
     ("terminalScrolling", "terminal"),
-    ("grokWeb", "tools"),
     ("terminalDevServers", "tools"),
     ("editor", "tools"),
     ("fileOpening", "tools"),

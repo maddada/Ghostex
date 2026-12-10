@@ -784,15 +784,9 @@ pub(in super::super) fn sections(
     if page.sidebar_look.animating() {
         window.request_animation_frame();
     }
-    let preview = preview_column(page, g, shown);
-    let settings = settings_section(&g.p, "", None, None, rows);
-    vec![PageBlock::section(
-        SECTION,
-        h_flex()
-            .w_full()
-            .items_start()
-            .gap(px(16.0))
-            .child(preview)
-            .child(div().flex_1().min_w_0().children(settings)),
-    )]
+    // The page puts the preview beside its rows and their fold (look_preview.rs).
+    page.look_preview.element = Some(preview_column(page, g, shown));
+    settings_section(&g.p, "", None, None, rows)
+        .map(|section| vec![PageBlock::section(SECTION, section)])
+        .unwrap_or_default()
 }

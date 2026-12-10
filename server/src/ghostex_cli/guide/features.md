@@ -609,7 +609,7 @@ view from the strip.
   permissions > Forget all answers lets every site ask again (if that workspace's Browser
   hasn't opened a page yet, it applies when it does). If the sign-in gave up
   while the question was open, try it again.
-  Agents open pages in (Settings > Files & Links > Browser, default Ask) is
+  Agents open pages in (Settings > Browser, default Ask) is
   where an agent opens a page it built for you, such as a website preview: the
   Ghostex Browser or your default browser. While it is Ask, the agent asks you
   the first time and offers to save your answer here; once set, agents use it
@@ -9561,7 +9561,7 @@ leads with Open, the links that still need something, then Merged / Closed
 then issues, then Linear tickets. Each group folds with the
 chevron on its header and keeps its count; what you fold stays folded in every
 session and after a restart (the phone keeps its own). Click a link to open it; **Open
-session links in** (Settings > Files & Links > Browser) opens them in the internal
+session links in** (Settings > Browser) opens them in the internal
 browser (the default) or your default browser. In the internal browser a link opens in
 its session's project, switching to that project when another one is on screen. Click
 a link's × and then Remove?
@@ -10058,9 +10058,9 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   profile, so its grok.com sign-in, cookies and history never reach another
   login's. The bar above the page shows the login you are on: click it to
   switch logins, **Add another login** (a new, signed-out login named Grok 2,
-  Grok 3 and so on), or **Manage logins…**, which opens Settings > Files &
-  Links > Browser, where **Grok Bot logins** renames and removes them (removing one
-  signs it out). Ghostex remembers the login you picked. The bar's house button
+  Grok 3 and so on), or **Manage logins…**, which opens Settings > Grok Bot Embed (the extension's own
+  page, under Extensions while it is on, `ghostex settings open --tab grokWeb`), where
+  **Grok Bot logins** renames and removes them (removing one signs it out). Ghostex remembers the login you picked. The bar's house button
   goes back to the start page and the arrow reloads the page. The page opens on
   grok.com; to open a page of your own instead, such as one of your Grok bots,
   put its address in **Grok Bot start page** on the same Settings page (one start

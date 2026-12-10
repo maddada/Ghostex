@@ -33,7 +33,7 @@ pub(crate) fn claude_web_view() -> GpuiCustomView {
 /// What the Grok page opens on when its start page setting is empty or not a web address.
 pub(crate) const GROK_WEB_FALLBACK_URL: &str = "https://grok.com/";
 
-/// The Grok start page (`grokWebStartPage`, Settings > Files & Links > Browser): any http or https
+/// The Grok start page (`grokWebStartPage`, Settings > Grok Bot Embed): any http or https
 /// address, else grok.com.
 ///
 /// CDXC:Extensions 2026-11-09 DECISION:

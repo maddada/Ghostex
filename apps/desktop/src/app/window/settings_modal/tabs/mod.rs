@@ -55,6 +55,7 @@ pub(crate) fn settings_tab_view(
         | SettingsTabId::Chat
         | SettingsTabId::SidebarLook
         | SettingsTabId::ChatBox
+        | SettingsTabId::GrokWeb
         | SettingsTabId::ChatTranscript
         | SettingsTabId::Sidebar
         | SettingsTabId::Terminal

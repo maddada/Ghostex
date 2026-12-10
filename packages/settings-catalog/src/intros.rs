@@ -21,6 +21,7 @@ pub const PAGE_INTROS: &[(&str, &str)] = &[
     ("windowLayout", "The window's frame, its buttons, the outline of the active pane, and how panels open and dock."),
     ("notifications", "Sounds and alerts when an agent finishes or needs you."),
     ("tools", "Where files, links and dev servers open: in Ghostex, your browser or your editor."),
+    ("grokWeb", "The Grok Bot view: the page it opens on and the Grok Bot logins its bar switches between."),
     ("browser", "The Browser view: how agents and links open pages in it, how its pages run, and its sign-ins."),
     ("browserProfiles", "Rename the Browser's profiles, give each an icon, and delete the ones you no longer need."),
     ("system", "What Ghostex does when your computer starts, when idle views sleep, and keeping the computer awake."),

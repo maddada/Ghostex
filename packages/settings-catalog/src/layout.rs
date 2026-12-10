@@ -65,7 +65,7 @@ pub const GENERAL_GROUPS: &[GeneralGroup] = &[
     group(
         "tools",
         "Files & Links",
-        &["fileOpening", "grokWeb", "editor", "terminalDevServers"],
+        &["fileOpening", "editor", "terminalDevServers"],
     ),
     // CDXC:Settings 2026-11-26: the Browser page, after Files & Links (general/browser.rs).
     group(
@@ -85,6 +85,9 @@ pub const GENERAL_GROUPS: &[GeneralGroup] = &[
         "Power & Sleep",
         &["computerStartup", "memoryGuard", "autoSleep", "power"],
     ),
+    // CDXC:Settings 2026-12-10 (general/tools.rs `grok_web`): the Grok Bot Embed extension's own
+    // page, listed under Extensions while it is on.
+    group("grokWeb", "Grok Bot Embed", &["grokWeb"]),
 ];
 
 const fn group(
@@ -124,6 +127,7 @@ pub fn general_navigation() -> Vec<NavItem> {
         nav("tools", "Files & Links"),
         nav("browser", "Browser"),
         nav("system", "Power & Sleep"),
+        nav("grokWeb", "Grok Bot Embed"),
     ]
 }
 
