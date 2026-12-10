@@ -101,7 +101,7 @@ impl AgentsTab {
         // The Default Prompt Agent, then the Quick tasks model, then how a pick is remembered
         // (the order of the user's pick, Q975 option A).
         let mut scope_row: Option<AnyElement> = None;
-        if should_show_setting(&section, NEW_SESSION_AGENT_SCOPE, None) {
+        if should_show_setting(&section, NEW_SESSION_AGENT_SCOPE, self.row_tier) {
             let options =
                 settings_catalog().options(module::SETTINGS, "NEW_SESSION_AGENT_SCOPE_OPTIONS");
             let allowed: Vec<String> = options.iter().map(|option| option.value.clone()).collect();
@@ -126,7 +126,7 @@ impl AgentsTab {
                 cx,
             ));
         }
-        if should_show_setting(&section, "defaultPromptAgent", None) {
+        if should_show_setting(&section, "defaultPromptAgent", self.row_tier) {
             let description = "Choose the agent used by Git helper prompts, project board Start Work, and the default worktree first-prompt selection.";
             let prompt_options: Vec<DropdownOption> = agents
                 .iter()
@@ -256,7 +256,7 @@ impl AgentsTab {
             && !quick_tasks_off
             && !agents.is_empty()
             && !agent_on(&title_agent);
-        if should_show_setting(&section, "titleGenerationAgent", None) {
+        if should_show_setting(&section, "titleGenerationAgent", self.row_tier) {
             let custom = values.string(CUSTOM_TITLE_COMMAND);
             let title_model = values.string(TITLE_MODEL);
             let title_effort = values.string(TITLE_EFFORT);
@@ -314,7 +314,9 @@ impl AgentsTab {
                 cx,
             ));
         }
-        if title_agent == "custom" && should_show_setting(&section, "customTitleCommand", None) {
+        if title_agent == "custom"
+            && should_show_setting(&section, "customTitleCommand", self.row_tier)
+        {
             let value = values.string(CUSTOM_TITLE_COMMAND);
             let description = if ghostex_gx_core::title_command_runs_agy(&value) {
                 format!(
@@ -360,7 +362,7 @@ impl AgentsTab {
         let section = search.section("config");
         let values = self.store.read(cx).values();
         let mut rows: Vec<AnyElement> = Vec::new();
-        if should_show_setting(&section, LEAN_CODEX_WORKERS, None) {
+        if should_show_setting(&section, LEAN_CODEX_WORKERS, self.row_tier) {
             rows.push(toggle_field(
                 self,
                 p,
@@ -377,7 +379,7 @@ impl AgentsTab {
         // CDXC:AgentProviders 2026-11-30 DECISION in idle_compaction.rs (Q290): the size every
         // agent shares sits here, with the page's other every-agent choices; each agent's row has
         // its own that inherits it.
-        if should_show_setting(&section, COMPACT_CHATS_ABOVE, None) {
+        if should_show_setting(&section, COMPACT_CHATS_ABOVE, self.row_tier) {
             let options = settings_catalog()
                 .options(module::SETTINGS, "CLAUDE_IDLE_COMPACT_MIN_TOKENS_OPTIONS");
             let allowed: Vec<String> = options.iter().map(|option| option.value.clone()).collect();
@@ -423,7 +425,7 @@ impl AgentsTab {
         // CDXC:Settings 2026-11-14 DECISION (AGENTS.md, Q3107): only matters with Spaces on.
         let spaces_on =
             ghostex_settings_catalog::spaces::enabled_with(|key| values.value(key).as_bool());
-        if spaces_on && should_show_setting(&section, SHOW_ON_ALL_SPACES, None) {
+        if spaces_on && should_show_setting(&section, SHOW_ON_ALL_SPACES, self.row_tier) {
             rows.push(toggle_field(
                 self,
                 p,
@@ -435,7 +437,7 @@ impl AgentsTab {
                 cx,
             ));
         }
-        if should_show_setting(&section, CONFIRM_NEW_CHAT, None) {
+        if should_show_setting(&section, CONFIRM_NEW_CHAT, self.row_tier) {
             rows.push(toggle_field(
                 self,
                 p,
@@ -452,7 +454,7 @@ impl AgentsTab {
             ghostex_settings_catalog::built_in_extensions::GBOTS,
             |key| values.value(key).as_bool(),
         );
-        if gbots_on && should_show_setting(&section, CHIEF_ADDS_GBOTS, None) {
+        if gbots_on && should_show_setting(&section, CHIEF_ADDS_GBOTS, self.row_tier) {
             rows.push(toggle_field(
                 self,
                 p,
@@ -464,7 +466,7 @@ impl AgentsTab {
                 cx,
             ));
         }
-        if should_show_setting(&section, HOME_SECRET_FOLDERS, None) {
+        if should_show_setting(&section, HOME_SECRET_FOLDERS, self.row_tier) {
             let value = values.value(HOME_SECRET_FOLDERS);
             let default = settings_catalog()
                 .default_value(HOME_SECRET_FOLDERS)

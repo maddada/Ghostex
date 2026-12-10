@@ -39,7 +39,7 @@ use super::super::fields::{FieldStates, SettingsPage, push_power_user_flags};
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
 use super::super::rail::{rail_pages, render_no_matches};
-use super::super::search::should_show_section;
+use super::super::search::{RowTier, should_show_section};
 use super::super::store::{SettingsStore, SettingsStoreEvent};
 use super::{machine_picker, windows_link_notice};
 use gpui::{
@@ -170,6 +170,10 @@ pub(crate) struct AgentsTab {
     title_picker: title_picker::TitlePicker,
     /// Each agent's Default model picker, by agent id (default_model_picker.rs).
     default_model_pickers: HashMap<String, default_model_picker::DefaultModelPicker>,
+    /// Which rows the Agent roles, Defaults, Home folder and hooks cards draw on this pass: the
+    /// page body's (no Power User Flags) or the flags fold's. `None` draws every row (a remote
+    /// machine's page).
+    row_tier: Option<RowTier>,
 }
 
 impl AgentsTab {
@@ -249,6 +253,7 @@ impl AgentsTab {
             pending_open_dropdown: None,
             shown_machine: None,
             shown_machine_name: None,
+            row_tier: None,
             remote_hooks: None,
             remote_hooks_error: None,
             remote_hooks_loading: false,
@@ -622,6 +627,7 @@ impl Render for AgentsTab {
         }
         // CDXC:AgentLauncher 2026-10-06 DECISION: User: "ok implement the plan": the agents come first, the Defaults card (today's Config) below them, and the bulk hook tools in their own card at the bottom.
         // CDXC:AgentLauncher 2026-12-09 DECISION: User (Q975, option A): the Agent roles card (Default Prompt Agent, Quick tasks model, Remember the agent you pick) now sits above the agents; the rest of the order above stands (CDXC:Settings 2026-12-09 in packages/settings-catalog/src/pages/agents.rs).
+        self.row_tier = Some(RowTier::Everyday);
         if should_show_section(&search.section(config::AGENT_ROLES), None)
             && let Some(section) = self.render_agent_roles(&p, &search, window, cx)
         {
@@ -659,13 +665,33 @@ impl Render for AgentsTab {
                 blocks.push(PageBlock::section(config::AGENTS_ADVANCED, section));
             }
         } else {
-            let flag_blocks: Vec<PageBlock> = self
-                .render_agents_advanced(&p, &search, cx)
-                .map(|section| PageBlock::section(config::AGENTS_ADVANCED, section))
-                .into_iter()
-                .collect();
+            // The rows of the cards above that are Power User Flags (CDXC:Settings 2026-12-10 in
+            // packages/settings-catalog/src/power_user_flags.rs), each card again under its title.
+            self.row_tier = Some(RowTier::PowerUserFlags);
+            let mut flag_blocks: Vec<PageBlock> = Vec::new();
+            flag_blocks.extend(
+                self.render_agent_roles(&p, &search, window, cx)
+                    .map(|section| PageBlock::section("agentRolesFlags", section)),
+            );
+            flag_blocks.extend(
+                self.render_config(&p, &search, window, cx)
+                    .map(|section| PageBlock::section("configFlags", section)),
+            );
+            flag_blocks.extend(
+                self.render_hooks_card(&p, &search, window, cx)
+                    .map(|section| PageBlock::section("hooksFlags", section)),
+            );
+            flag_blocks.extend(
+                self.render_home_folder(&p, &search, window, cx)
+                    .map(|section| PageBlock::section("homeFolderFlags", section)),
+            );
+            flag_blocks.extend(
+                self.render_agents_advanced(&p, &search, cx)
+                    .map(|section| PageBlock::section(config::AGENTS_ADVANCED, section)),
+            );
             push_power_user_flags(&self.store, &p, tab, &mut blocks, flag_blocks, cx);
         }
+        self.row_tier = None;
         let dialog = self.render_uninstall_hooks_dialog(&p, window, cx);
         div()
             .size_full()

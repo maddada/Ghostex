@@ -651,12 +651,17 @@ impl AgentsTab {
                 let rows = self.claude_context_rows(p, window, cx);
                 children.extend(rows.into_iter().map(panel_child));
                 // Suggested prompts and Status line command (claude_context.rs `claude_chat_rows`).
-                children.push(group_title(p, "Chat"));
                 let rows = self.claude_chat_rows(p, window, cx);
-                children.extend(rows.into_iter().map(panel_child));
+                if !rows.is_empty() {
+                    children.push(group_title(p, "Chat"));
+                    children.extend(rows.into_iter().map(panel_child));
+                }
             }
             // Compact idle chats, for the agents Ghostex compacts itself (idle_compaction.rs).
-            if let Some(row) = super::idle_compaction::row_for(agent) {
+            // A Power User Flag since CDXC:Settings 2026-12-10 (claude_context.rs `panel_flag_hidden`).
+            if let Some(row) = super::idle_compaction::row_for(agent)
+                && !self.panel_flag_hidden(row.key, cx)
+            {
                 children.push(group_title(p, "Context"));
                 let rows = self.idle_compaction_rows(p, row, window, cx);
                 children.extend(rows.into_iter().map(panel_child));

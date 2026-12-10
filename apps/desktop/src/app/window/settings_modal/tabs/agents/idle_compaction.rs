@@ -25,7 +25,7 @@ pub(super) const SHARED_COMPACT_ABOVE: &str = "claudeIdleCompactAbove";
 /// One agent's switch and its own size.
 pub(super) struct IdleCompactionRow {
     agent_id: &'static str,
-    key: &'static str,
+    pub(super) key: &'static str,
     size_key: &'static str,
     description: &'static str,
     size_description: &'static str,

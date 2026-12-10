@@ -1395,16 +1395,51 @@ impl Render for ThemeTab {
                             .map(|section| PageBlock::section("windowFrameFlags", section)),
                     );
                     flag_blocks.extend(
+                        self.panes_section(&flags, window, cx)
+                            .map(|section| PageBlock::section("panesFlags", section)),
+                    );
+                    flag_blocks.extend(
                         self.panels_section(&flags, window, cx)
                             .map(|section| PageBlock::section("panelsFlags", section)),
                     );
                 }
-                _ => {
+                SettingsTabId::Theme => {
                     flag_blocks.extend(
                         self.menu_blur_section(&flags, window, cx)
                             .map(|section| PageBlock::section("menuBlur", section)),
                     );
+                    if let Some(body) = self.theme_colours_section(&flags, window, cx) {
+                        flag_blocks.extend(
+                            super::super::fields::settings_section(
+                                &p,
+                                "Fine-tune colours",
+                                body.note,
+                                None,
+                                body.rows,
+                            )
+                            .map(|section| {
+                                PageBlock::section("themeColoursFlags", section.into_any_element())
+                            }),
+                        );
+                    }
+                    let terminal = self.terminal_background_rows(&flags, window, cx);
+                    flag_blocks.extend(
+                        super::super::fields::settings_section(
+                            &p,
+                            "Terminal background",
+                            None,
+                            None,
+                            terminal,
+                        )
+                        .map(|section| {
+                            PageBlock::section(
+                                "terminalBackgroundFlags",
+                                section.into_any_element(),
+                            )
+                        }),
+                    );
                 }
+                _ => {}
             }
             super::super::fields::push_power_user_flags(
                 &self.store,

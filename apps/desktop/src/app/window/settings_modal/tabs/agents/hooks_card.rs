@@ -70,7 +70,7 @@ impl AgentsTab {
         let mut rows: Vec<AnyElement> = Vec::new();
         // The picked machine, when its Ghostex is too old to answer for its hooks.
         let mut older_remote: Option<String> = None;
-        if should_show_setting(&section, "agentResumeHooks", None) {
+        if should_show_setting(&section, "agentResumeHooks", self.row_tier) {
             let ready = status.as_ref().map_or(0, |status| {
                 on_hooks
                     .iter()
