@@ -142,7 +142,7 @@ impl NativeChatView {
         // own, gx-chat-core `pictures_on_their_own_lines`) draw in the picture strip.
         let mut look = p.clone();
         look.prose = p.strengthened(p.prose);
-        let body = self.rich_markdown_projected(
+        let body = self.rich_markdown(
             format!("being-built-message:{id}"),
             text(message, "text"),
             &message["markdownReferences"],

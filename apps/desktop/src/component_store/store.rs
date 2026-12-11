@@ -262,15 +262,14 @@ impl ComponentStore {
         platform: &str,
     ) -> Result<InstalledComponent, String> {
         let (installed, path) = self.installed_at(name, version, platform)?;
-        // No caller reads `size_bytes`; walking unpacked trees (thousands of files in code-server
-        // or the CEF framework) on every availability check and spawn added avoidable cold-launch I/O.
+        let size_bytes = if installed { directory_size(&path)? } else { 0 };
         Ok(InstalledComponent {
             installed,
             name: name.to_string(),
             version: version.to_string(),
             platform: platform.to_string(),
             path,
-            size_bytes: 0,
+            size_bytes,
         })
     }
 
@@ -286,23 +285,6 @@ impl ComponentStore {
     ) -> Result<InstalledComponent, String> {
         let component = self.current_component(name, platform)?;
         self.query_for_platform(&component.name, &component.component_version, platform)
-    }
-
-    /// Whether the current version is installed and its folder path, without measuring its folder
-    /// size (unlike `query_current`, which recursively walks the entire unpacked tree).
-    pub fn installed_current_path(&self, name: &str) -> Result<(bool, PathBuf, String), String> {
-        self.installed_current_path_for_platform(name, &current_platform()?)
-    }
-
-    pub fn installed_current_path_for_platform(
-        &self,
-        name: &str,
-        platform: &str,
-    ) -> Result<(bool, PathBuf, String), String> {
-        let component = self.current_component(name, platform)?;
-        let (installed, path) =
-            self.installed_at(&component.name, &component.component_version, platform)?;
-        Ok((installed, path, component.component_version.clone()))
     }
 
     /// Whether the current version is installed, checked as `query_current` checks it but

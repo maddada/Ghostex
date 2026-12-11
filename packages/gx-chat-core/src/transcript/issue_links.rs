@@ -114,37 +114,29 @@ pub fn github_issues_url(origin: &str) -> Option<String> {
         .then(|| format!("https://github.com/{owner}/{repository}/issues/"))
 }
 
-/// Whether `markdown` has a bare `#123` token matching [`issue_reference_at`] anywhere.
-pub(crate) fn has_bare_issue_evidence(markdown: &str) -> bool {
-    let mut at = 0;
-    while let Some(offset) = markdown[at..].find('#') {
-        let hash = at + offset;
-        if issue_reference_at(markdown, hash).is_some() {
-            return true;
-        }
-        at = hash + 1;
-    }
-    false
-}
-
-/// Whether `markdown` has a bare `#123` or an existing `ghostex-issue:` mark.
+/// Whether `markdown` has a `#` before a digit 1-9 anywhere, the only text either pass changes.
 fn has_issue_evidence(markdown: &str) -> bool {
-    markdown.contains(ISSUE_LINK_SCHEME) || has_bare_issue_evidence(markdown)
+    markdown
+        .as_bytes()
+        .windows(2)
+        .any(|pair| pair[0] == b'#' && matches!(pair[1], b'1'..=b'9'))
 }
 
 /// One source edit: the bytes it replaces and what replaces them.
 type Edit = (Range<usize>, String);
 
-/// Walks an already-parsed Markdown AST for the edits `edit_text` (an issue reference in prose)
-/// and `edit_link` (an existing `ghostex-issue:` link) ask for. Code, links, pictures, raw HTML
-/// and definitions are never looked into.
-pub(crate) fn collect_edits_on_tree(
-    tree: &Node,
+/// Walks the parsed Markdown for the edits `edit_text` (an issue reference in prose) and
+/// `edit_link` (an existing `ghostex-issue:` link) ask for. Code, links, pictures, raw HTML and
+/// definitions are never looked into.
+fn collect_edits(
     markdown: &str,
     edit_text: &dyn Fn(Range<usize>, &str) -> Option<String>,
     edit_link: &dyn Fn(&str) -> Option<String>,
-    edits: &mut Vec<Edit>,
-) {
+) -> Vec<Edit> {
+    let Ok(tree) = markdown::to_mdast(markdown, &ParseOptions::default()) else {
+        return Vec::new();
+    };
+    let mut edits = Vec::new();
     fn walk(
         node: &Node,
         markdown: &str,
@@ -208,34 +200,8 @@ pub(crate) fn collect_edits_on_tree(
             }
         }
     }
-    walk(tree, markdown, edit_text, edit_link, edits);
-}
-
-/// Walks the parsed Markdown for the edits `edit_text` (an issue reference in prose) and
-/// `edit_link` (an existing `ghostex-issue:` link) ask for. Code, links, pictures, raw HTML and
-/// definitions are never looked into.
-fn collect_edits(
-    markdown: &str,
-    edit_text: &dyn Fn(Range<usize>, &str) -> Option<String>,
-    edit_link: &dyn Fn(&str) -> Option<String>,
-) -> Vec<Edit> {
-    let Ok(tree) = markdown::to_mdast(markdown, &ParseOptions::default()) else {
-        return Vec::new();
-    };
-    let mut edits = Vec::new();
-    collect_edits_on_tree(&tree, markdown, edit_text, edit_link, &mut edits);
+    walk(&tree, markdown, edit_text, edit_link, &mut edits);
     edits
-}
-
-/// Marks prose `#123` references on an already-parsed Markdown AST.
-pub(crate) fn mark_issue_edits_on_tree(tree: &Node, markdown: &str, edits: &mut Vec<Edit>) {
-    collect_edits_on_tree(
-        tree,
-        markdown,
-        &|_, number| Some(format!("[#{number}]({ISSUE_LINK_SCHEME}{number})")),
-        &|_| None,
-        edits,
-    );
 }
 
 fn apply(markdown: &str, mut edits: Vec<Edit>) -> Cow<'_, str> {
@@ -260,7 +226,7 @@ fn apply(markdown: &str, mut edits: Vec<Edit>) -> Cow<'_, str> {
 /// Writes every `#123` in `markdown`'s prose as `[#123](ghostex-issue:123)`, the address-free mark
 /// both chats read. Markdown with no `#` before a digit comes back as it was, unparsed.
 pub fn mark_issue_references(markdown: &str) -> Cow<'_, str> {
-    if !has_bare_issue_evidence(markdown) {
+    if !has_issue_evidence(markdown) {
         return Cow::Borrowed(markdown);
     }
     let edits = collect_edits(
@@ -288,54 +254,5 @@ pub fn resolve_issue_links<'a>(markdown: &'a str, base: Option<&str>) -> Cow<'a,
             })
         },
     );
-    apply(markdown, edits)
-}
-
-/// Single-parse desktop pass combining [`crate::transcript::hex_colors::unmark_hex_colors`] and
-/// [`resolve_issue_links`]: unmarks `ghostex-color:` links and resolves `ghostex-issue:` links (and,
-/// when `include_bare_issues` is true, unmarked prose `#123` references for text that did not pass
-/// through `native_markdown`).
-///
-/// For already-projected transcript bodies (`include_bare_issues = false`), every linkable `#123`
-/// is already marked with `ghostex-issue:`, so a body carrying neither `ghostex-issue:` nor
-/// `ghostex-color:` returns borrowed without parsing Markdown at all.
-pub fn resolve_desktop_links<'a>(
-    markdown: &'a str,
-    base: Option<&str>,
-    include_bare_issues: bool,
-) -> Cow<'a, str> {
-    let has_colors = markdown.contains(crate::transcript::hex_colors::COLOR_LINK_SCHEME);
-    let has_marked_issues = markdown.contains(ISSUE_LINK_SCHEME);
-    let has_bare = include_bare_issues && base.is_some() && has_bare_issue_evidence(markdown);
-    if !has_colors && !has_marked_issues && !has_bare {
-        return Cow::Borrowed(markdown);
-    }
-    let Ok(tree) = markdown::to_mdast(markdown, &ParseOptions::default()) else {
-        return Cow::Borrowed(markdown);
-    };
-    let mut edits = Vec::new();
-    if has_colors {
-        crate::transcript::hex_colors::unmark_edits(markdown, &tree, &mut edits);
-    }
-    if has_marked_issues || has_bare {
-        collect_edits_on_tree(
-            &tree,
-            markdown,
-            &|_, number| {
-                if has_bare {
-                    base.map(|base| format!("[#{number}]({base}{number})"))
-                } else {
-                    None
-                }
-            },
-            &|number| {
-                Some(match base {
-                    Some(base) => format!("[#{number}]({base}{number})"),
-                    None => format!("#{number}"),
-                })
-            },
-            &mut edits,
-        );
-    }
     apply(markdown, edits)
 }

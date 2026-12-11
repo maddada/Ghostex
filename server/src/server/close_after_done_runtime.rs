@@ -10,39 +10,17 @@ use crate::close_after_done::{self, CountdownStep};
 
 const TICK: Duration = Duration::from_secs(1);
 
-fn wake_signal() -> &'static tokio::sync::Notify {
-    static WAKE: std::sync::OnceLock<tokio::sync::Notify> = std::sync::OnceLock::new();
-    WAKE.get_or_init(tokio::sync::Notify::new)
-}
-
 pub(crate) fn start_close_after_done_runtime(state: Arc<AppState>) {
     let mut shutdown = state.shutdown_tx.subscribe();
     tokio::spawn(async move {
-        let wake = wake_signal();
-        // Check once at startup for any persisted armed sessions, then sleep until armed instead
-        // of waking every second to run a blocking SQLite query when nothing is armed.
-        let mut has_armed = true;
+        let mut clock = crate::ticks::steady_interval(TICK);
         loop {
-            if has_armed {
-                let ticking = state.clone();
-                has_armed = tokio::task::spawn_blocking(move || tick(&ticking))
-                    .await
-                    .unwrap_or(false);
+            tokio::select! {
+                _ = shutdown.recv() => break,
+                _ = clock.tick() => {}
             }
-            if has_armed {
-                tokio::select! {
-                    _ = shutdown.recv() => break,
-                    _ = wake.notified() => {}
-                    _ = tokio::time::sleep(TICK) => {}
-                }
-            } else {
-                tokio::select! {
-                    _ = shutdown.recv() => break,
-                    _ = wake.notified() => {
-                        has_armed = true;
-                    }
-                }
-            }
+            let ticking = state.clone();
+            let _ = tokio::task::spawn_blocking(move || tick(&ticking)).await;
         }
     });
 }
@@ -63,24 +41,17 @@ pub(crate) fn toggle_close_after_done(
     ) {
         schedule_presentation_session_delta(state, db, repository, project_id, session_id)?;
     }
-    if result.get("armed").and_then(Value::as_bool) == Some(true) {
-        wake_signal().notify_one();
-    }
     Ok(result)
 }
 
-/// Returns `true` while at least one session remains armed so the clock keeps ticking only when needed.
-fn tick(state: &AppState) -> bool {
+fn tick(state: &AppState) {
     let Ok(db) = open_gxserver_database(&state.paths) else {
-        return true;
+        return;
     };
     let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
     let Ok(armed) = close_after_done::read_armed(&db) else {
-        return true;
+        return;
     };
-    if armed.is_empty() {
-        return false;
-    }
     let now_ms = chrono::Utc::now().timestamp_millis();
     for key in armed {
         let (project_id, session_id) = (key.0.as_str(), key.1.as_str());
@@ -141,5 +112,4 @@ fn tick(state: &AppState) -> bool {
             }
         }
     }
-    true
 }

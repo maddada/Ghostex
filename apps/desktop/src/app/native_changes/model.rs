@@ -218,9 +218,6 @@ pub(crate) struct ChangesData {
     pub(crate) uncommitted_paths: Vec<String>,
     /// The patch text, to tell a refresh that changed nothing from one that did.
     pub(crate) fingerprint: u64,
-    /// Server-side `changesDiff` fingerprint (`fingerprint`), sent back as `ifNoneMatch` on polls
-    /// so unchanged 3-second refreshes skip transferring and parsing megabytes of patch JSON.
-    pub(crate) server_fingerprint: Option<String>,
     /// Test files taken out of `files` while the view hides them, each with its place in the
     /// full list (`test_files.rs`).
     pub(crate) hidden_tests: Vec<(usize, ChangedFile)>,
@@ -229,80 +226,7 @@ pub(crate) struct ChangesData {
 }
 
 impl ChangesData {
-    /// Zero-allocation fingerprint of a `changesDiff` answer, computed before parsing the patch so
-    /// an unchanged refresh from an older server skips `parse_patch` and word-diff work entirely.
-    pub(crate) fn answer_fingerprint(answer: &serde_json::Value) -> u64 {
-        use std::hash::{Hash, Hasher};
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        answer
-            .get("patch")
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or_default()
-            .hash(&mut hasher);
-        0u8.hash(&mut hasher);
-        if let Some(items) = answer
-            .get("uncommittedPaths")
-            .and_then(serde_json::Value::as_array)
-        {
-            items.len().hash(&mut hasher);
-            for item in items {
-                item.as_str().hash(&mut hasher);
-            }
-        }
-        0u8.hash(&mut hasher);
-        if let Some(items) = answer
-            .get("tooLargePaths")
-            .and_then(serde_json::Value::as_array)
-        {
-            items.len().hash(&mut hasher);
-            for item in items {
-                item.as_str().hash(&mut hasher);
-            }
-        }
-        0u8.hash(&mut hasher);
-        if answer.get("multiRepo") == Some(&serde_json::Value::Bool(true)) {
-            if let Some(repos) = answer.get("repos").and_then(serde_json::Value::as_array) {
-                repos.len().hash(&mut hasher);
-                for repo in repos {
-                    repo.get("rel").and_then(serde_json::Value::as_str).hash(&mut hasher);
-                    repo.get("branch").and_then(serde_json::Value::as_str).hash(&mut hasher);
-                    repo.get("toMerge").and_then(serde_json::Value::as_u64).hash(&mut hasher);
-                }
-            }
-        }
-        0u8.hash(&mut hasher);
-        answer
-            .get("baseLabel")
-            .and_then(serde_json::Value::as_str)
-            .hash(&mut hasher);
-        answer
-            .get("branch")
-            .and_then(serde_json::Value::as_str)
-            .hash(&mut hasher);
-        answer
-            .get("defaultBranch")
-            .and_then(serde_json::Value::as_str)
-            .hash(&mut hasher);
-        answer
-            .get("onDefaultBranch")
-            .and_then(serde_json::Value::as_bool)
-            .hash(&mut hasher);
-        answer
-            .get("truncated")
-            .and_then(serde_json::Value::as_bool)
-            .hash(&mut hasher);
-        hasher.finish()
-    }
-
-    /// Parses `answer` only when its fingerprint differs from `previous_fingerprint`.
-    pub(crate) fn from_answer_if_changed(
-        answer: &serde_json::Value,
-        previous_fingerprint: Option<u64>,
-    ) -> Option<Self> {
-        let fingerprint = Self::answer_fingerprint(answer);
-        if previous_fingerprint == Some(fingerprint) {
-            return None;
-        }
+    pub(crate) fn from_answer(answer: &serde_json::Value) -> Self {
         let text = |key: &str| answer.get(key).and_then(serde_json::Value::as_str);
         let list = |key: &str| -> Vec<String> {
             answer
@@ -359,7 +283,19 @@ impl ChangesData {
         if !repos.is_empty() {
             files.sort_by_key(|file| repo_index_in(&repos, &file.path).unwrap_or(usize::MAX));
         }
-        Some(Self {
+        // A Commit leaves the whole branch's patch as it was but empties the uncommitted list, so
+        // the list is part of what counts as a change.
+        // A Merge changes only what is left to merge, so that counts too.
+        let to_merge: Vec<String> = repos
+            .iter()
+            .map(|repo| format!("{:?}", repo.to_merge))
+            .collect();
+        let fingerprint = fingerprint(&format!(
+            "{patch}\0{}\0{}",
+            uncommitted_paths.join("\n"),
+            to_merge.join(",")
+        ));
+        Self {
             repos,
             files,
             base_label: text("baseLabel").unwrap_or("HEAD").to_string(),
@@ -372,9 +308,8 @@ impl ChangesData {
             truncated: answer.get("truncated").and_then(serde_json::Value::as_bool) == Some(true),
             uncommitted_paths,
             fingerprint,
-            server_fingerprint: text("fingerprint").map(str::to_string),
             hidden_tests: Vec::new(),
-        })
+        }
     }
 
     /// The repo a project path is in: the one with the longest place in front of it. A path that
@@ -410,6 +345,13 @@ fn repo_index_in(repos: &[RepoGroup], path: &str) -> Option<usize> {
         .filter(|(_, repo)| repo.rel.is_empty() || path.starts_with(&format!("{}/", repo.rel)))
         .max_by_key(|(_, repo)| repo.rel.len())
         .map(|(index, _)| index)
+}
+
+fn fingerprint(text: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    text.hash(&mut hasher);
+    hasher.finish()
 }
 
 /// `@@ -a,b +c,d @@`: the two start lines.

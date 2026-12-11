@@ -152,20 +152,12 @@ pub fn decode_pi_transcript_entry(line: &str, fallback_id: &str) -> Vec<SessionC
     let Some(record) = parse_json_object(line) else {
         return Vec::new();
     };
-    decode_pi_transcript_entry_record(&record, fallback_id)
-}
-
-/// Same as [`decode_pi_transcript_entry`] for a record the caller already parsed.
-pub(crate) fn decode_pi_transcript_entry_record(
-    record: &Map<String, Value>,
-    fallback_id: &str,
-) -> Vec<SessionChatMessage> {
     let is_assistant = record.get("type").and_then(Value::as_str) == Some("message")
         && as_record(record.get("message"))
             .and_then(|message| message.get("role"))
             .and_then(Value::as_str)
             == Some("assistant");
-    let Some(message) = decode_pi_record(record, fallback_id) else {
+    let Some(message) = decode_pi_record(&record, fallback_id) else {
         return Vec::new();
     };
     if !is_assistant || message.role != SessionChatRole::Assistant {
@@ -191,14 +183,7 @@ pub(crate) fn decode_pi_transcript_entry_record(
 /// CDXC:SessionChat 2026-10-17 WHY:
 /// Pi writes no turn markers: a user row opens a turn and the assistant row whose `stopReason` is not `toolUse` closes it (`aborted` is an Esc). Without this the queue, delayed sends and the send recovery saw a Pi turn only through hooks and Pi's own status report, and both go quiet while a provider runs its tools inside one response (Pi's `cursor:local` provider records the whole run when it ends): a queued message went into a running 40-second command and the send recovery restarted Pi, losing the turn (agent flow tests, 2026-10-17).
 pub fn decode_pi_turn_lifecycle(line: &str, fallback_id: &str) -> Option<SessionChatTurnLifecycle> {
-    decode_pi_turn_lifecycle_record(&parse_json_object(line)?, fallback_id)
-}
-
-/// Same as [`decode_pi_turn_lifecycle`] for a record the caller already parsed.
-pub(crate) fn decode_pi_turn_lifecycle_record(
-    record: &Map<String, Value>,
-    fallback_id: &str,
-) -> Option<SessionChatTurnLifecycle> {
+    let record = parse_json_object(line)?;
     if record.get("type").and_then(Value::as_str) != Some("message") {
         return None;
     }

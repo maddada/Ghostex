@@ -1893,7 +1893,11 @@ impl ReplyPopover {
         if self.reference_draft.as_deref() == Some(text.as_str()) {
             return;
         }
-        self.references = super::composer_references::parse_draft(&text);
+        let parsed = serde_json::to_value(
+            ghostex_gx_chat_core::composer::queries::composer_references(&text),
+        )
+        .unwrap_or(serde_json::Value::Null);
+        self.references = super::composer_references::parse(&text, &parsed);
         self.reference_draft = Some(text);
         let replacements =
             super::composer_references::replacements(&self.references, &self.appearance, 13.0);

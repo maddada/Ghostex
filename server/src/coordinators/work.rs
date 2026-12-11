@@ -654,46 +654,11 @@ fn list_work_items_where(
     Ok(rows)
 }
 
-/// Monotonic counter bumped whenever any connection writes to `coordinator_work_items` (both via
-/// the SQLite `update_hook` on pooled connections and explicitly post-commit).
-static WORK_ITEMS_WRITE_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-
-/// Number of pooled connections with an uncommitted or not-yet-dropped write to
-/// `coordinator_work_items`. While non-zero, `list_all_work_items` refuses both the fast path and
-/// stamping `verified_at`, so a reader on another connection can never mark a pre-commit WAL
-/// snapshot as fresh.
-static WORK_ITEMS_ACTIVE_WRITERS: std::sync::atomic::AtomicUsize =
-    std::sync::atomic::AtomicUsize::new(0);
-
-/// Safety re-verification interval in case an external process edits `state.db` directly.
-const ALL_ITEMS_REVERIFY_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
-
-pub fn note_work_items_write_started() {
-    WORK_ITEMS_ACTIVE_WRITERS.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-    WORK_ITEMS_WRITE_GEN.fetch_add(1, std::sync::atomic::Ordering::Release);
-}
-
-pub fn note_work_items_write_finished() {
-    WORK_ITEMS_WRITE_GEN.fetch_add(1, std::sync::atomic::Ordering::Release);
-    WORK_ITEMS_ACTIVE_WRITERS.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
-}
-
-pub fn note_work_items_written() {
-    WORK_ITEMS_WRITE_GEN.fetch_add(1, std::sync::atomic::Ordering::Release);
-}
-
-#[derive(Default)]
-struct AllItemsCache {
-    db_path: Option<String>,
-    write_gen: u64,
-    verified_at: Option<std::time::Instant>,
-    by_coordinator: HashMap<SessionKey, (u64, Arc<Vec<WorkItem>>)>,
-}
-
-/// What `list_all_work_items` last read: each coordinator's items with a hash of their stored rows,
-/// plus the database path and write generation so unchanged ticks skip full-table scans.
-fn all_items_cache() -> &'static std::sync::Mutex<AllItemsCache> {
-    static CACHE: std::sync::OnceLock<std::sync::Mutex<AllItemsCache>> = std::sync::OnceLock::new();
+/// What `list_all_work_items` last read: each coordinator's items with a hash of their stored rows.
+fn all_items_cache() -> &'static std::sync::Mutex<HashMap<SessionKey, (u64, Arc<Vec<WorkItem>>)>> {
+    static CACHE: std::sync::OnceLock<
+        std::sync::Mutex<HashMap<SessionKey, (u64, Arc<Vec<WorkItem>>)>>,
+    > = std::sync::OnceLock::new();
     CACHE.get_or_init(Default::default)
 }
 
@@ -722,34 +687,6 @@ fn hash_row_columns(row: &Row<'_>, hasher: &mut impl Hasher) -> rusqlite::Result
 /// so the panels' "built from the same items" check is a pointer comparison.
 pub fn list_all_work_items(db: &Connection) -> HashMap<SessionKey, Arc<Vec<WorkItem>>> {
     const SQL: &str = "SELECT * FROM coordinator_work_items ORDER BY itemNumber";
-    let db_path = db
-        .path()
-        .filter(|path| !path.is_empty())
-        .map(str::to_string);
-    let active_before = WORK_ITEMS_ACTIVE_WRITERS.load(std::sync::atomic::Ordering::Acquire);
-    let write_gen = WORK_ITEMS_WRITE_GEN.load(std::sync::atomic::Ordering::Acquire);
-    // Fast path: when no writer is active and no write to `coordinator_work_items` occurred since
-    // the last scan on this same file-backed database (within the safety re-check window), reuse
-    // the cached per-coordinator `Arc` lists without scanning and hashing 1,000+ rows every 2 s.
-    if active_before == 0 {
-        if let Some(path) = db_path.as_deref() {
-            let cache = all_items_cache()
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            if cache.db_path.as_deref() == Some(path)
-                && cache.write_gen == write_gen
-                && cache
-                    .verified_at
-                    .is_some_and(|at| at.elapsed() < ALL_ITEMS_REVERIFY_EVERY)
-            {
-                return cache
-                    .by_coordinator
-                    .iter()
-                    .map(|(key, (_, list))| (key.clone(), Arc::clone(list)))
-                    .collect();
-            }
-        }
-    }
     let mut items: HashMap<SessionKey, Arc<Vec<WorkItem>>> = HashMap::new();
     let Ok(mut statement) = db.prepare_cached(SQL) else {
         return items;
@@ -782,7 +719,7 @@ pub fn list_all_work_items(db: &Connection) -> HashMap<SessionKey, Arc<Vec<WorkI
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut stale: std::collections::HashSet<&SessionKey> = std::collections::HashSet::new();
     for (key, hash) in &hashes {
-        match cache.by_coordinator.get(key) {
+        match cache.get(key) {
             Some((cached, list)) if cached == hash => {
                 items.insert(key.clone(), Arc::clone(list));
             }
@@ -815,26 +752,11 @@ pub fn list_all_work_items(db: &Connection) -> HashMap<SessionKey, Arc<Vec<WorkI
             items.insert(key.clone(), Arc::new(list));
         }
     }
-    cache.by_coordinator.clear();
+    cache.clear();
     for (key, list) in &items {
         if let Some(hash) = hashes.get(key) {
-            cache
-                .by_coordinator
-                .insert(key.clone(), (*hash, Arc::clone(list)));
+            cache.insert(key.clone(), (*hash, Arc::clone(list)));
         }
-    }
-    // Only stamp the fast-path generation when no writer was active before or during our scan
-    // and no write completed concurrently, so a pre-commit WAL snapshot is never marked fresh.
-    if db_path.is_some()
-        && active_before == 0
-        && WORK_ITEMS_ACTIVE_WRITERS.load(std::sync::atomic::Ordering::Acquire) == 0
-        && WORK_ITEMS_WRITE_GEN.load(std::sync::atomic::Ordering::Acquire) == write_gen
-    {
-        cache.db_path = db_path;
-        cache.write_gen = write_gen;
-        cache.verified_at = Some(std::time::Instant::now());
-    } else {
-        cache.verified_at = None;
     }
     items
 }
@@ -1021,7 +943,6 @@ pub(crate) fn write_work_item(
         ],
     )
     .map_err(sql_error)?;
-    note_work_items_written();
     Ok(())
 }
 
@@ -1035,7 +956,6 @@ pub(crate) fn delete_work_item(
         params![key.0, key.1, number],
     )
     .map_err(sql_error)?;
-    note_work_items_written();
     Ok(())
 }
 
@@ -1084,15 +1004,11 @@ fn prune(db: &Connection, key: &SessionKey) -> Result<(), DomainStateError> {
             }
         }
     }
-    let deleted = db
-        .execute(
-            "DELETE FROM coordinator_work_items WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2 AND ((finishedAt IS NOT NULL AND finishedAt < ?3) OR (droppedAt IS NOT NULL AND droppedAt < ?4))",
-            params![key.0, key.1, finished_cutoff, dropped_cutoff],
-        )
-        .map_err(sql_error)?;
-    if deleted > 0 {
-        note_work_items_written();
-    }
+    db.execute(
+        "DELETE FROM coordinator_work_items WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2 AND ((finishedAt IS NOT NULL AND finishedAt < ?3) OR (droppedAt IS NOT NULL AND droppedAt < ?4))",
+        params![key.0, key.1, finished_cutoff, dropped_cutoff],
+    )
+    .map_err(sql_error)?;
     Ok(())
 }
 

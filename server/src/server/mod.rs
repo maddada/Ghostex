@@ -225,7 +225,6 @@ mod session_auto_park;
 mod session_repair_gate;
 pub mod session_state_sync;
 mod shared_settings_watch;
-pub(crate) use shared_settings_watch::subscribe_shared_settings_changes;
 mod shutdown_bounds;
 mod side_chat_http;
 mod sidebar_spaces_switch;

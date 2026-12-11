@@ -57,27 +57,14 @@ enum AnswerKind {
     Ack,
 }
 
-#[derive(serde::Deserialize)]
-struct ScreenshotDataResult {
-    data: Option<String>,
-}
-
 impl AnswerKind {
-    fn parse(self, bytes: &[u8]) -> Option<String> {
-        match self {
-            Self::ScreenshotData => {
-                serde_json::from_slice::<ScreenshotDataResult>(bytes)
-                    .ok()?
-                    .data
-            }
-            Self::EvaluatedString => serde_json::from_slice::<serde_json::Value>(bytes)
-                .ok()?
-                .get("result")?
-                .get("value")?
-                .as_str()
-                .map(str::to_string),
-            Self::Ack => Some("ok".to_string()),
-        }
+    fn read(self, value: &serde_json::Value) -> Option<String> {
+        let found = match self {
+            Self::ScreenshotData => value.get("data"),
+            Self::EvaluatedString => value.get("result")?.get("value"),
+            Self::Ack => return Some("ok".to_string()),
+        };
+        found?.as_str().map(str::to_string)
     }
 }
 
@@ -105,7 +92,8 @@ wrap_dev_tools_message_observer! {
             let picture = (success != 0)
                 .then_some(result)
                 .flatten()
-                .and_then(|result| self.kind.parse(result));
+                .and_then(|result| serde_json::from_slice::<serde_json::Value>(result).ok())
+                .and_then(|value| self.kind.read(&value));
             let _ = sender.send(picture);
         }
     }
@@ -139,17 +127,17 @@ impl CefBrowser {
         })
     }
 
-    /// Asks the page for a JPEG of what its view shows now, at the view's own size and scale: the
+    /// Asks the page for a PNG of what its view shows now, at the view's own size and scale: the
     /// picture that stands in for the page while something covers it (`app/element/page_cover.rs`).
-    /// Windowed CEF pages are opaque, and JPEG q85 cuts DevTools IPC size and decode CPU sharply
-    /// versus PNG. `None` when the request could not be sent.
+    /// Encoded for speed, since it is taken every few seconds and read only in memory. `None` when
+    /// the request could not be sent.
     pub fn capture_viewport(&self) -> Option<PageScreenshot> {
         let params = cef::dictionary_value_create()?;
         params.set_string(
             Some(&CefString::from("format")),
-            Some(&CefString::from("jpeg")),
+            Some(&CefString::from("png")),
         );
-        params.set_int(Some(&CefString::from("quality")), 85);
+        params.set_bool(Some(&CefString::from("optimizeForSpeed")), 1);
         let (picture, registration) =
             self.ask_dev_tools("Page.captureScreenshot", params, AnswerKind::ScreenshotData)?;
         Some(PageScreenshot {

@@ -50,7 +50,7 @@ pub(super) fn project_file_preview_with_baseline(
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or("");
-    if metadata.len() > FILE_PREVIEW_MAX_BYTES {
+    if metadata.len() > FILE_PREVIEW_MAX_BYTES && opens_in_markdown_editor(name) {
         return Ok(unsupported_preview(
             "File is too large to preview.",
             name,
@@ -172,7 +172,7 @@ pub(super) fn save_project_file(
     let temp = parent.join(format!(".ghostex-docs-save-{}.tmp", Uuid::new_v4()));
     fs::write(&temp, content).map_err(|_| "Could not save project file.".to_string())?;
     fs::rename(&temp, &target).map_err(|_| "Could not save project file.".to_string())?;
-    project_file_preview_with_baseline(context, Some(&path.outer), false)
+    project_file_preview(context, Some(&path.outer))
 }
 
 pub(super) fn rename_project_file(
@@ -205,7 +205,7 @@ pub(super) fn rename_project_file(
         return if metadata.is_dir() {
             Ok(None)
         } else {
-            project_file_preview_with_baseline(context, Some(&source_path.outer), false).map(Some)
+            project_file_preview(context, Some(&source_path.outer)).map(Some)
         };
     }
     require_existing_parent(source_path.root, &destination)
@@ -217,7 +217,7 @@ pub(super) fn rename_project_file(
     if metadata.is_dir() {
         Ok(None)
     } else {
-        project_file_preview_with_baseline(context, Some(&destination_path.outer), false).map(Some)
+        project_file_preview(context, Some(&destination_path.outer)).map(Some)
     }
 }
 
@@ -277,7 +277,7 @@ pub(super) fn duplicate_project_file(
         return Err("A file with that name already exists.".to_string());
     }
     fs::copy(source, destination).map_err(|_| "Could not duplicate file.".to_string())?;
-    project_file_preview_with_baseline(context, Some(&destination_path.outer), false)
+    project_file_preview(context, Some(&destination_path.outer))
 }
 
 pub(super) fn create_project_folder(
@@ -325,7 +325,7 @@ pub(super) fn move_project_item(
         return if fs::metadata(&source).is_ok_and(|metadata| metadata.is_dir()) {
             Ok(None)
         } else {
-            project_file_preview_with_baseline(context, Some(&source_path.outer), false).map(Some)
+            project_file_preview(context, Some(&source_path.outer)).map(Some)
         };
     }
     let metadata = fs::metadata(&source).map_err(|_| "Select an item to move.".to_string())?;
@@ -348,7 +348,7 @@ pub(super) fn move_project_item(
     if metadata.is_dir() {
         Ok(None)
     } else {
-        project_file_preview_with_baseline(context, Some(&destination_path.outer), false).map(Some)
+        project_file_preview(context, Some(&destination_path.outer)).map(Some)
     }
 }
 

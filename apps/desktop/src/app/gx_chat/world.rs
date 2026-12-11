@@ -134,9 +134,6 @@ pub(super) enum HostCommand {
     /// A session's computer changed (`computers.rs`); the turn's computer pass hands it on.
     #[cfg_attr(ghostex_web, allow(dead_code))]
     Computers,
-    /// Synchronously flushes every debounced non-durable storage write to disk (app quit path).
-    #[cfg(not(ghostex_web))]
-    FlushStorage { reply: mpsc::Sender<()> },
 }
 
 impl HostCommand {
@@ -155,8 +152,6 @@ impl HostCommand {
             Self::Inbound(_) => "inbound",
             Self::ReadAloud(_) => "readAloud",
             Self::Computers => "computers",
-            #[cfg(not(ghostex_web))]
-            Self::FlushStorage { .. } => "flushStorage",
         }
     }
 }
@@ -175,30 +170,10 @@ struct View {
     sent: ghostex_gx_chat_core::SentFrame,
 }
 
-/// One non-durable (`durable: false`) storage write coalesced in memory until its debounce fires,
-/// a durable write supersedes it, or the chat/app flushes.
-struct PendingStorageWrite {
-    chat_key: String,
-    session_key: String,
-    storage_key: ghostex_gx_chat_core::StorageKey,
-    value: Option<String>,
-    first_queued_at: Instant,
-    flush_at: Instant,
-}
-
-/// How long rapid non-durable writes (such as per-keystroke draft edits) coalesce before hitting
-/// SQLite WAL, and the maximum delay during continuous typing so a sudden crash loses at most a
-/// fraction of a second.
-const NON_DURABLE_WRITE_DEBOUNCE: Duration = Duration::from_millis(150);
-const NON_DURABLE_WRITE_MAX_WAIT: Duration = Duration::from_millis(500);
-
 /// Every chat, and what the host counts about them.
 #[derive(Default)]
 pub(super) struct World {
     pub(super) store: ChatStore,
-    /// Coalesced non-durable writes keyed by `(store, suffix)` so rapid edits overwrite in memory
-    /// and flush once per pause (or every `NON_DURABLE_WRITE_MAX_WAIT` while typing continuously).
-    pending_writes: std::collections::BTreeMap<(String, String), PendingStorageWrite>,
     /// The views of each chat, the ACTIVE one last.
     ///
     /// CDXC:AppWindows 2026-10-01 WHY:
@@ -232,9 +207,8 @@ pub(super) struct World {
     settings_checked_at: Option<Instant>,
     /// The session list revision each chat was last handed (`session_directory.rs`).
     directory_sent: std::collections::HashMap<String, DirectorySent>,
-    /// The computers revision and per-chat computer value each chat was last handed (`computers.rs`).
-    computer_sent:
-        std::collections::HashMap<String, (u64, ghostex_gx_chat_core::session::computer::SessionComputer)>,
+    /// The computers revision each chat was last handed (`computers.rs`).
+    computer_sent: std::collections::HashMap<String, u64>,
     /// The chat extensions revision and origin each chat was last handed (`chat_extensions.rs`).
     chat_extensions_sent: std::collections::HashMap<String, (u64, String)>,
     /// Read aloud's app-wide facts and the one speaker (`read_aloud.rs`).
@@ -256,15 +230,13 @@ struct DirectorySent {
 /// activity or recency, which the composer's `+` picker shows). A name that changed goes at once.
 const LIVE_DIRECTORY_EVERY: Duration = Duration::from_secs(2);
 
-/// When the host must wake with no command: the core's timers, the draft retry ladder, and any
-/// coalesced non-durable storage writes.
+/// When the host must wake with no command: the core's timers and the draft retry ladder.
 pub(super) fn next_wake(world: &World) -> Option<Instant> {
     world
         .wakes
         .values()
         .chain(world.retry_wakes.values())
         .copied()
-        .chain(world.pending_writes.values().map(|write| write.flush_at))
         .min()
 }
 
@@ -318,7 +290,6 @@ pub(super) fn turn(world: &mut World, command: Option<HostCommand>) {
 fn disable_chat(world: &mut World) {
     world.counters.panics += 1;
     if let Some(key) = world.driving.take() {
-        flush_pending_writes_for(world, Some(&key), now_millis());
         world.store.remove(&key);
         purge(world, &key);
         world.disabled.insert(key.clone());
@@ -397,8 +368,6 @@ fn step(world: &mut World, command: Option<HostCommand>) {
             | HostCommand::Computers,
         )
         | None => None,
-        #[cfg(not(ghostex_web))]
-        Some(HostCommand::FlushStorage { .. }) => None,
     };
     match command {
         Some(HostCommand::Attach {
@@ -458,7 +427,6 @@ fn step(world: &mut World, command: Option<HostCommand>) {
             };
             views.retain(|view| view.sink.id != sink);
             if views.is_empty() {
-                flush_pending_writes_for(world, Some(&key), now_millis());
                 world.views.remove(&key);
                 if let Some(retained) = world.store.get_mut(&key) {
                     retained.listeners = 0;
@@ -537,7 +505,6 @@ fn step(world: &mut World, command: Option<HostCommand>) {
             let resumed = view.sink.paused && !paused;
             view.sink.paused = paused;
             if paused {
-                flush_pending_writes_for(world, Some(&key), now_millis());
                 // Hidden: a view still on screen in another window takes over the requests.
                 if let Some(views) = world.views.get_mut(&key)
                     && views.last().is_some_and(|active| active.sink.id == sink)
@@ -593,13 +560,7 @@ fn step(world: &mut World, command: Option<HostCommand>) {
         Some(HostCommand::Inbound(inbound)) => transport::receive(world, inbound),
         Some(HostCommand::ReadAloud(input)) => read_aloud::receive(world, input),
         Some(HostCommand::Computers) => {}
-        #[cfg(not(ghostex_web))]
-        Some(HostCommand::FlushStorage { reply }) => {
-            flush_pending_writes_for(world, None, now_millis());
-            let _ = reply.send(());
-        }
         None => {
-            flush_due_pending_writes(world, now_millis());
             settings_pass(world);
             let due: Vec<String> = world
                 .retry_wakes
@@ -886,21 +847,15 @@ fn focused(world: &World, key: &str) -> bool {
     })
 }
 
-/// Hands every chat whose own machine changed the computer its session runs on (`computers.rs`).
-/// A chat on this computer is told so once, which is what keeps its "Couldn't reach Ghostex" words;
-/// remote connect retries on another machine do not wake local or unrelated chats.
+/// Hands every chat whose copy is older the computer its session runs on (`computers.rs`). A chat
+/// on this computer is told so once, which is what keeps its "Couldn't reach Ghostex" words.
 fn computer_pass(world: &mut World) {
     let (revision, computers) = super::computers::current();
     let stale: Vec<String> = world
         .store
         .keys()
         .into_iter()
-        .filter(|key| {
-            world
-                .computer_sent
-                .get(key)
-                .is_none_or(|(sent_rev, _)| *sent_rev != revision)
-        })
+        .filter(|key| world.computer_sent.get(key) != Some(&revision))
         .filter(|key| {
             world
                 .store
@@ -909,20 +864,11 @@ fn computer_pass(world: &mut World) {
         })
         .collect();
     for key in stale {
+        world.computer_sent.insert(key.clone(), revision);
         let Some(identity) = ChatIdentity::from_retention_key(&key) else {
             continue;
         };
         let computer = super::computers::for_machine(&computers, identity.machine_id.as_deref());
-        let unchanged = world
-            .computer_sent
-            .get(&key)
-            .is_some_and(|(_, sent)| sent == &computer);
-        world
-            .computer_sent
-            .insert(key.clone(), (revision, computer.clone()));
-        if unchanged {
-            continue;
-        }
         world.driving = Some(key.clone());
         drive(world, &key, vec![Event::ComputerChanged(Some(computer))]);
     }
@@ -1148,44 +1094,10 @@ fn perform(
         Effect::WriteStorage {
             key: storage_key,
             value,
-            durable,
+            ..
         } => {
-            let pending_key = (storage_key.store.clone(), storage_key.suffix.clone());
-            if !durable && !is_draft_operation(&storage_key.store) {
-                if let Some(event) =
-                    transport::context_preference_event(&storage_key.store, value.as_deref())
-                {
-                    world.broadcasts.push((key.to_string(), event));
-                }
-                let now = Instant::now();
-                let first_queued_at = world
-                    .pending_writes
-                    .get(&pending_key)
-                    .map_or(now, |existing| existing.first_queued_at);
-                let flush_at =
-                    (now + NON_DURABLE_WRITE_DEBOUNCE).min(first_queued_at + NON_DURABLE_WRITE_MAX_WAIT);
-                world.pending_writes.insert(
-                    pending_key,
-                    PendingStorageWrite {
-                        chat_key: key.to_string(),
-                        session_key: session_key.to_string(),
-                        storage_key: storage_key.clone(),
-                        value,
-                        first_queued_at,
-                        flush_at,
-                    },
-                );
-                answers.push(Event::StorageWritten {
-                    key: storage_key,
-                    error: None,
-                });
-                return;
-            }
-            if is_draft_operation(&storage_key.store) {
-                flush_pending_writes_for(world, Some(key), now_ms);
-            } else {
-                world.pending_writes.remove(&pending_key);
-            }
+            // `durable` asks for a flush before the answer. Every write here lands in one immediate
+            // SQLite transaction with `synchronous=FULL`, so it is already durable when it returns.
             let error = match write_storage(world, key, session_key, &storage_key, &value, now_ms) {
                 Ok(()) => {
                     if let Some(event) =
@@ -1211,13 +1123,6 @@ fn perform(
             let mut keys = Vec::with_capacity(writes.len());
             let mut error = None;
             for write in writes {
-                if is_draft_operation(&write.key.store) {
-                    flush_pending_writes_for(world, Some(key), now_ms);
-                } else {
-                    world
-                        .pending_writes
-                        .remove(&(write.key.store.clone(), write.key.suffix.clone()));
-                }
                 if let Err(reason) =
                     write_storage(world, key, session_key, &write.key, &write.value, now_ms)
                 {
@@ -1228,10 +1133,10 @@ fn perform(
             }
             answers.push(Event::StorageBatchWritten { keys, error });
         }
-        // `composer('flush')` is `flushDraftSaves(sessionKey)`: flush any coalesced non-durable
-        // writes for this chat first, then kick the outbox retry ladder if anything is still queued.
+        // `composer('flush')` is `flushDraftSaves(sessionKey)`: every stored write this door makes
+        // is already on disk when it returns, so what is left to wait for is the outbox, and the
+        // send must not deliver while a revision gxserver has not acknowledged is still queued.
         Effect::FlushStorage { store } => {
-            flush_pending_writes_for(world, Some(key), now_ms);
             let drained = outbox::pending(session_key, now_ms).is_empty();
             if !drained
                 && let Some(request) = saves::next_retry_write(world, key, session_key, now_ms)
@@ -1250,7 +1155,6 @@ fn perform(
             });
         }
         Effect::ReadComposerBoot { .. } => {
-            flush_pending_writes_for(world, Some(key), now_ms);
             let mut errors = boot::BootReads::default();
             let mut read = boot::read(session_key, now_ms, &mut errors);
             world.counters.storage_refused += errors.errors as u64;
@@ -1310,7 +1214,7 @@ fn perform(
         // the core until 2026-09-25 is deleted with its socket. Nothing answers the effect; a failed
         // cache write is not a failure the chat reports, and the live stream stays authoritative.
         Effect::WriteRetainedSnapshot { value } => {
-            if retained::write_async(key.to_string(), value, now_ms).is_err() {
+            if retained::write(key, value.as_deref(), now_ms).is_err() {
                 world.counters.storage_refused += 1;
             }
         }
@@ -1386,85 +1290,11 @@ fn read_storage(
         let entries = host_records::session_sent_contents(&storage_key.suffix, now_ms);
         return serde_json::to_string(&entries).ok();
     }
-    if let Some(pending) = world
-        .pending_writes
-        .get(&(storage_key.store.clone(), storage_key.suffix.clone()))
-    {
-        return pending.value.clone();
-    }
     match storage::read(storage_key, now_ms) {
         Ok(value) => value,
         Err(_) => {
             world.counters.storage_refused += 1;
             None
-        }
-    }
-}
-
-fn is_draft_operation(store: &str) -> bool {
-    use ghostex_gx_chat_core::composer::storage::{
-        DRAFT_PARK_STORE, DRAFT_RECEIVE_STORE, DRAFT_SUBMITTED_STORE,
-    };
-    matches!(
-        store,
-        DRAFT_SUBMITTED_STORE | DRAFT_PARK_STORE | DRAFT_RECEIVE_STORE
-    )
-}
-
-/// Flushes coalesced non-durable writes whose debounce or max-wait deadline has passed.
-fn flush_due_pending_writes(world: &mut World, now_ms: i64) {
-    if world.pending_writes.is_empty() {
-        return;
-    }
-    let now = Instant::now();
-    let due_keys: Vec<(String, String)> = world
-        .pending_writes
-        .iter()
-        .filter(|(_, write)| write.flush_at <= now)
-        .map(|(k, _)| k.clone())
-        .collect();
-    for key in due_keys {
-        if let Some(write) = world.pending_writes.remove(&key)
-            && write_storage(
-                world,
-                &write.chat_key,
-                &write.session_key,
-                &write.storage_key,
-                &write.value,
-                now_ms,
-            )
-            .is_err()
-        {
-            world.counters.storage_refused += 1;
-        }
-    }
-}
-
-/// Flushes coalesced non-durable writes immediately for one chat (or all chats when `chat_key` is
-/// `None`).
-fn flush_pending_writes_for(world: &mut World, chat_key: Option<&str>, now_ms: i64) {
-    if world.pending_writes.is_empty() {
-        return;
-    }
-    let keys: Vec<(String, String)> = world
-        .pending_writes
-        .iter()
-        .filter(|(_, write)| chat_key.is_none_or(|target| write.chat_key == target))
-        .map(|(k, _)| k.clone())
-        .collect();
-    for key in keys {
-        if let Some(write) = world.pending_writes.remove(&key)
-            && write_storage(
-                world,
-                &write.chat_key,
-                &write.session_key,
-                &write.storage_key,
-                &write.value,
-                now_ms,
-            )
-            .is_err()
-        {
-            world.counters.storage_refused += 1;
         }
     }
 }

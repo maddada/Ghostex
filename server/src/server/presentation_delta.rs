@@ -290,6 +290,7 @@ pub(crate) fn sync_zmx_title_observers_for_all_sessions(state: &AppState, reason
         }
         sync_zmx_title_observer_for_session(state, &session, reason);
     }
+    stop_zmx_title_observers_for_stopped_sessions(state, &db, reason);
     let existing_keys = state
         .zmx_title_observers
         .lock()
@@ -300,9 +301,32 @@ pub(crate) fn sync_zmx_title_observers_for_all_sessions(state: &AppState, reason
             stop_zmx_title_observer_by_key(state, &key, "session-no-longer-observable");
         }
     }
-    // Clear any program-status entries for sessions that are stopped or no longer observable
-    // directly from memory instead of scanning every stopped row in SQLite.
-    crate::program_status::forget_program_status_except(&desired_keys);
+}
+
+/// What `sync_zmx_title_observer_for_session` does for a closed row, which is never observable,
+/// visiting each closed row by its ids instead of hydrating it.
+fn stop_zmx_title_observers_for_stopped_sessions(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    reason: &str,
+) {
+    let Ok(mut statement) =
+        db.prepare("SELECT projectId, sessionId FROM sessions WHERE lifecycleState = 'stopped'")
+    else {
+        return;
+    };
+    let Ok(rows) = statement.query_map([], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    }) else {
+        return;
+    };
+    for (project_id, session_id) in rows.flatten() {
+        // `read_session_text` skips a blank id, and so does the hydrated walk.
+        if project_id.trim().is_empty() || session_id.trim().is_empty() {
+            continue;
+        }
+        stop_zmx_title_observer(state, project_id.trim(), session_id.trim(), reason);
+    }
 }
 
 pub(crate) fn sync_zmx_title_observer_for_session(state: &AppState, session: &Value, reason: &str) {

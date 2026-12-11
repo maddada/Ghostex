@@ -96,10 +96,6 @@ pub(crate) struct RemoteReconnectLadder {
 }
 
 impl RemoteReconnectLadder {
-    pub(crate) fn is_in_flight(&self, machine_id: &str) -> bool {
-        self.in_flight.contains(machine_id)
-    }
-
     fn reset(&mut self, machine_id: &str) {
         self.timers.remove(machine_id);
         self.attempts.remove(machine_id);

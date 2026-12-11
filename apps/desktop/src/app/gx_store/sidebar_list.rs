@@ -828,16 +828,6 @@ impl GhostexGpuiApp {
     /// options) applies to it. The measured cost of servicing a wake through the full build was
     /// two milliseconds, ninety-three times in four minutes, on a sidebar nobody was touching.
     fn gx_store_relabel_sidebar_rows(&mut self, cx: &mut gpui::Context<Self>) -> usize {
-        // Unified sidebar draws its own cards and ticks its own timers scoped to NativeSidebarHost.
-        if self
-            .gx_store
-            .sidebar_list
-            .last_inputs
-            .settings
-            .unified_sidebar
-        {
-            return 0;
-        }
         let started = Instant::now();
         let now = now_ms();
         let moved = {
@@ -865,7 +855,7 @@ impl GhostexGpuiApp {
                 }
             }
         }
-        self.notify_native_sidebar(cx);
+        cx.notify();
         let relabel_us = started.elapsed().as_micros() as u64;
         let list = &mut self.gx_store.sidebar_list;
         list.counters.last_relabel_us = relabel_us;
@@ -880,14 +870,9 @@ impl GhostexGpuiApp {
         // Only the drawn list's labels are formatted here; the old projection refreshes its own
         // from the clock rows it publishes. The view model's own deadline is booked either way,
         // because the order and the sections it moves are the list's, not the labels'.
-        let unified_sidebar = self
-            .gx_store
-            .sidebar_list
-            .last_inputs
-            .settings
-            .unified_sidebar;
         let show_relative_time = self.gx_store.sidebar_list.show_relative_time();
-        let label_deadline = (!unified_sidebar && self.gx_store_sidebar_list_ready())
+        let label_deadline = self
+            .gx_store_sidebar_list_ready()
             .then(|| {
                 self.gx_store
                     .sidebar_list

@@ -97,16 +97,16 @@ fn tray_state(row: &Value) -> Option<TrayState> {
 
 /// Sessions counted and grouped for the menu.
 #[derive(Clone)]
-pub(super) struct Grouped {
-    pub(super) working: u32,
-    pub(super) needs_you: u32,
-    pub(super) projects: Vec<Value>,
+struct Grouped {
+    working: u32,
+    needs_you: u32,
+    projects: Vec<Value>,
 }
 
-/// Phone summary rows (`live_activity::runtime::rows_only_of`) as counts and the menu's projects:
+/// Phone summary rows (`live_activity::runtime::rows_of`) as counts and the menu's projects:
 /// projects in the order their first session appears in the summary, which is the sidebar's,
 /// and within each the sessions waiting first, then working, then done.
-pub(super) fn grouped(rows: &[Value]) -> Grouped {
+fn grouped(rows: &[Value]) -> Grouped {
     let mut working = 0_u32;
     let mut needs_you = 0_u32;
     let mut projects: Vec<(String, String, Vec<(TrayState, Value)>)> = Vec::new();
@@ -178,13 +178,15 @@ pub(super) fn grouped(rows: &[Value]) -> Grouped {
 /// away. List them under this computer's sessions, the way the old menu did.").
 ///
 /// Their working agents count in the icon's number too, as they did in the old menu bar item.
-fn connected_computers() -> (Vec<Value>, u32, u32) {
+fn connected_computers(now: i64) -> (Vec<Value>, u32, u32) {
     let mut working = 0;
     let mut needs_you = 0;
     let computers = super::computers::connected()
         .into_iter()
         .map(|(computer, read)| match read {
-            super::computers::Read::Grouped(grouped) => {
+            super::computers::Read::Rows { projects, sessions } => {
+                let rows = crate::live_activity::runtime::rows_of(&projects, &sessions, now).0;
+                let grouped = grouped(&rows);
                 working += grouped.working;
                 needs_you += grouped.needs_you;
                 json!({
@@ -215,7 +217,7 @@ pub(crate) async fn tray_status(state: &AppState) -> Result<Value, String> {
         crate::server::blocking_section(|| -> Result<_, String> {
             Ok((
                 here_grouped(state, now)?,
-                connected_computers(),
+                connected_computers(now),
                 crate::computer_startup::ComputerStartupSettings::read(&state.paths).start_server,
             ))
         })?;
@@ -230,11 +232,10 @@ pub(crate) async fn tray_status(state: &AppState) -> Result<Value, String> {
     }))
 }
 
-/// This computer's sessions grouped for the menu, from `HERE_CACHE` while no tray-relevant event
-/// was broadcast.
+/// This computer's sessions grouped for the menu, from `HERE_CACHE` while no event was broadcast.
 fn here_grouped(state: &AppState, now: i64) -> Result<Grouped, String> {
     // Read before the sessions are, so a change during the read is grouped again next time.
-    let changes = state.event_hub.tray_change_count();
+    let changes = state.event_hub.change_count();
     if let Ok(cache) = HERE_CACHE.lock() {
         if let Some(kept) = cache.as_ref().filter(|kept| {
             kept.changes == changes
@@ -251,7 +252,7 @@ fn here_grouped(state: &AppState, now: i64) -> Result<Grouped, String> {
         let sessions = repository
             .list_sessions_excluding_stopped(None)
             .map_err(|error| error.message)?;
-        crate::live_activity::runtime::rows_only_of(&projects, &sessions, now)
+        crate::live_activity::runtime::rows_of(&projects, &sessions, now).0
     };
     let here = grouped(&rows);
     if let Ok(mut cache) = HERE_CACHE.lock() {

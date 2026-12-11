@@ -35,7 +35,9 @@ impl NativeChatView {
         }
         let path = text(image, "path");
         let draft = &self.draft;
-        super::composer_references::parse_draft(draft)
+        let references = ghostex_gx_chat_core::composer::queries::composer_references(draft);
+        let references = serde_json::to_value(references).ok()?;
+        super::composer_references::parse(draft, &references)
             .into_iter()
             .any(|reference| reference.kind == "image" && reference.path == path)
             .then_some(path)

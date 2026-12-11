@@ -45,25 +45,7 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
         ActionKind::ComposerScroll | ActionKind::ComposerExpand => scroll(state, action, context),
         ActionKind::CompleteComposerCommand => complete_command(state),
         ActionKind::ComposerSelection => {
-            let text = text_param(action);
-            let caret = caret_param(action);
-            let same_text = text == state.composer.text;
-            let had_active = crate::composer::trigger::detect_composer_trigger(
-                &state.composer.suggestions.text,
-                Some(state.composer.suggestions.caret),
-            )
-            .is_some()
-                || crate::composer::slash_commands::slash_query(&state.composer.suggestions.text)
-                    .is_some();
-            let boost_started = selection_changed(state, text, caret);
-            let has_active = crate::composer::trigger::detect_composer_trigger(text, Some(caret))
-                .is_some()
-                || crate::composer::slash_commands::slash_query(text).is_some();
-            if same_text && !had_active && !has_active && !boost_started {
-                state.core.skip_closing_publish = true;
-                state.core.skip_probe_if_unrequested = true;
-            }
-            if boost_started {
+            if selection_changed(state, text_param(action), caret_param(action)) {
                 crate::extras::boosts::read_for_picker(state)
                     .into_iter()
                     .collect()
@@ -727,26 +709,6 @@ fn submit(state: &mut ChatState, action: &UserAction, context: &ChatContext) -> 
 
 fn edit_draft(state: &mut ChatState, action: &UserAction, context: &ChatContext) -> Vec<Effect> {
     let text = text_param(action);
-    let caret = action
-        .param("caret")
-        .and_then(Value::as_u64)
-        .map(|caret| caret as usize);
-    let prev_attachments = state.composer.draft_attachment_count;
-    let prev_command = crate::composer::suggestions::composer_native_command(
-        state.session.agent.as_deref(),
-        &state.composer.text,
-    );
-    let prev_secret = state.composer.transport.set_draft
-        && crate::composer::draft_sync::keeps_out_of_drafts(&state.composer.text);
-    let had_trigger = caret.is_some()
-        && (crate::composer::trigger::detect_composer_trigger(
-            &state.composer.suggestions.text,
-            Some(state.composer.suggestions.caret),
-        )
-        .is_some()
-            || crate::composer::slash_commands::slash_query(&state.composer.suggestions.text)
-                .is_some());
-
     track_draft_attachments(state, text);
     crate::composer::draft_sync::edited(state, text, action.param("draftVersion"), context);
     let from_history = action.param("history") == Some(&Value::Bool(true));
@@ -766,30 +728,6 @@ fn edit_draft(state: &mut ChatState, action: &UserAction, context: &ChatContext)
         state.composer.compact_prompt_open = false;
         state.core.request_publish();
     }
-    let mut boost_started = false;
-    let mut selection_may_change_doc = false;
-    if let Some(caret) = caret {
-        boost_started = selection_changed(state, text, caret);
-        let has_trigger = crate::composer::trigger::detect_composer_trigger(text, Some(caret))
-            .is_some()
-            || crate::composer::slash_commands::slash_query(text).is_some();
-        let next_command = crate::composer::suggestions::composer_native_command(
-            state.session.agent.as_deref(),
-            text,
-        );
-        let next_secret = state.composer.transport.set_draft
-            && crate::composer::draft_sync::keeps_out_of_drafts(text);
-        selection_may_change_doc = had_trigger
-            || has_trigger
-            || boost_started
-            || next_command != prev_command
-            || next_secret != prev_secret
-            || state.composer.draft_attachment_count != prev_attachments
-            || state.composer.incoming_draft.is_some();
-        if selection_may_change_doc {
-            state.core.request_publish();
-        }
-    }
     let record = crate::composer::storage::StoredDraftRecord {
         text: text.to_string(),
         updated_at: Some(context.now_millis() as f64),
@@ -803,15 +741,8 @@ fn edit_draft(state: &mut ChatState, action: &UserAction, context: &ChatContext)
     state.composer.stored_draft = Some(record.clone());
     // `if (!clearedError && !historyChanged) return;`: every keystroke writes the draft, and the
     // write answering is not on its own a reason to ship a snapshot.
-    if !state.core.cleared_error
-        && !history_changed
-        && !closed_compact_prompt
-        && !selection_may_change_doc
-    {
+    if !state.core.cleared_error && !history_changed && !closed_compact_prompt {
         state.core.skip_closing_publish = true;
-        if caret.is_some() && !state.composer.compact_prompt_open {
-            state.core.skip_probe_if_unrequested = true;
-        }
     }
     // Anything that could be part of a key is stored masked, so a long message survives a restart
     // without it (`secret_like::mask_key_fragments`).
@@ -827,9 +758,6 @@ fn edit_draft(state: &mut ChatState, action: &UserAction, context: &ChatContext)
         value: Some(crate::composer::storage::encode_stored_draft(&stored)),
         durable: false,
     }];
-    if boost_started {
-        effects.extend(crate::extras::boosts::read_for_picker(state));
-    }
     // A shared chat shows who is typing (Ghostex Collab).
     effects.extend(crate::extras::collab::typing(state, text, context));
     effects

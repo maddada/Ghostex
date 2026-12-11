@@ -22,16 +22,11 @@ pub fn hold_gxserver_database_open(paths: &GxserverPaths) -> Result<()> {
     Ok(())
 }
 
-/// Whether free pages meet the threshold for a `VACUUM` (two header PRAGMA reads).
-pub fn needs_reclaim_free_database_pages(db: &Connection) -> Result<bool> {
-    let free_pages: i64 = db.query_row("PRAGMA freelist_count", [], |row| row.get(0))?;
-    let total_pages: i64 = db.query_row("PRAGMA page_count", [], |row| row.get(0))?;
-    Ok(free_pages >= VACUUM_MIN_FREE_PAGES && free_pages * 4 >= total_pages)
-}
-
 /// Returns freed pages to the filesystem once they make up a quarter of the file. Deleted rows only move pages to the freelist, so a large prune (consumed draft revisions) would otherwise never shrink state.db.
 pub fn reclaim_free_database_pages(db: &Connection) -> Result<bool> {
-    if !needs_reclaim_free_database_pages(db)? {
+    let free_pages: i64 = db.query_row("PRAGMA freelist_count", [], |row| row.get(0))?;
+    let total_pages: i64 = db.query_row("PRAGMA page_count", [], |row| row.get(0))?;
+    if free_pages < VACUUM_MIN_FREE_PAGES || free_pages * 4 < total_pages {
         return Ok(false);
     }
     db.execute_batch("VACUUM")?;

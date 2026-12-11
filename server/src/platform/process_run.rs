@@ -136,7 +136,6 @@ fn run_bounded_in(
     let stderr = Collected::start(tree.child().stderr.take(), limits.stderr);
     let overran = || stdout.overran().or_else(|| stderr.overran());
     let deadline = Instant::now() + limits.timeout;
-    let mut poll_sleep = Duration::from_millis(1);
     let status = loop {
         if let Some(cap) = overran() {
             tree.end();
@@ -144,15 +143,7 @@ fn run_bounded_in(
         }
         match tree.child().try_wait() {
             Ok(Some(status)) => break status,
-            Ok(None) => {
-                let now = Instant::now();
-                if now >= deadline {
-                    tree.end();
-                    return Err(Unfinished::TimedOut(limits.timeout));
-                }
-                std::thread::sleep(poll_sleep.min(deadline - now));
-                poll_sleep = (poll_sleep * 2).min(Duration::from_millis(20));
-            }
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
             _ => {
                 tree.end();
                 return Err(Unfinished::TimedOut(limits.timeout));
@@ -161,10 +152,8 @@ fn run_bounded_in(
     };
     // A child it left behind can hold the pipes open, its input included; it gets what is left of
     // the time limit, then the tree is ended so no reader or writer thread is left waiting.
-    let mut drain_sleep = Duration::from_millis(1);
     while !(stdout.finished() && stderr.finished() && writer_finished()) {
-        let now = Instant::now();
-        if overran().is_some() || now >= deadline {
+        if overran().is_some() || Instant::now() >= deadline {
             let cut_short = stdout.cut_short() || stderr.cut_short();
             tree.end();
             if overran().is_none() && cut_short {
@@ -172,8 +161,7 @@ fn run_bounded_in(
             }
             break;
         }
-        std::thread::sleep(drain_sleep.min(deadline - now));
-        drain_sleep = (drain_sleep * 2).min(Duration::from_millis(20));
+        std::thread::sleep(Duration::from_millis(20));
     }
     if let Some(cap) = overran() {
         tree.end();

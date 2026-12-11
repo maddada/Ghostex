@@ -81,10 +81,8 @@ impl GhostexGpuiApp {
     /// Reads the project's notes file. A missing or unreadable file is an empty set of notes.
     pub(crate) fn native_docs_load_notes(&mut self, cx: &mut Context<Self>) {
         let generation = self.native_docs.generation;
-        let request = self.native_docs_request(
-            "read",
-            json!({ "path": DOCS_ANNOTATIONS_SIDECAR_PATH, "deferGitBaseline": true }),
-        );
+        let request =
+            self.native_docs_request("read", json!({ "path": DOCS_ANNOTATIONS_SIDECAR_PATH }));
         self.run_docs_files_request(request.to_string(), cx, move |this, response, cx| {
             if this.native_docs.generation != generation {
                 return;

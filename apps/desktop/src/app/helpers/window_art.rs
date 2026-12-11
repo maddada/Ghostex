@@ -43,7 +43,7 @@ const ART_FILES_KEEP: usize = 6;
 /// floating Live page window to soften further (`visual_page_modal/glass.rs`).
 #[cfg(not(ghostex_web))]
 pub(crate) struct WindowArtSnapshot {
-    pub(crate) jpeg: Arc<Vec<u8>>,
+    pub(crate) jpeg: Vec<u8>,
     pub(crate) size: gpui::Size<gpui::Pixels>,
     pub(crate) dim: f32,
     pub(crate) light: bool,
@@ -56,7 +56,7 @@ const ART_PREVIEW_MAX_WIDTH: u32 = 640;
 /// last one made (its artwork, JPEG and the artwork's size) and the artwork one is being made for.
 #[cfg(not(ghostex_web))]
 struct ArtPreview {
-    made: Option<(ArtKey, Arc<Vec<u8>>, (u32, u32))>,
+    made: Option<(ArtKey, Vec<u8>, (u32, u32))>,
     making: Option<ArtKey>,
 }
 
@@ -703,8 +703,7 @@ fn warm_art_preview(key: ArtKey, image: Arc<RenderImage>, cx: &mut App) {
                 previews.making = None;
             }
             if let Some((jpeg, size)) = made {
-                let jpeg = Arc::new(jpeg);
-                let copy = Arc::clone(&jpeg);
+                let copy = jpeg.clone();
                 previews.made = Some((key, jpeg, size));
                 Some(copy)
             } else {
@@ -752,7 +751,7 @@ pub(crate) fn window_art_snapshot(cx: &mut App) -> Option<WindowArtSnapshot> {
     let previews = ART_PREVIEW.lock().ok()?;
     let (_, jpeg, (width, height)) = previews.made.as_ref()?;
     Some(WindowArtSnapshot {
-        jpeg: Arc::clone(jpeg),
+        jpeg: jpeg.clone(),
         size: gpui::size(gpui::px(*width as f32), gpui::px(*height as f32)),
         dim: f32::from(choice.dim) / 100.0,
         light: choice.light,

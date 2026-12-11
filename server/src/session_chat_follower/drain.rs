@@ -5,9 +5,6 @@ pub(crate) struct FollowerFileState {
     watched_version: Option<TranscriptFileVersion>,
     watched_boundary: String,
     watched_omp_sidecar_len: u64,
-    /// Last leaf entry id of a Pi / Command Code append-only tree, so linear appends read only
-    /// newly appended bytes instead of re-parsing the whole file from byte 0.
-    pi_leaf_id: Option<String>,
 }
 
 impl FollowerFileState {
@@ -17,7 +14,6 @@ impl FollowerFileState {
             watched_version: None,
             watched_boundary: String::new(),
             watched_omp_sidecar_len: 0,
-            pi_leaf_id: None,
         }
     }
 }
@@ -213,55 +209,11 @@ pub(crate) fn follower_drain_once(
             state.watched_version = Some(current);
             return FollowerDrainOutcome::Idle;
         }
-        // Fast path: when the file only grew and every newly appended tree entry chains onto the
-        // previous leaf id, decode only the appended delta instead of re-reading from byte 0.
-        // Any branch switch (parentId != leaf), rewind, sidecar change or malformed line falls
-        // back seamlessly to the full tree snapshot below.
-        if !want_snapshot
-            && !content_replaced
-            && !sidecar_changed
-            && current.size > state.incremental.offset
-        {
-            if let Some(leaf_id) = state.pi_leaf_id.as_deref() {
-                if let Some((new_offset, new_leaf, messages, lifecycle)) =
-                    try_read_pi_incremental_entries(
-                        agent,
-                        file_path,
-                        state.incremental.offset,
-                        leaf_id,
-                    )
-                {
-                    state.incremental.rebase(new_offset);
-                    state.pi_leaf_id = Some(new_leaf);
-                    state.watched_boundary =
-                        boundary_fingerprint(file_path, state.incremental.offset)
-                            .unwrap_or_default();
-                    state.watched_version = read_transcript_file_version(file_path)
-                        .ok()
-                        .or(Some(current));
-                    if messages.is_empty() && lifecycle.is_none() {
-                        return FollowerDrainOutcome::Idle;
-                    }
-                    let batches = if messages.is_empty() {
-                        Vec::new()
-                    } else {
-                        vec![messages]
-                    };
-                    return FollowerDrainOutcome::Appended {
-                        batches,
-                        lifecycle,
-                        superseded: Vec::new(),
-                        api_refusal: None,
-                    };
-                }
-            }
-        }
         let Ok(tail) =
             read_pi_session_chat_transcript_tail_file(agent, file_path, limit, false, None)
         else {
             return FollowerDrainOutcome::Missing;
         };
-        state.pi_leaf_id = tail.newest_tree_row_id.clone();
         state.incremental.rebase(tail.consumed_to);
         state.watched_boundary =
             boundary_fingerprint(file_path, state.incremental.offset).unwrap_or_default();
@@ -278,7 +230,6 @@ pub(crate) fn follower_drain_once(
     }
     if content_replaced {
         state.incremental.reset();
-        state.pi_leaf_id = None;
     }
 
     let mut outcome = if want_snapshot || content_replaced {
@@ -295,6 +246,7 @@ pub(crate) fn follower_drain_once(
             Some(outcome) => outcome,
         }
     } else if current.size != state.incremental.offset {
+        let appended_from = state.incremental.offset;
         let mut batches: Vec<Vec<SessionChatMessage>> = Vec::new();
         let mut lifecycle: Option<SessionChatTurnLifecycle> = None;
         let mut push_batch = |batch: Vec<SessionChatMessage>| batches.push(batch);
@@ -336,10 +288,19 @@ pub(crate) fn follower_drain_once(
                     // retracted; the rest never reached a client.
                     superseded.retain(|id| !removed_before_publishing.contains(id));
                 }
-                // Captured during the single-parse incremental pass above (`session_chat.rs`),
-                // avoiding a second file open/read/parse pass over the appended window.
+                /*
+                CDXC:AgentScreenDetection 2026-08-28:
+                The decoded batch renders the refusal row as ordinary assistant
+                text; the structured fields that PROVE it is a refusal never
+                survive decoding, so the freshly appended window is re-read
+                once and scanned raw. Appended rows only — a snapshot re-reads
+                history, and resurrecting an old refusal as a fresh card on
+                every subscribe would be noise.
+                */
                 let api_refusal = (agent == SessionChatTranscriptAgent::Claude)
-                    .then(|| state.incremental.take_api_refusal())
+                    .then(|| {
+                        scan_claude_api_refusal(file_path, appended_from, state.incremental.offset)
+                    })
                     .flatten();
                 /*
                 CDXC:SessionChat 2026-09-02:
@@ -405,86 +366,31 @@ pub(crate) fn follower_drain_once(
     outcome
 }
 
-/// Reads only complete JSONL lines appended after `start_offset` for a Pi or Command Code
-/// transcript, returning `Some((consumed_to, new_leaf_id, messages, lifecycle))` when every new
-/// tree entry linearly extends `expected_leaf_id`. Returns `None` on any branch switch, rewind,
-/// oversized line, or malformed JSON so the caller falls back to a full tree snapshot.
-fn try_read_pi_incremental_entries(
-    agent: SessionChatTranscriptAgent,
-    file_path: &Path,
-    start_offset: u64,
-    expected_leaf_id: &str,
-) -> Option<(
-    u64,
-    String,
-    Vec<SessionChatMessage>,
-    Option<SessionChatTurnLifecycle>,
-)> {
-    use std::io::{BufRead as _, BufReader, Seek as _, SeekFrom};
-    let mut file = std::fs::File::open(file_path).ok()?;
-    file.seek(SeekFrom::Start(start_offset)).ok()?;
-    let mut reader = BufReader::new(file);
-    let (decode_entry, decode_lifecycle): (
-        fn(&Map<String, Value>, &str) -> Vec<SessionChatMessage>,
-        fn(&Map<String, Value>, &str) -> Option<SessionChatTurnLifecycle>,
-    ) = if agent == SessionChatTranscriptAgent::CommandCode {
-        (
-            crate::session_chat_decode_commandcode::decode_commandcode_transcript_entry_record,
-            crate::session_chat_decode_commandcode::decode_commandcode_turn_lifecycle_record,
-        )
-    } else {
-        (
-            crate::session_chat_decode_pi::decode_pi_transcript_entry_record,
-            crate::session_chat_decode_pi::decode_pi_turn_lifecycle_record,
-        )
-    };
-    let mut offset = start_offset;
-    let mut consumed_to = start_offset;
-    let mut current_leaf = expected_leaf_id.to_string();
-    let mut messages = Vec::new();
-    let mut lifecycle = None;
-    let mut bytes = Vec::new();
-    loop {
-        bytes.clear();
-        let line_offset = offset;
-        let read = reader.read_until(b'\n', &mut bytes).ok()?;
-        if read == 0 {
-            break;
-        }
-        offset += read as u64;
-        if bytes.last() != Some(&b'\n') {
-            break;
-        }
-        consumed_to = offset;
-        if bytes.len() > MAX_SESSION_CHAT_TRANSCRIPT_RECORD_BYTES {
-            return None;
-        }
-        bytes.pop();
-        if bytes.last() == Some(&b'\r') {
-            bytes.pop();
-        }
-        if bytes.is_empty() {
-            continue;
-        }
-        let line = String::from_utf8_lossy(&bytes);
-        let Value::Object(record) = serde_json::from_str::<Value>(&line).ok()? else {
-            return None;
-        };
-        let Some(id) = extract_string(record.get("id")) else {
-            continue;
-        };
-        if extract_string(record.get("parentId")).as_deref() != Some(current_leaf.as_str()) {
-            return None;
-        }
-        current_leaf = id;
-        let fallback_id = transcript_fallback_id(file_path, line_offset);
-        if let Some(next) = decode_lifecycle(&record, &fallback_id) {
-            lifecycle = Some(next);
-        }
-        for mut message in decode_entry(&record, &fallback_id) {
-            message.byte_offset = Some(line_offset);
-            messages.push(message);
+/// Cap on the refusal re-read. A drain window is normally one reconcile tick
+/// (~1s) of writes; the refusal row itself is small and ends its turn, so the
+/// NEWEST bytes are kept when the window somehow exceeds the cap.
+const API_REFUSAL_SCAN_LIMIT_BYTES: u64 = 1024 * 1024;
+
+/// BLOCKING (runs on the drain's blocking task). Scans the appended byte
+/// window `[from, to)` for a Claude API refusal row; the LAST one wins.
+fn scan_claude_api_refusal(path: &Path, from: u64, to: u64) -> Option<String> {
+    use std::io::{Read as _, Seek as _, SeekFrom};
+    if to <= from {
+        return None;
+    }
+    let start = from.max(to.saturating_sub(API_REFUSAL_SCAN_LIMIT_BYTES));
+    let mut file = std::fs::File::open(path).ok()?;
+    file.seek(SeekFrom::Start(start)).ok()?;
+    let mut buffer: Vec<u8> = Vec::new();
+    file.take(to - start).read_to_end(&mut buffer).ok()?;
+    let window = String::from_utf8_lossy(&buffer);
+    let mut refusal: Option<String> = None;
+    // A capped window starts mid-line; that first partial line just fails to
+    // parse and contributes nothing.
+    for line in window.lines() {
+        if let Some(text) = crate::session_chat_decode_claude::claude_api_refusal_text(line) {
+            refusal = Some(text);
         }
     }
-    Some((consumed_to, current_leaf, messages, lifecycle))
+    refusal
 }

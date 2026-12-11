@@ -97,15 +97,14 @@ impl NativeChatView {
         };
         let text = input.read(cx).value().to_string();
         if self.async_answer_echo.reference_draft.as_deref() != Some(&text) {
-            self.async_answer_echo.references = composer_references::parse_draft(&text);
+            let parsed = serde_json::to_value(
+                ghostex_gx_chat_core::composer::queries::composer_references(&text),
+            )
+            .unwrap_or(Value::Null);
+            self.async_answer_echo.references = composer_references::parse(&text, &parsed);
             self.async_answer_echo.reference_draft = Some(text);
             self.async_answer_echo.hovered_image = None;
             self.cancel_composer_reference_open();
-        }
-        if self.async_answer_echo.references.is_empty()
-            && input.read(cx).inline_replacements().is_empty()
-        {
-            return;
         }
         let replacements =
             composer_references::replacements(&self.async_answer_echo.references, p, 13.0);

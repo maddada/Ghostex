@@ -20,9 +20,6 @@ pub(super) struct AnswerHold {
     point: Option<HeldPoint>,
     /// The click has not been placed on a row yet.
     placing: bool,
-    /// Last `(now, scroll_y)` when `scroll_by` tried to restore the held point, so a hold clamped
-    /// at the top or bottom of the list does not spin `request_animation_frame()` forever.
-    stalled_at: Option<(f32, f32)>,
 }
 
 #[derive(Clone)]
@@ -80,7 +77,6 @@ impl NativeChatView {
             hold.active = true;
             hold.placing = true;
             hold.point = None;
-            hold.stalled_at = None;
         }
         if following {
             // After a layout the list already holds the real top of the tail it followed, so
@@ -246,18 +242,8 @@ impl NativeChatView {
                 };
                 let now = bounds.top().as_f32() + point.in_row;
                 if let Some(moved) = hold_correction(point.screen, now) {
-                    let scroll_y = list.scroll_px_offset_for_scrollbar().y.as_f32();
-                    if hold.stalled_at.is_some_and(|(prev_now, prev_y)| {
-                        (prev_now - now).abs() <= HOLD_TOLERANCE
-                            && (prev_y - scroll_y).abs() <= HOLD_TOLERANCE
-                    }) {
-                        return;
-                    }
-                    hold.stalled_at = Some((now, scroll_y));
                     list.scroll_by(px(moved));
                     window.request_animation_frame();
-                } else {
-                    hold.stalled_at = None;
                 }
             },
         )

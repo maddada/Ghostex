@@ -14,18 +14,12 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-/// How often a page on screen is pictured while actively changing and uncovered.
+/// How often a page on screen is pictured while nothing covers it.
 const REFRESH_EVERY: Duration = Duration::from_millis(2500);
-/// While Ghostex has no active window, how often we re-check whether it became active again.
-const INACTIVE_APP_CHECK_EVERY: Duration = Duration::from_secs(5);
 /// The first picture after the page's view first paints, once it has had a moment to draw.
 const FIRST_PICTURE_AFTER: Duration = Duration::from_millis(600);
-/// At most this often when the pointer leaves the page or moves outside a focused page.
+/// At most this often while the pointer moves over the window outside the page.
 const POINTER_REFRESH_EVERY: Duration = Duration::from_secs(1);
-/// A pause in GPUI mouse moves followed by a move near the page edge indicates the pointer just
-/// crossed out of the native child view back into GPUI.
-const POINTER_LEAVE_GAP: Duration = Duration::from_millis(120);
-const POINTER_EDGE_MARGIN: f32 = 48.0;
 /// How long the picture stays under the page after it comes back, while its view maps again.
 const UNCOVER_HOLD: Duration = Duration::from_millis(150);
 /// A capture not answered by then is given up on (a page that stopped drawing).
@@ -61,17 +55,6 @@ pub(crate) struct PagePicture {
     page_size: Option<PageSize>,
     /// Pictures asked for at this page size because the latest one did not fit it.
     refits: u8,
-    /// Fast hash of the last decoded capture payload; an identical capture skips decode and atlas
-    /// churn completely and backs off the idle refresh interval.
-    last_capture_hash: Option<u64>,
-    /// Consecutive captures whose payload matched `last_capture_hash`.
-    unchanged_streak: u8,
-    /// Tracks whether the pointer was recently seen inside the page, and whether we already took a
-    /// capture after it left an unfocused page (so moving the mouse in another pane like Chat
-    /// beside Browser/Code does not fire 1-second captures continuously).
-    pointer_was_inside: bool,
-    pointer_outside_captured: bool,
-    last_mouse_move: Option<Instant>,
     refresh: Option<Task<()>>,
 }
 
@@ -104,29 +87,6 @@ impl PagePicture {
             self.retired.push(image);
         }
         self.taken_at = None;
-        self.last_capture_hash = None;
-        self.unchanged_streak = 0;
-        self.pointer_outside_captured = false;
-    }
-
-    /// The page navigated to a new URL: reset dedupe and backoff so the next capture refreshes it.
-    pub(super) fn invalidate(&mut self) {
-        self.taken_at = None;
-        self.last_capture_hash = None;
-        self.unchanged_streak = 0;
-        self.pointer_outside_captured = false;
-    }
-
-    /// Adaptive periodic interval: stays at 2.5 s while the page is changing, and backs off while
-    /// consecutive captures are identical so static Browser/Code/Live pages do not churn GPU/CPU.
-    fn refresh_interval(&self, focused: bool) -> Duration {
-        match self.unchanged_streak {
-            0 => REFRESH_EVERY,
-            1 => Duration::from_secs(5),
-            2 => Duration::from_secs(10),
-            _ if focused => Duration::from_secs(15),
-            _ => Duration::from_secs(30),
-        }
     }
 
     /// A capture may start: none on its way, and the last one `every` old.
@@ -138,9 +98,7 @@ impl PagePicture {
 }
 
 impl CefSurface {
-    /// Starts the loop that keeps this page's picture fresh, once. Exits cleanly once hidden for
-    /// `FORGET_AFTER` so parked/hidden pages never wake the main thread; `paint_page_picture`
-    /// restarts it if the page is shown again.
+    /// Starts the loop that keeps this page's picture fresh, once.
     pub(super) fn ensure_picture_refresh(&mut self, cx: &mut Context<Self>) {
         if self.picture.borrow().refresh.is_some() {
             return;
@@ -148,39 +106,22 @@ impl CefSurface {
         let task = cx.spawn(async move |surface, cx| {
             cx.background_executor().timer(FIRST_PICTURE_AFTER).await;
             loop {
-                let next_wait = surface.update(cx, |surface, cx| {
-                    if let Some(hidden) = surface.hidden_for() {
-                        if hidden >= FORGET_AFTER {
-                            let mut picture = surface.picture.borrow_mut();
-                            picture.forget();
-                            picture.refresh = None;
-                            return None;
+                let alive = surface
+                    .update(cx, |surface, cx| {
+                        if surface
+                            .hidden_for()
+                            .is_some_and(|hidden| hidden >= FORGET_AFTER)
+                        {
+                            surface.picture.borrow_mut().forget();
+                        } else if !surface.picture.borrow().covered {
+                            surface.take_picture_if_due(REFRESH_EVERY / 2, cx);
                         }
-                        return Some((FORGET_AFTER - hidden).max(Duration::from_millis(50)));
-                    }
-                    let (covered, interval, has_image) = {
-                        let picture = surface.picture.borrow();
-                        let focused = picture.keyboard.is_some_and(|(had, _)| had);
-                        (
-                            picture.covered,
-                            picture.refresh_interval(focused),
-                            picture.image.is_some(),
-                        )
-                    };
-                    let app_active = cx.active_window().is_some();
-                    if !covered && (app_active || !has_image) {
-                        surface.take_picture_if_due(interval / 2, cx);
-                    }
-                    Some(if app_active {
-                        interval
-                    } else {
-                        INACTIVE_APP_CHECK_EVERY
                     })
-                });
-                let Ok(Some(wait)) = next_wait else {
+                    .is_ok();
+                if !alive {
                     return;
-                };
-                cx.background_executor().timer(wait).await;
+                }
+                cx.background_executor().timer(REFRESH_EVERY).await;
             }
         });
         self.picture.borrow_mut().refresh = Some(task);
@@ -199,16 +140,7 @@ impl CefSurface {
         let Some(shot) = self.browser.capture_viewport() else {
             return;
         };
-        let prev_hash = {
-            let mut picture = self.picture.borrow_mut();
-            picture.in_flight = Some(Instant::now());
-            let fits_now = picture
-                .image
-                .as_deref()
-                .zip(picture.page_size)
-                .is_some_and(|(image, page)| fits(image, page));
-            fits_now.then_some(picture.last_capture_hash).flatten()
-        };
+        self.picture.borrow_mut().in_flight = Some(Instant::now());
         let picture = self.picture.clone();
         let browser_id = self.browser.identifier();
         cx.spawn(async move |surface, cx| {
@@ -217,37 +149,16 @@ impl CefSurface {
             let mut shot = shot;
             let answer = (&mut shot.picture).await;
             drop(shot);
-            enum CaptureDecode {
-                Skipped,
-                Unchanged,
-                Decoded(Arc<RenderImage>, u64),
-            }
-            let (decoded, outcome) = match answer {
-                Err(_) => (CaptureDecode::Skipped, json!({ "result": "cancelled" })),
-                Ok(None) => (CaptureDecode::Skipped, json!({ "result": "refused" })),
+            let (image, outcome) = match answer {
+                Err(_) => (None, json!({ "result": "cancelled" })),
+                Ok(None) => (None, json!({ "result": "refused" })),
                 Ok(Some(data)) => {
                     let length = data.len();
-                    match cx
-                        .background_spawn(async move {
-                            let hash = hash_capture_data(&data);
-                            if prev_hash == Some(hash) {
-                                return Ok(None);
-                            }
-                            decode(&data).map(|image| Some((image, hash)))
-                        })
-                        .await
-                    {
-                        Ok(None) => (
-                            CaptureDecode::Unchanged,
-                            json!({
-                                "result": "unchanged",
-                                "base64Length": length,
-                            }),
-                        ),
-                        Ok(Some((image, hash))) => {
+                    match cx.background_spawn(async move { decode(&data) }).await {
+                        Ok(image) => {
                             let size = image.size(0);
                             (
-                                CaptureDecode::Decoded(image, hash),
+                                Some(image),
                                 json!({
                                     "result": "picture",
                                     "base64Length": length,
@@ -256,7 +167,7 @@ impl CefSurface {
                             )
                         }
                         Err(error) => (
-                            CaptureDecode::Skipped,
+                            None,
                             json!({
                                 "result": "undecodable",
                                 "base64Length": length,
@@ -275,23 +186,13 @@ impl CefSurface {
                 let mut picture = picture.borrow_mut();
                 picture.in_flight = None;
                 picture.taken_at = Some(Instant::now());
-                let arrived = match decoded {
-                    CaptureDecode::Unchanged => {
-                        picture.unchanged_streak = picture.unchanged_streak.saturating_add(1);
-                        false
-                    }
-                    CaptureDecode::Decoded(image, hash) => {
-                        picture.unchanged_streak = 0;
-                        picture.last_capture_hash = Some(hash);
-                        if let Some(old) = picture.image.replace(image)
-                            && std::mem::take(&mut picture.on_atlas)
-                        {
-                            picture.retired.push(old);
-                        }
-                        true
-                    }
-                    CaptureDecode::Skipped => false,
-                };
+                let arrived = image.is_some();
+                if let Some(image) = image
+                    && let Some(old) = picture.image.replace(image)
+                    && std::mem::take(&mut picture.on_atlas)
+                {
+                    picture.retired.push(old);
+                }
                 let misfit = arrived
                     && !picture.covered
                     && picture.refits < REFITS_PER_SIZE
@@ -303,10 +204,7 @@ impl CefSurface {
                 if misfit {
                     picture.refits += 1;
                 }
-                (
-                    arrived && (picture.covered || picture.uncovered_at.is_some()),
-                    misfit,
-                )
+                (picture.covered || picture.uncovered_at.is_some(), misfit)
             };
             // CDXC:CefRuntime 2026-12-03 WHY:
             // Only a picture GPUI is drawing right now (under a cover, or in the moment after one goes) redraws the window; a fresh one for an uncovered page waits for the next paint. Redrawing for every picture repainted the whole window every 2.5 seconds while a page sat idle on screen, and on Linux every repaint of the window under XWayland can briefly show its own pixels where the page is (issue #1066: a Browser that flickers while nothing happens). That redraw was also how a picture taken mid-resize got retaken (the paint saw it did not fit and asked again), a loop that drew nonstop for as long as pictures came back another size; now such a picture asks again itself a moment later, a few times per page size, without drawing anything.
@@ -326,51 +224,19 @@ impl CefSurface {
     }
 }
 
-fn hash_capture_data(data: &str) -> u64 {
-    use std::hash::{Hash as _, Hasher as _};
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    data.as_bytes().hash(&mut hasher);
-    hasher.finish()
-}
-
-/// Base64 JPEG (or PNG) to the BGRA picture GPUI's atlas takes. Converts RGB to BGRA in a single
-/// pass without an intermediate RGBA allocation.
+/// Base64 PNG to the BGRA picture GPUI's atlas takes.
 fn decode(data: &str) -> Result<Arc<RenderImage>, String> {
     use base64::Engine as _;
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(data)
         .map_err(|error| format!("base64: {error}"))?;
-    let dynamic = image::load_from_memory_with_format(&bytes, image::ImageFormat::Jpeg)
-        .or_else(|_| image::load_from_memory(&bytes))
-        .map_err(|error| format!("image: {error}"))?;
-    let pixels = match dynamic {
-        image::DynamicImage::ImageRgb8(rgb) => {
-            let (width, height) = rgb.dimensions();
-            let raw = rgb.into_raw();
-            let mut bgra = Vec::with_capacity((width as usize) * (height as usize) * 4);
-            for px in raw.chunks_exact(3) {
-                bgra.extend_from_slice(&[px[2], px[1], px[0], 255]);
-            }
-            image::RgbaImage::from_raw(width, height, bgra)
-                .ok_or_else(|| "bgra buffer size mismatch".to_string())?
-        }
-        other => {
-            let mut rgba = other.into_rgba8();
-            for pixel in rgba.chunks_exact_mut(4) {
-                pixel.swap(0, 2);
-            }
-            rgba
-        }
-    };
+    let mut pixels = image::load_from_memory(&bytes)
+        .map_err(|error| format!("png: {error}"))?
+        .into_rgba8();
+    for pixel in pixels.chunks_exact_mut(4) {
+        pixel.swap(0, 2);
+    }
     Ok(Arc::new(RenderImage::new(vec![image::Frame::new(pixels)])))
-}
-
-fn point_near_bounds(pos: gpui::Point<Pixels>, bounds: Bounds<Pixels>, margin: f32) -> bool {
-    let m = gpui::px(margin);
-    pos.x >= bounds.origin.x - m
-        && pos.x <= bounds.right() + m
-        && pos.y >= bounds.origin.y - m
-        && pos.y <= bounds.bottom() + m
 }
 
 /// Once the frame that shows the page again is drawn, gives it the keyboard back, unless GPUI
@@ -431,8 +297,6 @@ pub(super) fn paint_page_picture(
     if state.page_size != Some(page_size) {
         state.page_size = Some(page_size);
         state.refits = 0;
-        state.unchanged_streak = 0;
-        state.last_capture_hash = None;
     }
     let fitting = state.image.clone().filter(|image| fits(image, page_size));
     if !covered
@@ -517,42 +381,11 @@ pub(super) fn paint_page_picture(
     }
     let surface = surface.downgrade();
     window.on_mouse_event(move |event: &gpui::MouseMoveEvent, phase, _, cx| {
-        if !phase.bubble() {
-            return;
-        }
-        let inside = bounds.contains(&event.position);
-        let should_capture = {
-            let mut state = picture.borrow_mut();
-            let gap = state
-                .last_mouse_move
-                .is_some_and(|last| last.elapsed() >= POINTER_LEAVE_GAP);
-            state.last_mouse_move = Some(Instant::now());
-            if inside {
-                state.pointer_was_inside = true;
-                state.pointer_outside_captured = false;
-                false
-            } else {
-                let near_edge = point_near_bounds(event.position, bounds, POINTER_EDGE_MARGIN);
-                if state.pointer_was_inside || (gap && near_edge) {
-                    state.pointer_was_inside = false;
-                    state.pointer_outside_captured = false;
-                    state.unchanged_streak = 0;
-                }
-                let page_focused = state.keyboard.is_some_and(|(had, _)| had);
-                if !state.covered
-                    && (!state.pointer_outside_captured || page_focused)
-                    && state.due(POINTER_REFRESH_EVERY)
-                {
-                    if !page_focused {
-                        state.pointer_outside_captured = true;
-                    }
-                    true
-                } else {
-                    false
-                }
-            }
-        };
-        if should_capture {
+        if phase.bubble()
+            && !bounds.contains(&event.position)
+            && !picture.borrow().covered
+            && picture.borrow().due(POINTER_REFRESH_EVERY)
+        {
             surface
                 .update(cx, |surface, cx| {
                     surface.take_picture_if_due(POINTER_REFRESH_EVERY, cx)

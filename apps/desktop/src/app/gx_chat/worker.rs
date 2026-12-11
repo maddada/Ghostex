@@ -175,17 +175,6 @@ pub(super) fn send_read_aloud(input: ReadAloudInput) {
     lanes().push(Lane::App, HostCommand::ReadAloud(input));
 }
 
-/// Synchronously flushes any coalesced non-durable chat storage writes (such as recent composer
-/// drafts) before the app exits. Does nothing if the chat host thread was never started.
-pub(crate) fn flush_pending_writes() {
-    let Some(commands) = COMMANDS.get() else {
-        return;
-    };
-    let (reply, rx) = mpsc::channel();
-    commands.push(Lane::App, HostCommand::FlushStorage { reply });
-    let _ = rx.recv_timeout(Duration::from_secs(2));
-}
-
 impl ChatHostHandle {
     /// Attaches a view to the chat its config names, starting the host thread on first use.
     ///

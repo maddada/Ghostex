@@ -83,14 +83,6 @@ pub fn decode_commandcode_transcript_entry(
     let Some(record) = parse_json_object(line) else {
         return Vec::new();
     };
-    decode_commandcode_transcript_entry_record(&record, fallback_id)
-}
-
-/// Same as [`decode_commandcode_transcript_entry`] for a record the caller already parsed.
-pub(crate) fn decode_commandcode_transcript_entry_record(
-    record: &Map<String, Value>,
-    fallback_id: &str,
-) -> Vec<SessionChatMessage> {
     let id = extract_string(record.get("id")).unwrap_or_else(|| fallback_id.to_string());
     let timestamp = parse_timestamp(record.get("timestamp"));
     match record.get("type").and_then(Value::as_str) {
@@ -179,14 +171,7 @@ pub fn decode_commandcode_turn_lifecycle(
     line: &str,
     fallback_id: &str,
 ) -> Option<SessionChatTurnLifecycle> {
-    decode_commandcode_turn_lifecycle_record(&parse_json_object(line)?, fallback_id)
-}
-
-/// Same as [`decode_commandcode_turn_lifecycle`] for a record the caller already parsed.
-pub(crate) fn decode_commandcode_turn_lifecycle_record(
-    record: &Map<String, Value>,
-    fallback_id: &str,
-) -> Option<SessionChatTurnLifecycle> {
+    let record = parse_json_object(line)?;
     if record.get("type").and_then(Value::as_str) != Some("message") {
         return None;
     }

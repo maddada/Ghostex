@@ -223,10 +223,6 @@ pub struct CoreState {
     /// the dispatcher knows about on its own. Set by the handler, read and cleared by
     /// `crate::dispatch::actions::dispatch`.
     pub skip_closing_publish: bool,
-    /// Set by plain typing / plain caret moves that proved no Document field could have changed,
-    /// so `publish_if_moved` can skip assembling a full throwaway probe Document when nothing else
-    /// requested a publish or rebuilt the projection.
-    pub skip_probe_if_unrequested: bool,
     /// A gxserver call an in-flight action was awaiting refused during this dispatch.
     ///
     /// `action` wrapped its whole switch in one `try`/`catch` (`native-host.ts:1630`), so a refused

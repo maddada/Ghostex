@@ -147,25 +147,17 @@ pub(crate) struct UsageSummaryRuntime {
     records: RwLock<Arc<Records>>,
 }
 
-struct CachedSource {
-    entries: Arc<Vec<Entry>>,
-    partial: bool,
-    min_at: Option<i64>,
-    file_count: usize,
-}
-
 #[derive(Default)]
 struct Scan {
     running: bool,
     started: Option<Instant>,
     files: BTreeMap<(Source, PathBuf), CachedFile>,
-    sources: HashMap<Source, CachedSource>,
     scope: Option<SessionScope>,
 }
 
 #[derive(Default)]
 struct Records {
-    by_source: Vec<(Source, Arc<Vec<Entry>>)>,
+    entries: Vec<(Source, Entry)>,
     partial: bool,
     /// None until the first scan finished.
     scanned_at: Option<SystemTime>,
@@ -190,10 +182,6 @@ impl UsageSummaryRuntime {
         scan.started = Some(Instant::now());
         scan.scope = Some(scope.clone());
         let mut files = std::mem::take(&mut scan.files);
-        let mut sources = std::mem::take(&mut scan.sources);
-        if scope_changed {
-            sources.clear();
-        }
         let generation = self.current().generation;
         let runtime = Arc::clone(self);
         std::thread::spawn(move || {
@@ -201,46 +189,34 @@ impl UsageSummaryRuntime {
             // A day's margin each way for the caller's time zone.
             let first = today - chrono::Duration::days(WINDOW_DAYS + 1);
             let oldest = (Utc::now() - chrono::Duration::days(WINDOW_DAYS + 2)).timestamp();
-            let mut by_source: Vec<(Source, Arc<Vec<Entry>>)> =
-                Vec::with_capacity(Source::ALL.len());
+            let mut entries = Vec::new();
             let mut partial = false;
             for source in Source::ALL {
                 let (found, walk_partial) = agent_files(source, &scope, first);
-                let found_len = found.len();
-                let mut source_changed = false;
-                files.retain(|(s, path), _| {
-                    if *s != source {
-                        return true;
-                    }
-                    let keep = found.contains_key(path);
-                    if !keep {
-                        source_changed = true;
-                    }
-                    keep
-                });
+                partial |= walk_partial;
+                files.retain(|(s, path), _| *s != source || found.contains_key(path));
+                let mut unique: HashMap<String, Entry> = HashMap::new();
                 // For Antigravity, read JSONL step logs before `.db` stores so any conversation
                 // already covered by its step log is not double-counted from `conversations/*.db`.
                 let mut ordered: Vec<(PathBuf, std::fs::Metadata)> = found.into_iter().collect();
                 if source == Source::Antigravity {
                     ordered.sort_by_key(|(path, _)| history_antigravity::is_db_file(path));
                 }
-                let mut source_partial = walk_partial;
-                for (path, metadata) in &ordered {
-                    let is_new = !files.contains_key(&(source, path.clone()));
+                let mut antigravity_log_sessions: HashSet<String> = HashSet::new();
+                for (path, metadata) in ordered {
                     let cached = files.entry((source, path.clone())).or_default();
                     let is_antigravity_db =
-                        source == Source::Antigravity && history_antigravity::is_db_file(path);
+                        source == Source::Antigravity && history_antigravity::is_db_file(&path);
                     let (size, modified) = if source.shared_store() || is_antigravity_db {
-                        history_opencode::stamp(path, metadata)
+                        history_opencode::stamp(&path, &metadata)
                     } else {
                         (metadata.len(), metadata.modified().ok())
                     };
-                    if is_new || cached.size != size || cached.modified != modified {
-                        source_changed = true;
+                    if cached.size != size || cached.modified != modified {
                         let read = if source.read_whole() || is_antigravity_db {
                             // Rewritten or a database: read whole, in place of what was read
                             // (added to it where the agent deletes old usage).
-                            read_whole(source, path, oldest).map(|(read, replaces)| {
+                            read_whole(source, &path, oldest).map(|(read, replaces)| {
                                 if !source.keeps_pruned() {
                                     *cached = CachedFile::default();
                                 }
@@ -258,78 +234,39 @@ impl UsageSummaryRuntime {
                             if size <= cached.size {
                                 *cached = CachedFile::default();
                             }
-                            update_file(source, path, size, cached)
+                            update_file(source, &path, size, cached)
                         };
                         if read.is_err() {
-                            source_partial = true;
+                            partial = true;
                         } else {
                             cached.size = size;
                             cached.modified = modified;
                         }
                     }
-                    source_partial |= cached.partial;
-                }
-                // Reuse this source's merged 90-day entry list when no file was added, removed,
-                // or modified and no cached entry aged past `oldest`.
-                let can_reuse = !source_changed
-                    && sources.get(&source).is_some_and(|cached| {
-                        cached.file_count == found_len
-                            && cached.partial == source_partial
-                            && cached.min_at.is_none_or(|min_at| min_at >= oldest)
-                    });
-                let source_entries = if can_reuse {
-                    Arc::clone(&sources[&source].entries)
-                } else {
-                    let mut unique: HashMap<String, Entry> = HashMap::new();
-                    let mut antigravity_log_sessions: HashSet<String> = HashSet::new();
-                    for (path, _) in &ordered {
-                        let Some(cached) = files.get_mut(&(source, path.clone())) else {
+                    partial |= cached.partial;
+                    cached.entries.retain(|_, entry| entry.at >= oldest);
+                    for entry in cached.entries.values() {
+                        // A shared store holds every conversation; the others' files were
+                        // already chosen by conversation.
+                        if source.shared_store() && !scope.is_all() && !scope.allows(&entry.session)
+                        {
                             continue;
-                        };
-                        let is_antigravity_db =
-                            source == Source::Antigravity && history_antigravity::is_db_file(path);
-                        cached.entries.retain(|_, entry| entry.at >= oldest);
-                        for entry in cached.entries.values() {
-                            // A shared store holds every conversation; the others' files were
-                            // already chosen by conversation.
-                            if source.shared_store()
-                                && !scope.is_all()
-                                && !scope.allows(&entry.session)
-                            {
-                                continue;
-                            }
-                            if is_antigravity_db
-                                && antigravity_log_sessions.contains(&entry.session)
-                            {
-                                continue;
-                            }
-                            if source == Source::Antigravity && !is_antigravity_db {
-                                antigravity_log_sessions.insert(entry.session.clone());
-                            }
-                            merge(&mut unique, entry.clone());
                         }
+                        if is_antigravity_db && antigravity_log_sessions.contains(&entry.session) {
+                            continue;
+                        }
+                        if source == Source::Antigravity && !is_antigravity_db {
+                            antigravity_log_sessions.insert(entry.session.clone());
+                        }
+                        merge(&mut unique, entry.clone());
                     }
-                    let merged: Vec<Entry> = unique.into_values().collect();
-                    let min_at = merged.iter().map(|entry| entry.at).min();
-                    let shared = Arc::new(merged);
-                    sources.insert(
-                        source,
-                        CachedSource {
-                            entries: Arc::clone(&shared),
-                            partial: source_partial,
-                            min_at,
-                            file_count: found_len,
-                        },
-                    );
-                    shared
-                };
-                partial |= source_partial;
-                by_source.push((source, source_entries));
+                }
+                entries.extend(unique.into_values().map(|entry| (source, entry)));
             }
             {
                 let mut records = runtime.records.write().unwrap_or_else(|e| e.into_inner());
                 *records = Arc::new(Records {
-                    by_source,
+                    entries,
                     partial,
                     scanned_at: Some(SystemTime::now()),
                     generation: generation + 1,
@@ -337,7 +274,6 @@ impl UsageSummaryRuntime {
             }
             let mut scan = runtime.scan.lock().unwrap_or_else(|e| e.into_inner());
             scan.files = files;
-            scan.sources = sources;
             scan.running = false;
         });
         Some(generation)
@@ -526,79 +462,75 @@ fn aggregate(
     let mut sessions: BTreeMap<Source, HashSet<&str>> = BTreeMap::new();
     let mut model_sessions: BTreeMap<(Source, &str), HashSet<&str>> = BTreeMap::new();
     let mut price_cache: HashMap<&str, Option<usage_prices::Price>> = HashMap::new();
-    for (provider, entries) in &records.by_source {
-        for entry in entries.iter() {
-            if entry.at < start || entry.at > now.timestamp() + 60 {
-                continue;
+    for (provider, entry) in &records.entries {
+        if entry.at < start || entry.at > now.timestamp() + 60 {
+            continue;
+        }
+        let local = Utc
+            .timestamp_opt(entry.at, 0)
+            .single()
+            .map(|t| t.with_timezone(&zone));
+        let Some(local) = local else { continue };
+        let bucket = if hourly {
+            local.format("%Y-%m-%dT%H").to_string()
+        } else {
+            local.date_naive().to_string()
+        };
+        let model = if entry.model.is_empty() {
+            "unknown"
+        } else {
+            entry.model.as_str()
+        };
+        sessions
+            .entry(*provider)
+            .or_default()
+            .insert(entry.session.as_str());
+        model_sessions
+            .entry((*provider, model))
+            .or_default()
+            .insert(entry.session.as_str());
+        let price = price_cache
+            .entry(model)
+            .or_insert_with(|| prices.price(model));
+        let parts = entry.parts;
+        let row = rows
+            .entry((bucket, *provider, model.to_string()))
+            .or_default();
+        row.input += parts.input;
+        row.cache_read += parts.cache_read;
+        row.cache_write += parts.cache_write;
+        row.output += parts.output;
+        row.records += 1;
+        match price {
+            Some(price) => {
+                let rates = price.for_prompt(parts.input + parts.cache_read + parts.cache_write);
+                row.cost_input += parts.input as f64 * rates.input;
+                row.cost_cache_read += parts.cache_read as f64 * rates.cache_read;
+                row.cost_cache_write += parts.cache_write as f64 * rates.cache_write;
+                row.cost_output += parts.output as f64 * rates.output;
+                row.savings += parts.cache_read as f64 * (rates.input - rates.cache_read).max(0.0);
             }
-            let local = Utc
-                .timestamp_opt(entry.at, 0)
-                .single()
-                .map(|t| t.with_timezone(&zone));
-            let Some(local) = local else { continue };
-            let bucket = if hourly {
-                local.format("%Y-%m-%dT%H").to_string()
-            } else {
-                local.date_naive().to_string()
-            };
-            let model = if entry.model.is_empty() {
-                "unknown"
-            } else {
-                entry.model.as_str()
-            };
-            sessions
-                .entry(*provider)
-                .or_default()
-                .insert(entry.session.as_str());
-            model_sessions
-                .entry((*provider, model))
-                .or_default()
-                .insert(entry.session.as_str());
-            let price = price_cache
-                .entry(model)
-                .or_insert_with(|| prices.price(model));
-            let parts = entry.parts;
-            let row = rows
-                .entry((bucket, *provider, model.to_string()))
-                .or_default();
-            row.input += parts.input;
-            row.cache_read += parts.cache_read;
-            row.cache_write += parts.cache_write;
-            row.output += parts.output;
-            row.records += 1;
-            match price {
-                Some(price) => {
-                    let rates =
-                        price.for_prompt(parts.input + parts.cache_read + parts.cache_write);
-                    row.cost_input += parts.input as f64 * rates.input;
-                    row.cost_cache_read += parts.cache_read as f64 * rates.cache_read;
-                    row.cost_cache_write += parts.cache_write as f64 * rates.cache_write;
-                    row.cost_output += parts.output as f64 * rates.output;
-                    row.savings +=
-                        parts.cache_read as f64 * (rates.input - rates.cache_read).max(0.0);
+            // CDXC:AgentProviders 2026-12-05 WHY: the coordinators' call (Arch PM, after review;
+            // supersedes "every recorded 0 is free"): a recorded 0 counts as $0 only where the agent
+            // is known to write a real 0 for a free model (Empryo's local LM Studio and Ollama
+            // models). Pi, OMP, OpenCode and the others also write 0 for a model they have no price
+            // for, so their readers leave `own_cost` empty for a 0 and the tokens stay Unpriced.
+            None => match entry
+                .own_cost
+                .filter(|cost| cost.is_finite() && *cost >= 0.0)
+            {
+                Some(cost) => {
+                    let [input, cache_read, cache_write, output] = split_own_cost(cost, &parts);
+                    row.cost_input += input;
+                    row.cost_cache_read += cache_read;
+                    row.cost_cache_write += cache_write;
+                    row.cost_output += output;
                 }
-                // CDXC:AgentProviders 2026-12-05 WHY: the coordinators' call (Arch PM, after review;
-                // supersedes "every recorded 0 is free"): a recorded 0 counts as $0 only where the agent
-                // is known to write a real 0 for a free model (Empryo's local LM Studio and Ollama
-                // models). Pi, OMP, OpenCode and the others also write 0 for a model they have no price
-                // for, so their readers leave `own_cost` empty for a 0 and the tokens stay Unpriced.
-                None => match entry
-                    .own_cost
-                    .filter(|cost| cost.is_finite() && *cost >= 0.0)
-                {
-                    Some(cost) => {
-                        let [input, cache_read, cache_write, output] = split_own_cost(cost, &parts);
-                        row.cost_input += input;
-                        row.cost_cache_read += cache_read;
-                        row.cost_cache_write += cache_write;
-                        row.cost_output += output;
-                    }
-                    None => {
-                        row.unpriced +=
-                            parts.input + parts.cache_read + parts.cache_write + parts.output;
-                    }
-                },
-            }
+                None => {
+                    row.unpriced +=
+                        parts.input + parts.cache_read + parts.cache_write + parts.output;
+                }
+            },
         }
     }
     let slot: HashMap<&str, usize> = buckets

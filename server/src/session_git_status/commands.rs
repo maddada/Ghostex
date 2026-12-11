@@ -4,7 +4,6 @@ use std::sync::atomic::AtomicBool;
 
 const GIT_COMMAND_TIMEOUT: Duration = Duration::from_secs(5);
 const GH_COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
-const COMMAND_POLL_INITIAL: Duration = Duration::from_micros(500);
 const COMMAND_POLL_INTERVAL: Duration = Duration::from_millis(10);
 
 /// Draining threads abandoned because their pipe outlived the command that
@@ -437,18 +436,15 @@ fn run_command_bounded_with_status(
     });
 
     let deadline = Instant::now() + timeout;
-    let mut poll_sleep = COMMAND_POLL_INITIAL;
     let status = loop {
         match tree.child().try_wait() {
             Ok(Some(status)) => break Some(status),
             Ok(None) => {
-                let now = Instant::now();
-                if now >= deadline {
+                if Instant::now() >= deadline {
                     tree.end();
                     break None;
                 }
-                std::thread::sleep(poll_sleep.min(deadline - now));
-                poll_sleep = (poll_sleep * 2).min(COMMAND_POLL_INTERVAL);
+                std::thread::sleep(COMMAND_POLL_INTERVAL);
             }
             Err(_) => {
                 tree.end();
@@ -517,18 +513,15 @@ fn run_command_bounded_with_output(
     });
 
     let deadline = Instant::now() + timeout;
-    let mut poll_sleep = COMMAND_POLL_INITIAL;
     let status = loop {
         match tree.child().try_wait() {
             Ok(Some(status)) => break Some(status),
             Ok(None) => {
-                let now = Instant::now();
-                if now >= deadline {
+                if Instant::now() >= deadline {
                     tree.end();
                     break None;
                 }
-                std::thread::sleep(poll_sleep.min(deadline - now));
-                poll_sleep = (poll_sleep * 2).min(COMMAND_POLL_INTERVAL);
+                std::thread::sleep(COMMAND_POLL_INTERVAL);
             }
             Err(_) => {
                 tree.end();

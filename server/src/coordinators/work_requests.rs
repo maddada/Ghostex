@@ -1522,7 +1522,6 @@ pub fn transfer_items_with_options(
             Ok(()) => {
                 db.execute_batch("RELEASE SAVEPOINT coordinator_transfer_items")
                     .map_err(sql_error)?;
-                super::work::note_work_items_written();
             }
             Err(err) => {
                 let _ = db.execute_batch(

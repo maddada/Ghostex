@@ -155,66 +155,6 @@ pub fn user_row_content_key(message: &ChatMessage) -> String {
     user_message_content_key(message)
 }
 
-/// [`user_row_content_key`] directly from a projected row JSON model without cloning its blocks or
-/// deserializing a full [`ChatMessage`]. Returns `None` when the model is not a valid user row.
-pub fn user_model_content_key(model: &serde_json::Value) -> Option<String> {
-    if model.get("role").and_then(serde_json::Value::as_str) != Some("user") {
-        return None;
-    }
-    model.get("id").and_then(serde_json::Value::as_str)?;
-    let blocks = model.get("blocks").and_then(serde_json::Value::as_array)?;
-    let mut single_text: Option<&str> = None;
-    let mut joined_text: Option<String> = None;
-    let mut image_paths: Vec<String> = Vec::new();
-    for block in blocks {
-        match block.get("type").and_then(serde_json::Value::as_str) {
-            Some("text") => {
-                let text = block.get("text").and_then(serde_json::Value::as_str)?;
-                if let Some(joined) = joined_text.as_mut() {
-                    joined.push('\n');
-                    joined.push_str(text);
-                } else if let Some(first) = single_text {
-                    let mut buf = String::with_capacity(first.len() + 1 + text.len());
-                    buf.push_str(first);
-                    buf.push('\n');
-                    buf.push_str(text);
-                    joined_text = Some(buf);
-                } else {
-                    single_text = Some(text);
-                }
-            }
-            Some("image-ref") => {
-                let path = block
-                    .get("path")
-                    .and_then(serde_json::Value::as_str)
-                    .filter(|value| !value.is_empty())
-                    .or_else(|| {
-                        block
-                            .get("url")
-                            .and_then(serde_json::Value::as_str)
-                            .filter(|value| !value.is_empty())
-                    });
-                if let Some(path) = path {
-                    image_paths.push(path.to_string());
-                }
-            }
-            _ => {}
-        }
-    }
-    let raw_text: &str = joined_text
-        .as_deref()
-        .or(single_text)
-        .unwrap_or_default();
-    let text = if let Some(envelope) = parse_command_envelope(raw_text) {
-        format!("{} {}", envelope.name, envelope.args)
-    } else if let Some(command) = crate::transcript::local_command::shell_command_input(raw_text) {
-        format!("!{command}")
-    } else {
-        without_notes(raw_text)
-    };
-    Some(content_key(&text, &image_paths))
-}
-
 fn user_message_content_key(message: &ChatMessage) -> String {
     let envelope = parse_command_envelope(&block_text(message, "\n"));
     let text = match &envelope {

@@ -740,7 +740,6 @@ fn composer_image_references(markdown: &str) -> Vec<(usize, usize)> {
 struct Edit {
     start: usize,
     end: usize,
-    priority: u8,
     text: String,
 }
 
@@ -752,7 +751,6 @@ fn collect_edits(
     markdown: &str,
     image_references: &[(usize, usize)],
     edits: &mut Vec<Edit>,
-    unwrapped_run_link: &mut bool,
 ) {
     for node in nodes {
         if let Node::Link(link) = node {
@@ -769,11 +767,9 @@ fn collect_edits(
                         }
                         _ => String::new(),
                     };
-                    *unwrapped_run_link = true;
                     edits.push(Edit {
                         start: position.start.offset,
                         end: position.end.offset,
-                        priority: 0,
                         text,
                     });
                 }
@@ -786,7 +782,6 @@ fn collect_edits(
                     edits.push(Edit {
                         start: position.start.offset,
                         end: position.end.offset,
-                        priority: 0,
                         text: String::new(),
                     });
                 }
@@ -817,7 +812,6 @@ fn collect_edits(
                     edits.push(Edit {
                         start,
                         end,
-                        priority: 0,
                         text: format!("[{}]({href})", &markdown[start..end]),
                     });
                 }
@@ -833,7 +827,6 @@ fn collect_edits(
             edits.push(Edit {
                 start,
                 end,
-                priority: 0,
                 text: file_link(&target, &target),
             });
             continue;
@@ -862,7 +855,6 @@ fn collect_edits(
                 markdown,
                 image_references,
                 edits,
-                unwrapped_run_link,
             );
             continue;
         }
@@ -895,7 +887,6 @@ fn collect_edits(
             edits.push(Edit {
                 start: from,
                 end: to,
-                priority: 0,
                 text: file_link(&found.path, &found.path),
             });
         }
@@ -930,34 +921,6 @@ fn has_run_link_evidence(markdown: &str) -> bool {
         || markdown.contains("&#")
 }
 
-/// Applies non-overlapping source edits in a single O(L) forward pass.
-fn apply_edits(markdown: &str, mut edits: Vec<Edit>) -> String {
-    if edits.is_empty() {
-        return markdown.to_string();
-    }
-    edits.sort_by_key(|edit| (edit.start, edit.priority));
-    let extra: usize = edits
-        .iter()
-        .map(|edit| {
-            edit.text
-                .len()
-                .saturating_sub(edit.end.saturating_sub(edit.start))
-        })
-        .sum();
-    let mut out = String::with_capacity(markdown.len() + extra);
-    let mut copied = 0usize;
-    for edit in edits {
-        if edit.start < copied || edit.end > markdown.len() || edit.start > edit.end {
-            continue;
-        }
-        out.push_str(&markdown[copied..edit.start]);
-        out.push_str(&edit.text);
-        copied = edit.end;
-    }
-    out.push_str(&markdown[copied..]);
-    out
-}
-
 /// Turns the file references written into a message into real Markdown links, which is what the
 /// native renderer draws reference pills from.
 ///
@@ -980,7 +943,6 @@ fn link_file_references(
         Vec::new()
     };
     let mut edits: Vec<Edit> = Vec::new();
-    let mut unwrapped_run_link = false;
     let children = tree.children().map(Vec::as_slice).unwrap_or_default();
     collect_edits(
         children,
@@ -990,102 +952,22 @@ fn link_file_references(
         markdown,
         &image_references,
         &mut edits,
-        &mut unwrapped_run_link,
     );
-    apply_edits(markdown, edits)
-}
-
-/// Marks `#123` issue references and `#ff8800` hex colours in a single Markdown parse.
-fn mark_issues_and_colors(markdown: &str) -> String {
-    let issues_wanted = crate::transcript::issue_links::has_bare_issue_evidence(markdown);
-    let colors_wanted = crate::transcript::hex_colors::has_color_evidence(markdown);
-    if !issues_wanted && !colors_wanted {
-        return markdown.to_string();
-    }
-    let Ok(tree) = markdown::to_mdast(markdown, &ParseOptions::default()) else {
-        return markdown.to_string();
-    };
-    let mut raw_edits = Vec::new();
-    if issues_wanted {
-        crate::transcript::issue_links::mark_issue_edits_on_tree(&tree, markdown, &mut raw_edits);
-    }
-    if colors_wanted {
-        crate::transcript::hex_colors::color_edits(markdown, &tree, &mut raw_edits);
-    }
-    if raw_edits.is_empty() {
-        return markdown.to_string();
-    }
-    let edits = raw_edits
-        .into_iter()
-        .map(|(range, text)| Edit {
-            start: range.start,
-            end: range.end,
-            priority: 1,
-            text,
-        })
-        .collect();
-    apply_edits(markdown, edits)
-}
-
-/// Fuses file-reference linking, `#123` issue marking, and `#ff8800` hex-colour marking into a
-/// single `ParseOptions::default()` Markdown parse.
-fn link_files_issues_and_colors(
-    markdown: &str,
-    paths_wanted: bool,
-    bare_paths: bool,
-    mentions: &[String],
-    commands: bool,
-    issues_wanted: bool,
-    colors_wanted: bool,
-) -> String {
-    let Ok(tree) = markdown::to_mdast(markdown, &ParseOptions::default()) else {
-        return markdown.to_string();
-    };
-    let mut edits: Vec<Edit> = Vec::new();
-    let mut unwrapped_run_link = false;
-    if paths_wanted {
-        let image_references = if bare_paths {
-            composer_image_references(markdown)
-        } else {
-            Vec::new()
-        };
-        let children = tree.children().map(Vec::as_slice).unwrap_or_default();
-        collect_edits(
-            children,
-            bare_paths,
-            mentions,
-            commands,
-            markdown,
-            &image_references,
-            &mut edits,
-            &mut unwrapped_run_link,
+    // Applied from the back so an earlier edit's offsets stay valid.
+    edits.sort_by_key(|edit| std::cmp::Reverse(edit.start));
+    let mut result = markdown.to_string();
+    for edit in edits {
+        if edit.start > result.len() || edit.end > result.len() {
+            continue;
+        }
+        result = format!(
+            "{}{}{}",
+            &result[..edit.start],
+            edit.text,
+            &result[edit.end..]
         );
     }
-    if !unwrapped_run_link && (issues_wanted || colors_wanted) {
-        let mut raw_edits = Vec::new();
-        if issues_wanted {
-            crate::transcript::issue_links::mark_issue_edits_on_tree(
-                &tree,
-                markdown,
-                &mut raw_edits,
-            );
-        }
-        if colors_wanted {
-            crate::transcript::hex_colors::color_edits(markdown, &tree, &mut raw_edits);
-        }
-        edits.extend(raw_edits.into_iter().map(|(range, text)| Edit {
-            start: range.start,
-            end: range.end,
-            priority: 1,
-            text,
-        }));
-    }
-    let linked = apply_edits(markdown, edits);
-    if unwrapped_run_link && (issues_wanted || colors_wanted) {
-        mark_issues_and_colors(&linked)
-    } else {
-        linked
-    }
+    result
 }
 
 /// A single-line backtick span holding a command the chat offers to run (`run_command.rs`).
@@ -1309,44 +1191,6 @@ fn literal_windows_prose_paths(markdown: &str) -> String {
     out
 }
 
-/// Fast check for whether `markdown` has any `[$name` link label or bare `$skill-name` /
-/// `$plugin:skill` token that [`literal_skill_dollars`] could escape, keeping ordinary `$5`,
-/// `$HOME`, and `$x^2$` out of `markdown::to_mdast`.
-fn has_skill_dollar_evidence(markdown: &str) -> bool {
-    let bytes = markdown.as_bytes();
-    let mut cursor = 0;
-    while let Some(offset) = markdown[cursor..].find('$') {
-        let at = cursor + offset;
-        cursor = at + 1;
-        let Some(name_end) = skill_name_end(bytes, at + 1) else {
-            continue;
-        };
-        if at > 0 && bytes[at - 1] == b'[' {
-            return true;
-        }
-        let starts_word = at == 0
-            || bytes[at - 1].is_ascii_whitespace()
-            || matches!(bytes[at - 1], b'(' | b'"' | b'\'');
-        if !starts_word {
-            continue;
-        }
-        let skill_like = bytes[at + 1..name_end]
-            .iter()
-            .any(|byte| matches!(byte, b'-' | b':'));
-        let ends_token = bytes.get(name_end).is_none_or(|byte| {
-            byte.is_ascii_whitespace()
-                || matches!(
-                    byte,
-                    b',' | b';' | b'.' | b'!' | b'?' | b')' | b'"' | b'\''
-                )
-        });
-        if skill_like && ends_token {
-            return true;
-        }
-    }
-    false
-}
-
 /// CDXC:SessionChat 2026-11-08 WHY:
 /// The GPUI Markdown view reads `$…$` as inline maths, so a Codex message holding two skill pills
 /// (`use [$release-notes](…/SKILL.md) and [$review-pr](…/SKILL.md)`) drew everything between the two
@@ -1355,9 +1199,6 @@ fn has_skill_dollar_evidence(markdown: &str) -> bool {
 /// here so it can never start maths; code, `$5` and real formulas such as `$x^2$` are untouched.
 /// SEE-ALSO: composer/skill_invocation.rs (the `[$name](…)` link Codex receives).
 fn literal_skill_dollars(markdown: &str) -> String {
-    if !has_skill_dollar_evidence(markdown) {
-        return markdown.to_string();
-    }
     let Ok(tree) = markdown::to_mdast(markdown, &ParseOptions::gfm()) else {
         return markdown.to_string();
     };
@@ -1667,65 +1508,44 @@ pub fn native_markdown_with_mentions(
         || markdown.contains('|')
         || has_image_evidence(markdown)
         || (!bare_paths && markdown.contains(crate::transcript::inline_answers::ANSWER_SCHEME));
-    // A `#123` in prose becomes its issue link (`issue_links.rs`) and a `#ff8800` hex colour gets
-    // its swatch mark (`hex_colors.rs`), after the file references (whose links they leave alone)
-    // and before the block marks (whose JSON they must not touch).
-    let issues_wanted = crate::transcript::issue_links::has_bare_issue_evidence(markdown);
-    let colors_wanted = crate::transcript::hex_colors::has_color_evidence(markdown);
+    // A `#123` in prose becomes its issue link (`issue_links.rs`), after the file references
+    // (whose links it then leaves alone) and before the block marks (whose JSON it must not touch).
+    let issues_wanted = markdown.contains('#');
     if !paths_wanted
         && !blocks_wanted
         && !windows_links_wanted
         && !windows_paths_wanted
         && !issues_wanted
-        && !colors_wanted
     {
         return markdown.to_string();
     }
-    let linked = if !windows_paths_wanted {
-        let linked = if paths_wanted || issues_wanted || colors_wanted {
-            link_files_issues_and_colors(
-                markdown,
-                paths_wanted,
-                bare_wanted,
-                mentions,
-                commands_wanted,
-                issues_wanted,
-                colors_wanted,
-            )
-        } else {
-            markdown.to_string()
-        };
-        // After the inline-code references become links, so theirs keep their backslashes too.
-        if windows_links_wanted
-            || (paths_wanted
-                && linked.contains("](")
-                && (linked.contains(":\\") || linked.contains(":/") || linked.contains("\\\\")))
-        {
-            literal_windows_link_destinations(&linked)
-        } else {
-            linked
-        }
+    let linked = if paths_wanted {
+        link_file_references(markdown, bare_wanted, mentions, commands_wanted)
     } else {
-        let linked = if paths_wanted {
-            link_file_references(markdown, bare_wanted, mentions, commands_wanted)
-        } else {
-            markdown.to_string()
-        };
-        let linked = if windows_links_wanted
-            || (paths_wanted
-                && linked.contains("](")
-                && (linked.contains(":\\") || linked.contains(":/") || linked.contains("\\\\")))
-        {
-            literal_windows_link_destinations(&linked)
-        } else {
-            linked
-        };
-        let linked = literal_windows_prose_paths(&linked);
-        if issues_wanted || colors_wanted {
-            mark_issues_and_colors(&linked)
-        } else {
-            linked
-        }
+        markdown.to_string()
+    };
+    // After the inline-code references become links, so theirs keep their backslashes too.
+    let linked = if windows_links_wanted || paths_wanted {
+        literal_windows_link_destinations(&linked)
+    } else {
+        linked
+    };
+    let linked = if windows_paths_wanted {
+        literal_windows_prose_paths(&linked)
+    } else {
+        linked
+    };
+    let linked = if issues_wanted {
+        crate::transcript::issue_links::mark_issue_references(&linked).into_owned()
+    } else {
+        linked
+    };
+    // A hex colour in prose, or a code span that names one, carries its swatch's mark
+    // (`hex_colors.rs`); after the issue links, which it leaves alone, and before the block marks.
+    let linked = if issues_wanted {
+        crate::transcript::hex_colors::mark_hex_colors(&linked).into_owned()
+    } else {
+        linked
     };
     if blocks_wanted {
         mark_blocks(&linked, !bare_paths)

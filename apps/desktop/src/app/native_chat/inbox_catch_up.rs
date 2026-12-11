@@ -141,10 +141,8 @@ impl NativeChatView {
     pub(super) fn sync_inbox_catch_up(&mut self, cx: &mut Context<Self>) {
         let value = self.inbox_catch_up().clone();
         let phase = text(&value, "phase");
-        if !value.is_object() {
+        if Self::catch_up_page_url(&value).is_empty() {
             self.drop_catch_up_page(cx);
-        } else if Self::catch_up_page_url(&value).is_empty() {
-            self.hide_catch_up_page(cx);
         }
         if phase != "end" {
             self.board.catch_up_closing = false;
@@ -367,7 +365,7 @@ impl NativeChatView {
         let phase = text(&value, "phase");
         let page_url = Self::catch_up_page_url(&value);
         if page_url.is_empty() {
-            self.hide_catch_up_page(cx);
+            self.drop_catch_up_page(cx);
         }
         let window = self.drawn_window_size;
         let (window_width, window_height) = if window.width > px(0.0) {

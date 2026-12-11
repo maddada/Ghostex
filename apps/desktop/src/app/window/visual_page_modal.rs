@@ -905,10 +905,6 @@ impl GpuiVisualPageModalWindow {
                 dictation.cancel(cx);
             }
             self.flush_draft(cx);
-            self.pause_page_glass();
-            if let Some(surface) = &self.surface {
-                surface.update(cx, |surface, _| surface.set_visible(false));
-            }
             self.check_questions_left_soon(cx);
         } else {
             self.shown_at = Instant::now();
@@ -916,16 +912,10 @@ impl GpuiVisualPageModalWindow {
             // latest pick when it comes back.
             self.keep_open = keep_open();
             if let Some(surface) = &self.surface {
-                let show_surface = !view_waits_for_load() || self.loaded || self.html_ready;
                 surface.update(cx, |surface, _| {
-                    if show_surface {
-                        surface.set_visible(true);
-                    }
-                    surface.execute_app_owned_script(REFRESH_DRAFT);
+                    surface.execute_app_owned_script(REFRESH_DRAFT)
                 });
             }
-            self.watch_page_source(cx);
-            self.resume_pending_draft_watch(cx);
         }
     }
 

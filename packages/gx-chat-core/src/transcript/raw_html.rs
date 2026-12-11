@@ -130,28 +130,10 @@ fn code_span_end(html: &str, at: usize, run: usize) -> Option<usize> {
     }
 }
 
-/// Whether `markdown` contains a `<` that could open a CommonMark HTML tag, comment, declaration,
-/// processing instruction or CDATA section. Plain comparisons like `a < b` or `x <= 10` never can.
-fn has_raw_html_evidence(markdown: &str) -> bool {
-    let bytes = markdown.as_bytes();
-    let mut at = 0;
-    while let Some(offset) = markdown[at..].find('<') {
-        let pos = at + offset;
-        if bytes
-            .get(pos + 1)
-            .is_some_and(|&next| next.is_ascii_alphabetic() || matches!(next, b'/' | b'!' | b'?'))
-        {
-            return true;
-        }
-        at = pos + 1;
-    }
-    false
-}
-
 /// `markdown` with every raw HTML node that is not plain formatting turned into literal text.
 /// Code spans and fences are untouched because their `<` never parses as HTML. Idempotent.
 pub fn escape_raw_html(markdown: &str) -> String {
-    if !has_raw_html_evidence(markdown) {
+    if !markdown.contains('<') {
         return markdown.to_string();
     }
     let Ok(tree) = markdown::to_mdast(markdown, &parse_options()) else {

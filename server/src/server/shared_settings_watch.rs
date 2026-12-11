@@ -5,32 +5,13 @@
 //! The web page drew every setting at its default, and a change in Settings (Tool call cards, the chat and terminal widths) never reached it, because gxserver had no settings read and the page only had its `?settings=` test link. The desktop needs neither: it reads the file itself and re-checks it every second (shared_settings/service.rs). The settings file has several writers (the app, `ghostex settings` through the app, gxserver on a headless computer, Settings sync, a person's editor), so gxserver checks the file's size and time every second (and reads it every 30 seconds anyway, for a file replaced with the same size and time) and sends a frame with no content when what it holds changed; the page then reads it here. A refused read is not "nothing configured": it changes nothing, is retried at the next check, and answers this route with an error, so a client keeps the settings it has. The frame carries no settings, so nothing in them goes to a client that cannot read them through this route.
 //! SEE-ALSO: apps/gpui-web/src/app/gx_store/shared_settings_sync.rs (the page's reader), apps/gpui-web/src/shared_settings.rs.
 
-use std::sync::OnceLock;
 use std::time::SystemTime;
-
-use tokio::sync::watch;
 
 use super::*;
 use crate::security::Principal;
 
 pub(crate) const READ_SHARED_SETTINGS_ENDPOINT: &str = "/api/readSharedSettings";
 const SHARED_SETTINGS_CHANGED_EVENT_TYPE: &str = "sharedSettingsChanged";
-
-fn settings_change_channel() -> &'static watch::Sender<u64> {
-    static CHANNEL: OnceLock<watch::Sender<u64>> = OnceLock::new();
-    CHANNEL.get_or_init(|| watch::channel(0).0)
-}
-
-/// Subscribes to shared-settings file changes noticed by `shared_settings_watch`, so settings
-/// followers (`sidebar_spaces_switch`, `workspaces_switch`, `computer_startup`, `session_auto_sleep`)
-/// wake only when the file actually changes instead of polling on separate 5 s timers.
-pub(crate) fn subscribe_shared_settings_changes() -> watch::Receiver<u64> {
-    settings_change_channel().subscribe()
-}
-
-fn notify_shared_settings_changed() {
-    settings_change_channel().send_modify(|gen| *gen = gen.wrapping_add(1));
-}
 
 /// How often the settings file's size and time are compared.
 const SETTINGS_FILE_CHECK: Duration = Duration::from_secs(1);
@@ -168,7 +149,6 @@ pub(crate) fn start_shared_settings_watch(state: Arc<AppState>) {
                 // Remote screen's switches: the shared-screen bar and the Open screen entries
                 // follow them, and turning it off stops sharing (remote_screen/watch.rs).
                 crate::remote_screen::note_settings_changed(&state);
-                notify_shared_settings_changed();
             }
         }
     });

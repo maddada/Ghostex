@@ -130,11 +130,6 @@ impl NativeChatView {
         )
     }
 
-    /// Hides the frame while Catch up shows a non-page card.
-    pub(super) fn hide_catch_up_page(&mut self, cx: &mut Context<Self>) {
-        self.drop_catch_up_page(cx);
-    }
-
     /// Takes the frame down (the card moved on, closed, or the pane hid).
     pub(super) fn drop_catch_up_page(&mut self, _cx: &mut Context<Self>) {
         if !std::mem::take(&mut self.board.catch_up_page).url.is_empty() {

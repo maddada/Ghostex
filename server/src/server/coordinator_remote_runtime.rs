@@ -345,24 +345,8 @@ pub(super) struct PendingRemoteReport {
     marker: Option<i64>,
 }
 
-struct ComputerPollGuard {
-    in_flight: Arc<Mutex<HashSet<String>>>,
-    server_id: String,
-}
-
-impl Drop for ComputerPollGuard {
-    fn drop(&mut self) {
-        let mut guard = self
-            .in_flight
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        guard.remove(&self.server_id);
-    }
-}
-
 pub(crate) fn start_coordinator_remote_runtime(state: Arc<AppState>) {
     let memory = Arc::new(Mutex::new(RemoteSupervisorMemory::default()));
-    let polling_computers: Arc<Mutex<HashSet<String>>> = Arc::new(Mutex::new(HashSet::new()));
     let mut shutdown = state.shutdown_tx.subscribe();
     tokio::spawn(async move {
         let mut clock = crate::ticks::steady_interval(TICK);
@@ -371,46 +355,13 @@ pub(crate) fn start_coordinator_remote_runtime(state: Arc<AppState>) {
                 _ = shutdown.recv() => break,
                 _ = clock.tick() => {}
             }
-            let listing_state = state.clone();
-            let by_computer =
-                tokio::task::spawn_blocking(move || open_remote_threads_by_computer(&listing_state))
-                    .await
-                    .unwrap_or_default();
-            for (server_id, threads) in by_computer {
-                let admitted = {
-                    let mut in_flight = polling_computers
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner());
-                    in_flight.insert(server_id.clone())
-                };
-                if !admitted {
-                    continue;
-                }
-                let poll_guard = ComputerPollGuard {
-                    in_flight: polling_computers.clone(),
-                    server_id: server_id.clone(),
-                };
-                let task_state = state.clone();
-                let task_memory = memory.clone();
-                tokio::spawn(async move {
-                    let _guard = poll_guard;
-                    let ticking_state = task_state.clone();
-                    let ticking_memory = task_memory.clone();
-                    let reports = tokio::task::spawn_blocking(move || {
-                        tick_computer(
-                            &ticking_state,
-                            &ticking_memory,
-                            &server_id,
-                            threads,
-                            now_ms(),
-                        )
-                    })
-                    .await
-                    .unwrap_or_default();
-                    for report in reports {
-                        tokio::spawn(deliver(task_state.clone(), task_memory.clone(), report));
-                    }
-                });
+            let ticking = state.clone();
+            let ticking_memory = memory.clone();
+            let reports = tokio::task::spawn_blocking(move || tick(&ticking, &ticking_memory))
+                .await
+                .unwrap_or_default();
+            for report in reports {
+                tokio::spawn(deliver(state.clone(), memory.clone(), report));
             }
         }
     });
@@ -534,7 +485,6 @@ fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
 
-#[cfg(test)]
 pub(super) fn tick(
     state: &AppState,
     memory: &Mutex<RemoteSupervisorMemory>,
@@ -542,261 +492,220 @@ pub(super) fn tick(
     tick_at(state, memory, now_ms())
 }
 
-fn open_remote_threads_by_computer(state: &AppState) -> BTreeMap<String, Vec<RemoteThreadRecord>> {
-    let Ok(db) = open_gxserver_database(&state.paths) else {
-        return BTreeMap::new();
-    };
-    let Ok(threads) = list_remote_threads(&db) else {
-        return BTreeMap::new();
-    };
-    let mut by_computer: BTreeMap<String, Vec<RemoteThreadRecord>> = BTreeMap::new();
-    for thread in threads {
-        if thread.resolved_at.is_some() {
-            continue;
-        }
-        if !super::coordinator_runtime::coordinator_is_open(state, &thread.coordinator_key()) {
-            continue;
-        }
-        by_computer
-            .entry(thread.server_id.clone())
-            .or_default()
-            .push(thread);
-    }
-    by_computer
-}
-
 /// One pass at `now` (ms): `tick`, with the clock a test can move.
-#[cfg(test)]
 pub(super) fn tick_at(
     state: &AppState,
     memory: &Mutex<RemoteSupervisorMemory>,
     now: i64,
 ) -> Vec<PendingRemoteReport> {
-    let by_computer = open_remote_threads_by_computer(state);
-    if by_computer.is_empty() {
-        return Vec::new();
-    }
-    if by_computer.len() == 1 {
-        let Some((server_id, threads)) = by_computer.into_iter().next() else {
-            return Vec::new();
-        };
-        return tick_computer(state, memory, &server_id, threads, now);
-    }
-    std::thread::scope(|scope| {
-        let handles: Vec<_> = by_computer
-            .into_iter()
-            .map(|(server_id, threads)| {
-                scope.spawn(move || tick_computer(state, memory, &server_id, threads, now))
-            })
-            .collect();
-        let mut reports = Vec::new();
-        for handle in handles {
-            if let Ok(computer_reports) = handle.join() {
-                reports.extend(computer_reports);
-            }
-        }
-        reports
-    })
-}
-
-/// Polls one remote computer's open threads without ever holding `memory` across network or DB I/O.
-fn tick_computer(
-    state: &AppState,
-    memory: &Mutex<RemoteSupervisorMemory>,
-    server_id: &str,
-    threads: Vec<RemoteThreadRecord>,
-    now: i64,
-) -> Vec<PendingRemoteReport> {
-    // A computer that is not connected (or whose Agent access is off) is skipped, not judged:
-    // its threads keep their state until it is back.
-    let computer =
-        crate::connected_computers::find(server_id).filter(|computer| computer.agent_access);
-    // Only this computer's threads (`onlySessions`, route_http/sessions.rs); an older gxserver
-    // sends its whole snapshot, which is searched the same way.
-    let only_sessions: Vec<Value> = threads
-        .iter()
-        .map(|thread| json!({ "projectId": thread.project_id, "sessionId": thread.session_id }))
-        .collect();
-    let snapshot = computer.as_ref().and_then(|computer| {
-        remote_rpc(
-            computer,
-            "/api/readPresentationSnapshot",
-            json!({ "onlySessions": only_sessions }),
-        )
-    });
     let Ok(db) = open_gxserver_database(&state.paths) else {
         return Vec::new();
     };
-    let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
-    let (Some(computer), Some(snapshot)) = (computer, snapshot) else {
-        for thread in &threads {
-            if record_remote_thread_progress(
-                &db,
-                &thread.key(),
-                thread.observed_working,
-                "unreachable",
-            )
-            .unwrap_or(false)
-            {
-                let (project_id, session_id) = thread.coordinator_key();
-                let _ = schedule_presentation_session_delta(
-                    state,
-                    &db,
-                    &repository,
-                    &project_id,
-                    &session_id,
-                );
-            }
-        }
+    let Ok(threads) = list_remote_threads(&db) else {
         return Vec::new();
     };
-    let sessions = snapshot
-        .pointer("/snapshot/sessions")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+    let open: Vec<RemoteThreadRecord> = threads
+        .into_iter()
+        .filter(|thread| thread.resolved_at.is_none())
+        .filter(|thread| {
+            super::coordinator_runtime::coordinator_is_open(state, &thread.coordinator_key())
+        })
+        .collect();
+    if open.is_empty() {
+        return Vec::new();
+    }
+    let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
+    let mut by_computer: BTreeMap<String, Vec<RemoteThreadRecord>> = BTreeMap::new();
+    for thread in open {
+        by_computer
+            .entry(thread.server_id.clone())
+            .or_default()
+            .push(thread);
+    }
+    let Ok(mut guard) = memory.lock() else {
+        return Vec::new();
+    };
     let mut reports = Vec::new();
-    for thread in threads {
-        let key = thread.key();
-        // A report about it is still on its way (a busy coordinator takes it once idle): only
-        // its card is read meanwhile, so the card in the coordinator's chat stays current.
-        let delivering = memory
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .in_flight
-            .contains(&key);
-        let session = sessions
+    for (server_id, threads) in by_computer {
+        // A computer that is not connected (or whose Agent access is off) is skipped, not judged:
+        // its threads keep their state until it is back.
+        let computer =
+            crate::connected_computers::find(&server_id).filter(|computer| computer.agent_access);
+        // Only this computer's threads (`onlySessions`, route_http/sessions.rs); an older gxserver
+        // sends its whole snapshot, which is searched the same way.
+        let only_sessions: Vec<Value> = threads
             .iter()
-            .find(|session| {
-                session.get("projectId").and_then(Value::as_str) == Some(&thread.project_id)
-                    && session.get("sessionId").and_then(Value::as_str) == Some(&thread.session_id)
-            })
-            .cloned();
-        if let Some(title) = session
-            .as_ref()
-            .and_then(|session| session.get("title"))
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|title| !title.is_empty())
-        {
-            let _ = crate::coordinators::set_remote_thread_title(&db, &key, title);
-        }
-        let mut observation = observe_remote_session(session.as_ref());
-        // A row missing from the snapshot is closed only once its computer's session list
-        // says so (stopped, or gone); a snapshot can leave out a running session.
-        if session.is_none() {
+            .map(|thread| json!({ "projectId": thread.project_id, "sessionId": thread.session_id }))
+            .collect();
+        let snapshot = computer.as_ref().and_then(|computer| {
+            remote_rpc(
+                computer,
+                "/api/readPresentationSnapshot",
+                json!({ "onlySessions": only_sessions }),
+            )
+        });
+        let (Some(computer), Some(snapshot)) = (computer, snapshot) else {
+            for thread in &threads {
+                if record_remote_thread_progress(
+                    &db,
+                    &thread.key(),
+                    thread.observed_working,
+                    "unreachable",
+                )
+                .unwrap_or(false)
+                {
+                    let (project_id, session_id) = thread.coordinator_key();
+                    let _ = schedule_presentation_session_delta(
+                        state,
+                        &db,
+                        &repository,
+                        &project_id,
+                        &session_id,
+                    );
+                }
+            }
+            continue;
+        };
+        let sessions = snapshot
+            .pointer("/snapshot/sessions")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        for thread in threads {
+            let key = thread.key();
+            // A report about it is still on its way (a busy coordinator takes it once idle): only
+            // its card is read meanwhile, so the card in the coordinator's chat stays current.
+            let delivering = guard.in_flight.contains(&key);
+            let session = sessions
+                .iter()
+                .find(|session| {
+                    session.get("projectId").and_then(Value::as_str) == Some(&thread.project_id)
+                        && session.get("sessionId").and_then(Value::as_str)
+                            == Some(&thread.session_id)
+                })
+                .cloned();
+            if let Some(title) = session
+                .as_ref()
+                .and_then(|session| session.get("title"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|title| !title.is_empty())
+            {
+                let _ = crate::coordinators::set_remote_thread_title(&db, &key, title);
+            }
+            let mut observation = observe_remote_session(session.as_ref());
+            // A row missing from the snapshot is closed only once its computer's session list
+            // says so (stopped, or gone); a snapshot can leave out a running session.
+            if session.is_none() {
+                if delivering {
+                    continue;
+                }
+                observation = match confirm_missing_session(&computer, &thread) {
+                    Some(observation) => observation,
+                    None => continue,
+                };
+            }
+            // A working thread's output clock reads its chat and screen there; a turn its
+            // transcript ended and that was reported is finished until its rows move.
+            if !delivering && observation == RemoteObservation::Working {
+                let mut watch = guard
+                    .stalls
+                    .remove(&key)
+                    .unwrap_or_else(|| RemoteStallWatch::new(now));
+                // The reads go over the network: deliveries may take the lock meanwhile.
+                drop(guard);
+                check_remote_stall(&computer, &thread, &mut watch, now);
+                guard = memory.lock().unwrap_or_else(|error| error.into_inner());
+                if watch.finished() {
+                    observation = RemoteObservation::Idle;
+                }
+                guard.stalls.insert(key.clone(), watch);
+            } else if !delivering {
+                guard.stalls.remove(&key);
+            }
+            // The thread's card and wait as its own computer reads them (coordinators/
+            // remote_relay.rs): a thread that computer reads as waiting (a usage limit or a
+            // sign-in its hooks call idle) waits here too, and its card reaches the coordinator's
+            // chat. A computer that answers no read keeps today's "answer it there".
+            // A working agent that asks only on its screen (and Antigravity) is read too, as the
+            // coordinator's own pass probes such a thread here (coordinator_runtime.rs
+            // `refresh_thread_screen_waits`).
+            let agent = session
+                .as_ref()
+                .and_then(|session| session.get("agentId"))
+                .and_then(Value::as_str);
+            let asks_on_screen = observation == RemoteObservation::Working
+                && (crate::session_chat_options::session_chat_questions_only_on_screen(agent)
+                    || agent == Some("antigravity"));
+            if (asks_on_screen
+                || matches!(
+                    observation,
+                    RemoteObservation::Waiting | RemoteObservation::Idle
+                ))
+                && !crate::coordinators::remote_relay_paused(&key)
+                && crate::coordinators::remote_read_due(
+                    &key,
+                    observation == RemoteObservation::Idle,
+                )
+            {
+                let (coordinator_project, coordinator_session) = thread.coordinator_key();
+                // The read goes over the network: deliveries may take the lock meanwhile.
+                drop(guard);
+                let read = remote_rpc(
+                    &computer,
+                    crate::coordinators::READ_REMOTE_THREAD_WAIT_ENDPOINT,
+                    json!({
+                        "projectId": thread.project_id,
+                        "sessionId": thread.session_id,
+                        "coordinatorProjectId": coordinator_project,
+                        "coordinatorSessionId": coordinator_session,
+                    }),
+                );
+                guard = memory.lock().unwrap_or_else(|error| error.into_inner());
+                if read
+                    .clone()
+                    .or_else(|| crate::coordinators::remote_thread_read(&key))
+                    .is_some_and(|read| read["state"] == "waiting")
+                {
+                    observation = RemoteObservation::Waiting;
+                }
+                match read {
+                    Some(read) => crate::coordinators::note_remote_thread_read(&key, Some(read)),
+                    // A failed read keeps the card it last showed (remote_relay.rs `HOLD_MS`); one
+                    // that never answered is an older computer.
+                    None if crate::coordinators::hold_remote_thread_read(&key) => {}
+                    None => crate::coordinators::pause_remote_relay(&key),
+                }
+            } else if !asks_on_screen
+                && !matches!(
+                    observation,
+                    RemoteObservation::Waiting | RemoteObservation::Idle
+                )
+            {
+                crate::coordinators::note_remote_thread_read(&key, None);
+            }
             if delivering {
                 continue;
             }
-            observation = match confirm_missing_session(&computer, &thread) {
-                Some(observation) => observation,
-                None => continue,
-            };
-        }
-        // A working thread's output clock reads its chat and screen there; a turn its
-        // transcript ended and that was reported is finished until its rows move.
-        if !delivering && observation == RemoteObservation::Working {
-            let mut watch = memory
-                .lock()
-                .unwrap_or_else(|error| error.into_inner())
-                .stalls
-                .remove(&key)
-                .unwrap_or_else(|| RemoteStallWatch::new(now));
-            check_remote_stall(&computer, &thread, &mut watch, now);
-            if watch.finished() {
-                observation = RemoteObservation::Idle;
+            let marker = session.as_ref().and_then(activity_marker_ms);
+            // A thread linked as it was (or reported before 0053) has no time of the other
+            // computer's yet: this pass sets one, from that computer's own clock.
+            if let (None, Some(_), Some(marker)) = (
+                thread.checked_activity_ms,
+                thread.reported_at.as_ref(),
+                marker,
+            ) {
+                let _ = crate::coordinators::record_remote_thread_checked(&db, &key, marker);
             }
-            memory
-                .lock()
-                .unwrap_or_else(|error| error.into_inner())
-                .stalls
-                .insert(key.clone(), watch);
-        } else if !delivering {
-            memory
-                .lock()
-                .unwrap_or_else(|error| error.into_inner())
-                .stalls
-                .remove(&key);
-        }
-        // The thread's card and wait as its own computer reads them (coordinators/
-        // remote_relay.rs): a thread that computer reads as waiting (a usage limit or a
-        // sign-in its hooks call idle) waits here too, and its card reaches the coordinator's
-        // chat. A computer that answers no read keeps today's "answer it there".
-        // A working agent that asks only on its screen (and Antigravity) is read too, as the
-        // coordinator's own pass probes such a thread here (coordinator_runtime.rs
-        // `refresh_thread_screen_waits`).
-        let agent = session
-            .as_ref()
-            .and_then(|session| session.get("agentId"))
-            .and_then(Value::as_str);
-        let asks_on_screen = observation == RemoteObservation::Working
-            && (crate::session_chat_options::session_chat_questions_only_on_screen(agent)
-                || agent == Some("antigravity"));
-        if (asks_on_screen
-            || matches!(
-                observation,
-                RemoteObservation::Waiting | RemoteObservation::Idle
-            ))
-            && !crate::coordinators::remote_relay_paused(&key)
-            && crate::coordinators::remote_read_due(&key, observation == RemoteObservation::Idle)
-        {
-            let (coordinator_project, coordinator_session) = thread.coordinator_key();
-            let read = remote_rpc(
-                &computer,
-                crate::coordinators::READ_REMOTE_THREAD_WAIT_ENDPOINT,
-                json!({
-                    "projectId": thread.project_id,
-                    "sessionId": thread.session_id,
-                    "coordinatorProjectId": coordinator_project,
-                    "coordinatorSessionId": coordinator_session,
-                }),
+            crate::coordinators::note_remote_thread_wait(
+                &key,
+                session
+                    .as_ref()
+                    .filter(|_| observation == RemoteObservation::Waiting)
+                    .and_then(remote_wait_kind),
             );
-            if read
-                .clone()
-                .or_else(|| crate::coordinators::remote_thread_read(&key))
-                .is_some_and(|read| read["state"] == "waiting")
-            {
-                observation = RemoteObservation::Waiting;
-            }
-            match read {
-                Some(read) => crate::coordinators::note_remote_thread_read(&key, Some(read)),
-                // A failed read keeps the card it last showed (remote_relay.rs `HOLD_MS`); one
-                // that never answered is an older computer.
-                None if crate::coordinators::hold_remote_thread_read(&key) => {}
-                None => crate::coordinators::pause_remote_relay(&key),
-            }
-        } else if !asks_on_screen
-            && !matches!(
-                observation,
-                RemoteObservation::Waiting | RemoteObservation::Idle
-            )
-        {
-            crate::coordinators::note_remote_thread_read(&key, None);
-        }
-        if delivering {
-            continue;
-        }
-        let marker = session.as_ref().and_then(activity_marker_ms);
-        // A thread linked as it was (or reported before 0053) has no time of the other
-        // computer's yet: this pass sets one, from that computer's own clock.
-        if let (None, Some(_), Some(marker)) = (
-            thread.checked_activity_ms,
-            thread.reported_at.as_ref(),
-            marker,
-        ) {
-            let _ = crate::coordinators::record_remote_thread_checked(&db, &key, marker);
-        }
-        crate::coordinators::note_remote_thread_wait(
-            &key,
-            session
-                .as_ref()
-                .filter(|_| observation == RemoteObservation::Waiting)
-                .and_then(remote_wait_kind),
-        );
-        let mut observed_working = thread.observed_working;
-        let report = {
-            let mut guard = memory.lock().unwrap_or_else(|error| error.into_inner());
-            match observation {
+            let mut observed_working = thread.observed_working;
+            let report = match observation {
                 RemoteObservation::Working => {
                     observed_working = true;
                     guard.not_working_since.remove(&key);
@@ -824,116 +733,108 @@ fn tick_computer(
                 }
                 RemoteObservation::Closed => Some(RemoteReport::Closed),
                 RemoteObservation::Idle | RemoteObservation::Sleeping => None,
-            }
-        };
-        let report = if matches!(report, Some(RemoteReport::Finished))
-            && session
-                .as_ref()
-                .is_some_and(|session| remote_session_agent(session) == Some("opencode"))
-        {
-            let still_running = remote_opencode_turn_running(&computer, &thread);
-            if still_running {
-                observed_working = true;
-                memory
-                    .lock()
-                    .unwrap_or_else(|error| error.into_inner())
-                    .not_working_since
-                    .remove(&key);
-                None
-            } else {
-                report
-            }
-        } else {
-            report
-        };
-        let should_check_queue = report.is_none() && observation == RemoteObservation::Idle && {
-            let mut guard = memory.lock().unwrap_or_else(|error| error.into_inner());
-            if guard
-                .queue_checked_at
-                .get(&key)
-                .is_none_or(|checked| now - checked >= REMOTE_UNDELIVERED_CHECK_EVERY_MS)
+            };
+            let report = if matches!(report, Some(RemoteReport::Finished))
+                && session
+                    .as_ref()
+                    .is_some_and(|session| remote_session_agent(session) == Some("opencode"))
             {
-                guard.queue_checked_at.insert(key.clone(), now);
-                true
-            } else {
-                false
-            }
-        };
-        let report = if should_check_queue {
-            let failed = remote_rpc(
-                &computer,
-                "/api/readSessionChatQueue",
-                json!({ "projectId": thread.project_id, "sessionId": thread.session_id }),
-            )
-            .map(|queue| {
-                let (project_id, session_id) = thread.coordinator_key();
-                remote_undelivered_messages(
-                    &queue,
-                    &crate::ids::create_global_session_ref(
-                        state.metadata.server_id.as_str(),
-                        &project_id,
-                        &session_id,
-                    ),
-                )
-            })
-            .unwrap_or_default();
-            let guard = memory.lock().unwrap_or_else(|error| error.into_inner());
-            let unreported: Vec<RemoteUndelivered> = failed
-                .into_iter()
-                .filter(|row| {
-                    !guard
-                        .undelivered_reported
-                        .contains(&(key.clone(), row.row_id.clone()))
-                })
-                .collect();
-            (!unreported.is_empty()).then_some(RemoteReport::Undelivered(unreported))
-        } else {
-            report
-        };
-        if record_remote_thread_progress(
-            &db,
-            &key,
-            observed_working,
-            observation.as_state(observed_working),
-        )
-        .unwrap_or(false)
-        {
-            let (project_id, session_id) = thread.coordinator_key();
-            let _ = schedule_presentation_session_delta(
-                state,
-                &db,
-                &repository,
-                &project_id,
-                &session_id,
-            );
-        }
-        if let Some(kind) = report {
-            let mut guard = memory.lock().unwrap_or_else(|error| error.into_inner());
-            if super::coordinator_compaction::is_holding_reports(&thread.coordinator_key()) {
-                match &kind {
-                    RemoteReport::Waiting => {}
-                    RemoteReport::Finished | RemoteReport::TurnEnded { .. } => {
-                        if guard.held_by_compaction.get(&key) == Some(&marker) {
-                            continue;
-                        }
-                    }
-                    _ => continue,
+                // The read goes over the network: deliveries may take the lock meanwhile.
+                drop(guard);
+                let still_running = remote_opencode_turn_running(&computer, &thread);
+                guard = memory.lock().unwrap_or_else(|error| error.into_inner());
+                if still_running {
+                    observed_working = true;
+                    guard.not_working_since.remove(&key);
+                    None
+                } else {
+                    report
                 }
             } else {
-                guard.held_by_compaction.remove(&key);
+                report
+            };
+            let report = match report {
+                None if observation == RemoteObservation::Idle
+                    && guard.queue_checked_at.get(&key).is_none_or(|checked| {
+                        now - checked >= REMOTE_UNDELIVERED_CHECK_EVERY_MS
+                    }) =>
+                {
+                    guard.queue_checked_at.insert(key.clone(), now);
+                    // The read goes over the network: deliveries may take the lock meanwhile.
+                    drop(guard);
+                    let failed = remote_rpc(
+                        &computer,
+                        "/api/readSessionChatQueue",
+                        json!({ "projectId": thread.project_id, "sessionId": thread.session_id }),
+                    )
+                    .map(|queue| {
+                        let (project_id, session_id) = thread.coordinator_key();
+                        remote_undelivered_messages(
+                            &queue,
+                            &crate::ids::create_global_session_ref(
+                                state.metadata.server_id.as_str(),
+                                &project_id,
+                                &session_id,
+                            ),
+                        )
+                    })
+                    .unwrap_or_default();
+                    guard = memory.lock().unwrap_or_else(|error| error.into_inner());
+                    let unreported: Vec<RemoteUndelivered> = failed
+                        .into_iter()
+                        .filter(|row| {
+                            !guard
+                                .undelivered_reported
+                                .contains(&(key.clone(), row.row_id.clone()))
+                        })
+                        .collect();
+                    (!unreported.is_empty()).then_some(RemoteReport::Undelivered(unreported))
+                }
+                report => report,
+            };
+            if record_remote_thread_progress(
+                &db,
+                &key,
+                observed_working,
+                observation.as_state(observed_working),
+            )
+            .unwrap_or(false)
+            {
+                let (project_id, session_id) = thread.coordinator_key();
+                let _ = schedule_presentation_session_delta(
+                    state,
+                    &db,
+                    &repository,
+                    &project_id,
+                    &session_id,
+                );
             }
-            guard.in_flight.insert(key.clone());
-            guard.not_working_since.remove(&key);
-            drop(guard);
-            let mut thread = thread;
-            thread.observed_working = observed_working;
-            reports.push(PendingRemoteReport {
-                thread,
-                computer: computer.clone(),
-                session,
-                kind,
-                marker,
-            });
+            if let Some(kind) = report {
+                if super::coordinator_compaction::is_holding_reports(&thread.coordinator_key()) {
+                    match &kind {
+                        RemoteReport::Waiting => {}
+                        RemoteReport::Finished | RemoteReport::TurnEnded { .. } => {
+                            if guard.held_by_compaction.get(&key) == Some(&marker) {
+                                continue;
+                            }
+                        }
+                        _ => continue,
+                    }
+                } else {
+                    guard.held_by_compaction.remove(&key);
+                }
+                guard.in_flight.insert(key.clone());
+                guard.not_working_since.remove(&key);
+                let mut thread = thread;
+                thread.observed_working = observed_working;
+                reports.push(PendingRemoteReport {
+                    thread,
+                    computer: computer.clone(),
+                    session,
+                    kind,
+                    marker,
+                });
+            }
         }
     }
     reports

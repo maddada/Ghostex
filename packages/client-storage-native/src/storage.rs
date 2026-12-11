@@ -14,10 +14,7 @@ impl Storage {
         }
         let database = Connection::open(path)?;
         database.busy_timeout(std::time::Duration::from_secs(5))?;
-        // Match state.db (server/src/storage/setup.rs): in WAL mode synchronous=NORMAL drops
-        // per-commit fsync and syncs at checkpoints instead; an app crash loses no committed rows
-        // and cannot corrupt the database.
-        database.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;
+        database.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
             CREATE TABLE IF NOT EXISTS records (key TEXT PRIMARY KEY, store TEXT NOT NULL, value TEXT NOT NULL);
             CREATE INDEX IF NOT EXISTS records_by_store ON records(store);
             CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);

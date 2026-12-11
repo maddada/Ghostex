@@ -10,39 +10,21 @@
 
 use super::*;
 
-/// Retry delay only when publishing a noticed switch flip failed.
-const RETRY_DELAY: Duration = Duration::from_secs(5);
+/// How often the settings file is read.
+const SETTINGS_POLL: Duration = Duration::from_secs(5);
 
 pub(crate) fn start_sidebar_spaces_switch_watch(state: Arc<AppState>) {
     let mut shutdown = state.shutdown_tx.subscribe();
-    let mut settings_rx = super::subscribe_shared_settings_changes();
     tokio::spawn(async move {
         let mut published = crate::sidebar_spaces::read_sidebar_spaces_enabled(&state.paths);
-        let mut retry_needed = false;
+        let mut poll = crate::ticks::steady_interval(SETTINGS_POLL);
         loop {
-            if retry_needed {
-                tokio::select! {
-                    _ = shutdown.recv() => break,
-                    changed = settings_rx.changed() => {
-                        if changed.is_err() {
-                            break;
-                        }
-                    }
-                    _ = tokio::time::sleep(RETRY_DELAY) => {}
-                }
-            } else {
-                tokio::select! {
-                    _ = shutdown.recv() => break,
-                    changed = settings_rx.changed() => {
-                        if changed.is_err() {
-                            break;
-                        }
-                    }
-                }
+            tokio::select! {
+                _ = shutdown.recv() => break,
+                _ = poll.tick() => {}
             }
             let enabled = crate::sidebar_spaces::read_sidebar_spaces_enabled(&state.paths);
             if enabled == published {
-                retry_needed = false;
                 continue;
             }
             let publish_state = state.clone();
@@ -50,12 +32,9 @@ pub(crate) fn start_sidebar_spaces_switch_watch(state: Arc<AppState>) {
                 publish_sidebar_spaces_switch(&publish_state, enabled)
             })
             .await;
-            // A pass that could not publish tries again on the retry timer or next settings change.
+            // A pass that could not publish tries again on the next read.
             if matches!(sent, Ok(Ok(()))) {
                 published = enabled;
-                retry_needed = false;
-            } else {
-                retry_needed = true;
             }
         }
     });

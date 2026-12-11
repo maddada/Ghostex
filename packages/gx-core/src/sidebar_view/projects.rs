@@ -8,7 +8,7 @@
 //! packages/shared/gxserver-presentation-sidebar-projection.ts (deleted 2026-10-01)
 //! (`orderGxserverPresentationSidebarProjects`).
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 use ghostex_gx_protocol::PresentationProject;
 use serde_json::Value;
@@ -166,20 +166,25 @@ struct ParentCandidate<'a> {
     project_id: &'a str,
     name: Option<&'a str>,
     path: Option<&'a str>,
+    is_worktree: bool,
 }
 
 /// `resolveGpuiProjectWorktreeParentMetadata`: point the worktree at the project that really owns
 /// its parent path, when one is registered.
 fn resolve_worktree_parent(
     worktree: Option<WorktreeView>,
-    candidates_by_path: &HashMap<String, Vec<ParentCandidate<'_>>>,
+    candidates: &[ParentCandidate<'_>],
 ) -> Option<WorktreeView> {
     let worktree = worktree?;
     let parent_path = path_for_comparison(&worktree.parent_project_path);
-    let canonical = candidates_by_path.get(&parent_path).and_then(|bucket| {
-        bucket
-            .iter()
-            .find(|candidate| candidate.project_id != worktree.parent_project_id)
+    let canonical = candidates.iter().find(|candidate| {
+        if candidate.project_id == worktree.parent_project_id {
+            return false;
+        }
+        let Some(path) = candidate.path.filter(|path| !path.is_empty()) else {
+            return false;
+        };
+        path_for_comparison(path) == parent_path && !candidate.is_worktree
     });
     let Some(canonical) = canonical else {
         return Some(worktree);
@@ -225,50 +230,30 @@ pub(crate) fn build_project_meta(
         .map(|(index, project_id)| (project_id.as_str(), index))
         .collect();
     let domain_projects: Vec<(&String, &Value)> = machine.domain_projects.iter().collect();
-    let mut candidates_by_path: HashMap<String, Vec<ParentCandidate<'_>>> =
-        HashMap::with_capacity(loaded.projects().len() + domain_projects.len());
-    for project in loaded.projects() {
-        if string_field(project.worktree.as_ref(), "parentProjectId").is_some() {
-            continue;
-        }
-        let Some(path) = project.path.as_deref().filter(|path| !path.is_empty()) else {
-            continue;
-        };
-        candidates_by_path
-            .entry(path_for_comparison(path))
-            .or_default()
-            .push(ParentCandidate {
-                project_id: project.project_id.as_str(),
-                name: Some(project.title.as_str()),
-                path: Some(path),
-            });
-    }
-    for (project_id, project) in &domain_projects {
-        if string_field(project.get("worktree"), "parentProjectId").is_some() {
-            continue;
-        }
-        let Some(path) = project
-            .get("path")
-            .and_then(Value::as_str)
-            .filter(|path| !path.is_empty())
-        else {
-            continue;
-        };
-        candidates_by_path
-            .entry(path_for_comparison(path))
-            .or_default()
-            .push(ParentCandidate {
+    let mut candidates: Vec<ParentCandidate<'_>> = loaded
+        .projects()
+        .iter()
+        .map(|project| ParentCandidate {
+            project_id: project.project_id.as_str(),
+            name: Some(project.title.as_str()),
+            path: project.path.as_deref(),
+            is_worktree: string_field(project.worktree.as_ref(), "parentProjectId").is_some(),
+        })
+        .collect();
+    candidates.extend(
+        domain_projects
+            .iter()
+            .map(|(project_id, project)| ParentCandidate {
                 project_id: project_id.as_str(),
                 name: project.get("name").and_then(Value::as_str),
-                path: Some(path),
-            });
-    }
+                path: project.get("path").and_then(Value::as_str),
+                is_worktree: string_field(project.get("worktree"), "parentProjectId").is_some(),
+            }),
+    );
 
     for (project_id, project) in &domain_projects {
-        let worktree = resolve_worktree_parent(
-            normalize_worktree(project.get("worktree")),
-            &candidates_by_path,
-        );
+        let worktree =
+            resolve_worktree_parent(normalize_worktree(project.get("worktree")), &candidates);
         if boolean_field(Some(project), "isRecentProject") == Some(true) {
             meta.hidden_project_ids.insert((*project_id).clone());
         }
@@ -290,10 +275,8 @@ pub(crate) fn build_project_meta(
             meta.hidden_project_ids.insert(project.project_id.clone());
         }
         let index = order_index.get(project.project_id.as_str()).copied();
-        let worktree = resolve_worktree_parent(
-            normalize_worktree(project.worktree.as_ref()),
-            &candidates_by_path,
-        );
+        let worktree =
+            resolve_worktree_parent(normalize_worktree(project.worktree.as_ref()), &candidates);
         // CDXC:Bots 2026-09-26 WHY:
         // A bot is an ordinary gxserver project flagged in `launchSettings` (`isBot`, `botProfile`), so no schema migration and no `systemKind` value is needed.
         // The presentation row carries the profile (`botProfile`), which every client holds from its first frame.

@@ -15,30 +15,8 @@ impl Scanner {
     pub(super) fn scan_claude(&mut self) {
         self.load_claude_session_titles();
         let p = self.claude_path("history.jsonl");
-        let Ok(stat) = fs::metadata(&p) else {
-            return;
-        };
-        let stamp = super::file_cache::stat_stamp(&stat);
-        if let Some((size, mtime_ns)) = stamp {
-            if let Some(mut cached) = self.file_cache.get_records(&p, size, mtime_ns) {
-                for rec in &mut cached {
-                    if rec.title.is_empty() && !rec.session.is_empty() {
-                        if let Some(title) = self.claude_title_for_session(&rec.session) {
-                            rec.title = title;
-                        }
-                    }
-                }
-                self.records.extend(cached);
-                return;
-            }
-        }
         if let Some(data) = read_all(&p) {
-            let start = self.records.len();
             self.parse_claude_history(&data);
-            if let Some((size, mtime_ns)) = stamp {
-                self.file_cache
-                    .put_records(&p, size, mtime_ns, &self.records[start..]);
-            }
         }
     }
 
@@ -129,13 +107,8 @@ impl Scanner {
     pub fn parse_claude_history(&mut self, data: &[u8]) {
         let paste_cache = self.claude_path("paste-cache");
         for line in data.split(|&b| b == b'\n') {
-            if line.is_empty() {
-                continue;
-            }
-            let Ok(row) = serde_json::from_slice::<ClaudeHistoryLine>(line) else {
-                continue;
-            };
-            let Some(disp) = row.display.as_deref() else {
+            let Some(v) = parse_line(line) else { continue };
+            let Some(disp) = string_field(&v, "display") else {
                 continue;
             };
             if disp.is_empty() {
@@ -148,22 +121,20 @@ impl Scanner {
             Index the original prompt rather than the display-only marker so
             terms that occur inside a paste remain searchable.
             */
-            let disp = if let Some(pasted) = row.pasted_contents.as_ref() {
-                expand_claude_pasted_contents(pasted, disp, &paste_cache)
-            } else {
-                disp.to_string()
-            };
+            let disp = expand_claude_pasted_contents(&v, disp, &paste_cache);
             if has_unresolved_claude_paste(&disp) {
                 continue;
             }
             let Some(disp) = visible_user_prompt(&disp) else {
                 continue;
             };
-            let row_title = row.first_clean_title();
-            let project = row.project.unwrap_or_default();
-            let session = row.session_id.unwrap_or_default();
-            let ts = row.timestamp.map(|ms| ms / 1000).unwrap_or(0);
-            let title = row_title
+            let project = string_field(&v, "project").unwrap_or("").to_string();
+            let session = string_field(&v, "sessionId").unwrap_or("").to_string();
+            let ts = match field(&v, "timestamp").and_then(Value::as_i64) {
+                Some(ms) => ms / 1000,
+                None => 0,
+            };
+            let title = title_from_object(&v)
                 .or_else(|| self.claude_title_for_session(&session))
                 .unwrap_or_default();
             self.records.push(Record {
@@ -181,45 +152,8 @@ impl Scanner {
     }
 }
 
-#[derive(serde::Deserialize)]
-struct ClaudeHistoryLine {
-    display: Option<String>,
-    project: Option<String>,
-    #[serde(rename = "sessionId")]
-    session_id: Option<String>,
-    timestamp: Option<i64>,
-    #[serde(rename = "pastedContents")]
-    pasted_contents: Option<Value>,
-    thread_name: Option<String>,
-    #[serde(rename = "threadName")]
-    thread_name_camel: Option<String>,
-    title: Option<String>,
-    session_title: Option<String>,
-    #[serde(rename = "sessionTitle")]
-    session_title_camel: Option<String>,
-    name: Option<String>,
-}
-
-impl ClaudeHistoryLine {
-    fn first_clean_title(&self) -> Option<String> {
-        for candidate in [
-            self.thread_name.as_deref(),
-            self.thread_name_camel.as_deref(),
-            self.title.as_deref(),
-            self.session_title.as_deref(),
-            self.session_title_camel.as_deref(),
-            self.name.as_deref(),
-        ] {
-            if let Some(title) = candidate.and_then(clean_title) {
-                return Some(title);
-            }
-        }
-        None
-    }
-}
-
-fn expand_claude_pasted_contents(pasted: &Value, display: &str, paste_cache: &Path) -> String {
-    let Value::Object(pasted_contents) = pasted else {
+fn expand_claude_pasted_contents(v: &Value, display: &str, paste_cache: &Path) -> String {
+    let Some(Value::Object(pasted_contents)) = field(v, "pastedContents") else {
         return display.to_string();
     };
     let mut expanded = display.to_string();

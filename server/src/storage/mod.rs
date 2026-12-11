@@ -19,9 +19,7 @@ use crate::{
 
 mod maintenance;
 
-pub use maintenance::{
-    hold_gxserver_database_open, needs_reclaim_free_database_pages, reclaim_free_database_pages,
-};
+pub use maintenance::hold_gxserver_database_open;
 
 mod fair_busy;
 mod legacy_backfill;

@@ -988,9 +988,6 @@ pub struct SessionChatIncrementalState {
     /// A Codex rollout's open Thought row, seeded from the tail read like the leaf; `None` leaves
     /// every row as it is decoded (`session_chat_codex_thoughts.rs`).
     codex_thoughts: Option<crate::session_chat_codex_thoughts::CodexThoughtStretch>,
-    /// Last Claude API refusal text observed during an incremental drain, avoiding a second
-    /// file read and JSON parse pass in `drain.rs`.
-    api_refusal: Option<String>,
 }
 
 impl SessionChatIncrementalState {
@@ -1010,7 +1007,6 @@ impl SessionChatIncrementalState {
             active_branch_changed: false,
             timestamp_floor: TranscriptTimestampFloor::default(),
             codex_thoughts: None,
-            api_refusal: None,
         }
     }
 
@@ -1049,11 +1045,6 @@ impl SessionChatIncrementalState {
         self.active_branch_changed = false;
         self.timestamp_floor = TranscriptTimestampFloor::default();
         self.codex_thoughts = None;
-        self.api_refusal = None;
-    }
-
-    pub(crate) fn take_api_refusal(&mut self) -> Option<String> {
-        self.api_refusal.take()
     }
 
     /// Hands the tail read's still-waiting queue entries to the append stream
@@ -1251,60 +1242,6 @@ impl Default for SessionChatIncrementalState {
     }
 }
 
-/// Decodes one line using an already-parsed JSON object for Claude/Codex transcripts so each
-/// JSONL record is parsed once instead of 3 to 5 times.
-pub(crate) fn decode_line_with_record(
-    decode: SessionChatLineDecoder,
-    line: &str,
-    record: &Map<String, Value>,
-    fallback_id: &str,
-) -> Option<SessionChatMessage> {
-    if std::ptr::fn_addr_eq(decode, decode_claude_transcript_line as SessionChatLineDecoder) {
-        crate::session_chat_decode_claude::decode_claude_transcript_record(record, fallback_id)
-    } else if std::ptr::fn_addr_eq(decode, decode_codex_transcript_line as SessionChatLineDecoder) {
-        crate::session_chat_decode_codex::decode_codex_transcript_record(record, fallback_id)
-    } else {
-        decode(line, fallback_id)
-    }
-}
-
-pub(crate) fn decode_lifecycle_with_record(
-    decode_lifecycle: SessionChatLifecycleDecoder,
-    line: &str,
-    record: &Map<String, Value>,
-    fallback_id: &str,
-) -> Option<SessionChatTurnLifecycle> {
-    if std::ptr::fn_addr_eq(
-        decode_lifecycle,
-        decode_claude_turn_lifecycle as SessionChatLifecycleDecoder,
-    ) {
-        crate::session_chat_decode_claude::decode_claude_turn_lifecycle_record(record, fallback_id)
-    } else if std::ptr::fn_addr_eq(
-        decode_lifecycle,
-        decode_codex_turn_lifecycle as SessionChatLifecycleDecoder,
-    ) {
-        crate::session_chat_decode_codex::decode_codex_turn_lifecycle_record(record, fallback_id)
-    } else {
-        decode_lifecycle(line, fallback_id)
-    }
-}
-
-pub(crate) fn extract_lineage_with_record(
-    extract: SessionChatLineageExtractor,
-    line: &str,
-    record: &Map<String, Value>,
-    fallback_id: &str,
-) -> Option<TranscriptLineage> {
-    if std::ptr::fn_addr_eq(
-        extract,
-        crate::session_chat_decode_claude::claude_transcript_lineage as SessionChatLineageExtractor,
-    ) {
-        crate::session_chat_decode_claude::claude_transcript_lineage_record(record, fallback_id)
-    } else {
-        extract(line, fallback_id)
-    }
-}
-
 pub fn read_incremental_transcript_messages(
     file_path: &Path,
     state: &mut SessionChatIncrementalState,
@@ -1319,8 +1256,6 @@ pub fn read_incremental_transcript_messages(
     if end <= state.offset {
         return Ok(Vec::new());
     }
-    let is_claude =
-        std::ptr::fn_addr_eq(decode, decode_claude_transcript_line as SessionChatLineDecoder);
     let mut messages: Vec<SessionChatMessage> = Vec::new();
     let mut absolute_offset = state.offset;
     let mut buffer = vec![0u8; TAIL_CHUNK_BYTES];
@@ -1335,53 +1270,18 @@ pub fn read_incremental_transcript_messages(
             state.retain_part(&buffer[segment_start..index]);
             if !state.dropping_oversized_record {
                 if let Some(line) = state.take_pending_line() {
+                    state.codex_stats.observe(&line, false);
                     let fallback_id = transcript_fallback_id(file_path, state.pending_start);
-                    let parsed = parse_json_object(&line);
-                    if let Some(record) = parsed.as_ref() {
-                        state.codex_stats.observe_record(record, false);
-                        if is_claude {
-                            if let Some(refusal) =
-                                crate::session_chat_decode_claude::claude_api_refusal_record(record)
-                            {
-                                state.api_refusal = Some(refusal);
-                            }
-                        }
-                        if let Some(decode_lifecycle) = decode_lifecycle {
-                            if let Some(next) = decode_lifecycle_with_record(
-                                decode_lifecycle,
-                                &line,
-                                record,
-                                &fallback_id,
-                            ) {
-                                if let Some(on_lifecycle) = on_lifecycle.as_mut() {
-                                    on_lifecycle(next);
-                                }
-                            }
-                        }
-                    } else {
-                        state.codex_stats.observe(&line, false);
-                        if let Some(decode_lifecycle) = decode_lifecycle {
-                            if let Some(next) = decode_lifecycle(&line, &fallback_id) {
-                                if let Some(on_lifecycle) = on_lifecycle.as_mut() {
-                                    on_lifecycle(next);
-                                }
+                    if let Some(decode_lifecycle) = decode_lifecycle {
+                        if let Some(next) = decode_lifecycle(&line, &fallback_id) {
+                            if let Some(on_lifecycle) = on_lifecycle.as_mut() {
+                                on_lifecycle(next);
                             }
                         }
                     }
-                    let decoded = match parsed.as_ref() {
-                        Some(record) => {
-                            decode_line_with_record(decode, &line, record, &fallback_id)
-                        }
-                        None => decode(&line, &fallback_id),
-                    };
+                    let decoded = decode(&line, &fallback_id);
                     if let Some(extract) = lineage {
-                        let row = match parsed.as_ref() {
-                            Some(record) => {
-                                extract_lineage_with_record(extract, &line, record, &fallback_id)
-                            }
-                            None => extract(&line, &fallback_id),
-                        };
-                        if let Some(row) = row {
+                        if let Some(row) = extract(&line, &fallback_id) {
                             state.observe_lineage(&row, decoded.as_ref());
                         }
                     }

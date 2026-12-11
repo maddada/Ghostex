@@ -35,20 +35,6 @@ fn last_ping_at() -> &'static Mutex<Option<Instant>> {
     LAST.get_or_init(|| Mutex::new(None))
 }
 
-fn last_interaction_at() -> &'static Mutex<Option<Instant>> {
-    static LAST: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
-    LAST.get_or_init(|| Mutex::new(None))
-}
-
-/// Time elapsed since the last recorded user keystroke, click, or window activation.
-#[cfg_attr(target_family = "wasm", allow(dead_code))]
-pub(crate) fn last_user_interaction_elapsed() -> Option<Duration> {
-    let at = *last_interaction_at()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
-    at.map(|at| Instant::now().saturating_duration_since(at))
-}
-
 #[derive(Default)]
 struct ViewedPresenceState {
     /// Currently focused windows in this process and the sessions visible inside each.
@@ -110,9 +96,6 @@ pub(crate) fn watch_keystrokes(cx: &mut gpui::App) {
 /// the next interaction retries immediately.
 pub(crate) fn note_user_interaction(cx: &gpui::App) {
     let now = Instant::now();
-    *last_interaction_at()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner) = Some(now);
     {
         let mut last = last_ping_at()
             .lock()

@@ -158,34 +158,24 @@ impl Scanner {
         let Ok(stat) = fs::metadata(source_path) else {
             return;
         };
+        self.load_codex_session_metadata(source_path);
         let fallback_ts = mtime_seconds(&stat);
         let Some(stamp) = stamp_from_stat(&stat) else {
-            self.load_codex_session_metadata(source_path);
             self.scan_codex_session_uncached(source_path, fallback_ts, stat.len());
             return;
         };
         let Some(cache_path) = self.codex_cache_path(source_path) else {
-            self.load_codex_session_metadata(source_path);
             self.scan_codex_session_uncached(source_path, fallback_ts, stat.len());
             return;
         };
-        let record_start = self.records.len();
         if let Some(data) = read_all(&cache_path) {
-            if let Some(has_meta) = self.parse_codex_cache(&data, source_path, &stamp) {
-                if !has_meta && self.records.len() == record_start {
-                    self.load_codex_session_metadata(source_path);
-                }
+            if self.parse_codex_cache(&data, source_path, &stamp) {
                 return;
             }
         }
-        if let Some(pair) = self.scan_codex_session_uncached(source_path, fallback_ts, stat.len()) {
-            self.save_codex_cache(
-                &cache_path,
-                source_path,
-                &stamp,
-                record_start,
-                pair.as_ref(),
-            );
+        let record_start = self.records.len();
+        if self.scan_codex_session_uncached(source_path, fallback_ts, stat.len()) {
+            self.save_codex_cache(&cache_path, source_path, &stamp, record_start);
         }
     }
 
@@ -231,12 +221,15 @@ impl Scanner {
         source_path: &Path,
         fallback_ts: i64,
         source_size: u64,
-    ) -> Option<Option<(String, String)>> {
+    ) -> bool {
         if source_size > MAX_HISTORY_FILE_BYTES {
             return self.scan_codex_session_streaming(source_path, fallback_ts);
         }
         match read_all(source_path) {
-            Some(data) => Some(self.parse_codex_session_with_last_active(&data, fallback_ts)),
+            Some(data) => {
+                self.parse_codex_session_with_last_active(&data, fallback_ts);
+                true
+            }
             None => self.scan_codex_session_streaming(source_path, fallback_ts),
         }
     }
@@ -245,13 +238,9 @@ impl Scanner {
     // Large Codex transcripts must still be indexed instead of disappearing at
     // the bounded whole-file read limit. Stream them so prompt extraction stays
     // proportional to the retained prompt text, not the full transcript size.
-    fn scan_codex_session_streaming(
-        &mut self,
-        source_path: &Path,
-        fallback_ts: i64,
-    ) -> Option<Option<(String, String)>> {
+    fn scan_codex_session_streaming(&mut self, source_path: &Path, fallback_ts: i64) -> bool {
         let Ok(file) = fs::File::open(source_path) else {
-            return None;
+            return false;
         };
         let mut reader = BufReader::with_capacity(64 * 1024, file);
         let mut state = CodexSessionParseState {
@@ -265,7 +254,7 @@ impl Scanner {
             match reader.read_until(b'\n', &mut line) {
                 Ok(0) => break,
                 Ok(_) => {}
-                Err(_) => return None,
+                Err(_) => return false,
             }
             if line.last() == Some(&b'\n') {
                 line.pop();
@@ -274,10 +263,7 @@ impl Scanner {
             self.parse_codex_session_line(&owned, &mut state);
             line = owned;
         }
-        self.finalize_codex_session_records(&state);
-        let meta_pair = (!state.session_id.is_empty() && !state.cwd.is_empty())
-            .then_some((state.session_id, state.cwd));
-        Some(meta_pair)
+        true
     }
 
     fn codex_cache_path(&self, source_path: &Path) -> Option<PathBuf> {
@@ -297,20 +283,15 @@ impl Scanner {
         source_path: &Path,
         stamp: &SourceStamp,
         record_start: usize,
-        session_meta: Option<&(String, String)>,
     ) {
         let mut out = String::new();
-        let mut header = serde_json::json!({
+        let header = serde_json::json!({
             "kind": "header",
             "version": CODEX_CACHE_VERSION,
             "source": source_path.to_string_lossy(),
             "source_size": stamp.size_text,
             "source_mtime_ns": stamp.mtime_text,
         });
-        if let Some((sid, cwd)) = session_meta {
-            header["session_id"] = serde_json::json!(sid);
-            header["cwd"] = serde_json::json!(cwd);
-        }
         out.push_str(&header.to_string());
         out.push('\n');
         for rec in &self.records[record_start..] {
@@ -344,64 +325,42 @@ impl Scanner {
         let _ = fs::write(cache_path, out);
     }
 
-    fn parse_codex_cache(
-        &mut self,
-        data: &[u8],
-        source_path: &Path,
-        stamp: &SourceStamp,
-    ) -> Option<bool> {
+    fn parse_codex_cache(&mut self, data: &[u8], source_path: &Path, stamp: &SourceStamp) -> bool {
         let record_start = self.records.len();
         let mut lines = data.split(|&b| b == b'\n');
-        let header_line = lines.next()?;
-        let header: CodexCacheHeader = serde_json::from_slice(header_line).ok()?;
-        if header.kind.as_deref() != Some("header")
-            || header.version != Some(CODEX_CACHE_VERSION)
-            || header.source.as_deref() != Some(source_path.to_string_lossy().as_ref())
-            || header.source_size.as_deref() != Some(stamp.size_text.as_str())
-            || header.source_mtime_ns.as_deref() != Some(stamp.mtime_text.as_str())
-        {
-            return None;
-        }
-
-        let mut has_meta = false;
-        if let (Some(sid), Some(cwd)) = (header.session_id.as_deref(), header.cwd.as_deref()) {
-            if !sid.is_empty() && !cwd.is_empty() {
-                self.put_codex_project_if_absent(sid, cwd);
-                has_meta = true;
-            }
+        let Some(header_line) = lines.next() else {
+            return false;
+        };
+        let Some(header) = parse_line(header_line) else {
+            return false;
+        };
+        if !codex_cache_header_matches(&header, source_path, stamp) {
+            return false;
         }
 
         let mut saw_footer = false;
         for line in lines {
-            if line.is_empty() {
+            let Some(v) = parse_line(line) else { continue };
+            let Some(kind) = string_field(&v, "kind") else {
                 continue;
-            }
-            if line == b"{\"kind\":\"footer\"}" || line == b"{\"kind\":\"footer\"}\r" {
+            };
+            if kind == "footer" {
                 saw_footer = true;
                 break;
             }
-            let Ok(row) = serde_json::from_slice::<CodexCacheRecord>(line) else {
+            if kind != "record" {
+                continue;
+            }
+            let Some(text) = string_field(&v, "text") else {
                 continue;
             };
-            match row.kind.as_deref() {
-                Some("footer") => {
-                    saw_footer = true;
-                    break;
-                }
-                Some("record") => {}
-                _ => continue,
-            }
-            let Some(text) = row.text.as_deref().and_then(visible_user_prompt) else {
+            let Some(text) = visible_user_prompt(text) else {
                 continue;
             };
-            let session = row.session.unwrap_or_default();
-            let project = row.project.unwrap_or_default();
-            if !session.is_empty() && !project.is_empty() {
-                has_meta = true;
-            }
+            let session = string_field(&v, "session").unwrap_or("").to_string();
             let title = self
                 .codex_title_for_session(&session)
-                .or(row.title)
+                .or_else(|| string_field(&v, "title").map(str::to_string))
                 .unwrap_or_default();
             self.records.push(Record {
                 agent: Agent::Codex,
@@ -409,56 +368,51 @@ impl Scanner {
                 interrupted: false,
                 title,
                 text,
-                project,
+                project: string_field(&v, "project").unwrap_or("").to_string(),
                 session,
-                ts: normalize_timestamp(row.ts.unwrap_or(0)),
+                ts: timestamp_value(field(&v, "ts")),
                 meta: Meta {
-                    provider: row.provider.unwrap_or_default(),
-                    model: row.model.unwrap_or_default(),
-                    thinking: row.thinking.unwrap_or_default(),
-                    plan: row.plan.unwrap_or_default(),
+                    provider: string_field(&v, "provider").unwrap_or("").to_string(),
+                    model: string_field(&v, "model").unwrap_or("").to_string(),
+                    thinking: string_field(&v, "thinking").unwrap_or("").to_string(),
+                    plan: string_field(&v, "plan").unwrap_or("").to_string(),
                     profile: String::new(),
                     usage: Usage {
-                        input: row.input.unwrap_or(0),
-                        output: row.output.unwrap_or(0),
-                        cache_read: row.cache_read.unwrap_or(0),
-                        cache_write: row.cache_write.unwrap_or(0),
-                        total: row.total.unwrap_or(0),
-                        context_window: row.context_window.unwrap_or(0),
-                        rate_percent: row.rate_percent.unwrap_or(0.0),
-                        cost: row.cost.unwrap_or(0.0),
+                        input: int_val(field(&v, "input")),
+                        output: int_val(field(&v, "output")),
+                        cache_read: int_val(field(&v, "cache_read")),
+                        cache_write: int_val(field(&v, "cache_write")),
+                        total: int_val(field(&v, "total")),
+                        context_window: int_val(field(&v, "context_window")),
+                        rate_percent: float_val(field(&v, "rate_percent")),
+                        cost: float_val(field(&v, "cost")),
                     },
                 },
             });
         }
         if saw_footer {
-            return Some(has_meta);
+            return true;
         }
         self.records.truncate(record_start);
-        None
+        false
     }
 
     /// Parse `~/.codex/history.jsonl` content.
     pub fn parse_codex_history(&mut self, data: &[u8]) {
         for line in data.split(|&b| b == b'\n') {
-            if line.is_empty() {
-                continue;
-            }
-            let Ok(row) = serde_json::from_slice::<CodexHistoryLine>(line) else {
-                continue;
-            };
-            let row_title = row.first_clean_title();
-            let Some(text) = row.text else {
+            let Some(v) = parse_line(line) else { continue };
+            let Some(text) = string_field(&v, "text") else {
                 continue;
             };
             if text.is_empty() {
                 continue;
             }
-            let session = row.session_id.unwrap_or_default();
-            let ts = row.ts.unwrap_or(0);
+            let text = text.to_string();
+            let session = string_field(&v, "session_id").unwrap_or("").to_string();
+            let ts = field(&v, "ts").and_then(Value::as_i64).unwrap_or(0);
             let title = self
                 .codex_title_for_session(&session)
-                .or(row_title)
+                .or_else(|| title_from_object(&v))
                 .unwrap_or_default();
             self.records.push(Record {
                 agent: Agent::Codex,
@@ -475,14 +429,10 @@ impl Scanner {
     }
 
     pub fn parse_codex_session(&mut self, data: &[u8]) {
-        let _ = self.parse_codex_session_with_last_active(data, 0);
+        self.parse_codex_session_with_last_active(data, 0);
     }
 
-    fn parse_codex_session_with_last_active(
-        &mut self,
-        data: &[u8],
-        fallback_ts: i64,
-    ) -> Option<(String, String)> {
+    fn parse_codex_session_with_last_active(&mut self, data: &[u8], fallback_ts: i64) {
         let mut state = CodexSessionParseState {
             record_start: self.records.len(),
             fallback_ts,
@@ -491,35 +441,9 @@ impl Scanner {
         for line in data.split(|&b| b == b'\n') {
             self.parse_codex_session_line(line, &mut state);
         }
-        self.finalize_codex_session_records(&state);
-        (!state.session_id.is_empty() && !state.cwd.is_empty())
-            .then_some((state.session_id, state.cwd))
-    }
-
-    fn finalize_codex_session_records(&mut self, state: &CodexSessionParseState) {
-        if state.record_start >= self.records.len() {
-            return;
-        }
-        if !state.session_title.is_empty() {
-            self.apply_title_to_session_records(state.record_start, &state.session_title);
-        }
-        self.apply_meta_to_session_records(state.record_start, &state.meta);
     }
 
     fn parse_codex_session_line(&mut self, line: &[u8], state: &mut CodexSessionParseState) {
-        if line.is_empty() {
-            return;
-        }
-        // Skip assistant messages, reasoning, and tool calls without paying for full JSON parse.
-        if line.len() > 256 {
-            let head = &line[..256];
-            let keep = contains(head, b"\"session_meta\"")
-                || contains(head, b"\"token_count\"")
-                || (contains(head, b"\"response_item\"") && contains(head, b"\"user\""));
-            if !keep {
-                return;
-            }
-        }
         let Some(v) = parse_line(line) else { return };
         let line_ts = timestamp_from_object(&v);
         let Some(typ) = string_field(&v, "type").map(str::to_string) else {
@@ -540,17 +464,21 @@ impl Scanner {
             if let Some(id) = string_field(payload, "id") {
                 state.session_id = id.to_string();
                 if let Some(title) = self.codex_title_for_session(&state.session_id) {
-                    state.session_title = title;
+                    state.session_title = title.clone();
+                    self.apply_title_to_session_records(state.record_start, &title);
                 }
             }
             if state.session_title.is_empty() {
                 if let Some(title) = title_from_object(payload) {
-                    state.session_title = title;
+                    state.session_title = title.clone();
+                    self.apply_title_to_session_records(state.record_start, &title);
                 }
             }
             if let Some(provider) = string_field(payload, "model_provider") {
                 state.meta.provider = provider.to_string();
             }
+            let meta = state.meta.clone();
+            self.apply_meta_to_session_records(state.record_start, &meta);
             return;
         }
 
@@ -601,6 +529,8 @@ impl Scanner {
                     }
                 }
             }
+            let meta = state.meta.clone();
+            self.apply_meta_to_session_records(state.record_start, &meta);
             return;
         }
 
@@ -629,7 +559,7 @@ impl Scanner {
             agent: Agent::Codex,
             kind: RecordKind::User,
             interrupted: false,
-            title: String::new(),
+            title: state.session_title.clone(),
             text,
             project: state.cwd.clone(),
             session: state.session_id.clone(),
@@ -638,7 +568,7 @@ impl Scanner {
             } else {
                 line_ts
             },
-            meta: Meta::default(),
+            meta: state.meta.clone(),
         });
     }
 
@@ -665,68 +595,21 @@ struct CodexSessionParseState {
     fallback_ts: i64,
 }
 
-#[derive(serde::Deserialize)]
-struct CodexCacheHeader {
-    kind: Option<String>,
-    version: Option<i64>,
-    source: Option<String>,
-    source_size: Option<String>,
-    source_mtime_ns: Option<String>,
-    session_id: Option<String>,
-    cwd: Option<String>,
-}
-
-#[derive(serde::Deserialize)]
-struct CodexCacheRecord {
-    kind: Option<String>,
-    title: Option<String>,
-    text: Option<String>,
-    project: Option<String>,
-    session: Option<String>,
-    ts: Option<i64>,
-    provider: Option<String>,
-    model: Option<String>,
-    thinking: Option<String>,
-    plan: Option<String>,
-    input: Option<u64>,
-    output: Option<u64>,
-    cache_read: Option<u64>,
-    cache_write: Option<u64>,
-    total: Option<u64>,
-    context_window: Option<u64>,
-    rate_percent: Option<f64>,
-    cost: Option<f64>,
-}
-
-#[derive(serde::Deserialize)]
-struct CodexHistoryLine {
-    text: Option<String>,
-    session_id: Option<String>,
-    ts: Option<i64>,
-    thread_name: Option<String>,
-    #[serde(rename = "threadName")]
-    thread_name_camel: Option<String>,
-    title: Option<String>,
-    session_title: Option<String>,
-    #[serde(rename = "sessionTitle")]
-    session_title_camel: Option<String>,
-    name: Option<String>,
-}
-
-impl CodexHistoryLine {
-    fn first_clean_title(&self) -> Option<String> {
-        for candidate in [
-            self.thread_name.as_deref(),
-            self.thread_name_camel.as_deref(),
-            self.title.as_deref(),
-            self.session_title.as_deref(),
-            self.session_title_camel.as_deref(),
-            self.name.as_deref(),
-        ] {
-            if let Some(title) = candidate.and_then(clean_title) {
-                return Some(title);
-            }
-        }
-        None
+fn codex_cache_header_matches(v: &Value, source_path: &Path, stamp: &SourceStamp) -> bool {
+    if string_field(v, "kind") != Some("header") {
+        return false;
     }
+    if field(v, "version").and_then(Value::as_i64) != Some(CODEX_CACHE_VERSION) {
+        return false;
+    }
+    if string_field(v, "source") != Some(source_path.to_string_lossy().as_ref()) {
+        return false;
+    }
+    if string_field(v, "source_size") != Some(stamp.size_text.as_str()) {
+        return false;
+    }
+    if string_field(v, "source_mtime_ns") != Some(stamp.mtime_text.as_str()) {
+        return false;
+    }
+    true
 }

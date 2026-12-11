@@ -154,7 +154,6 @@ impl ChatCore {
         }
         // Index zero of the turn's clock reads is `now_ms` itself.
         self.state.core.clock_cursor = 1;
-        self.state.core.skip_probe_if_unrequested = false;
         // A tick is the host's timer firing, so the host holds no timer now: the wake it was told
         // is spent, and the next one must reach it even when it is the same delay.
         if matches!(event, Event::Tick) {
@@ -474,7 +473,6 @@ impl ChatCore {
         if !self.state.core.controller_started {
             return;
         }
-        let skip_probe = std::mem::take(&mut self.state.core.skip_probe_if_unrequested);
         if chain_continued && !requested {
             return;
         }
@@ -499,9 +497,6 @@ impl ChatCore {
                 .eq_slice(&self.parts.subagent_items)
             || crate::transcript::row_details(&self.state, &self.published_context)
                 != self.parts.row_details;
-        if skip_probe && !requested && !parts_moved && self.published_once {
-            return;
-        }
         // CDXC:SessionChat 2026-11-10 WHY: the probe (the whole document assembled again at the published clock) only answers whether the state moved, and that answer is read twice below: by the gate, which a requested publish or moved parts pass anyway, and by the panel clock, which a render, a quiet action or a first publish decide on their own. When both are decided it is not built, which left one assembly instead of two on most events of a working chat (a frame asks for a render).
         let decided = (requested || parts_moved)
             && (rendered || self.state.core.quiet_action || !self.published_once);

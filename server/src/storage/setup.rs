@@ -30,9 +30,7 @@ pub fn initialize_gxserver_storage(paths: &GxserverPaths) -> Result<StorageInitR
     let mut db = open_gxserver_database(paths)?;
     let applied_migrations = run_gxserver_migrations(&mut db)?;
     backfill_legacy_macos_recent_projects(&mut db, paths)?;
-    // Reclaiming free pages (`VACUUM`) runs in `foreground.rs` after binding the listener (so
-    // health probes answer "starting" instead of connection refused) and before starting
-    // background runtimes or opening the startup gate (so no concurrent writers can time out).
+    maintenance::reclaim_free_database_pages(&db)?;
     Ok(StorageInitResult {
         applied_migrations,
         state_db_file: paths.state_db_file.to_string_lossy().to_string(),

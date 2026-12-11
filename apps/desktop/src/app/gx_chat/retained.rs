@@ -56,69 +56,7 @@ pub(super) fn write(key: &str, value: Option<&str>, now_ms: i64) -> Result<(), &
     storage::write(&record, value, now_ms)
 }
 
-/// Offloads the fire-and-forget retained snapshot cache write off the single chat host thread onto
-/// a coalescing sequential writer thread so multi-MB `synchronous=FULL` SQLite flushes never stall
-/// chat turns (`timers` lane `gxChat.host.slowTurn`).
-#[cfg(not(ghostex_web))]
-pub(super) fn write_async(key: String, value: Option<String>, now_ms: i64) -> Result<(), &'static str> {
-    use std::collections::BTreeMap;
-    use std::sync::{Arc, Condvar, Mutex, OnceLock};
-
-    struct PendingWrites {
-        queue: Mutex<BTreeMap<String, (Option<String>, i64)>>,
-        ready: Condvar,
-    }
-
-    static WRITER: OnceLock<Arc<PendingWrites>> = OnceLock::new();
-    let writer = WRITER.get_or_init(|| {
-        let pending = Arc::new(PendingWrites {
-            queue: Mutex::new(BTreeMap::new()),
-            ready: Condvar::new(),
-        });
-        let worker = Arc::clone(&pending);
-        let _ = std::thread::Builder::new()
-            .name("ghostex-gx-chat-snapshots".to_string())
-            .spawn(move || loop {
-                let next = {
-                    let mut queue = worker
-                        .queue
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner());
-                    while queue.is_empty() {
-                        queue = worker
-                            .ready
-                            .wait(queue)
-                            .unwrap_or_else(|poisoned| poisoned.into_inner());
-                    }
-                    queue.pop_first()
-                };
-                if let Some((key, (value, now_ms))) = next {
-                    let _ = write(&key, value.as_deref(), now_ms);
-                }
-            });
-        pending
-    });
-    let mut queue = writer
-        .queue
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    queue.insert(key, (value, now_ms));
-    drop(queue);
-    writer.ready.notify_one();
-    Ok(())
-}
-
-#[cfg(ghostex_web)]
-pub(super) fn write_async(key: String, value: Option<String>, now_ms: i64) -> Result<(), &'static str> {
-    write(&key, value.as_deref(), now_ms)
-}
-
-/// Reads the top-level `"savedAt"` integer from a retained snapshot JSON string without parsing
-/// the multi-MB `snapshot` payload. Falls back to `serde_json` only if not found in the prefix.
 fn saved_at(raw: &str) -> Option<i64> {
-    if let Some(stamp) = saved_at_prefix(raw) {
-        return Some(stamp);
-    }
     #[derive(Deserialize)]
     struct Stamp {
         #[serde(rename = "savedAt")]
@@ -127,22 +65,4 @@ fn saved_at(raw: &str) -> Option<i64> {
     serde_json::from_str::<Stamp>(raw)
         .ok()
         .map(|stamp| stamp.saved_at)
-}
-
-fn saved_at_prefix(raw: &str) -> Option<i64> {
-    const NEEDLE: &str = "\"savedAt\"";
-    let end = raw.floor_char_boundary(raw.len().min(1024));
-    let head = &raw[..end];
-    let at = head.find(NEEDLE)?;
-    let rest = head[at + NEEDLE.len()..].trim_start();
-    let rest = rest.strip_prefix(':')?.trim_start();
-    let len = rest
-        .bytes()
-        .enumerate()
-        .take_while(|(i, b)| (*i == 0 && *b == b'-') || b.is_ascii_digit())
-        .count();
-    if len == 0 {
-        return None;
-    }
-    rest[..len].parse::<i64>().ok()
 }

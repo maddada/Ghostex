@@ -258,17 +258,13 @@ impl GhostexGpuiApp {
     ) {
         self.drop_exited_gpui_remote_gxserver_tunnels(cx);
 
+        if !wake_validation && self.remote_gxserver_watchdog_probe_in_flight {
+            return;
+        }
         let probes = self
             .remote_gxserver_connections
             .iter()
             .filter_map(|(machine_id, connection)| {
-                if !wake_validation
-                    && self
-                        .remote_gxserver_watchdog_probes_in_flight
-                        .contains(machine_id)
-                {
-                    return None;
-                }
                 let generation = self
                     .remote_gxserver_connect_generations
                     .get(machine_id)
@@ -276,160 +272,110 @@ impl GhostexGpuiApp {
                 Some((machine_id.clone(), generation, connection.request_target()))
             })
             .collect::<Vec<_>>();
-        for (machine_id, generation, target) in probes {
-            self.validate_gpui_remote_gxserver_connection_one(
-                machine_id,
-                generation,
-                target,
-                wake_validation,
-                cx,
-            );
-        }
-    }
-
-    fn validate_gpui_remote_gxserver_connection_by_id(
-        &mut self,
-        machine_id: &str,
-        wake_validation: bool,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        self.drop_exited_gpui_remote_gxserver_tunnels(cx);
-        if !wake_validation
-            && self
-                .remote_gxserver_watchdog_probes_in_flight
-                .contains(machine_id)
-        {
+        if probes.is_empty() {
             return;
         }
-        let Some(connection) = self.remote_gxserver_connections.get(machine_id) else {
-            return;
-        };
-        let Some(generation) = self
-            .remote_gxserver_connect_generations
-            .get(machine_id)
-            .copied()
-        else {
-            return;
-        };
-        let target = connection.request_target();
-        self.validate_gpui_remote_gxserver_connection_one(
-            machine_id.to_string(),
-            generation,
-            target,
-            wake_validation,
-            cx,
-        );
-    }
-
-    fn validate_gpui_remote_gxserver_connection_one(
-        &mut self,
-        machine_id: String,
-        generation: u64,
-        target: GpuiRemoteGxserverRequestTarget,
-        wake_validation: bool,
-        cx: &mut gpui::Context<Self>,
-    ) {
         if !wake_validation {
-            self.remote_gxserver_watchdog_probes_in_flight
-                .insert(machine_id.clone());
+            self.remote_gxserver_watchdog_probe_in_flight = true;
         }
-        let (tx, rx) = futures::channel::oneshot::channel();
-        let spawn_ok = std::thread::Builder::new()
-            .name("ghostex-remote-probe".into())
-            .spawn(move || {
-                let probe = gpui_remote_health_probe(
-                    target.local_port,
-                    target.token.as_str(),
-                    GPUI_REMOTE_GXSERVER_HEALTH_TIMEOUT,
-                );
-                // A chat read or sidebar call answered since the last probe proves the
-                // tunnel too, which matters when a big read holds the link.
-                let answered_meanwhile = gpui_remote_tunnel_answered_within(
-                    target.local_port,
-                    GPUI_REMOTE_GXSERVER_WATCHDOG_INTERVAL + GPUI_REMOTE_GXSERVER_HEALTH_TIMEOUT,
-                );
-                let _ = tx.send((target.local_port, probe, answered_meanwhile));
-            })
-            .is_ok();
-        if !spawn_ok {
-            if !wake_validation {
-                self.remote_gxserver_watchdog_probes_in_flight
-                    .remove(&machine_id);
-            }
-            return;
-        }
+        let background = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
-            let outcome = rx.await.ok();
+            let results = background
+                .spawn(async move {
+                    probes
+                        .into_iter()
+                        .map(|(machine_id, generation, target)| {
+                            let probe = gpui_remote_health_probe(
+                                target.local_port,
+                                target.token.as_str(),
+                                GPUI_REMOTE_GXSERVER_HEALTH_TIMEOUT,
+                            );
+                            // A chat read or sidebar call answered since the last probe proves the
+                            // tunnel too, which matters when a big read holds the link.
+                            let answered_meanwhile = gpui_remote_tunnel_answered_within(
+                                target.local_port,
+                                GPUI_REMOTE_GXSERVER_WATCHDOG_INTERVAL
+                                    + GPUI_REMOTE_GXSERVER_HEALTH_TIMEOUT,
+                            );
+                            (
+                                machine_id,
+                                generation,
+                                target.local_port,
+                                probe,
+                                answered_meanwhile,
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .await;
             let _ = this.update(cx, |this, cx| {
                 if !wake_validation {
-                    this.remote_gxserver_watchdog_probes_in_flight
-                        .remove(&machine_id);
+                    this.remote_gxserver_watchdog_probe_in_flight = false;
                 }
-                let Some((local_port, probe, answered_meanwhile)) = outcome else {
-                    return;
-                };
-                if !this.gpui_remote_gxserver_connect_generation_is_current(
-                    machine_id.as_str(),
-                    generation,
-                ) {
-                    return;
-                }
-                let Some(connection) = this
-                    .remote_gxserver_connections
-                    .get_mut(machine_id.as_str())
-                else {
-                    return;
-                };
-                if connection.local_port != local_port {
-                    return;
-                }
-                // Slow is still connected: the sidebar, the chat and the terminal (which has
-                // its own SSH) keep agreeing that the machine is there (GitHub #361). After
-                // a wake a tunnel gets a second check before it is replaced
-                // (CDXC:RemoteMachines 2026-11-10 in tunnel_liveness.rs).
-                let verdict = if wake_validation {
-                    connection
-                        .liveness
-                        .record_after_wake(&probe, answered_meanwhile)
-                } else {
-                    connection.liveness.record(&probe, answered_meanwhile)
-                };
-                match verdict {
-                    GpuiRemoteTunnelVerdict::Live => {}
-                    GpuiRemoteTunnelVerdict::Slow if wake_validation => {
-                        let recheck_machine = machine_id.clone();
-                        cx.spawn(async move |this, cx| {
-                            cx.background_executor()
-                                .timer(GPUI_REMOTE_GXSERVER_WAKE_RECHECK_DELAY)
-                                .await;
-                            let _ = this.update(cx, |this, cx| {
-                                this.validate_gpui_remote_gxserver_connection_by_id(
-                                    recheck_machine.as_str(),
-                                    true,
-                                    cx,
-                                );
-                            });
-                        })
-                        .detach();
+                let mut failed_machine_ids = Vec::new();
+                let mut check_again_after_wake = false;
+                for (machine_id, generation, local_port, probe, answered_meanwhile) in results {
+                    if !this.gpui_remote_gxserver_connect_generation_is_current(
+                        machine_id.as_str(),
+                        generation,
+                    ) {
+                        continue;
                     }
-                    GpuiRemoteTunnelVerdict::Slow => {}
-                    GpuiRemoteTunnelVerdict::Dropped => {
-                        let reason = if connection.liveness.dropped_after_wake() {
-                            GpuiRemoteLinkEnd::WakeUnconfirmed
-                        } else if matches!(probe, GpuiRemoteHealthProbe::NoAnswer) {
-                            GpuiRemoteLinkEnd::HealthUnanswered
-                        } else {
-                            GpuiRemoteLinkEnd::HealthRefused
-                        };
-                        this.note_gpui_remote_link_ended(machine_id.as_str(), reason);
-                        this.stop_gpui_remote_gxserver_connection(machine_id.as_str());
-                        this.dispatch_gpui_remote_machine_status_with_message(
-                            machine_id.as_str(),
-                            "disconnected",
-                            Some("The remote gxserver tunnel stopped responding."),
-                            cx,
-                        );
+                    let Some(connection) = this
+                        .remote_gxserver_connections
+                        .get_mut(machine_id.as_str())
+                    else {
+                        continue;
+                    };
+                    if connection.local_port != local_port {
+                        continue;
                     }
+                    // Slow is still connected: the sidebar, the chat and the terminal (which has
+                    // its own SSH) keep agreeing that the machine is there (GitHub #361). After
+                    // a wake a tunnel gets a second check before it is replaced
+                    // (CDXC:RemoteMachines 2026-11-10 in tunnel_liveness.rs).
+                    let verdict = if wake_validation {
+                        connection
+                            .liveness
+                            .record_after_wake(&probe, answered_meanwhile)
+                    } else {
+                        connection.liveness.record(&probe, answered_meanwhile)
+                    };
+                    match verdict {
+                        GpuiRemoteTunnelVerdict::Live => {}
+                        GpuiRemoteTunnelVerdict::Slow => check_again_after_wake |= wake_validation,
+                        GpuiRemoteTunnelVerdict::Dropped => {
+                            let reason = if connection.liveness.dropped_after_wake() {
+                                GpuiRemoteLinkEnd::WakeUnconfirmed
+                            } else if matches!(probe, GpuiRemoteHealthProbe::NoAnswer) {
+                                GpuiRemoteLinkEnd::HealthUnanswered
+                            } else {
+                                GpuiRemoteLinkEnd::HealthRefused
+                            };
+                            failed_machine_ids.push((machine_id, reason));
+                        }
+                    }
+                }
+                if check_again_after_wake {
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor()
+                            .timer(GPUI_REMOTE_GXSERVER_WAKE_RECHECK_DELAY)
+                            .await;
+                        let _ = this.update(cx, |this, cx| {
+                            this.validate_gpui_remote_gxserver_connections(true, cx);
+                        });
+                    })
+                    .detach();
+                }
+                for (machine_id, reason) in failed_machine_ids {
+                    this.note_gpui_remote_link_ended(machine_id.as_str(), reason);
+                    this.stop_gpui_remote_gxserver_connection(machine_id.as_str());
+                    this.dispatch_gpui_remote_machine_status_with_message(
+                        machine_id.as_str(),
+                        "disconnected",
+                        Some("The remote gxserver tunnel stopped responding."),
+                        cx,
+                    );
                 }
             });
         })
@@ -437,8 +383,6 @@ impl GhostexGpuiApp {
     }
 
     pub(crate) fn stop_gpui_remote_gxserver_connection(&mut self, remote_machine_id: &str) {
-        self.remote_gxserver_watchdog_probes_in_flight
-            .remove(remote_machine_id);
         self.remote_attach_requests
             .cancel_machine(remote_machine_id);
         self.pending_keep_view_remote_focus
@@ -467,7 +411,6 @@ impl GhostexGpuiApp {
     /// done; they close when the returned links are stopped or dropped. The quit closes them only
     /// after its pages saved over them (`flush_gpui_quit_persistence`).
     pub(crate) fn take_all_gpui_remote_gxserver_connections(&mut self) -> RemoteLinksToClose {
-        self.remote_gxserver_watchdog_probes_in_flight.clear();
         self.remote_attach_requests.clear();
         self.pending_keep_view_remote_focus.clear();
         let tunnels: Vec<_> = self

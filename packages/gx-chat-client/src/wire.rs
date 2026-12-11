@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use ghostex_gx_protocol::{
-    ChatStreamResume, ClientMessage, GXSERVER_EVENTS_PATH, GXSERVER_EVENTS_STREAM_SESSION_CHAT,
+    ClientMessage, GXSERVER_EVENTS_PATH, GXSERVER_EVENTS_STREAM_SESSION_CHAT,
     GXSERVER_PROTOCOL_VERSION,
 };
 use serde_json::Value;
@@ -81,97 +81,16 @@ pub enum Inbound {
 /// A followed conversation: `(projectId, sessionId)`, the pair gxserver routes by.
 pub(crate) type StreamKey = (String, String);
 
-/// Per-conversation follow state kept by the socket: requested window size and the newest stream
-/// position handed to the host, so a reconnect can resume from it (`chatResume`).
-#[derive(Clone, Debug)]
-pub(crate) struct FollowerState {
-    pub(crate) limit: u32,
-    pub(crate) position: Option<ChatStreamResume>,
-}
+/// Every conversation one machine's socket follows, with the window each asked for.
+pub(crate) type Followers = BTreeMap<StreamKey, u32>;
 
-impl FollowerState {
-    pub(crate) fn new(limit: u32) -> Self {
-        Self {
-            limit,
-            position: None,
-        }
-    }
-}
-
-/// Every conversation one machine's socket follows, with the window each asked for and its last
-/// delivered stream position.
-pub(crate) type Followers = BTreeMap<StreamKey, FollowerState>;
-
-/// Stream position carried by an [`Inbound::Frame`], extracted before handing the frame to the
-/// host sink so we only advance the follower's resume cursor once the frame is admitted.
-pub(crate) struct PositionUpdate {
-    pub(crate) key: StreamKey,
-    pub(crate) position: ChatStreamResume,
-    pub(crate) authoritative: bool,
-}
-
-pub(crate) fn position_update(inbound: &Inbound) -> Option<PositionUpdate> {
-    let Inbound::Frame {
-        project_id,
-        session_id,
-        frame,
-        ..
-    } = inbound
-    else {
-        return None;
-    };
-    let object = frame.as_object()?;
-    let kind = object.get("type")?.as_str()?;
-    if !FRAME_TYPES.contains(&kind) {
-        return None;
-    }
-    let server_id = object.get("serverId")?.as_str()?.to_string();
-    let epoch = object.get("epoch")?.as_i64()?;
-    let seq = object.get("seq")?.as_i64()?;
-    let authoritative = matches!(kind, "sessionChatSnapshot" | "sessionChatReplaced");
-    Some(PositionUpdate {
-        key: (project_id.clone(), session_id.clone()),
-        position: ChatStreamResume {
-            server_id,
-            epoch,
-            seq,
-        },
-        authoritative,
-    })
-}
-
-pub(crate) fn apply_position_update(followers: &mut Followers, update: PositionUpdate) {
-    let Some(follower) = followers.get_mut(&update.key) else {
-        return;
-    };
-    let advance = match &follower.position {
-        None => true,
-        Some(held) => {
-            update.authoritative
-                || held.server_id != update.position.server_id
-                || update.position.epoch > held.epoch
-                || (update.position.epoch == held.epoch && update.position.seq > held.seq)
-        }
-    };
-    if advance {
-        follower.position = Some(update.position);
-    }
-}
-
-/// `subscribeSessionChat`. When `resume` is provided on a reconnect, a gxserver with `chatResume`
-/// answers `sessionChatResumed` plus only missed frames (falling back to a full snapshot if the
-/// generation changed or the buffer cannot bridge the gap); older servers ignore `resume` and send
-/// a fresh `sessionChatSnapshot`.
-pub(crate) fn subscribe_message(
-    key: &StreamKey,
-    limit: u32,
-    resume: Option<ChatStreamResume>,
-) -> String {
+/// `subscribeSessionChat`. The reply is a fresh `sessionChatSnapshot`; a repeat on the same socket
+/// is not a new subscriber, so it only re-sends the snapshot and can raise the follower's window.
+pub(crate) fn subscribe_message(key: &StreamKey, limit: u32) -> String {
     serde_json::to_string(&ClientMessage::SubscribeSessionChat {
         project_id: key.0.clone(),
         session_id: key.1.clone(),
         limit: Some(limit),
-        resume,
     })
     .unwrap_or_default()
 }

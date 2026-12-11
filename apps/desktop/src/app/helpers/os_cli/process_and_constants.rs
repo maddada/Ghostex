@@ -303,9 +303,8 @@ silently stopped; the depth cap only stops descending (2026-10-20).
 */
 pub(crate) const MANAGE_DOCS_TREE_MAX_ENTRIES: usize = 20_000;
 pub(crate) const MANAGE_DOCS_TREE_MAX_DEPTH: usize = 12;
-/// Maximum size in bytes that the Files view will preview; guards every previewed file type so
-/// large logs, dumps or bundles cannot freeze the UI. Markdown files over this limit offer
-/// "Open in VS Code view", and other file types offer "Open in system app".
+/// CDXC:Docs 2026-09-28 DECISION:
+/// User: only files that open in the Markdown editor keep the 2 MB preview and save limit, and a Markdown file over it gets an "Open in Code view" button; HTML and every other file Docs shows open at any size. The limit was an agent default nobody asked for, and it hid a 3 MB HTML guide whose screenshots were inlined as base64.
 /// SEE-ALSO: `FILE_PREVIEW_MAX_BYTES` in server/src/project_docs/limits.rs.
 pub(crate) const MANAGE_FILE_PREVIEW_MAX_BYTES: u64 = 2_000_000;
 pub(crate) const MANAGE_FILE_SAVE_MAX_BYTES: usize = 2_000_000;

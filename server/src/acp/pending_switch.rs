@@ -96,12 +96,6 @@ pub(crate) fn queue(
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .insert(key, entry);
-    pending_switch_wake().notify_one();
-}
-
-fn pending_switch_wake() -> &'static tokio::sync::Notify {
-    static WAKE: std::sync::OnceLock<tokio::sync::Notify> = std::sync::OnceLock::new();
-    WAKE.get_or_init(tokio::sync::Notify::new)
 }
 
 pub(crate) fn cancel(project_id: &str, session_id: &str) -> bool {
@@ -116,25 +110,13 @@ pub(crate) fn cancel(project_id: &str, session_id: &str) -> bool {
 pub(crate) fn start_pending_switch_runtime(state: Arc<AppState>) {
     let mut shutdown = state.shutdown_tx.subscribe();
     tokio::spawn(async move {
-        let wake = pending_switch_wake();
+        let mut clock = crate::ticks::steady_interval(TICK);
         loop {
-            let empty = PENDING_SWITCHES
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .is_empty();
-            if empty {
-                tokio::select! {
-                    _ = shutdown.recv() => break,
-                    _ = wake.notified() => {}
-                }
-            } else {
-                tick(&state).await;
-                tokio::select! {
-                    _ = shutdown.recv() => break,
-                    _ = wake.notified() => {}
-                    _ = tokio::time::sleep(TICK) => {}
-                }
+            tokio::select! {
+                _ = shutdown.recv() => break,
+                _ = clock.tick() => {}
             }
+            tick(&state).await;
         }
     });
 }

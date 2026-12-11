@@ -16,85 +16,85 @@ pub(crate) enum DiffTokenKind {
     Type,
 }
 
-fn is_keyword(word: &str) -> bool {
-    matches!(
-        word,
-        "as" | "async"
-            | "await"
-            | "break"
-            | "case"
-            | "catch"
-            | "class"
-            | "const"
-            | "continue"
-            | "default"
-            | "defer"
-            | "do"
-            | "else"
-            | "enum"
-            | "export"
-            | "extension"
-            | "final"
-            | "for"
-            | "from"
-            | "func"
-            | "function"
-            | "guard"
-            | "if"
-            | "implements"
-            | "import"
-            | "in"
-            | "interface"
-            | "let"
-            | "mut"
-            | "new"
-            | "override"
-            | "package"
-            | "private"
-            | "protected"
-            | "protocol"
-            | "public"
-            | "return"
-            | "static"
-            | "struct"
-            | "super"
-            | "switch"
-            | "throws"
-            | "throw"
-            | "try"
-            | "type"
-            | "var"
-            | "where"
-            | "while"
-    )
-}
+const KEYWORDS: &[&str] = &[
+    "as",
+    "async",
+    "await",
+    "break",
+    "case",
+    "catch",
+    "class",
+    "const",
+    "continue",
+    "default",
+    "defer",
+    "do",
+    "else",
+    "enum",
+    "export",
+    "extension",
+    "final",
+    "for",
+    "from",
+    "func",
+    "function",
+    "guard",
+    "if",
+    "implements",
+    "import",
+    "in",
+    "interface",
+    "let",
+    "mut",
+    "new",
+    "override",
+    "package",
+    "private",
+    "protected",
+    "protocol",
+    "public",
+    "return",
+    "static",
+    "struct",
+    "super",
+    "switch",
+    "throws",
+    "throw",
+    "try",
+    "type",
+    "var",
+    "where",
+    "while",
+];
 
-fn is_literal(word: &str) -> bool {
-    matches!(
-        word,
-        "false" | "nil" | "null" | "None" | "self" | "Self" | "this" | "true" | "undefined"
-    )
-}
+const LITERALS: &[&str] = &[
+    "false",
+    "nil",
+    "null",
+    "None",
+    "self",
+    "Self",
+    "this",
+    "true",
+    "undefined",
+];
 
-fn is_primitive_type(word: &str) -> bool {
-    matches!(
-        word,
-        "Array"
-            | "Bool"
-            | "Boolean"
-            | "Date"
-            | "Dictionary"
-            | "Double"
-            | "Float"
-            | "Int"
-            | "Map"
-            | "Number"
-            | "Object"
-            | "Set"
-            | "String"
-            | "Void"
-    )
-}
+const PRIMITIVE_TYPES: &[&str] = &[
+    "Array",
+    "Bool",
+    "Boolean",
+    "Date",
+    "Dictionary",
+    "Double",
+    "Float",
+    "Int",
+    "Map",
+    "Number",
+    "Object",
+    "Set",
+    "String",
+    "Void",
+];
 
 fn is_space(ch: char) -> bool {
     ch == ' ' || ch == '\t'
@@ -197,11 +197,11 @@ pub(crate) fn tokenize_diff_line(content: &str) -> Vec<(std::ops::Range<usize>, 
             let next = (cursor..code.len())
                 .map(|i| code[i].1)
                 .find(|c| !is_space(*c));
-            let kind = if is_keyword(word) {
+            let kind = if KEYWORDS.contains(&word) {
                 DiffTokenKind::Keyword
-            } else if is_literal(word) {
+            } else if LITERALS.contains(&word) {
                 DiffTokenKind::Literal
-            } else if is_primitive_type(word)
+            } else if PRIMITIVE_TYPES.contains(&word)
                 || word.starts_with(|c: char| c.is_ascii_uppercase())
             {
                 DiffTokenKind::Type

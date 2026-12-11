@@ -874,7 +874,11 @@ impl NativeChatView {
     /// new picture gets a label of its own. False when `old` has left the chat box meanwhile, so
     /// the picture goes in at the caret as a new one.
     fn replace_composer_picture(&mut self, old: &str, new: &str, cx: &mut Context<Self>) -> bool {
-        let Some(reference) = super::composer_references::parse_draft(&self.draft)
+        let references = ghostex_gx_chat_core::composer::queries::composer_references(&self.draft);
+        let Ok(references) = serde_json::to_value(references) else {
+            return false;
+        };
+        let Some(reference) = super::composer_references::parse(&self.draft, &references)
             .into_iter()
             .find(|reference| reference.kind == "image" && reference.path == old)
         else {

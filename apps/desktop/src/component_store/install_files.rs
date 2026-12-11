@@ -146,7 +146,6 @@ pub(crate) fn installed_marker_matches(
     )
 }
 
-#[allow(dead_code)]
 pub(crate) fn directory_size(path: &Path) -> Result<u64, String> {
     let mut total = 0_u64;
     for entry in fs::read_dir(path)

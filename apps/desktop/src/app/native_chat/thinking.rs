@@ -66,7 +66,7 @@ impl NativeChatView {
         let motion = capped
             .then(|| self.disclosure_frame(&key, expanded, cx))
             .flatten();
-        let prose = self.rich_markdown_projected(format!("body:{id}"), body, references, &lane, cx);
+        let prose = self.markdown(format!("body:{id}"), body, references, &lane, cx);
         let text_body = match motion {
             // "Show more" and "Show less" ease between the capped height and the full one.
             Some(frame) => self.capped_body_motion(

@@ -115,19 +115,12 @@ pub fn hex_colors(text: &str) -> Vec<Range<usize>> {
     found
 }
 
-/// Whether `markdown` has a `#` token that matches [`hex_color_at`] anywhere (covers both prose
-/// hex colours and inline-code spans like `` `#ff8800` ``, while skipping issue numbers `#123` and
-/// Markdown headings).
-pub(crate) fn has_color_evidence(markdown: &str) -> bool {
-    let mut at = 0;
-    while let Some(offset) = markdown[at..].find('#') {
-        let hash = at + offset;
-        if hex_color_at(markdown, hash).is_some() {
-            return true;
-        }
-        at = hash + 1;
-    }
-    false
+/// Whether `markdown` has a `#` before a hex digit anywhere, the only text a colour can be.
+fn has_color_evidence(markdown: &str) -> bool {
+    markdown
+        .as_bytes()
+        .windows(2)
+        .any(|pair| pair[0] == b'#' && pair[1].is_ascii_hexdigit())
 }
 
 /// One source edit: the bytes it replaces and what replaces them.
@@ -139,7 +132,7 @@ fn mark(source: &str, hex: &str) -> String {
 
 /// The marks for every colour in prose and every code span that names one. Code blocks, links,
 /// pictures, raw HTML and definitions are never looked into.
-pub(crate) fn color_edits(markdown: &str, tree: &Node, edits: &mut Vec<Edit>) {
+fn color_edits(markdown: &str, tree: &Node, edits: &mut Vec<Edit>) {
     match tree {
         Node::Text(_) => {
             let Some(position) = tree.position() else {
@@ -197,7 +190,7 @@ pub(crate) fn color_edits(markdown: &str, tree: &Node, edits: &mut Vec<Edit>) {
 }
 
 /// The marks [`mark_hex_colors`] wrote, each back to the text it wrapped.
-pub(crate) fn unmark_edits(markdown: &str, tree: &Node, edits: &mut Vec<Edit>) {
+fn unmark_edits(markdown: &str, tree: &Node, edits: &mut Vec<Edit>) {
     match tree {
         Node::Link(link) if link.url.starts_with(COLOR_LINK_SCHEME) => {
             // The mark is `[<the text>](ghostex-color:<hex>)` as `mark` wrote it.

@@ -11,12 +11,6 @@ use crate::*;
 /// How long after the first window's first frame an installed web runtime is started, so its
 /// start (which holds the app while Chromium initializes) lands after launch has settled.
 const WEB_RUNTIME_WARM_UP_AFTER: std::time::Duration = std::time::Duration::from_secs(3);
-/// Pause since the last user keystroke or click before background CEF warm-up takes the UI thread,
-/// so warm-up does not freeze typing right after launch.
-const WEB_RUNTIME_WARM_UP_IDLE_GAP: std::time::Duration = std::time::Duration::from_millis(1_500);
-/// Upper bound on deferring background CEF warm-up while the user keeps interacting continuously.
-const WEB_RUNTIME_WARM_UP_MAX_WAIT: std::time::Duration = std::time::Duration::from_secs(12);
-const WEB_RUNTIME_WARM_UP_IDLE_POLL: std::time::Duration = std::time::Duration::from_millis(250);
 
 /// An app-modal open that arrived before CEF was ready.
 pub(crate) struct GpuiAppModalOpenDeferredForCef {
@@ -101,24 +95,9 @@ impl GhostexGpuiApp {
         }
         let app: &gpui::App = cx;
         app.spawn(async move |cx| {
-            let started = std::time::Instant::now();
             cx.background_executor()
                 .timer(WEB_RUNTIME_WARM_UP_AFTER)
                 .await;
-            while started.elapsed() < WEB_RUNTIME_WARM_UP_MAX_WAIT {
-                if web_runtime_state() != WebRuntimeState::Installed {
-                    return;
-                }
-                let active_recently =
-                    crate::app::gx_store::client_presence::last_user_interaction_elapsed()
-                        .is_some_and(|age| age < WEB_RUNTIME_WARM_UP_IDLE_GAP);
-                if !active_recently {
-                    break;
-                }
-                cx.background_executor()
-                    .timer(WEB_RUNTIME_WARM_UP_IDLE_POLL)
-                    .await;
-            }
             if web_runtime_state() != WebRuntimeState::Installed {
                 return;
             }

@@ -245,10 +245,8 @@ pub(crate) fn join_reader_within<T>(
     deadline: std::time::Instant,
     executable: &str,
 ) -> Option<T> {
-    let mut sleep = std::time::Duration::from_micros(500);
     while !reader.is_finished() {
-        let now = std::time::Instant::now();
-        if now >= deadline {
+        if std::time::Instant::now() >= deadline {
             log_reader_problem(
                 "commandReaderAbandoned",
                 "The thread reading the command's output did not finish within its grace after the command exited, so Ghostex stopped waiting for it.",
@@ -256,8 +254,7 @@ pub(crate) fn join_reader_within<T>(
             );
             return None;
         }
-        std::thread::sleep(sleep.min(deadline - now));
-        sleep = (sleep * 2).min(std::time::Duration::from_millis(10));
+        std::thread::sleep(std::time::Duration::from_millis(10));
     }
     let joined = reader.join();
     if joined.is_err() {

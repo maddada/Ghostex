@@ -255,39 +255,6 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) {
         debug_assert!(gpui_remote_gxserver_status_state_is_known(state));
-        let had_connection = self
-            .remote_gxserver_connections
-            .contains_key(remote_machine_id);
-        let state_unchanged = self
-            .remote_machine_connect_states
-            .get(remote_machine_id)
-            .map(String::as_str)
-            == Some(state);
-        let trimmed_message = message.map(str::trim).filter(|message| !message.is_empty());
-        let message_unchanged = if let Some(msg) = trimmed_message {
-            self.remote_machine_status_messages
-                .get(remote_machine_id)
-                .map(String::as_str)
-                == Some(msg)
-        } else if state == GpuiRemoteGxserverConnectState::Connected.wire_status_state()
-            || gpui_remote_gxserver_status_state_is_connect_progress(state)
-        {
-            !self
-                .remote_machine_status_messages
-                .contains_key(remote_machine_id)
-        } else {
-            true
-        };
-        if state_unchanged
-            && message_unchanged
-            && !had_connection
-            && state != GpuiRemoteGxserverConnectState::Connected.wire_status_state()
-        {
-            // Repeated failure on a background reconnect retry: nothing visible changed, so skip
-            // the full sidebar rebuild and endpoint republish while still advancing the retry ladder.
-            self.remote_reconnect_on_status(remote_machine_id, state, cx);
-            return;
-        }
         if gpui_remote_gxserver_status_state_is_broken(state) {
             self.stop_gpui_remote_gxserver_connection(remote_machine_id);
         }
@@ -306,7 +273,7 @@ impl GhostexGpuiApp {
         // machine notice draw (gx_store/remote_clients.rs). A transition without a message leaves
         // the last failure's standing, but a new attempt or a connection clears it so a later
         // failure never explains itself with an earlier one's reason.
-        if let Some(message) = trimmed_message {
+        if let Some(message) = message.map(str::trim).filter(|message| !message.is_empty()) {
             self.remote_machine_status_messages
                 .insert(remote_machine_id.to_string(), message.to_string());
         } else if state == GpuiRemoteGxserverConnectState::Connected.wire_status_state()

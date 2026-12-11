@@ -3,8 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -41,8 +40,6 @@ struct MachineRegistration {
     /// The note that this machine shares this computer's server id was shown, so the renewal every
     /// minute does not show it again.
     shared_server_id_noted: bool,
-    /// A registration pass for this machine is currently running on its background thread.
-    in_flight: bool,
 }
 
 /// Which gxserver a renewal call goes to: this computer's or the connected machine's.
@@ -214,14 +211,10 @@ impl GhostexGpuiApp {
             let machine = registration.entry(machine_id.clone()).or_default();
             // A connection not seen before is a (re)connect: its tokens are new either way.
             let new_connection = machine.holders.insert(connection.local_port);
-            if machine.in_flight && !force && !reverse_changed && !new_connection {
-                continue;
-            }
             if !renewal_due(machine, force || reverse_changed || new_connection, now) {
                 continue;
             }
             machine.last_renewal = Some(now);
-            machine.in_flight = true;
             let may_open_reverse = agent_access
                 && connection.reverse_tunnel.is_none()
                 && machine.reverse_retry_at.is_none_or(|at| at <= now);
@@ -242,186 +235,109 @@ impl GhostexGpuiApp {
         if jobs.is_empty() {
             return;
         }
-        let pass_already_done = crate::app::owner_security::registration_pass_done();
-        let batch_remaining = (!pass_already_done).then(|| Arc::new(AtomicUsize::new(jobs.len())));
-        let batch_targets: Option<Arc<Vec<(String, GpuiRemoteGxserverRequestTarget)>>> =
-            (!pass_already_done).then(|| {
-                Arc::new(
-                    jobs.iter()
-                        .map(|job| (job.machine_id.clone(), job.target.clone()))
-                        .collect(),
-                )
-            });
-        for job in jobs {
-            let machine_id = job.machine_id.clone();
-            let cleanup_machine_id = machine_id.clone();
-            let target = job.target.clone();
-            let batch_remaining_thread = batch_remaining.clone();
-            let batch_targets_thread = batch_targets.clone();
-            let (tx, rx) = futures::channel::oneshot::channel();
-            let spawn_ok = std::thread::Builder::new()
-                .name("ghostex-remote-register".into())
-                .spawn(move || {
-                    let result = crate::app::owner_security::without_prompts(|| {
-                        let outcome = register_machine(job);
-                        let unlock_offer = if pass_already_done {
-                            crate::app::owner_security::old_key_unlock_offer(&target)
-                        } else {
-                            None
-                        };
-                        let waiting_there = crate::app::owner_security::pending_requests(
-                            &crate::app::owner_security::Transport::Remote(target),
-                        );
-                        (outcome, unlock_offer, waiting_there)
-                    });
-                    if let Some(machine) = state().get_mut(&machine_id) {
-                        machine.in_flight = false;
-                    }
-                    let trigger_first_pass_offers = batch_remaining_thread
-                        .as_ref()
-                        .is_some_and(|rem| rem.fetch_sub(1, Ordering::AcqRel) == 1);
-                    if trigger_first_pass_offers {
+        let background = cx.background_executor().clone();
+        cx.spawn(async move |this, cx| {
+            let (outcomes, unlock_offers, waiting_there) = background
+                .spawn(async move {
+                    // Never the system prompt from here: a request waits as a card instead.
+                    crate::app::owner_security::without_prompts(|| {
+                        let targets: Vec<_> = jobs
+                            .iter()
+                            .map(|job| (job.machine_id.clone(), job.target.clone()))
+                            .collect();
+                        let outcomes = jobs.into_iter().map(register_machine).collect::<Vec<_>>();
                         // A full pass: every connected machine's server id is known now, so the
                         // old owner key may be offered (never signed) for a locked computer
                         // (CDXC:Security 2026-11-17 at `owner_security::approve_with_shared_owner_key`).
                         crate::app::owner_security::note_registration_pass();
-                    }
-                    let _ = tx.send((
-                        result,
-                        if trigger_first_pass_offers {
-                            batch_targets_thread
-                        } else {
-                            None
-                        },
-                    ));
+                        let offers = targets
+                            .iter()
+                            .filter_map(|(machine_id, target)| {
+                                crate::app::owner_security::old_key_unlock_offer(target)
+                                    .map(|request| (machine_id.clone(), request))
+                            })
+                            .collect::<Vec<_>>();
+                        // Each computer's waiting requests, so a card whose event this app missed
+                        // still shows (CDXC:Security 2026-11-17 in owner_security/ui.rs at
+                        // `owner_security_show_missed_requests`).
+                        let waiting_there = targets
+                            .into_iter()
+                            .filter_map(|(machine_id, target)| {
+                                crate::app::owner_security::pending_requests(
+                                    &crate::app::owner_security::Transport::Remote(target),
+                                )
+                                .map(|requests| (machine_id, requests))
+                            })
+                            .collect::<Vec<_>>();
+                        (outcomes, offers, waiting_there)
+                    })
                 })
-                .is_ok();
-            if !spawn_ok {
-                if let Some(machine) = state().get_mut(&cleanup_machine_id) {
-                    machine.in_flight = false;
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                for (machine, request) in unlock_offers {
+                    this.owner_security_show_unlock_card(machine, request, cx);
                 }
-                if batch_remaining
-                    .as_ref()
-                    .is_some_and(|rem| rem.fetch_sub(1, Ordering::AcqRel) == 1)
-                {
-                    crate::app::owner_security::note_registration_pass();
+                for (machine, requests) in waiting_there {
+                    this.owner_security_show_missed_requests(machine, requests, cx);
                 }
-                continue;
-            }
-            cx.spawn(async move |this, cx| {
-                let Ok(((outcome, unlock_offer, waiting_there), first_pass_targets)) = rx.await
-                else {
-                    return;
-                };
-                let _ = this.update(cx, |this, cx| {
-                    this.apply_connected_computer_outcome(
-                        outcome,
-                        unlock_offer,
-                        waiting_there,
-                        cx,
-                    );
-                    if let Some(targets) = first_pass_targets {
-                        for (offer_machine_id, offer_target) in targets.iter() {
-                            let offer_machine_id = offer_machine_id.clone();
-                            let offer_target = offer_target.clone();
-                            let (offer_tx, offer_rx) = futures::channel::oneshot::channel();
-                            let ok = std::thread::Builder::new()
-                                .name("ghostex-remote-unlock-offer".into())
-                                .spawn(move || {
-                                    let offer = crate::app::owner_security::without_prompts(|| {
-                                        crate::app::owner_security::old_key_unlock_offer(
-                                            &offer_target,
-                                        )
-                                    });
-                                    let _ = offer_tx.send(offer);
-                                })
-                                .is_ok();
-                            if ok {
-                                cx.spawn(async move |this, cx| {
-                                    if let Ok(Some(request)) = offer_rx.await {
-                                        let _ = this.update(cx, |this, cx| {
-                                            this.owner_security_show_unlock_card(
-                                                offer_machine_id,
-                                                request,
-                                                cx,
-                                            );
-                                        });
-                                    }
-                                })
-                                .detach();
+                for outcome in &outcomes {
+                    for (machine, request) in &outcome.waiting {
+                        this.owner_security_show_waiting_request(machine.clone(), request, cx);
+                    }
+                }
+                for outcome in outcomes {
+                    if let Some((name, server_id)) = &outcome.shared_server_id {
+                        let first = state().get_mut(&outcome.machine_id).is_some_and(|machine| {
+                            !std::mem::replace(&mut machine.shared_server_id_noted, true)
+                        });
+                        if first {
+                            this.dispatch_gpui_app_modal_toast(
+                                "warning",
+                                &format!("Agents can't reach {name}"),
+                                &format!(
+                                    "{name} and this computer both use the Ghostex server id {server_id}, so their agents can't message each other. The connection itself works."
+                                ),
+                                cx,
+                            );
+                        }
+                    }
+                    if outcome.close_reverse {
+                        if let Some(connection) = this
+                            .remote_gxserver_connections
+                            .get_mut(outcome.machine_id.as_str())
+                        {
+                            if let Some(mut reverse) = connection.reverse_tunnel.take() {
+                                reverse.terminate();
                             }
                         }
                     }
-                });
-            })
-            .detach();
-        }
-    }
-
-    fn apply_connected_computer_outcome(
-        &mut self,
-        outcome: RegistrationOutcome,
-        unlock_offer: Option<ghostex_gx_protocol::approval::ApprovalRequest>,
-        waiting_there: Option<Vec<ghostex_gx_protocol::approval::ApprovalRequest>>,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        if let Some(request) = unlock_offer {
-            self.owner_security_show_unlock_card(outcome.machine_id.clone(), request, cx);
-        }
-        if let Some(requests) = waiting_there {
-            self.owner_security_show_missed_requests(outcome.machine_id.clone(), requests, cx);
-        }
-        for (machine, request) in &outcome.waiting {
-            self.owner_security_show_waiting_request(machine.clone(), request, cx);
-        }
-        if let Some((name, server_id)) = &outcome.shared_server_id {
-            let first = state().get_mut(&outcome.machine_id).is_some_and(|machine| {
-                !std::mem::replace(&mut machine.shared_server_id_noted, true)
+                    if outcome.reverse_failed {
+                        if let Some(machine) = state().get_mut(&outcome.machine_id) {
+                            machine.reverse_retry_at = Some(Instant::now() + REVERSE_TUNNEL_RETRY);
+                        }
+                    }
+                    let Some(mut reverse) = outcome.opened_reverse else {
+                        continue;
+                    };
+                    // The connection it was opened for may have been replaced or closed meanwhile;
+                    // a way back that replaced an older one (this computer's gxserver restarted on
+                    // a new port) closes the old one.
+                    match this
+                        .remote_gxserver_connections
+                        .get_mut(outcome.machine_id.as_str())
+                        .filter(|connection| connection.local_port == outcome.local_port)
+                    {
+                        Some(connection) => {
+                            if let Some(mut old) = connection.reverse_tunnel.replace(reverse) {
+                                old.terminate();
+                            }
+                        }
+                        None => reverse.terminate(),
+                    }
+                }
             });
-            if first {
-                self.dispatch_gpui_app_modal_toast(
-                    "warning",
-                    &format!("Agents can't reach {name}"),
-                    &format!(
-                        "{name} and this computer both use the Ghostex server id {server_id}, so their agents can't message each other. The connection itself works."
-                    ),
-                    cx,
-                );
-            }
-        }
-        if outcome.close_reverse {
-            if let Some(connection) = self
-                .remote_gxserver_connections
-                .get_mut(outcome.machine_id.as_str())
-            {
-                if let Some(mut reverse) = connection.reverse_tunnel.take() {
-                    reverse.terminate();
-                }
-            }
-        }
-        if outcome.reverse_failed {
-            if let Some(machine) = state().get_mut(&outcome.machine_id) {
-                machine.reverse_retry_at = Some(Instant::now() + REVERSE_TUNNEL_RETRY);
-            }
-        }
-        let Some(mut reverse) = outcome.opened_reverse else {
-            return;
-        };
-        // The connection it was opened for may have been replaced or closed meanwhile;
-        // a way back that replaced an older one (this computer's gxserver restarted on
-        // a new port) closes the old one.
-        match self
-            .remote_gxserver_connections
-            .get_mut(outcome.machine_id.as_str())
-            .filter(|connection| connection.local_port == outcome.local_port)
-        {
-            Some(connection) => {
-                if let Some(mut old) = connection.reverse_tunnel.replace(reverse) {
-                    old.terminate();
-                }
-            }
-            None => reverse.terminate(),
-        }
+        })
+        .detach();
     }
 
     /// The connection on `local_port` to a machine ended. The machine is forgotten (so this

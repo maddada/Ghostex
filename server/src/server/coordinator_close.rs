@@ -92,12 +92,11 @@ fn close_remote_threads_with_coordinator(
             "{}:{}:{}",
             state.metadata.server_id, coordinator.0, coordinator.1
         );
-        drop(db);
-        let close_computer = |server_id: String, threads: Vec<(String, String)>| {
+        for (server_id, threads) in by_computer {
             let Some(computer) = crate::connected_computers::find(&server_id)
                 .filter(|computer| computer.agent_access)
             else {
-                return;
+                continue;
             };
             // Only the ones open there: a closed session needs no close.
             let only_sessions: Vec<Value> = threads
@@ -111,14 +110,13 @@ fn close_remote_threads_with_coordinator(
                 "/api/readPresentationSnapshot",
                 json!({ "onlySessions": only_sessions }),
             ) else {
-                return;
+                continue;
             };
             let open = snapshot
                 .pointer("/snapshot/sessions")
                 .and_then(Value::as_array)
                 .cloned()
                 .unwrap_or_default();
-            let db = open_gxserver_database(&state.paths).ok();
             for (project_id, session_id) in threads {
                 let is_open = open.iter().any(|session| {
                     session.get("projectId").and_then(Value::as_str) == Some(project_id.as_str())
@@ -143,26 +141,12 @@ fn close_remote_threads_with_coordinator(
                     }),
                 );
                 if closed.is_some() {
-                    if let Some(ref db) = db {
-                        let _ = crate::coordinators::mark_remote_thread_closed_with_coordinator(
-                            db,
-                            &(server_id.clone(), project_id, session_id),
-                        );
-                    }
+                    let _ = crate::coordinators::mark_remote_thread_closed_with_coordinator(
+                        &db,
+                        &(server_id.clone(), project_id, session_id),
+                    );
                 }
             }
-        };
-        if by_computer.len() <= 1 {
-            for (server_id, threads) in by_computer {
-                close_computer(server_id, threads);
-            }
-        } else {
-            std::thread::scope(|scope| {
-                for (server_id, threads) in by_computer {
-                    let close_ref = &close_computer;
-                    scope.spawn(move || close_ref(server_id, threads));
-                }
-            });
         }
     });
 }
@@ -185,40 +169,17 @@ pub(crate) fn wake_remote_threads_closed_with_coordinator(
         else {
             return;
         };
-        drop(db);
-        let mut by_computer: std::collections::BTreeMap<String, Vec<(String, String)>> =
-            std::collections::BTreeMap::new();
         for (server_id, project_id, session_id) in threads {
-            by_computer
-                .entry(server_id)
-                .or_default()
-                .push((project_id, session_id));
-        }
-        let wake_computer = |server_id: String, threads: Vec<(String, String)>| {
             let Some(computer) = crate::connected_computers::find(&server_id)
                 .filter(|computer| computer.agent_access)
             else {
-                return;
+                continue;
             };
-            for (project_id, session_id) in threads {
-                let _ = super::coordinator_remote_runtime::remote_rpc(
-                    &computer,
-                    "/api/wakeSession",
-                    json!({ "projectId": project_id, "sessionId": session_id }),
-                );
-            }
-        };
-        if by_computer.len() <= 1 {
-            for (server_id, threads) in by_computer {
-                wake_computer(server_id, threads);
-            }
-        } else {
-            std::thread::scope(|scope| {
-                for (server_id, threads) in by_computer {
-                    let wake_ref = &wake_computer;
-                    scope.spawn(move || wake_ref(server_id, threads));
-                }
-            });
+            let _ = super::coordinator_remote_runtime::remote_rpc(
+                &computer,
+                "/api/wakeSession",
+                json!({ "projectId": project_id, "sessionId": session_id }),
+            );
         }
     });
 }

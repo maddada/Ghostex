@@ -470,11 +470,7 @@ impl GhostexGpuiApp {
                 || self
                     .remote_machine_connect_states
                     .get(remote_machine_id.as_str())
-                    .is_some_and(|state| state == "authFailed" || state == "connecting")
-                || self
-                    .gx_store
-                    .remote_reconnect
-                    .is_in_flight(remote_machine_id.as_str()))
+                    .is_some_and(|state| state == "authFailed" || state == "connecting"))
         {
             self.remote_reconnect_from_sidebar(&remote_machine_id, cx);
         }

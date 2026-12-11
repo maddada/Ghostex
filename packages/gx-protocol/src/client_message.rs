@@ -3,16 +3,6 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// Stream position a client already holds for one conversation, sent on reconnect so gxserver can
-/// answer `sessionChatResumed` plus only missed frames instead of a full snapshot (`chatResume`).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ChatStreamResume {
-    pub server_id: String,
-    pub epoch: i64,
-    pub seq: i64,
-}
-
 /// Client to server socket message. The server ignores any `type` it does not know.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(
@@ -35,9 +25,8 @@ pub enum ClientMessage {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         renderer_commands: Option<bool>,
     },
-    /// No acknowledgement frame exists: the reply is the next `sessionChatSnapshot` (or
-    /// `sessionChatResumed` plus missed frames when `resume` matches the current generation), and
-    /// an unknown session gets no reply at all.
+    /// No acknowledgement frame exists: the reply is the next `sessionChatSnapshot` for the
+    /// session, and an unknown session gets no reply at all.
     SubscribeSessionChat {
         project_id: String,
         session_id: String,
@@ -45,10 +34,6 @@ pub enum ClientMessage {
         /// (new epoch); lowering it does nothing.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         limit: Option<u32>,
-        /// Optional stream position for reconnect resume (`chatResume`). Older servers ignore this
-        /// field and reply with a full snapshot; omit on first subscribe or explicit refresh.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        resume: Option<ChatStreamResume>,
     },
     UnsubscribeSessionChat {
         project_id: String,

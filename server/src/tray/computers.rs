@@ -20,11 +20,14 @@ const RETRY_AFTER: Duration = Duration::from_secs(15);
 /// At most this many computers are listed.
 const MAX_COMPUTERS: usize = 8;
 
-/// What one computer's last read gave, already grouped for the tray menu so every 2.5 s poll
-/// does not clone and re-group unchanged remote rows.
+/// What one computer's last read gave.
 #[derive(Clone)]
 pub(super) enum Read {
-    Grouped(super::status::Grouped),
+    /// Its `listProjects` and `listSessions` rows.
+    Rows {
+        projects: Vec<Value>,
+        sessions: Vec<Value>,
+    },
     /// Why it could not be read, as the menu says it.
     Unavailable(&'static str),
 }
@@ -67,7 +70,7 @@ pub(super) fn connected() -> Vec<(ConnectedComputer, Read)> {
             });
         let due = match &entry.read {
             None => true,
-            Some(Read::Grouped(_)) => entry.at.elapsed() >= READ_EVERY,
+            Some(Read::Rows { .. }) => entry.at.elapsed() >= READ_EVERY,
             Some(Read::Unavailable(_)) => entry.at.elapsed() >= RETRY_AFTER,
         };
         if due && !entry.reading {
@@ -114,11 +117,7 @@ fn read(computer: &ConnectedComputer) -> Read {
         ),
     );
     match (projects, sessions) {
-        (Some(projects), Some(sessions)) => {
-            let now = chrono::Utc::now().timestamp_millis();
-            let rows = crate::live_activity::runtime::rows_only_of(&projects, &sessions, now);
-            Read::Grouped(super::status::grouped(&rows))
-        }
+        (Some(projects), Some(sessions)) => Read::Rows { projects, sessions },
         _ => Read::Unavailable("Can't be reached right now"),
     }
 }

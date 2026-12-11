@@ -355,15 +355,9 @@ impl SidebarViewModel {
                     != inputs.settings.session_tags_enabled
         });
         let meta_dirty = previous.as_ref().is_none_or(|previous| {
-            changes
-                .projects_changed
-                .iter()
-                .any(|project| project.machine == machine)
-                || changes
-                    .projects_removed
-                    .iter()
-                    .any(|project| project.machine == machine)
-                || changes.project_order_changed.contains(&machine)
+            !changes.projects_changed.is_empty()
+                || !changes.projects_removed.is_empty()
+                || !changes.project_order_changed.is_empty()
                 || changes.side_state.workspace_groups
                 || previous.inputs.host.recent_project_ids != inputs.host.recent_project_ids
                 || previous.inputs.host.remote_recent_project_ids

@@ -10,7 +10,7 @@
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime};
 
 use chrono::{DateTime, Local, NaiveDate};
@@ -32,8 +32,6 @@ const FILES_MAX: usize = 5;
 const LINE_MAX_CHARS: usize = 160;
 /// How long a desk built for a chat frame is reused.
 const FRESH_FOR: Duration = Duration::from_secs(5);
-/// How long a cached non-bot project lookup (`None`) is reused before checking again in the background.
-const NON_BOT_FRESH_FOR: Duration = Duration::from_secs(60);
 
 fn short(text: &str) -> String {
     let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -339,180 +337,38 @@ pub(crate) fn desk_op(
     Ok(json!({ "desk": build_desk(&state.paths, db, repository, bot)? }))
 }
 
-struct CachedDesk {
-    refreshed_at: Option<Instant>,
-    desk: Option<Value>,
-    refreshing: bool,
-}
-
-static DESK_CACHE: Mutex<Option<HashMap<String, CachedDesk>>> = Mutex::new(None);
-
-fn compute_chat_desk(paths: &GxserverPaths, server_id: &str, project_id: &str) -> Option<Value> {
-    let db = crate::storage::open_gxserver_database(paths).ok()?;
-    let bot = bot_for_project(&db, project_id).ok()??;
-    let repository = DomainRepository::new(&db, server_id);
-    build_desk(paths, &db, &repository, &bot).ok()
-}
-
-fn cache_entry_stale(entry: &CachedDesk) -> bool {
-    let Some(at) = entry.refreshed_at else {
-        return true;
-    };
-    let ttl = if entry.desk.is_some() {
-        FRESH_FOR
-    } else {
-        NON_BOT_FRESH_FOR
-    };
-    at.elapsed() >= ttl
-}
-
-fn spawn_desk_refresh(state: Arc<AppState>, project_id: String, session_id: Option<String>) {
-    let work = move || {
-        let new_desk = compute_chat_desk(&state.paths, &state.metadata.server_id, &project_id);
-        let changed = {
-            let mut guard = DESK_CACHE
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            let cache = guard.get_or_insert_with(HashMap::new);
-            let prev = cache
-                .get(&project_id)
-                .and_then(|entry| entry.desk.as_ref())
-                .cloned();
-            let changed = prev != new_desk;
-            cache.retain(|key, entry| {
-                key == &project_id
-                    || entry.refreshing
-                    || entry
-                        .refreshed_at
-                        .is_some_and(|at| at.elapsed() < NON_BOT_FRESH_FOR * 2)
-            });
-            cache.insert(
-                project_id.clone(),
-                CachedDesk {
-                    refreshed_at: Some(Instant::now()),
-                    desk: new_desk,
-                    refreshing: false,
-                },
-            );
-            changed
-        };
-        if changed {
-            if let Some(session_id) = session_id {
-                crate::server::republish_session_chat(&state, &project_id, &session_id);
-            }
-        }
-    };
-    if let Ok(handle) = tokio::runtime::Handle::try_current() {
-        handle.spawn_blocking(work);
-    } else {
-        let _ = std::thread::Builder::new()
-            .name("gxserver-gbot-desk".into())
-            .spawn(work);
-    }
-}
-
-/// Non-blocking cache read for chat stream frame builders (`insert_coordinator_threads`, which runs
-/// under the chat stream emit lock and must never open SQLite or scan disk synchronously).
-/// Returns the last built desk immediately and kicks off a deduplicated background refresh when
-/// stale, republishing `session_id` if the desk changed.
-pub(crate) fn chat_desk_cached(
-    state: &Arc<AppState>,
-    project_id: &str,
-    session_id: &str,
-) -> Option<Value> {
+/// The desk a chat of a GBot carries (`coordinatorThreads.gbotDesk`), built at most every few
+/// seconds per project; `None` for a chat of any other project or while GBots are off.
+pub(crate) fn chat_desk(paths: &GxserverPaths, server_id: &str, project_id: &str) -> Option<Value> {
+    type Cache = HashMap<String, (Instant, Option<Value>)>;
+    static CACHE: Mutex<Option<Cache>> = Mutex::new(None);
     if !super::gbots_shown() {
         return None;
     }
-    let (cached, should_refresh) = {
-        let mut guard = DESK_CACHE
+    {
+        let guard = CACHE
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let cache = guard.get_or_insert_with(HashMap::new);
-        let entry = cache
-            .entry(project_id.to_string())
-            .or_insert_with(|| CachedDesk {
-                refreshed_at: None,
-                desk: None,
-                refreshing: false,
-            });
-        let stale = !entry.refreshing && cache_entry_stale(entry);
-        if stale {
-            entry.refreshing = true;
-        }
-        (entry.desk.clone(), stale)
-    };
-    if should_refresh {
-        spawn_desk_refresh(
-            state.clone(),
-            project_id.to_string(),
-            Some(session_id.to_string()),
-        );
-    }
-    cached
-}
-
-/// The desk a chat of a GBot carries (`coordinatorThreads.gbotDesk`), for HTTP chat reads outside
-/// the stream emit lock: warms a cold cache once synchronously so the initial open never misses
-/// the desk, then uses stale-while-revalidate in the background once populated.
-pub(crate) fn chat_desk_for_read(
-    state: &Arc<AppState>,
-    project_id: &str,
-    session_id: &str,
-) -> Option<Value> {
-    if !super::gbots_shown() {
-        return None;
-    }
-    let (cold, cached, should_refresh) = {
-        let mut guard = DESK_CACHE
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let cache = guard.get_or_insert_with(HashMap::new);
-        match cache.get_mut(project_id) {
-            Some(entry) if entry.refreshed_at.is_some() => {
-                let stale = !entry.refreshing && cache_entry_stale(entry);
-                if stale {
-                    entry.refreshing = true;
-                }
-                (false, entry.desk.clone(), stale)
-            }
-            Some(entry) if entry.refreshing => (false, entry.desk.clone(), false),
-            _ => {
-                cache.insert(
-                    project_id.to_string(),
-                    CachedDesk {
-                        refreshed_at: None,
-                        desk: None,
-                        refreshing: true,
-                    },
-                );
-                (true, None, false)
+        if let Some((at, desk)) = guard.as_ref().and_then(|cache| cache.get(project_id)) {
+            if at.elapsed() < FRESH_FOR {
+                return desk.clone();
             }
         }
-    };
-    if cold {
-        let desk = compute_chat_desk(&state.paths, &state.metadata.server_id, project_id);
-        let mut guard = DESK_CACHE
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let cache = guard.get_or_insert_with(HashMap::new);
-        cache.insert(
-            project_id.to_string(),
-            CachedDesk {
-                refreshed_at: Some(Instant::now()),
-                desk: desk.clone(),
-                refreshing: false,
-            },
-        );
-        return desk;
     }
-    if should_refresh {
-        spawn_desk_refresh(
-            state.clone(),
-            project_id.to_string(),
-            Some(session_id.to_string()),
-        );
-    }
-    cached
+    let desk = (|| {
+        let db = crate::storage::open_gxserver_database(paths).ok()?;
+        let bot = bot_for_project(&db, project_id).ok()??;
+        let repository = DomainRepository::new(&db, server_id);
+        build_desk(paths, &db, &repository, &bot).ok()
+    })();
+    let mut guard = CACHE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let cache = guard.get_or_insert_with(HashMap::new);
+    // A gxserver keeps few bots; drop the stale ones so a removed bot's project leaves too.
+    cache.retain(|_, (at, _)| at.elapsed() < FRESH_FOR * 12);
+    cache.insert(project_id.to_string(), (Instant::now(), desk.clone()));
+    desk
 }
 
 /// `ghostex gbots desk` in words.

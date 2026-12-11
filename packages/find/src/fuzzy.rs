@@ -188,78 +188,16 @@ impl Matcher {
             return None;
         }
 
-        // Fast O(n) forward subsequence check: reject non-subsequences before paying
-        // for bonus tables or DP matrices, and record tightest earliest column per row.
-        let mut earliest_stack = [0usize; 64];
-        let mut earliest_vec: Vec<usize>;
-        let earliest: &mut [usize] = if m <= earliest_stack.len() {
-            &mut earliest_stack[..m]
-        } else {
-            earliest_vec = vec![0; m];
-            &mut earliest_vec[..m]
-        };
-        earliest[0] = 0;
-        let mut pos = 1usize;
-        for i in 1..m {
-            let target = needle[i];
-            let mut found = None;
-            while pos < n {
-                if eqi(win[pos], target) {
-                    found = Some(pos);
-                    pos += 1;
-                    break;
-                }
-                pos += 1;
-            }
-            let Some(col) = found else {
-                return None;
-            };
-            earliest[i] = col;
-        }
-
         if m * n > DP_BUDGET {
             return greedy(needle, hay, sidx);
         }
-
-        // Backward subsequence scan to bound the rightmost feasible column per row.
-        let mut latest_stack = [0usize; 64];
-        let mut latest_vec: Vec<usize>;
-        let latest: &mut [usize] = if m <= latest_stack.len() {
-            &mut latest_stack[..m]
-        } else {
-            latest_vec = vec![0; m];
-            &mut latest_vec[..m]
-        };
-        latest[m - 1] = n - 1;
-        if m >= 2 {
-            let mut rpos = n - 1;
-            for i in (0..m - 1).rev() {
-                let target = needle[i];
-                while rpos > 0 {
-                    rpos -= 1;
-                    if eqi(win[rpos], target) {
-                        latest[i] = rpos;
-                        break;
-                    }
-                }
-            }
-        }
-
         self.ensure(m * n, n);
-        self.dp(needle, hay, win, sidx, earliest, latest)
+        self.dp(needle, hay, win, sidx)
     }
 
     /// Affine-gap optimal alignment. `mm[i][j]` = best score for aligning
     /// `needle[0..=i]` with `needle[i]` matched exactly at window column `j`.
-    fn dp(
-        &mut self,
-        needle: &[u8],
-        hay: &[u8],
-        win: &[u8],
-        base: usize,
-        earliest: &[usize],
-        latest: &[usize],
-    ) -> Option<Match> {
+    fn dp(&mut self, needle: &[u8], hay: &[u8], win: &[u8], base: usize) -> Option<Match> {
         let m = needle.len();
         let n = win.len();
 
@@ -273,9 +211,7 @@ impl Matcher {
         }
 
         // row 0: first needle char, with leading-skip penalty j*GAP_EXT
-        let lo0 = earliest[0];
-        let hi0 = latest[0];
-        for j in lo0..=hi0 {
+        for j in 0..n {
             if eqi(win[j], needle[0]) {
                 self.mm[j] = SCORE_MATCH + self.b[j] * FIRST_CHAR_MULT + (j as i32) * GAP_EXT;
             } else {
@@ -287,49 +223,39 @@ impl Matcher {
         for i in 1..m {
             let row = i * n;
             let prow = (i - 1) * n;
-            let prev_lo = earliest[i - 1];
-            let prev_hi = latest[i - 1];
-            let cur_lo = earliest[i];
-            let cur_hi = latest[i];
 
-            // prefix-max R[x] = max_{prev_lo <= c <= x} (mm[prow+c] - GAP_EXT*c), with argmax
+            // prefix-max R[x] = max_{c<=x} (mm[prow+c] - GAP_EXT*c), with argmax
             let mut run_best: i32 = NEG;
             let mut run_arg: i32 = -1;
-            if cur_hi >= 2 {
-                let r_end = cur_hi - 2;
-                for c in prev_lo..=r_end {
-                    if c <= prev_hi {
-                        let v = self.mm[prow + c];
-                        if v > NEG {
-                            let adj = v - (c as i32) * GAP_EXT;
-                            if adj > run_best {
-                                run_best = adj;
-                                run_arg = c as i32;
-                            }
-                        }
+            for c in 0..n {
+                let v = self.mm[prow + c];
+                if v > NEG {
+                    let adj = v - (c as i32) * GAP_EXT;
+                    if adj > run_best {
+                        run_best = adj;
+                        run_arg = c as i32;
                     }
-                    self.r_best[c] = run_best;
-                    self.r_arg[c] = run_arg;
                 }
+                self.r_best[c] = run_best;
+                self.r_arg[c] = run_arg;
             }
 
-            let target = needle[i];
-            for j in cur_lo..=cur_hi {
+            for j in 0..n {
                 let idx = row + j;
-                if !eqi(win[j], target) {
+                if !eqi(win[j], needle[i]) {
                     self.mm[idx] = NEG;
                     self.par[idx] = -1;
                     continue;
                 }
                 // consecutive: predecessor matched at j-1
                 let mut v_con: i32 = NEG;
-                if j >= prev_lo + 1 && j - 1 <= prev_hi && self.mm[prow + j - 1] > NEG {
+                if j >= 1 && self.mm[prow + j - 1] > NEG {
                     v_con = self.mm[prow + j - 1] + SCORE_MATCH + self.b[j].max(BONUS_CONSECUTIVE);
                 }
                 // gap: predecessor matched at c <= j-2
                 let mut v_non: i32 = NEG;
                 let mut non_par: i32 = -1;
-                if j >= prev_lo + 2 && self.r_best[j - 2] > NEG {
+                if j >= 2 && self.r_best[j - 2] > NEG {
                     let pred = GAP_START + ((j - 2) as i32) * GAP_EXT + self.r_best[j - 2];
                     v_non = pred + SCORE_MATCH + self.b[j];
                     non_par = self.r_arg[j - 2];
@@ -348,7 +274,7 @@ impl Matcher {
         let mut best: i32 = NEG;
         let mut best_j: usize = 0;
         let last_row = (m - 1) * n;
-        for j in earliest[m - 1]..=latest[m - 1] {
+        for j in 0..n {
             if self.mm[last_row + j] > best {
                 best = self.mm[last_row + j];
                 best_j = j;
@@ -385,36 +311,17 @@ fn exact_substring_match(needle: &[u8], hay: &[u8]) -> Option<Match> {
     if needle.is_empty() {
         return Some(Match::empty(0));
     }
-    let nlen = needle.len();
-    if nlen > hay.len() {
+    if needle.len() > hay.len() {
         return None;
     }
 
-    let ideal = ideal_score(nlen);
-    let first_lo = lower(needle[0]);
-    let first_is_alpha = first_lo.is_ascii_lowercase();
-    let max_start = hay.len() - nlen;
-
     let mut best: Option<Match> = None;
     let mut start: usize = 0;
-    while start <= max_start {
-        let b = hay[start];
-        let first_ok = if first_is_alpha {
-            (b | 0x20) == first_lo
-        } else {
-            b == first_lo
-        };
-        if !first_ok {
-            start += 1;
-            continue;
-        }
-        let mut matched = true;
-        for offset in 1..nlen {
-            if !eqi(needle[offset], hay[start + offset]) {
-                matched = false;
-                break;
-            }
-        }
+    while start + needle.len() <= hay.len() {
+        let matched = needle
+            .iter()
+            .enumerate()
+            .all(|(offset, &nc)| eqi(nc, hay[start + offset]));
         if matched {
             let previous = if start == 0 {
                 Class::White
@@ -423,19 +330,15 @@ fn exact_substring_match(needle: &[u8], hay: &[u8]) -> Option<Match> {
             };
             let boundary_bonus = bonus_at(previous, class_of(hay[start]));
             let boundary_penalty = (BONUS_BOUNDARY - boundary_bonus).max(0) * FIRST_CHAR_MULT;
-            let score = ideal - boundary_penalty;
-            if best.is_none_or(|current| score > current.score) {
-                let mut result = Match::empty(score);
-                if start + nlen - 1 <= u16::MAX as usize {
-                    let highlighted = nlen.min(MAX_POSITIONS);
-                    for offset in 0..highlighted {
-                        result.positions[offset] = (start + offset) as u16;
-                    }
-                    result.pos_len = highlighted as u8;
+            let mut result = Match::empty(ideal_score(needle.len()) - boundary_penalty);
+            if start + needle.len() - 1 <= u16::MAX as usize {
+                let highlighted = needle.len().min(MAX_POSITIONS);
+                for offset in 0..highlighted {
+                    result.positions[offset] = (start + offset) as u16;
                 }
-                if score == ideal {
-                    return Some(result);
-                }
+                result.pos_len = highlighted as u8;
+            }
+            if best.is_none_or(|current| result.score > current.score) {
                 best = Some(result);
             }
         }

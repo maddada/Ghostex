@@ -476,9 +476,8 @@ pub fn carry_session_work(db: &Connection, from: &SessionKey, to: &SessionKey) {
     if from == to {
         return;
     }
-    if db
-        .execute(
-            r#"
+    let _ = db.execute(
+        r#"
         UPDATE coordinator_work_items SET coordinatorProjectId = ?3, coordinatorSessionId = ?4
         WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2
           AND NOT EXISTS (
@@ -486,13 +485,8 @@ pub fn carry_session_work(db: &Connection, from: &SessionKey, to: &SessionKey) {
             WHERE coordinatorProjectId = ?3 AND coordinatorSessionId = ?4
           )
         "#,
-            params![from.0, from.1, to.0, to.1],
-        )
-        .unwrap_or(0)
-        > 0
-    {
-        super::work::note_work_items_written();
-    }
+        params![from.0, from.1, to.0, to.1],
+    );
     let mut topics = read_topics(db);
     if !topics.contains_key(&topic_record_key(to)) {
         if let Some(topic) = topics.remove(&topic_record_key(from)) {

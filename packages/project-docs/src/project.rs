@@ -6,10 +6,7 @@ use std::{
     collections::{HashMap, VecDeque},
     fs,
     path::{Path, PathBuf},
-    sync::{
-        atomic::{AtomicBool, AtomicU64, Ordering},
-        Arc, Mutex, OnceLock,
-    },
+    sync::{Arc, Mutex, OnceLock},
     time::{Duration, Instant},
 };
 
@@ -135,35 +132,20 @@ pub struct SearchOutcome {
     pub incomplete: bool,
 }
 
-/// One indexed file or folder under a project root, with precomputed lowercase path and depth
-/// so keystroke searches filter in memory without allocating per entry.
-struct IndexEntry {
-    relative_path: String,
-    lower_path: String,
-    lower_name_start: usize,
-    depth: usize,
-    is_directory: bool,
-}
-
 /// Every file and folder under one root, as last walked.
 struct Index {
     built: Instant,
-    entries: Vec<IndexEntry>,
+    entries: Vec<(String, bool)>,
     incomplete: bool,
-    max_scanned: usize,
-    refreshing: AtomicBool,
 }
 
 static INDEXES: OnceLock<Mutex<HashMap<PathBuf, Arc<Index>>>> = OnceLock::new();
-static BUILD_LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> = OnceLock::new();
-static INDEX_GENERATION: AtomicU64 = AtomicU64::new(0);
-/// How long a walk stays fresh before the next search refreshes it in the background.
+/// How long a walk answers searches before the next search walks again.
 const INDEX_AGE: Duration = Duration::from_secs(20);
 const MAX_INDEXES: usize = 8;
 
 /// Drops every cached walk, so the next search sees a file just created, renamed or deleted.
 pub fn invalidate_indexes() {
-    INDEX_GENERATION.fetch_add(1, Ordering::SeqCst);
     if let Some(indexes) = INDEXES.get() {
         indexes
             .lock()
@@ -172,115 +154,57 @@ pub fn invalidate_indexes() {
     }
 }
 
-fn cached_index(root: &Path, max_scanned: usize) -> Option<Arc<Index>> {
-    INDEXES
-        .get_or_init(Default::default)
+/// CDXC:Docs 2026-09-27 WHY:
+/// A walk of a large project (this repo holds over 200,000 files and folders, mostly vendored sources) takes about a second, far too slow to repeat on every keystroke of the Files search. One walk per root is kept for a few seconds and every search in that time filters it in memory; mutations drop it (`invalidate_indexes`).
+fn index(root: &Path, max_scanned: usize) -> Arc<Index> {
+    let indexes = INDEXES.get_or_init(Default::default);
+    if let Some(index) = indexes
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .get(root)
-        .filter(|index| !index.incomplete || index.max_scanned >= max_scanned)
-        .cloned()
-}
-
-fn store_index(root: &Path, index: Arc<Index>, generation: u64) {
-    if INDEX_GENERATION.load(Ordering::SeqCst) != generation {
-        return;
+        .filter(|index| index.built.elapsed() < INDEX_AGE)
+    {
+        return index.clone();
     }
-    let mut indexes = INDEXES
-        .get_or_init(Default::default)
+    let index = Arc::new(walk(root, max_scanned));
+    let mut indexes = indexes
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if INDEX_GENERATION.load(Ordering::SeqCst) != generation {
-        return;
-    }
-    if indexes.len() >= MAX_INDEXES && !indexes.contains_key(root) {
-        indexes.retain(|_, existing| existing.built.elapsed() < INDEX_AGE);
+    if indexes.len() >= MAX_INDEXES {
+        indexes.retain(|_, index| index.built.elapsed() < INDEX_AGE);
         if indexes.len() >= MAX_INDEXES {
             indexes.clear();
         }
     }
-    indexes.insert(root.to_path_buf(), index);
+    indexes.insert(root.to_path_buf(), index.clone());
+    index
 }
 
-fn build_lock(root: &Path) -> Arc<Mutex<()>> {
-    let mut locks = BUILD_LOCKS
-        .get_or_init(Default::default)
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if locks.len() >= MAX_INDEXES * 2 && !locks.contains_key(root) {
-        locks.retain(|_, lock| Arc::strong_count(lock) > 1);
-    }
-    locks.entry(root.to_path_buf()).or_default().clone()
-}
-
-/// CDXC:Docs 2026-09-27 WHY:
-/// One walk per root is kept in memory so every keystroke filters it without hitting disk;
-/// mutations drop it (`invalidate_indexes`). A walk older than [`INDEX_AGE`] still answers
-/// immediately while a background thread replaces it, and concurrent cold searches share one walk
-/// per root so typing never stalls for a synchronous rescan.
-fn index(root: &Path, max_scanned: usize) -> Arc<Index> {
-    if let Some(cached) = cached_index(root, max_scanned) {
-        if cached.built.elapsed() >= INDEX_AGE && !cached.refreshing.swap(true, Ordering::SeqCst) {
-            let root = root.to_path_buf();
-            let generation = INDEX_GENERATION.load(Ordering::SeqCst);
-            let cached_for_err = cached.clone();
-            let spawned = std::thread::Builder::new()
-                .name("ghostex-project-index".into())
-                .spawn(move || {
-                    let rebuilt = Arc::new(walk(&root, max_scanned));
-                    store_index(&root, rebuilt, generation);
-                });
-            if spawned.is_err() {
-                cached_for_err.refreshing.store(false, Ordering::SeqCst);
-            }
-        }
-        return cached;
-    }
-    let lock = build_lock(root);
-    let _building = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    if let Some(cached) = cached_index(root, max_scanned) {
-        return cached;
-    }
-    let generation = INDEX_GENERATION.load(Ordering::SeqCst);
-    let built = Arc::new(walk(root, max_scanned));
-    store_index(root, built.clone(), generation);
-    built
-}
-
-/// Walks `root` breadth-first, nearest folders first, leaving out what `is_hidden_entry`,
-/// vendored dependency folders (`.dependencies`, `vendor`, `third_party`, ...) and extra
-/// cache/build folders hide, and never following a symlinked folder.
+/// Walks `root` breadth-first, nearest folders first, leaving out what `is_hidden_entry` hides and
+/// never following a symlinked folder.
 fn walk(root: &Path, max_scanned: usize) -> Index {
     let mut entries = Vec::new();
-    let mut queue: VecDeque<(PathBuf, String, usize)> =
-        VecDeque::from([(root.to_path_buf(), String::new(), 0)]);
+    let mut queue: VecDeque<(PathBuf, String)> =
+        VecDeque::from([(root.to_path_buf(), String::new())]);
     let mut incomplete = false;
-    'walk: while let Some((directory, relative_directory, depth)) = queue.pop_front() {
+    'walk: while let Some((directory, relative_directory)) = queue.pop_front() {
         let Ok(children) = fs::read_dir(&directory) else {
             continue;
         };
-        let mut kept: Vec<(String, PathBuf, bool)> = Vec::new();
-        for child in children.flatten() {
+        let mut children: Vec<_> = children.flatten().collect();
+        children.sort_by_key(|child| child.file_name());
+        for child in children {
+            if entries.len() >= max_scanned {
+                incomplete = true;
+                break 'walk;
+            }
+            let name = child.file_name().to_string_lossy().into_owned();
             let Ok(file_type) = child.file_type() else {
                 continue;
             };
             let is_directory = file_type.is_dir();
-            let name = child.file_name().to_string_lossy().into_owned();
             if is_hidden_entry(root, &relative_directory, &name, is_directory) {
                 continue;
-            }
-            if is_directory
-                && crate::content_search::VENDORED_DIRECTORY_NAMES.contains(&name.as_str())
-            {
-                continue;
-            }
-            kept.push((name, child.path(), is_directory));
-        }
-        kept.sort_by(|a, b| a.0.cmp(&b.0));
-        for (name, child_path, is_directory) in kept {
-            if entries.len() >= max_scanned {
-                incomplete = true;
-                break 'walk;
             }
             let relative_path = if relative_directory.is_empty() {
                 name
@@ -288,29 +212,15 @@ fn walk(root: &Path, max_scanned: usize) -> Index {
                 format!("{relative_directory}/{name}")
             };
             if is_directory {
-                let child_name = relative_path.rsplit('/').next().unwrap_or(&relative_path);
-                if crate::content_search::is_skipped_search_directory(child_name, &relative_path) {
-                    continue;
-                }
-                queue.push_back((child_path, relative_path.clone(), depth + 1));
+                queue.push_back((child.path(), relative_path.clone()));
             }
-            let lower_path = relative_path.to_lowercase();
-            let lower_name_start = lower_path.rfind('/').map_or(0, |index| index + 1);
-            entries.push(IndexEntry {
-                relative_path,
-                lower_path,
-                lower_name_start,
-                depth,
-                is_directory,
-            });
+            entries.push((relative_path, is_directory));
         }
     }
     Index {
         built: Instant::now(),
         entries,
         incomplete,
-        max_scanned,
-        refreshing: AtomicBool::new(false),
     }
 }
 
@@ -346,43 +256,39 @@ pub fn search_with_extensions(
             incomplete: false,
         };
     }
-    let lower_extensions: Vec<String> = extensions
-        .iter()
-        .map(|extension| extension.to_ascii_lowercase())
-        .collect();
     let index = index(root, max_scanned);
-    let last_word = words.last().map(String::as_str).unwrap_or("");
-    let has_extension = |lower_name: &str| {
-        lower_name
-            .rsplit_once('.')
-            .is_some_and(|(stem, extension)| {
-                !stem.is_empty() && lower_extensions.iter().any(|wanted| wanted == extension)
-            })
+    let last_word = words.last().cloned().unwrap_or_default();
+    let has_extension = |path: &str| {
+        let name = path.rsplit('/').next().unwrap_or(path);
+        name.rsplit_once('.').is_some_and(|(stem, extension)| {
+            !stem.is_empty()
+                && extensions
+                    .iter()
+                    .any(|wanted| wanted.eq_ignore_ascii_case(extension))
+        })
     };
-    let mut found: Vec<(bool, usize, usize, &IndexEntry)> = index
+    let mut found: Vec<(bool, usize, usize, &(String, bool))> = index
         .entries
         .iter()
         .filter_map(|entry| {
-            let lower_name = &entry.lower_path[entry.lower_name_start..];
-            if !lower_extensions.is_empty() && (entry.is_directory || !has_extension(lower_name)) {
+            if !extensions.is_empty() && (entry.1 || !has_extension(&entry.0)) {
                 return None;
             }
-            if !words
-                .iter()
-                .all(|word| entry.lower_path.contains(word.as_str()))
-            {
+            let haystack = entry.0.to_lowercase();
+            if !words.iter().all(|word| haystack.contains(word.as_str())) {
                 return None;
             }
+            let name = haystack.rsplit('/').next().unwrap_or_default();
             Some((
-                !lower_name.contains(last_word),
-                entry.depth,
-                entry.relative_path.len(),
+                !name.contains(last_word.as_str()),
+                entry.0.matches('/').count(),
+                entry.0.len(),
                 entry,
             ))
         })
         .collect();
     if words.is_empty() {
-        found.sort_by(|a, b| a.3.relative_path.cmp(&b.3.relative_path));
+        found.sort_by(|a, b| a.3 .0.cmp(&b.3 .0));
     } else {
         found.sort_by_key(|(misses_name, depth, length, _)| (*misses_name, *depth, *length));
     }
@@ -391,9 +297,9 @@ pub fn search_with_extensions(
         matches: found
             .into_iter()
             .take(max_matches)
-            .map(|(_, _, _, entry)| SearchMatch {
-                relative_path: entry.relative_path.clone(),
-                is_directory: entry.is_directory,
+            .map(|(_, _, _, (relative_path, is_directory))| SearchMatch {
+                relative_path: relative_path.clone(),
+                is_directory: *is_directory,
             })
             .collect(),
         truncated,

@@ -13,7 +13,7 @@
 //! SEE-ALSO: packages/shared/project-worktree-order.ts (deleted 2026-10-01),
 //! packages/gx-core/src/sidebar_view/projects.rs, packages/gx-core/src/sidebar_drag/project_move.rs.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::BTreeSet;
 
 use crate::sidebar_view::text::js_trim;
 
@@ -137,31 +137,30 @@ pub fn can_drop_project_with_worktrees(
 /// The worktree set is keyed by PROJECT id, not by order id, which is what makes several rows of
 /// one project (its own group and each of its user-made groups) move together as one block.
 pub fn order_projects_with_worktrees(projects: &[ProjectOrderItem]) -> Vec<ProjectOrderItem> {
-    // Map each project id to its last entry's parent (matching JS `new Map(projects.map(...))`
-    // where a later entry replaces an earlier one with the same key).
-    let mut parent_by_id: HashMap<&str, Option<&str>> = HashMap::with_capacity(projects.len());
+    let mut worktree_project_ids: BTreeSet<String> = BTreeSet::new();
+    let mut worktrees_by_parent: Vec<(String, Vec<ProjectOrderItem>)> = Vec::new();
     for project in projects {
-        parent_by_id.insert(project.project_id.as_str(), project.parent());
-    }
-    let mut worktree_project_ids: HashSet<&str> = HashSet::new();
-    let mut worktrees_by_parent: HashMap<&str, Vec<&ProjectOrderItem>> = HashMap::new();
-    for project in projects {
-        let Some(family) = family_parent_id_indexed(&parent_by_id, project.project_id.as_str())
-        else {
+        let Some(family) = family_parent_id(projects, &project.project_id) else {
             continue;
         };
-        if !parent_by_id.contains_key(family) {
+        if !projects
+            .iter()
+            .any(|candidate| candidate.project_id == family)
+        {
             continue;
         }
-        worktree_project_ids.insert(project.project_id.as_str());
-        worktrees_by_parent
-            .entry(family)
-            .or_default()
-            .push(project);
+        worktree_project_ids.insert(project.project_id.clone());
+        match worktrees_by_parent
+            .iter_mut()
+            .find(|(parent, _)| *parent == family)
+        {
+            Some((_, items)) => items.push(project.clone()),
+            None => worktrees_by_parent.push((family, vec![project.clone()])),
+        }
     }
     let mut ordered: Vec<ProjectOrderItem> = Vec::with_capacity(projects.len());
     for project in projects {
-        if worktree_project_ids.contains(project.project_id.as_str()) {
+        if worktree_project_ids.contains(&project.project_id) {
             continue;
         }
         ordered.push(project.clone());
@@ -169,30 +168,15 @@ pub fn order_projects_with_worktrees(projects: &[ProjectOrderItem]) -> Vec<Proje
         // collect children: the TypeScript asks its own `worktree.parentProjectId` here, not the
         // resolved family, so a chain whose top is missing keeps its links flat.
         if project.parent().is_none() {
-            if let Some(items) = worktrees_by_parent.get(project.project_id.as_str()) {
-                ordered.extend(items.iter().map(|item| (*item).clone()));
+            if let Some((_, items)) = worktrees_by_parent
+                .iter()
+                .find(|(parent, _)| *parent == project.project_id)
+            {
+                ordered.extend(items.iter().cloned());
             }
         }
     }
     ordered
-}
-
-/// O(depth) indexed version of [`family_parent_id`].
-fn family_parent_id_indexed<'a>(
-    parent_by_id: &HashMap<&'a str, Option<&'a str>>,
-    project_id: &'a str,
-) -> Option<&'a str> {
-    let direct = (*parent_by_id.get(project_id)?)?;
-    let mut family = direct;
-    let mut seen: HashSet<&'a str> = HashSet::from([project_id]);
-    while !seen.contains(family) {
-        seen.insert(family);
-        match parent_by_id.get(family).copied().flatten() {
-            Some(next) => family = next,
-            None => return Some(family),
-        }
-    }
-    Some(direct)
 }
 
 /// `resolveProjectWorktreeFamilyParentId`: walk up to the top of the chain, and fall back to the

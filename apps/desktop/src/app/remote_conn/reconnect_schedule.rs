@@ -15,13 +15,8 @@ const FIRST_WAITS: [Duration; 2] = [Duration::from_secs(2), Duration::from_secs(
 const QUICK_TRY_EVERY: Duration = Duration::from_secs(15);
 /// How long a computer counts as not gone for long.
 const QUICK_TRIES_FOR: Duration = Duration::from_secs(10 * 60);
-/// How far apart tries start after the first ten minutes.
+/// How far apart tries start after that.
 const SLOW_TRY_EVERY: Duration = Duration::from_secs(60);
-/// After an hour unreachable, back off further so a permanently unreachable machine does not
-/// spawn SSH every minute forever (GitHub #1565), while still recovering automatically if it
-/// comes back later.
-const LONG_GONE_AFTER: Duration = Duration::from_secs(60 * 60);
-const LONG_GONE_TRY_EVERY: Duration = Duration::from_secs(5 * 60);
 /// The shortest pause between two tries, however long the one before took.
 const SHORTEST_WAIT: Duration = Duration::from_secs(2);
 /// The ladder a fault on this computer is retried on; the last step repeats.
@@ -59,10 +54,8 @@ pub(crate) fn wait_before_next_try(
     }
     let every = if gone_for < QUICK_TRIES_FOR {
         QUICK_TRY_EVERY
-    } else if gone_for < LONG_GONE_AFTER {
-        SLOW_TRY_EVERY
     } else {
-        LONG_GONE_TRY_EVERY
+        SLOW_TRY_EVERY
     };
     every.saturating_sub(last_try_took).max(SHORTEST_WAIT)
 }

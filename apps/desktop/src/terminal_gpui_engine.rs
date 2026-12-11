@@ -363,39 +363,10 @@ const TERMINAL_FONT_FACE_LENGTHS: [usize; 4] =
 /// CDXC:Terminal 2026-10-22 WHY:
 /// The four faces (9.15 MB) share about 10,000 byte-identical icon glyphs, but each face's copy sits 2.3 MB after the previous one: the DMG compresses 4 MiB chunks on their own and the Windows zip's deflate looks back only 32 KB, so neither could share them. One zstd frame of all four is 1.31 MB. Measured on a 10.30.0 release build (macOS arm64): the app binary shrank by 7.6 MB, a 4 MiB-chunk xz model of the DMG by 2.0 MB and gzip -9 (the zip) by 3.7 MB; the Linux tar.zst and xz packages already saw across the faces and stay about the same size. ruzstd unpacks the frame in about 9 ms (M5 Pro), once per process.
 /// On macOS and Linux the unpacked faces are registered as borrowed `'static` slices, exactly as the embedded files were: on macOS an owned buffer takes another CoreText path (a font-kit memory handle instead of a CGFont over the bytes), so borrowing keeps the rendering identical. On Windows both paths copy the data into DirectWrite, so the faces go in owned and the unpacked buffer is freed, which avoids keeping 9 MB twice.
-/// Background unpack handle started early in `main()` so the 9.15 MB terminal font zstd frame
-/// finishes decompressing in parallel with AppKit / GPUI / settings startup instead of blocking
-/// the main thread right before the first window opens.
-static PREWARMED_TERMINAL_FONT_FACES: std::sync::OnceLock<
-    std::sync::Mutex<Option<std::thread::JoinHandle<Result<Vec<u8>, String>>>>,
-> = std::sync::OnceLock::new();
-
-pub(crate) fn prewarm_gpui_terminal_engine_fonts() {
-    let _ = PREWARMED_TERMINAL_FONT_FACES.get_or_init(|| {
-        let handle = std::thread::Builder::new()
-            .name("gx-terminal-fonts".to_string())
-            .spawn(unpack_terminal_font_faces)
-            .ok();
-        std::sync::Mutex::new(handle)
-    });
-}
-
-fn take_unpacked_terminal_font_faces() -> Result<Vec<u8>, String> {
-    if let Some(slot) = PREWARMED_TERMINAL_FONT_FACES.get()
-        && let Ok(mut guard) = slot.lock()
-        && let Some(handle) = guard.take()
-    {
-        return handle
-            .join()
-            .unwrap_or_else(|_| Err("font unpack thread panicked".to_string()));
-    }
-    unpack_terminal_font_faces()
-}
-
 pub(crate) fn register_gpui_terminal_engine_fonts(cx: &App) {
     static REGISTERED: std::sync::Once = std::sync::Once::new();
     REGISTERED.call_once(|| {
-        let faces = match take_unpacked_terminal_font_faces() {
+        let faces = match unpack_terminal_font_faces() {
             Ok(faces) => faces,
             Err(error) => {
                 eprintln!("gpui terminal engine font unpacking failed: {error}");

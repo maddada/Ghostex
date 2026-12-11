@@ -21,31 +21,21 @@ use crate::{
 use super::{
     prepare::{page_too_large, prepare_page},
     store::{
-        is_page_id, read_record, read_record_shared, replace_page_html, source_modified_ms,
-        StoreAnswersError, VISUAL_PAGE_MAX_BYTES,
+        is_page_id, read_record, replace_page_html, source_modified_ms, StoreAnswersError,
+        VISUAL_PAGE_MAX_BYTES,
     },
 };
 
 pub(crate) const READ_VISUAL_PAGE_SOURCE_ENDPOINT: &str = "/api/readVisualPageSource";
 pub(crate) const REFRESH_VISUAL_PAGE_ENDPOINT: &str = "/api/refreshVisualPage";
 
-/// The file the page was published from and its modification time, in one `stat`.
-fn source_file_modified_ms(record: &Value) -> Option<(&str, Option<u64>)> {
-    let raw = record.get("sourcePath").and_then(Value::as_str)?;
-    let path = Path::new(raw);
-    if !path.is_absolute() {
-        return None;
-    }
-    let metadata = fs::metadata(path).ok()?;
-    if !metadata.is_file() {
-        return None;
-    }
-    let modified = metadata
-        .modified()
-        .ok()
-        .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
-        .and_then(|elapsed| u64::try_from(elapsed.as_millis()).ok());
-    Some((raw, modified))
+/// The file the page was published from, when the record names one that still exists.
+fn source_path(record: &Value) -> Option<&Path> {
+    record
+        .get("sourcePath")
+        .and_then(Value::as_str)
+        .map(Path::new)
+        .filter(|path| path.is_absolute() && path.is_file())
 }
 
 fn page_id_param(body: &Value) -> Result<String, DomainStateError> {
@@ -79,12 +69,12 @@ pub(crate) fn handle_read_http(
         Ok(id) => id,
         Err(error) => return domain_error_response(endpoint_path, request_id, error),
     };
-    let record = read_record_shared(&state.paths.root_dir, &id);
-    let source = record.as_deref().and_then(source_file_modified_ms);
-    let changed = match (source, record.as_deref()) {
-        (Some((_, modified)), Some(record)) => {
+    let record = read_record(&state.paths.root_dir, &id);
+    let source = record.as_ref().and_then(source_path);
+    let changed = match (source, &record) {
+        (Some(source), Some(record)) => {
             let published = record.get("sourceModifiedMs").and_then(Value::as_u64);
-            published.is_some() && modified != published
+            published.is_some() && source_modified_ms(source) != published
         }
         _ => false,
     };
@@ -92,43 +82,37 @@ pub(crate) fn handle_read_http(
     let questions = record
         .as_ref()
         .and_then(|_| super::questions::stored_page_questions(&state.paths.root_dir, &id));
-    let counts = match (record.as_deref(), &questions) {
+    let counts = match (&record, &questions) {
         (Some(record), Some(questions)) => super::questions::question_counts_in(record, questions),
         _ => None,
     };
-    let questions_left = record.as_deref().is_some_and(|record| {
+    let questions_left = record.as_ref().is_some_and(|record| {
         super::questions::questions_left_in(record, questions.as_deref().map(Vec::as_slice))
     });
-    let answered = record
-        .as_deref()
-        .is_some_and(super::questions::answered_in);
+    let answered = record.as_ref().is_some_and(super::questions::answered_in);
     // The session that published the page, for the page window's Snooze (added 2026-11-13).
     let (project_id, session_id) = record
-        .as_deref()
+        .as_ref()
         .and_then(|record| record.get("sessionRef"))
         .and_then(Value::as_str)
         .map(crate::agent_hooks::probing::parse_global_session_ref)
         .unwrap_or((None, None));
     // Whether the page (or a version of its file) is starred in that session, for the page
     // window's ⋯ menu (added 2026-11-16; an older gxserver leaves it out).
-    let known_source_path = record
-        .as_deref()
-        .and_then(|record| record.get("sourcePath"))
-        .and_then(Value::as_str);
     let starred = match (&project_id, &session_id) {
         (Some(project_id), Some(session_id)) => {
-            crate::session_chat_open_questions::page_starred_for_source(
-                state,
-                project_id,
-                session_id,
-                &id,
-                known_source_path,
-            )
+            crate::storage::open_gxserver_database(&state.paths)
+                .ok()
+                .map(|db| {
+                    crate::session_chat_open_questions::page_starred(
+                        state, &db, project_id, session_id, &id,
+                    )
+                })
         }
         _ => None,
     };
     let created_at_ms = record
-        .as_deref()
+        .as_ref()
         .and_then(|record| record.get("createdAt"))
         .and_then(Value::as_str)
         .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
@@ -174,12 +158,7 @@ pub(crate) fn handle_refresh_http(
     let Some(record) = read_record(state_dir, &id) else {
         return refused(endpoint_path, request_id, "notFound", "No such page.");
     };
-    let Some(source) = record
-        .get("sourcePath")
-        .and_then(Value::as_str)
-        .map(Path::new)
-        .filter(|path| path.is_absolute() && path.is_file())
-    else {
+    let Some(source) = source_path(&record) else {
         return refused(
             endpoint_path,
             request_id,

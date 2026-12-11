@@ -148,41 +148,6 @@ pub(crate) fn zmx_session_daemon_socket_present(session_name: &str) -> Option<bo
     )
 }
 
-/// Every session socket file currently present in this profile's zmx socket directory, read in
-/// one `read_dir` instead of per-session `symlink_metadata` probes across thousands of stopped rows.
-/// Returns `None` if the directory cannot be read for a reason other than not existing yet.
-#[cfg(unix)]
-pub(crate) fn zmx_present_session_sockets() -> Option<std::collections::HashSet<String>> {
-    use std::os::unix::fs::FileTypeExt;
-
-    let dir = zmx_socket_directory();
-    let entries = match fs::read_dir(&dir) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Some(std::collections::HashSet::new());
-        }
-        Err(_) => return None,
-    };
-    let mut sockets = std::collections::HashSet::new();
-    for entry in entries.flatten() {
-        let is_socket = entry
-            .file_type()
-            .ok()
-            .map(|ft| ft.is_socket())
-            .unwrap_or_else(|| {
-                fs::symlink_metadata(entry.path())
-                    .map(|metadata| metadata.file_type().is_socket())
-                    .unwrap_or(false)
-            });
-        if is_socket {
-            if let Some(name) = entry.file_name().to_str() {
-                sockets.insert(name.to_string());
-            }
-        }
-    }
-    Some(sockets)
-}
-
 #[cfg(unix)]
 pub(crate) fn zmx_socket_accepts_connection(session_name: &str) -> bool {
     match std::os::unix::net::UnixStream::connect(zmx_session_socket_path(session_name)) {
