@@ -18,7 +18,8 @@ CDXC:Release 2026-12-11 DECISION:
 User: the DMG art must be light, because Finder draws the icon labels ("Ghostex", "Applications")
 in dark text that vanished on the old dark art, and must have no frames behind the two icons (they
 clashed with the labels). background.tiff is now ghostex.dev's light homepage look (pastel blooms,
-glass arcs, grain, Geist, accent #2858b8) with the arrow between the two icon places above; the icon
+glass arcs, grain, Geist, accent #2858b8): the title and an arrow between the two icon places, no logo
+(user: "remove the ghostex logo from the top"); the icon
 places and window size did not change.
 """
 
