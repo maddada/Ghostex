@@ -118,7 +118,7 @@ impl GhostexGpuiApp {
                 .await;
             let _ = view.update(cx, |app, cx| {
                 app.native_sidebar.unified_tick = None;
-                cx.notify();
+                app.notify_native_sidebar(cx);
             });
         }));
     }

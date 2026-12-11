@@ -23,7 +23,7 @@ use ghostex_gx_core::{
 };
 use serde_json::Value;
 
-use super::sidebar_snapshot::{SnapshotCache, SnapshotInput, snapshot_from_view};
+use super::sidebar_snapshot::{SnapshotCache, SnapshotInput, snapshot_groups_from_view};
 use crate::GhostexGpuiApp;
 use crate::app::native_sidebar::OlderThreadsRow;
 use crate::app::native_sidebar::model::{NativeSidebarGroup, NativeSidebarSession};
@@ -32,12 +32,159 @@ use crate::app::native_sidebar::unified::model::{
     UnifiedStatusGroupView, UnifiedStatusProjectView,
 };
 
-/// One machine's neutral list and the snapshot cache its rows are drawn through.
+/// One machine's neutral list and the cached group/session elements built from it, so a delta on
+/// another computer skips rebuilding menus and snapshots for untouched machines.
 #[derive(Default)]
 struct MachineLane {
     model: SidebarViewModel,
     cache: SnapshotCache,
     inputs: SidebarInputs,
+    cached_groups: HashMap<String, Arc<NativeSidebarGroup>>,
+    cached_sessions: HashMap<String, Arc<NativeSidebarSession>>,
+    cached_session_groups: HashMap<String, String>,
+    cached_hud: Option<Arc<Value>>,
+    cached_menu_host: Option<MenuHost>,
+    cached_populated: bool,
+}
+
+#[cfg(not(ghostex_web))]
+mod persist_writer {
+    use std::sync::{Condvar, Mutex, OnceLock};
+    use std::time::{Duration, Instant};
+
+    use ghostex_gx_core::unified_sidebar::UNIFIED_SAVED_STATE_KEY;
+
+    const DEBOUNCE: Duration = Duration::from_millis(250);
+
+    #[derive(Default)]
+    struct State {
+        pending: Option<String>,
+        flush_at: Option<Instant>,
+        flush_now: bool,
+        in_flight: bool,
+    }
+
+    struct Writer {
+        state: Mutex<State>,
+        wake: Condvar,
+        drained: Condvar,
+    }
+
+    static WRITER: OnceLock<Writer> = OnceLock::new();
+
+    fn writer() -> &'static Writer {
+        WRITER.get_or_init(|| {
+            let _ = std::thread::Builder::new()
+                .name("ghostex-unified-sidebar-persist".into())
+                .spawn(run);
+            Writer {
+                state: Mutex::new(State::default()),
+                wake: Condvar::new(),
+                drained: Condvar::new(),
+            }
+        })
+    }
+
+    fn run() {
+        let Some(writer) = WRITER.get() else {
+            return;
+        };
+        loop {
+            let payload = {
+                let mut state = writer
+                    .state
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                loop {
+                    if state.pending.is_none() {
+                        state.flush_at = None;
+                        state.flush_now = false;
+                        writer.drained.notify_all();
+                        state = writer
+                            .wake
+                            .wait(state)
+                            .unwrap_or_else(|poisoned| poisoned.into_inner());
+                        continue;
+                    }
+                    if !state.flush_now
+                        && let Some(deadline) = state.flush_at
+                    {
+                        let left = deadline.saturating_duration_since(Instant::now());
+                        if !left.is_zero() {
+                            state = writer
+                                .wake
+                                .wait_timeout(state, left)
+                                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                                .0;
+                            continue;
+                        }
+                    }
+                    state.flush_at = None;
+                    state.flush_now = false;
+                    state.in_flight = true;
+                    break state.pending.take();
+                }
+            };
+            if let Some(raw) = payload {
+                let _ = super::super::sidebar_ui_storage::write_client_document_value(
+                    UNIFIED_SAVED_STATE_KEY,
+                    Some(&raw),
+                );
+            }
+            let mut state = writer
+                .state
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            state.in_flight = false;
+            if state.pending.is_none() {
+                writer.drained.notify_all();
+            }
+        }
+    }
+
+    pub(super) fn enqueue(raw: String) {
+        let writer = writer();
+        let mut state = writer
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        state.pending = Some(raw);
+        state.flush_at = Some(Instant::now() + DEBOUNCE);
+        writer.wake.notify_one();
+    }
+
+    pub(super) fn flush() {
+        let Some(writer) = WRITER.get() else {
+            return;
+        };
+        let mut state = writer
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if state.pending.is_none() && !state.in_flight {
+            return;
+        }
+        state.flush_now = true;
+        writer.wake.notify_one();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while state.pending.is_some() || state.in_flight {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            state = writer
+                .drained
+                .wait_timeout(state, left)
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .0;
+        }
+    }
+}
+
+/// Synchronously flushes any debounced Unified sidebar state write before the app exits.
+#[cfg(not(ghostex_web))]
+pub(crate) fn flush_unified_sidebar_write() {
+    persist_writer::flush();
 }
 
 #[derive(Default)]
@@ -163,11 +310,14 @@ impl UnifiedSidebarHost {
         self.filter = self.saved.filter();
     }
 
-    /// Writes the saved state with the filter's current picks.
+    /// Writes the saved state with the filter's current picks (debounced off the UI thread on
+    /// desktop, flushed synchronously on quit).
     pub(crate) fn persist(&mut self) {
         self.saved.set_filter(&self.filter);
         let raw = self.saved.to_json();
-        // A refused write only costs the state after a restart; the list keeps what it holds.
+        #[cfg(not(ghostex_web))]
+        persist_writer::enqueue(raw);
+        #[cfg(ghostex_web)]
         let _ = super::sidebar_ui_storage::write_client_document_value(
             UNIFIED_SAVED_STATE_KEY,
             Some(&raw),
@@ -375,16 +525,24 @@ impl UnifiedSidebarHost {
         self.lanes
             .retain(|machine, _| machines.iter().any(|(id, _)| id == machine));
 
-        let mut groups: HashMap<(MachineId, String), Arc<NativeSidebarGroup>> = HashMap::new();
-        let mut sessions: HashMap<(MachineId, String), Arc<NativeSidebarSession>> = HashMap::new();
-        // The lane group that holds each session, which a thread's Project row is drawn against.
-        let mut session_groups: HashMap<(MachineId, String), String> = HashMap::new();
         for (machine, _) in &machines {
             let lane = self.lanes.entry(machine.clone()).or_default();
             lane.inputs = unified_lane_inputs(list_inputs, machine);
-            lane.model.update(core, &lane.inputs, changes, now_ms);
+            let machine_changes = changes.for_machine(machine);
+            let model_changed = lane
+                .model
+                .update(core, &lane.inputs, &machine_changes, now_ms);
+            let carry_same = lane.cached_populated
+                && lane
+                    .cached_hud
+                    .as_ref()
+                    .is_some_and(|cached| Arc::ptr_eq(cached, hud))
+                && lane.cached_menu_host.as_ref() == Some(menu_host);
+            if !model_changed && carry_same {
+                continue;
+            }
             let menus = SidebarMenus::new(core, lane.model.view(), &lane.inputs, menu_host, now_ms);
-            let snapshot = snapshot_from_view(
+            let snapshot_groups = snapshot_groups_from_view(
                 lane.model.view(),
                 &SnapshotInput {
                     menus: &menus,
@@ -403,21 +561,24 @@ impl UnifiedSidebarHost {
                 },
                 &mut lane.cache,
             );
-            for mut group in snapshot.groups {
+            lane.cached_groups.clear();
+            lane.cached_sessions.clear();
+            lane.cached_session_groups.clear();
+            for mut group in snapshot_groups {
                 for session in &group.sessions {
-                    sessions.insert(
-                        (machine.clone(), session.session_id.clone()),
-                        session.clone(),
-                    );
-                    session_groups.insert(
-                        (machine.clone(), session.session_id.clone()),
-                        group.group_id.clone(),
-                    );
+                    lane.cached_sessions
+                        .insert(session.session_id.clone(), session.clone());
+                    lane.cached_session_groups
+                        .insert(session.session_id.clone(), group.group_id.clone());
                 }
                 // A card never draws its group's other rows.
                 group.sessions = Vec::new();
-                groups.insert((machine.clone(), group.group_id.clone()), Arc::new(group));
+                lane.cached_groups
+                    .insert(group.group_id.clone(), Arc::new(group));
             }
+            lane.cached_hud = Some(Arc::clone(hud));
+            lane.cached_menu_host = Some(menu_host.clone());
+            lane.cached_populated = true;
         }
 
         if let Some(project_id) = self.pending_project.clone() {
@@ -483,7 +644,7 @@ impl UnifiedSidebarHost {
             }
         }
         self.all_repos.clone_from(&view.options.repos);
-        let repo_menu_groups = repo_menu_groups(&view.options.repos, &groups);
+        let repo_menu_groups = repo_menu_groups(&view.options.repos, &self.lanes);
         // One icon per repository: the first of its projects, on any machine, that has one.
         let mut icons: HashMap<String, Arc<gpui::Image>> = HashMap::new();
         for row in view
@@ -498,8 +659,10 @@ impl UnifiedSidebarHost {
             if icons.contains_key(&row.repo.key) {
                 continue;
             }
-            let icon = groups
-                .get(&(row.machine.clone(), row.group.core.group_id.clone()))
+            let icon = self
+                .lanes
+                .get(&row.machine)
+                .and_then(|lane| lane.cached_groups.get(&row.group.core.group_id))
                 .and_then(|group| project_icon(group.project_context.as_ref()));
             if let Some(icon) = icon {
                 icons.insert(row.repo.key.clone(), icon);
@@ -572,6 +735,7 @@ impl UnifiedSidebarHost {
                 (machine, (name, tab.machine_id.clone()))
             })
             .collect();
+        let lanes = &self.lanes;
         let base = |row: &UnifiedRow, nesting: RowNesting| -> Option<UnifiedCard> {
             let branch_line = unified_branch_line(
                 row,
@@ -584,8 +748,9 @@ impl UnifiedSidebarHost {
             );
             // The drawn row lives in the lane that holds it: a borrowed thread's is its
             // coordinator's computer (gx-core `UnifiedRow::lane`).
-            let session = sessions
-                .get(&(row.lane.clone(), row.session.row.sidebar_session_id.clone()))?
+            let session = lanes
+                .get(&row.lane)
+                .and_then(|lane| lane.cached_sessions.get(&row.session.row.sidebar_session_id))?
                 .clone();
             Some(UnifiedCard {
                 session: with_unified_nesting(&session, row, &nesting),
@@ -611,13 +776,13 @@ impl UnifiedSidebarHost {
                         row: thread,
                         nesting,
                     } => {
-                        let group = session_groups.get(&(
-                            thread.lane.clone(),
-                            thread.session.row.sidebar_session_id.clone(),
-                        ))?;
+                        let lane = lanes.get(&thread.lane)?;
+                        let group_id = lane
+                            .cached_session_groups
+                            .get(&thread.session.row.sidebar_session_id)?;
                         Some(UnifiedCardLine::Thread {
                             card: Box::new(base(thread, nesting)?),
-                            group: groups.get(&(thread.lane.clone(), group.clone()))?.clone(),
+                            group: lane.cached_groups.get(group_id)?.clone(),
                         })
                     }
                     UnifiedTreeLine::Older {
@@ -1551,7 +1716,7 @@ fn with_unified_nesting(
 /// worktree, on this computer when it has one there.
 fn repo_menu_groups(
     repos: &[UnifiedFilterOption],
-    groups: &HashMap<(MachineId, String), Arc<NativeSidebarGroup>>,
+    lanes: &BTreeMap<MachineId, MachineLane>,
 ) -> HashMap<String, String> {
     repos
         .iter()
@@ -1562,8 +1727,9 @@ fn repo_menu_groups(
                 .filter_map(|group_id| {
                     let machine =
                         ghostex_gx_core::ProjectKey::parse_sidebar_group_id(group_id)?.machine;
-                    groups
-                        .get(&(machine.clone(), group_id.clone()))
+                    lanes
+                        .get(&machine)
+                        .and_then(|lane| lane.cached_groups.get(group_id))
                         .map(|group| (machine, group))
                 })
                 .min_by_key(|(machine, group)| {

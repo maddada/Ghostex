@@ -268,18 +268,18 @@ pub(super) struct SnapshotInput<'a> {
     pub(super) now_ms: u64,
 }
 
-/// Builds the list the renderer draws from the view model and the menus.
-pub(super) fn snapshot_from_view(
+/// Builds only the `groups` (and their rows) from a view and cache, skipping collections,
+/// more-menu, spaces, machines and chiefs. Used by Unified sidebar lanes, which discard everything
+/// outside `groups`.
+pub(super) fn snapshot_groups_from_view(
     view: &SidebarView,
     input: &SnapshotInput<'_>,
     cache: &mut SnapshotCache,
-) -> NativeSidebarSnapshot {
+) -> Vec<NativeSidebarGroup> {
     let SnapshotInput { menus, now_ms, .. } = *input;
 
     let started = web_time::Instant::now();
     cache.phases = InstallPhases::default();
-    // Compared before it is built, so a hit does not clone the settings, the hidden items and the
-    // host's agent and command lists on every install just to throw them away.
     let context = menus.context_fingerprint();
     let same_key = cache.key.as_ref().is_some_and(|key| {
         key.context == context
@@ -337,6 +337,17 @@ pub(super) fn snapshot_from_view(
         .retain(|group_id, _| drawn.contains(group_id.as_str()));
     cache.phases.groups_us =
         (phase.elapsed().as_micros() as u64).saturating_sub(cache.phases.rows_us);
+    groups
+}
+
+/// Builds the list the renderer draws from the view model and the menus.
+pub(super) fn snapshot_from_view(
+    view: &SidebarView,
+    input: &SnapshotInput<'_>,
+    cache: &mut SnapshotCache,
+) -> NativeSidebarSnapshot {
+    let groups = snapshot_groups_from_view(view, input, cache);
+    let menus = input.menus;
     let phase = web_time::Instant::now();
     let collections: Vec<NativeSidebarCollection> = view
         .collections
