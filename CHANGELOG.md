@@ -4,7 +4,7 @@
 
 ## 13.1.0 - 2026-12-11
 
-**Ghostex 13.1.0 is out.** GBots get a main computer, a desk above their chats and memory they keep on their own; automations can start when something happens; GitLab merge requests join pull requests; Catch up gets Reply; the Unified sidebar gets one-line cards; and chat scrolls and redraws more smoothly.
+**Ghostex 13.1.0 is out.** GBots get a main computer, a desk above their chats and memory they keep on their own; automations can start when something happens; GitLab merge requests join pull requests; Catch up gets Reply; Settings gets a Connectors Hub; the Unified sidebar gets one-line cards; and chat scrolls and redraws more smoothly.
 
 ### 🤖 GBots
 
@@ -46,6 +46,7 @@
 
 ### 🔌 Connectors
 
+- **Settings > Connectors becomes the Connectors Hub:** a Map shows which apps each agent account reaches and how, and flags apps connected two ways with a Move to hub button; Services, Sources and Rules hold your apps, sign-ins and Ask/Allow/Never rules. The Executor can run on This computer, and claude.ai connector links open the right page.
 - **Native Antigravity, Grok Build and OpenCode chats reach your connected apps** while Connectors is on, as Claude and Codex chats already do.
 
 ### 🩹 Fixes and polish
