@@ -157,6 +157,7 @@ impl GhostexGpuiApp {
             },
             ..Default::default()
         };
+        crate::crash_report::note_ui_open("titlebarPopup", &format!("{kind:?}"));
         let popup_window = match cx.open_window(options, {
             let content = content.clone();
             move |popup_window, cx| {

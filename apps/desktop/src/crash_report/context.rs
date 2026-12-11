@@ -130,6 +130,21 @@ pub(crate) fn note_event(event: &str) {
     }
 }
 
+/// Notes that a modal or dropdown of the given kind opened, as the event `open.<what>.<Kind>`.
+/// Only the kind's variant name is kept (`BrowserActions(..)` becomes `BrowserActions`), so no
+/// value inside it can ride along.
+///
+/// CDXC:CrashReports 2026-12-11 WHY: GitHub #1559's last app event was 80 minutes before the
+/// crash, because routine events only reach this list when they are logged; the modal or
+/// dropdown last opened says which window the crash most likely came from.
+pub(crate) fn note_ui_open(what: &str, kind_debug: &str) {
+    let variant = kind_debug
+        .split(|character: char| !character.is_ascii_alphanumeric())
+        .next()
+        .unwrap_or_default();
+    note_event(&format!("open.{what}.{variant}"));
+}
+
 /// Notes what is on screen: the view (`Agents`, `Browser`, ...) and where the keyboard is
 /// (`agent pane`, `commands pane`, ...). Cheap when nothing changed, so it can run every frame.
 pub(crate) fn note_screen(view: &'static str, focus: &'static str) {

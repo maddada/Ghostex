@@ -341,6 +341,7 @@ impl GhostexGpuiApp {
             self.shell_focus,
             &self.command_pane,
         );
+        crate::crash_report::note_ui_open("modal", &format!("{kind:?}"));
         match kind {
             GpuiAppModalKind::ExportTranscriptResult => {
                 self.open_gpui_export_transcript_modal(open_message, cx);

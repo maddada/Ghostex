@@ -680,13 +680,37 @@ fn redact_source_location(source: &str) -> String {
         .collect()
 }
 
+/// A Rust source location word (`…/file.rs:12` or `…/file.rs:12:5`, optionally followed by
+/// punctuation such as `;`), split into the location and that trailing punctuation.
+fn split_source_location_word(word: &str) -> Option<(&str, &str)> {
+    let location = word.trim_end_matches([';', ',', '.', ')', ']', '\'', '"', '`']);
+    let mut parts = location.rsplitn(3, ':');
+    let last = parts.next()?;
+    let middle = parts.next()?;
+    let file = match parts.next() {
+        Some(file) if middle.bytes().all(|byte| byte.is_ascii_digit()) => file,
+        _ => middle,
+    };
+    (!last.is_empty() && last.bytes().all(|byte| byte.is_ascii_digit()) && file.ends_with(".rs"))
+        .then(|| (location, &word[location.len()..]))
+}
+
 /// Replaces every whitespace-separated word holding a path separator with `[path]`, turns control
 /// characters into spaces and caps the length.
+///
+/// CDXC:CrashReports 2026-12-11 WHY: a source location inside the message keeps its file name
+/// and line, as [`redact_source_location`] does for the panic's own location. GPUI's
+/// "RefCell already borrowed" panic names the line that tried to borrow App and the line whose
+/// borrow was still open, and both became `[path]`, so GitHub #1559 named no code at all.
 fn redact_crash_text(text: &str, max_chars: usize) -> String {
     let mut redacted = String::with_capacity(text.len());
     for word in text.split_inclusive(char::is_whitespace) {
         let trimmed = word.trim_end();
-        if trimmed.contains('/') || trimmed.contains('\\') {
+        if let Some((location, punctuation)) = split_source_location_word(trimmed) {
+            redacted.push_str(&redact_source_location(location));
+            redacted.push_str(punctuation);
+            redacted.push_str(&word[trimmed.len()..]);
+        } else if trimmed.contains('/') || trimmed.contains('\\') {
             redacted.push_str("[path]");
             redacted.push_str(&word[trimmed.len()..]);
         } else {
