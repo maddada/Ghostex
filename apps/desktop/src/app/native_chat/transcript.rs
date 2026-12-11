@@ -976,7 +976,7 @@ impl NativeChatView {
                 let motion = self.disclosure_frame(&key, expanded, cx);
                 let flush = self.is_flush_reply(message);
                 let reply = p.reply_lane();
-                let words = self.markdown(
+                let words = self.rich_markdown_projected(
                     format!("body:{id}"),
                     body.clone(),
                     &message["markdownReferences"],
@@ -1217,7 +1217,7 @@ impl NativeChatView {
     ) -> AnyElement {
         let collapsed = text(message, "collapsedText");
         if collapsed.is_empty() {
-            return self.prompt_markdown(
+            return self.prompt_markdown_projected(
                 format!("user:{id}"),
                 body,
                 &message["markdownReferences"],
@@ -1228,7 +1228,7 @@ impl NativeChatView {
         let key = format!("prompt:{id}");
         let expanded = self.expanded.contains(&key);
         let prose = if expanded {
-            self.prompt_markdown(
+            self.prompt_markdown_projected(
                 format!("user:{id}"),
                 body,
                 &message["markdownReferences"],
@@ -1236,7 +1236,7 @@ impl NativeChatView {
                 cx,
             )
         } else {
-            self.prompt_markdown(
+            self.prompt_markdown_projected(
                 format!("user-collapsed:{id}"),
                 collapsed,
                 &message["collapsedReferences"],

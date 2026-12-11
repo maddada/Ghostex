@@ -15,21 +15,38 @@
 
 use super::*;
 
-/// How often the settings file is read.
-const SETTINGS_POLL: Duration = Duration::from_secs(5);
+/// Retry delay only when publishing a noticed switch flip failed.
+const RETRY_DELAY: Duration = Duration::from_secs(5);
 
 pub(crate) fn start_workspaces_switch_watch(state: Arc<AppState>) {
     let mut shutdown = state.shutdown_tx.subscribe();
+    let mut settings_rx = super::subscribe_shared_settings_changes();
     tokio::spawn(async move {
         let mut published = crate::workspaces::read_workspaces_feature_enabled(&state.paths);
         crate::workspaces::remember_workspaces_feature_enabled(published);
         let mut issues_settings = crate::work_mode::read_issues_workflow_settings(&state.paths);
         crate::work_mode::remember_issues_workflow_settings(issues_settings);
-        let mut poll = crate::ticks::steady_interval(SETTINGS_POLL);
+        let mut retry_needed = false;
         loop {
-            tokio::select! {
-                _ = shutdown.recv() => break,
-                _ = poll.tick() => {}
+            if retry_needed {
+                tokio::select! {
+                    _ = shutdown.recv() => break,
+                    changed = settings_rx.changed() => {
+                        if changed.is_err() {
+                            break;
+                        }
+                    }
+                    _ = tokio::time::sleep(RETRY_DELAY) => {}
+                }
+            } else {
+                tokio::select! {
+                    _ = shutdown.recv() => break,
+                    changed = settings_rx.changed() => {
+                        if changed.is_err() {
+                            break;
+                        }
+                    }
+                }
             }
             let next_issues_settings =
                 crate::work_mode::read_issues_workflow_settings(&state.paths);
@@ -40,6 +57,7 @@ pub(crate) fn start_workspaces_switch_watch(state: Arc<AppState>) {
             }
             let enabled = crate::workspaces::read_workspaces_feature_enabled(&state.paths);
             if enabled == published {
+                retry_needed = false;
                 continue;
             }
             crate::workspaces::remember_workspaces_feature_enabled(enabled);
@@ -48,12 +66,15 @@ pub(crate) fn start_workspaces_switch_watch(state: Arc<AppState>) {
             let sent =
                 tokio::task::spawn_blocking(move || publish_presentation_snapshot(&publish_state))
                     .await;
-            // A pass that could not publish tries again on the next read.
+            // A pass that could not publish tries again on the retry timer or next settings change.
             if matches!(sent, Ok(Ok(()))) {
                 published = enabled;
+                retry_needed = false;
                 if enabled {
                     super::work_mode_sync::spawn_work_mode_refresh(&state);
                 }
+            } else {
+                retry_needed = true;
             }
         }
     });

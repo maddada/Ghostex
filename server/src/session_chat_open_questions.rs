@@ -443,16 +443,17 @@ fn read_id_list(
     session_id: &str,
     key: &str,
 ) -> Vec<String> {
+    let sql = format!(
+        "SELECT json_extract(runtimeSettingsJson, '$.{key}') FROM sessions WHERE projectId = ?1 AND sessionId = ?2"
+    );
     let value: Option<String> = db
-        .query_row(
-            &format!(
-                "SELECT json_extract(runtimeSettingsJson, '$.{key}') FROM sessions WHERE projectId = ?1 AND sessionId = ?2"
-            ),
-            rusqlite::params![project_id, session_id],
-            |row| row.get(0),
-        )
-        .optional()
+        .prepare_cached(&sql)
         .ok()
+        .and_then(|mut stmt| {
+            stmt.query_row(rusqlite::params![project_id, session_id], |row| row.get(0))
+                .optional()
+                .ok()
+        })
         .flatten()
         .flatten();
     value
@@ -1083,26 +1084,68 @@ pub(crate) fn read_starred_page_ids(
     read_id_list(db, project_id, session_id, STARRED_KEY)
 }
 
-/// Whether `page_id` is a starred page or a version of a starred page's file (`sourcePath` on the
-/// page records), for the page window's ⋯ menu (`readVisualPageSource`'s `starred`).
-pub(crate) fn page_starred(
+const STARRED_CACHE_LIMIT: usize = 512;
+
+fn starred_cache() -> &'static Mutex<HashMap<(std::path::PathBuf, String, String), Vec<String>>> {
+    static CACHE: OnceLock<Mutex<HashMap<(std::path::PathBuf, String, String), Vec<String>>>> =
+        OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn cached_starred_page_ids(
     state: &AppState,
-    db: &rusqlite::Connection,
+    project_id: &str,
+    session_id: &str,
+) -> Option<Vec<String>> {
+    let key = (
+        state.paths.state_db_file.clone(),
+        project_id.to_string(),
+        session_id.to_string(),
+    );
+    if let Ok(cache) = starred_cache().lock() {
+        if let Some(ids) = cache.get(&key) {
+            return Some(ids.clone());
+        }
+    }
+    let db = open_gxserver_database(&state.paths).ok()?;
+    let ids = read_starred_page_ids(&db, project_id, session_id);
+    if let Ok(mut cache) = starred_cache().lock() {
+        if cache.len() >= STARRED_CACHE_LIMIT && !cache.contains_key(&key) {
+            cache.clear();
+        }
+        cache.insert(key, ids.clone());
+    }
+    Some(ids)
+}
+
+/// Whether `page_id` is a starred page or a version of a starred page's file (`sourcePath` on the
+/// page records), for the page window's ⋯ menu (`readVisualPageSource`'s `starred`). Uses the
+/// cached starred list and the caller's already-read `known_source_path` so 2-second Live page
+/// source polls avoid touching SQLite or re-reading the page's JSON record.
+pub(crate) fn page_starred_for_source(
+    state: &AppState,
     project_id: &str,
     session_id: &str,
     page_id: &str,
-) -> bool {
-    let starred = read_starred_page_ids(db, project_id, session_id);
+    known_source_path: Option<&str>,
+) -> Option<bool> {
+    let starred = cached_starred_page_ids(state, project_id, session_id)?;
+    if starred.is_empty() {
+        return Some(false);
+    }
     if starred.iter().any(|known| known == page_id) {
-        return true;
+        return Some(true);
     }
     let root = &state.paths.root_dir;
-    let Some(file) = crate::visual_pages::page_source_path(root, page_id) else {
-        return false;
+    let file = match known_source_path.filter(|path| !path.is_empty()) {
+        Some(path) => path.to_string(),
+        None => crate::visual_pages::page_source_path(root, page_id)?,
     };
-    starred
-        .iter()
-        .any(|known| crate::visual_pages::page_source_path(root, known).as_deref() == Some(&file))
+    Some(
+        starred
+            .iter()
+            .any(|known| crate::visual_pages::page_source_path(root, known).as_deref() == Some(&file)),
+    )
 }
 
 /// `answerSessionChatPrompt` with `kind: "pageStar"`: stars a page in this session's chat, or
@@ -1145,7 +1188,19 @@ pub(crate) fn set_starred(
             return Ok(());
         }
     }
-    write_id_list(state, &db, project_id, session_id, STARRED_KEY, &ids)
+    write_id_list(state, &db, project_id, session_id, STARRED_KEY, &ids)?;
+    if let Ok(mut cache) = starred_cache().lock() {
+        let key = (
+            state.paths.state_db_file.clone(),
+            project_id.to_string(),
+            session_id.to_string(),
+        );
+        if cache.len() >= STARRED_CACHE_LIMIT && !cache.contains_key(&key) {
+            cache.clear();
+        }
+        cache.insert(key, ids);
+    }
+    Ok(())
 }
 
 /// The pages that wait only to be seen which the reader opened (`OPENED_KEY`), for the chat's

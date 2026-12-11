@@ -15,8 +15,12 @@ impl Scanner {
 
     pub(super) fn scan_cursor(&mut self) {
         let base = self.path(".cursor/projects");
-        let chat_metas = self.cursor_chat_metas();
-        for project_dir in read_dir_sorted(&base) {
+        let project_dirs = read_dir_sorted(&base);
+        if project_dirs.is_empty() {
+            return;
+        }
+        let mut chat_metas: Option<HashMap<String, PathBuf>> = None;
+        for project_dir in project_dirs {
             let encoded = project_dir
                 .file_name()
                 .and_then(|n| n.to_str())
@@ -27,7 +31,7 @@ impl Scanner {
             if session_dirs.is_empty() {
                 continue;
             }
-            let fallback_project = self.cursor_project_for_project_directory(&encoded);
+            let mut fallback_project: Option<String> = None;
             for session_dir in session_dirs {
                 let Some(session_id) = session_dir
                     .file_name()
@@ -36,16 +40,61 @@ impl Scanner {
                 else {
                     continue;
                 };
+                if !self.scope.allows(&session_id) {
+                    continue;
+                }
                 let file = session_dir.join(format!("{session_id}.jsonl"));
                 let Ok(stat) = fs::metadata(&file) else {
                     continue;
                 };
+                self.file_cache.mark_live(&file);
+                if let Some((size, mtime_ns)) = super::file_cache::stat_stamp(&stat) {
+                    if let Some(cached) = self.file_cache.get_records(&file, size, mtime_ns) {
+                        self.records.extend(cached);
+                        continue;
+                    }
+                    let Some(data) = read_all(&file) else {
+                        continue;
+                    };
+                    let mut info = self.cursor_info_for_session(&session_id);
+                    if info.project.is_empty() {
+                        let metas = chat_metas.get_or_insert_with(|| self.cursor_chat_metas());
+                        if let Some(chat) = metas
+                            .get(&session_id)
+                            .and_then(|path| cursor_info_from_meta(path))
+                        {
+                            info.project = chat.project;
+                            if info.title.is_empty() {
+                                info.title = chat.title;
+                            }
+                        }
+                    }
+                    if info.project.is_empty() {
+                        info.project = fallback_project
+                            .get_or_insert_with(|| {
+                                self.cursor_project_for_project_directory(&encoded)
+                            })
+                            .clone();
+                    }
+                    let start = self.records.len();
+                    self.parse_cursor_transcript(
+                        &data,
+                        &info.project,
+                        &info.title,
+                        &session_id,
+                        mtime_seconds(&stat),
+                    );
+                    self.file_cache
+                        .put_records(&file, size, mtime_ns, &self.records[start..]);
+                    continue;
+                }
                 let Some(data) = read_all(&file) else {
                     continue;
                 };
                 let mut info = self.cursor_info_for_session(&session_id);
                 if info.project.is_empty() {
-                    if let Some(chat) = chat_metas
+                    let metas = chat_metas.get_or_insert_with(|| self.cursor_chat_metas());
+                    if let Some(chat) = metas
                         .get(&session_id)
                         .and_then(|path| cursor_info_from_meta(path))
                     {
@@ -56,7 +105,9 @@ impl Scanner {
                     }
                 }
                 if info.project.is_empty() {
-                    info.project = fallback_project.clone();
+                    info.project = fallback_project
+                        .get_or_insert_with(|| self.cursor_project_for_project_directory(&encoded))
+                        .clone();
                 }
                 self.parse_cursor_transcript(
                     &data,
@@ -66,6 +117,9 @@ impl Scanner {
                     mtime_seconds(&stat),
                 );
             }
+        }
+        if self.scope.is_all() {
+            self.file_cache.prune_missing = true;
         }
     }
 
@@ -109,6 +163,21 @@ impl Scanner {
         ts: i64,
     ) {
         for line in data.split(|&b| b == b'\n') {
+            if line.is_empty() {
+                continue;
+            }
+            // Skip huge assistant/tool JSON lines without paying for a full JSON parse.
+            if line.len() > 256 {
+                let head = &line[..128];
+                let tail = &line[line.len() - 128..];
+                let maybe_user = contains(head, b"\"role\":\"user\"")
+                    || contains(head, b"\"role\": \"user\"")
+                    || contains(tail, b"\"role\":\"user\"")
+                    || contains(tail, b"\"role\": \"user\"");
+                if !maybe_user {
+                    continue;
+                }
+            }
             let Some(v) = parse_line(line) else { continue };
             if string_field(&v, "role") != Some("user") {
                 continue;

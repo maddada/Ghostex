@@ -68,6 +68,24 @@ impl GhostexGpuiApp {
             .cached(gpui::StyleRefinement::default().size_full())
             .into_any_element()
     }
+
+    /// Repaints only the cached sidebar host view when the sidebar is docked, avoiding a full
+    /// window-root repaint on 1-second working-timer ticks. Falls back to `cx.notify()` when the
+    /// sidebar is drawn in the floating reveal panel or has no host yet.
+    pub(crate) fn notify_native_sidebar(&self, cx: &mut Context<Self>) {
+        #[cfg(not(ghostex_web))]
+        let floating = self.floating_reveal.panel.is_some();
+        #[cfg(ghostex_web)]
+        let floating = self.sidebar_collapsed;
+        if !self.sidebar_collapsed
+            && !floating
+            && let Some(host) = &self.native_sidebar.host
+        {
+            host.update(cx, |_, cx| cx.notify());
+            return;
+        }
+        cx.notify();
+    }
 }
 
 /// Which sides of the floating card one part draws: its left edge (rounded, outlined and one gutter

@@ -1,7 +1,7 @@
 use super::{appearance::ChatAppearance, markdown_links, state::NativeChatView};
 use gpui::Context;
 use gpui_component::input::InlineReplacement;
-use serde_json::{Value, json};
+use serde_json::json;
 use std::{ops::Range, time::Duration};
 
 /// `0.1rem`, the distance the chat stylesheet puts between a composer pill's left edge and its
@@ -50,23 +50,24 @@ fn byte_offset(boundaries: &[(usize, usize)], utf16: usize) -> Option<usize> {
         .map(|index| boundaries[index].1)
 }
 
-/// Decode the shared parser's answer for `draft`.
-pub(super) fn parse(draft: &str, parsed: &Value) -> Vec<ComposerReference> {
+/// Parse the draft's references directly from the shared core parser without a JSON round-trip.
+pub(super) fn parse_draft(draft: &str) -> Vec<ComposerReference> {
+    let rows = ghostex_gx_chat_core::composer::queries::composer_references(draft);
+    if rows.is_empty() {
+        return Vec::new();
+    }
     let boundaries = utf16_boundaries(draft);
-    parsed
-        .as_array()
-        .into_iter()
-        .flatten()
+    rows.into_iter()
         .filter_map(|reference| {
-            let start = byte_offset(&boundaries, reference["start"].as_u64()? as usize)?;
-            let end = byte_offset(&boundaries, reference["end"].as_u64()? as usize)?;
+            let start = byte_offset(&boundaries, reference.start)?;
+            let end = byte_offset(&boundaries, reference.end)?;
             (start < end).then_some(ComposerReference {
                 range: start..end,
-                kind: reference["kind"].as_str()?.to_owned(),
-                label: reference["label"].as_str()?.to_owned(),
-                path: reference["path"].as_str()?.to_owned(),
-                pill: reference["pill"].as_str()?.to_owned(),
-                revealed: reference["revealed"] == true,
+                kind: reference.kind.as_str().to_owned(),
+                label: reference.label,
+                path: reference.path,
+                pill: reference.pill,
+                revealed: false,
             })
         })
         .collect()
@@ -413,11 +414,7 @@ impl NativeChatView {
     ) {
         if self.composer_reference_draft.as_deref() != Some(self.draft.as_str()) {
             let draft = self.draft.clone();
-            let parsed = serde_json::to_value(
-                ghostex_gx_chat_core::composer::queries::composer_references(&draft),
-            )
-            .unwrap_or(Value::Null);
-            self.composer_references = parse(&draft, &parsed);
+            self.composer_references = parse_draft(&draft);
             self.composer_reference_draft = Some(draft);
             self.composer_stand_ins_state = None;
             // Editing the draft moves every reference, so a click that has not opened yet no
@@ -427,8 +424,13 @@ impl NativeChatView {
         }
         self.sync_stand_in_references();
         self.sync_boost_tooltips();
-        let replacements = replacements(&self.composer_references, appearance, COMPOSER_FONT_PX);
         if let Some(input) = self.input.clone() {
+            // Fast path when the draft holds no reference pills and the input already has none.
+            if self.composer_references.is_empty() && input.read(cx).inline_replacements().is_empty()
+            {
+                return;
+            }
+            let replacements = replacements(&self.composer_references, appearance, COMPOSER_FONT_PX);
             input.update(cx, |input, cx| {
                 input.set_inline_replacements(replacements, cx)
             });
@@ -441,6 +443,19 @@ impl NativeChatView {
     /// without the draft changing, so they are looked at again whenever it does.
     fn sync_stand_in_references(&mut self) {
         use ghostex_gx_chat_core::composer::{reference_pills, upload_tokens};
+        if !self.draft.contains("ghostex-upload:") {
+            if self
+                .composer_stand_ins_state
+                .as_ref()
+                .is_some_and(Vec::is_empty)
+            {
+                return;
+            }
+            self.composer_references
+                .retain(|reference| !is_stand_in_kind(&reference.kind));
+            self.composer_stand_ins_state = Some(Vec::new());
+            return;
+        }
         let stand_ins = upload_tokens::find_upload_tokens(&self.draft);
         let states: Vec<(u64, super::composer_attach::StandInState)> = stand_ins
             .iter()

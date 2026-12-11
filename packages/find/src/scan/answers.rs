@@ -39,13 +39,12 @@ pub struct TranscriptSource {
     pub mtime_sec: i64,
 }
 
-fn file_stamp(path: &Path) -> Option<(u64, i64, i64)> {
-    let meta = fs::metadata(path).ok()?;
+fn stamp_from_metadata(meta: &fs::Metadata) -> Option<(u64, i64, i64)> {
     if !meta.is_file() {
         return None;
     }
     let size = meta.len();
-    let mtime_sec = mtime_seconds(&meta);
+    let mtime_sec = mtime_seconds(meta);
     let mtime_ns = meta
         .modified()
         .ok()
@@ -53,6 +52,11 @@ fn file_stamp(path: &Path) -> Option<(u64, i64, i64)> {
         .map(|d| d.as_nanos().min(i64::MAX as u128) as i64)
         .unwrap_or(mtime_sec.saturating_mul(1_000_000_000));
     Some((size, mtime_ns, mtime_sec))
+}
+
+fn file_stamp(path: &Path) -> Option<(u64, i64, i64)> {
+    let meta = fs::metadata(path).ok()?;
+    stamp_from_metadata(&meta)
 }
 
 fn truncate_utf8(text: &str, max_bytes: usize) -> String {
@@ -78,6 +82,33 @@ fn clean_assistant_text(raw: &str) -> Option<String> {
         return None;
     }
     Some(truncate_utf8(trimmed, MAX_ANSWER_BYTES))
+}
+
+fn push_source_with_meta(
+    out: &mut Vec<TranscriptSource>,
+    agent: Agent,
+    path: PathBuf,
+    meta: &fs::Metadata,
+    session_id: String,
+    project: String,
+    title: String,
+) {
+    let Some((size, mtime_ns, mtime_sec)) = stamp_from_metadata(meta) else {
+        return;
+    };
+    if size == 0 {
+        return;
+    }
+    out.push(TranscriptSource {
+        agent,
+        path,
+        session_id,
+        project,
+        title,
+        size,
+        mtime_ns,
+        mtime_sec,
+    });
 }
 
 fn push_source(
@@ -109,15 +140,48 @@ fn push_source(
 /// Discover transcript files across all supported agents, ordered newest first
 /// so incremental catch-up and background backfill index recent work first.
 pub fn discover_transcript_sources(home: &Path) -> Vec<TranscriptSource> {
-    let mut sources = Vec::new();
-    discover_claude(home, &mut sources);
-    discover_codex(home, &mut sources);
-    discover_antigravity(home, &mut sources);
-    discover_cursor(home, &mut sources);
-    discover_pi_like(home, Agent::Pi, ".pi/agent/sessions", &mut sources);
-    discover_pi_like(home, Agent::Omp, ".omp/agent/sessions", &mut sources);
-    discover_grok(home, &mut sources);
-    discover_copilot(home, &mut sources);
+    let parts = std::thread::scope(|s| {
+        let h_claude = s.spawn(|| {
+            let mut v = Vec::new();
+            discover_claude(home, &mut v);
+            v
+        });
+        let h_codex = s.spawn(|| {
+            let mut v = Vec::new();
+            discover_codex(home, &mut v);
+            v
+        });
+        let h_agy = s.spawn(|| {
+            let mut v = Vec::new();
+            discover_antigravity(home, &mut v);
+            v
+        });
+        let h_cursor = s.spawn(|| {
+            let mut v = Vec::new();
+            discover_cursor(home, &mut v);
+            v
+        });
+        let h_pi = s.spawn(|| {
+            let mut v = Vec::new();
+            discover_pi_like(home, Agent::Pi, ".pi/agent/sessions", &mut v);
+            discover_pi_like(home, Agent::Omp, ".omp/agent/sessions", &mut v);
+            discover_grok(home, &mut v);
+            discover_copilot(home, &mut v);
+            v
+        });
+        [
+            h_claude.join().unwrap_or_default(),
+            h_codex.join().unwrap_or_default(),
+            h_agy.join().unwrap_or_default(),
+            h_cursor.join().unwrap_or_default(),
+            h_pi.join().unwrap_or_default(),
+        ]
+    });
+    let total: usize = parts.iter().map(Vec::len).sum();
+    let mut sources = Vec::with_capacity(total);
+    for part in parts {
+        sources.extend(part);
+    }
     sources.sort_by(|a, b| b.mtime_ns.cmp(&a.mtime_ns));
     sources
 }
@@ -141,7 +205,7 @@ fn discover_claude(home: &Path, out: &mut Vec<TranscriptSource>) {
             };
             for entry in entries.flatten() {
                 let path = entry.path();
-                if !path.is_file() || path.extension().and_then(|e| e.to_str()) != Some("jsonl") {
+                if path.extension().and_then(|e| e.to_str()) != Some("jsonl") {
                     continue;
                 }
                 let session_id = path
@@ -152,10 +216,14 @@ fn discover_claude(home: &Path, out: &mut Vec<TranscriptSource>) {
                 if session_id.starts_with("agent-") {
                     continue;
                 }
-                push_source(
+                let Ok(meta) = entry.metadata() else {
+                    continue;
+                };
+                push_source_with_meta(
                     out,
                     Agent::Claude,
                     path,
+                    &meta,
                     session_id,
                     String::new(),
                     String::new(),
@@ -175,17 +243,21 @@ fn discover_codex(home: &Path, out: &mut Vec<TranscriptSource>) {
                 };
                 for entry in entries.flatten() {
                     let path = entry.path();
-                    if path.is_file() && path.extension().and_then(|e| e.to_str()) == Some("jsonl")
-                    {
-                        push_source(
-                            out,
-                            Agent::Codex,
-                            path,
-                            String::new(),
-                            String::new(),
-                            String::new(),
-                        );
+                    if path.extension().and_then(|e| e.to_str()) != Some("jsonl") {
+                        continue;
                     }
+                    let Ok(meta) = entry.metadata() else {
+                        continue;
+                    };
+                    push_source_with_meta(
+                        out,
+                        Agent::Codex,
+                        path,
+                        &meta,
+                        String::new(),
+                        String::new(),
+                        String::new(),
+                    );
                 }
             }
         }
@@ -278,11 +350,15 @@ fn discover_cursor(home: &Path, out: &mut Vec<TranscriptSource>) {
             };
             for entry in entries.flatten() {
                 let path = entry.path();
-                if path.is_file() && path.extension().and_then(|e| e.to_str()) == Some("jsonl") {
-                    push_source(
+                if path.extension().and_then(|e| e.to_str()) != Some("jsonl") {
+                    continue;
+                }
+                if let Ok(meta) = entry.metadata() {
+                    push_source_with_meta(
                         out,
                         Agent::Cursor,
                         path,
+                        &meta,
                         session_id.clone(),
                         String::new(),
                         String::new(),
@@ -301,11 +377,15 @@ fn discover_pi_like(home: &Path, agent: Agent, rel: &str, out: &mut Vec<Transcri
         };
         for entry in entries.flatten() {
             let path = entry.path();
-            if path.is_file() && path.extension().and_then(|e| e.to_str()) == Some("jsonl") {
-                push_source(
+            if path.extension().and_then(|e| e.to_str()) != Some("jsonl") {
+                continue;
+            }
+            if let Ok(meta) = entry.metadata() {
+                push_source_with_meta(
                     out,
                     agent,
                     path,
+                    &meta,
                     String::new(),
                     String::new(),
                     String::new(),

@@ -122,6 +122,75 @@ pub(crate) fn acp_host_pid_for_session(session_ref: &str, zmx_name: &str) -> Opt
     })
 }
 
+/// Every running process owned by the current user whose `argv[0]` basename is `"claude"`,
+/// returning `(pid, started_at_ms, argv)`. Reads from the kernel in-process without spawning
+/// `/bin/ps`.
+pub(crate) fn claude_processes() -> Vec<(u32, i64, Vec<String>)> {
+    const MACOS_SZOMB: u32 = 5;
+    let own_uid = unsafe { libc::getuid() };
+    let mut arguments = ProcArgs::new();
+    let mut matched = Vec::new();
+    for pid in all_pids() {
+        let Some(short) = short_info(pid) else {
+            continue;
+        };
+        if short.pbsi_uid != own_uid || short.pbsi_status == MACOS_SZOMB {
+            continue;
+        }
+        let Some(raw) = arguments.read_raw(pid) else {
+            continue;
+        };
+        let Some(argv) = procargs_argv_if_program(raw, b"claude") else {
+            continue;
+        };
+        let Some(info) = bsd_info(pid) else {
+            continue;
+        };
+        if info.pbi_status == MACOS_SZOMB {
+            continue;
+        }
+        let Ok(pid_u32) = u32::try_from(pid) else {
+            continue;
+        };
+        let started_at =
+            (info.pbi_start_tvsec as i64) * 1000 + (info.pbi_start_tvusec as i64) / 1000;
+        matched.push((pid_u32, started_at, argv));
+    }
+    matched
+}
+
+/// Parses `argv` from a `KERN_PROCARGS2` buffer only when `argv[0]`'s path basename equals
+/// `expected_basename`, avoiding heap allocations for non-matching processes.
+fn procargs_argv_if_program(bytes: &[u8], expected_basename: &[u8]) -> Option<Vec<String>> {
+    let argc = i32::from_ne_bytes(bytes.get(..4)?.try_into().ok()?);
+    if argc <= 0 {
+        return None;
+    }
+    let mut offset = 4;
+    offset += bytes.get(offset..)?.iter().position(|byte| *byte == 0)? + 1;
+    while bytes.get(offset) == Some(&0) {
+        offset += 1;
+    }
+    let mut strings = bytes.get(offset..)?.split(|byte| *byte == 0);
+    let program = strings.next()?;
+    let basename = match program.iter().rposition(|byte| *byte == b'/') {
+        Some(pos) => &program[pos + 1..],
+        None => program,
+    };
+    if basename != expected_basename {
+        return None;
+    }
+    let mut argv = Vec::with_capacity(argc.min(64) as usize);
+    argv.push(String::from_utf8_lossy(program).into_owned());
+    for _ in 1..argc {
+        let Some(arg) = strings.next() else {
+            break;
+        };
+        argv.push(String::from_utf8_lossy(arg).into_owned());
+    }
+    Some(argv)
+}
+
 /// The terminal device `pid` runs on as `ps -o tty` prints it (`ttys003`), `None` without one.
 pub(crate) fn process_terminal_name(pid: i64) -> Option<String> {
     terminal_name(bsd_info(i32::try_from(pid).ok()?)?.e_tdev)

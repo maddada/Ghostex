@@ -3,14 +3,19 @@ use std::fs::File;
 use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use crate::session_chat::*;
 use crate::session_chat_branch::{
     remember_session_chat_branch_boundary, session_chat_branch_boundary, ActiveBranchScan,
     BranchVerdict,
 };
-use crate::session_chat_decode_pi::{decode_pi_transcript_entry, decode_pi_turn_lifecycle};
+use crate::session_chat_decode_commandcode::{
+    decode_commandcode_transcript_entry_record, decode_commandcode_turn_lifecycle_record,
+};
+use crate::session_chat_decode_pi::{
+    decode_pi_transcript_entry_record, decode_pi_turn_lifecycle_record,
+};
 
 // ---------------------------------------------------------------------------
 // Shared primitives (upstream chat spec §1)
@@ -222,21 +227,29 @@ pub fn read_session_chat_transcript_tail_file(
         let Some(line) = accumulator.take_line() else {
             return;
         };
-        if serde_json::from_str::<Value>(&line).is_err() {
+        let Ok(parsed_value) = serde_json::from_str::<Value>(&line) else {
             if *ignore_next_malformed_record {
                 *ignore_next_malformed_record = false;
                 return;
             }
             *malformed_record_count += 1;
             return;
-        }
+        };
         *ignore_next_malformed_record = false;
-        codex_stats.observe(&line, true);
+        let record = parsed_value.as_object();
+        if let Some(record) = record {
+            codex_stats.observe_record(record, true);
+        }
         found_usage.set(codex_stats.context.is_some());
         let fallback_id = transcript_fallback_id(file_path, line_offset);
         if lifecycle.is_none() {
             if let Some(decode_lifecycle) = decode_lifecycle {
-                *lifecycle = decode_lifecycle(&line, &fallback_id);
+                *lifecycle = match record {
+                    Some(record) => {
+                        decode_lifecycle_with_record(decode_lifecycle, &line, record, &fallback_id)
+                    }
+                    None => decode_lifecycle(&line, &fallback_id),
+                };
             }
         }
         // A long tool burst can put the latest usage before the message page.
@@ -247,8 +260,14 @@ pub fn read_session_chat_transcript_tail_file(
         {
             return;
         }
-        let decoded = decode(&line, &fallback_id);
-        let row_lineage = lineage.and_then(|extract| extract(&line, &fallback_id));
+        let decoded = match record {
+            Some(record) => decode_line_with_record(decode, &line, record, &fallback_id),
+            None => decode(&line, &fallback_id),
+        };
+        let row_lineage = lineage.and_then(|extract| match record {
+            Some(record) => extract_lineage_with_record(extract, &line, record, &fallback_id),
+            None => extract(&line, &fallback_id),
+        });
         if let Some(row_lineage) = row_lineage {
             let verdict = branch.observe(line_offset, &row_lineage, decoded.as_ref());
             for key in row_lineage.delivered_queue_keys {
@@ -447,7 +466,7 @@ fn replay_transcript_queue(ops: &[(u64, TranscriptQueueOp)]) -> Vec<(String, u64
 struct PiTranscriptTreeEntry {
     id: String,
     parent_id: Option<String>,
-    line: String,
+    record: Map<String, Value>,
     offset: u64,
 }
 
@@ -503,10 +522,7 @@ pub(crate) fn read_pi_session_chat_transcript_tail_file(
             continue;
         }
         let line = String::from_utf8_lossy(&bytes).into_owned();
-        let Some(record) = serde_json::from_str::<Value>(&line)
-            .ok()
-            .and_then(|value| value.as_object().cloned())
-        else {
+        let Some(Value::Object(record)) = serde_json::from_str::<Value>(&line).ok() else {
             malformed_record_count += 1;
             continue;
         };
@@ -516,11 +532,12 @@ pub(crate) fn read_pi_session_chat_transcript_tail_file(
         entries.push(PiTranscriptTreeEntry {
             id,
             parent_id: extract_string(record.get("parentId")),
-            line,
+            record,
             offset: line_offset,
         });
     }
 
+    let newest_leaf_id = entries.last().map(|entry| entry.id.clone());
     let by_id = entries
         .iter()
         .map(|entry| (entry.id.as_str(), entry))
@@ -539,28 +556,31 @@ pub(crate) fn read_pi_session_chat_transcript_tail_file(
 
     // Command Code writes the same tree with its own content blocks (session_chat_decode_commandcode.rs).
     let (decode_entry, decode_lifecycle): (
-        fn(&str, &str) -> Vec<SessionChatMessage>,
-        SessionChatLifecycleDecoder,
+        fn(&Map<String, Value>, &str) -> Vec<SessionChatMessage>,
+        fn(&Map<String, Value>, &str) -> Option<SessionChatTurnLifecycle>,
     ) = if agent == SessionChatTranscriptAgent::CommandCode {
         (
-            decode_commandcode_transcript_entry,
-            decode_commandcode_turn_lifecycle,
+            decode_commandcode_transcript_entry_record,
+            decode_commandcode_turn_lifecycle_record,
         )
     } else {
-        (decode_pi_transcript_entry, decode_pi_turn_lifecycle)
+        (
+            decode_pi_transcript_entry_record,
+            decode_pi_turn_lifecycle_record,
+        )
     };
     let mut chronological = Vec::new();
-    // The newest turn boundary on the active branch (`decode_pi_turn_lifecycle`).
+    // The newest turn boundary on the active branch (`decode_pi_turn_lifecycle_record`).
     let mut lifecycle = None;
     for entry in entries {
         if entry.offset >= selection_end || !active_ids.contains(&entry.id) {
             continue;
         }
         let fallback_id = transcript_fallback_id(file_path, entry.offset);
-        if let Some(next) = decode_lifecycle(&entry.line, &fallback_id) {
+        if let Some(next) = decode_lifecycle(&entry.record, &fallback_id) {
             lifecycle = Some(next);
         }
-        for mut message in decode_entry(&entry.line, &fallback_id) {
+        for mut message in decode_entry(&entry.record, &fallback_id) {
             message.byte_offset = Some(entry.offset);
             chronological.push((message, entry.offset));
         }
@@ -639,8 +659,9 @@ pub(crate) fn read_pi_session_chat_transcript_tail_file(
         oversized_record_count,
         // Pi has no prompt queue.
         outstanding_queued_prompts: Vec::new(),
-        // Pi's tree is resolved by its own reader above.
-        newest_tree_row_id: None,
+        // Leaf id of the Pi/Command Code tree, used by `drain.rs` to verify linear appends
+        // without re-reading the entire file from byte 0.
+        newest_tree_row_id: newest_leaf_id,
         codex_thoughts: None,
         timestamp_floor,
     })

@@ -227,7 +227,9 @@ impl NativeChatView {
             cx.background_executor().timer(SPINNER_AFTER).await;
             let _ = chat.update(cx, |chat, cx| {
                 if chat.sent_rows_listed > 0 {
-                    chat.list.remeasure();
+                    let rows = chat.items.len();
+                    chat.list
+                        .remeasure_items(rows..rows + chat.sent_rows_listed);
                     cx.notify();
                 }
             });

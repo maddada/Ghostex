@@ -44,7 +44,7 @@ pub(crate) use presentation::{
 pub(crate) use record::{chief_key, read_record};
 pub(crate) use session::{chief_agent_rows, start_provider};
 pub(crate) use sweep::start_chief_sweep;
-pub(crate) use welcome::{remember_asked, welcome_state};
+pub(crate) use welcome::{remember_asked, welcome_state, welcome_state_cached};
 
 /// The playbook Chief follows, printed by `ghostex chief guide` (and `/api/chief` `guide`) through
 /// [`chief_playbook`].

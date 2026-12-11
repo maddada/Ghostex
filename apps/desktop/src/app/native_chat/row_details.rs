@@ -9,11 +9,11 @@ use std::collections::{HashMap, HashSet};
 
 /// One row of a transcript list: the session's own (`main`) or the subagent viewer's, with the
 /// list's length when it was drawn, since a splice that changes the length moves the rows after it.
-#[derive(Clone, Copy)]
-struct RowRef {
-    main: bool,
-    index: usize,
-    count: usize,
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct RowRef {
+    pub(super) main: bool,
+    pub(super) index: usize,
+    pub(super) count: usize,
 }
 
 /// Which transcript row asked for each detail, and the rows drawn since the last sync.
@@ -40,11 +40,94 @@ impl DetailRows {
         self.drawing = None;
     }
 
+    pub(super) fn current_row(&self) -> Option<RowRef> {
+        self.drawing
+    }
+
     fn drawn(&self, main: bool) -> &HashSet<usize> {
         if main {
             &self.drawn_main
         } else {
             &self.drawn_subagent
+        }
+    }
+
+    /// Remeasures only the rows whose detail keys changed when every changed key has a valid known
+    /// owner on the current list lengths; otherwise falls back to remeasuring the affected list(s).
+    pub(super) fn remeasure_changed_details(
+        &self,
+        before: &Value,
+        after: &Value,
+        main_list: &ListState,
+        subagent_list: &ListState,
+        subagent_open: bool,
+    ) {
+        if before == after {
+            return;
+        }
+        let before_map = before.as_object();
+        let after_map = after.as_object();
+        let mut main_rows = Vec::new();
+        let mut subagent_rows = Vec::new();
+        let mut fallback_main = false;
+        let mut fallback_subagent = false;
+        let main_count = main_list.item_count();
+        let subagent_count = subagent_list.item_count();
+        let mut note_key = |key: &str| {
+            match self.owners.get(key) {
+                Some(row) if row.main && row.count == main_count && row.index < main_count => {
+                    main_rows.push(row.index);
+                }
+                Some(row)
+                    if !row.main
+                        && row.count == subagent_count
+                        && row.index < subagent_count =>
+                {
+                    subagent_rows.push(row.index);
+                }
+                Some(row) if row.main => fallback_main = true,
+                Some(_) => fallback_subagent = true,
+                None => {
+                    fallback_main = true;
+                    if subagent_open {
+                        fallback_subagent = true;
+                    }
+                }
+            }
+        };
+        if let Some(after_map) = after_map {
+            for (key, value) in after_map {
+                if before_map.and_then(|map| map.get(key)) != Some(value) {
+                    note_key(key);
+                }
+            }
+        }
+        if let Some(before_map) = before_map {
+            for key in before_map.keys() {
+                if after_map.is_none_or(|map| !map.contains_key(key)) {
+                    note_key(key);
+                }
+            }
+        }
+        if fallback_main {
+            main_list.remeasure();
+        } else {
+            main_rows.sort_unstable();
+            main_rows.dedup();
+            for row in main_rows {
+                main_list.remeasure_items(row..row + 1);
+            }
+        }
+        if subagent_open {
+            if fallback_subagent {
+                subagent_list.remeasure();
+            } else {
+                subagent_rows.sort_unstable();
+                subagent_rows.dedup();
+                for row in subagent_rows {
+                    subagent_list.remeasure_items(row..row + 1);
+                }
+            }
         }
     }
 }

@@ -54,9 +54,25 @@ pub(crate) fn find_sessions_to_resume(
     paths: &GxserverPaths,
     server_id: &str,
 ) -> Vec<SessionToResume> {
-    let Ok(live_daemons) = crate::zmx::read_zmx_existing_session_names() else {
-        // Without the list of live daemons every row would look dead; resume nothing.
-        return Vec::new();
+    find_sessions_to_resume_with_live(paths, server_id, None)
+}
+
+pub(crate) fn find_sessions_to_resume_with_live(
+    paths: &GxserverPaths,
+    server_id: &str,
+    pre_read_live: Option<&std::collections::HashSet<String>>,
+) -> Vec<SessionToResume> {
+    let owned_live;
+    let live_daemons: &std::collections::HashSet<String> = match pre_read_live {
+        Some(live) => live,
+        None => match crate::zmx::read_zmx_existing_session_names() {
+            Ok(live) => {
+                owned_live = live;
+                &owned_live
+            }
+            // Without the list of live daemons every row would look dead; resume nothing.
+            Err(_) => return Vec::new(),
+        },
     };
     let Ok(db) = open_gxserver_database(paths) else {
         return Vec::new();

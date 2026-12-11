@@ -326,7 +326,7 @@ pub struct GhostexGpuiApp {
     pub(crate) remote_gxserver_connections: HashMap<String, GpuiRemoteGxserverConnection>,
     pub(crate) remote_browser: crate::app::remote_browser::RemoteBrowserRuntime,
     pub(crate) remote_gxserver_connect_generations: HashMap<String, u64>,
-    pub(crate) remote_gxserver_watchdog_probe_in_flight: bool,
+    pub(crate) remote_gxserver_watchdog_probes_in_flight: HashSet<String>,
     /// When each computer's link came up or was dropped, for the remote log (helpers/remote/link_log.rs).
     pub(crate) remote_link_log: crate::app::helpers::GpuiRemoteLinkLog,
     /*

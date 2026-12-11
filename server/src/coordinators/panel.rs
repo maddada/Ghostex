@@ -284,11 +284,32 @@ fn with_current_autopilot_lines(value: &mut Value) {
     }
 }
 
-/// Adds `coordinatorThreads` to a chat frame or read result of a coordinator session.
+/// Adds `coordinatorThreads` to a chat frame of a coordinator session.
+/// Runs under the chat stream emit lock, so it reads only cached state (GBot desk and Chief
+/// welcome refresh asynchronously in the background and republish on change).
 pub fn insert_coordinator_threads(
     frame: &mut Map<String, Value>,
     project_id: &str,
     session_id: &str,
+) {
+    insert_coordinator_threads_inner(frame, project_id, session_id, false);
+}
+
+/// Adds `coordinatorThreads` to an HTTP `readSessionChat` response (outside the stream emit lock):
+/// warms a cold GBot desk or Chief welcome cache once synchronously, then uses background refresh.
+pub fn insert_coordinator_threads_for_read(
+    frame: &mut Map<String, Value>,
+    project_id: &str,
+    session_id: &str,
+) {
+    insert_coordinator_threads_inner(frame, project_id, session_id, true);
+}
+
+fn insert_coordinator_threads_inner(
+    frame: &mut Map<String, Value>,
+    project_id: &str,
+    session_id: &str,
+    allow_cold_blocking: bool,
 ) {
     let value = panels().lock().ok().and_then(|panels| {
         panels
@@ -298,25 +319,32 @@ pub fn insert_coordinator_threads(
     if let Some(mut value) = value {
         with_current_autopilot_lines(&mut value);
         // Chief of Staff's chat says what it is for (gx-chat-core extras/document.rs).
-        let chief = crate::chief::chief_key(&crate::paths::get_gxserver_paths(None)).is_some_and(
-            |(chief_project, chief_session)| {
-                chief_project == project_id && chief_session == session_id
-            },
-        );
+        let paths = crate::paths::get_gxserver_paths(None);
+        let chief = crate::chief::chief_key(&paths).is_some_and(|(chief_project, chief_session)| {
+            chief_project == project_id && chief_session == session_id
+        });
         if chief {
             value["chief"] = Value::Bool(true);
             // What its welcome card shows (chief/welcome.rs).
-            if let Some(welcome) =
-                crate::chief::welcome_state(&crate::paths::get_gxserver_paths(None))
-            {
+            let welcome = if allow_cold_blocking {
+                crate::chief::welcome_state(&paths)
+            } else {
+                let republish = crate::gbots::computer_app_state()
+                    .map(|state| (state, project_id.to_string(), session_id.to_string()));
+                crate::chief::welcome_state_cached(&paths, republish)
+            };
+            if let Some(welcome) = welcome {
                 value["chiefWelcome"] = welcome;
             }
         }
         // A GBot's chats carry its desk (gbots/desk.rs), drawn above the transcript.
         if let Some(state) = crate::gbots::computer_app_state() {
-            if let Some(desk) =
-                crate::gbots::gbot_chat_desk(&state.paths, &state.metadata.server_id, project_id)
-            {
+            let desk = if allow_cold_blocking {
+                crate::gbots::gbot_chat_desk_for_read(&state, project_id, session_id)
+            } else {
+                crate::gbots::gbot_chat_desk_cached(&state, project_id, session_id)
+            };
+            if let Some(desk) = desk {
                 value["gbotDesk"] = desk;
             }
         }

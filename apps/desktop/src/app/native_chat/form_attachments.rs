@@ -156,11 +156,7 @@ impl NativeChatView {
             if entry.reference_draft.as_deref() == Some(text.as_str()) {
                 continue;
             }
-            let parsed = serde_json::to_value(
-                ghostex_gx_chat_core::composer::queries::composer_references(&text),
-            )
-            .unwrap_or(Value::Null);
-            entry.references = composer_references::parse(&text, &parsed);
+            entry.references = composer_references::parse_draft(&text);
             entry.reference_draft = Some(text);
             let replacements = composer_references::replacements(&entry.references, &p, 13.5);
             entry.input.update(cx, |input, cx| {

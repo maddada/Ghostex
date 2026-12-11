@@ -88,50 +88,130 @@ fn prefixed_list(value: Option<&Value>, rel: &str) -> Vec<Value> {
         .unwrap_or_default()
 }
 
+/// How many repos of a multi-repo project run `changesDiff` at once.
+const MULTI_REPO_DIFF_CONCURRENCY: usize = 6;
+
 /// `changesDiff` for a folder with several repos.
 pub(crate) async fn multi_repo_diff(
     params: &Map<String, Value>,
     context: &TypedOperationContext,
     set: &RepoSet,
 ) -> Result<Value, TypedOperationError> {
+    let scope_str = params
+        .get("scope")
+        .and_then(Value::as_str)
+        .unwrap_or("main");
+    let compare_branch = params
+        .get("compareBranch")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let commit = params.get("commit").and_then(Value::as_str).unwrap_or("");
+    let ignore_whitespace = params.get("ignoreWhitespace").and_then(Value::as_bool) == Some(true);
+    let repos_sig: String = set
+        .repos
+        .iter()
+        .map(|repo| repo.rel.as_str())
+        .collect::<Vec<_>>()
+        .join("\x1f");
+    let variant = format!(
+        "multi\t{scope_str}\t{compare_branch}\t{commit}\t{ignore_whitespace}\t{repos_sig}"
+    );
+    let repo_paths: Vec<std::path::PathBuf> = set
+        .repos
+        .iter()
+        .map(|repo| std::path::PathBuf::from(&repo.path))
+        .collect();
+    crate::typed_operations::git_changes::cached_changes_diff(
+        &context.cwd,
+        &variant,
+        &repo_paths,
+        params,
+        || multi_repo_diff_uncached(params, context, set),
+    )
+    .await
+}
+
+async fn multi_repo_diff_uncached(
+    params: &Map<String, Value>,
+    context: &TypedOperationContext,
+    set: &RepoSet,
+) -> Result<Value, TypedOperationError> {
     let mut single = params.clone();
     single.insert("singleRepo".to_string(), json!(true));
+    single.remove("ifNoneMatch");
+
+    let turns = tokio::sync::Semaphore::new(MULTI_REPO_DIFF_CONCURRENCY);
+    let reads = set.repos.iter().map(|repo| {
+        let single = &single;
+        let turns = &turns;
+        let repo_ctx = repo_context(context, &repo.path);
+        let repo_path = repo.path.clone();
+        async move {
+            let _turn = turns.acquire().await;
+            let answer = Box::pin(crate::typed_operations::git_changes::changes_diff(
+                single, &repo_ctx,
+            ))
+            .await?;
+            if answer.get("isRepo").and_then(Value::as_bool) != Some(true) {
+                return Ok::<Option<(Value, Option<u64>)>, TypedOperationError>(None);
+            }
+            // What Merge would bring into this repo's default branch: the same count Merge reads
+            // (worktree_ops/multi_repo.rs `merge_session_folder`), so the client hides Merge when
+            // every repo is at 0. When already on the default branch (or when default falls back
+            // to the current branch), `default..HEAD` is always 0 without spawning git.
+            let on_default = answer
+                .get("onDefaultBranch")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let default_branch = answer
+                .get("defaultBranch")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let to_merge = if on_default {
+                Some(0)
+            } else if let Some(default) = default_branch {
+                let cmd = crate::typed_operations::ProcessCommand::new(
+                    crate::platform::git_program::git_for_reads(),
+                    vec![
+                        "rev-list".to_string(),
+                        "--count".to_string(),
+                        format!("{default}..HEAD"),
+                    ],
+                    repo_path.as_str(),
+                )
+                .with_env("GIT_OPTIONAL_LOCKS", "0")
+                .with_env("GIT_TERMINAL_PROMPT", "0");
+                crate::typed_operations::run_process_command(&cmd, &repo_ctx)
+                    .await
+                    .ok()
+                    .filter(|out| out.exit_code == 0)
+                    .and_then(|out| out.stdout.trim().parse::<u64>().ok())
+            } else if answer.get("branch").and_then(Value::as_str).is_some() {
+                // `super::git::default_branch` falls back to `current_branch`, so `branch..HEAD` is 0.
+                Some(0)
+            } else {
+                None
+            };
+            Ok(Some((answer, to_merge)))
+        }
+    });
+    let results = futures_util::future::join_all(reads).await;
+
     let mut patch = String::new();
     let mut truncated = false;
     let (mut uncommitted, mut untracked, mut tests, mut too_large) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let mut repos = Vec::new();
     let mut first: Option<Value> = None;
-    for repo in &set.repos {
-        let repo_context = repo_context(context, &repo.path);
-        let answer = Box::pin(crate::typed_operations::git_changes::changes_diff(
-            &single,
-            &repo_context,
-        ))
-        .await?;
-        if answer.get("isRepo").and_then(Value::as_bool) != Some(true) {
+    for (repo, result) in set.repos.iter().zip(results) {
+        let Some((answer, to_merge)) = result? else {
             continue;
-        }
+        };
         let repo_patch = prefix_patch(
             answer.get("patch").and_then(Value::as_str).unwrap_or(""),
             &repo.rel,
         );
         let files = repo_patch.matches("diff --git ").count();
-        // What Merge would bring into this repo's default branch: the same count Merge reads
-        // (worktree_ops/multi_repo.rs `merge_session_folder`), so the client hides Merge when
-        // every repo is at 0.
-        let repo_path = std::path::PathBuf::from(&repo.path);
-        let to_merge = tokio::task::spawn_blocking(move || {
-            let default = super::git::default_branch(&repo_path)?;
-            super::git::read(
-                &repo_path,
-                &["rev-list", "--count", &format!("{default}..HEAD")],
-            )
-            .and_then(|count| count.parse::<u64>().ok())
-        })
-        .await
-        .ok()
-        .flatten();
         if !patch.is_empty() && !patch.ends_with('\n') {
             patch.push('\n');
         }
@@ -213,11 +293,15 @@ pub(crate) async fn multi_repo_revert(
     single.insert("singleRepo".to_string(), json!(true));
     single.insert("filePath".to_string(), json!(inside));
     let repo_context = repo_context(context, &repo.path);
-    Box::pin(crate::typed_operations::git_changes::changes_revert(
+    let result = Box::pin(crate::typed_operations::git_changes::changes_revert(
         &single,
         &repo_context,
     ))
-    .await
+    .await;
+    if result.is_ok() {
+        crate::typed_operations::git_changes::invalidate_changes_diff_cache(&context.cwd);
+    }
+    result
 }
 
 /// Groups project-relative paths (`api/src/x.ts`) by the repo they are in, each with its path

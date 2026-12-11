@@ -11,6 +11,8 @@
 //! only while the card shows it: it is dropped when the card moves to another card, closes, or
 //! the chat's pane is hidden, never left behind at its last place.
 
+use std::{cell::RefCell, rc::Rc};
+
 use gpui::{
     AnyElement, Context, Entity, FontWeight, InteractiveElement as _, IntoElement as _,
     ParentElement as _, Styled as _, div, px, svg,
@@ -20,15 +22,24 @@ use serde_json::json;
 use super::appearance::ChatAppearance;
 use super::state::NativeChatView;
 use crate::app::element::CefSurface;
+use crate::app::helpers::GpuiRemoteProjectReference;
 use crate::app::visual_page_modal_lifecycle::{
     ResolvedVisualPageUrl, resolve_visual_page_url_with_target, visual_page_reader_url,
 };
 
-/// The page Catch up shows now, once its browser is made.
+/// The page Catch up shows now, once its browser is made. Reused across cards in a Catch up run
+/// (`load_url`) so stepping between Live pages does not tear down and recreate Chromium each time;
+/// dropped when Catch up closes or the chat's pane hides (`drop_catch_up_page`).
 #[derive(Default)]
 pub(super) struct CatchUpPage {
     url: String,
+    load_url: String,
     surface: Option<Entity<CefSurface>>,
+    /// The computer that owns the card currently shown, shared with the surface's link handler so
+    /// reusing one browser across cards from different computers routes links accurately.
+    remote_project: Rc<RefCell<Option<GpuiRemoteProjectReference>>>,
+    /// Hidden while Catch up shows a non-page card (keeps the browser warm for the next page card).
+    hidden: bool,
     /// Making the browser is on its way (the next turn of the loop).
     making: bool,
     /// The browser could not be made; the card shows the page's picture instead.
@@ -75,7 +86,7 @@ impl NativeChatView {
                 ..
             } => (url, remote_project),
             ResolvedVisualPageUrl::Disconnected { machine_name } => {
-                self.drop_catch_up_page(cx);
+                self.hide_catch_up_page(cx);
                 let p = ChatAppearance::current(&self.snapshot);
                 let s = p.scale;
                 return Some(
@@ -109,7 +120,7 @@ impl NativeChatView {
                 );
             }
             ResolvedVisualPageUrl::MachineLoopback { .. } => {
-                self.drop_catch_up_page(cx);
+                self.hide_catch_up_page(cx);
                 return None;
             }
         };
@@ -122,15 +133,33 @@ impl NativeChatView {
                 format!("{base}{sep}gx-surface=catch_up#{fragment}")
             }
         }) else {
-            self.drop_catch_up_page(cx);
+            self.hide_catch_up_page(cx);
             return None;
         };
-        if self.board.catch_up_page.url != resolved_url {
-            self.drop_catch_up_page(cx);
-            self.board.catch_up_page.url = resolved_url.clone();
-        }
-        let page = &mut self.board.catch_up_page;
-        if let Some(surface) = &page.surface {
+
+        *self.board.catch_up_page.remote_project.borrow_mut() = remote_project;
+        self.board.catch_up_page.hidden = false;
+
+        if let Some(surface) = self.board.catch_up_page.surface.clone() {
+            let url_changed = self.board.catch_up_page.load_url != load;
+            if url_changed {
+                let base_changed = self.board.catch_up_page.load_url.split('#').next()
+                    != load.split('#').next();
+                self.board.catch_up_page.url = resolved_url;
+                self.board.catch_up_page.load_url = load.clone();
+                if base_changed {
+                    CefSurface::hold_until_first_paint(&surface, cx);
+                }
+                surface.update(cx, |surface, _| {
+                    surface.set_visible(true);
+                    surface.load_url(&load);
+                });
+            } else {
+                self.board.catch_up_page.url = resolved_url;
+                if !surface.read(cx).is_visible() {
+                    surface.update(cx, |surface, _| surface.set_visible(true));
+                }
+            }
             return Some(
                 div()
                     .id("inbox-catch-up-page")
@@ -138,10 +167,19 @@ impl NativeChatView {
                     .min_w_0()
                     .min_h_0()
                     .overflow_hidden()
-                    .child(surface.clone())
+                    .child(surface)
                     .into_any_element(),
             );
         }
+
+        if self.board.catch_up_page.url != resolved_url
+            || self.board.catch_up_page.load_url != load
+        {
+            self.board.catch_up_page.url = resolved_url;
+            self.board.catch_up_page.load_url = load;
+            self.board.catch_up_page.failed = false;
+        }
+        let page = &mut self.board.catch_up_page;
         if page.failed || page.making {
             return None;
         }
@@ -149,16 +187,19 @@ impl NativeChatView {
             return None;
         };
         page.making = true;
-        let wanted = resolved_url;
         // Made on the next turn of the loop: making a browser waits for Chromium, and this runs
-        // while the card is drawn.
+        // while the card is drawn. Reads the latest `load_url` when it runs so rapid stepping
+        // before creation finishes opens the current card directly.
         cx.spawn(async move |this, cx| {
             let _ = this.update(cx, |this, cx| {
                 let page = &mut this.board.catch_up_page;
-                if page.url != wanted || !page.making {
+                if !page.making || page.hidden || page.load_url.is_empty() {
+                    page.making = false;
                     return;
                 }
                 page.making = false;
+                let load = page.load_url.clone();
+                let remote_project_cell = page.remote_project.clone();
                 let app = this.config.app.clone();
                 let chat = cx.weak_entity();
                 let async_cx = cx.to_async();
@@ -168,7 +209,7 @@ impl NativeChatView {
                 let links: crate::cef::BrowserPopupOpenHandler =
                     std::rc::Rc::new(move |href, _| {
                         let app = app.clone();
-                        let remote_project = remote_project.clone();
+                        let remote_project = remote_project_cell.borrow().clone();
                         let chat = chat.clone();
                         let mut async_cx = async_cx.clone();
                         foreground
@@ -233,8 +274,17 @@ impl NativeChatView {
         None
     }
 
-    /// Takes the page's browser down (the card moved on, closed, or the pane hid): its view
-    /// leaves the screen at once, and the browser goes with the entity.
+    /// Hides the page's browser while Catch up shows a non-page card, keeping the surface warm so
+    /// the next Live page card navigates in place without recreating Chromium.
+    pub(super) fn hide_catch_up_page(&mut self, cx: &mut Context<Self>) {
+        self.board.catch_up_page.hidden = true;
+        if let Some(surface) = &self.board.catch_up_page.surface {
+            surface.update(cx, |surface, _| surface.set_visible(false));
+        }
+    }
+
+    /// Takes the page's browser down (Catch up closed or the chat's pane hid): its view leaves the
+    /// screen at once, and the browser goes with the entity.
     pub(super) fn drop_catch_up_page(&mut self, cx: &mut Context<Self>) {
         let page = std::mem::take(&mut self.board.catch_up_page);
         if let Some(surface) = page.surface {

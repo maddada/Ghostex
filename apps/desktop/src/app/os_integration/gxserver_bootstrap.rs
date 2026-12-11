@@ -292,6 +292,7 @@ impl GhostexGpuiApp {
                     let show_starting_toast = show_loading_toast && !windows_first_run_setup_active;
                     #[cfg(not(target_os = "windows"))]
                     let show_starting_toast = show_loading_toast;
+                    let wait_started = std::time::Instant::now();
                     loop {
                         if GPUI_GXSERVER_BOOTSTRAP_GENERATION.load(Ordering::SeqCst) != bootstrap_generation {
                             return;
@@ -316,7 +317,15 @@ impl GhostexGpuiApp {
                                         );
                                     });
                                 }
-                                cx.background_executor().timer(Duration::from_secs(1)).await;
+                                // Poll quickly while gxserver finishes its sub-second startup, then back off.
+                                let poll_wait = if wait_started.elapsed() < Duration::from_secs(2) {
+                                    Duration::from_millis(50)
+                                } else if wait_started.elapsed() < Duration::from_secs(8) {
+                                    Duration::from_millis(150)
+                                } else {
+                                    Duration::from_millis(500)
+                                };
+                                cx.background_executor().timer(poll_wait).await;
                             }
                             GpuiLocalGxserverHealthState::Starting { .. } => {
                                 startup_diagnostics.push(format!("+{}ms gave up waiting: {detail}", startup_started.elapsed().as_millis()));
@@ -465,6 +474,10 @@ impl GhostexGpuiApp {
                 attempt += 1;
                 let interval = if failure_shown {
                     Duration::from_secs(5)
+                } else if progress_at.elapsed() < Duration::from_secs(2) {
+                    Duration::from_millis(50)
+                } else if progress_at.elapsed() < Duration::from_secs(8) {
+                    Duration::from_millis(150)
                 } else if progress_at.elapsed() < Duration::from_secs(20) {
                     Duration::from_millis(500)
                 } else {

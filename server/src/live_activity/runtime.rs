@@ -439,28 +439,25 @@ fn read_rows(shared: &Shared, now: i64) -> Result<(Vec<Value>, Vec<Value>), Stri
     Ok(rows_of(&projects, &sessions, now))
 }
 
-/// One computer's mobile summary rows (running sessions of active projects, zmx only, as the phone keeps
-/// them) and the launchers that name its custom agents, from its projects and sessions.
-pub(crate) fn rows_of(
-    projects: &[Value],
-    sessions: &[Value],
-    now: i64,
-) -> (Vec<Value>, Vec<Value>) {
-    let launchers = crate::sidebar_hud::sidebar_agent_buttons_from_projects(projects)
-        .as_array()
-        .cloned()
-        .unwrap_or_default();
+/// One computer's mobile summary rows (running sessions of active projects, zmx only, as the phone
+/// keeps them), without computing custom-agent sidebar launchers.
+pub(crate) fn rows_only_of(projects: &[Value], sessions: &[Value], now: i64) -> Vec<Value> {
+    let projects_by_id: HashMap<&str, &Value> = projects
+        .iter()
+        .filter_map(|project| {
+            let id = project.get("projectId").and_then(Value::as_str)?;
+            Some((id, project))
+        })
+        .collect();
     let generated_at = chrono::DateTime::from_timestamp_millis(now)
         .unwrap_or_default()
         .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-    let rows = sessions
+    sessions
         .iter()
         .filter(|session| session.get("lifecycleState").and_then(Value::as_str) != Some("stopped"))
         .filter_map(|session| {
-            let project_id = session.get("projectId")?;
-            let project = projects
-                .iter()
-                .find(|project| project.get("projectId") == Some(project_id))?;
+            let project_id = session.get("projectId").and_then(Value::as_str)?;
+            let project = *projects_by_id.get(project_id)?;
             // The phone's list leaves out parked and hidden projects (ghostex_cli inventory.rs,
             // is_active_gxserver_inventory_project).
             if project.get("isRecentProject") == Some(&Value::Bool(true))
@@ -482,7 +479,21 @@ pub(crate) fn rows_of(
             );
             (row.get("provider").and_then(Value::as_str) == Some("zmx")).then_some(row)
         })
-        .collect();
+        .collect()
+}
+
+/// One computer's mobile summary rows (running sessions of active projects, zmx only, as the phone keeps
+/// them) and the launchers that name its custom agents, from its projects and sessions.
+pub(crate) fn rows_of(
+    projects: &[Value],
+    sessions: &[Value],
+    now: i64,
+) -> (Vec<Value>, Vec<Value>) {
+    let launchers = crate::sidebar_hud::sidebar_agent_buttons_from_projects(projects)
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let rows = rows_only_of(projects, sessions, now);
     (rows, launchers)
 }
 

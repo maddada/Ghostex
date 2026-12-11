@@ -25,8 +25,9 @@ use ghostex_gx_chat_core::TranscriptItem;
 use ghostex_gx_chat_core::transcript::file_change_rows::{TurnFilesFold, turn_files_fold};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, FontWeight, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div, px, rgb,
+    AnyElement, Context, FontWeight, HighlightStyle, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, StyledText,
+    div, px, rgb,
 };
 use serde_json::{Value, json};
 
@@ -968,12 +969,15 @@ impl NativeChatView {
         let show_all = self.expanded.contains(&all_key);
         let has_more = file["hasMore"] == true;
         let failed = file["failed"] == true;
-        let lines = detail["lines"].as_array().cloned().unwrap_or_default();
+        let lines = detail["lines"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default();
         let preview = detail["preview"]
             .as_u64()
             .map_or(lines.len(), |end| end as usize);
         let shown = if show_all || !has_more {
-            &lines[..]
+            lines
         } else {
             &lines[..preview.min(lines.len())]
         };
@@ -981,6 +985,11 @@ impl NativeChatView {
             .iter()
             .any(|line| line.get("old").is_some() || line.get("new").is_some());
         let number_width = 38.0 * s;
+        let gutter_width = number_width * 2.0 + 16.0 * s;
+        let num_highlight = HighlightStyle {
+            color: Some(palette.line_number),
+            ..Default::default()
+        };
         let mut well = div()
             .flex()
             .flex_col()
@@ -1004,20 +1013,9 @@ impl NativeChatView {
                 },
             ));
         }
-        let number = |value: &Value| -> AnyElement {
-            div()
-                .w(px(number_width))
-                .flex_shrink_0()
-                .flex()
-                .justify_end()
-                .pr(px(8.0 * s))
-                .text_color(palette.line_number)
-                .child(value.as_u64().map(|n| n.to_string()).unwrap_or_default())
-                .into_any_element()
-        };
         for line in shown {
             let kind = line["kind"].as_str().unwrap_or("context");
-            let body = text(line, "text");
+            let body = line["text"].as_str().unwrap_or_default();
             if kind == "meta" {
                 let hunk = body.starts_with("@@");
                 well = well.child(
@@ -1027,7 +1025,7 @@ impl NativeChatView {
                         .when(hunk, |this| this.bg(palette.hunk_row))
                         .text_size(px(11.5 * s))
                         .text_color(if hunk { palette.hunk } else { p.muted })
-                        .child(body),
+                        .child(SharedString::from(body.to_owned())),
                 );
                 continue;
             }
@@ -1046,6 +1044,46 @@ impl NativeChatView {
                 ),
                 _ => (p.prose, p.muted, None, " "),
             };
+            // Combine old line number, new line number and +/- sign into a single gutter element
+            // (3 GPUI elements per diff line instead of 5) while keeping the body in its own
+            // flex_1 column so wrapped continuation lines stay indented under the code.
+            let gutter = if numbered {
+                use std::fmt::Write as _;
+                let mut text = String::with_capacity(14);
+                match line["old"].as_u64() {
+                    Some(n) => {
+                        let _ = write!(text, "{n:>4} ");
+                    }
+                    None => text.push_str("     "),
+                }
+                match line["new"].as_u64() {
+                    Some(n) => {
+                        let _ = write!(text, "{n:>4} ");
+                    }
+                    None => text.push_str("     "),
+                }
+                let sign_start = text.len();
+                text.push_str(sign);
+                let sign_end = text.len();
+                let sign_highlight = HighlightStyle {
+                    color: Some(sign_color),
+                    ..Default::default()
+                };
+                div()
+                    .w(px(gutter_width))
+                    .flex_shrink_0()
+                    .whitespace_nowrap()
+                    .child(StyledText::new(text).with_highlights([
+                        (0..sign_start, num_highlight),
+                        (sign_start..sign_end, sign_highlight),
+                    ]))
+            } else {
+                div()
+                    .w(px(16.0 * s))
+                    .flex_shrink_0()
+                    .text_color(sign_color)
+                    .child(sign)
+            };
             well = well.child(
                 div()
                     .flex()
@@ -1055,17 +1093,13 @@ impl NativeChatView {
                     .pr(px(14.0 * s))
                     .when_some(background, |this, background| this.bg(background))
                     .text_color(color)
-                    .when(numbered, |this| {
-                        this.child(number(&line["old"])).child(number(&line["new"]))
-                    })
+                    .child(gutter)
                     .child(
                         div()
-                            .w(px(16.0 * s))
-                            .flex_shrink_0()
-                            .text_color(sign_color)
-                            .child(sign),
-                    )
-                    .child(div().flex_1().min_w_0().child(body)),
+                            .flex_1()
+                            .min_w_0()
+                            .child(SharedString::from(body.to_owned())),
+                    ),
             );
         }
         if failed && (show_all || !has_more) {

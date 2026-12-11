@@ -216,8 +216,9 @@ pub async fn read_project_git_state(
             result => result,
         };
     }
-    // A project that spans several repos reads each repo (not cached: the cache's folder watch
-    // follows one checkout's Git folder, not a submodule's); the GitHub probe runs beside them.
+    // A project that spans several repos reads each repo, cached behind ONE shared root watch plus
+    // a per-repo Git metadata stamp (so submodule/worktree fetches and commits invalidate at once
+    // without starting a watch per repo); the GitHub probe runs beside them.
     if let Some((project, set)) =
         crate::git_ship_workflow::multi_repo_project(&projects, &project_id).await
     {
@@ -227,8 +228,10 @@ pub async fn read_project_git_state(
                 false => Ok(None),
             }
         };
-        let (mut state, git_hub) =
-            tokio::try_join!(read_multi_repo_git_state(&project, &set), git_hub)?;
+        let state = diff_stats_cache::read_multi_repo_git_state_cached(&project, &set, || {
+            read_multi_repo_git_state(&project, &set)
+        });
+        let (mut state, git_hub) = tokio::try_join!(state, git_hub)?;
         if let Some(git_hub) = git_hub {
             state["gitHub"] = git_hub;
         }
@@ -352,6 +355,243 @@ async fn read_multi_repo_git_state(
     }))
 }
 
+/// Parsed output of `git --no-optional-locks status --porcelain=v2 --branch -z --untracked-files=all`.
+struct StatusV2 {
+    branch: Option<String>,
+    is_initial: bool,
+    has_upstream: bool,
+    ahead: i64,
+    behind: i64,
+    tracked_paths: Vec<String>,
+    untracked_paths: Vec<String>,
+}
+
+fn parse_status_porcelain_v2_z(stdout: &str) -> StatusV2 {
+    let mut out = StatusV2 {
+        branch: None,
+        is_initial: false,
+        has_upstream: false,
+        ahead: 0,
+        behind: 0,
+        tracked_paths: Vec::new(),
+        untracked_paths: Vec::new(),
+    };
+    let mut entries = stdout.split('\0');
+    while let Some(entry) = entries.next() {
+        if entry.is_empty() {
+            continue;
+        }
+        if let Some(rest) = entry.strip_prefix("# ") {
+            if let Some(oid) = rest.strip_prefix("branch.oid ") {
+                if oid.trim() == "(initial)" {
+                    out.is_initial = true;
+                }
+            } else if let Some(head) = rest.strip_prefix("branch.head ") {
+                let head = head.trim();
+                if !head.is_empty() && head != "(detached)" {
+                    out.branch = Some(head.to_string());
+                }
+            } else if rest.starts_with("branch.upstream ") {
+                out.has_upstream = true;
+            } else if let Some(ab) = rest.strip_prefix("branch.ab ") {
+                let mut parts = ab.split_whitespace();
+                if let Some(ahead) = parts.next().and_then(|v| v.strip_prefix('+')) {
+                    out.ahead = ahead.parse::<i64>().unwrap_or(0);
+                }
+                if let Some(behind) = parts.next().and_then(|v| v.strip_prefix('-')) {
+                    out.behind = behind.parse::<i64>().unwrap_or(0);
+                }
+            }
+        } else if let Some(path) = entry.strip_prefix("? ") {
+            if let Some(normalized) = normalize_relative_git_file_path(path) {
+                out.untracked_paths.push(normalized);
+            }
+        } else if entry.starts_with("1 ") {
+            // `1 <XY> <sub> <mH> <mI> <mW> <hH> <hI> <path>`
+            if let Some(path) = entry.splitn(9, ' ').nth(8) {
+                if let Some(normalized) = normalize_relative_git_file_path(path) {
+                    out.tracked_paths.push(normalized);
+                }
+            }
+        } else if entry.starts_with("2 ") {
+            // `2 <XY> <sub> <mH> <mI> <mW> <hH> <hI> <X><score> <path>\0<origPath>`
+            if let Some(path) = entry.splitn(10, ' ').nth(9) {
+                if let Some(normalized) = normalize_relative_git_file_path(path) {
+                    out.tracked_paths.push(normalized);
+                }
+            }
+            // Consume `<origPath>`.
+            let _ = entries.next();
+        } else if entry.starts_with("u ") {
+            // `u <XY> <sub> <m1> <m2> <m3> <mW> <h1> <h2> <h3> <path>`
+            if let Some(path) = entry.splitn(11, ' ').nth(10) {
+                if let Some(normalized) = normalize_relative_git_file_path(path) {
+                    out.tracked_paths.push(normalized);
+                }
+            }
+        }
+    }
+    out
+}
+
+#[derive(Clone)]
+struct CachedRemotes {
+    stamp: u64,
+    has_origin: bool,
+    origin_url: Option<String>,
+}
+
+fn remote_config_stamp(cwd: &str) -> Option<u64> {
+    use std::hash::{Hash, Hasher};
+    use std::path::{Path, PathBuf};
+    let hash_meta = |hasher: &mut std::collections::hash_map::DefaultHasher, path: &Path| {
+        match std::fs::metadata(path) {
+            Ok(meta) => {
+                true.hash(hasher);
+                meta.len().hash(hasher);
+                if let Ok(mtime) = meta.modified() {
+                    if let Ok(dur) = mtime.duration_since(std::time::UNIX_EPOCH) {
+                        dur.as_secs().hash(hasher);
+                        dur.subsec_nanos().hash(hasher);
+                    }
+                }
+            }
+            Err(_) => false.hash(hasher),
+        }
+    };
+    let mut git_dir = None;
+    let mut commondir = None;
+    for dir in Path::new(cwd).ancestors() {
+        let dot_git = dir.join(".git");
+        if dot_git.is_dir() {
+            git_dir = Some(dot_git);
+            break;
+        }
+        if dot_git.is_file() {
+            let text = std::fs::read_to_string(&dot_git).ok()?;
+            let named = PathBuf::from(text.lines().next()?.strip_prefix("gitdir:")?.trim());
+            let resolved = if named.is_absolute() {
+                named
+            } else {
+                dir.join(named)
+            };
+            let common_file = resolved.join("commondir");
+            if common_file.exists() {
+                let ctext = std::fs::read_to_string(&common_file).ok()?;
+                let cnamed = PathBuf::from(ctext.lines().next()?.trim());
+                commondir = Some(if cnamed.is_absolute() {
+                    cnamed
+                } else {
+                    resolved.join(cnamed)
+                });
+            }
+            git_dir = Some(resolved);
+            break;
+        }
+    }
+    let git_dir = git_dir?;
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    hash_meta(&mut hasher, &git_dir.join("config"));
+    if let Some(common) = commondir {
+        hash_meta(&mut hasher, &common.join("config"));
+    }
+    let home = ghostex_paths::user_home_dir();
+    if home.is_absolute() {
+        hash_meta(&mut hasher, &home.join(".gitconfig"));
+    }
+    Some(hasher.finish())
+}
+
+fn parse_git_remote_v(stdout: &str) -> (bool, Option<String>) {
+    let mut has_origin = false;
+    let mut origin_url: Option<String> = None;
+    for line in stdout.lines() {
+        let line = line.trim();
+        if line == "origin" {
+            has_origin = true;
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("origin\t") {
+            has_origin = true;
+            if let Some(url) = rest.strip_suffix(" (fetch)") {
+                let url = url.trim();
+                if !url.is_empty() {
+                    origin_url = Some(url.to_string());
+                }
+            } else if origin_url.is_none() {
+                if let Some(url) = rest.strip_suffix(" (push)") {
+                    let url = url.trim();
+                    if !url.is_empty() {
+                        origin_url = Some(url.to_string());
+                    }
+                }
+            }
+        }
+    }
+    (has_origin, origin_url)
+}
+
+async fn read_remotes_cached(
+    context: &crate::typed_operations::TypedOperationContext,
+) -> Result<(bool, Option<String>), TypedOperationError> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static CACHE: OnceLock<Mutex<HashMap<String, CachedRemotes>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(Default::default);
+    let cwd = context.cwd.clone();
+    let stamp = tokio::task::spawn_blocking(move || remote_config_stamp(&cwd))
+        .await
+        .ok()
+        .flatten();
+    if let Some(stamp) = stamp {
+        if let Ok(map) = cache.lock() {
+            if let Some(entry) = map.get(&context.cwd) {
+                if entry.stamp == stamp {
+                    return Ok((entry.has_origin, entry.origin_url.clone()));
+                }
+            }
+        }
+    }
+    let cmd = crate::typed_operations::ProcessCommand::new(
+        crate::platform::git_program::git_for_reads(),
+        vec!["remote", "-v"],
+        context.cwd.as_str(),
+    )
+    .with_env("GIT_OPTIONAL_LOCKS", "0")
+    .with_env("GIT_TERMINAL_PROMPT", "0");
+    let output = crate::typed_operations::run_process_command(&cmd, context).await?;
+    if output
+        .error
+        .as_ref()
+        .and_then(|e| e.get("code"))
+        .and_then(Value::as_str)
+        == Some("timeout")
+    {
+        return Err(git_timed_out());
+    }
+    let (has_origin, origin_url) = if output.exit_code == 0 {
+        parse_git_remote_v(&output.stdout)
+    } else {
+        (false, None)
+    };
+    if let Some(stamp) = stamp {
+        if let Ok(mut map) = cache.lock() {
+            if map.len() > 2048 {
+                map.clear();
+            }
+            map.insert(
+                context.cwd.clone(),
+                CachedRemotes {
+                    stamp,
+                    has_origin,
+                    origin_url: origin_url.clone(),
+                },
+            );
+        }
+    }
+    Ok((has_origin, origin_url))
+}
+
 /// The local facts, or `None` when the project is not inside a work tree. `skip_submodules`
 /// leaves out what is inside the repo's submodules (a project that reads them on their own).
 pub(crate) async fn read_git_state(
@@ -359,82 +599,132 @@ pub(crate) async fn read_git_state(
     project_id: &str,
     skip_submodules: bool,
 ) -> Result<Option<Value>, TypedOperationError> {
-    let repo = answered(git(projects, project_id, "isInsideWorkTree").await?)?;
-    if exit_code(&repo) != 0 || stdout(&repo).trim() != "true" {
-        return Ok(None);
-    }
-    let mut status_params = Map::new();
-    if skip_submodules {
-        status_params.insert("ignoreDirtySubmodules".to_string(), json!(true));
-    }
-    let (branch, status, diff, untracked, upstream, remotes, origin) = tokio::try_join!(
-        git(projects, project_id, "branch"),
-        run_project_operation(
-            "/api/runGitAction",
-            projects,
-            project_id,
-            "statusPorcelain",
-            status_params,
-        ),
-        git(projects, project_id, "diffNumstat"),
-        git(projects, project_id, "listUntracked"),
-        git(projects, project_id, "upstreamCounts"),
-        git(projects, project_id, "listRemotes"),
-        git(projects, project_id, "getOriginRemoteUrl"),
+    let mut scope_params = Map::new();
+    scope_params.insert("action".to_string(), json!("statusPorcelain"));
+    scope_params.insert("projectId".to_string(), json!(project_id));
+    let context = crate::typed_operations::resolve_project_operation_context(
+        "/api/runGitAction",
+        &scope_params,
+        projects.to_vec(),
     )?;
-    let [branch, status, diff, untracked, upstream, remotes, origin] =
-        [branch, status, diff, untracked, upstream, remotes, origin].map(answered);
-    let (branch, status, diff, untracked, upstream, remotes, origin) = (
-        branch?, status?, diff?, untracked?, upstream?, remotes?, origin?,
-    );
-    let mut files = parse_numstat_files(stdout(&diff));
-    files.extend(parse_status_porcelain_files(stdout(&status)));
-    files.extend(
-        stdout(&untracked)
-            .split('\0')
-            .filter(|path| !path.is_empty())
-            .filter_map(normalize_relative_git_file_path)
-            .map(|path| ChangedFile {
-                additions: 0,
-                deletions: 0,
-                path,
-            }),
-    );
-    let files = merge_changed_files(files);
-    let additions: i64 = files.iter().map(|file| file.additions).sum();
-    let deletions: i64 = files.iter().map(|file| file.deletions).sum();
-    let upstream_parts: Vec<&str> = if exit_code(&upstream) == 0 {
-        stdout(&upstream).split_whitespace().collect()
+
+    // One `git status --porcelain=v2 --branch -z --untracked-files=all` replaces
+    // `isInsideWorkTree`, `branch`, `statusPorcelain`, `listUntracked`, and `upstreamCounts`.
+    let mut status_args = vec![
+        "--no-optional-locks",
+        "status",
+        "--porcelain=v2",
+        "--branch",
+        "-z",
+        "--untracked-files=all",
+    ];
+    if skip_submodules {
+        status_args.push("--ignore-submodules=dirty");
+    }
+    let status_cmd = crate::typed_operations::ProcessCommand::new(
+        crate::platform::git_program::git_for_reads(),
+        status_args,
+        context.cwd.as_str(),
+    )
+    .with_env("GIT_OPTIONAL_LOCKS", "0")
+    .with_env("GIT_TERMINAL_PROMPT", "0")
+    .with_preserved_stdout_whitespace();
+
+    let (status_out, remotes) = tokio::try_join!(
+        crate::typed_operations::run_process_command(&status_cmd, &context),
+        read_remotes_cached(&context),
+    )?;
+    if status_out
+        .error
+        .as_ref()
+        .and_then(|e| e.get("code"))
+        .and_then(Value::as_str)
+        == Some("timeout")
+    {
+        return Err(git_timed_out());
+    }
+    if status_out.exit_code != 0 {
+        let stderr_lower = status_out.stderr.to_ascii_lowercase();
+        if stderr_lower.contains("not a git repository")
+            || stderr_lower.contains("must be run in a work tree")
+        {
+            return Ok(None);
+        }
+        let repo = answered(git(projects, project_id, "isInsideWorkTree").await?)?;
+        if exit_code(&repo) != 0 || stdout(&repo).trim() != "true" {
+            return Ok(None);
+        }
+    }
+
+    let status = parse_status_porcelain_v2_z(&status_out.stdout);
+    let has_working_tree_changes =
+        !status.tracked_paths.is_empty() || !status.untracked_paths.is_empty();
+
+    // Only spawn `git diff --numstat HEAD` when there are tracked changes against an existing HEAD.
+    let mut files = if !status.tracked_paths.is_empty() && !status.is_initial {
+        let diff_cmd = crate::typed_operations::ProcessCommand::new(
+            crate::platform::git_program::git_for_reads(),
+            vec![
+                "--no-optional-locks",
+                "diff",
+                "--numstat",
+                "--ignore-submodules=dirty",
+                "HEAD",
+            ],
+            context.cwd.as_str(),
+        )
+        .with_env("GIT_OPTIONAL_LOCKS", "0")
+        .with_env("GIT_TERMINAL_PROMPT", "0");
+        let diff_out = crate::typed_operations::run_process_command(&diff_cmd, &context).await?;
+        if diff_out
+            .error
+            .as_ref()
+            .and_then(|e| e.get("code"))
+            .and_then(Value::as_str)
+            == Some("timeout")
+        {
+            return Err(git_timed_out());
+        }
+        parse_numstat_files(&diff_out.stdout)
     } else {
         Vec::new()
     };
-    let count = |index: usize| {
-        upstream_parts
-            .get(index)
-            .and_then(|part| part.parse::<f64>().ok())
-            .filter(|value| value.is_finite())
-            .map(|value| value as i64)
-            .unwrap_or(0)
-    };
-    let branch_name = stdout(&branch).trim();
-    let origin_url = (exit_code(&origin) == 0).then(|| stdout(&origin));
+
+    files.extend(status.tracked_paths.into_iter().map(|path| ChangedFile {
+        additions: 0,
+        deletions: 0,
+        path,
+    }));
+    files.extend(status.untracked_paths.into_iter().map(|path| ChangedFile {
+        additions: 0,
+        deletions: 0,
+        path,
+    }));
+    let files = merge_changed_files(files);
+    let additions: i64 = files.iter().map(|file| file.additions).sum();
+    let deletions: i64 = files.iter().map(|file| file.deletions).sum();
+    let (has_origin_remote, origin_url) = remotes;
     let resolved_provider =
-        crate::source_control::pull_request::resolve_repo_provider_from_origin(origin_url);
+        crate::source_control::pull_request::resolve_repo_provider_from_origin(
+            origin_url.as_deref(),
+        );
     Ok(Some(json!({
         "additions": additions,
-        "aheadCount": count(0),
-        "behindCount": count(1),
-        "branch": (!branch_name.is_empty()).then_some(branch_name),
+        "aheadCount": status.ahead,
+        "behindCount": status.behind,
+        "branch": status.branch,
         "deletions": deletions,
         "files": files
             .iter()
             .map(|file| json!({ "additions": file.additions, "deletions": file.deletions, "path": file.path }))
             .collect::<Vec<_>>(),
         "gitProvider": resolved_provider.kind.wire_name(),
-        "hasGitHubRemote": origin_url.is_some_and(|url| normalize_git_hub_remote_url(url).is_some()),
-        "hasOriginRemote": stdout(&remotes).split_whitespace().any(|name| name == "origin"),
-        "hasUpstream": exit_code(&upstream) == 0,
-        "hasWorkingTreeChanges": !stdout(&status).trim().is_empty(),
+        "hasGitHubRemote": origin_url
+            .as_deref()
+            .is_some_and(|url| normalize_git_hub_remote_url(url).is_some()),
+        "hasOriginRemote": has_origin_remote,
+        "hasUpstream": status.has_upstream,
+        "hasWorkingTreeChanges": has_working_tree_changes,
         "isRepo": true,
     })))
 }
@@ -637,37 +927,18 @@ fn parse_numstat_files(stdout: &str) -> Vec<ChangedFile> {
         .collect()
 }
 
-/// `parseGpuiGitStatusPorcelainFiles`.
-fn parse_status_porcelain_files(stdout: &str) -> Vec<ChangedFile> {
-    stdout
-        .split('\n')
-        .map(|line| line.strip_suffix('\r').unwrap_or(line))
-        .filter(|line| line.chars().count() >= 4)
-        .filter_map(|line| {
-            let raw: String = line.chars().skip(3).collect();
-            let raw = raw.trim();
-            let candidate = if raw.contains(" -> ") {
-                raw.rsplit(" -> ").next().unwrap_or("")
-            } else {
-                raw
-            };
-            normalize_relative_git_file_path(candidate).map(|path| ChangedFile {
-                additions: 0,
-                deletions: 0,
-                path,
-            })
-        })
-        .collect()
-}
-
 /// `mergeGpuiGitChangedFiles`: one row per path, in first-seen order, with the larger counts.
 fn merge_changed_files(files: Vec<ChangedFile>) -> Vec<ChangedFile> {
-    let mut merged: Vec<ChangedFile> = Vec::new();
+    let mut merged: Vec<ChangedFile> = Vec::with_capacity(files.len());
+    let mut index_by_path: std::collections::HashMap<String, usize> =
+        std::collections::HashMap::with_capacity(files.len());
     for file in files {
-        if let Some(existing) = merged.iter_mut().find(|known| known.path == file.path) {
-            existing.additions = existing.additions.max(file.additions);
-            existing.deletions = existing.deletions.max(file.deletions);
+        if let Some(&idx) = index_by_path.get(&file.path) {
+            merged[idx].additions = merged[idx].additions.max(file.additions);
+            merged[idx].deletions = merged[idx].deletions.max(file.deletions);
         } else {
+            let idx = merged.len();
+            index_by_path.insert(file.path.clone(), idx);
             merged.push(ChangedFile {
                 additions: file.additions.max(0),
                 deletions: file.deletions.max(0),

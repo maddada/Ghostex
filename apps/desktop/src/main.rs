@@ -294,6 +294,9 @@ fn main() {
     // delay first paint, and only after the PATH normalization above so the
     // scan sees the user's standard tool directories.
     profiling::start();
+    // Unpack the 9.15 MB terminal font zstd frame off the main thread while AppKit, settings
+    // migrations, and GPUI start up so `register_gpui_terminal_engine_fonts` does not block.
+    terminal_gpui_engine::prewarm_gpui_terminal_engine_fonts();
     #[cfg(target_os = "macos")]
     spawn_startup_thread(
         "ghostex-refresh-shell-path",

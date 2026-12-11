@@ -1,8 +1,9 @@
 use std::{
+    collections::HashMap,
     fs,
     path::{Path, PathBuf},
-    sync::Mutex,
-    time::UNIX_EPOCH,
+    sync::{Arc, Mutex, OnceLock},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 use rand::TryRng;
@@ -57,6 +58,9 @@ pub(crate) fn prune_old_pages(
             let path = dir.join(format!("{id}.{extension}"));
             if let Ok(metadata) = fs::metadata(&path) {
                 remove_file(&path, &metadata, &mut tally);
+                if extension == "json" {
+                    invalidate_record_cache(&path);
+                }
             }
         }
     }
@@ -125,10 +129,12 @@ pub(super) fn write_page_marked(
         record[*key] = value.clone();
     }
     fs::write(dir.join(format!("{id}.html")), html)?;
+    let record_file = dir.join(format!("{id}.json"));
     fs::write(
-        dir.join(format!("{id}.json")),
+        &record_file,
         serde_json::to_vec_pretty(&record).unwrap_or_default(),
     )?;
+    store_record_cache(&record_file, Arc::new(record));
     Ok(id)
 }
 
@@ -182,12 +188,117 @@ pub(crate) fn page_exists(gxserver_state_dir: &Path, id: &str) -> bool {
     is_page_id(id) && record_path(gxserver_state_dir, id).is_file()
 }
 
-pub(super) fn read_record(gxserver_state_dir: &Path, id: &str) -> Option<serde_json::Value> {
+struct CachedRecord {
+    len: u64,
+    modified: Option<SystemTime>,
+    used: u64,
+    record: Arc<serde_json::Value>,
+}
+
+#[derive(Default)]
+struct RecordCache {
+    entries: HashMap<PathBuf, CachedRecord>,
+    clock: u64,
+}
+
+const RECORD_CACHE_LIMIT: usize = 1024;
+
+fn record_cache() -> &'static Mutex<RecordCache> {
+    static CACHE: OnceLock<Mutex<RecordCache>> = OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
+
+fn invalidate_record_cache(path: &Path) {
+    if let Ok(mut cache) = record_cache().lock() {
+        cache.entries.remove(path);
+    }
+}
+
+fn store_record_cache(path: &Path, record: Arc<serde_json::Value>) {
+    let Ok(metadata) = fs::metadata(path) else {
+        invalidate_record_cache(path);
+        return;
+    };
+    let (len, modified) = (metadata.len(), metadata.modified().ok());
+    if let Ok(mut cache) = record_cache().lock() {
+        cache.clock += 1;
+        let used = cache.clock;
+        if cache.entries.len() >= RECORD_CACHE_LIMIT && !cache.entries.contains_key(path) {
+            if let Some(oldest) = cache
+                .entries
+                .iter()
+                .min_by_key(|(_, entry)| entry.used)
+                .map(|(key, _)| key.clone())
+            {
+                cache.entries.remove(&oldest);
+            }
+        }
+        cache.entries.insert(
+            path.to_path_buf(),
+            CachedRecord {
+                len,
+                modified,
+                used,
+                record,
+            },
+        );
+    }
+}
+
+/// Cached read of `<id>.json`, validated against the file's length and modification time so
+/// unchanged polls (such as `/api/readVisualPageSource`) avoid re-reading and re-parsing JSON.
+pub(super) fn read_record_shared(
+    gxserver_state_dir: &Path,
+    id: &str,
+) -> Option<Arc<serde_json::Value>> {
     if !is_page_id(id) {
         return None;
     }
-    let bytes = fs::read(record_path(gxserver_state_dir, id)).ok()?;
-    serde_json::from_slice(&bytes).ok()
+    let path = record_path(gxserver_state_dir, id);
+    let Ok(metadata) = fs::metadata(&path) else {
+        invalidate_record_cache(&path);
+        return None;
+    };
+    let (len, modified) = (metadata.len(), metadata.modified().ok());
+    if let Ok(mut cache) = record_cache().lock() {
+        cache.clock += 1;
+        let clock = cache.clock;
+        if let Some(entry) = cache.entries.get_mut(&path) {
+            if entry.len == len && entry.modified == modified {
+                entry.used = clock;
+                return Some(Arc::clone(&entry.record));
+            }
+        }
+    }
+    let bytes = fs::read(&path).ok()?;
+    let record = Arc::new(serde_json::from_slice::<serde_json::Value>(&bytes).ok()?);
+    if let Ok(mut cache) = record_cache().lock() {
+        if cache.entries.len() >= RECORD_CACHE_LIMIT && !cache.entries.contains_key(&path) {
+            if let Some(oldest) = cache
+                .entries
+                .iter()
+                .min_by_key(|(_, entry)| entry.used)
+                .map(|(key, _)| key.clone())
+            {
+                cache.entries.remove(&oldest);
+            }
+        }
+        let used = cache.clock;
+        cache.entries.insert(
+            path,
+            CachedRecord {
+                len,
+                modified,
+                used,
+                record: Arc::clone(&record),
+            },
+        );
+    }
+    Some(record)
+}
+
+pub(super) fn read_record(gxserver_state_dir: &Path, id: &str) -> Option<serde_json::Value> {
+    read_record_shared(gxserver_state_dir, id).map(|record| (*record).clone())
 }
 
 /// The file the page was published from, as `ghostex show` named it (`sourcePath` on its
@@ -195,7 +306,7 @@ pub(super) fn read_record(gxserver_state_dir: &Path, id: &str) -> Option<serde_j
 /// the same one are versions of the same file (the starred pages,
 /// server/src/session_chat_open_questions.rs `set_starred`).
 pub(crate) fn page_source_path(gxserver_state_dir: &Path, id: &str) -> Option<String> {
-    read_record(gxserver_state_dir, id)?
+    read_record_shared(gxserver_state_dir, id)?
         .get("sourcePath")
         .and_then(serde_json::Value::as_str)
         .filter(|path| !path.is_empty())
@@ -204,7 +315,7 @@ pub(crate) fn page_source_path(gxserver_state_dir: &Path, id: &str) -> Option<St
 
 /// The global session ref stored on `<id>.json` (`sessionRef`), when set.
 pub(crate) fn page_session_ref(gxserver_state_dir: &Path, id: &str) -> Option<String> {
-    read_record(gxserver_state_dir, id)?
+    read_record_shared(gxserver_state_dir, id)?
         .get("sessionRef")
         .and_then(serde_json::Value::as_str)
         .map(str::trim)
@@ -602,7 +713,9 @@ fn write_record(
         &temporary,
         serde_json::to_vec_pretty(record).unwrap_or_default(),
     )
-    .and_then(|()| fs::rename(&temporary, &path))
+    .and_then(|()| fs::rename(&temporary, &path))?;
+    store_record_cache(&path, Arc::new(record.clone()));
+    Ok(())
 }
 
 /// A successful submission acknowledges that the answers and delivery job reached disk together.
@@ -621,6 +734,7 @@ fn write_answers_record(
     fs::rename(&temporary, &path)?;
     #[cfg(unix)]
     fs::File::open(visual_pages_dir(gxserver_state_dir))?.sync_all()?;
+    store_record_cache(&path, Arc::new(record.clone()));
     Ok(())
 }
 

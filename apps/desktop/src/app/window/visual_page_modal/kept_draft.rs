@@ -38,6 +38,8 @@ const KEPT_DRAFT_PREFIX: &str = "ghostex.visualPage.keptDraft.";
 
 /// How often an open page is asked what it has not saved yet.
 pub(crate) const READ_EVERY: Duration = Duration::from_secs(2);
+/// How often a hidden page with an unsaved offline draft checks whether its retry landed.
+const HIDDEN_RETRY_READ_EVERY: Duration = Duration::from_secs(10);
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(1);
 /// How long a page waits for a copy from before to be sent before it loads anyway.
 const SEND_TIMEOUT: Duration = Duration::from_secs(3);
@@ -383,35 +385,103 @@ impl GpuiVisualPageModalWindow {
         .detach();
     }
 
-    /// Reads what the page has not saved yet every `READ_EVERY` while the window lives.
+    /// Reads what the page has not saved yet every `READ_EVERY` while the window is shown. Once
+    /// hidden, takes one final read (in case a remote link dropped right before hide), then pauses
+    /// completely unless an unsaved offline draft is still waiting to land.
     pub(super) fn watch_pending_draft(&mut self, cx: &mut Context<Self>) {
         let Some(key) = self.kept.key.clone() else {
             return;
         };
         self.kept.copy = Some(PageCopy::new(key));
+        self.spawn_pending_draft_watch(cx);
+    }
+
+    /// Resumes watching for unsaved drafts when a hidden page window is shown again.
+    pub(super) fn resume_pending_draft_watch(&mut self, cx: &mut Context<Self>) {
+        if self.kept.copy.is_some() && self.kept._watch.is_none() {
+            self.spawn_pending_draft_watch(cx);
+        }
+    }
+
+    fn spawn_pending_draft_watch(&mut self, cx: &mut Context<Self>) {
         self.kept._watch = Some(cx.spawn(async move |this, cx| {
+            let mut hidden_checked = false;
             loop {
-                cx.background_executor().timer(READ_EVERY).await;
-                let Ok(surface) = this.read_with(cx, |this, _| {
-                    this.surface.as_ref().map(|surface| surface.downgrade())
+                let Ok(wait) = this.read_with(cx, |this, _| {
+                    if this.hidden && hidden_checked {
+                        HIDDEN_RETRY_READ_EVERY
+                    } else {
+                        READ_EVERY
+                    }
                 }) else {
                     return;
                 };
+                cx.background_executor().timer(wait).await;
+                let Ok((hidden, surface)) = this.read_with(cx, |this, _| {
+                    (
+                        this.hidden,
+                        this.surface.as_ref().map(|surface| surface.downgrade()),
+                    )
+                }) else {
+                    return;
+                };
+                if !hidden {
+                    hidden_checked = false;
+                }
                 let Some(surface) = surface else {
+                    if hidden {
+                        let _ = this.update(cx, |this, _| {
+                            if this.hidden {
+                                this.kept._watch = None;
+                            }
+                        });
+                        return;
+                    }
                     continue;
                 };
-                let Some((_, draft)) = read_page(&surface, cx).await else {
-                    continue;
-                };
-                let Ok(Some(mut copy)) = this.update(cx, |this, _| this.kept.copy.take()) else {
-                    return;
-                };
-                copy.take(draft, cx.background_executor()).await;
-                if this
-                    .update(cx, |this, _| this.kept.copy = Some(copy))
-                    .is_err()
-                {
-                    return;
+                if let Some((_, draft)) = read_page(&surface, cx).await {
+                    let Ok(Some(mut copy)) = this.update(cx, |this, _| this.kept.copy.take())
+                    else {
+                        return;
+                    };
+                    copy.take(draft, cx.background_executor()).await;
+                    let has_unsaved = copy.written.is_some();
+                    let stop = this
+                        .update(cx, |this, _| {
+                            this.kept.copy = Some(copy);
+                            let pause = this.hidden && !has_unsaved;
+                            if pause {
+                                this.kept._watch = None;
+                            }
+                            pause
+                        })
+                        .unwrap_or(true);
+                    if stop {
+                        return;
+                    }
+                    if hidden {
+                        hidden_checked = true;
+                    }
+                } else if hidden {
+                    // Page couldn't answer while hidden; pause if no unsaved draft is held.
+                    let stop = this
+                        .update(cx, |this, _| {
+                            let has_unsaved = this
+                                .kept
+                                .copy
+                                .as_ref()
+                                .is_some_and(|copy| copy.written.is_some());
+                            let pause = this.hidden && !has_unsaved;
+                            if pause {
+                                this.kept._watch = None;
+                            }
+                            pause
+                        })
+                        .unwrap_or(true);
+                    if stop {
+                        return;
+                    }
+                    hidden_checked = true;
                 }
             }
         }));

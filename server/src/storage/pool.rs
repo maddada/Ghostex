@@ -2,7 +2,10 @@ use std::{
     collections::HashSet,
     ops::{Deref, DerefMut},
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
     time::Duration,
 };
 
@@ -26,9 +29,14 @@ const POOLED_CONNECTIONS_MAX_IDLE: usize = 40;
 /// Room for every hot statement the repositories prepare with `prepare_cached`.
 const POOLED_STATEMENT_CACHE_CAPACITY: usize = 64;
 
+struct PooledConnection {
+    connection: Connection,
+    work_items_dirty: Arc<AtomicBool>,
+}
+
 struct ConnectionPool {
     path: PathBuf,
-    idle: Vec<Connection>,
+    idle: Vec<PooledConnection>,
 }
 
 /// One pool, for the state.db this process opened last: gxserver and the CLI only ever open one, and a test that moves to a new temporary database simply replaces it.
@@ -40,6 +48,7 @@ static POOL: Mutex<Option<ConnectionPool>> = Mutex::new(None);
 /// Every storage call used to open its own connection: a file open, three PRAGMA round trips, a fresh parse of the whole schema on the first statement and a cold page cache, paid several times a second by the background tasks and once per open chat per second by the chat follower's live-state read. Connections now return to a small pool when the borrower drops them, so a call reuses an open connection whose schema, page cache and cached statements are already warm. A connection that comes back inside an open transaction is closed instead of pooled, and each borrow resets the busy timeout, the only per-connection setting callers change.
 pub struct GxserverDatabase {
     connection: Option<Connection>,
+    work_items_dirty: Arc<AtomicBool>,
     path: PathBuf,
 }
 
@@ -66,23 +75,41 @@ impl Drop for GxserverDatabase {
         // A turn in the busy queue this thread still holds ends with its connection.
         super::fair_busy::release_current_thread();
         let Some(connection) = self.connection.take() else {
+            if self.work_items_dirty.swap(false, Ordering::AcqRel) {
+                crate::coordinators::note_work_items_write_finished();
+            }
             return;
         };
         if !connection.is_autocommit() {
+            // Closing an uncommitted connection rolls back its transaction first, then clears any
+            // active-writer mark so `WORK_ITEMS_ACTIVE_WRITERS` can never leak.
+            drop(connection);
+            if self.work_items_dirty.swap(false, Ordering::AcqRel) {
+                crate::coordinators::note_work_items_write_finished();
+            }
             return;
         }
+        // `is_autocommit()` is true, so any write on this connection has already committed to WAL.
+        // Bump the generation strictly post-commit and release the active-writer hold.
+        if self.work_items_dirty.swap(false, Ordering::AcqRel) {
+            crate::coordinators::note_work_items_write_finished();
+        }
+        let pooled = PooledConnection {
+            connection,
+            work_items_dirty: Arc::clone(&self.work_items_dirty),
+        };
         let path = std::mem::take(&mut self.path);
         let mut pool = POOL.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Some(current) = pool.as_mut().filter(|current| current.path == path) {
             if current.idle.len() < POOLED_CONNECTIONS_MAX_IDLE {
-                current.idle.push(connection);
+                current.idle.push(pooled);
             }
             return;
         }
         // Closing the previous database's connections can wait for the lock to be released.
         let replaced = pool.replace(ConnectionPool {
             path,
-            idle: vec![connection],
+            idle: vec![pooled],
         });
         drop(pool);
         drop(replaced);
@@ -101,18 +128,37 @@ pub(super) fn borrow_gxserver_database(
             .and_then(|pool| pool.idle.pop())
     };
     // rusqlite 0.41+: installing a hook or busy handler needs `&mut Connection`.
-    let mut connection = match pooled {
-        Some(connection) => connection,
+    let (mut connection, work_items_dirty) = match pooled {
+        Some(pooled) => (pooled.connection, pooled.work_items_dirty),
         None => {
             let mut connection = open_unpooled_gxserver_database(path, busy_timeout)?;
             connection.set_prepared_statement_cache_capacity(POOLED_STATEMENT_CACHE_CAPACITY);
+            let work_items_dirty = Arc::new(AtomicBool::new(false));
             // A write that commits or rolls back ends its thread's turn in the busy queue.
             connection.commit_hook(Some(|| {
                 super::fair_busy::release_current_thread();
                 false
             }))?;
-            connection.rollback_hook(Some(super::fair_busy::release_current_thread))?;
-            connection
+            let dirty_for_rollback = Arc::clone(&work_items_dirty);
+            connection.rollback_hook(Some(move || {
+                super::fair_busy::release_current_thread();
+                if dirty_for_rollback.swap(false, Ordering::AcqRel) {
+                    crate::coordinators::note_work_items_write_finished();
+                }
+            }))?;
+            let dirty_for_update = Arc::clone(&work_items_dirty);
+            connection.update_hook(Some(
+                move |_action: rusqlite::hooks::Action, _db: &str, table: &str, _rowid: i64| {
+                    if table == "coordinator_work_items" {
+                        if !dirty_for_update.swap(true, Ordering::AcqRel) {
+                            crate::coordinators::note_work_items_write_started();
+                        } else {
+                            crate::coordinators::note_work_items_written();
+                        }
+                    }
+                },
+            ))?;
+            (connection, work_items_dirty)
         }
     };
     // The default wait is taken in turn (`fair_busy`); a caller's own timeout keeps SQLite's.
@@ -122,6 +168,7 @@ pub(super) fn borrow_gxserver_database(
     }
     Ok(GxserverDatabase {
         connection: Some(connection),
+        work_items_dirty,
         path: path.to_path_buf(),
     })
 }
