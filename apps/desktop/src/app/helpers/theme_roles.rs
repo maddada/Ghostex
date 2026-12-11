@@ -5,6 +5,7 @@
 //! CDXC:Theming 2026-11-14 SEE-ALSO: packages/settings-catalog/src/theme_roles.rs (the roles and their values), server/src/theme/ (`ghostex theme`).
 
 use std::sync::RwLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use ghostex_settings_catalog::theme_colours::{
     theme_accent_for_variant, work_area_background_for_variant,
@@ -31,6 +32,15 @@ static ROLES: RwLock<Roles> = RwLock::new(Roles {
     light_accent: 0x0c74a6,
 });
 
+static THEME_ROLES_REVISION: AtomicU64 = AtomicU64::new(0);
+
+/// Monotonic counter incremented whenever `apply_theme_roles` saves new theme roles, so caches
+/// (`ChatAppearance`, `TextStyleCache`) can stay warm across frames and invalidate instantly on
+/// live theme edits.
+pub(crate) fn theme_roles_revision() -> u64 {
+    THEME_ROLES_REVISION.load(Ordering::Relaxed)
+}
+
 /// Saves the roles `settings` sets, and the work area base colour and derived accent of each
 /// appearance so relative roles (`base+N%`) and modal accents follow the active theme everywhere.
 pub(crate) fn apply_theme_roles(settings: &Map<String, Value>) {
@@ -45,6 +55,7 @@ pub(crate) fn apply_theme_roles(settings: &Map<String, Value>) {
     if let Ok(mut saved) = ROLES.write() {
         *saved = roles;
     }
+    THEME_ROLES_REVISION.fetch_add(1, Ordering::Relaxed);
 }
 
 /// The active theme's accent colour for one appearance: the explicit `accent` theme role when set

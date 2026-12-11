@@ -264,13 +264,15 @@ impl ChatAppearance {
 
     pub(crate) fn current(state: &serde_json::Value) -> Self {
         let snapshot = crate::shared_settings::shared_sidebar_settings_snapshot();
-        Self::resolve(state, gpui_session_chat_uses_light_theme(snapshot.object()))
+        let light = gpui_session_chat_uses_light_theme(snapshot.object());
+        Self::resolve_cached(state, snapshot.revision(), light)
     }
 
     /// The chat's look in one appearance, for chat content drawn outside a chat: the app's
     /// Markdown table popup follows the app's appearance, which can differ from the chat theme.
     pub(crate) fn for_variant(light: bool) -> Self {
-        Self::resolve(&serde_json::Value::Null, light)
+        let snapshot = crate::shared_settings::shared_sidebar_settings_snapshot();
+        Self::resolve_cached(&serde_json::Value::Null, snapshot.revision(), light)
     }
 
     /// The chat's look in one appearance with no theme role laid over it: what each role paints
@@ -282,6 +284,57 @@ impl ChatAppearance {
     /// A link's colour while neither the Links nor the Accent role is set.
     pub(crate) fn own_link(light: bool) -> Option<Hsla> {
         super::markdown_links::own_link_color(light)
+    }
+
+    fn resolve_cached(state: &serde_json::Value, settings_rev: u64, light: bool) -> Self {
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        struct CacheKey {
+            settings_rev: u64,
+            roles_rev: u64,
+            light: bool,
+            detailed: bool,
+            collapse_page_cards: bool,
+            marked_heading_bits: Option<u64>,
+            text_strength: Option<u64>,
+        }
+        struct Entry {
+            key: CacheKey,
+            chat_look: serde_json::Value,
+            appearance: ChatAppearance,
+        }
+        thread_local! {
+            static CACHE: std::cell::RefCell<Vec<Entry>> = const { std::cell::RefCell::new(Vec::new()) };
+        }
+        let key = CacheKey {
+            settings_rev,
+            roles_rev: crate::app::helpers::theme_roles_revision(),
+            light,
+            detailed: state["viewLevel"].as_str() == Some("detailed"),
+            collapse_page_cards: state["collapsePageCards"] == true,
+            marked_heading_bits: state["markedHeadingStrength"].as_f64().map(f64::to_bits),
+            text_strength: state["chatTextStrength"].as_u64(),
+        };
+        let chat_look = &state["chatLook"];
+        if let Some(hit) = CACHE.with_borrow(|cache| {
+            cache
+                .iter()
+                .find(|entry| entry.key == key && entry.chat_look == *chat_look)
+                .map(|entry| entry.appearance.clone())
+        }) {
+            return hit;
+        }
+        let appearance = Self::resolve(state, light);
+        CACHE.with_borrow_mut(|cache| {
+            if cache.len() >= 8 {
+                cache.remove(0);
+            }
+            cache.push(Entry {
+                key,
+                chat_look: chat_look.clone(),
+                appearance: appearance.clone(),
+            });
+        });
+        appearance
     }
 
     fn resolve(state: &serde_json::Value, light: bool) -> Self {

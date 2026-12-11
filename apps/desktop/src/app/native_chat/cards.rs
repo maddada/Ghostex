@@ -8,7 +8,7 @@ use std::sync::LazyLock;
 pub(super) const TITLE_ROW_GAP: f32 = 10.0;
 
 /// What a one-line card's title keeps on its row ([`SingleLineCard::title_fit`]).
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct TitleFit {
     pub show_time: bool,
     pub show_marks: bool,
@@ -16,14 +16,20 @@ pub(super) struct TitleFit {
 
 /// Records a one-line card's title width as painted, under `key` in `rooms` (unscaled), with
 /// `time_room` added back while the time shows, so [`SingleLineCard::title_fit`] reads the room
-/// the title has with the time stepped aside. A new width redraws the chat once. It goes inside
-/// the title, which must be `relative`.
+/// the title has with the time stepped aside. Redraws `notify_target` only when the resulting
+/// [`TitleFit`] differs from `drawn_fit`, avoiding per-row invalidation storms while scrolling.
+/// It goes inside the title, which must be `relative`.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn title_room_probe(
     rooms: std::rc::Rc<std::cell::RefCell<std::collections::HashMap<String, f32>>>,
     key: String,
     time_room: f32,
+    lead: f32,
+    time: f32,
+    marks: f32,
+    drawn_fit: TitleFit,
     s: f32,
-    chat: gpui::EntityId,
+    notify_target: gpui::EntityId,
 ) -> AnyElement {
     gpui::canvas(
         move |bounds, _, cx| {
@@ -31,7 +37,10 @@ pub(super) fn title_room_probe(
             let mut rooms = rooms.borrow_mut();
             if rooms.get(&key).is_none_or(|was| (was - room).abs() > 0.5) {
                 rooms.insert(key.clone(), room);
-                cx.notify(chat);
+                let next = SINGLE_LINE_CARD.title_fit(Some(room), lead, time, marks);
+                if next != drawn_fit {
+                    cx.notify(notify_target);
+                }
             }
         },
         |_, _, _, _| {},

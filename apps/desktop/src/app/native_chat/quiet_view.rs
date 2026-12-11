@@ -20,7 +20,7 @@ use std::rc::Rc;
 /// The lines of one snapshot, indexed by row.
 #[derive(Default)]
 pub(super) struct QuietLines {
-    lines: Vec<QuietStretch>,
+    pub(super) lines: Vec<QuietStretch>,
     /// The line each row belongs to.
     rows: HashMap<usize, usize>,
     /// The work item lines' own line drawn at the end of a reply's row.
@@ -322,7 +322,7 @@ fn kept_parts(item: &TranscriptItem, tail: &QuietTail) -> Vec<KeptTurn> {
 
 impl NativeChatView {
     /// The current snapshot's lines, read once per snapshot.
-    fn quiet_lines(&self) -> Rc<QuietLines> {
+    pub(super) fn quiet_lines(&self) -> Rc<QuietLines> {
         // CDXC:SessionChat 2026-11-11 WHY: keyed by the snapshot it was read from, held weakly
         // (as message_actions.rs `is_final_reply`): a bare address can be taken by a later
         // snapshot once the old one is freed (off the main thread since 2026-11-10, state.rs
@@ -511,14 +511,10 @@ impl NativeChatView {
                         p.row_gap() + top_leading(items.get(line.end))
                     };
                     let shift = (below - (TIME_ROW_SLACK + p.row_gap())) / 2.0;
-                    // Opening it reads back the rows of the turns it draws straight on its rail (gx-chat-core
-                    // `QuietStretch::loads`).
-                    let loads = line
-                        .loads
-                        .iter()
-                        .map(|load| serde_json::json!({"type":"loadWork","id":load.id,"work":load.work}))
-                        .collect();
-                    let drawn = self.quiet_view_line(line, open, loads, p, cx);
+                    // Opening it reads back the rows of the turns it draws straight on its rail
+                    // (gx-chat-core `QuietStretch::loads`); serialized lazily on click inside
+                    // `toggle_quiet_line` so scrolling never allocates `loadWork` JSON per row.
+                    let drawn = self.quiet_view_line(line, open, Vec::new(), p, cx);
                     parts.push((balanced_line(drawn, shift, p), 0.0));
                 }
                 let tail = line.tail.as_ref().filter(|tail| tail.row == index);

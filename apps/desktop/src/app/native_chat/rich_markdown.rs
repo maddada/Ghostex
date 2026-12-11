@@ -52,7 +52,7 @@ const MARK: char = '\u{E000}';
 /// How many bodies [`escaped_raw_html`] and [`parsed_segments`] remember.
 const ESCAPED_BODIES: usize = 256;
 /// Maximum number of `TextViewState` entities kept warm per chat view across scroll/overdraw.
-const MAX_CACHED_TEXT_VIEWS: usize = 160;
+const MAX_CACHED_TEXT_VIEWS: usize = 320;
 /// `TextViewState::markdown` parses synchronously up to 4 KB (`MAX_SYNC_FULL_REPLACE_BYTES` in
 /// `gpui-component`); larger brand-new chunks fall back to `TextView::markdown().parse_synchronously(true)`
 /// so first-layout height stays exact.
@@ -114,8 +114,7 @@ impl TextViewCache {
         let seq = self.seq;
         let entry = self.entries.get_mut(id)?;
         entry.last_used = seq;
-        let same_ptr =
-            entry.text.as_ptr() == content.as_ptr() && entry.text.len() == content.len();
+        let same_ptr = entry.text.as_ptr() == content.as_ptr() && entry.text.len() == content.len();
         if !same_ptr && entry.text != *content {
             entry.text = content.clone();
             entry
@@ -293,6 +292,7 @@ impl Element for CachedTextView {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct TextStyleKey {
+    roles_rev: u64,
     light: bool,
     window_glass: bool,
     scale: u32,
@@ -311,21 +311,18 @@ fn hsla_bits(c: gpui::Hsla) -> [u32; 4] {
     [c.h.to_bits(), c.s.to_bits(), c.l.to_bits(), c.a.to_bits()]
 }
 
-/// Per-frame cache of built `TextViewStyle` values on `NativeChatView` (cleared at the start of
-/// each transcript render so live theme-role changes take effect immediately while skipping
-/// repeated `theme_role_or` RwLocks across visible rows).
+/// Persistent cache of built `TextViewStyle` values on `NativeChatView`, keyed by
+/// `theme_roles_revision()` so styles stay warm across scroll frames while picking up live theme
+/// edits immediately.
 #[derive(Default)]
 pub(super) struct TextStyleCache {
     entries: HashMap<TextStyleKey, TextViewStyle>,
 }
 
 impl TextStyleCache {
-    pub(super) fn clear(&mut self) {
-        self.entries.clear();
-    }
-
     fn get_or_build(&mut self, p: &ChatAppearance, look: &TextLook) -> TextViewStyle {
         let key = TextStyleKey {
+            roles_rev: crate::app::helpers::theme_roles_revision(),
             light: p.light,
             window_glass: p.window_glass,
             scale: p.scale.to_bits(),
@@ -1189,7 +1186,14 @@ impl NativeChatView {
         let cap_id = id.clone();
         let header_expanded = expanded_blocks.clone();
         let scale = p.scale;
-        let has_math = content.contains('$');
+        // A Pandoc math span requires at least two `$` delimiters (`$...$` or `$$...$$`); skip
+        // math plugin setup for messages containing a single `$` such as `$HOME` or `$PATH`.
+        let has_math = content
+            .as_bytes()
+            .iter()
+            .filter(|&&b| b == b'$')
+            .nth(1)
+            .is_some();
         let math_extensions = has_math.then(|| super::math::extensions(look.color, look.size, p));
         let row_find = self.row_find.clone();
         let link_presentations = self.link_presentations_cache.borrow_mut().get_or_build(
@@ -1268,11 +1272,7 @@ impl NativeChatView {
         self.issue_linked_with_projection(SharedString::from(content), false)
     }
 
-    fn issue_linked_with_projection(
-        &self,
-        content: SharedString,
-        projected: bool,
-    ) -> SharedString {
+    fn issue_linked_with_projection(&self, content: SharedString, projected: bool) -> SharedString {
         use ghostex_gx_chat_core::transcript::hex_colors::COLOR_LINK_SCHEME;
         use ghostex_gx_chat_core::transcript::issue_links::{
             ISSUE_LINK_SCHEME, resolve_desktop_links,
@@ -1283,9 +1283,7 @@ impl NativeChatView {
         // Projected message bodies already have every linkable `#123` marked as `ghostex-issue:`
         // and every hex colour marked as `ghostex-color:`. Skip parsing altogether when neither
         // mark appears (e.g. headings or `#123` inside code blocks).
-        if projected
-            && !content.contains(ISSUE_LINK_SCHEME)
-            && !content.contains(COLOR_LINK_SCHEME)
+        if projected && !content.contains(ISSUE_LINK_SCHEME) && !content.contains(COLOR_LINK_SCHEME)
         {
             return content;
         }

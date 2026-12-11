@@ -369,7 +369,7 @@ impl NativeChatView {
         // marks (cards.rs `title_fit`, the user's Q3300 A).
         let time_width =
             super::fonts::label_width(&time, &p.font, gpui::FontWeight::NORMAL, 12.0 * s, cx) / s;
-        let fit = if card["pill"].is_object() {
+        let (fit, title_lead, title_marks) = if card["pill"].is_object() {
             let pill = &card["pill"];
             let lead = super::fonts::label_width(
                 &text(pill, "prefix"),
@@ -379,17 +379,26 @@ impl NativeChatView {
                 cx,
             ) / s
                 + shape.title_size * WORD_SPACE_EM;
-            shape.title_fit(
-                self.title_room.borrow().get(key).copied(),
+            let marks = Self::session_pill_marks_width(pill, p);
+            (
+                shape.title_fit(
+                    self.title_room.borrow().get(key).copied(),
+                    lead,
+                    time_width,
+                    marks,
+                ),
                 lead,
-                time_width,
-                Self::session_pill_marks_width(pill, p),
+                marks,
             )
         } else {
-            super::cards::TitleFit {
-                show_time: true,
-                show_marks: true,
-            }
+            (
+                super::cards::TitleFit {
+                    show_time: true,
+                    show_marks: true,
+                },
+                0.0,
+                0.0,
+            )
         };
         let show_time = !time.is_empty() && fit.show_time;
         let time_room = if show_time {
@@ -447,8 +456,19 @@ impl NativeChatView {
                         self.title_room.clone(),
                         key.to_string(),
                         time_room,
+                        title_lead,
+                        time_width,
+                        title_marks,
+                        fit,
                         s,
-                        cx.entity_id(),
+                        if !self.in_subagent {
+                            self.transcript_host
+                                .as_ref()
+                                .map(|host| host.entity_id())
+                                .unwrap_or_else(|| cx.entity_id())
+                        } else {
+                            cx.entity_id()
+                        },
                     ))
                     .into_any_element()
             } else {

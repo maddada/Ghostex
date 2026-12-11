@@ -4903,11 +4903,14 @@ impl NativeChatView {
         let room_key = format!("work-turn-card:{}", text(card, "key"));
         let time_width =
             super::fonts::label_width(&time, &p.font, FontWeight::NORMAL, 12.0 * s, cx) / s;
-        let fit = if title.is_empty() {
-            super::cards::TitleFit {
-                show_time: true,
-                show_marks: true,
-            }
+        let (fit, lead_width) = if title.is_empty() {
+            (
+                super::cards::TitleFit {
+                    show_time: true,
+                    show_marks: true,
+                },
+                0.0,
+            )
         } else {
             let lead_width = super::fonts::label_width(
                 &lead,
@@ -4917,11 +4920,14 @@ impl NativeChatView {
                 cx,
             ) / s
                 + 6.0;
-            shape.title_fit(
-                self.title_room.borrow().get(&room_key).copied(),
+            (
+                shape.title_fit(
+                    self.title_room.borrow().get(&room_key).copied(),
+                    lead_width,
+                    time_width,
+                    0.0,
+                ),
                 lead_width,
-                time_width,
-                0.0,
             )
         };
         let show_time = !time.is_empty() && fit.show_time;
@@ -4947,13 +4953,26 @@ impl NativeChatView {
                     .title(div().relative().flex_1().min_w_0().flex().items_center(), p)
                     .gap(px(6.0 * s))
                     .overflow_hidden()
-                    .child(super::cards::title_room_probe(
-                        self.title_room.clone(),
-                        room_key,
-                        time_room,
-                        s,
-                        cx.entity_id(),
-                    ))
+                    .when(!title.is_empty(), |row| {
+                        row.child(super::cards::title_room_probe(
+                            self.title_room.clone(),
+                            room_key,
+                            time_room,
+                            lead_width,
+                            time_width,
+                            0.0,
+                            fit,
+                            s,
+                            if !self.in_subagent {
+                                self.transcript_host
+                                    .as_ref()
+                                    .map(|host| host.entity_id())
+                                    .unwrap_or_else(|| cx.entity_id())
+                            } else {
+                                cx.entity_id()
+                            },
+                        ))
+                    })
                     // The lead-in is quieter than the item's title it names; alone (a turn that
                     // changed many items) it is the title.
                     .child(

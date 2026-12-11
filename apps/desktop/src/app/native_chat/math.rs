@@ -269,19 +269,60 @@ impl MarkdownPlugin for MathPlugin {
 }
 
 /// The maths plugins for an answer's text view, drawing formulas in `color` at `text_size`
-/// (unscaled) logical pixels.
+/// (unscaled) logical pixels. Cached per appearance key so scrolling past messages containing
+/// multiple `$` characters reuses the `Arc`-backed plugin list instead of reallocating per frame.
 pub(super) fn extensions(color: Hsla, text_size: f32, p: &ChatAppearance) -> MarkdownExtensions {
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    struct ExtKey {
+        color: [u32; 4],
+        muted: [u32; 4],
+        border: [u32; 4],
+        fill: [u32; 4],
+        text_size: u32,
+        scale: u32,
+    }
+    fn bits(c: Hsla) -> [u32; 4] {
+        [c.h.to_bits(), c.s.to_bits(), c.l.to_bits(), c.a.to_bits()]
+    }
+    let fill = super::markdown_style::fenced_code_fill(p);
+    let key = ExtKey {
+        color: bits(color),
+        muted: bits(p.muted),
+        border: bits(p.border),
+        fill: bits(fill),
+        text_size: text_size.to_bits(),
+        scale: p.scale.to_bits(),
+    };
+    thread_local! {
+        static CACHE: std::cell::RefCell<Vec<(ExtKey, MarkdownExtensions)>> =
+            const { std::cell::RefCell::new(Vec::new()) };
+    }
+    if let Some(hit) = CACHE.with_borrow(|cache| {
+        cache
+            .iter()
+            .find(|(cached, _)| *cached == key)
+            .map(|(_, ext)| ext.clone())
+    }) {
+        return hit;
+    }
     let plugin = |display| MathPlugin {
         display,
         color,
         muted: p.muted,
         border: p.border,
-        fill: super::markdown_style::fenced_code_fill(p),
+        fill,
         text_size: text_size * p.scale,
         scale: p.scale,
     };
-    MarkdownExtensions::default()
+    let built = MarkdownExtensions::default()
         .parser_revision(PARSER_REVISION)
         .plugin(plugin(true))
-        .plugin(plugin(false))
+        .plugin(plugin(false));
+    CACHE.with_borrow_mut(|cache| {
+        if cache.len() >= 16 {
+            cache.remove(0);
+        }
+        cache.push((key, built.clone()));
+    });
+    built
 }

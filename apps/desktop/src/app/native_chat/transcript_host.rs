@@ -8,7 +8,6 @@ use gpui::{
 
 use super::appearance::ChatAppearance;
 use super::state::NativeChatView;
-use crate::app::helpers::indicator_animation;
 
 /// CDXC:SessionChat 2026-09-23 WHY:
 /// gpui renders a notified view whole, and a view's redraw dirties its ancestors, so the working strip's pulse, the compaction bar, the composer tween and every spinner in the chat chrome re-laid out the whole transcript per frame; that is what kept the indicators throttled to seven frames per second and made them step.
@@ -54,7 +53,6 @@ impl NativeChatView {
             crate::app::helpers::window_glass_active_for(self.main_window),
         );
         self.transcript_appearance = Some(p.clone());
-        self.text_style_cache.borrow_mut().clear();
         let content = if self.list.item_count() == 0 {
             let state = self.snapshot.clone();
             if self.transcript_loading_stage(&state).is_some() {

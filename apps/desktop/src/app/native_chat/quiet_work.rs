@@ -348,6 +348,25 @@ impl NativeChatView {
             for action in actions {
                 self.invoke(action.clone(), cx);
             }
+            if actions.is_empty() {
+                let loads: Vec<Value> = self
+                    .quiet_lines()
+                    .lines
+                    .iter()
+                    .find(|line| line.key == key)
+                    .map(|line| {
+                        line.loads
+                            .iter()
+                            .map(|load| {
+                                serde_json::json!({"type":"loadWork","id":load.id,"work":load.work})
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                for action in loads {
+                    self.invoke(action, cx);
+                }
+            }
         }
         cx.notify();
     }

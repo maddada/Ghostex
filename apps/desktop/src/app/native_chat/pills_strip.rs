@@ -371,17 +371,26 @@ impl NativeChatView {
             presets.insert(page.pill_id(), self.page_pill_widths(page, p, cx));
             page.overflow_row()
         });
-        let panel: Vec<Value> = pages
-            .collect::<Vec<_>>()
-            .into_iter()
-            .chain(ids.iter().filter_map(|id| {
-                self.snapshot["chatPills"]
-                    .as_array()?
-                    .iter()
-                    .find(|pill| pill["id"] == *id)
-                    .cloned()
-            }))
-            .collect();
+        enum PanelPill<'a> {
+            Page(Value),
+            Snapshot(&'a Value),
+        }
+        impl PanelPill<'_> {
+            fn value(&self) -> &Value {
+                match self {
+                    Self::Page(value) => value,
+                    Self::Snapshot(value) => value,
+                }
+            }
+        }
+        let mut panel: Vec<PanelPill<'_>> = pages.map(PanelPill::Page).collect();
+        if let Some(chat_pills) = self.snapshot["chatPills"].as_array() {
+            for id in &ids {
+                if let Some(pill) = chat_pills.iter().find(|pill| pill["id"] == *id) {
+                    panel.push(PanelPill::Snapshot(pill));
+                }
+            }
+        }
         *self.pills_strip.presets.borrow_mut() = presets;
         let plan = self.pills_strip.plan.borrow().clone();
         let hidden = plan.hidden.min(panel.len());
@@ -389,6 +398,7 @@ impl NativeChatView {
         let labels: Vec<f32> = panel
             .iter()
             .map(|pill| {
+                let pill = pill.value();
                 if self
                     .minimized_page(&super::transcript::text(pill, "id"))
                     .is_some()
@@ -402,9 +412,15 @@ impl NativeChatView {
         *self.pills_strip.order.borrow_mut() = panel
             .iter()
             .zip(&labels)
-            .map(|(pill, label)| (super::transcript::text(pill, "id"), *label))
+            .map(|(pill, label)| (super::transcript::text(pill.value(), "id"), *label))
             .collect();
-        *self.pills_strip.hidden.borrow_mut() = panel[visible..].to_vec();
+        {
+            let mut hidden_slot = self.pills_strip.hidden.borrow_mut();
+            hidden_slot.clear();
+            if hidden > 0 {
+                hidden_slot.extend(panel[visible..].iter().map(|pill| pill.value().clone()));
+            }
+        }
         let mut pills: Vec<(StripItem, AnyElement)> = self
             .armed_action_items(p, cx)
             .into_iter()
@@ -412,6 +428,7 @@ impl NativeChatView {
             .map(|pill| (StripItem::Fixed, pill))
             .collect();
         for (pill, label) in panel[..visible].iter().zip(&labels) {
+            let pill = pill.value();
             let id = super::transcript::text(pill, "id");
             let collapsed = plan.collapsed.contains(&id);
             if let Some(page) = self.minimized_page(&id) {
