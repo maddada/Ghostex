@@ -138,7 +138,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     // Advanced Settings.
     //
     // CDXC:Automations 2026-09-17:
-    ("fasterRendering", J::Bool(false)),
+    // CDXC:Settings 2026-12-11 DECISION: Faster rendering was removed (data/official_extensions.rs); `fasterRendering` is retired and ignored.
     // Off until the user has tested it (CDXC:CefRuntime 2026-12-10 DECISION in
     // data/official_extensions.rs).
     ("windowlessWebViews", J::Bool(false)),

@@ -825,8 +825,8 @@ impl Render for AboutTab {
             blocks.push(PageBlock::plain(privacy_card));
         }
 
-        // About has no Advanced section any more: Faster rendering, its last row, is a switch in
-        // Settings > Extensions > Experimental (CDXC:Extensions 2026-11-09 in the settings catalog).
+        // About has no Advanced section any more (its last row, Faster rendering, was removed on
+        // 2026-12-11).
         if !search.tab.is_searching {
             blocks.push(PageBlock::plain(page_separator(&p)));
             blocks.push(PageBlock::plain(

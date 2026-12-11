@@ -356,8 +356,19 @@ pub(super) fn apply_platform_settings(settings: &mut cef::Settings) {
 
 /// CDXC:CefRuntime 2026-10-07 WHY:
 /// Without overlay scrollbars Chromium on Windows draws a scrollbar with a solid track and arrow buttons, and an element scroller on a dark page that does not declare `color-scheme: dark` (most HTML files opened in Files, most websites) gets a white track. Chromium's `OverlayScrollbar` feature (chrome://flags#overlay-scrollbars) draws the thin Fluent overlay thumb with no track instead, close to macOS, for every CEF page at once (Files, browser tabs, the Code view, extension views) without injecting CSS into anyone's page. The old `FluentScrollbar` / `FluentOverlayScrollbar` feature names are gone in Chromium 154 (Fluent is always on), so this is the only switch that does it. SEE-ALSO: cef/linux_x11.rs sets the same feature.
+///
+/// CDXC:CefRuntime 2026-12-11 WHY:
+/// Chromium's own Windows occlusion check (`CalculateNativeWinOcclusion`, run in the browser process) decides a page whose window it thinks is covered is hidden and stops drawing it. It misjudges Ghostex's pages: a page's host is a layered child window with a rounded-corner region (`ensure_child_composited_by_dwm`, `set_native_view_paint_held`, `apply_corner_shape`), which that check does not treat as a plain visible window, so in a Live page window a video showed about two frames and GIFs stood still while the window was in plain sight (GitHub #1564). Ghostex already tells each page when it is hidden (`set_visible`, Auto Sleep), so the check is turned off. `disable-backgrounding-occluded-windows` was only handed to the child processes (lifecycle.rs), and Chromium reads it in the browser process, so it goes here too.
 pub(super) fn append_platform_command_line_switches(command_line: &mut cef::CommandLine) {
     super::shell::append_chromium_feature(command_line, "enable-features", "OverlayScrollbar");
+    super::shell::append_chromium_feature(
+        command_line,
+        "disable-features",
+        "CalculateNativeWinOcclusion",
+    );
+    command_line.append_switch(Some(&cef::CefString::from(
+        "disable-backgrounding-occluded-windows",
+    )));
 }
 
 pub(super) fn child_window_info(

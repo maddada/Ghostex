@@ -9904,8 +9904,7 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   Details.
   Experimental holds features that are still early, each off until you turn it
   on: GBots (beta), Read aloud, Connectors, Default Apps, All Automations,
-  Terminal shaders (macOS), Faster rendering, Tool call lines and Windowless web
-  views. They replace
+  Terminal shaders (macOS), Tool call lines and Windowless web views. They replace
   the single Enable Experimental Features switch; anyone who had it on keeps
   each of these as it was.
   Built-in holds whole parts of Ghostex you can switch off to keep the app
@@ -9917,7 +9916,7 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   back on restores everything you had set up. Settings: `actionsHidden`,
   `openInTitlebarButtonHidden`, `sidebarSpacesEnabled`, `cloudBoxesEnabled`,
   `delayedSendEnabled`, `closeAfterDoneEnabled`, `workspacesHidden`; Experimental: `gbotsEnabled`, `readAloudHidden`, `connectorsHidden`, `osIntegrationHidden`,
-  `allAutomationsEnabled`, `terminalShadersEnabled`, `fasterRendering`,
+  `allAutomationsEnabled`, `terminalShadersEnabled`,
   `chatToolCallLines`, `windowlessWebViews`.
   **Sidebar extensions** (such as Workbench) put their own content in the
   sidebar, drawn by Ghostex with its own rows and menus. One can add a button to
@@ -11310,10 +11309,6 @@ On Linux, transparency works on Xorg and Wayland desktops (the desktop app curre
 While glass is on, four sliders tune it, each in dark mode and in light mode: Sidebar tint and Work area tint set how much of the desktop each area hides, independently, so either can be the darker one; lower shows more of your desktop.
 Keep Awake (Settings > Power & Sleep > Power, and the sidebar's menu, macOS)
 prevents sleep while agents work or for a chosen duration.
-Faster rendering (Settings > Extensions > Experimental, off by default) redraws only the
-parts of a window that changed so Ghostex uses less CPU while agents stream and you scroll; it
-applies at once, and turning it off brings back the usual drawing if part of a window ever
-stops updating (`fasterRendering`).
 Windowless web views (Settings > Extensions > Experimental, off by default) draws every web
 page (the Browser and its side panel, Files, Live pages, extension pages and DevTools) as part
 of the Ghostex window itself, so menus, tooltips and popups show over pages and pages slide and

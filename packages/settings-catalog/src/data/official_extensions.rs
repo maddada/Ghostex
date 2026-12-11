@@ -575,20 +575,7 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
         ("title", J::Str("Terminal shaders")),
         ("platforms", J::Arr(&[J::Str("macos")])),
     ]),
-    // CDXC:Extensions 2026-11-09 DECISION: User (Q2000 C on the Faster rendering page): "keep the
-    // toggle but move this to the extensions -> experimental (since we're taking away the
-    // experimental toggle in about page)". Its key, value and default (off) are unchanged; the
-    // About page's Advanced section, which held only it, is gone.
-    J::Obj(&[
-        ("description", J::Str("Redraw only the parts of a window that changed, so Ghostex uses less CPU while agents stream and you scroll. Turn it off if part of a window stops updating.")),
-        ("category", J::Str("experimental")),
-        ("id", J::Str("fasterRendering")),
-        ("placement", J::Str("feature")),
-        ("settingsKey", J::Str("fasterRendering")),
-        ("settingsKeyEnables", J::Bool(true)),
-        ("appWide", J::Bool(true)),
-        ("title", J::Str("Faster rendering")),
-    ]),
+    // CDXC:Settings 2026-12-11 DECISION: User, on GitHub #1564: "let's please remove 'Faster rendering' from the app". The Experimental switch is gone and every window draws in full each frame; a saved `fasterRendering` is ignored (older versions still read their own value). Supersedes the 2026-10-08 and 2026-11-09 Faster rendering decisions.
     // CDXC:CefRuntime 2026-12-10 DECISION: User, on the "Windowless browser: what works today"
     // page: "add a toggle that i can enable somewhere in the app in experimental place called
     // "windowless web views" / I wanna test this for a while before I enable it for everyone".
