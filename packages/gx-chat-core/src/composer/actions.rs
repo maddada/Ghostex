@@ -398,19 +398,39 @@ fn scroll(state: &mut ChatState, action: &UserAction, context: &ChatContext) -> 
     Vec::new()
 }
 
-fn complete_command(state: &ChatState) -> Vec<Effect> {
+fn complete_command(state: &mut ChatState) -> Vec<Effect> {
     // `suggestions.nativeCommand(chat)` reads the controller's own text, not the composer's.
     match composer_native_command(
         state.session.agent.as_deref(),
         &state.composer.suggestions.text,
     ) {
-        Some(content) => vec![Effect::SetComposerText {
-            content: content.to_string(),
-            caret: Some(content.encode_utf16().count()),
-            from_history: false,
-        }],
+        Some(content) => {
+            let content = content.to_string();
+            let caret = content.encode_utf16().count();
+            apply_suggestion_completion(state, content, caret, false)
+        }
         None => Vec::new(),
     }
+}
+
+/// Applies a completed picker choice to the core's suggestion state right away so the same
+/// presentation snapshot that delivers `SetComposerText` already closes the picker and lets the
+/// next Enter send without waiting for a second `composerSelection` round-trip.
+fn apply_suggestion_completion(
+    state: &mut ChatState,
+    content: String,
+    caret: usize,
+    dismiss_slash: bool,
+) -> Vec<Effect> {
+    selection_changed(state, &content, caret);
+    if dismiss_slash {
+        state.composer.suggestions.dismissed.slash = true;
+    }
+    vec![Effect::SetComposerText {
+        content,
+        caret: Some(caret),
+        from_history: false,
+    }]
 }
 
 /// `NativeComposerSuggestions.update`: which dismissals survive the new draft and caret. True when
@@ -562,11 +582,7 @@ fn suggestion_command(state: &mut ChatState, action: &UserAction) -> Vec<Effect>
                 // the `/query` the whole draft holds.
                 let content = format!("{} ", crate::composer::trigger::linked_skill_mention(skill));
                 let caret = content.encode_utf16().count();
-                return vec![Effect::SetComposerText {
-                    content,
-                    caret: Some(caret),
-                    from_history: false,
-                }];
+                return apply_suggestion_completion(state, content, caret, false);
             }
             None => return Vec::new(),
         };
@@ -585,11 +601,7 @@ fn suggestion_command(state: &mut ChatState, action: &UserAction) -> Vec<Effect>
             .map(str::to_string)
             .unwrap_or_else(|| format!("/{}", command.name));
         let caret = content.encode_utf16().count();
-        return vec![Effect::SetComposerText {
-            content,
-            caret: Some(caret),
-            from_history: false,
-        }];
+        return apply_suggestion_completion(state, content, caret, command.insert_text.is_none());
     }
     let Some(replacement) = suggestion_replacement(
         &matches,
@@ -616,11 +628,7 @@ fn suggestion_command(state: &mut ChatState, action: &UserAction) -> Vec<Effect>
         )
     };
     match completed {
-        Some((content, caret)) => vec![Effect::SetComposerText {
-            content,
-            caret: Some(caret),
-            from_history: false,
-        }],
+        Some((content, caret)) => apply_suggestion_completion(state, content, caret, false),
         None => Vec::new(),
     }
 }

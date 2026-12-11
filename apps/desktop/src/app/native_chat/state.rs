@@ -197,6 +197,11 @@ pub(crate) struct NativeChatView {
     /// A sidebar session row is held over the chat box, which rings it (composer_drop.rs).
     pub(super) composer_drop_hover: bool,
     pub(super) suggestion_selection: Option<(String, usize)>,
+    /// A pick from a composer list (`*`, `/`, `@`, `$`, `+`, `#`) is in flight to the worker, so
+    /// an immediate Enter sends the completed draft once `SetComposerText` lands instead of being
+    /// swallowed by the stale open popup.
+    pub(super) pending_suggestion_pick: bool,
+    pub(super) send_after_suggestion_pick: Option<&'static str>,
     pub(super) input_window: Option<gpui::WindowId>,
     /// The composer's focus and blur listeners, bound to `input_window`.
     input_focus_listeners: Vec<Subscription>,
@@ -885,6 +890,8 @@ impl NativeChatView {
             composer_bounds: Default::default(),
             composer_drop_hover: false,
             suggestion_selection: None,
+            pending_suggestion_pick: false,
+            send_after_suggestion_pick: None,
             input_window: None,
             input_focus_listeners: Vec::new(),
             option_menu: None,
@@ -1261,6 +1268,8 @@ impl NativeChatView {
                             if draft == this.draft {
                                 return;
                             }
+                            this.pending_suggestion_pick = false;
+                            this.send_after_suggestion_pick = None;
                             this.expand_composer(true, cx);
                             if this.composer_focused {
                                 this.short_pane_composer_open = true;
@@ -1779,7 +1788,8 @@ impl NativeChatView {
         let immediate = (!had_items && !self.items.is_empty())
             || (!Arc::ptr_eq(&drawn, &self.snapshot)
                 && (drawn["optionLabels"] != self.snapshot["optionLabels"]
-                    || drawn["optionMenu"] != self.snapshot["optionMenu"]));
+                    || drawn["optionMenu"] != self.snapshot["optionMenu"]
+                    || drawn["suggestions"] != self.snapshot["suggestions"]));
         if Arc::ptr_eq(&drawn, &self.snapshot) {
             drop(drawn);
         } else {
@@ -2071,11 +2081,57 @@ impl NativeChatView {
                 Some("actionError") => { cx.notify(); }
                 Some("composer") => {
                     self.paste_tiles.inserted();
-                    self.replace_draft(request["params"]["content"].as_str().unwrap_or_default(), request["method"] == "history", request["params"]["preserveError"] == true, cx);
-                    self.input_caret = request["params"]["caret"].as_u64().map(|caret|caret as usize);
+                    let content = request["params"]["content"].as_str().unwrap_or_default();
+                    let caret_utf16 = request["params"]["caret"]
+                        .as_u64()
+                        .map(|caret| caret as usize);
+                    self.replace_draft(
+                        content,
+                        request["method"] == "history",
+                        request["params"]["preserveError"] == true,
+                        cx,
+                    );
+                    self.input_caret = caret_utf16;
+                    self.suggestion_selection = Some((
+                        self.draft.clone(),
+                        caret_utf16.unwrap_or_else(|| self.draft.encode_utf16().count()),
+                    ));
+                    let picked = std::mem::take(&mut self.pending_suggestion_pick);
+                    if let Some(mode) = self.send_after_suggestion_pick.take()
+                        && picked
+                    {
+                        let target = self
+                            .maximized_window
+                            .map(|window| window.into())
+                            .or(self.main_window);
+                        if let Some(target) = target {
+                            let chat = cx.entity();
+                            cx.defer(move |cx| {
+                                let _ = target.update(cx, |_, window, cx| {
+                                    chat.update(cx, |chat, cx| {
+                                        if (chat.input.is_none() || chat.input_needs_sync)
+                                            && chat.maximized_window.is_none()
+                                        {
+                                            chat.ensure_input(window, cx);
+                                        }
+                                        chat.submit(mode, window, cx);
+                                    });
+                                });
+                            });
+                        }
+                    }
                 }
                 _ => {}
             }
+        }
+        if self.pending_suggestion_pick
+            && (self.snapshot["suggestions"].is_null()
+                || self.snapshot["suggestions"]["rows"]
+                    .as_array()
+                    .is_some_and(Vec::is_empty))
+        {
+            self.pending_suggestion_pick = false;
+            self.send_after_suggestion_pick = None;
         }
         changed
     }

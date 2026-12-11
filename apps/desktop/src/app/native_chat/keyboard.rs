@@ -485,10 +485,35 @@ impl NativeChatView {
             && !key.modifiers.control
             && !key.modifiers.platform
         {
+            if this.pending_suggestion_pick {
+                if !event.is_held {
+                    this.send_after_suggestion_pick = Some("compact");
+                }
+                cx.stop_propagation();
+                window.prevent_default();
+                return;
+            }
             this.submit("compact", window, cx);
             cx.stop_propagation();
             window.prevent_default();
             return;
+        }
+        if this.pending_suggestion_pick {
+            if key.key == "enter" {
+                if event.is_held {
+                    cx.stop_propagation();
+                    window.prevent_default();
+                    return;
+                }
+                if let Some(mode) = send_mode_for_enter(key) {
+                    this.send_after_suggestion_pick = Some(mode);
+                    cx.stop_propagation();
+                    window.prevent_default();
+                    return;
+                }
+            }
+            this.pending_suggestion_pick = false;
+            this.send_after_suggestion_pick = None;
         }
         this.update_suggestion_selection(cx);
         let suggestions = &this.snapshot["suggestions"];
@@ -504,6 +529,10 @@ impl NativeChatView {
             if key.key == "enter" && suggestions["sendOnEnter"] == true {
                 this.send(false, window, cx);
             } else {
+                if matches!(key.key.as_str(), "enter" | "tab") {
+                    this.pending_suggestion_pick = true;
+                    this.send_after_suggestion_pick = None;
+                }
                 this.invoke(json!({"type":"suggestionKey","key":key.key}), cx);
             }
             cx.stop_propagation();
@@ -703,30 +732,16 @@ impl NativeChatView {
             window.prevent_default();
         } else if key.key == "enter" {
             let enter_sends = enter_sends();
-            let mac = chat_mac_keys();
-            let ctrl_only = key.modifiers.control && !key.modifiers.alt && !key.modifiers.platform;
-            let primary_only = primary_held(&key.modifiers)
-                && !key.modifiers.shift
-                && !key.modifiers.alt
-                && !(key.modifiers.platform && key.modifiers.control);
             let plain = !key.modifiers.shift
                 && !key.modifiers.alt
                 && !key.modifiers.control
                 && !key.modifiers.platform;
-            if !enter_sends && !mac && ctrl_only && key.modifiers.shift {
-                // On Linux and Windows with Ctrl+Enter set to send, Ctrl+Shift+Enter keeps
-                // Interrupt & Send available without clashing with normal Send.
-                this.submit("interrupt", window, cx);
-                cx.stop_propagation();
-                window.prevent_default();
-            } else if ctrl_only && !key.modifiers.shift && (enter_sends || mac) {
-                // Ctrl+Enter is Claude Code's own "send now" key in the terminal: on macOS in
-                // both modes, and on Linux/Windows while Enter sends.
-                this.submit("interrupt", window, cx);
-                cx.stop_propagation();
-                window.prevent_default();
-            } else if primary_only || (enter_sends && !key.modifiers.shift) {
-                this.send(false, window, cx);
+            if let Some(mode) = send_mode_for_enter(key) {
+                if mode == "send" {
+                    this.send(false, window, cx);
+                } else {
+                    this.submit(mode, window, cx);
+                }
                 cx.stop_propagation();
                 window.prevent_default();
             } else if (if enter_sends {
@@ -1052,4 +1067,29 @@ fn confirm_escape_interrupt() -> bool {
         .get("sessionChatConfirmEscapeInterrupt")
         .and_then(serde_json::Value::as_bool)
         != Some(false)
+}
+
+/// Which submit mode an Enter keystroke triggers (`"send"` or `"interrupt"`), or `None` when it
+/// should insert a newline.
+fn send_mode_for_enter(key: &gpui::Keystroke) -> Option<&'static str> {
+    let enter_sends = enter_sends();
+    let mac = chat_mac_keys();
+    let ctrl_only = key.modifiers.control && !key.modifiers.alt && !key.modifiers.platform;
+    let primary_only = primary_held(&key.modifiers)
+        && !key.modifiers.shift
+        && !key.modifiers.alt
+        && !(key.modifiers.platform && key.modifiers.control);
+    if !enter_sends && !mac && ctrl_only && key.modifiers.shift {
+        // On Linux and Windows with Ctrl+Enter set to send, Ctrl+Shift+Enter keeps
+        // Interrupt & Send available without clashing with normal Send.
+        Some("interrupt")
+    } else if ctrl_only && !key.modifiers.shift && (enter_sends || mac) {
+        // Ctrl+Enter is Claude Code's own "send now" key in the terminal: on macOS in
+        // both modes, and on Linux/Windows while Enter sends.
+        Some("interrupt")
+    } else if primary_only || (enter_sends && !key.modifiers.shift) {
+        Some("send")
+    } else {
+        None
+    }
 }
