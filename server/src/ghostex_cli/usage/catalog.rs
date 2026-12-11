@@ -707,6 +707,10 @@ pub fn usage() -> String {
             "This computer's Executor CLI, shared by every workspace: install it with Executor's own installer, sign it in to executor.sh (or a self-hosted Executor) or out, use a Local Executor on this computer without signing in (this-computer; sign-out stops using it), and remove what the old built-in Executor left. Add apps and their accounts in Executor itself",
         ),
         format_help_command(
+            "connectors main [auto|this|<computer>]",
+            "Which computer holds your connector sign-ins: your other computers send their agents' connector calls there, and sign-ins started on them finish there. auto (the default) uses the main computer picked in Settings > Sync, else this computer; without a value it shows the pick and whether that computer answers. Changing it is the user's, in Settings > Connectors (the CLI may change it only while the Ghostex app holds no owner key)",
+        ),
+        format_help_command(
             "connectors map  (takes --workspace name|id)",
             "The Connectors Hub map: per workspace, which services each agent account reaches and how (through the hub, as a Claude login's own claude.ai connector, or from the agent's own MCP settings), the ones reached two ways, and what each agent's own settings hold",
         ),

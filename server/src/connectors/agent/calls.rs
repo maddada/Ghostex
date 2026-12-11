@@ -15,8 +15,9 @@ use serde_json::{json, Map, Value};
 
 use crate::server::AppState;
 
-use super::super::composio::{self, ComposioDecision};
-use super::super::executor::agent::{self as executor, Step};
+// The providers, here or on the main computer for connectors (connectors/main_computer/).
+use super::super::main_computer::source::composio::{self, ComposioDecision};
+use super::super::main_computer::source::executor::{self, Step};
 use super::super::map::{left_out_message, service_key};
 use super::cards::{self, Answer, CARD_TIMEOUT};
 use super::rules::{self, Rule};

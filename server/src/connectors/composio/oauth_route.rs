@@ -98,7 +98,8 @@ pub(crate) async fn serve_oauth_redirect(
     let mut oauth_state = None;
     let mut error = None;
     let mut error_description = None;
-    for (key, value) in url::form_urlencoded::parse(query.unwrap_or_default().as_bytes()) {
+    let query = query.unwrap_or_default();
+    for (key, value) in url::form_urlencoded::parse(query.as_bytes()) {
         match key.as_ref() {
             "code" => code = Some(value.into_owned()),
             "state" => oauth_state = Some(value.into_owned()),
@@ -125,6 +126,13 @@ pub(crate) async fn serve_oauth_redirect(
     .ok()
     .flatten();
     let Some(workspace) = workspace else {
+        // A sign-in this computer started for the main computer for connectors finishes there.
+        if let Some((status, html)) =
+            super::super::main_computer::finish_oauth_elsewhere(&state, query).await
+        {
+            let status = StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_REQUEST);
+            return html_response(status, html);
+        }
         return html_response(StatusCode::BAD_REQUEST, page(Some(STALE_LINK)));
     };
     let mut failure = error_description.or(error);

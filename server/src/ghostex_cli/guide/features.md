@@ -10545,8 +10545,8 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   finishes on the main computer. While the main computer is off or can't be
   reached, connector tools pause: an agent's call says so and to try again,
   and Settings › Connectors says it too. Pick it under Sources › Main computer
-  in Settings › Connectors, or `ghostex connectors main auto|this|<computer>`
-  (from a terminal outside Ghostex); Auto, the default, uses the main computer
+  in Settings › Connectors, or with `ghostex connectors main auto|this|<computer>`
+  on a computer where the Ghostex app holds no owner key yet; Auto, the default, uses the main computer
   picked in Settings > Sync, else this computer. `ghostex connectors main`
   shows the pick and whether it answers. A main computer on an older Ghostex
   can't hold connectors for the others, so they keep their own until it is
