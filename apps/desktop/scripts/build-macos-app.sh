@@ -336,11 +336,14 @@ validate_build_toolchain_dependencies() {
 	fi
 
 	# The CEF build script compiles Metal shaders, so the Metal toolchain must
-	# be present even for host-only local builds.
-	if ! xcrun --sdk macosx --find metal >/dev/null 2>&1; then
-		echo "The macOS Metal toolchain is not installed; the CEF build cannot compile its shaders." >&2
-		echo "Install it with: xcodebuild -downloadComponent MetalToolchain" >&2
-		exit 1
+	# be present even for host-only local builds. When Rust binaries were already
+	# compiled in the parallel start step, Metal shaders already built cleanly.
+	if [[ "$GHOSTEX_GPUI_USE_PREBUILT_RUST" != "1" ]]; then
+		if ! xcrun --sdk macosx --find metal >/dev/null 2>&1; then
+			echo "The macOS Metal toolchain is not installed; the CEF build cannot compile its shaders." >&2
+			echo "Install it with: xcodebuild -downloadComponent MetalToolchain" >&2
+			exit 1
+		fi
 	fi
 }
 
@@ -351,6 +354,9 @@ validate_build_toolchain_dependencies() {
 # up front avoids a long Rust compile that only fails at link time.
 validate_ghosttykit_archive() {
 	local ghostty_kit="$REPO_ROOT/.dependencies/ghostty/macos/GhosttyKit.xcframework/macos-arm64_x86_64"
+	if [[ "$GHOSTEX_GPUI_USE_PREBUILT_RUST" == "1" && -f "$ghostty_kit/Headers/ghostty.h" && -f "$ghostty_kit/ghostty-internal.a" ]]; then
+		return 0
+	fi
 	# Existing checkouts may still have an archive built before the shader API.
 	# Read the target slice's exported symbols so we fail before the Rust link.
 	local has_shader_api=0
@@ -913,11 +919,23 @@ stage_released_collab_component() {
 
 # CDXC:Languages 2026-12-03 WHY: a release carries no language file (the user: "not part of the actual app"; gxserver downloads the one the Language setting picks, server/src/languages.rs). A local build has no sealed manifest to download from, so it carries its own copy of every file in Web/languages/<code>/strings.json, which gxserver reads only when the app has no sealed record for that language. `GHOSTEX_LOCAL_LANGUAGE_FILES=0` leaves it out (to see a local build download).
 stage_local_language_files() {
-	rm -rf "$WEB_DIR/languages"
-	if [[ "${GHOSTEX_LOCAL_LANGUAGE_FILES:-1}" == "1" ]]; then
-		node "$REPO_ROOT/tooling/i18n/build-language-files.mjs" --files-only --out "$WEB_DIR/languages" >/dev/null
-		rm -f "$WEB_DIR/languages/languages.json"
+	if [[ "${GHOSTEX_LOCAL_LANGUAGE_FILES:-1}" != "1" ]]; then
+		rm -rf "$WEB_DIR/languages"
+		return 0
 	fi
+	local lang_digest
+	lang_digest="$(fingerprint_inputs \
+		--value "local-language-files-v1" \
+		--path "$REPO_ROOT/tooling/i18n/build-language-files.mjs" \
+		--path "$REPO_ROOT/packages/i18n/source-strings.json" \
+		--path "$REPO_ROOT/packages/i18n/locales")"
+	if cache_matches "$(bundle_stamp_key local-language-files)" "$lang_digest" "$WEB_DIR/languages/es/strings.json"; then
+		return 0
+	fi
+	rm -rf "$WEB_DIR/languages"
+	node "$REPO_ROOT/tooling/i18n/build-language-files.mjs" --files-only --out "$WEB_DIR/languages" >/dev/null
+	rm -f "$WEB_DIR/languages/languages.json"
+	write_cache_stamp "$(bundle_stamp_key local-language-files)" "$lang_digest"
 }
 
 # CDXC:Highlighting 2026-12-03 WHY: a release downloads the code-grammars component (the ten heaviest
@@ -926,13 +944,24 @@ stage_local_language_files() {
 # with the app; the desktop reads it only when there is no sealed record
 # (apps/desktop/src/app/native_docs/code_grammars.rs). `GHOSTEX_LOCAL_CODE_GRAMMARS=0` leaves it out.
 stage_local_code_grammars() {
-	rm -rf "$WEB_DIR/code-grammars"
-	if [[ "${GHOSTEX_LOCAL_CODE_GRAMMARS:-1}" == "1" ]]; then
-		local platform="darwin-arm64"
-		[[ "$GHOSTEX_MACOS_ARCH" == "x86_64" ]] && platform="darwin-x64"
-		"$REPO_ROOT/tooling/code-grammars/build-component.sh" --platform "$platform" \
-			--stage-only "$WEB_DIR/code-grammars" >/dev/null
+	if [[ "${GHOSTEX_LOCAL_CODE_GRAMMARS:-1}" != "1" ]]; then
+		rm -rf "$WEB_DIR/code-grammars"
+		return 0
 	fi
+	local platform="darwin-arm64"
+	[[ "$GHOSTEX_MACOS_ARCH" == "x86_64" ]] && platform="darwin-x64"
+	local grammars_version grammars_digest
+	grammars_version="$(node "$REPO_ROOT/tooling/code-grammars/component-identity.mjs")"
+	grammars_digest="local-code-grammars-v1:$platform:$grammars_version"
+	if cache_matches "$(bundle_stamp_key local-code-grammars)" "$grammars_digest" \
+		"$WEB_DIR/code-grammars/libghostex_code_grammars.dylib" \
+		"$WEB_DIR/code-grammars/code-grammars.json"; then
+		return 0
+	fi
+	rm -rf "$WEB_DIR/code-grammars"
+	"$REPO_ROOT/tooling/code-grammars/build-component.sh" --platform "$platform" \
+		--stage-only "$WEB_DIR/code-grammars" >/dev/null
+	write_cache_stamp "$(bundle_stamp_key local-code-grammars)" "$grammars_digest"
 }
 
 resolve_gpui_marketing_version() {
@@ -1362,7 +1391,9 @@ validate_local_gxserver_runtime_resources
 validate_build_toolchain_dependencies
 validate_ghosttykit_archive
 
-/bin/bash "$SCRIPT_DIR/build-macos-sidebar.sh"
+if [[ "${GHOSTEX_GPUI_USE_PREBUILT_SIDEBAR:-0}" != "1" || ! -d "$GPUI_DIR/dist/sidebar" ]]; then
+	/bin/bash "$SCRIPT_DIR/build-macos-sidebar.sh"
+fi
 
 if [[ "$GHOSTEX_GPUI_USE_PREBUILT_RUST" == "1" ]]; then
 	for binary_path in \
@@ -1403,7 +1434,7 @@ if [[ "$GHOSTEX_ON_DEMAND_ASSETS" != "1" ]]; then
 else
 	rm -rf "$APP_PATH/Contents/Frameworks/$(basename "$CEF_FRAMEWORK")"
 fi
-rsync -a --delete "$GPUI_DIR/dist/sidebar/" "$APP_PATH/Contents/Resources/sidebar/"
+rsync -a --delete --exclude=/sounds/ "$GPUI_DIR/dist/sidebar/" "$APP_PATH/Contents/Resources/sidebar/"
 # The composited terminal engine uses Ghostty's real zsh integration for OSC
 # 133 prompt semantics. Keep the upstream loader beside the packaged binary so
 # an idle shell is recognized as safe to close instead of being mistaken for a
@@ -1436,14 +1467,21 @@ done
 # CDXC:Build 2026-11-08 FIX: PR #481 removed the `mkdir -p "$CLI_DIR/skills"` that used to create
 # CLI/ before these links, so a freshly staged bundle had no CLI/ and every build after it failed at
 # the ghostex link ("No such file or directory"). Create the folder explicitly.
+ensure_symlink() {
+	local target="$1" link_path="$2"
+	if [[ -L "$link_path" && "$(readlink "$link_path")" == "$target" ]]; then
+		return 0
+	fi
+	[[ -L "$link_path" ]] || rm -rf "$link_path"
+	ln -sfh "$target" "$link_path"
+}
 mkdir -p "$CLI_DIR"
 find "$CLI_DIR" -mindepth 1 -maxdepth 1 ! -name ghostex ! -name gx ! -name skills -exec rm -rf {} + 2>/dev/null || true
-ln -sfh ../Web/gxserver/bin/gxserver "$CLI_DIR/ghostex"
-ln -sfh "ghostex" "$CLI_DIR/gx"
+ensure_symlink "../Web/gxserver/bin/gxserver" "$CLI_DIR/ghostex"
+ensure_symlink "ghostex" "$CLI_DIR/gx"
 # Bundles staged before 2026-11-06 carry CLI/skills as a real folder; it is now a link to the
 # gxserver package's skills (staged below with the package).
-[[ -L "$CLI_DIR/skills" ]] || rm -rf "$CLI_DIR/skills"
-ln -sfh ../Web/gxserver/skills "$CLI_DIR/skills"
+ensure_symlink "../Web/gxserver/skills" "$CLI_DIR/skills"
 
 # CDXC:CodeEditor 2026-06-24-23:17:
 # Stage the full native-reviewed Web/code-server runtime beside the GPUI app resources so Source opens from the packaged app exactly like macOS.
@@ -1472,7 +1510,7 @@ done
 # CDXC:Release 2026-10-23 WHY: the gxserver package's `zmx` is the same build as Web/bin/zmx (only its signature timestamp differed), so it is a relative link into the bundle, and since gxserver and the CLI became one program (CDXC:Release 2026-10-23 in server/src/main.rs) `ghostex` and CLI/ghostex are links to gxserver. gxserver stays the real file so the daemon keeps its code identity; the CLI maps its realpath back to CLI/ghostex to find CLI/skills. The remote Mac install archives this package with `tar -h` so the links arrive as files. Supersedes the 2026-10-20 note, when CLI/ghostex was a separate real binary.
 # SEE-ALSO: gpui_upload_install_bundled_remote_gxserver_and_read_token_inner in apps/desktop/src/app/helpers/remote/install.rs, current_cli_executable in server/src/ghostex_cli/launchers.rs.
 # CDXC:RemotePairing 2026-11-04 WHY: the package's programs now live in GhostexServer.app and GhostexSessions.app with bin/ links to them (package-macos-gxserver-bundles.sh), and every link stays inside the package so the remote Mac install can upload it without `tar -h`. Web/bin/zmx, the app's own copy, became a link to the package's zmx so the app still ships one zmx. Supersedes the zmx half of the 2026-10-23 note above.
-ln -sfh ../gxserver/GhostexSessions.app/Contents/MacOS/zmx "$WEB_DIR/bin/zmx"
+ensure_symlink "../gxserver/GhostexSessions.app/Contents/MacOS/zmx" "$WEB_DIR/bin/zmx"
 for linked_tool in gxserver ghostex zmx; do
 	if [[ ! -x "$WEB_DIR/gxserver/bin/$linked_tool" ]]; then
 		echo "The gxserver package's bin/$linked_tool link does not resolve inside the bundle." >&2
@@ -1505,7 +1543,10 @@ else
 fi
 
 # CDXC:Onboarding 2026-11-11 DECISION: User, on the first-run page (step 4), picked "On by default, never ask": SUEnableAutomaticChecks makes Sparkle check for updates on its own from the first launch, so it never asks "Check for updates automatically?" on the second one (tooling/release-gpui/macos.sh checks the key is there).
-cat >"$APP_PATH/Contents/Info.plist" <<EOF_PLIST
+# Write to a temp plist and install only when content differs so unchanged plists keep their
+# mtime and don't invalidate outer bundle signatures or force /Applications rsync copies.
+APP_INFO_PLIST_TMP="$(mktemp -t ghostex-gpui-info-plist.XXXXXX)"
+cat >"$APP_INFO_PLIST_TMP" <<EOF_PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -1660,8 +1701,13 @@ fi
 # isolated starts already left CFBundleURLTypes out, so the scheme always reaches the real app.
 # An isolated start is a second app next to the real one, so it never claims, even with the variable set.
 if [[ "${GHOSTEX_GPUI_OPEN_WITH_CLAIMS:-0}" != "1" || "${GHOSTEX_GPUI_ISOLATED_START:-0}" == "1" ]]; then
-	/usr/bin/plutil -remove CFBundleDocumentTypes "$APP_PATH/Contents/Info.plist"
-	/usr/bin/plutil -remove CFBundleURLTypes "$APP_PATH/Contents/Info.plist"
+	/usr/bin/plutil -remove CFBundleDocumentTypes "$APP_INFO_PLIST_TMP"
+	/usr/bin/plutil -remove CFBundleURLTypes "$APP_INFO_PLIST_TMP"
+fi
+if [[ ! -f "$APP_PATH/Contents/Info.plist" ]] || ! cmp -s "$APP_INFO_PLIST_TMP" "$APP_PATH/Contents/Info.plist"; then
+	mv "$APP_INFO_PLIST_TMP" "$APP_PATH/Contents/Info.plist"
+else
+	rm -f "$APP_INFO_PLIST_TMP"
 fi
 
 helper_names=(
@@ -1677,7 +1723,8 @@ for helper_name in "${helper_names[@]}"; do
 	helper_macos="$helper_app/Contents/MacOS"
 	mkdir -p "$helper_macos"
 	stage_file_if_changed "$GPUI_DIR/target/release/ghostex-gpui-cef-helper" "$helper_macos/$helper_name" 0755
-	cat >"$helper_app/Contents/Info.plist" <<EOF_HELPER
+	helper_plist_tmp="$(mktemp -t ghostex-gpui-helper-plist.XXXXXX)"
+	cat >"$helper_plist_tmp" <<EOF_HELPER
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -1703,6 +1750,11 @@ for helper_name in "${helper_names[@]}"; do
 </dict>
 </plist>
 EOF_HELPER
+	if [[ ! -f "$helper_app/Contents/Info.plist" ]] || ! cmp -s "$helper_plist_tmp" "$helper_app/Contents/Info.plist"; then
+		mv "$helper_plist_tmp" "$helper_app/Contents/Info.plist"
+	else
+		rm -f "$helper_plist_tmp"
+	fi
 done
 
 stage_gpui_lid_sleep_helper

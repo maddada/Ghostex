@@ -8,15 +8,19 @@ WEB_DIR="$REPO_ROOT/apps/desktop/runtime/macos/Web"
 CLI_DIR="$REPO_ROOT/apps/desktop/runtime/macos/CLI"
 GHOSTTY_ROOT="${GHOSTTY_ROOT:-}"
 
-if ! xcrun xcodebuild -version >/dev/null 2>&1; then
-	for developer_dir in \
-		"/Applications/Xcode.app/Contents/Developer" \
-		"/Applications/Xcode-beta.app/Contents/Developer"; do
-		if [[ -x "$developer_dir/usr/bin/xcodebuild" ]]; then
-			export DEVELOPER_DIR="$developer_dir"
-			break
-		fi
-	done
+# Local starts already resolve the active toolchain via xcode-select/rustup and don't invoke
+# xcodebuild here; avoid spawning `xcrun xcodebuild -version` on every local rebuild.
+if [[ "${GHOSTEX_LOCAL_START:-0}" != "1" ]]; then
+	if ! xcrun xcodebuild -version >/dev/null 2>&1; then
+		for developer_dir in \
+			"/Applications/Xcode.app/Contents/Developer" \
+			"/Applications/Xcode-beta.app/Contents/Developer"; do
+			if [[ -x "$developer_dir/usr/bin/xcodebuild" ]]; then
+				export DEVELOPER_DIR="$developer_dir"
+				break
+			fi
+		done
+	fi
 fi
 
 # CDXC:PromptSearch 2026-08-20: zehn is no longer a Zig submodule that this
@@ -984,8 +988,7 @@ EOF
 	fi
 	record_optional_resource_note "Source editor" "code-server checkout was not found"
 fi
-CODE_SERVER_NODE_VERSION="$("$CODE_SERVER_NODE_BIN" -p 'process.version')"
-CODE_SERVER_NODE_MAJOR="$("$CODE_SERVER_NODE_BIN" -p 'process.versions.node.split(".")[0]')"
+IFS='|' read -r CODE_SERVER_NODE_VERSION CODE_SERVER_NODE_MAJOR GXSERVER_NODE_MODULE_VERSION <<<"$("$CODE_SERVER_NODE_BIN" -p 'process.version + "|" + process.versions.node.split(".")[0] + "|" + process.versions.modules')"
 if [[ "$CODE_SERVER_NODE_MAJOR" != "$CODE_SERVER_APP_NODE_MAJOR" ]]; then
 	echo "Ghostex app code-server packaging must use bundled Node.js $CODE_SERVER_APP_NODE_MAJOR, got $CODE_SERVER_NODE_VERSION at $CODE_SERVER_NODE_BIN." >&2
 	exit 1
@@ -993,13 +996,8 @@ fi
 
 GXSERVER_NODE_BIN="$CODE_SERVER_NODE_BIN"
 GXSERVER_NODE_DIR="$CODE_SERVER_NODE_DIR"
-GXSERVER_NODE_VERSION="$("$GXSERVER_NODE_BIN" -p 'process.version')"
-GXSERVER_NODE_MAJOR="$("$GXSERVER_NODE_BIN" -p 'process.versions.node.split(".")[0]')"
-if [[ "$GXSERVER_NODE_MAJOR" != "$CODE_SERVER_APP_NODE_MAJOR" ]]; then
-	echo "Ghostex app gxserver packaging must use code-server's bundled Node.js $CODE_SERVER_APP_NODE_MAJOR, got $GXSERVER_NODE_VERSION at $GXSERVER_NODE_BIN." >&2
-	exit 1
-fi
-GXSERVER_NODE_MODULE_VERSION="$("$GXSERVER_NODE_BIN" -p 'process.versions.modules')"
+GXSERVER_NODE_VERSION="$CODE_SERVER_NODE_VERSION"
+GXSERVER_NODE_MAJOR="$CODE_SERVER_NODE_MAJOR"
 
 # CDXC:Release 2026-09-15 WHY:
 # The macOS code-server component (VS Code built for darwin-arm64) used to be
@@ -1077,7 +1075,11 @@ package_gxserver_if_needed
 # Since 2026-10-23 it is gxserver itself, linked under the CLI's name (CDXC:Release in server/src/main.rs).
 ln -sfh ../Web/gxserver/bin/gxserver "$CLI_DIR/ghostex"
 ln -sfh "ghostex" "$CLI_DIR/gx"
-stage_remote_gxserver_linux_packages_if_configured
+# Local starts stage Linux gxserver packages directly from build/remote-gxserver-linux/ in
+# build-macos-app.sh and ignore runtime/macos/Web/gxserver-linux-*.
+if [[ "${GHOSTEX_LOCAL_START:-0}" != "1" ]]; then
+	stage_remote_gxserver_linux_packages_if_configured
+fi
 if [[ "$GHOSTEX_ON_DEMAND_ASSETS" == "1" ]]; then
 	stage_code_server_component_asset
 	# Release bundles keep the self-contained runtime, including lib/node, only

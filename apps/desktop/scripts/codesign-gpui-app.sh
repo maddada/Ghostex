@@ -43,8 +43,14 @@ EOF
 fi
 
 # codesign rejects resource forks, Finder information (SetFile bundle bit),
-# and similar xattrs. Clear them on the target before any signing pass.
-/usr/bin/xattr -cr "$SIGN_TARGET"
+# and similar xattrs. Release builds sweep the entire target; local starts clear
+# only the outer bundle root here and any target that actually gets re-signed,
+# avoiding a ~1.1 GB recursive xattr walk on unchanged rebuilds.
+if [[ "${GHOSTEX_LOCAL_START:-0}" != "1" ]]; then
+	/usr/bin/xattr -cr "$SIGN_TARGET"
+else
+	/usr/bin/xattr -c "$SIGN_TARGET" 2>/dev/null || true
+fi
 
 if [[ "$CODE_SIGN_IDENTITY" == "-" ]]; then
 	codesign --force --deep --pagesize 16384 --sign - "$SIGN_TARGET"
@@ -133,6 +139,9 @@ sign_code() {
 	local code_path="${!#}" signature_digest
 	if reuse_signature "$code_path"; then
 		return 0
+	fi
+	if [[ "${GHOSTEX_LOCAL_START:-0}" == "1" ]]; then
+		/usr/bin/xattr -cr "$code_path" 2>/dev/null || true
 	fi
 	codesign_retrying_timestamp "$@"
 	if [[ -n "$SIGNATURE_CACHE_DIR" ]]; then
@@ -366,14 +375,26 @@ fi
 
 # CDXC:Build 2026-09-05 WHY:
 # Nested code is signed explicitly above; a recursive outer signing pass signed it a second time and added several seconds per start.
-# Keep deep verification below to validate the complete bundle.
-codesign_retrying_timestamp \
-	--force \
-	--options runtime \
-	--entitlements "$CEF_ENTITLEMENTS" \
-	"$CODE_SIGN_TIMESTAMP_FLAG" \
-	--sign "$CODE_SIGN_IDENTITY" \
-	"$APP_PATH"
+# On local starts, reuse the outer bundle signature too when its recipe digest and strict verification still match (catches any changed binary, plist, or sealed resource).
+if [[ "${GHOSTEX_LOCAL_START:-0}" == "1" ]] && reuse_signature "$APP_PATH"; then
+	:
+else
+	if [[ "${GHOSTEX_LOCAL_START:-0}" == "1" ]]; then
+		/usr/bin/xattr -cr "$APP_PATH" 2>/dev/null || true
+	fi
+	codesign_retrying_timestamp \
+		--force \
+		--options runtime \
+		--entitlements "$CEF_ENTITLEMENTS" \
+		"$CODE_SIGN_TIMESTAMP_FLAG" \
+		--sign "$CODE_SIGN_IDENTITY" \
+		"$APP_PATH"
+	if [[ -n "$SIGNATURE_CACHE_DIR" ]]; then
+		outer_signature_digest="$(signature_fingerprint "$APP_PATH")"
+		[[ -n "$outer_signature_digest" ]]
+		printf '%s\n' "$SIGNATURE_RECIPE:$outer_signature_digest" >"$(signature_stamp_path "$APP_PATH")"
+	fi
+fi
 
 # Local starts skip this: `cargo xtask start` deep-verifies the installed copy right after the sync and re-signs it if that fails.
 if [[ "${GHOSTEX_LOCAL_START:-0}" != "1" ]]; then

@@ -63,21 +63,30 @@ pub fn debug_info_level(flag: Option<&str>) -> Res<Option<String>> {
 }
 
 /// CDXC:Build 2026-11-14 WHY: kache, the rustc wrapper every crate here uses, strips `-C incremental` from what it compiles unless the crate is on its incremental list, so the incremental codegen local starts turn on for ghostex-gpui and gxserver never happened: a one-line gxserver edit at opt-level 0 took 71 s through kache and 14 s with the crates listed (measured on Linux, 2026-11-14). Crates already listed in the caller's environment are kept. Without kache the variable is ignored.
+/// CDXC:Build 2026-12-11 WHY: kache v2.0.0 requires `KACHE_PRESERVE_INCREMENTAL=1` to pass `-C incremental` through to rustc (and matches rustc `--crate-name`, which uses underscores: `ghostex_gpui`); without it every 1-line edit in `ghostex-gpui` compiled non-incrementally (~63s instead of ~15s on Apple silicon). Cargo only passes `-C incremental=` to crates with `incremental=true` (`ghostex-gpui` and `gxserver`), so dependencies remain 100% cached by kache.
 /// SEE-ALSO: apps/desktop/scripts/build-macos-rust.sh, build-linux-rust.sh, prepare-macos-runtime.sh and server/package-remote-linux.mjs, which turn incremental on for these crates.
-pub fn kache_incremental_crates_environment() -> (String, String) {
+pub fn kache_incremental_crates_environment() -> Vec<(String, String)> {
     const NAME: &str = "KACHE_INCREMENTAL_CRATES";
+    const PRESERVE: &str = "KACHE_PRESERVE_INCREMENTAL";
     let mut crates: Vec<String> = std::env::var(NAME)
         .unwrap_or_default()
         .split(',')
         .map(|name| name.trim().to_string())
         .filter(|name| !name.is_empty())
         .collect();
-    for name in ["ghostex-gpui", "gxserver"] {
+    for name in ["ghostex-gpui", "ghostex_gpui", "gxserver"] {
         if !crates.iter().any(|existing| existing == name) {
             crates.push(name.to_string());
         }
     }
-    (NAME.to_string(), crates.join(","))
+    let preserve = std::env::var(PRESERVE)
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(|| "1".to_string());
+    vec![
+        (NAME.to_string(), crates.join(",")),
+        (PRESERVE.to_string(), preserve),
+    ]
 }
 
 /// Environment that turns debug info and symbols back on for every cargo build a command runs.
