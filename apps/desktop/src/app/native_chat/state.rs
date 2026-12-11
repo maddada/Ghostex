@@ -685,6 +685,9 @@ pub(crate) struct NativeChatView {
     pub(super) composer_host: Option<Entity<super::composer_host::ComposerHost>>,
     /// The transcript scrollbar's own view so fade/hover frames never notify `NativeChatView`.
     pub(super) scrollbar_host: Entity<super::scrollbar::TranscriptScrollbarHost>,
+    /// The floating ↓ jump-down button's own view so toggling it on scroll start never notifies
+    /// `NativeChatView` or invalidates `TranscriptHost`.
+    pub(super) jump_down_host: Entity<super::scroll_bottom::JumpDownHost>,
     /// The docked Work panel's own view so scrolling it never notifies `NativeChatView`.
     pub(super) board_dock_host: Entity<super::coordinator_board::CoordinatorBoardDockHost>,
     /// The docked Session Details panel's own view so scrolling it never notifies `NativeChatView`.
@@ -829,6 +832,10 @@ impl NativeChatView {
             let chat = chat.clone();
             move |_| super::scrollbar::TranscriptScrollbarHost::new(chat)
         });
+        let jump_down_host = cx.new({
+            let chat = chat.clone();
+            move |_| super::scroll_bottom::JumpDownHost::new(chat)
+        });
         let board_dock_host = cx.new({
             let chat = chat.clone();
             move |_| super::coordinator_board::CoordinatorBoardDockHost::new(chat)
@@ -855,8 +862,8 @@ impl NativeChatView {
                 was_following.replace(event.is_following_tail) != event.is_following_tail;
             let near_top = event.visible_range.start <= 12 || at_top.get();
             let near_bottom = event.is_following_tail
-                || event.visible_range.end.saturating_add(4) >= event.count
-                || !bottom_drawn.get();
+                || (!bottom_drawn.get() && !event.is_following_tail)
+                || (event.visible_range.end.saturating_add(2) >= event.count && bottom_drawn.get());
             if !following_changed && !near_top && !near_bottom {
                 return;
             }
@@ -1137,6 +1144,7 @@ impl NativeChatView {
             transcript_host: None,
             composer_host: None,
             scrollbar_host,
+            jump_down_host,
             board_dock_host,
             session_details_dock_host,
             transcript_reveal: Default::default(),
@@ -1270,42 +1278,41 @@ impl NativeChatView {
                     this.notify_composer(cx);
                 }
             }));
-            self.input_subscription =
-                Some(
-                    cx.subscribe_in(&input, window, |this, input, event: &InputEvent, _, cx| {
-                        if let InputEvent::Change = event {
-                            let draft = input.read(cx).value().to_string();
-                            if draft == this.draft {
-                                return;
-                            }
-                            this.pending_suggestion_pick = false;
-                            this.send_after_suggestion_pick = None;
-                            let caret = super::byte_offset_to_utf16_clamped(
-                                &draft,
-                                input.read(cx).cursor(),
-                            );
-                            this.expand_composer(true, cx);
-                            if this.composer_focused {
-                                this.short_pane_composer_open = true;
-                            }
-                            let before = std::mem::replace(&mut this.draft, draft);
-                            this.failed_upload_undo
-                                .note_input_change(&before, &this.draft);
-                            this.draft_revision += 1;
-                            if this.composer_ready {
-                                // Combine editDraft + composerSelection into a single worker turn:
-                                // InputState emits Change before notify(), so the observe_in
-                                // handler right after this sees suggestion_selection already up
-                                // to date and skips the duplicate composerSelection message.
-                                this.suggestion_selection = Some((this.draft.clone(), caret));
-                                this.suggestions.clear_hover();
-                                this.persist_draft_with_caret(Some(caret), cx);
-                            }
-                            cx.emit(NativeChatEvent::DraftState(this.draft.is_empty()));
-                            this.notify_composer(cx);
+            self.input_subscription = Some(cx.subscribe_in(
+                &input,
+                window,
+                |this, input, event: &InputEvent, _, cx| {
+                    if let InputEvent::Change = event {
+                        let draft = input.read(cx).value().to_string();
+                        if draft == this.draft {
+                            return;
                         }
-                    }),
-                );
+                        this.pending_suggestion_pick = false;
+                        this.send_after_suggestion_pick = None;
+                        let caret =
+                            super::byte_offset_to_utf16_clamped(&draft, input.read(cx).cursor());
+                        this.expand_composer(true, cx);
+                        if this.composer_focused {
+                            this.short_pane_composer_open = true;
+                        }
+                        let before = std::mem::replace(&mut this.draft, draft);
+                        this.failed_upload_undo
+                            .note_input_change(&before, &this.draft);
+                        this.draft_revision += 1;
+                        if this.composer_ready {
+                            // Combine editDraft + composerSelection into a single worker turn:
+                            // InputState emits Change before notify(), so the observe_in
+                            // handler right after this sees suggestion_selection already up
+                            // to date and skips the duplicate composerSelection message.
+                            this.suggestion_selection = Some((this.draft.clone(), caret));
+                            this.suggestions.clear_hover();
+                            this.persist_draft_with_caret(Some(caret), cx);
+                        }
+                        cx.emit(NativeChatEvent::DraftState(this.draft.is_empty()));
+                        this.notify_composer(cx);
+                    }
+                },
+            ));
             // CDXC:SessionChat 2026-09-27 WHY:
             // The field's own `InputEvent::Focus` and `Blur` come from focus listeners it registers on the window it was created in, and one chat view is drawn in the main window or in the floating sessions panel's window. Focusing the composer in the other window emitted nothing, so the chat never counted its composer as focused and the `$`, `@` and `/` list stayed shut while the keyboard still moved through it. The listeners are therefore bound to the window the chat is drawn in, and a new window starts from its own focus state. GPUI switches a new focus listener on only after a deferred tick, so a chat that creates its field and focuses it in the same frame (Cmd+Shift+O, a new agent) lost the edge about half the time; the field's observer above reconciles the flag with the real focus on every change, so the first `$` typed still opens the list. GPUI also hands its focus listeners an empty focus path while their window is not the key window, so the window losing key status (as it did for a moment each time the list's own window opened) reached the chat as a blur and shut the list it had just opened; a blur while the field still holds its window's focus is not a blur of the composer. And GPUI calls the observer in the window that last read the chat while drawing, which is the list's own window once it is open, so asking that window about the field's focus answered "not focused" and shut the list after one frame (the flicker); the observer only judges focus in the field's own window.
             let focus = input.read(cx).focus_handle(cx);

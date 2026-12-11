@@ -1,9 +1,11 @@
-//! The composer as its own view, so a keystroke redraws the chat box without telling the chat that
-//! anything the transcript reads changed.
+//! The composer as its own view, so a keystroke or scroll collapse/expand redraws the chat box
+//! without telling the chat that anything the transcript reads changed, and transcript-only scroll
+//! ticks or scrollbar fades replay the composer from cache.
 
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, AppContext as _, Context, IntoElement, ParentElement as _, Render, Styled as _,
-    WeakEntity, Window, div,
+    AnyElement, AppContext as _, Context, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, Styled as _, WeakEntity, Window, div, px,
 };
 
 use super::appearance::ChatAppearance;
@@ -11,8 +13,21 @@ use super::state::NativeChatView;
 
 /// CDXC:SessionChat 2026-10-01 WHY:
 /// The transcript is drawn again whenever the chat itself is notified (transcript_host.rs), and every keystroke notified the chat to repaint the composer, so typing laid out the visible rows on every keystroke (twice, with the unchanged snapshot the chat core also sent then, gx-chat-core core.rs): with an expanded "Worked for" group that was about 20 redraws and 100ms of main-thread time a second in the GPUI web build. The composer is drawn in this view instead, and what only the composer shows (the draft, its pills, the caret's picture, the box's height) notifies this view; the chat still renders around it as its ancestor, which recomputes the composer's inset under the rows, and the transcript is drawn again only if that inset moved. Its state stays on `NativeChatView`, like the transcript's; this view only draws. The maximized composer is drawn by its own window, which follows the chat, so there `notify_composer` notifies the chat.
+///
+/// When overlaid over a fixed-height `TranscriptHost`, this view fills the transcript stage's
+/// bounds via `.cached(absolute().inset_0())` and bottom-aligns the composer band with
+/// `justify_end()`. The empty area above the band has no hitbox so clicks and wheels pass through
+/// to the transcript, while the band itself can grow/shrink naturally without 1-frame lag and
+/// replays from cache on transcript-only scroll ticks and scrollbar fades.
 pub(crate) struct ComposerHost {
     chat: WeakEntity<NativeChatView>,
+    drawn_overlay: bool,
+    drawn_glass: bool,
+    drawn_art_active: bool,
+    drawn_maximized: bool,
+    drawn_collapsed: bool,
+    drawn_scale: f32,
+    drawn_text_width: f32,
 }
 
 impl Render for ComposerHost {
@@ -21,16 +36,28 @@ impl Render for ComposerHost {
             Some(chat) => {
                 let chat_weak = self.chat.clone();
                 chat.update(cx, |chat, cx| {
+                    let glass = crate::app::helpers::window_glass_active_in(window);
+                    let art_active = crate::app::helpers::window_art_active();
                     let p = ChatAppearance::current(&chat.snapshot).on_window_glass(
                         crate::app::helpers::window_glass_active_for(chat.main_window),
                     );
                     let maximized = chat.maximized_window.is_some();
+                    let overlay = chat.composer_overlay_active && !maximized;
+                    self.drawn_overlay = overlay;
+                    self.drawn_glass = glass;
+                    self.drawn_art_active = art_active;
+                    self.drawn_maximized = maximized;
+                    self.drawn_collapsed = chat.composer_collapsed();
+                    self.drawn_scale = p.scale;
+                    self.drawn_text_width = chat.held_text_width.unwrap_or(chat.frame_text_width);
+
                     let content = chat.render_composer(&p, window, cx);
                     if maximized {
                         return content;
                     }
                     let inset = chat.current_transcript_inset.get();
                     let animating = chat.composer_animation.is_animating();
+                    let collapsed = chat.composer_animation.shown_collapsed();
                     let outer_bounds = chat.composer_outer_bounds.clone();
                     let expanded_height = chat.composer_expanded_outer_height.clone();
                     let overlay_travel = chat.composer_overlay_travel.clone();
@@ -51,12 +78,24 @@ impl Render for ComposerHost {
                             let next = ((h + inset) * 2.0).round() * 0.5;
                             let next_travel = travel_now.min(next);
                             let prev_travel = overlay_travel.get();
-                            if (prev - next).abs() < 1.0 && (prev_travel - next_travel).abs() < 1.0
-                            {
-                                return;
+                            // When a collapse lands, keep `overlay_travel` and minor (<4px)
+                            // rounding drift fixed so finishing a collapse never busts
+                            // `TranscriptHost` mid-scroll; larger structural changes (e.g. a
+                            // banner appearing while collapsed) still update `expanded_height`.
+                            if prev > 0.0 && collapsed {
+                                if (prev - next).abs() < 4.0 {
+                                    return;
+                                }
+                                expanded_height.set(next);
+                            } else {
+                                if (prev - next).abs() < 1.0
+                                    && (prev_travel - next_travel).abs() < 1.0
+                                {
+                                    return;
+                                }
+                                expanded_height.set(next);
+                                overlay_travel.set(next_travel);
                             }
-                            expanded_height.set(next);
-                            overlay_travel.set(next_travel);
                             let chat_weak = chat_weak.clone();
                             window.defer(cx, move |_, cx| {
                                 let _ = chat_weak.update(cx, |_, cx| cx.notify());
@@ -66,12 +105,67 @@ impl Render for ComposerHost {
                     )
                     .absolute()
                     .inset_0();
-                    div()
+                    let composer_band = div()
                         .relative()
                         .w_full()
                         .flex_shrink_0()
                         .child(measure)
-                        .child(content)
+                        .child(content);
+                    if !overlay {
+                        return composer_band.into_any_element();
+                    }
+                    let s = p.scale;
+                    let bottom_fade = (!glass).then(|| {
+                        div()
+                            .absolute()
+                            .bottom_0()
+                            .left_0()
+                            .right_0()
+                            .h(px(16.0 * s))
+                            .bg(gpui::linear_gradient(
+                                180.0,
+                                gpui::linear_color_stop(p.background.opacity(0.0), 0.0),
+                                gpui::linear_color_stop(p.background, 1.0),
+                            ))
+                            .into_any_element()
+                    });
+                    let composer_backdrop = if glass {
+                        crate::app::helpers::window_art_exact_backdrop(cx)
+                    } else {
+                        None
+                    };
+                    let composer_art_panel = if glass {
+                        chat.art_reading_panel(&p)
+                    } else {
+                        None
+                    };
+                    div()
+                        .size_full()
+                        .flex()
+                        .flex_col()
+                        .justify_end()
+                        .items_stretch()
+                        .child(
+                            div()
+                                .relative()
+                                .w_full()
+                                .h(px(0.0))
+                                .children(bottom_fade)
+                                .child(chat.scroll_bottom_button(cx))
+                                .child(chat.render_jump_down_host()),
+                        )
+                        .child(
+                            div()
+                                .relative()
+                                .w_full()
+                                .flex_shrink_0()
+                                .overflow_hidden()
+                                .occlude()
+                                .when(!glass, |band| band.bg(p.background))
+                                .children(composer_backdrop)
+                                .children(composer_art_panel)
+                                .child(composer_band),
+                        )
                         .into_any_element()
                 })
             }
@@ -81,15 +175,78 @@ impl Render for ComposerHost {
 }
 
 impl NativeChatView {
-    /// The composer's view, created on the first draw and drawn uncached, so every chat render
-    /// draws it too.
-    pub(super) fn render_composer_host(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    /// Returns whether `ComposerHost` needs to re-render this frame based on chat-owned inputs
+    /// (excluding direct notifications on `ComposerHost` or its descendants, which GPUI already
+    /// tracks in `window.dirty_views`).
+    pub(super) fn composer_host_needs_render(
+        &self,
+        animation_only: bool,
+        p: &ChatAppearance,
+        glass: bool,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> bool {
+        let Some(host) = &self.composer_host else {
+            return true;
+        };
+        if window.view_is_pending_render(host.entity_id())
+            || (!animation_only && window.view_was_notified(cx.entity_id()))
+            || self.composer_animation.is_animating()
+            || self.disclosure_motion.borrow().running()
+        {
+            return true;
+        }
+        let maximized = self.maximized_window.is_some();
+        let overlay = self.composer_overlay_active && !maximized;
+        let state = host.read(cx);
+        let text_width = self.held_text_width.unwrap_or(self.frame_text_width);
+        state.drawn_overlay != overlay
+            || state.drawn_glass != glass
+            || state.drawn_art_active != crate::app::helpers::window_art_active()
+            || state.drawn_maximized != maximized
+            || state.drawn_collapsed != self.composer_collapsed()
+            || (state.drawn_scale - p.scale).abs() >= 0.001
+            || (state.drawn_text_width - text_width).abs() >= 0.5
+    }
+
+    /// The composer's view: cached as a full-stage overlay when overlaid over a fixed-height
+    /// `TranscriptHost` (so transcript scroll ticks and scrollbar fades replay it from cache),
+    /// or drawn uncached as a flex sibling in the fallback / maximized paths.
+    pub(super) fn render_composer_host(
+        &mut self,
+        animation_only: bool,
+        p: &ChatAppearance,
+        glass: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let chat = cx.weak_entity();
         let host = self
             .composer_host
-            .get_or_insert_with(|| cx.new(|_| ComposerHost { chat }))
+            .get_or_insert_with(|| {
+                cx.new(|_| ComposerHost {
+                    chat,
+                    drawn_overlay: false,
+                    drawn_glass: false,
+                    drawn_art_active: false,
+                    drawn_maximized: false,
+                    drawn_collapsed: false,
+                    drawn_scale: 0.0,
+                    drawn_text_width: 0.0,
+                })
+            })
             .clone();
-        gpui::AnyView::from(host).into_any_element()
+        let overlay = self.composer_overlay_active && self.maximized_window.is_none();
+        if overlay {
+            if self.composer_host_needs_render(animation_only, p, glass, window, cx) {
+                window.render_view_this_frame(host.entity_id());
+            }
+            gpui::AnyView::from(host)
+                .cached(gpui::StyleRefinement::default().absolute().inset_0())
+                .into_any_element()
+        } else {
+            gpui::AnyView::from(host).into_any_element()
+        }
     }
 
     /// Repaints the composer after a change only the composer shows.

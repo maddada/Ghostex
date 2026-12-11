@@ -135,7 +135,52 @@ pub(super) fn register(cx: &mut App) {
     }
 }
 
+/// Leaf view for the floating ↓ "Scroll to bottom" button so showing or hiding it on scroll start
+/// does not notify `NativeChatView` or invalidate `TranscriptHost`.
+pub(crate) struct JumpDownHost {
+    chat: gpui::WeakEntity<NativeChatView>,
+}
+
+impl JumpDownHost {
+    pub(super) fn new(chat: gpui::WeakEntity<NativeChatView>) -> Self {
+        Self { chat }
+    }
+}
+
+impl gpui::Render for JumpDownHost {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        match self.chat.upgrade() {
+            Some(chat) => chat.update(cx, |chat, cx| {
+                let glass = crate::app::helpers::window_glass_active_in(window);
+                let hosted = glass && crate::app::window::frosted_host::frosted_hosting_active();
+                let p = ChatAppearance::current(&chat.snapshot).on_window_glass(
+                    crate::app::helpers::window_glass_active_for(chat.main_window),
+                );
+                let (jump_down, _) = chat.render_jump_down(&p, hosted, cx);
+                jump_down.unwrap_or_else(|| div().into_any_element())
+            }),
+            None => div().into_any_element(),
+        }
+    }
+}
+
 impl NativeChatView {
+    /// Renders the isolated ↓ jump-down button view.
+    pub(super) fn render_jump_down_host(&self) -> AnyElement {
+        gpui::AnyView::from(self.jump_down_host.clone()).into_any_element()
+    }
+
+    /// Notifies only `JumpDownHost` when `scroll_bottom_drawn` flips in overlay mode without
+    /// active row motion, avoiding a full `NativeChatView` / `TranscriptHost` invalidation right
+    /// as scrolling begins.
+    pub(super) fn notify_scroll_bottom_changed(&self, cx: &mut Context<Self>) {
+        if self.composer_overlay_active && self.row_motion.is_empty() {
+            gpui::App::notify(cx, self.jump_down_host.entity_id());
+        } else {
+            cx.notify();
+        }
+    }
+
     /// Keep a focused question form field at its screen position while transcript rows stream.
     /// The form inputs are the text fields inside the transcript; the session note and docked
     /// question fields live beside the composer and do not move with this list.
@@ -339,23 +384,27 @@ impl NativeChatView {
     }
 
     /// Paints nothing; placed after the list so its prepaint reads the layout this frame just made,
-    /// and redraws the chat when the pill drawn before that layout no longer matches it. That
-    /// layout measured the rows replaced since the one before, so the height they were missing is
-    /// let go here (`SplicedHeight`).
+    /// and redraws the jump-down button (or chat when needed) when the state drawn before that
+    /// layout no longer matches it. That layout measured the rows replaced since the one before,
+    /// so the height they were missing is let go here (`SplicedHeight`).
     pub(super) fn scroll_bottom_sync(&self, cx: &Context<Self>) -> AnyElement {
         let list = self.list.clone();
         let spliced = self.spliced_height.clone();
         let drawn = self.scroll_bottom_drawn.clone();
         let at_top = self.transcript_at_top.clone();
         let app = self.config.app.clone();
-        let chat = cx.entity_id();
+        let notify_target = if self.composer_overlay_active && self.row_motion.is_empty() {
+            self.jump_down_host.entity_id()
+        } else {
+            cx.entity_id()
+        };
         let scale = ChatAppearance::current(&self.snapshot).scale;
         gpui::canvas(
             move |_, _, cx| {
                 spliced.laid_out();
                 let left = transcript_left_bottom(&list, &spliced, scale);
                 if drawn.replace(left) != left {
-                    cx.notify(chat);
+                    cx.notify(notify_target);
                 }
                 let top = list.logical_scroll_top();
                 let now_top = top.item_ix == 0 && top.offset_in_item <= px(0.0);

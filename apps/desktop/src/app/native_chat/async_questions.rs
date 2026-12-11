@@ -35,9 +35,11 @@ impl NativeChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        let key = self.snapshot["asyncQuestions"]["question"]["key"]
+            .as_str()?
+            .to_owned();
         let state = self.snapshot["asyncQuestions"].clone();
         let question = &state["question"];
-        let key = question["key"].as_str()?.to_owned();
         let s = p.scale;
         let collapsed = state["collapsed"] == true;
         let count = state["count"].as_u64().unwrap_or(1);

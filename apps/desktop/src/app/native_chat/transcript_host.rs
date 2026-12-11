@@ -129,6 +129,7 @@ impl NativeChatView {
     /// the transcript's bottom padding changed.
     pub(super) fn render_transcript_host(
         &mut self,
+        animation_only: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -143,7 +144,7 @@ impl NativeChatView {
             })
             .clone();
         let bottom_pad = self.transcript_bottom_pad();
-        if !indicator_animation::take_animation_only_render(cx.entity_id())
+        if !animation_only
             && (window.view_was_notified(cx.entity_id())
                 || (host.read(cx).drawn_inset - bottom_pad).abs() >= 0.5)
         {
