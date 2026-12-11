@@ -22,6 +22,8 @@ pub(crate) mod gx_chat;
 pub(crate) mod gx_store;
 pub(crate) mod helpers;
 pub(crate) mod hotkeys;
+/// The link menu's stand-in (the desktop's `link_menu.rs`).
+pub(crate) mod link_menu;
 pub(crate) mod model;
 pub(crate) mod native_beads;
 pub(crate) mod native_changes;

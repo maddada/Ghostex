@@ -3,6 +3,7 @@
 //!
 //! CDXC:ProjectBoard 2026-11-13 DECISION: User (settled in the Beads view fixes plan): bd keeps no attachments, so the view offers links, not files. A computer whose Ghostex predates link editing (no `links` capability) shows its links read-only with an update hint, so a save never fails there.
 
+use crate::app::link_menu::LinkMenuExt as _;
 use ghostex_gx_protocol::beads_view::capability;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -225,6 +226,7 @@ impl BeadsView {
                 chip = chip
                     .cursor_pointer()
                     .hover(|this| this.text_color(p.foreground))
+                    .link_menu(Some(open.clone()))
                     .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&open)));
             }
             if editable {

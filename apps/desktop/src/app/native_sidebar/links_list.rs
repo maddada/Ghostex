@@ -25,6 +25,7 @@
 //! CDXC:SessionLinks 2026-12-03 DECISION:
 //! User picked from the PR actions page (Q5910 "Buttons on the row", Q5911 "Merge button plus menu", Q5912 "In the menu"): an open PR whose checks fail shows Fix, one whose branch conflicts shows Resolve, both always on the row; a PR ready to go in shows Merge on the row (a draft shows Ready); the hovered row's ⋯ opens a menu with Watch this PR (ticked while watched), Merge or Ready for review, and Close PR. A watched PR shows a small eye after its number. Merge and Close ask for a second click, the way × does. Fix and Resolve put a task in the chat box (gx_store/session_links.rs) and close the list.
 
+use crate::app::link_menu::LinkMenuExt as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Bounds, Context, FontWeight, InteractiveElement as _, IntoElement,
@@ -970,6 +971,7 @@ impl SessionLinksList {
                 link.key
             )))
             .on_prepaint(move |bounds, _, _| row_bounds_writer.set(bounds))
+            .link_menu(link.url.clone())
             .tooltip_show_delay(self.tooltip_delay)
             // The row's card, under the buttons' and the icon's own tooltips, which win where the
             // pointer is on them.

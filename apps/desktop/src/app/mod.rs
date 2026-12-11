@@ -22,6 +22,7 @@ pub(crate) mod gbot_settings_modal_lifecycle;
 pub(crate) mod gbot_team_modal_lifecycle;
 pub(crate) mod helpers;
 pub(crate) mod hotkeys;
+pub(crate) mod link_menu;
 pub(crate) mod model;
 pub(crate) mod remote_browser;
 /// Remote screen on every computer: the shared-screen bar, the ask-once prompt, Open screen.

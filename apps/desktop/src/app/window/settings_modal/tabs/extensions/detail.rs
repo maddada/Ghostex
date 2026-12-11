@@ -1275,6 +1275,7 @@ fn markdown_group(p: &SettingsPalette, content: AnyElement) -> AnyElement {
 /// `SessionChatMarkdown` of a README or changelog, on GPUI-Kit's Markdown `TextView`.
 fn markdown_view(p: &SettingsPalette, id: SharedString, markdown: String) -> AnyElement {
     TextView::markdown(id, markdown)
+        .on_link_secondary_click(crate::app::link_menu::text_view_link_menu())
         .w_full()
         .min_w_0()
         .selectable(true)

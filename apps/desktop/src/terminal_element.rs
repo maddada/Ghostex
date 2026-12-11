@@ -558,7 +558,10 @@ impl TerminalLayout {
     }
 }
 
-pub type TerminalContextMenuHandler = Box<dyn Fn(Point<Pixels>, bool, &mut Window, &mut App)>;
+/// The right press's position, whether text is selected, and the link under the pointer (resolved
+/// against the shell's folder, as Cmd+click opens it), for the host's Copy/Paste menu.
+pub type TerminalContextMenuHandler =
+    Box<dyn Fn(Point<Pixels>, bool, Option<String>, &mut Window, &mut App)>;
 
 /// Called after this view writes the clipboard for the user (copy on select,
 /// Cmd+C, OSC 52). The element stays host-agnostic: the app installs the copy
@@ -2288,7 +2291,10 @@ impl TerminalView {
         hitbox and focus node; no overlay or hit-test rerouting is involved.
         */
         if event.button == MouseButton::Right {
-            (self.context_menu_handler)(event.position, self.selection.is_some(), window, cx);
+            let link = self
+                .resolve_link_at(self.grid_cell(event.position, origin))
+                .map(|link| resolve_relative_link_target(&link.url, self.pwd.as_deref()));
+            (self.context_menu_handler)(event.position, self.selection.is_some(), link, window, cx);
             cx.stop_propagation();
             return;
         }

@@ -3,6 +3,7 @@
 //! (`editable: true`) opens in the sidebar's inline field on a click, and gxserver applies what the
 //! user writes and tells the extension (actions.rs).
 
+use crate::app::link_menu::LinkMenuExt as _;
 use ghostex_gx_core::extension_panel::{ExtensionBlockView, TextLineKind, TextSpan};
 use ghostex_gx_protocol::extension_panel::PanelBlockBody;
 use gpui::prelude::FluentBuilder;
@@ -171,6 +172,7 @@ fn render_span(
             text.id(SharedString::from(id))
                 .underline()
                 .cursor_pointer()
+                .link_menu(Some(url.clone()))
                 .on_click(cx.listener(move |_, _, _, cx| {
                     cx.stop_propagation();
                     cx.open_url(&url);

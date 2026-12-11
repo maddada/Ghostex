@@ -99,12 +99,13 @@ pub(crate) fn table_preview_content(
         .min_w_0()
         .max_w(gpui::relative(1.0))
         .on_link_click(move |href, event, _, cx| {
-            // Only a primary click opens a link; the preview has no link menu.
+            // Only a primary click opens a link; a right press opens the link menu below.
             if !event.standard_click() {
                 return;
             }
             open_link(href, event.modifiers().shift, cx);
         })
+        .on_link_secondary_click(crate::app::link_menu::text_view_link_menu())
         .selectable(true)
         .style(style)
         .text_size(px(14.0 * s))

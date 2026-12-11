@@ -508,9 +508,13 @@ view from the strip.
   delete it. Delete asks first and names the projects and links still using the
   profile; their pages move to Default and the profile's cookies, sign-ins and
   history are removed. Default can't be deleted.
-  Right-click a link or image in a page to open it in a new tab, save it
-  (Save link as / Save image as ask where to save), copy its address, or copy
-  the image itself; any page download also asks where to save.
+  Right-click a link or image in a page to open it in a new tab, open the link
+  in your default browser, save it (Save link as / Save image as ask where to
+  save), copy its address, or copy the image itself; any page download also
+  asks where to save. Right-clicking a web or email link anywhere else (the
+  terminal, Markdown in Files, the sidebar, Issues, Settings) also offers
+  **Open link in default browser** and **Copy link address**; on the phone,
+  touch and hold a link in a page.
   To see how a site looks on a phone or tablet, open the Browser toolbar's ⋯
   menu, choose **Page Size** (checked while a phone or tablet size is on) and
   pick a size (iPhone 15 / 16, iPhone 15 / 16 Pro Max,

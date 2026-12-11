@@ -802,8 +802,15 @@ impl GhostexGpuiApp {
                 model,
                 event_rx,
                 font,
-                Box::new(move |position, can_copy, window, cx| {
-                    let mut menu = crate::app::context_menu::GpuiContextMenu::new()
+                Box::new(move |position, can_copy, link, window, cx| {
+                    // A link under the pointer leads the menu (app/link_menu.rs).
+                    let mut menu = crate::app::context_menu::GpuiContextMenu::new();
+                    if let Some(link) = link
+                        .filter(|link| crate::app::link_menu::link_opens_in_default_browser(link))
+                    {
+                        menu = crate::app::link_menu::with_link_rows(menu, &link).separator();
+                    }
+                    let mut menu = menu
                         .menu_with_disabled(
                             "Copy",
                             !can_copy,

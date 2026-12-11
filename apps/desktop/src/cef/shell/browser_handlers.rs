@@ -145,10 +145,10 @@ fn insert_browser_page_context_menu_items(
                 "Open link in new tab",
             )));
         }
-        if crate::app::helpers::gpui_link_is_web_or_email(&link_url) {
+        if crate::app::link_menu::link_opens_in_default_browser(&link_url) {
             items.push(Some((
                 CEF_CONTEXT_MENU_OPEN_LINK_DEFAULT_BROWSER_COMMAND_ID,
-                "Open link in default browser",
+                crate::app::link_menu::OPEN_LINK_IN_DEFAULT_BROWSER,
             )));
         }
         items.push(Some((
@@ -197,18 +197,6 @@ fn insert_browser_page_context_menu_items(
     if had_default_items {
         model.insert_separator_at(items.len());
     }
-}
-
-/// Hands a right-clicked web or email link to the system's default browser or mail app.
-///
-/// CDXC:ContextMenus 2026-12-12 DECISION:
-/// User, passing on a Discord request ("i'm missing the open in external browser option here"): every page's link menu gets "Open link in default browser" right after "Open link in new tab", for http(s) and mailto links only, so a Live page, the Browser, an extension page or the Files embed can send a link out of Ghostex.
-fn open_context_menu_link_in_default_browser(url: &str) -> bool {
-    if crate::app::helpers::gpui_terminal_link_is_web_url(url) {
-        return crate::app::helpers::gpui_open_external_http_url(url).is_ok();
-    }
-    crate::app::helpers::gpui_link_is_web_or_email(url)
-        && crate::app::helpers::gpui_spawn_os_open(std::ffi::OsStr::new(url.trim())).is_ok()
 }
 
 fn start_browser_download(browser: Option<&mut cef::Browser>, url: &str) -> c_int {
@@ -513,7 +501,7 @@ fn run_browser_context_menu_command(
         CEF_CONTEXT_MENU_OPEN_LINK_DEFAULT_BROWSER_COMMAND_ID => target
             .link_url
             .as_deref()
-            .is_some_and(open_context_menu_link_in_default_browser),
+            .is_some_and(crate::app::link_menu::open_link_in_default_browser),
         CEF_CONTEXT_MENU_SAVE_LINK_AS_COMMAND_ID => target
             .link_url
             .as_deref()

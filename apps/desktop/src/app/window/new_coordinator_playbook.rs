@@ -265,6 +265,7 @@ pub(crate) fn playbook_view_body(
                 text.clone(),
             )
             .parse_synchronously(true)
+            .on_link_secondary_click(crate::app::link_menu::text_view_link_menu())
             .selectable(true)
             .w_full()
             .min_w_0()

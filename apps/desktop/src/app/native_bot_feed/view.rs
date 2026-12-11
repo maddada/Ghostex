@@ -1155,6 +1155,9 @@ impl NativeBotFeedView {
                                             let _ = gpui_open_external_http_url(href);
                                         }
                                     })
+                                    .on_link_secondary_click(
+                                        crate::app::link_menu::text_view_link_menu(),
+                                    )
                                     .selectable(true)
                                     .style(self.style.markdown.clone())
                                     .text_size(px(14.0))

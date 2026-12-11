@@ -10,6 +10,7 @@
 //! shows, glyphs, tones and words), apps/desktop/src/app/gx_store/session_links.rs (what a click
 //! sends), apps/mobile/app/src/chat/native/sessionLinks.ts (the phone's copy of the row rule).
 
+use crate::app::link_menu::LinkMenuExt as _;
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, Hsla, InteractiveElement, IntoElement, MouseButton, ParentElement,
@@ -497,6 +498,7 @@ impl GhostexGpuiApp {
                 .id(format!("native-session-link-{index}-{session_id}"))
                 .role(gpui::Role::Link)
                 .aria_label(link.summary())
+                .link_menu(link.url.clone())
                 .when_some(click, |chip, click| {
                     chip.cursor_pointer()
                         .hover(move |style| {
