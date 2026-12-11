@@ -262,14 +262,15 @@ impl ComponentStore {
         platform: &str,
     ) -> Result<InstalledComponent, String> {
         let (installed, path) = self.installed_at(name, version, platform)?;
-        let size_bytes = if installed { directory_size(&path)? } else { 0 };
+        // No caller reads `size_bytes`; walking unpacked trees (thousands of files in code-server
+        // or the CEF framework) on every availability check and spawn added avoidable cold-launch I/O.
         Ok(InstalledComponent {
             installed,
             name: name.to_string(),
             version: version.to_string(),
             platform: platform.to_string(),
             path,
-            size_bytes,
+            size_bytes: 0,
         })
     }
 
