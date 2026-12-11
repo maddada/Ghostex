@@ -1608,6 +1608,18 @@ fn focus_key(core: &Core, machine: &MachineId, merging: bool) -> FocusKey {
             || owner == machine
             || (machine.is_local() && crate::cloud_boxes::is_cloud_box_machine(owner))
     };
+    if let Some(pending) = core
+        .pending_focus()
+        .filter(|pending| drawn_here(&pending.machine) && core.presentation().session(pending).is_some())
+    {
+        let project = pending.project_key();
+        return FocusKey {
+            active_group_id: Some(project.to_sidebar_group_id()),
+            active_project_id: (pending.machine == *machine).then(|| pending.project_id.clone()),
+            focused_session_id: Some(pending.session_id.clone()),
+            visible_session_ids: vec![pending.session_id.clone()],
+        };
+    }
     let home_project = |owner: &MachineId| -> Option<String> {
         core.cloud_boxes()
             .of_machine(owner)

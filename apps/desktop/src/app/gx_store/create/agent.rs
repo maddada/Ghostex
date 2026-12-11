@@ -27,6 +27,7 @@ use crate::app::gx_store::unified_new_session::{PendingDraftMove, with_moved_dra
 use std::sync::Arc;
 use std::time::Duration;
 
+use ghostex_gx_core::protocol::SessionKind;
 use ghostex_gx_core::{
     ProjectKey, SessionKey, TitleGenerationSettings, agent_session_default_title, created_session,
     default_agent_id_for_icon, first_prompt_title_runtime_settings, is_agentbox_run_location,
@@ -285,6 +286,35 @@ impl GhostexGpuiApp {
             );
             return;
         }
+        let pending = {
+            let resolved_group = group_id
+                .map(str::to_string)
+                .or_else(|| self.gx_store_new_session_default_group_id());
+            let target_project = resolved_group
+                .as_deref()
+                .and_then(ProjectKey::parse_sidebar_group_id)
+                .or_else(|| self.gx_store_active_local_project_id().map(ProjectKey::local));
+            target_project.and_then(|project| {
+                let title_name = if project.machine.is_local() {
+                    self.gx_store_bot_name(&project.project_id, &agent.agent_id)
+                        .unwrap_or_else(|| agent.name.clone())
+                } else {
+                    agent.name.clone()
+                };
+                let title = agent_session_default_title(Some(&title_name));
+                self.gx_store_stage_pending_session(
+                    &project,
+                    SessionKind::Agent,
+                    &title,
+                    true,
+                    Some(agent.agent_id.as_str()),
+                    agent.icon.as_deref(),
+                    Some(agent.name.as_str()),
+                    true,
+                    cx,
+                )
+            })
+        };
         let params = json!({ "agentIds": [hook_agent_id] });
         let status = self.gx_store_hook_call(remote, "/api/readAgentHookStatus", params, None, cx);
         let agent_id = agent_id.to_string();
@@ -295,6 +325,7 @@ impl GhostexGpuiApp {
             let answer = status.await;
             let _ = this.update(cx, |this, cx| {
                 let HookAnswer::Status(status) = answer else {
+                    this.gx_store_cancel_pending_session(pending.as_ref(), cx);
                     this.cancel_agent_launch_placeholder_for_group(group_id.as_deref(), cx);
                     this.gx_store_create_toast(
                         "warning",
@@ -339,16 +370,19 @@ impl GhostexGpuiApp {
                         None | Some("installed" | "cliMissing" | "notRequired")
                     )
                 {
-                    this.gx_store_launch_agent_from_sidebar(
+                    this.gx_store_create_agent_session_with_pending(
                         &agent_id,
                         group_id.as_deref(),
                         account_id.as_deref(),
                         None,
                         first_input_draft.as_deref(),
+                        pending,
                         cx,
-                    );
+                    )
+                    .detach();
                     return;
                 }
+                this.gx_store_cancel_pending_session(pending.as_ref(), cx);
                 this.cancel_agent_launch_placeholder_for_group(group_id.as_deref(), cx);
                 this.gx_store.create.counters.hook_dialogs += 1;
                 let mut open = json!({
@@ -561,6 +595,28 @@ impl GhostexGpuiApp {
         first_input_draft: Option<&str>,
         cx: &mut gpui::Context<Self>,
     ) -> gpui::Task<Result<(), String>> {
+        self.gx_store_create_agent_session_with_pending(
+            agent_id,
+            group_id,
+            account_id,
+            run_location,
+            first_input_draft,
+            None,
+            cx,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn gx_store_create_agent_session_with_pending(
+        &mut self,
+        agent_id: &str,
+        group_id: Option<&str>,
+        account_id: Option<&str>,
+        run_location: Option<&str>,
+        first_input_draft: Option<&str>,
+        pending: Option<SessionKey>,
+        cx: &mut gpui::Context<Self>,
+    ) -> gpui::Task<Result<(), String>> {
         let group_id = group_id
             .map(str::to_string)
             .or_else(|| self.gx_store_new_session_default_group_id());
@@ -577,6 +633,7 @@ impl GhostexGpuiApp {
                 account_id,
                 run_location,
                 draft_move,
+                pending,
                 cx,
             );
             return gpui::Task::ready(Ok(()));
@@ -592,10 +649,12 @@ impl GhostexGpuiApp {
         if let Some(project_id) = project_id.as_deref()
             && !self.gx_store_ensure_local_project_path_available(project_id, cx)
         {
+            self.gx_store_cancel_pending_session(pending.as_ref(), cx);
             return gpui::Task::ready(Ok(()));
         }
         let normalized = agent_id.trim().to_string();
         if cfg!(target_os = "windows") {
+            self.gx_store_cancel_pending_session(pending.as_ref(), cx);
             let Some(project_id) = project_id.filter(|_| !normalized.is_empty()) else {
                 self.gx_store_create_toast("warning", "Agent unavailable", None, cx);
                 return gpui::Task::ready(Ok(()));
@@ -617,9 +676,11 @@ impl GhostexGpuiApp {
         let (Some(project_id), Some(agent)) =
             (project_id, resolve_sidebar_agent(hud.as_deref(), agent_id))
         else {
+            self.gx_store_cancel_pending_session(pending.as_ref(), cx);
             return gpui::Task::ready(Ok(()));
         };
         if agent.launch_command().is_none() {
+            self.gx_store_cancel_pending_session(pending.as_ref(), cx);
             return gpui::Task::ready(Ok(()));
         }
         let title_settings = first_prompt_title_runtime_settings(
@@ -634,6 +695,19 @@ impl GhostexGpuiApp {
             .gx_store_bot_name(&project_id, &agent.agent_id)
             .unwrap_or_else(|| agent.name.clone());
         let title = agent_session_default_title(Some(&title_name));
+        let pending = pending.or_else(|| {
+            self.gx_store_stage_pending_session(
+                &ProjectKey::local(&project_id),
+                SessionKind::Agent,
+                &title,
+                true,
+                Some(agent.agent_id.as_str()),
+                agent.icon.as_deref(),
+                Some(agent.name.as_str()),
+                true,
+                cx,
+            )
+        });
         let mut params = with_moved_draft_text(
             replacing_empty_sessions(with_run_location(
                 local_agent_launch_params(&agent, &project_id, title_settings, account_id, &title),
@@ -666,22 +740,25 @@ impl GhostexGpuiApp {
                     let Some((created_project, session_id)) =
                         created_session(&response, Some(&project_id))
                     else {
+                        this.gx_store_cancel_pending_session(pending.as_ref(), cx);
                         return;
                     };
                     let created_project_id = created_project.as_deref().unwrap_or(&project_id);
+                    let real_session = SessionKey::local(created_project_id, session_id.as_str());
                     if this.discard_created_session_if_placeholder_closed_by_user(
                         None,
                         created_project_id,
                         &session_id,
                         cx,
                     ) {
+                        this.gx_store_cancel_pending_session(pending.as_ref(), cx);
+                        return;
+                    }
+                    if this.gx_store_finish_pending_create(pending.as_ref(), &real_session, cx) {
                         return;
                     }
                     if track_untouched {
-                        this.gx_store_track_untouched_draft(SessionKey::local(
-                            created_project_id,
-                            session_id.as_str(),
-                        ));
+                        this.gx_store_track_untouched_draft(real_session);
                     }
                     this.gx_store_focus_created_session(
                         created_project_id,
@@ -693,6 +770,7 @@ impl GhostexGpuiApp {
                     this.gx_store_finish_draft_move(draft_move, cx);
                 }
                 Err(error) => {
+                    this.gx_store_cancel_pending_session(pending.as_ref(), cx);
                     this.cancel_agent_launch_placeholder_for_group(install_group_id.as_deref(), cx);
                     if error.code.as_deref() == Some("projectPathUnavailable") {
                         this.gx_store_answer_project_path_unavailable(&project_id, cx);
@@ -715,6 +793,7 @@ impl GhostexGpuiApp {
 
     /// The remote half of `createAgentSession`: the machine resolves the command, a Chat-first agent
     /// opens its chat through the native attach, a terminal agent starts its provider.
+    #[allow(clippy::too_many_arguments)]
     fn gx_store_create_remote_agent_session(
         &mut self,
         agent_id: &str,
@@ -722,14 +801,17 @@ impl GhostexGpuiApp {
         account_id: Option<&str>,
         run_location: Option<&str>,
         draft_move: Option<PendingDraftMove>,
+        pending: Option<SessionKey>,
         cx: &mut gpui::Context<Self>,
     ) {
         let Some(machine_id) = project.machine.remote_id().map(str::to_string) else {
+            self.gx_store_cancel_pending_session(pending.as_ref(), cx);
             return;
         };
         let remote_group_id = project.to_sidebar_group_id();
         let normalized = agent_id.trim().to_string();
         if normalized.is_empty() {
+            self.gx_store_cancel_pending_session(pending.as_ref(), cx);
             self.cancel_agent_launch_placeholder_for_group(Some(&remote_group_id), cx);
             self.gx_store_create_toast(
                 "warning",
@@ -740,9 +822,12 @@ impl GhostexGpuiApp {
             return;
         }
         let hud = self.gx_store_launch_hud();
-        let agent_name = resolve_sidebar_agent(hud.as_deref(), &normalized)
-            .map(|agent| agent.name)
+        let resolved_agent = resolve_sidebar_agent(hud.as_deref(), &normalized);
+        let agent_name = resolved_agent
+            .as_ref()
+            .map(|agent| agent.name.clone())
             .unwrap_or_else(|| normalized.clone());
+        let agent_icon = resolved_agent.as_ref().and_then(|agent| agent.icon.clone());
         let launch_agent_id = remote_launch_agent_id(hud.as_deref(), &normalized);
         // A custom agent of this computer that names no built-in agent (by Works like or by its
         // command) has no command on the other computer: say so instead of sending an id it
@@ -750,6 +835,7 @@ impl GhostexGpuiApp {
         if launch_agent_id.starts_with("custom-")
             && resolve_sidebar_agent(hud.as_deref(), &launch_agent_id).is_some()
         {
+            self.gx_store_cancel_pending_session(pending.as_ref(), cx);
             self.cancel_agent_launch_placeholder_for_group(Some(&remote_group_id), cx);
             self.gx_store_create_toast(
                 "warning",
@@ -762,6 +848,19 @@ impl GhostexGpuiApp {
             return;
         }
         let title = agent_session_default_title(Some(&agent_name));
+        let pending = pending.or_else(|| {
+            self.gx_store_stage_pending_session(
+                &project,
+                SessionKind::Agent,
+                &title,
+                true,
+                Some(launch_agent_id.as_str()),
+                agent_icon.as_deref(),
+                Some(agent_name.as_str()),
+                true,
+                cx,
+            )
+        });
         let title_settings = first_prompt_title_runtime_settings(
             &self.gx_store_title_generation_settings(),
             hud.as_deref(),
@@ -802,6 +901,7 @@ impl GhostexGpuiApp {
                 let response = match result {
                     Ok(response) => response,
                     Err(error) => {
+                        this.gx_store_cancel_pending_session(pending.as_ref(), cx);
                         this.cancel_agent_launch_placeholder_for_group(Some(&remote_group_id), cx);
                         this.gx_store_create_toast(
                             "warning",
@@ -818,16 +918,26 @@ impl GhostexGpuiApp {
                 let Some((created_project, session_id)) =
                     created_session(&response, Some(&project.project_id))
                 else {
+                    this.gx_store_cancel_pending_session(pending.as_ref(), cx);
                     this.cancel_agent_launch_placeholder_for_group(Some(&remote_group_id), cx);
                     return;
                 };
                 let created_project = created_project.unwrap_or(project.project_id.clone());
+                let session = SessionKey::remote(
+                    machine_id.as_str(),
+                    created_project.clone(),
+                    session_id.clone(),
+                );
                 if this.discard_created_session_if_placeholder_closed_by_user(
                     Some(machine_id.as_str()),
                     created_project.as_str(),
                     session_id.as_str(),
                     cx,
                 ) {
+                    this.gx_store_cancel_pending_session(pending.as_ref(), cx);
+                    return;
+                }
+                if this.gx_store_finish_pending_create(pending.as_ref(), &session, cx) {
                     return;
                 }
                 if chat {
@@ -840,11 +950,6 @@ impl GhostexGpuiApp {
                 }
                 // `setRemotePresentationSessionFocus` put the session on screen through the tab
                 // reconcile; the native open is that same attach, with the view kept.
-                let session = SessionKey::remote(
-                    machine_id.as_str(),
-                    created_project.clone(),
-                    session_id.clone(),
-                );
                 if track_untouched {
                     this.gx_store_track_untouched_draft(session.clone());
                 }

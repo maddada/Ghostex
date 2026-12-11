@@ -602,12 +602,16 @@ impl GhostexGpuiApp {
                     if mode == "focus" { app.close_sidebar_extension_view(window, cx); }
                     app.dispatch_native_sidebar_ui(json!({"type": "selectSession", "sessionId": session_id, "mode": mode}), cx);
                     if mode == "focus" {
-                        let _ = app.react_to_native_sidebar_session_click(&session_id, cx);
-                        app.reveal_floating_sessions(cx);
-                        // Option-click (Alt on Windows and Linux) opens it in its own window too
-                        // (app/session_popup/).
-                        if modifiers.alt {
-                            app.open_session_popup_for_row(&session_id, cx);
+                        let is_pending = ghostex_gx_core::SessionKey::parse_sidebar_session_id(&session_id)
+                            .is_some_and(|key| ghostex_gx_core::is_pending_session_id(&key.session_id));
+                        if !is_pending {
+                            let _ = app.react_to_native_sidebar_session_click(&session_id, cx);
+                            app.reveal_floating_sessions(cx);
+                            // Option-click (Alt on Windows and Linux) opens it in its own window too
+                            // (app/session_popup/).
+                            if modifiers.alt {
+                                app.open_session_popup_for_row(&session_id, cx);
+                            }
                         }
                     }
                 }))

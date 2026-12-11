@@ -142,6 +142,23 @@ pub(super) fn settle_overlays_after_snapshot(
         }
     }
 
+    let finished_pending: Vec<(String, String)> = entry
+        .overlays
+        .pending_sessions
+        .iter()
+        .filter(|(project_id, session_id, _)| {
+            loaded.server_session(project_id, session_id).is_some()
+        })
+        .map(|(project_id, session_id, _)| (project_id.to_string(), session_id.to_string()))
+        .collect();
+    for (project_id, session_id) in finished_pending {
+        entry
+            .overlays
+            .pending_sessions
+            .remove(&project_id, &session_id);
+        summary.note_session_changed(session_key(&project_id, &session_id));
+    }
+
     let finished_projects: Vec<String> = entry
         .overlays
         .hidden_projects

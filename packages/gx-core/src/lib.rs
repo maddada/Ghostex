@@ -121,7 +121,10 @@ pub use crate::notification_feeds::{
     merged_notification_feed_jump_target, merged_notification_feed_message,
     notification_feed_item_machine, MachineNotificationFeed, NotificationFeedTab,
 };
-pub use crate::overlay::{SessionPatch, RENAME_PATCH_TTL_MS};
+pub use crate::overlay::{
+    build_pending_presentation_session, is_pending_session_id, PendingSession, SessionPatch,
+    PENDING_SESSION_ID_PREFIX, RENAME_PATCH_TTL_MS,
+};
 pub use crate::presentation_store::{
     json_stringify, snapshot_storage_json, LoadedPresentation, MachinePresentation,
     PresentationState, PresentationStore, SideState, SideStateUpdate, SnapshotOrigin,

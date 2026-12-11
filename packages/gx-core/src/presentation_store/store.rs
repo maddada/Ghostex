@@ -12,7 +12,7 @@ use serde_json::Value;
 use super::loaded::LoadedPresentation;
 use crate::connection::ConnectionState;
 use crate::keys::MachineId;
-use crate::overlay::{Overlays, SessionPatch};
+use crate::overlay::{Overlays, PendingSession, SessionPatch};
 
 /// The side-state documents of one machine. `None` means the daemon never published that
 /// document (an older daemon), which is different from an empty document.
@@ -127,6 +127,19 @@ impl MachinePresentation {
         self.overlays.is_session_hidden(project_id, session_id)
     }
 
+    pub fn is_pending_session(&self, project_id: &str, session_id: &str) -> bool {
+        self.overlays
+            .pending_sessions
+            .contains(project_id, session_id)
+    }
+
+    pub(crate) fn pending_project_sessions(
+        &self,
+        project_id: &str,
+    ) -> Option<&BTreeMap<String, PendingSession>> {
+        self.overlays.pending_sessions.project(project_id)
+    }
+
     pub fn is_project_hidden(&self, project_id: &str) -> bool {
         self.overlays.hidden_projects.contains(project_id)
     }
@@ -142,8 +155,9 @@ impl MachinePresentation {
         &self.connection
     }
 
-    /// The session as the UI should see it: the daemon row with the local patch applied, or
-    /// `None` when it does not exist or is hidden locally.
+    /// The session as the UI should see it: the daemon row with the local patch applied, an
+    /// optimistically staged pending row while the daemon catches up, or `None` when it does not
+    /// exist or is hidden locally.
     pub fn effective_session(
         &self,
         project_id: &str,
@@ -152,15 +166,23 @@ impl MachinePresentation {
         if self.overlays.is_session_hidden(project_id, session_id) {
             return None;
         }
-        let server = self.loaded()?.server_session(project_id, session_id)?;
-        Some(
-            // A stored patch is always pending: one the daemon caught up with, or moved past, is
-            // dropped the moment that row arrives.
-            match self.overlays.session_patches.get(project_id, session_id) {
-                Some(stored) => Cow::Owned(stored.patch.apply_to(server)),
-                None => Cow::Borrowed(server),
-            },
-        )
+        if let Some(server) = self
+            .loaded()
+            .and_then(|loaded| loaded.server_session(project_id, session_id))
+        {
+            return Some(
+                // A stored patch is always pending: one the daemon caught up with, or moved past, is
+                // dropped the moment that row arrives.
+                match self.overlays.session_patches.get(project_id, session_id) {
+                    Some(stored) => Cow::Owned(stored.patch.apply_to(server)),
+                    None => Cow::Borrowed(server),
+                },
+            );
+        }
+        self.overlays
+            .pending_sessions
+            .get(project_id, session_id)
+            .map(|pending| Cow::Borrowed(&pending.session))
     }
 }
 

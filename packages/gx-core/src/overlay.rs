@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use ghostex_gx_protocol::{LifecycleState, PresentationSession, SessionActivity};
+use ghostex_gx_protocol::{LifecycleState, PresentationSession, SessionActivity, SessionKind};
 use serde::{Deserialize, Serialize};
 
 /// How long a renamed session shows its new name before the daemon has to have published it.
@@ -343,11 +343,102 @@ impl<T> ProjectSessionMap<T> {
     }
 }
 
+/// Prefix for synthetic session ids staged optimistically before gxserver assigns a real id.
+pub const PENDING_SESSION_ID_PREFIX: &str = "__gx_pending_session_";
+
+/// Whether `session_id` is a locally staged optimistic session id that gxserver has not confirmed yet.
+pub fn is_pending_session_id(session_id: &str) -> bool {
+    session_id.starts_with(PENDING_SESSION_ID_PREFIX)
+}
+
+/// An optimistically created session kept in the sidebar until gxserver confirms it or the create fails.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PendingSession {
+    pub session: PresentationSession,
+    pub expires_at_ms: u64,
+}
+
+fn format_utc_iso_ms(ms: u64) -> String {
+    let total_secs = ms / 1000;
+    let millis = ms % 1000;
+    let days = (total_secs / 86_400) as i64;
+    let secs_of_day = total_secs % 86_400;
+    let hour = secs_of_day / 3600;
+    let minute = (secs_of_day % 3600) / 60;
+    let second = secs_of_day % 60;
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = y + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{millis:03}Z")
+}
+
+/// Builds a minimal [`PresentationSession`] for an optimistic sidebar row before gxserver answers.
+#[allow(clippy::too_many_arguments)]
+pub fn build_pending_presentation_session(
+    project_id: &str,
+    session_id: &str,
+    kind: SessionKind,
+    title: &str,
+    is_draft: bool,
+    agent_id: Option<&str>,
+    agent_icon: Option<&str>,
+    agent_name: Option<&str>,
+    created_at_ms: u64,
+) -> PresentationSession {
+    let created_at_iso = format_utc_iso_ms(created_at_ms);
+    let kind_str = match kind {
+        SessionKind::Agent => "agent",
+        SessionKind::Terminal => "terminal",
+        SessionKind::Other(ref other) => other.as_str(),
+    };
+    let sort_key = format!("000000000000:0:2:{created_at_iso}:{session_id}");
+    let mut row = serde_json::json!({
+        "projectId": project_id,
+        "sessionId": session_id,
+        "groupId": format!("{project_id}:active"),
+        "kind": kind_str,
+        "surface": "workspace",
+        "sortKey": sort_key,
+        "visibleInSidebarByDefault": true,
+        "createdAt": created_at_iso,
+        "updatedAt": created_at_iso,
+        "lastActiveAt": created_at_iso,
+        "meaningfulActivityAt": created_at_iso,
+        "lifecycleState": "running",
+        "activity": "idle",
+        "title": title,
+        "primaryTitle": title,
+        "displayTitle": title,
+        "titleSource": "placeholder",
+        "isTemporaryTitle": true,
+    });
+    if is_draft {
+        row["isDraft"] = serde_json::Value::Bool(true);
+    }
+    if let Some(agent_id) = agent_id.filter(|v| !v.trim().is_empty()) {
+        row["agentId"] = serde_json::Value::String(agent_id.to_string());
+    }
+    if let Some(agent_icon) = agent_icon.filter(|v| !v.trim().is_empty()) {
+        row["agentIcon"] = serde_json::Value::String(agent_icon.to_string());
+    }
+    if let Some(agent_name) = agent_name.filter(|v| !v.trim().is_empty()) {
+        row["agentName"] = serde_json::Value::String(agent_name.to_string());
+    }
+    serde_json::from_value(row).expect("pending presentation session JSON is valid")
+}
+
 /// Every local overlay of one machine.
 ///
 /// CDXC:StateSync 2026-09-19 WHY:
 /// Overlays are kept beside the daemon rows instead of being written into them, and they never renumber the revision. The TypeScript runtime patched the snapshot in place, so any unrelated upsert of the same session wiped an optimistic value before the daemon had caught up; and an invented `revision + 1` once made the next real delta look stale.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Overlays {
     /// Sessions closed locally. Keeps a later hydrate from putting the row back while the daemon's
     /// transition catches up.
@@ -355,6 +446,8 @@ pub(crate) struct Overlays {
     /// Projects removed locally (close to recent) before the daemon's removal arrives.
     pub(crate) hidden_projects: BTreeSet<String>,
     pub(crate) session_patches: ProjectSessionMap<StoredPatch>,
+    /// Sessions created locally before the daemon's response and delta arrive.
+    pub(crate) pending_sessions: ProjectSessionMap<PendingSession>,
 }
 
 impl Overlays {
@@ -367,5 +460,6 @@ impl Overlays {
         self.hidden_projects.remove(project_id);
         self.hidden_sessions.remove_project(project_id);
         self.session_patches.remove_project(project_id);
+        self.pending_sessions.remove_project(project_id);
     }
 }

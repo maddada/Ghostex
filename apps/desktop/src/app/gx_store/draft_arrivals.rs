@@ -86,6 +86,15 @@ impl GhostexGpuiApp {
         });
     }
 
+    /// Stops tracking `session` as an untouched draft (e.g. when the user explicitly closes it),
+    /// so focus moving to the replacement session does not double-close or unhide the closing row.
+    pub(crate) fn gx_store_untrack_untouched_draft(&mut self, session: &SessionKey) {
+        self.gx_store
+            .draft_arrivals
+            .untouched_drafts
+            .retain(|entry| &entry.session != session);
+    }
+
     /// Whether `session` is currently tracked as an untouched draft.
     #[cfg_attr(not(ghostex_web), allow(dead_code))]
     pub(crate) fn gx_store_is_tracked_untouched_draft(&self, session: &SessionKey) -> bool {
@@ -252,6 +261,19 @@ impl GhostexGpuiApp {
                 keep.push(entry);
                 continue;
             }
+            // A draft already hidden by an explicit close is on its way out; never fire a second
+            // `/api/draftWorktree` close that could race `/api/killSession` and unhide the row.
+            if self
+                .gx_store
+                .core
+                .presentation()
+                .machine(&entry.session.machine)
+                .is_some_and(|machine| {
+                    machine.is_session_hidden(&entry.session.project_id, &entry.session.session_id)
+                })
+            {
+                continue;
+            }
             if self.gx_store_draft_is_visible(&entry.session) {
                 keep.push(entry);
                 continue;
@@ -315,6 +337,19 @@ impl GhostexGpuiApp {
             "moved": true,
         });
         let unhide = |this: &mut Self, session: SessionKey, cx: &mut gpui::Context<Self>| {
+            let still_live = this
+                .gx_store
+                .core
+                .presentation()
+                .machine(&session.machine)
+                .and_then(|machine| machine.loaded())
+                .and_then(|loaded| loaded.server_session(&session.project_id, &session.session_id))
+                .is_some_and(|row| {
+                    row.lifecycle_state != ghostex_gx_core::protocol::LifecycleState::Stopped
+                });
+            if !still_live {
+                return;
+            }
             let output = this
                 .gx_store
                 .core

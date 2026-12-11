@@ -172,7 +172,7 @@ impl GhostexGpuiApp {
         {
             return false;
         }
-        self.mark_agent_launch_placeholder_closed_by_user(session_id);
+        self.mark_agent_launch_placeholder_closed_by_user(session_id, cx);
         self.forget_local_workspace_mappings_for_shell_session(session_id, cx);
         self.focus_shell_target(
             ShellFocusTarget::AgentsPane(self.agents_workspace.focused_pane),

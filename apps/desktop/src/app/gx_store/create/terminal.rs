@@ -13,9 +13,10 @@
 
 use std::time::Duration;
 
+use ghostex_gx_core::protocol::SessionKind;
 use ghostex_gx_core::{
-    ActiveGroup, CreateTarget, MachineId, ProjectKey, SessionKey, created_session,
-    open_remote_session_terminal, terminal_create_params, terminal_create_target,
+    ActiveGroup, CreateTarget, DEFAULT_TERMINAL_SESSION_TITLE, MachineId, ProjectKey, SessionKey,
+    created_session, open_remote_session_terminal, terminal_create_params, terminal_create_target,
 };
 use serde_json::{Value, json};
 
@@ -84,6 +85,19 @@ impl GhostexGpuiApp {
         {
             return gpui::Task::ready(Ok(()));
         }
+        let pending = project_id.as_deref().and_then(|project_id| {
+            self.gx_store_stage_pending_session(
+                &ProjectKey::local(project_id),
+                SessionKind::Terminal,
+                DEFAULT_TERMINAL_SESSION_TITLE,
+                false,
+                None,
+                None,
+                None,
+                true,
+                cx,
+            )
+        });
         let params = terminal_create_params(project_id.as_deref(), None);
         cx.spawn(async move |this, cx| {
             let result = gx_rpc(None, "/api/createSession", params).await;
@@ -96,8 +110,17 @@ impl GhostexGpuiApp {
                     let Some((created_project, session_id)) =
                         created_session(&response, project_id.as_deref())
                     else {
+                        this.gx_store_cancel_pending_session(pending.as_ref(), cx);
                         return;
                     };
+                    if let Some(created_project) = created_project.as_deref() {
+                        let real = SessionKey::local(created_project, session_id.as_str());
+                        if this.gx_store_finish_pending_create(pending.as_ref(), &real, cx) {
+                            return;
+                        }
+                    } else {
+                        this.gx_store_cancel_pending_session(pending.as_ref(), cx);
+                    }
                     if let (Some(subgroup), Some(created_project)) = (&subgroup, &created_project)
                         && Some(created_project) == project_id.as_ref()
                     {
@@ -125,6 +148,7 @@ impl GhostexGpuiApp {
                     }
                 }
                 Err(error) => {
+                    this.gx_store_cancel_pending_session(pending.as_ref(), cx);
                     // Any other failure was an unhandled rejection: no toast.
                     if let Some(project_id) = project_id.as_deref()
                         && error.code.as_deref() == Some("projectPathUnavailable")
@@ -146,6 +170,17 @@ impl GhostexGpuiApp {
         let Some(machine_id) = project.machine.remote_id().map(str::to_string) else {
             return;
         };
+        let pending = self.gx_store_stage_pending_session(
+            &project,
+            SessionKind::Terminal,
+            DEFAULT_TERMINAL_SESSION_TITLE,
+            false,
+            None,
+            None,
+            None,
+            true,
+            cx,
+        );
         let params = terminal_create_params(Some(&project.project_id), None);
         let task = self.start_gpui_remote_sidebar_rpc(
             &machine_id,
@@ -162,9 +197,15 @@ impl GhostexGpuiApp {
                     let Some((created_project, session_id)) =
                         created_session(&response, Some(&project.project_id))
                     else {
+                        this.gx_store_cancel_pending_session(pending.as_ref(), cx);
                         return;
                     };
                     let created_project = created_project.unwrap_or(project.project_id.clone());
+                    let session =
+                        SessionKey::remote(machine_id.as_str(), created_project.clone(), session_id.clone());
+                    if this.gx_store_finish_pending_create(pending.as_ref(), &session, cx) {
+                        return;
+                    }
                     if let Some(subgroup) = &subgroup {
                         this.gx_store_place_created_session_in_subgroup(
                             &project,
@@ -175,8 +216,6 @@ impl GhostexGpuiApp {
                     }
                     // `setRemotePresentationSessionFocus` plus `openRemoteSessionTerminal`: the
                     // open's own tab selection moves the remote focus marks (sidebar_remote_focus.rs).
-                    let session =
-                        SessionKey::remote(machine_id.as_str(), created_project, session_id);
                     let payload =
                         open_remote_session_terminal(&session.to_sidebar_session_id(), false, None);
                     this.receive_sidebar_native_project_path_action_payload(
@@ -184,12 +223,15 @@ impl GhostexGpuiApp {
                         cx,
                     );
                 }
-                Err(_) => this.gx_store_create_toast(
-                    "warning",
-                    "Terminal didn't start",
-                    Some("The terminal didn't start on that computer. Try again."),
-                    cx,
-                ),
+                Err(_) => {
+                    this.gx_store_cancel_pending_session(pending.as_ref(), cx);
+                    this.gx_store_create_toast(
+                        "warning",
+                        "Terminal didn't start",
+                        Some("The terminal didn't start on that computer. Try again."),
+                        cx,
+                    );
+                }
             });
         })
         .detach();

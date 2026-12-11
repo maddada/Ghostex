@@ -1,7 +1,8 @@
 //! The top-level state machine: events in, state plus effects out.
 
 use ghostex_gx_protocol::{
-    EventParseError, PresentationSnapshot, ServerEvent, GXSERVER_PROTOCOL_VERSION,
+    EventParseError, PresentationSession, PresentationSnapshot, ServerEvent,
+    GXSERVER_PROTOCOL_VERSION,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -67,6 +68,22 @@ pub enum Intent {
     },
     /// The close request failed: show the row again.
     UnhideSession {
+        session: SessionKey,
+    },
+    /// Local-first open: show a pending row in the sidebar before gxserver confirms creation.
+    StagePendingSession {
+        session: SessionKey,
+        row: Box<PresentationSession>,
+        expires_at_ms: u64,
+        focus: bool,
+    },
+    /// Replace a staged pending row's temporary key with the real key returned by gxserver.
+    PromotePendingSession {
+        from: SessionKey,
+        to: SessionKey,
+    },
+    /// Remove a staged pending row (create failed, cancelled, or closed before response).
+    RemovePendingSession {
         session: SessionKey,
     },
     /// Local-first close to recent.
@@ -292,6 +309,9 @@ pub struct Core {
     presentation: PresentationStore,
     cloud_boxes: crate::cloud_boxes::CloudBoxes,
     focus: FocusState,
+    /// Optimistically staged pending row currently highlighted in the sidebar, kept separate from
+    /// [`FocusState`] so workspace tab reconciliation never sees a synthetic pending session id.
+    pending_focus: Option<SessionKey>,
     tabs_generation: u64,
     attention: crate::attention::AttentionTracker,
 }
@@ -307,6 +327,10 @@ impl Core {
 
     pub fn focus(&self) -> &FocusState {
         &self.focus
+    }
+
+    pub fn pending_focus(&self) -> Option<&SessionKey> {
+        self.pending_focus.as_ref()
     }
 
     /// Home gxserver's Cloud Boxes registry, as this client last read it.
@@ -469,6 +493,16 @@ impl Core {
     /// rather than two copies, because a seed that skipped either would leave focus naming a row
     /// nobody holds and a tab strip drawing a list that moved.
     fn settle_after_change(&mut self, output: &mut Output) {
+        if let Some(pending) = self.pending_focus.as_ref() {
+            let still_pending = self
+                .presentation
+                .machine(&pending.machine)
+                .is_some_and(|entry| entry.is_pending_session(&pending.project_id, &pending.session_id));
+            if !still_pending {
+                self.pending_focus = None;
+                output.changes.focus_changed = true;
+            }
+        }
         // Focus can only fall out of step with the store when something changed.
         if !output.changes.is_empty() {
             let focus = self.focus.reconcile(&self.presentation);
@@ -741,6 +775,16 @@ impl Core {
                     output.changes = ChangeSummary::ignored(IgnoredReason::UnknownTarget);
                     return;
                 }
+                if crate::overlay::is_pending_session_id(&session.session_id) {
+                    if self.pending_focus.as_ref() != Some(&session) {
+                        self.pending_focus = Some(session);
+                        output.changes.focus_changed = true;
+                    }
+                    return;
+                }
+                if self.pending_focus.take().is_some() {
+                    output.changes.focus_changed = true;
+                }
                 let focus = self
                     .focus
                     .focus_session(&self.presentation, session, visible, now_ms);
@@ -752,6 +796,9 @@ impl Core {
                     output.changes = ChangeSummary::ignored(IgnoredReason::UnknownTarget);
                     return;
                 }
+                if self.pending_focus.take().is_some() {
+                    output.changes.focus_changed = true;
+                }
                 let focus = self.focus.focus_project(project, now_ms);
                 self.note_focus(focus, output);
             }
@@ -760,6 +807,9 @@ impl Core {
                 if loaded && self.presentation.project(&project).is_none() {
                     output.changes = ChangeSummary::ignored(IgnoredReason::UnknownTarget);
                     return;
+                }
+                if self.pending_focus.take().is_some() {
+                    output.changes.focus_changed = true;
                 }
                 let focus = self.focus.focus_subgroup(project, group_id, now_ms);
                 self.note_focus(focus, output);
@@ -782,10 +832,59 @@ impl Core {
                 self.note_focus(focus, output);
             }
             Intent::HideSession { session } => {
+                let cleared_pending_focus = self.pending_focus.as_ref() == Some(&session);
+                if cleared_pending_focus {
+                    self.pending_focus = None;
+                }
                 output.changes = self.presentation.hide_session(&session);
+                if cleared_pending_focus {
+                    output.changes.focus_changed = true;
+                }
             }
             Intent::UnhideSession { session } => {
                 output.changes = self.presentation.unhide_session(&session);
+            }
+            Intent::StagePendingSession {
+                session,
+                row,
+                expires_at_ms,
+                focus,
+            } => {
+                output.changes =
+                    self.presentation
+                        .stage_pending_session(&session, *row, expires_at_ms);
+                if focus && output.changes.ignored.is_none() {
+                    let is_pending = self
+                        .presentation
+                        .machine(&session.machine)
+                        .is_some_and(|entry| {
+                            entry.is_pending_session(&session.project_id, &session.session_id)
+                        });
+                    if is_pending {
+                        self.pending_focus = Some(session);
+                        output.changes.focus_changed = true;
+                    }
+                }
+            }
+            Intent::PromotePendingSession { from, to } => {
+                output.changes = self.presentation.promote_pending_session(&from, &to);
+                if self.pending_focus.as_ref() == Some(&from) {
+                    let moved = self.presentation.machine(&to.machine).is_some_and(|entry| {
+                        entry.is_pending_session(&to.project_id, &to.session_id)
+                    });
+                    self.pending_focus = moved.then_some(to);
+                    output.changes.focus_changed = true;
+                }
+            }
+            Intent::RemovePendingSession { session } => {
+                let cleared_pending_focus = self.pending_focus.as_ref() == Some(&session);
+                if cleared_pending_focus {
+                    self.pending_focus = None;
+                }
+                output.changes = self.presentation.remove_pending_session(&session);
+                if cleared_pending_focus {
+                    output.changes.focus_changed = true;
+                }
             }
             Intent::HideProject { project } => {
                 output.changes = self.presentation.hide_project(&project);

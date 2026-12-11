@@ -25,8 +25,8 @@ use std::time::{Duration, Instant};
 
 use ghostex_gx_core::{
     Event, Intent, RemoteActionKind, RemoteCallMode, RemoteSessionPlan, RemoteStep,
-    close_keeps_claude_cloud_row, owns_remote_session_message, plan_remote_session_action,
-    session_is_restorable_on_close, terminal_lifecycle_fallback_focus,
+    close_keeps_claude_cloud_row, is_pending_session_id, owns_remote_session_message,
+    plan_remote_session_action, session_is_restorable_on_close, terminal_lifecycle_fallback_focus,
 };
 use serde_json::{Value, json};
 
@@ -157,12 +157,19 @@ impl GhostexGpuiApp {
             self.gx_store.sidebar_remote.counters.declined_machine += 1;
             return None;
         };
+        if plan.kind == RemoteActionKind::Close
+            && is_pending_session_id(&plan.session.session_id)
+        {
+            self.gx_store_close_pending_session_from_sidebar(&plan.session, cx);
+            return Some(gpui::Task::ready(true));
+        }
         let keeps_row_on_close = plan.kind == RemoteActionKind::Close
             && close_keeps_claude_cloud_row(&self.gx_store.core, &plan.session);
         let restorable_close = plan.kind == RemoteActionKind::Close
             && !keeps_row_on_close
             && session_is_restorable_on_close(&self.gx_store.core, &plan.session);
         let hid_row_on_close = if plan.kind == RemoteActionKind::Close && !keeps_row_on_close {
+            self.gx_store_untrack_untouched_draft(&plan.session);
             let replacement = terminal_lifecycle_fallback_focus(&self.gx_store.core, &plan.session);
             let output = self.gx_store.core.handle(
                 Event::Intent(Intent::HideSession {

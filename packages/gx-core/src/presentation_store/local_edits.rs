@@ -7,7 +7,9 @@ use ghostex_gx_protocol::{LifecycleState, PresentationSession};
 use super::store::{MachinePresentation, PresentationStore};
 use crate::change::{ChangeSummary, IgnoredReason};
 use crate::keys::{ProjectKey, SessionKey};
-use crate::overlay::{PatchVerdict, SessionPatch, StoredPatch};
+use crate::overlay::{
+    is_pending_session_id, PatchVerdict, PendingSession, SessionPatch, StoredPatch,
+};
 
 impl PresentationStore {
     /// Hides a session locally (a local-first close). Returns whether it was visible before.
@@ -20,10 +22,124 @@ impl PresentationStore {
             .is_some();
         entry
             .overlays
-            .hidden_sessions
-            .insert(&key.project_id, &key.session_id, ());
+            .pending_sessions
+            .remove(&key.project_id, &key.session_id);
+        if !is_pending_session_id(&key.session_id) {
+            entry
+                .overlays
+                .hidden_sessions
+                .insert(&key.project_id, &key.session_id, ());
+        }
         let mut summary = ChangeSummary::default();
         if was_visible {
+            summary.note_session_removed(key.clone());
+            summary.note_session_order_changed(key.project_key());
+        }
+        summary
+    }
+
+    /// Stages an optimistic sidebar row before gxserver confirms session creation.
+    pub fn stage_pending_session(
+        &mut self,
+        key: &SessionKey,
+        session: PresentationSession,
+        expires_at_ms: u64,
+    ) -> ChangeSummary {
+        let Some(entry) = self.machines.get_mut(&key.machine) else {
+            return ChangeSummary::ignored(IgnoredReason::UnknownTarget);
+        };
+        let Some(loaded) = entry.loaded() else {
+            return ChangeSummary::ignored(IgnoredReason::UnknownTarget);
+        };
+        if loaded.project(&key.project_id).is_none() {
+            return ChangeSummary::ignored(IgnoredReason::UnknownTarget);
+        }
+        if loaded
+            .server_session(&key.project_id, &key.session_id)
+            .is_some()
+        {
+            return ChangeSummary::default();
+        }
+        entry
+            .overlays
+            .hidden_sessions
+            .remove(&key.project_id, &key.session_id);
+        entry.overlays.pending_sessions.insert(
+            &key.project_id,
+            &key.session_id,
+            PendingSession {
+                session,
+                expires_at_ms,
+            },
+        );
+        let mut summary = ChangeSummary::default();
+        summary.note_session_changed(key.clone());
+        summary.note_session_order_changed(key.project_key());
+        summary
+    }
+
+    /// Moves a staged pending row from its temporary key to the real session key returned by
+    /// gxserver, avoiding any flicker before the server's presentation delta arrives.
+    pub fn promote_pending_session(&mut self, from: &SessionKey, to: &SessionKey) -> ChangeSummary {
+        let mut summary = ChangeSummary::default();
+        let removed = self.machines.get_mut(&from.machine).and_then(|entry| {
+            entry
+                .overlays
+                .pending_sessions
+                .remove(&from.project_id, &from.session_id)
+        });
+        let Some(mut pending) = removed else {
+            return summary;
+        };
+        summary.note_session_removed(from.clone());
+        summary.note_session_order_changed(from.project_key());
+        let Some(target) = self.machines.get_mut(&to.machine) else {
+            return summary;
+        };
+        if target
+            .overlays
+            .is_session_hidden(&to.project_id, &to.session_id)
+        {
+            return summary;
+        }
+        let already_arrived = target
+            .loaded()
+            .is_some_and(|loaded| loaded.server_session(&to.project_id, &to.session_id).is_some());
+        if already_arrived {
+            return summary;
+        }
+        let old_suffix = format!(":{}", pending.session.session_id);
+        if let Some(prefix) = pending.session.sort_key.strip_suffix(&old_suffix) {
+            pending.session.sort_key = format!("{prefix}:{}", to.session_id);
+        }
+        pending.session.project_id = to.project_id.clone();
+        pending.session.session_id = to.session_id.clone();
+        pending.session.group_id = format!("{}:active", to.project_id);
+        target
+            .overlays
+            .pending_sessions
+            .insert(&to.project_id, &to.session_id, pending);
+        summary.note_session_changed(to.clone());
+        summary.note_session_order_changed(to.project_key());
+        summary
+    }
+
+    /// Drops an optimistically staged pending row (create failed, cancelled, or superseded).
+    pub fn remove_pending_session(&mut self, key: &SessionKey) -> ChangeSummary {
+        let Some(entry) = self.machines.get_mut(&key.machine) else {
+            return ChangeSummary::default();
+        };
+        let removed = entry
+            .overlays
+            .pending_sessions
+            .remove(&key.project_id, &key.session_id)
+            .is_some();
+        let mut summary = ChangeSummary::default();
+        if removed
+            && entry
+                .loaded()
+                .is_none_or(|loaded| loaded.server_session(&key.project_id, &key.session_id).is_none())
+        {
             summary.note_session_removed(key.clone());
             summary.note_session_order_changed(key.project_key());
         }
@@ -244,7 +360,7 @@ impl PresentationStore {
         summary
     }
 
-    /// Drops every patch whose expiry has passed.
+    /// Drops every patch and staged pending session whose expiry has passed.
     pub fn expire_patches(&mut self, now_ms: u64) -> ChangeSummary {
         let mut summary = ChangeSummary::default();
         for (machine, entry) in &mut self.machines {
@@ -265,6 +381,33 @@ impl PresentationStore {
                     project_id,
                     session_id,
                 });
+            }
+            let expired_pending: Vec<(String, String)> = entry
+                .overlays
+                .pending_sessions
+                .iter()
+                .filter(|(_, _, pending)| pending.expires_at_ms <= now_ms)
+                .map(|(project_id, session_id, _)| (project_id.to_string(), session_id.to_string()))
+                .collect();
+            for (project_id, session_id) in expired_pending {
+                entry
+                    .overlays
+                    .pending_sessions
+                    .remove(&project_id, &session_id);
+                let server_has_it = entry
+                    .loaded()
+                    .is_some_and(|loaded| loaded.server_session(&project_id, &session_id).is_some());
+                if !server_has_it {
+                    summary.note_session_removed(SessionKey {
+                        machine: machine.clone(),
+                        project_id: project_id.clone(),
+                        session_id,
+                    });
+                    summary.note_session_order_changed(ProjectKey {
+                        machine: machine.clone(),
+                        project_id,
+                    });
+                }
             }
         }
         summary

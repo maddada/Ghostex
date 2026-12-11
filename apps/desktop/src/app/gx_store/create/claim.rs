@@ -14,9 +14,26 @@
 //! apps/desktop/src/app/delayed_send/app_modal_sidebar_command/dispatch.rs (`handle_gpui_app_modal_sidebar_command`),
 //! docs/2026-09-25/app-runtime-port/LEDGER.md (the F4 rows).
 
-use serde_json::Value;
+use ghostex_gx_core::protocol::SessionKind;
+use ghostex_gx_core::{
+    Event, Intent, MachineId, PENDING_SESSION_ID_PREFIX, ProjectKey, SessionKey,
+    build_pending_presentation_session,
+};
+use serde_json::{Value, json};
 
+use super::super::host::now_ms;
 use crate::GhostexGpuiApp;
+
+/// Safety TTL for an optimistically staged pending sidebar row if its create RPC never settles.
+const PENDING_SESSION_TTL_MS: u64 = 30_000;
+
+/// One optimistically staged pending sidebar row whose create RPC is still in flight.
+#[derive(Clone, Debug)]
+pub(super) struct PendingCreate {
+    pub(super) key: SessionKey,
+    pub(super) cancelled_by_user: bool,
+    pub(super) expires_at_ms: u64,
+}
 
 /// What this app run did with F4's commands. Memory only.
 #[derive(Default)]
@@ -34,6 +51,10 @@ pub(crate) struct CreateHost {
     /// in this app run, so subsequent launches do not block on `/api/readAgentHookStatus` before
     /// `/api/createAgentSession`. Cleared on hook uninstall or remote reconnect.
     pub(super) verified_hook_agents: std::collections::HashSet<(String, String)>,
+    /// Monotonic counter for synthetic pending session ids.
+    pub(super) pending_seq: u64,
+    /// In-flight optimistic sidebar rows, oldest first.
+    pub(super) pending_creates: Vec<PendingCreate>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -187,6 +208,256 @@ impl GhostexGpuiApp {
                 true
             }
             _ => false,
+        }
+    }
+
+    /// Stages an optimistic sidebar row immediately before a create RPC is sent so the sidebar
+    /// reflects the new session in the same frame instead of waiting for the daemon round-trip.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn gx_store_stage_pending_session(
+        &mut self,
+        project: &ProjectKey,
+        kind: SessionKind,
+        title: &str,
+        is_draft: bool,
+        agent_id: Option<&str>,
+        agent_icon: Option<&str>,
+        agent_name: Option<&str>,
+        focus: bool,
+        cx: &mut gpui::Context<Self>,
+    ) -> Option<SessionKey> {
+        let now = now_ms();
+        self.gx_store
+            .create
+            .pending_creates
+            .retain(|entry| entry.expires_at_ms > now);
+        self.gx_store.create.pending_seq = self.gx_store.create.pending_seq.saturating_add(1);
+        let session_id = format!(
+            "{PENDING_SESSION_ID_PREFIX}{}",
+            self.gx_store.create.pending_seq
+        );
+        let key = SessionKey {
+            machine: project.machine.clone(),
+            project_id: project.project_id.clone(),
+            session_id: session_id.clone(),
+        };
+        let row = build_pending_presentation_session(
+            &project.project_id,
+            &session_id,
+            kind,
+            title,
+            is_draft,
+            agent_id,
+            agent_icon,
+            agent_name,
+            now,
+        );
+        let expires_at_ms = now.saturating_add(PENDING_SESSION_TTL_MS);
+        let output = self.gx_store.core.handle(
+            Event::Intent(Intent::StagePendingSession {
+                session: key.clone(),
+                row: Box::new(row),
+                expires_at_ms,
+                focus,
+            }),
+            now,
+        );
+        if output.changes.is_empty() {
+            return None;
+        }
+        self.gx_store.create.pending_creates.push(PendingCreate {
+            key: key.clone(),
+            cancelled_by_user: false,
+            expires_at_ms,
+        });
+        self.gx_store.sidebar_list.note_changes(&output.changes);
+        self.gx_store_update_sidebar_list(cx);
+        Some(key)
+    }
+
+    /// Promotes a staged pending row to the real session key returned by gxserver, or returns
+    /// `true` when the user already closed that pending row before the create RPC returned (in
+    /// which case the real session is hidden immediately and closed in the background).
+    pub(crate) fn gx_store_finish_pending_create(
+        &mut self,
+        pending: Option<&SessionKey>,
+        real: &SessionKey,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        let Some(pending) = pending else {
+            return false;
+        };
+        let cancelled = self
+            .gx_store
+            .create
+            .pending_creates
+            .iter()
+            .position(|entry| &entry.key == pending)
+            .map(|index| self.gx_store.create.pending_creates.remove(index).cancelled_by_user)
+            .unwrap_or(false);
+        let now = now_ms();
+        if cancelled {
+            let remove = self.gx_store.core.handle(
+                Event::Intent(Intent::RemovePendingSession {
+                    session: pending.clone(),
+                }),
+                now,
+            );
+            if !remove.changes.is_empty() {
+                self.gx_store.sidebar_list.note_changes(&remove.changes);
+            }
+            let hide = self.gx_store.core.handle(
+                Event::Intent(Intent::HideSession {
+                    session: real.clone(),
+                }),
+                now,
+            );
+            if !hide.changes.is_empty() {
+                self.gx_store.sidebar_list.note_changes(&hide.changes);
+            }
+            if !remove.changes.is_empty() || !hide.changes.is_empty() {
+                self.gx_store_update_sidebar_list(cx);
+            }
+            self.gx_store_close_discarded_session_in_background(real, cx);
+            return true;
+        }
+        let output = self.gx_store.core.handle(
+            Event::Intent(Intent::PromotePendingSession {
+                from: pending.clone(),
+                to: real.clone(),
+            }),
+            now,
+        );
+        if !output.changes.is_empty() {
+            self.gx_store.sidebar_list.note_changes(&output.changes);
+            self.gx_store_update_sidebar_list(cx);
+        }
+        false
+    }
+
+    /// Removes a staged pending row when its create RPC fails or is refused.
+    pub(crate) fn gx_store_cancel_pending_session(
+        &mut self,
+        pending: Option<&SessionKey>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let Some(pending) = pending else {
+            return;
+        };
+        self.gx_store
+            .create
+            .pending_creates
+            .retain(|entry| &entry.key != pending);
+        let output = self.gx_store.core.handle(
+            Event::Intent(Intent::RemovePendingSession {
+                session: pending.clone(),
+            }),
+            now_ms(),
+        );
+        if !output.changes.is_empty() {
+            self.gx_store.sidebar_list.note_changes(&output.changes);
+            self.gx_store_update_sidebar_list(cx);
+        }
+    }
+
+    /// Closes a staged pending row directly from the sidebar (middle-click or Close menu) before
+    /// the create RPC returns: removes the row at once, closes any matching placeholder tab, and
+    /// marks the in-flight create cancelled so the created session is closed in the background.
+    pub(crate) fn gx_store_close_pending_session_from_sidebar(
+        &mut self,
+        pending: &SessionKey,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if let Some(entry) = self
+            .gx_store
+            .create
+            .pending_creates
+            .iter_mut()
+            .find(|entry| &entry.key == pending)
+        {
+            entry.cancelled_by_user = true;
+        }
+        let output = self.gx_store.core.handle(
+            Event::Intent(Intent::RemovePendingSession {
+                session: pending.clone(),
+            }),
+            now_ms(),
+        );
+        if !output.changes.is_empty() {
+            self.gx_store.sidebar_list.note_changes(&output.changes);
+            self.gx_store_update_sidebar_list(cx);
+        }
+        let group_id = pending.project_key().to_sidebar_group_id();
+        self.cancel_agent_launch_placeholder_for_group(Some(&group_id), cx);
+    }
+
+    /// Marks the newest in-flight pending sidebar row for `project` cancelled when the user closes
+    /// its unbound launch placeholder tab (`Cmd+W`) before the create RPC returns.
+    pub(crate) fn gx_store_mark_newest_pending_closed_for_project(
+        &mut self,
+        project: &ProjectKey,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let pending = self
+            .gx_store
+            .create
+            .pending_creates
+            .iter_mut()
+            .rev()
+            .find(|entry| !entry.cancelled_by_user && entry.key.project_key() == *project)
+            .map(|entry| {
+                entry.cancelled_by_user = true;
+                entry.key.clone()
+            });
+        let Some(pending) = pending else {
+            return;
+        };
+        let output = self.gx_store.core.handle(
+            Event::Intent(Intent::RemovePendingSession { session: pending }),
+            now_ms(),
+        );
+        if !output.changes.is_empty() {
+            self.gx_store.sidebar_list.note_changes(&output.changes);
+            self.gx_store_update_sidebar_list(cx);
+        }
+    }
+
+    fn gx_store_close_discarded_session_in_background(
+        &mut self,
+        session: &SessionKey,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        match &session.machine {
+            MachineId::Local => {
+                let params = json!({
+                    "action": "close",
+                    "closeSource": "desktop.tabCloseBeforeCreate",
+                    "projectId": session.project_id,
+                    "reason": "closeTerminal",
+                    "sessionId": session.session_id,
+                });
+                cx.spawn(async move |_, _| {
+                    let _ = super::super::gx_rpc(None, "/api/transitionSession", params).await;
+                })
+                .detach();
+            }
+            MachineId::Remote(machine_id) => {
+                let params = json!({
+                    "closeSource": "desktop.tabCloseBeforeCreate",
+                    "projectId": session.project_id,
+                    "reason": "closeTerminal",
+                    "sessionId": session.session_id,
+                });
+                let task = self.start_gpui_remote_sidebar_rpc(
+                    machine_id,
+                    "/api/killSession",
+                    Some(params),
+                    std::time::Duration::from_secs(15),
+                    crate::app::remote_conn::sidebar_rpc::GpuiRemoteSidebarRpcMode::FireAndForget,
+                    cx,
+                );
+                task.detach();
+            }
         }
     }
 }

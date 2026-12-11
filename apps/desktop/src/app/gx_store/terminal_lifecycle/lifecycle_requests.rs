@@ -128,6 +128,9 @@ impl GhostexGpuiApp {
         let keeps_row = close_keeps_claude_cloud_row(&self.gx_store.core, &session);
         let restorable =
             !keeps_row && session_is_restorable_on_close(&self.gx_store.core, &session);
+        if !keeps_row {
+            self.gx_store_untrack_untouched_draft(&session);
+        }
         if keeps_row {
             self.gx_store_patch_tab_lifecycle(&session, LifecycleState::Sleeping, cx);
         } else {
@@ -274,6 +277,9 @@ impl GhostexGpuiApp {
             let keeps_row = close_keeps_claude_cloud_row(&self.gx_store.core, &closed_key);
             let restorable =
                 !keeps_row && session_is_restorable_on_close(&self.gx_store.core, &closed_key);
+            if !keeps_row {
+                self.gx_store_untrack_untouched_draft(&closed_key);
+            }
             let replacement = replacement.or_else(|| {
                 (!request.skip_replacement_fallback)
                     .then(|| terminal_lifecycle_fallback_focus(&self.gx_store.core, &closed_key))

@@ -425,7 +425,9 @@ impl GhostexGpuiApp {
     pub(crate) fn mark_agent_launch_placeholder_closed_by_user(
         &mut self,
         shell_session_id: TerminalSessionId,
+        cx: &mut gpui::Context<Self>,
     ) {
+        let mut closed_project_id: Option<String> = None;
         for placeholder in &mut self.agent_launch_placeholders {
             if !placeholder.closed_by_user
                 && placeholder.shell_session_id == shell_session_id
@@ -433,8 +435,15 @@ impl GhostexGpuiApp {
                     == Some(placeholder.project_id.as_str())
             {
                 placeholder.closed_by_user = true;
+                closed_project_id = Some(placeholder.project_id.clone());
                 break;
             }
+        }
+        if let Some(workspace_project_id) = closed_project_id
+            && let Some(project) =
+                ghostex_gx_core::ProjectKey::parse_workspace_project_id(&workspace_project_id)
+        {
+            self.gx_store_mark_newest_pending_closed_for_project(&project, cx);
         }
     }
 
