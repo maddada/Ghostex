@@ -1076,12 +1076,14 @@ impl SettingsStore {
                     )
                 })
                 .collect();
-            self.hotkey_searches = super::rail::hotkey_section_searches(&self.search_query, &|id| {
-                !self.general_search.hidden_keys.contains(&id)
-                    && ghostex_settings_catalog::built_in_extensions::hotkey_shown_with(id, |key| {
-                        Some(self.bool(key))
-                    })
-            });
+            self.hotkey_searches =
+                super::rail::hotkey_section_searches(&self.search_query, &|id| {
+                    !self.general_search.hidden_keys.contains(&id)
+                        && ghostex_settings_catalog::built_in_extensions::hotkey_shown_with(
+                            id,
+                            |key| Some(self.bool(key)),
+                        )
+                });
             self.hidden_search_hits = super::search_hits::hidden_search_hits(self);
         }
     }

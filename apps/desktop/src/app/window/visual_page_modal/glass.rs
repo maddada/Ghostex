@@ -254,7 +254,8 @@ impl GpuiVisualPageModalWindow {
         }
         let background = cx.background_executor().clone();
         let job = background.spawn(async move {
-            let entry = compute_softened_entry(pending.key, &pending.raw_jpeg, pending.screen_width);
+            let entry =
+                compute_softened_entry(pending.key, &pending.raw_jpeg, pending.screen_width);
             if let Some(source) = pending.remember_source.as_deref() {
                 remember_picture(&entry.jpeg, source);
             }
@@ -359,15 +360,17 @@ fn page_glass(window: &Window, cx: &mut App) -> PageGlassLookup {
         });
     }
 
-    let Some((snapshot, main_bounds)) = crate::app::helpers::main_window_handle(cx).and_then(|main| {
-        main.update(cx, |_, window, _| {
-            (
-                window.background_wallpaper_snapshot(PICTURE_MAX_WIDTH),
-                window.bounds(),
-            )
+    let Some((snapshot, main_bounds)) =
+        crate::app::helpers::main_window_handle(cx).and_then(|main| {
+            main.update(cx, |_, window, _| {
+                (
+                    window.background_wallpaper_snapshot(PICTURE_MAX_WIDTH),
+                    window.bounds(),
+                )
+            })
+            .ok()
         })
-        .ok()
-    }) else {
+    else {
         return PageGlassLookup::None;
     };
     let desktop = desktop_picture_path(bounds.center());
@@ -455,7 +458,11 @@ fn stand_in_glass(
         .and_then(wallspace_poster)
         .and_then(|poster| stand_in_picture(&poster, display.size))
         .or_else(|| captured_desktop(display, source, cx))?;
-    remember_picture_async(Arc::new(jpeg.clone()), source.to_string(), cx.background_executor());
+    remember_picture_async(
+        Arc::new(jpeg.clone()),
+        source.to_string(),
+        cx.background_executor(),
+    );
     let on_screen = (crate::app::helpers::window_glass_shows_live_blur()
         || crate::app::helpers::window_glass_picture_follows_screen())
     .then(|| bounds.origin - display.origin);
@@ -874,9 +881,8 @@ pub(crate) fn warm_page_glass_picture(raw_jpeg: Vec<u8>, screen_width: f32, cx: 
 }
 
 /// `jpeg`, the main window's picture of a screen `screen_width` points wide, softened for the page
-/// (`soften`). The last one is kept, so the check every second costs nothing while the picture
-/// stays the same; a picture that can't be read is handed over as it is.
-#[cfg(test)]
+/// (`soften_with_bgra`). The last one is kept, so the check every second costs nothing while the
+/// picture stays the same; a picture that can't be read is handed over as it is.
 fn softened(jpeg: &[u8], screen_width: f32) -> Vec<u8> {
     let key = softened_key(jpeg, screen_width);
     if let Some((soft, _)) = softened_if_cached(key) {

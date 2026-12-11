@@ -291,13 +291,7 @@ impl GhostexGpuiApp {
                     })
                     .await;
                 let _ = this.update(cx, |this, cx| {
-                    this.gx_store_note_last_seen_write(
-                        &machine_id,
-                        &attempted,
-                        bytes,
-                        result,
-                        cx,
-                    );
+                    this.gx_store_note_last_seen_write(&machine_id, &attempted, bytes, result, cx);
                 });
             })
             .detach();

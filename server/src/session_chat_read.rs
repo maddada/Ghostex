@@ -1,20 +1,20 @@
-use crate::domain::{read_domain_rpc_params, DomainRepository, DomainStateError};
+use crate::domain::{DomainRepository, DomainStateError, read_domain_rpc_params};
 use crate::protocol::rpc_success;
 use crate::server::{
-    domain_error_response, read_runtime_text, routed_json, session_observer_key, AppState,
-    RoutedResponse,
+    AppState, RoutedResponse, domain_error_response, read_runtime_text, routed_json,
+    session_observer_key,
 };
 use crate::session_chat_follower::{
     is_session_chat_followable_session, session_chat_display_agent_for_session,
     session_chat_hook_working,
 };
 use crate::session_chat_options::{
-    cached_session_chat_screen_state, cached_session_chat_terminal_notice,
-    SessionChatOptionDetector,
+    SessionChatOptionDetector, cached_session_chat_screen_state,
+    cached_session_chat_terminal_notice,
 };
 use crate::storage::open_gxserver_database;
 use axum::http::StatusCode;
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 
 /*
 CDXC:Mobile 2026-07-31:
@@ -678,12 +678,7 @@ pub(crate) async fn handle_read_session_chat_http(
     result.insert("enabledAgentIcons".to_string(), json!(enabled_agent_icons));
     // One read of the shared settings file feeds all chat-read switches and look options.
     let settings = crate::session_chat_catch_up::read_settings(&state.paths);
-    let setting_bool = |key: &str| {
-        settings
-            .get(key)
-            .and_then(Value::as_bool)
-            .unwrap_or(false)
-    };
+    let setting_bool = |key: &str| settings.get(key).and_then(Value::as_bool).unwrap_or(false);
     let setting_number = |key: &str| settings.get(key).and_then(Value::as_f64);
     // The Catch me up switch rides every read, so a client without the settings file (the phone) learns it too.
     result.insert("catchUp".to_string(), json!(setting_bool("chatCatchMeUp")));
@@ -714,12 +709,7 @@ pub(crate) async fn handle_read_session_chat_http(
     // computer's does.
     result.insert(
         "inboxReplyInChat".to_string(),
-        json!(
-            settings
-                .get("chatInboxReplyArrow")
-                .and_then(Value::as_str)
-                == Some("chat")
-        ),
+        json!(settings.get("chatInboxReplyArrow").and_then(Value::as_str) == Some("chat")),
     );
     // The phone reads the computer's answer delivery choice from this optional field; older
     // clients ignore it, and an older daemon leaves the core's default (normal send) in place.
@@ -811,10 +801,12 @@ pub(crate) async fn handle_read_session_chat_http(
     // so web and phone follow this computer's settings; older clients ignore both optional fields.
     result.insert(
         "offerCompactBeforeSending".to_string(),
-        json!(settings
-            .get(crate::agents::claude_idle_compaction::OFFER_COMPACT_BEFORE_SENDING_SETTING)
-            .and_then(Value::as_bool)
-            .unwrap_or(true)),
+        json!(
+            settings
+                .get(crate::agents::claude_idle_compaction::OFFER_COMPACT_BEFORE_SENDING_SETTING)
+                .and_then(Value::as_bool)
+                .unwrap_or(true)
+        ),
     );
     let compact_above =
         crate::agents::claude_idle_compaction::ClaudeCompaction::from_settings(Some(&settings))

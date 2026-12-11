@@ -185,8 +185,7 @@ impl NativeAutomateView {
             }
             return appearance_changed;
         }
-        if let (Some(previous_scope), Some(previous_state)) =
-            (self.scope.take(), self.state.take())
+        if let (Some(previous_scope), Some(previous_state)) = (self.scope.take(), self.state.take())
         {
             if self.scope_cache.len() >= 12 && !self.scope_cache.contains_key(&previous_scope) {
                 if let Some(evict) = self.scope_cache.keys().next().cloned() {

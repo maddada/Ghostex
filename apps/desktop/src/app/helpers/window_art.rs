@@ -468,7 +468,9 @@ async fn fetch_artwork_with(
     {
         let path = answer.get("path")?.as_str()?.to_string();
         if let Some(background) = background {
-            return background.spawn(async move { std::fs::read(path).ok() }).await;
+            return background
+                .spawn(async move { std::fs::read(path).ok() })
+                .await;
         }
         return std::fs::read(path).ok();
     }

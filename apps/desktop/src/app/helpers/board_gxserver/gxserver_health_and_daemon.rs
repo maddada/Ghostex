@@ -783,10 +783,9 @@ fn write_cached_login_shell_path_entries(entries: &[String]) {
 #[cfg(target_os = "macos")]
 pub(crate) fn gpui_refresh_cached_login_shell_path() {
     let home = ghostex_paths::user_home_dir();
-    if let Some(entries) = ghostex_paths::tool_path::login_shell_path_entries_within(
-        &home,
-        Duration::from_secs(4),
-    ) {
+    if let Some(entries) =
+        ghostex_paths::tool_path::login_shell_path_entries_within(&home, Duration::from_secs(4))
+    {
         write_cached_login_shell_path_entries(&entries);
     }
 }
