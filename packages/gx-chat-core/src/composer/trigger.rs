@@ -64,6 +64,9 @@ pub struct Skill {
     /// How the agent's own input runs a Ghostex skill (`/name` or `$name`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub invocation: Option<String>,
+    /// The skill runs only when typed (`disable-model-invocation: true`); gxserver marks it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub manual_only: bool,
 }
 
 /// The token under the caret, or `None` when it is not a mention.
@@ -239,11 +242,18 @@ pub fn display_skill_directory_path(path: &str) -> String {
 
 /// Secondary text of a `$` row; a same-name variation leads with its source so truncation keeps
 /// rows distinguishable.
+///
+/// CDXC:AgentSkills 2026-12-11 WHY: GitHub #1491 asked to tell apart skills the agent never picks up by itself (`disable-model-invocation: true`), so their row leads with "manual only".
 pub fn skill_detail(skill: &Skill) -> String {
     let path = display_skill_directory_path(&skill.directory_path);
-    match skill.variant_label.as_deref() {
+    let detail = match skill.variant_label.as_deref() {
         Some(label) if !label.is_empty() => format!("{label} \u{b7} {path}"),
         _ => path,
+    };
+    if skill.manual_only {
+        format!("manual only \u{b7} {detail}")
+    } else {
+        detail
     }
 }
 

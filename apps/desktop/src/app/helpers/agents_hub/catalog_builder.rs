@@ -448,6 +448,19 @@ pub(crate) fn gpui_agents_hub_catalog_build() -> GpuiAgentsHubCatalogBuild {
             )],
         ),
         (
+            "skill-antigravity-config",
+            builder.home_path(&[".gemini", "config", "skills"]),
+            "Antigravity global skill installed under ~/.gemini/config/skills.",
+            "Antigravity system skill installed under ~/.gemini/config/skills.",
+            vec![gpui_agents_hub_profile(
+                "antigravity-cli",
+                "Antigravity skills",
+                builder.home_path(&[".gemini", "config"]),
+                builder.home_path(&[".gemini", "config", "skills"]),
+                None,
+            )],
+        ),
+        (
             "skill-antigravity-cli",
             builder.home_path(&[".gemini", "antigravity-cli", "skills"]),
             "Antigravity global skill installed under ~/.gemini/antigravity-cli/skills.",
@@ -562,6 +575,34 @@ pub(crate) fn gpui_agents_hub_catalog_build() -> GpuiAgentsHubCatalogBuild {
             system_description,
             profiles,
         );
+    }
+    // The skills of agy's enabled plugins, by the rules gxserver's skill menus use (#1491). The
+    // Hub lists one computer's own folders, so a project's plugins are left to the skill menus.
+    for plugin_skill in
+        ghostex_paths::antigravity_plugins::enabled_antigravity_plugin_skills(&home, &[])
+    {
+        let name = gpui_file_name_string(&plugin_skill.skill_dir);
+        if gpui_agents_hub_is_backup_skill_name(&name) {
+            continue;
+        }
+        let plugin = gpui_file_name_string(&plugin_skill.plugin_dir);
+        skill_copies.push(GpuiAgentsHubSkillCopy {
+            description: "Antigravity plugin skill installed under ~/.gemini/config/plugins.",
+            id_prefix: format!(
+                "skill-antigravity-plugin-{}",
+                gpui_agents_hub_file_id(&plugin_skill.plugin_dir)
+            ),
+            name,
+            profiles: vec![gpui_agents_hub_profile(
+                "antigravity-cli",
+                format!("Antigravity plugin {plugin}"),
+                plugin_skill.plugin_dir.clone(),
+                plugin_skill.root.clone(),
+                None,
+            )],
+            root: plugin_skill.root,
+            dir: plugin_skill.skill_dir,
+        });
     }
     gpui_agents_hub_add_merged_skill_groups(&mut builder, skill_copies);
 

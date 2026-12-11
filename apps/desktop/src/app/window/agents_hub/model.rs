@@ -123,6 +123,9 @@ pub(crate) struct AgentsHubGroup {
     /// Skills tab only: how many differing versions of this skill the agent folders hold.
     #[serde(default)]
     pub(crate) variant_count: usize,
+    /// Skills tab only: the skill runs only when typed (`disable-model-invocation: true`).
+    #[serde(default)]
+    pub(crate) manual_only: bool,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]

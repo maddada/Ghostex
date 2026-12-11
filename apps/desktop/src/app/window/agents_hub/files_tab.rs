@@ -183,6 +183,20 @@ impl GpuiAgentsHubModalWindow {
                         .child(format!("{} versions", group.variant_count)),
                 )
             })
+            .when(group.manual_only, |this| {
+                this.child(
+                    div()
+                        .flex_shrink_0()
+                        .px(px(6.0))
+                        .rounded(px(4.0))
+                        .border_1()
+                        .border_color(hsla(hp.line))
+                        .text_size(px(11.0))
+                        .line_height(px(16.0))
+                        .text_color(hsla(hp.muted))
+                        .child("Manual only"),
+                )
+            })
             .when(expanded, |this| {
                 this.child(
                     div()

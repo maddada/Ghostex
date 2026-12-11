@@ -1032,24 +1032,15 @@ enum PluginSkillFolder {
 /// CDXC:AgentSkills 2026-11-08 WHY:
 /// GitHub #513: plugins such as mattpocock-skills 1.3.1 (`"skills": ["./skills/engineering/to-spec", ...]`) and ui-ux-pro-max (`"skills": "./.claude/skills/"`) listed nothing after the 31 Oct change read only `skills/<name>/SKILL.md`. Checked against Claude Code 2.1.319's plugin loader: the manifest paths add to `skills/` rather than replace it, a path that escapes the plugin folder is refused, and a skill's name has every character outside `[A-Za-z0-9_-]` turned into `-`.
 fn claude_plugin_skill_folders(install: &Path) -> Vec<(PathBuf, PluginSkillFolder)> {
-    let manifest = fs::read(install.join(".claude-plugin").join("plugin.json"))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
-    plugin_skill_folders(install, manifest.as_ref())
-}
-
-/// [`claude_plugin_skill_folders`] for a manifest already read. Antigravity reads a plugin's
-/// `skills/` and its manifest's `skills` key the same way (agy 1.5.28).
-fn plugin_skill_folders(
-    install: &Path,
-    manifest: Option<&Value>,
-) -> Vec<(PathBuf, PluginSkillFolder)> {
     let default = install.join("skills");
     let mut folders = Vec::new();
     if default.is_dir() {
         folders.push((default.clone(), PluginSkillFolder::SkillsOf));
     }
-    let declared = match manifest.map(|manifest| &manifest["skills"]) {
+    let manifest = fs::read(install.join(".claude-plugin").join("plugin.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+    let declared = match manifest.as_ref().map(|manifest| &manifest["skills"]) {
         Some(Value::String(path)) => vec![path.as_str()],
         Some(Value::Array(paths)) => paths.iter().filter_map(Value::as_str).collect(),
         _ => {
@@ -1144,6 +1135,12 @@ fn user_invocable(skill_file: &Path) -> bool {
     })
 }
 
+/// A skill the agent never picks up by itself, only when typed: `disable-model-invocation: true`.
+fn is_manual_only_skill(skill_file: &Path) -> bool {
+    front_matter_value(skill_file, "disable-model-invocation")
+        .is_some_and(|value| value.eq_ignore_ascii_case("true"))
+}
+
 fn skill_to_value(skill: SessionChatSkill, agent_id: &str) -> Value {
     let mut value = json!({
         "directoryPath": skill.directory_path.to_string_lossy(),
@@ -1153,6 +1150,9 @@ fn skill_to_value(skill: SessionChatSkill, agent_id: &str) -> Value {
     });
     if let Some(variant_label) = skill.variant_label {
         value["variantLabel"] = Value::String(variant_label);
+    }
+    if is_manual_only_skill(&skill.skill_file_path) {
+        value["manualOnly"] = Value::Bool(true);
     }
     if GHOSTEX_AGENT_SKILL_NAMES.contains(&skill.name.as_str()) {
         value["ghostex"] = Value::Bool(true);
