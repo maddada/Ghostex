@@ -233,6 +233,9 @@ pub(crate) struct SidebarRailState {
     /// The rail armed the reveal, so leaving it disarms what it armed.
     #[cfg(not(ghostex_web))]
     pub(crate) reveal_armed: bool,
+    /// Cached GPUI view hosting the rail column so chat frames replay it instead of rebuilding.
+    pub(super) host: Option<gpui::Entity<super::render::SidebarRailHost>>,
+    pub(super) host_key: Cell<Option<super::render::SidebarRailKey>>,
 }
 
 impl SidebarRailState {

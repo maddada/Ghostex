@@ -13,6 +13,7 @@ pub(crate) mod breadcrumb;
 pub(crate) mod claude_cloud_button;
 pub(crate) mod git_summary;
 pub(crate) mod header_pins;
+mod host;
 pub(crate) mod jobs_button;
 pub(crate) mod overlap;
 pub(crate) mod session_details_button;

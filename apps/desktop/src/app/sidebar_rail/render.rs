@@ -341,9 +341,82 @@ impl GhostexGpuiApp {
         }
         entries
     }
+}
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct SidebarRailKey {
+    settings_rev: u64,
+    theme_roles_rev: u64,
+    has_snapshot: bool,
+    sidebar_collapsed: bool,
+    lights_in_rail: bool,
+    floating_layout: bool,
+    fullscreen: bool,
+    window_active: bool,
+}
+
+/// Cached GPUI view hosting the sidebar rail so frames driven only by child chat views (scroll
+/// ticks, composer animations, caret blinks, and 30 FPS indicator pulses) replay the rail from
+/// GPUI's retained cache instead of rebuilding every icon, tooltip, and drop slot.
+pub(super) struct SidebarRailHost {
+    app: gpui::WeakEntity<GhostexGpuiApp>,
+}
+
+impl Render for SidebarRailHost {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        match self.app.upgrade() {
+            Some(app) => app.update(cx, |app, cx| app.render_sidebar_rail_inner(window, cx)),
+            None => div().into_any_element(),
+        }
+    }
+}
+
+impl GhostexGpuiApp {
     /// The rail column, left of the sidebar, from the window's top to its bottom.
     pub(crate) fn render_sidebar_rail(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let key = SidebarRailKey {
+            settings_rev: crate::shared_settings::shared_sidebar_settings_snapshot().revision(),
+            theme_roles_rev: crate::app::helpers::theme_roles_revision(),
+            has_snapshot: self.native_sidebar.snapshot.is_some(),
+            sidebar_collapsed: self.sidebar_layout_collapsed(),
+            lights_in_rail: self.window_lights_in_rail(),
+            floating_layout: crate::app::helpers::floating_sidebar_layout(),
+            fullscreen: window.is_fullscreen(),
+            window_active: window.is_window_active(),
+        };
+        #[cfg(not(ghostex_web))]
+        let sidebar_animating = self.panel_motion.sidebar.frame().animating;
+        #[cfg(ghostex_web)]
+        let sidebar_animating = false;
+
+        let app = cx.weak_entity();
+        let host = self
+            .sidebar_rail
+            .host
+            .get_or_insert_with(|| cx.new(|_| SidebarRailHost { app }))
+            .clone();
+        if window.view_was_notified(cx.entity_id())
+            || sidebar_animating
+            || self.sidebar_rail.host_key.get() != Some(key)
+        {
+            self.sidebar_rail.host_key.set(Some(key));
+            window.render_view_this_frame(host.entity_id());
+        }
+        gpui::AnyView::from(host)
+            .cached(
+                gpui::StyleRefinement::default()
+                    .w(px(RAIL_WIDTH))
+                    .h_full()
+                    .flex_shrink_0(),
+            )
+            .into_any_element()
+    }
+
+    fn render_sidebar_rail_inner(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,

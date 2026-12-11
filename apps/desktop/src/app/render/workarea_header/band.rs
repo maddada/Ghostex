@@ -40,7 +40,15 @@ impl GhostexGpuiApp {
     ///
     /// CDXC:Titlebar 2026-09-23 WHY:
     /// Linux client decorations (and Hyprland, which draws no titlebar for Ghostex: `linux_app_draws_window_caption`) use this same band ownership; putting its window controls among project actions left them above the sessions column when Code or Browser opened to the right.
-    pub(crate) fn render_workarea_header(
+    pub(super) fn workarea_header_band_height(&self) -> f32 {
+        if self.workarea_header_hosts_view_tab_strip() && self.view_panel_maximized() {
+            WORKAREA_VIEW_TAB_STRIP_HEIGHT
+        } else {
+            WORKAREA_HEADER_HEIGHT
+        }
+    }
+
+    pub(super) fn render_workarea_header_body(
         &self,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
@@ -49,12 +57,6 @@ impl GhostexGpuiApp {
         let split_ratio = workarea_split_ratio(self.project_editor_shell.workarea_split_ratio);
         let trailing_reserve = self.workarea_header_trailing_dock_reserve(window);
         let strip_mode = self.open_view_mode().unwrap_or(TitlebarMode::Agents);
-        // An expanded panel runs under the header row too, so the whole band shrinks to the strip.
-        let band_height = if hosts_tab_strip && self.view_panel_maximized() {
-            WORKAREA_VIEW_TAB_STRIP_HEIGHT
-        } else {
-            WORKAREA_HEADER_HEIGHT
-        };
         /*
         CDXC:Titlebar 2026-11-16 DECISION:
         User, on Linux: the transcript scrolled up behind minimise, maximise and close and showed through them, because the header row paints its colour but the caption controls beside it painted none. They take the colour of the band region they sit in: the header row's over the sessions column, the tab strip's over a view panel, the reserve's over a right-docked command pane. Windows draws the same controls through this code.
@@ -121,11 +123,7 @@ impl GhostexGpuiApp {
             })
             .children(notch_spacer);
         h_flex()
-            .absolute()
-            .top_0()
-            .left_0()
-            .right_0()
-            .h(px(band_height))
+            .size_full()
             .items_start()
             .child(
                 header_region.child(
@@ -247,7 +245,7 @@ impl GhostexGpuiApp {
     /// keep its width free or the tab strip would run on past the view panel and over the pane's own
     /// tab bar. The plan is recomputed from the same inputs `render_workspace_with_command_pane`
     /// uses, in the same frame, rather than read back from a recorded bounds rectangle.
-    fn workarea_header_trailing_dock_reserve(&self, window: &Window) -> f32 {
+    pub(super) fn workarea_header_trailing_dock_reserve(&self, window: &Window) -> f32 {
         // A right dock opening or closing reserves what is on screen of it this frame.
         let frame = self.panel_motion.command_pane.frame();
         if frame.animating && self.command_pane_side == GpuiCommandPaneSide::Right {

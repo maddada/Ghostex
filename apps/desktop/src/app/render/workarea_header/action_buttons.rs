@@ -177,9 +177,10 @@ impl GhostexGpuiApp {
         };
         let anchor_state =
             window.use_keyed_state(spec.id, cx, |_, _| GpuiTitlebarPopupAnchorState::default());
-        let anchor_bounds = anchor_state.read(cx).bounds;
-        let trigger_bounds_captured = anchor_state.read(cx).trigger_bounds_captured;
-        let trigger_bounds = trigger_bounds_captured.then_some(anchor_bounds);
+        let anchor_main_left = anchor_state.clone();
+        let anchor_main_right = anchor_state.clone();
+        let anchor_caret_left = anchor_state.clone();
+        let anchor_caret_right = anchor_state.clone();
 
         let main = div()
             .id(SharedString::from(format!("{}-main", spec.id)))
@@ -207,6 +208,8 @@ impl GhostexGpuiApp {
                     window.prevent_default();
                     cx.stop_propagation();
                     this.header_pins.unpin_row_in.set(None);
+                    let state = anchor_main_left.read(cx);
+                    let trigger_bounds = state.trigger_bounds_captured.then_some(state.bounds);
                     primary(this, trigger_bounds, window, cx);
                 }),
             )
@@ -219,6 +222,8 @@ impl GhostexGpuiApp {
                     window.prevent_default();
                     cx.stop_propagation();
                     this.header_pins.unpin_row_in.set(Some(kind));
+                    let state = anchor_main_right.read(cx);
+                    let trigger_bounds = state.trigger_bounds_captured.then_some(state.bounds);
                     menu(this, trigger_bounds, window, cx);
                 }),
             )
@@ -276,6 +281,8 @@ impl GhostexGpuiApp {
                     window.prevent_default();
                     cx.stop_propagation();
                     this.header_pins.unpin_row_in.set(None);
+                    let state = anchor_caret_left.read(cx);
+                    let trigger_bounds = state.trigger_bounds_captured.then_some(state.bounds);
                     menu(this, trigger_bounds, window, cx);
                 }),
             )
@@ -285,6 +292,8 @@ impl GhostexGpuiApp {
                     window.prevent_default();
                     cx.stop_propagation();
                     this.header_pins.unpin_row_in.set(None);
+                    let state = anchor_caret_right.read(cx);
+                    let trigger_bounds = state.trigger_bounds_captured.then_some(state.bounds);
                     menu(this, trigger_bounds, window, cx);
                 }),
             )
@@ -308,16 +317,10 @@ impl GhostexGpuiApp {
                 let anchor_state = anchor_state.clone();
                 let app = cx.entity().downgrade();
                 move |bounds, window, cx| {
-                    let (first_capture, moved) = anchor_state.update(cx, |state, _| {
-                        let first_capture = !state.trigger_bounds_captured;
-                        let moved = state.bounds != bounds;
+                    anchor_state.update(cx, |state, _| {
                         state.bounds = bounds;
                         state.trigger_bounds_captured = true;
-                        (first_capture, moved)
                     });
-                    if first_capture || moved {
-                        window.request_animation_frame();
-                    }
                     GhostexGpuiApp::open_pending_titlebar_popup(
                         app.clone(),
                         &[kind],

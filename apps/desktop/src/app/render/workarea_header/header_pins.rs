@@ -112,6 +112,9 @@ pub(crate) struct HeaderPinsState {
     pub(crate) unpin_row_in: Cell<Option<GpuiTitlebarPopupKind>>,
     /// The Voice arrow's menu was opened by right-clicking the headset: it ends with the pin row.
     pub(crate) voice_unpin_row: Cell<bool>,
+    /// Cached GPUI view hosting the header band so child chat frames replay it instead of rebuilding.
+    pub(super) host: Option<gpui::Entity<super::host::WorkareaHeaderHost>>,
+    pub(super) host_key: Cell<Option<super::host::WorkareaHeaderKey>>,
 }
 
 impl HeaderPinsState {
