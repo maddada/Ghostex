@@ -8,7 +8,7 @@
 //! is purely derived state, deleting it or going back to an older Ghostex
 //! release is always safe and simply triggers an incremental catch-up pass.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock};
@@ -24,12 +24,50 @@ use crate::scan::answers::{
     discover_transcript_sources, extract_answers_from_file, TranscriptSource,
 };
 use crate::scan::{Meta, Record, RecordKind, SessionScope};
+use crate::wyhash::Wyhash;
 
 const SEARCH_DB_FILE_NAME: &str = "search_index.sqlite3";
 const SCHEMA_VERSION: i64 = 1;
 const BUSY_TIMEOUT_SECS: u64 = 10;
 const USER_SYNC_BATCH_SIZE: usize = 500;
-const MAX_SUBSEQUENCE_LIKE_CHARS: usize = 16;
+const MAX_SUBSEQUENCE_LIKE_CHARS: usize = 8;
+const MAX_ACRONYM_SUPPLEMENT_CHARS: usize = 5;
+const MAX_SUBSEQUENCE_FALLBACK_ROWS: usize = 1_000;
+
+struct CachedUserStamps {
+    data_version: i64,
+    stamps: HashMap<u64, UserRowStamp>,
+}
+
+static USER_STAMPS_CACHE: OnceLock<Mutex<HashMap<PathBuf, CachedUserStamps>>> = OnceLock::new();
+
+fn user_stamps_cache() -> &'static Mutex<HashMap<PathBuf, CachedUserStamps>> {
+    USER_STAMPS_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn default_meta_json() -> &'static str {
+    static DEFAULT: OnceLock<String> = OnceLock::new();
+    DEFAULT.get_or_init(|| {
+        serde_json::to_string(&Meta::default()).unwrap_or_else(|_| "{}".to_string())
+    })
+}
+
+fn str_hash(s: &str) -> u64 {
+    if s.is_empty() {
+        return 0;
+    }
+    let mut h = Wyhash::new(0);
+    h.update(s.as_bytes());
+    h.finish()
+}
+
+#[derive(Clone, Copy)]
+struct UserRowStamp {
+    ts: i64,
+    title_hash: u64,
+    project_hash: u64,
+    session_hash: u64,
+}
 
 /// Serializes in-process SQLite writers (foreground user sync batches,
 /// foreground/background answer sync, debounced nudges, and schema init/recreate)
@@ -73,6 +111,10 @@ CREATE INDEX IF NOT EXISTS idx_search_items_agent_kind_ts
     ON search_items(agent, kind, ts DESC);
 CREATE INDEX IF NOT EXISTS idx_search_items_source_path
     ON search_items(source_path);
+CREATE INDEX IF NOT EXISTS idx_search_items_kind_project_ts
+    ON search_items(kind, project, ts DESC, agent);
+CREATE INDEX IF NOT EXISTS idx_search_items_ts_doc
+    ON search_items(ts DESC, doc_id ASC, kind, agent, project);
 
 CREATE VIRTUAL TABLE IF NOT EXISTS search_items_fts USING fts5(
     text,
@@ -100,6 +142,13 @@ CREATE TRIGGER IF NOT EXISTS search_items_au AFTER UPDATE ON search_items BEGIN
 END;
 "#;
 
+const EXTRA_INDEXES_SQL: &str = r#"
+CREATE INDEX IF NOT EXISTS idx_search_items_kind_project_ts
+    ON search_items(kind, project, ts DESC, agent);
+CREATE INDEX IF NOT EXISTS idx_search_items_ts_doc
+    ON search_items(ts DESC, doc_id ASC, kind, agent, project);
+"#;
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct AnswerSyncStats {
     pub files_indexed: usize,
@@ -124,6 +173,8 @@ pub struct SearchStore {
     db_path: PathBuf,
     /// The conversations whose transcripts this store indexes answers from (scan/scope.rs).
     scope: SessionScope,
+    /// Incremented whenever this connection commits a write so in-process caches invalidate.
+    write_gen: u64,
 }
 
 enum InitError {
@@ -173,8 +224,10 @@ fn configure_and_init(conn: &mut Connection) -> Result<(), InitError> {
     }
     conn.pragma_update(None, "synchronous", "NORMAL")?;
     conn.pragma_update(None, "temp_store", "MEMORY")?;
+    let _ = conn.pragma_update(None, "cache_size", -16000);
     let user_version: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
     if user_version == SCHEMA_VERSION {
+        ensure_extra_indexes(conn)?;
         return Ok(());
     }
     if user_version != 0 {
@@ -189,6 +242,23 @@ fn configure_and_init(conn: &mut Connection) -> Result<(), InitError> {
     } else if tx_version != SCHEMA_VERSION {
         return Err(InitError::SchemaVersionMismatch);
     }
+    tx.commit()?;
+    Ok(())
+}
+
+fn ensure_extra_indexes(conn: &mut Connection) -> Result<(), InitError> {
+    let have_all: bool = conn
+        .query_row(
+            "SELECT COUNT(*) = 2 FROM sqlite_master WHERE type = 'index' AND name IN ('idx_search_items_kind_project_ts', 'idx_search_items_ts_doc')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap_or(false);
+    if have_all {
+        return Ok(());
+    }
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    tx.execute_batch(EXTRA_INDEXES_SQL)?;
     tx.commit()?;
     Ok(())
 }
@@ -215,6 +285,7 @@ impl SearchStore {
                         conn,
                         db_path,
                         scope: SessionScope::all(),
+                        write_gen: 0,
                     })
                 }
                 Err(InitError::Corrupt | InitError::SchemaVersionMismatch) => true,
@@ -233,6 +304,7 @@ impl SearchStore {
             conn,
             db_path,
             scope: SessionScope::all(),
+            write_gen: 0,
         })
     }
 
@@ -245,6 +317,61 @@ impl SearchStore {
         self.scope = scope;
     }
 
+    /// Monotonic change token covering both external connections (`PRAGMA data_version`)
+    /// and writes committed by this connection (`write_gen`).
+    pub fn change_token(&self) -> (i64, u64) {
+        let dv: i64 = self
+            .conn
+            .pragma_query_value(None, "data_version", |row| row.get(0))
+            .unwrap_or(0);
+        (dv, self.write_gen)
+    }
+
+    /// Fast O(1) check whether the store already contains at least one indexed row.
+    pub fn has_any_items(&self) -> bool {
+        self.conn
+            .query_row("SELECT 1 FROM search_items LIMIT 1", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .optional()
+            .ok()
+            .flatten()
+            .is_some()
+    }
+
+    fn load_user_row_stamps(&self) -> Option<HashMap<u64, UserRowStamp>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT item_key, ts, title, project, session_id FROM search_items WHERE kind = 'user'")
+            .ok()?;
+        let rows = stmt
+            .query_map([], |row| {
+                let key_hex: String = row.get(0)?;
+                let ts: i64 = row.get(1)?;
+                let title: String = row.get(2)?;
+                let project: String = row.get(3)?;
+                let session: String = row.get(4)?;
+                Ok((key_hex, ts, title, project, session))
+            })
+            .ok()?;
+        let mut out = HashMap::new();
+        for item in rows.flatten() {
+            let (key_hex, ts, title, project, session) = item;
+            if let Ok(key) = u64::from_str_radix(&key_hex, 16) {
+                out.insert(
+                    key,
+                    UserRowStamp {
+                        ts,
+                        title_hash: str_hash(&title),
+                        project_hash: str_hash(&project),
+                        session_hash: str_hash(&session),
+                    },
+                );
+            }
+        }
+        Some(out)
+    }
+
     /// Upsert user prompt records in bounded transactions so writers and readers
     /// never block for seconds, skipping rows whose key and metadata are unchanged.
     pub fn sync_user_records(&mut self, records: &[Record]) -> UserSyncStats {
@@ -254,9 +381,71 @@ impl SearchStore {
                 complete: true,
             };
         }
+
+        let current_dv: i64 = self
+            .conn
+            .pragma_query_value(None, "data_version", |row| row.get(0))
+            .unwrap_or(0);
+        let mut stamps = {
+            let cache = user_stamps_cache()
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            cache
+                .get(&self.db_path)
+                .filter(|entry| entry.data_version == current_dv)
+                .map(|entry| entry.stamps.clone())
+        };
+        if stamps.is_none() {
+            stamps = self.load_user_row_stamps();
+        }
+        let default_meta = Meta::default();
+        let default_json = default_meta_json();
+
+        let dirty: Vec<(u64, &Record)> = records
+            .iter()
+            .filter_map(|rec| {
+                let key_u64 = favorites::key_for_kind(rec.agent.label(), rec.kind, &rec.text);
+                if let Some(ref map) = stamps {
+                    if rec.kind == RecordKind::User {
+                        if let Some(old) = map.get(&key_u64) {
+                            let changed = rec.ts > old.ts
+                                || (!rec.title.is_empty() && str_hash(&rec.title) != old.title_hash)
+                                || (!rec.project.is_empty()
+                                    && str_hash(&rec.project) != old.project_hash)
+                                || (!rec.session.is_empty()
+                                    && str_hash(&rec.session) != old.session_hash);
+                            if !changed {
+                                return None;
+                            }
+                        }
+                    }
+                }
+                Some((key_u64, rec))
+            })
+            .collect();
+
+        if dirty.is_empty() {
+            if let Some(map) = stamps {
+                let mut cache = user_stamps_cache()
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner());
+                cache.insert(
+                    self.db_path.clone(),
+                    CachedUserStamps {
+                        data_version: current_dv,
+                        stamps: map,
+                    },
+                );
+            }
+            return UserSyncStats {
+                written: 0,
+                complete: true,
+            };
+        }
+
         let mut written = 0usize;
         let mut complete = true;
-        for chunk in records.chunks(USER_SYNC_BATCH_SIZE) {
+        for chunk in dirty.chunks(USER_SYNC_BATCH_SIZE) {
             let _guard = write_lock();
             let Ok(tx) = self
                 .conn
@@ -288,13 +477,14 @@ impl SearchStore {
                     complete = false;
                     break;
                 };
-                for rec in chunk {
-                    let item_key = format!(
-                        "{:016x}",
-                        favorites::key_for_kind(rec.agent.label(), rec.kind, &rec.text)
-                    );
-                    let meta_json =
-                        serde_json::to_string(&rec.meta).unwrap_or_else(|_| "{}".to_string());
+                for (key_u64, rec) in chunk {
+                    let item_key = format!("{key_u64:016x}");
+                    let owned_meta_json: Option<String> = if rec.meta == default_meta {
+                        None
+                    } else {
+                        Some(serde_json::to_string(&rec.meta).unwrap_or_else(|_| "{}".to_string()))
+                    };
+                    let meta_json = owned_meta_json.as_deref().unwrap_or(default_json);
                     match stmt.execute(params![
                         item_key,
                         rec.agent.label(),
@@ -315,8 +505,52 @@ impl SearchStore {
             }
             if tx.commit().is_ok() {
                 written += batch_written;
+                if batch_written > 0 {
+                    self.write_gen = self.write_gen.wrapping_add(1);
+                }
+                if let Some(ref mut map) = stamps {
+                    for (key_u64, rec) in chunk {
+                        if rec.kind != RecordKind::User {
+                            continue;
+                        }
+                        let entry = map.entry(*key_u64).or_insert(UserRowStamp {
+                            ts: rec.ts,
+                            title_hash: 0,
+                            project_hash: 0,
+                            session_hash: 0,
+                        });
+                        entry.ts = entry.ts.max(rec.ts);
+                        if !rec.title.is_empty() {
+                            entry.title_hash = str_hash(&rec.title);
+                        }
+                        if !rec.project.is_empty() {
+                            entry.project_hash = str_hash(&rec.project);
+                        }
+                        if !rec.session.is_empty() {
+                            entry.session_hash = str_hash(&rec.session);
+                        }
+                    }
+                }
             } else {
                 complete = false;
+            }
+        }
+        if complete {
+            if let Some(map) = stamps {
+                let next_dv: i64 = self
+                    .conn
+                    .pragma_query_value(None, "data_version", |row| row.get(0))
+                    .unwrap_or(current_dv);
+                let mut cache = user_stamps_cache()
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner());
+                cache.insert(
+                    self.db_path.clone(),
+                    CachedUserStamps {
+                        data_version: next_dv,
+                        stamps: map,
+                    },
+                );
             }
         }
         UserSyncStats { written, complete }
@@ -453,10 +687,36 @@ impl SearchStore {
             ],
         );
         if tx.commit().is_ok() {
+            if written > 0 {
+                self.write_gen = self.write_gen.wrapping_add(1);
+            }
             written
         } else {
             0
         }
+    }
+
+    fn load_indexed_file_stamps(&self) -> HashMap<String, (u64, i64)> {
+        let mut out = HashMap::new();
+        let Ok(mut stmt) = self
+            .conn
+            .prepare("SELECT path, size, mtime_ns FROM indexed_files")
+        else {
+            return out;
+        };
+        let Ok(rows) = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, i64>(2)?,
+            ))
+        }) else {
+            return out;
+        };
+        for (path, size, mtime_ns) in rows.flatten() {
+            out.insert(path, (size.max(0) as u64, mtime_ns));
+        }
+        out
     }
 
     /// Incrementally index newest changed transcript files within `max_files` and `max_duration`.
@@ -468,6 +728,7 @@ impl SearchStore {
     ) -> AnswerSyncStats {
         let started = Instant::now();
         let sources = discover_transcript_sources(home);
+        let indexed = self.load_indexed_file_stamps();
         let mut stats = AnswerSyncStats::default();
         let mut pending_seen = 0usize;
         for source in sources {
@@ -475,7 +736,7 @@ impl SearchStore {
                 continue;
             }
             let path_str = source.path.to_string_lossy();
-            if self.file_is_current(&path_str, source.size, source.mtime_ns) {
+            if indexed.get(path_str.as_ref()) == Some(&(source.size, source.mtime_ns)) {
                 continue;
             }
             if stats.files_indexed >= max_files || started.elapsed() >= max_duration {
@@ -645,23 +906,29 @@ impl SearchStore {
         project: Option<&str>,
         params: &mut Vec<rusqlite::types::Value>,
         prefix: &str,
+        always_include_kind: bool,
     ) -> String {
-        let effective_kinds: Vec<&str> = if kinds.is_empty() {
-            vec![RecordKind::User.as_str(), RecordKind::AgentAnswer.as_str()]
-        } else {
-            kinds.iter().map(|k| k.as_str()).collect()
-        };
+        let has_user = kinds.is_empty() || kinds.contains(&RecordKind::User);
+        let has_answer = kinds.is_empty() || kinds.contains(&RecordKind::AgentAnswer);
+        let all_kinds = has_user && has_answer;
 
         let mut clauses = Vec::new();
-        let placeholders = effective_kinds
-            .iter()
-            .map(|k| {
-                params.push(rusqlite::types::Value::Text((*k).to_string()));
-                "?".to_string()
-            })
-            .collect::<Vec<_>>()
-            .join(", ");
-        clauses.push(format!("{prefix}kind IN ({placeholders})"));
+        if always_include_kind || !all_kinds {
+            let effective_kinds: Vec<&str> = if all_kinds {
+                vec![RecordKind::User.as_str(), RecordKind::AgentAnswer.as_str()]
+            } else {
+                kinds.iter().map(|k| k.as_str()).collect()
+            };
+            let placeholders = effective_kinds
+                .iter()
+                .map(|k| {
+                    params.push(rusqlite::types::Value::Text((*k).to_string()));
+                    "?".to_string()
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            clauses.push(format!("{prefix}kind IN ({placeholders})"));
+        }
         if !agents.is_empty() {
             let agent_ph = agents
                 .iter()
@@ -677,7 +944,11 @@ impl SearchStore {
             params.push(rusqlite::types::Value::Text(proj.to_string()));
             clauses.push(format!("{prefix}project = ?"));
         }
-        clauses.join(" AND ")
+        if clauses.is_empty() {
+            "1=1".to_string()
+        } else {
+            clauses.join(" AND ")
+        }
     }
 
     fn row_to_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<Option<Record>> {
@@ -694,7 +965,14 @@ impl SearchStore {
             return Ok(None);
         };
         let kind = RecordKind::parse(&kind_str).unwrap_or(RecordKind::User);
-        let meta: Meta = serde_json::from_str(&meta_json).unwrap_or_default();
+        let meta: Meta = if meta_json.is_empty()
+            || meta_json == "{}"
+            || meta_json == default_meta_json()
+        {
+            Meta::default()
+        } else {
+            serde_json::from_str(&meta_json).unwrap_or_default()
+        };
         Ok(Some(Record {
             agent,
             kind,
@@ -719,7 +997,8 @@ impl SearchStore {
         limit: usize,
     ) -> EmptyPageResult {
         let mut count_params = Vec::new();
-        let count_where = Self::build_filter_clause(kinds, agents, project, &mut count_params, "");
+        let count_where =
+            Self::build_filter_clause(kinds, agents, project, &mut count_params, "", false);
         let count_sql = format!("SELECT COUNT(*) FROM search_items WHERE {count_where}");
         let matched = self
             .conn
@@ -737,7 +1016,8 @@ impl SearchStore {
         }
 
         let mut page_params = Vec::new();
-        let page_where = Self::build_filter_clause(kinds, agents, project, &mut page_params, "");
+        let page_where =
+            Self::build_filter_clause(kinds, agents, project, &mut page_params, "", false);
         let sql = if limit == 0 {
             page_params.push(rusqlite::types::Value::Integer(offset as i64));
             format!(
@@ -773,8 +1053,8 @@ impl SearchStore {
     }
 
     /// Pull candidate records using FTS5 trigram search (for >= 3-char tokens),
-    /// full-table `LIKE` search (for 1-2 char tokens), and subsequence `LIKE`
-    /// fallback so older short/fuzzy matches remain reachable across large histories.
+    /// full-table `LIKE` search (for 1-2 char tokens), and a bounded subsequence
+    /// `LIKE` fallback for sparse acronym / fuzzy queries.
     pub fn query_candidates(
         &self,
         query: &str,
@@ -797,21 +1077,30 @@ impl SearchStore {
 
         if let Some(ref expr) = fts_expr {
             let mut params = vec![rusqlite::types::Value::Text(expr.clone())];
-            let where_clause = Self::build_filter_clause(kinds, agents, project, &mut params, "s.");
+            let where_clause =
+                Self::build_filter_clause(kinds, agents, project, &mut params, "s2.", false);
             let short_patterns = Self::short_token_like_patterns(trimmed);
             let mut extra_likes = String::new();
             for pat in short_patterns {
                 params.push(rusqlite::types::Value::Text(pat));
-                extra_likes.push_str(r" AND s.text LIKE ? ESCAPE '\'");
+                extra_likes.push_str(r" AND s2.text LIKE ? ESCAPE '\'");
             }
             params.push(rusqlite::types::Value::Integer(max_candidates as i64));
+            // Two-stage subquery: sort only (doc_id, ts) in the temp B-tree instead of copying
+            // multi-KB `text` columns for every FTS5 hit before applying LIMIT. The final small
+            // set of <= max_candidates rows is sorted by ts DESC in Rust to avoid a second SQLite
+            // temp B-tree over the full text payloads.
             let sql = format!(
                 "SELECT s.agent, s.kind, s.session_id, s.project, s.title, s.text, s.ts, s.interrupted, s.meta_json, s.item_key \
-                 FROM search_items_fts f \
-                 JOIN search_items s ON s.doc_id = f.rowid \
-                 WHERE search_items_fts MATCH ? AND {where_clause}{extra_likes} \
-                 ORDER BY s.ts DESC \
-                 LIMIT ?"
+                 FROM search_items s \
+                 WHERE s.doc_id IN ( \
+                     SELECT s2.doc_id \
+                     FROM search_items_fts f \
+                     JOIN search_items s2 ON s2.doc_id = f.rowid \
+                     WHERE search_items_fts MATCH ? AND {where_clause}{extra_likes} \
+                     ORDER BY s2.ts DESC \
+                     LIMIT ? \
+                 )"
             );
             if let Ok(mut stmt) = self.conn.prepare(&sql) {
                 if let Ok(rows) = stmt.query_map(params_from_iter(params.iter()), |row| {
@@ -827,18 +1116,20 @@ impl SearchStore {
                     }
                 }
             }
+            results.sort_by(|a, b| b.ts.cmp(&a.ts));
         } else if let Some(like_pat) = Self::like_tokens_pattern(query) {
             // Short queries (< 3-char tokens, e.g. "ci", "go", "db", "a", or whitespace):
-            // scan the full index with SQL LIKE rather than stopping at the newest N rows.
+            // scan in reverse-chronological index order and stop as soon as LIMIT is filled.
             let mut params = Vec::new();
-            let where_clause = Self::build_filter_clause(kinds, agents, project, &mut params, "");
+            let where_clause =
+                Self::build_filter_clause(kinds, agents, project, &mut params, "", false);
             params.push(rusqlite::types::Value::Text(like_pat));
             params.push(rusqlite::types::Value::Integer(max_candidates as i64));
             let sql = format!(
                 "SELECT agent, kind, session_id, project, title, text, ts, interrupted, meta_json, item_key \
                  FROM search_items \
                  WHERE {where_clause} AND text LIKE ? ESCAPE '\\' \
-                 ORDER BY ts DESC \
+                 ORDER BY ts DESC, doc_id ASC \
                  LIMIT ?"
             );
             if let Ok(mut stmt) = self.conn.prepare(&sql) {
@@ -857,45 +1148,50 @@ impl SearchStore {
             }
         }
 
-        // For sparse acronym / fuzzy queries with few literal hits, pull full-table
-        // subsequence LIKE matches (for <= 16-char queries) so older fuzzy hits are not lost.
-        // Single-character queries have no non-literal fuzzy matches beyond Stage 2.
-        let single_char_query = trimmed.chars().count() <= 1;
-        if !single_char_query && results.len() < 250 {
-            let remaining = max_candidates.saturating_sub(results.len());
+        // Sparse acronym / fuzzy subsequence fallback:
+        // - Single-character queries have no non-literal fuzzy matches beyond Stage 2.
+        // - Queries > 16 chars never do an unfiltered full-table scan.
+        // - Once FTS5 already found exact hits for a multi-word or >5-char query, skip the
+        //   expensive full-table LIKE scan (short <=5-char single-word acronyms like "rfp"
+        //   still supplement sparse FTS hits).
+        let trimmed_chars = trimmed.chars().count();
+        let is_short_acronym =
+            trimmed_chars <= MAX_ACRONYM_SUPPLEMENT_CHARS && !trimmed.contains(char::is_whitespace);
+        let should_run_stage3 = trimmed_chars >= 2
+            && trimmed_chars <= MAX_SUBSEQUENCE_LIKE_CHARS
+            && results.len() < 250
+            && (results.is_empty() || fts_expr.is_none() || is_short_acronym);
+
+        if should_run_stage3 {
+            let remaining = max_candidates
+                .saturating_sub(results.len())
+                .min(MAX_SUBSEQUENCE_FALLBACK_ROWS);
             if remaining > 0 {
-                let mut params = Vec::new();
-                let where_clause =
-                    Self::build_filter_clause(kinds, agents, project, &mut params, "");
-                let sql = if let Some(subseq_pat) = Self::like_subsequence_pattern(trimmed) {
+                if let Some(subseq_pat) = Self::like_subsequence_pattern(trimmed) {
+                    let mut params = Vec::new();
+                    let where_clause =
+                        Self::build_filter_clause(kinds, agents, project, &mut params, "", false);
                     params.push(rusqlite::types::Value::Text(subseq_pat));
                     params.push(rusqlite::types::Value::Integer(remaining as i64));
-                    format!(
+                    let sql = format!(
                         "SELECT agent, kind, session_id, project, title, text, ts, interrupted, meta_json, item_key \
                          FROM search_items \
                          WHERE {where_clause} AND text LIKE ? ESCAPE '\\' \
-                         ORDER BY ts DESC \
+                         ORDER BY ts DESC, doc_id ASC \
                          LIMIT ?"
-                    )
-                } else {
-                    params.push(rusqlite::types::Value::Integer(remaining as i64));
-                    format!(
-                        "SELECT agent, kind, session_id, project, title, text, ts, interrupted, meta_json, item_key \
-                         FROM search_items \
-                         WHERE {where_clause} \
-                         ORDER BY ts DESC \
-                         LIMIT ?"
-                    )
-                };
-                if let Ok(mut stmt) = self.conn.prepare(&sql) {
-                    if let Ok(rows) = stmt.query_map(params_from_iter(params.iter()), |row| {
-                        let key: String = row.get(9)?;
-                        Ok((Self::row_to_record(row)?, key))
-                    }) {
-                        for item in rows.flatten() {
-                            if let (Some(rec), key) = item {
-                                if seen_keys.insert(key) {
-                                    results.push(rec);
+                    );
+                    if let Ok(mut stmt) = self.conn.prepare(&sql) {
+                        if let Ok(rows) =
+                            stmt.query_map(params_from_iter(params.iter()), |row| {
+                                let key: String = row.get(9)?;
+                                Ok((Self::row_to_record(row)?, key))
+                            })
+                        {
+                            for item in rows.flatten() {
+                                if let (Some(rec), key) = item {
+                                    if seen_keys.insert(key) {
+                                        results.push(rec);
+                                    }
                                 }
                             }
                         }
@@ -924,7 +1220,7 @@ impl SearchStore {
     /// Every item of `kinds`, of `agents` only when that list is not empty.
     pub fn total_count(&self, kinds: &[RecordKind], agents: &[Agent]) -> usize {
         let mut params = Vec::new();
-        let where_clause = Self::build_filter_clause(kinds, agents, None, &mut params, "");
+        let where_clause = Self::build_filter_clause(kinds, agents, None, &mut params, "", false);
         let sql = format!("SELECT COUNT(*) FROM search_items WHERE {where_clause}");
         self.conn
             .query_row(&sql, params_from_iter(params.iter()), |row| {
@@ -937,7 +1233,9 @@ impl SearchStore {
     /// The projects and agents of the items of `kinds`, of `agents` only when that list is not empty.
     pub fn facets(&self, kinds: &[RecordKind], agents: &[Agent]) -> (Vec<String>, Vec<Agent>) {
         let mut params = Vec::new();
-        let where_clause = Self::build_filter_clause(kinds, agents, None, &mut params, "");
+        // Always include `kind IN (...)` so SQLite uses the covering index
+        // `idx_search_items_kind_project_ts(kind, project, ts DESC, agent)`.
+        let where_clause = Self::build_filter_clause(kinds, agents, None, &mut params, "", true);
 
         let mut projects = Vec::new();
         let proj_sql = format!(

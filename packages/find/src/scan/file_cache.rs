@@ -1,0 +1,226 @@
+//! Rebuildable per-file scan cache (`scan_cache.sqlite3`) shared by `gx f` and `gxserver`.
+//!
+//! Avoids re-reading gigabytes of unchanged JSONL transcripts (Cursor, Grok, Pi, OMP,
+//! Claude history, Antigravity first-prompts) on every scan while staying 100% derived
+//! and safe to delete.
+
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, UNIX_EPOCH};
+
+use rusqlite::{params, Connection, TransactionBehavior};
+
+use crate::agent::Agent;
+
+use super::Record;
+
+const SCAN_CACHE_FILE_NAME: &str = "scan_cache.sqlite3";
+const SCAN_CACHE_SCHEMA_VERSION: i64 = 1;
+
+const SCAN_CACHE_SCHEMA_SQL: &str = r#"
+CREATE TABLE IF NOT EXISTS file_records (
+    agent TEXT NOT NULL,
+    path TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    mtime_ns INTEGER NOT NULL,
+    payload TEXT NOT NULL,
+    PRIMARY KEY (agent, path)
+);
+"#;
+
+#[derive(Clone, Debug)]
+pub(super) struct CachedEntry {
+    pub(super) size: u64,
+    pub(super) mtime_ns: i64,
+    pub(super) payload: String,
+}
+
+#[derive(Default)]
+pub(super) struct AgentFileCache {
+    pub(super) existing: HashMap<String, CachedEntry>,
+    pub(super) updates: Vec<(String, u64, i64, String)>,
+    pub(super) live_paths: Vec<String>,
+    pub(super) prune_missing: bool,
+}
+
+impl AgentFileCache {
+    pub(super) fn get_records(&self, path: &Path, size: u64, mtime_ns: i64) -> Option<Vec<Record>> {
+        let key = path.to_string_lossy();
+        let entry = self.existing.get(key.as_ref())?;
+        if entry.size != size || entry.mtime_ns != mtime_ns {
+            return None;
+        }
+        serde_json::from_str::<Vec<Record>>(&entry.payload).ok()
+    }
+
+    pub(super) fn get_raw(&self, key: &str, size: u64, mtime_ns: i64) -> Option<&str> {
+        let entry = self.existing.get(key)?;
+        if entry.size != size || entry.mtime_ns != mtime_ns {
+            return None;
+        }
+        Some(&entry.payload)
+    }
+
+    pub(super) fn put_records(&mut self, path: &Path, size: u64, mtime_ns: i64, records: &[Record]) {
+        if let Ok(payload) = serde_json::to_string(records) {
+            self.updates
+                .push((path.to_string_lossy().into_owned(), size, mtime_ns, payload));
+        }
+    }
+
+    pub(super) fn put_raw(&mut self, key: String, size: u64, mtime_ns: i64, payload: String) {
+        self.updates.push((key, size, mtime_ns, payload));
+    }
+
+    pub(super) fn mark_live(&mut self, path: &Path) {
+        self.live_paths.push(path.to_string_lossy().into_owned());
+    }
+}
+
+pub(super) fn stat_stamp(meta: &fs::Metadata) -> Option<(u64, i64)> {
+    let mtime_ns = meta
+        .modified()
+        .ok()?
+        .duration_since(UNIX_EPOCH)
+        .ok()?
+        .as_nanos()
+        .min(i64::MAX as u128) as i64;
+    Some((meta.len(), mtime_ns))
+}
+
+pub(super) struct ScanCacheDb {
+    conn: Connection,
+}
+
+impl ScanCacheDb {
+    pub(super) fn open(cache_root: &Path) -> Option<Self> {
+        if cache_root.as_os_str().is_empty() || !cache_root.is_absolute() {
+            return None;
+        }
+        let _ = fs::create_dir_all(cache_root);
+        let db_path = cache_root.join(SCAN_CACHE_FILE_NAME);
+        let conn = Self::open_or_recreate(&db_path)?;
+        Some(Self { conn })
+    }
+
+    fn open_or_recreate(db_path: &Path) -> Option<Connection> {
+        if let Ok(mut conn) = Connection::open(db_path) {
+            if Self::init(&mut conn).is_ok() {
+                return Some(conn);
+            }
+        }
+        let _ = fs::remove_file(db_path);
+        let _ = fs::remove_file(PathBuf::from(format!("{}-wal", db_path.display())));
+        let _ = fs::remove_file(PathBuf::from(format!("{}-shm", db_path.display())));
+        let mut conn = Connection::open(db_path).ok()?;
+        Self::init(&mut conn).ok()?;
+        Some(conn)
+    }
+
+    fn init(conn: &mut Connection) -> rusqlite::Result<()> {
+        conn.busy_timeout(Duration::from_secs(5))?;
+        let journal_mode: String = conn.pragma_query_value(None, "journal_mode", |row| row.get(0))?;
+        if !journal_mode.eq_ignore_ascii_case("wal") {
+            conn.pragma_update(None, "journal_mode", "WAL")?;
+        }
+        conn.pragma_update(None, "synchronous", "NORMAL")?;
+        conn.pragma_update(None, "temp_store", "MEMORY")?;
+        let ver: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        if ver == SCAN_CACHE_SCHEMA_VERSION {
+            return Ok(());
+        }
+        if ver != 0 {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx_ver: i64 = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        if tx_ver == 0 {
+            tx.execute_batch(SCAN_CACHE_SCHEMA_SQL)?;
+            tx.pragma_update(None, "user_version", SCAN_CACHE_SCHEMA_VERSION)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub(super) fn load_all(&self) -> HashMap<String, HashMap<String, CachedEntry>> {
+        let mut by_agent: HashMap<String, HashMap<String, CachedEntry>> = HashMap::new();
+        let Ok(mut stmt) = self
+            .conn
+            .prepare("SELECT agent, path, size, mtime_ns, payload FROM file_records")
+        else {
+            return by_agent;
+        };
+        let Ok(rows) = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, i64>(2)?,
+                row.get::<_, i64>(3)?,
+                row.get::<_, String>(4)?,
+            ))
+        }) else {
+            return by_agent;
+        };
+        for (agent, path, size, mtime_ns, payload) in rows.flatten() {
+            by_agent.entry(agent).or_default().insert(
+                path,
+                CachedEntry {
+                    size: size.max(0) as u64,
+                    mtime_ns,
+                    payload,
+                },
+            );
+        }
+        by_agent
+    }
+
+    pub(super) fn apply_updates(&mut self, batches: &[(Agent, AgentFileCache)]) {
+        let has_work = batches.iter().any(|(_, cache)| {
+            !cache.updates.is_empty()
+                || (cache.prune_missing && cache.existing.len() > cache.live_paths.len())
+        });
+        if !has_work {
+            return;
+        }
+        let Ok(tx) = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+        else {
+            return;
+        };
+        {
+            let Ok(mut upsert) = tx.prepare_cached(
+                "INSERT INTO file_records (agent, path, size, mtime_ns, payload) \
+                 VALUES (?1, ?2, ?3, ?4, ?5) \
+                 ON CONFLICT(agent, path) DO UPDATE SET \
+                     size = excluded.size, \
+                     mtime_ns = excluded.mtime_ns, \
+                     payload = excluded.payload",
+            ) else {
+                return;
+            };
+            let Ok(mut delete) =
+                tx.prepare_cached("DELETE FROM file_records WHERE agent = ?1 AND path = ?2")
+            else {
+                return;
+            };
+            for (agent, cache) in batches {
+                let label = agent.label();
+                for (path, size, mtime_ns, payload) in &cache.updates {
+                    let _ = upsert.execute(params![label, path, *size as i64, *mtime_ns, payload]);
+                }
+                if cache.prune_missing && !cache.existing.is_empty() {
+                    let live: std::collections::HashSet<&str> =
+                        cache.live_paths.iter().map(String::as_str).collect();
+                    for old_path in cache.existing.keys() {
+                        if !live.contains(old_path.as_str()) {
+                            let _ = delete.execute(params![label, old_path]);
+                        }
+                    }
+                }
+            }
+        }
+        let _ = tx.commit();
+    }
+}

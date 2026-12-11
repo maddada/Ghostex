@@ -333,7 +333,8 @@ fn collect_hits_slice(
     kinds: u8,
     project: Option<&str>,
 ) -> Vec<RankedHit> {
-    let workers = query_worker_count(records.len());
+    let total_bytes: usize = records.iter().map(|r| r.text.len()).sum();
+    let workers = query_worker_count(records.len(), total_bytes);
     if workers <= 1 {
         let mut matcher = Matcher::new();
         return match_range(
@@ -349,15 +350,28 @@ fn collect_hits_slice(
         );
     }
 
-    let chunk = records.len().div_ceil(workers);
+    // Partition contiguous slices by approximate text byte weight so a few large
+    // agent_answer records do not bottleneck one worker thread.
+    let total_weight: usize = total_bytes + records.len() * 64;
+    let target = (total_weight / workers).max(1);
+    let mut ranges: Vec<(usize, usize)> = Vec::with_capacity(workers);
+    let mut start = 0usize;
+    let mut acc = 0usize;
+    for (idx, rec) in records.iter().enumerate() {
+        acc += rec.text.len() + 64;
+        if acc >= target && ranges.len() + 1 < workers {
+            ranges.push((start, idx + 1));
+            start = idx + 1;
+            acc = 0;
+        }
+    }
+    if start < records.len() {
+        ranges.push((start, records.len()));
+    }
+
     let mut collected: Vec<Vec<RankedHit>> = std::thread::scope(|scope| {
-        let mut handles = Vec::with_capacity(workers);
-        for worker in 0..workers {
-            let start = worker * chunk;
-            if start >= records.len() {
-                break;
-            }
-            let end = (start + chunk).min(records.len());
+        let mut handles = Vec::with_capacity(ranges.len());
+        for (start, end) in ranges {
             handles.push(scope.spawn(move || {
                 let mut matcher = Matcher::new();
                 match_range(
@@ -386,12 +400,16 @@ fn collect_hits_slice(
     hits
 }
 
-/// Records below this count are cheap enough that thread setup would dominate.
+/// Records below both thresholds are cheap enough that thread setup would dominate.
 const PARALLEL_QUERY_MIN_RECORDS: usize = 2_000;
+const PARALLEL_QUERY_MIN_BYTE_RECORDS: usize = 64;
+const PARALLEL_QUERY_MIN_BYTES: usize = 256 * 1024;
 const PARALLEL_QUERY_MAX_WORKERS: usize = 12;
 
-fn query_worker_count(records: usize) -> usize {
-    if records < PARALLEL_QUERY_MIN_RECORDS {
+fn query_worker_count(records: usize, total_bytes: usize) -> usize {
+    if records < PARALLEL_QUERY_MIN_RECORDS
+        && (records < PARALLEL_QUERY_MIN_BYTE_RECORDS || total_bytes < PARALLEL_QUERY_MIN_BYTES)
+    {
         return 1;
     }
     std::thread::available_parallelism()

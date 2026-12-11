@@ -31,11 +31,30 @@ impl Scanner {
             }
         }
         files.sort();
-        for path in files {
-            let fallback_ts = fs::metadata(&path).map(|m| mtime_seconds(&m)).unwrap_or(0);
-            if let Some(data) = read_all(&path) {
-                self.parse_pi_session_with_last_active(&data, fallback_ts, agent);
+        for path in &files {
+            let Ok(stat) = fs::metadata(path) else {
+                continue;
+            };
+            self.file_cache.mark_live(path);
+            let stamp = super::file_cache::stat_stamp(&stat);
+            if let Some((size, mtime_ns)) = stamp {
+                if let Some(cached) = self.file_cache.get_records(path, size, mtime_ns) {
+                    self.records.extend(cached);
+                    continue;
+                }
             }
+            let fallback_ts = mtime_seconds(&stat);
+            if let Some(data) = read_all(path) {
+                let start = self.records.len();
+                self.parse_pi_session_with_last_active(&data, fallback_ts, agent);
+                if let Some((size, mtime_ns)) = stamp {
+                    self.file_cache
+                        .put_records(path, size, mtime_ns, &self.records[start..]);
+                }
+            }
+        }
+        if self.scope.is_all() && fs::read_dir(base).is_ok() {
+            self.file_cache.prune_missing = true;
         }
     }
 
@@ -78,8 +97,7 @@ impl Scanner {
             // renamed, so that row outranks the title copied into the session header.
             if typ == "title" {
                 if let Some(title) = title_from_object(&v) {
-                    session_title = title.clone();
-                    self.apply_title_to_session_records(record_start, &title);
+                    session_title = title;
                 }
                 continue;
             }
@@ -94,8 +112,7 @@ impl Scanner {
                     session_id = x.to_string();
                 }
                 if let Some(title) = title_from_object(&v).filter(|_| session_title.is_empty()) {
-                    session_title = title.clone();
-                    self.apply_title_to_session_records(record_start, &title);
+                    session_title = title;
                 }
                 continue;
             }
@@ -114,14 +131,12 @@ impl Scanner {
                     meta.provider = provider.to_string();
                     meta.model = model.to_string();
                 }
-                self.apply_meta_to_session_records(record_start, &meta);
                 continue;
             }
             if typ == "thinking_level_change" {
                 if let Some(x) = string_field(&v, "thinkingLevel") {
                     meta.thinking = x.to_string();
                 }
-                self.apply_meta_to_session_records(record_start, &meta);
                 continue;
             }
             if typ != "message" {
@@ -157,7 +172,6 @@ impl Scanner {
                         }
                     }
                 }
-                self.apply_meta_to_session_records(record_start, &meta);
                 continue;
             }
             if role != "user" {
@@ -176,13 +190,19 @@ impl Scanner {
                 agent,
                 kind: RecordKind::User,
                 interrupted: false,
-                title: session_title.clone(),
+                title: String::new(),
                 text,
                 project: cwd.clone(),
                 session: session_id.clone(),
                 ts: if session_ts > 0 { session_ts } else { line_ts },
-                meta: meta.clone(),
+                meta: Meta::default(),
             });
+        }
+        if record_start < self.records.len() {
+            if !session_title.is_empty() {
+                self.apply_title_to_session_records(record_start, &session_title);
+            }
+            self.apply_meta_to_session_records(record_start, &meta);
         }
     }
 }
