@@ -184,6 +184,7 @@ impl NativeChatView {
     pub(super) fn focused_field_hold_sync(&self) -> AnyElement {
         let list = self.list.clone();
         let held = self.transcript_focus_field_top.clone();
+        let stalled = self.transcript_focus_field_stalled.clone();
         let inputs: Vec<_> = self
             .form_inputs
             .values()
@@ -200,15 +201,29 @@ impl NativeChatView {
                         .then(|| state.input_bounds().top())
                 }) else {
                     held.set(None);
+                    stalled.set(None);
                     return;
                 };
                 match held.get() {
                     Some(want) if (top - want).abs() > px(0.5) => {
+                        let scroll_y = list.scroll_px_offset_for_scrollbar().y;
+                        if stalled.get().is_some_and(|(prev_top, prev_y)| {
+                            (prev_top - top).abs() <= px(0.5)
+                                && (prev_y - scroll_y).abs() <= px(0.5)
+                        }) {
+                            return;
+                        }
+                        stalled.set(Some((top, scroll_y)));
                         list.scroll_by(top - want);
                         window.request_animation_frame();
                     }
-                    Some(_) => {}
-                    None => held.set(Some(top)),
+                    Some(_) => {
+                        stalled.set(None);
+                    }
+                    None => {
+                        held.set(Some(top));
+                        stalled.set(None);
+                    }
                 }
             },
         )

@@ -232,8 +232,9 @@ pub(super) struct World {
     settings_checked_at: Option<Instant>,
     /// The session list revision each chat was last handed (`session_directory.rs`).
     directory_sent: std::collections::HashMap<String, DirectorySent>,
-    /// The computers revision each chat was last handed (`computers.rs`).
-    computer_sent: std::collections::HashMap<String, u64>,
+    /// The computers revision and per-chat computer value each chat was last handed (`computers.rs`).
+    computer_sent:
+        std::collections::HashMap<String, (u64, ghostex_gx_chat_core::session::computer::SessionComputer)>,
     /// The chat extensions revision and origin each chat was last handed (`chat_extensions.rs`).
     chat_extensions_sent: std::collections::HashMap<String, (u64, String)>,
     /// Read aloud's app-wide facts and the one speaker (`read_aloud.rs`).
@@ -885,15 +886,21 @@ fn focused(world: &World, key: &str) -> bool {
     })
 }
 
-/// Hands every chat whose copy is older the computer its session runs on (`computers.rs`). A chat
-/// on this computer is told so once, which is what keeps its "Couldn't reach Ghostex" words.
+/// Hands every chat whose own machine changed the computer its session runs on (`computers.rs`).
+/// A chat on this computer is told so once, which is what keeps its "Couldn't reach Ghostex" words;
+/// remote connect retries on another machine do not wake local or unrelated chats.
 fn computer_pass(world: &mut World) {
     let (revision, computers) = super::computers::current();
     let stale: Vec<String> = world
         .store
         .keys()
         .into_iter()
-        .filter(|key| world.computer_sent.get(key) != Some(&revision))
+        .filter(|key| {
+            world
+                .computer_sent
+                .get(key)
+                .is_none_or(|(sent_rev, _)| *sent_rev != revision)
+        })
         .filter(|key| {
             world
                 .store
@@ -902,11 +909,20 @@ fn computer_pass(world: &mut World) {
         })
         .collect();
     for key in stale {
-        world.computer_sent.insert(key.clone(), revision);
         let Some(identity) = ChatIdentity::from_retention_key(&key) else {
             continue;
         };
         let computer = super::computers::for_machine(&computers, identity.machine_id.as_deref());
+        let unchanged = world
+            .computer_sent
+            .get(&key)
+            .is_some_and(|(_, sent)| sent == &computer);
+        world
+            .computer_sent
+            .insert(key.clone(), (revision, computer.clone()));
+        if unchanged {
+            continue;
+        }
         world.driving = Some(key.clone());
         drive(world, &key, vec![Event::ComputerChanged(Some(computer))]);
     }
@@ -1294,7 +1310,7 @@ fn perform(
         // the core until 2026-09-25 is deleted with its socket. Nothing answers the effect; a failed
         // cache write is not a failure the chat reports, and the live stream stays authoritative.
         Effect::WriteRetainedSnapshot { value } => {
-            if retained::write(key, value.as_deref(), now_ms).is_err() {
+            if retained::write_async(key.to_string(), value, now_ms).is_err() {
                 world.counters.storage_refused += 1;
             }
         }

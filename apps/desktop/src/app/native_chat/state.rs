@@ -675,6 +675,10 @@ pub(crate) struct NativeChatView {
     pub(super) answer_hold: std::rc::Rc<std::cell::RefCell<super::answer_anchor::AnswerHold>>,
     /// Where the focused transcript field was painted, which streaming rows must not move (scroll_bottom.rs).
     pub(super) transcript_focus_field_top: std::rc::Rc<std::cell::Cell<Option<gpui::Pixels>>>,
+    /// Last `(top, scroll_y)` when `focused_field_hold_sync` asked `scroll_by` to move, so a clamp
+    /// at the top or bottom of the list stops spinning animation frames.
+    pub(super) transcript_focus_field_stalled:
+        std::rc::Rc<std::cell::Cell<Option<(gpui::Pixels, gpui::Pixels)>>>,
     /// The transcript's own cached view, created on the first draw (transcript_host.rs).
     pub(super) transcript_host: Option<Entity<super::transcript_host::TranscriptHost>>,
     /// The composer's own view, which keystrokes notify instead of the chat (composer_host.rs).
@@ -773,6 +777,8 @@ impl NativeChatView {
         cx: &mut Context<Self>,
     ) -> ChatRuntimeWorker {
         let (wake, mut wakes) = futures::channel::mpsc::unbounded::<()>();
+        let wake_pending = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let wake_pending_send = std::sync::Arc::clone(&wake_pending);
         // A remote chat names its machine's gxserver, which its chat socket connects to; this
         // computer's daemon is the app's to give the chat host (`gx_chat::set_endpoint`).
         let endpoint = config.remote.as_ref().map(|target| {
@@ -781,11 +787,14 @@ impl NativeChatView {
         let runtime = ChatRuntimeWorker::start(
             json!({"clientId":config.client_id,"machineId":config.machine_id,"projectId":config.project_id,"sessionId":config.session_id,"initialSnapshot":config.initial_snapshot,"initialPresentation":config.initial_presentation,"endpoint":endpoint}),
             move || {
-                let _ = wake.unbounded_send(());
+                if !wake_pending_send.swap(true, std::sync::atomic::Ordering::AcqRel) {
+                    let _ = wake.unbounded_send(());
+                }
             },
         );
         cx.spawn(async move |this, cx| {
             while wakes.next().await.is_some() {
+                wake_pending.store(false, std::sync::atomic::Ordering::Release);
                 if this.update(cx, |this, cx| this.pump(cx)).is_err() {
                     break;
                 }
@@ -955,6 +964,7 @@ impl NativeChatView {
             reply_arrival: Default::default(),
             answer_hold: Default::default(),
             transcript_focus_field_top: Default::default(),
+            transcript_focus_field_stalled: Default::default(),
             in_subagent: false,
             in_summary_turn: false,
             maximized_window: None,
@@ -1799,20 +1809,39 @@ impl NativeChatView {
         // remeasure keeps their heights as hints, so the frames after it read the same scroll
         // position either way.
         let drawn = Arc::clone(&self.snapshot);
+        let row_details_before = self.row_details.clone();
         let had_items = !self.items.is_empty();
         let mut changed = false;
+        let mut saw_drained = false;
+        let mut row_details_updated = false;
         for output in outputs {
             match output {
                 ChatRuntimeOutput::Drained(output) => {
-                    changed |= self.apply_output(output, cx);
-                    // Whatever the frame carried, the host thread is alive (send_watch.rs).
-                    self.note_send_progress();
+                    saw_drained = true;
+                    let (frame_changed, details_changed) = self.apply_output(output, cx);
+                    changed |= frame_changed;
+                    row_details_updated |= details_changed;
                 }
                 ChatRuntimeOutput::Error(error) => {
                     self.error = Some(error);
                     cx.notify();
                 }
             }
+        }
+        if saw_drained {
+            // Whatever the batch carried, the host thread is alive (send_watch.rs); check once
+            // against the settled items instead of rescanning on every intermediate frame.
+            self.note_send_progress();
+        }
+        if row_details_updated {
+            let subagent_open = self.snapshot["subagent"].is_object();
+            self.detail_rows.borrow().remeasure_changed_details(
+                &row_details_before,
+                &self.row_details,
+                &self.list,
+                &self.subagent_list,
+                subagent_open,
+            );
         }
         let immediate = (!had_items && !self.items.is_empty())
             || (!Arc::ptr_eq(&drawn, &self.snapshot)
@@ -1880,15 +1909,16 @@ impl NativeChatView {
         cx.notify();
     }
 
-    /// Applies one drained frame; true when what the chat draws changed, so `pump` asks for a
-    /// redraw.
-    fn apply_output(&mut self, output: DrainedFrame, cx: &mut Context<Self>) -> bool {
+    /// Applies one drained frame; returns `(changed, row_details_updated)` so `pump` asks for a
+    /// redraw and remeasures changed detail rows at most once per batch.
+    fn apply_output(&mut self, output: DrainedFrame, cx: &mut Context<Self>) -> (bool, bool) {
         let DrainedFrame {
             envelope: mut output,
             items_splice,
             subagent_splice,
         } = output;
         let mut changed = false;
+        let mut row_details_updated = false;
         if let Some(splice) = items_splice {
             // Measured from the layout before these rows (scroll_bottom.rs).
             self.follow_tail_if_near_end();
@@ -1926,10 +1956,11 @@ impl NativeChatView {
             .as_object_mut()
             .and_then(|output| output.remove("rowDetails"))
         {
-            self.row_details = details;
-            self.list.remeasure();
-            self.subagent_list.remeasure();
-            changed = true;
+            if self.row_details != details {
+                self.row_details = details;
+                row_details_updated = true;
+                changed = true;
+            }
         }
         if let Some(mut snapshot) = output
             .as_object_mut()
@@ -2162,7 +2193,7 @@ impl NativeChatView {
             self.pending_suggestion_pick = false;
             self.send_after_suggestion_pick = None;
         }
-        changed
+        (changed, row_details_updated)
     }
 
     fn rpc(&mut self, request: Value, cx: &mut Context<Self>) {
@@ -2291,7 +2322,19 @@ impl NativeChatView {
             self.recent_real_answer_rows.clear();
             self.claimed_answer_card_prefixes.clear();
         }
-        if replaced.is_empty() && inserted_len == 0 {
+        if (replaced.is_empty() && inserted_len == 0)
+            || (self.expanded.is_empty()
+                && self.collapsed.is_empty()
+                && self.retired_answer_cards.is_empty()
+                && self.cancelled_answer_prompt_ids.is_empty())
+        {
+            if self.expanded.is_empty()
+                && self.collapsed.is_empty()
+                && self.retired_answer_cards.is_empty()
+            {
+                self.recent_real_answer_rows.clear();
+                self.claimed_answer_card_prefixes.clear();
+            }
             return;
         }
         let inserted_end = inserted_start

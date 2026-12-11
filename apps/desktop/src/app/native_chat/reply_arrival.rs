@@ -44,6 +44,10 @@ struct ReplyHold {
     /// Where the reply's top is held, once it is too tall to follow. Until then the list follows
     /// and every paint checks again, since a streaming reply grows.
     at: Option<f32>,
+    /// Last painted `(top, scroll_y)` when `scroll_by` was asked to move the list, so a hold
+    /// pinned against the list's top or bottom clamp stops requesting animation frames instead of
+    /// spinning the UI thread.
+    stalled_at: Option<(f32, f32)>,
 }
 
 /// An agent reply's id: an assistant row with prose and no tool calls of its own.
@@ -106,6 +110,7 @@ impl NativeChatView {
                 // The settled row is drawn anew; its first paint measures it again.
                 hold.extent = Rc::default();
                 hold.started = Instant::now();
+                hold.stalled_at = None;
             }
             if let Some(fade) = arrival.fade.as_mut().filter(|fade| fade.0 == STREAMING_ID) {
                 fade.0 = id.clone();
@@ -142,6 +147,7 @@ impl NativeChatView {
                 extent: Rc::default(),
                 started: Instant::now(),
                 at: None,
+                stalled_at: None,
             });
         }
     }
@@ -248,7 +254,13 @@ impl NativeChatView {
                     }
                     return;
                 }
-                let Some((top, bottom)) = hold.extent.get() else {
+                let Some((top, bottom)) = hold.extent.take() else {
+                    // Once placed, a frame where the reply row was not prepainted (scrolled off
+                    // screen or skipped by layout caching) has no fresh coordinates to correct
+                    // against; do not spin on stale coordinates.
+                    if hold.at.is_some() {
+                        return;
+                    }
                     if hold.started.elapsed() > PLACE_TIMEOUT {
                         arrival.hold = None;
                         list.set_follow_mode(FollowMode::Tail);
@@ -281,8 +293,18 @@ impl NativeChatView {
                 };
                 let moved = top - at;
                 if moved.abs() > TOLERANCE {
+                    let scroll_y = list.scroll_px_offset_for_scrollbar().y.as_f32();
+                    if hold.stalled_at.is_some_and(|(prev_top, prev_y)| {
+                        (prev_top - top).abs() <= TOLERANCE
+                            && (prev_y - scroll_y).abs() <= TOLERANCE
+                    }) {
+                        return;
+                    }
+                    hold.stalled_at = Some((top, scroll_y));
                     list.scroll_by(px(moved));
                     window.request_animation_frame();
+                } else {
+                    hold.stalled_at = None;
                 }
             },
         )

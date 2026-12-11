@@ -63,7 +63,11 @@ struct BoundedCache<K, V> {
 }
 
 impl<K: Eq + std::hash::Hash + Clone, V: Clone> BoundedCache<K, V> {
-    fn get(&self, key: &K) -> Option<V> {
+    fn get<Q>(&self, key: &Q) -> Option<V>
+    where
+        K: std::borrow::Borrow<Q>,
+        Q: ?Sized + Eq + std::hash::Hash,
+    {
         self.map.get(key).cloned()
     }
 
@@ -283,8 +287,13 @@ impl TextStyleCache {
 thread_local! {
     /// Bodies already run through `escape_raw_html`: each source with its escaped text.
     static ESCAPED: RefCell<BoundedCache<String, SharedString>> = RefCell::new(BoundedCache::default());
-    /// Marked bodies already split into `Segment`s, avoiding per-frame `parse()` and JSON decoding.
-    static PARSED_SEGMENTS: RefCell<BoundedCache<(String, bool), Arc<Vec<Segment>>>> =
+    /// Marked bodies already split into `Segment`s (`strips = false`), keyed by `&str` lookup so
+    /// cache hits allocate nothing.
+    static PARSED_SEGMENTS_PLAIN: RefCell<BoundedCache<String, Arc<Vec<Segment>>>> =
+        RefCell::new(BoundedCache::default());
+    /// Marked bodies already split into `Segment`s (`strips = true`), keyed by `&str` lookup so
+    /// cache hits allocate nothing.
+    static PARSED_SEGMENTS_STRIPS: RefCell<BoundedCache<String, Arc<Vec<Segment>>>> =
         RefCell::new(BoundedCache::default());
 }
 
@@ -296,7 +305,7 @@ fn escaped_raw_html(content: String) -> SharedString {
         return SharedString::from(content);
     }
     ESCAPED.with_borrow_mut(|escaped| {
-        if let Some(text) = escaped.get(&content) {
+        if let Some(text) = escaped.get(content.as_str()) {
             return text;
         }
         let text = SharedString::from(ghostex_gx_chat_core::transcript::raw_html::escape_raw_html(
@@ -308,14 +317,18 @@ fn escaped_raw_html(content: String) -> SharedString {
 }
 
 fn parsed_segments(content: &str, strips: bool) -> Arc<Vec<Segment>> {
-    PARSED_SEGMENTS.with_borrow_mut(|cache| {
-        let key = (content.to_owned(), strips);
-        if let Some(segments) = cache.get(&key) {
+    let slot = if strips {
+        &PARSED_SEGMENTS_STRIPS
+    } else {
+        &PARSED_SEGMENTS_PLAIN
+    };
+    slot.with_borrow_mut(|cache| {
+        if let Some(segments) = cache.get(content) {
             return segments;
         }
         let lines = content.lines().collect::<Vec<_>>();
         let segments = Arc::new(parse(&lines, strips));
-        cache.insert(key, segments.clone(), ESCAPED_BODIES);
+        cache.insert(content.to_owned(), segments.clone(), ESCAPED_BODIES);
         segments
     })
 }
@@ -1126,26 +1139,37 @@ impl NativeChatView {
     /// from) go back to the text they wrapped: this view's text code finds the colours itself and
     /// draws their swatches as it did before the rule moved into the core.
     fn issue_linked(&self, content: String) -> SharedString {
-        use ghostex_gx_chat_core::transcript::hex_colors::unmark_hex_colors;
-        use ghostex_gx_chat_core::transcript::issue_links::resolve_issue_links;
         if !content.contains('#') {
             return SharedString::from(content);
         }
+        self.issue_linked_str(&content)
+    }
+
+    fn issue_linked_shared(&self, content: SharedString) -> SharedString {
+        if !content.contains('#') {
+            return content;
+        }
+        self.issue_linked_str(content.as_str())
+    }
+
+    fn issue_linked_str(&self, content: &str) -> SharedString {
+        use ghostex_gx_chat_core::transcript::hex_colors::unmark_hex_colors;
+        use ghostex_gx_chat_core::transcript::issue_links::resolve_issue_links;
         let base = self.issue_link_base.as_deref();
         let mut memo = self.issue_link_memo.borrow_mut();
         if memo.0.as_deref() != base {
             *memo = (base.map(str::to_string), Default::default());
         }
-        if let Some(linked) = memo.1.get(&content) {
+        if let Some(linked) = memo.1.get(content) {
             return linked.clone();
         }
         let linked = SharedString::from(
-            resolve_issue_links(&unmark_hex_colors(&content), base).into_owned(),
+            resolve_issue_links(&unmark_hex_colors(content), base).into_owned(),
         );
         if memo.1.len() >= 512 {
             memo.1.clear();
         }
-        memo.1.insert(content, linked.clone());
+        memo.1.insert(content.to_owned(), linked.clone());
         linked
     }
 
@@ -1427,11 +1451,7 @@ impl NativeChatView {
         // Card and notice text reaches this without the core's message pass; the rule is idempotent.
         let content = escaped_raw_html(content);
         if !content.contains('\u{E000}') {
-            let linked = if content.contains('#') {
-                self.issue_linked(content.to_string())
-            } else {
-                content
-            };
+            let linked = self.issue_linked_shared(content);
             let look = TextLook {
                 color: p.prose,
                 semibold: false,

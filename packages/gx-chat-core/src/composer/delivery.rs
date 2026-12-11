@@ -552,17 +552,8 @@ pub fn rows_reading_as(items: &[TranscriptItem], key: &str) -> usize {
 }
 
 fn user_model_reads_as(model: &serde_json::Value, key: &str) -> bool {
-    if model["role"] != "user" {
-        return false;
-    }
-    let row = serde_json::json!({
-        "id": model["id"],
-        "role": "user",
-        "blocks": model["blocks"],
-        "source": model["source"],
-    });
-    serde_json::from_value::<ghostex_gx_protocol::ChatMessage>(row)
-        .is_ok_and(|message| crate::session::pending::user_row_content_key(&message) == key)
+    crate::session::pending::user_model_content_key(model)
+        .is_some_and(|model_key| model_key == key)
 }
 
 /// The transcript row of the one message in a [`sent_row_state`], projected as every row is.

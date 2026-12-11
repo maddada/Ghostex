@@ -45,6 +45,18 @@ impl GhostexGpuiApp {
                             return true;
                         }
                         this.ensure_native_chat(session_id, cx);
+                        if !this.native_chat_visible_sessions.contains(&session_id)
+                            && let Some(generation) = this
+                                .agents_chat_page_states
+                                .get(&session_id)
+                                .map(|state| state.generation)
+                        {
+                            // Keep the prewarmed chat's core booted and warm in the host store
+                            // (paused views still run boot, subscribe and RPC requests) without
+                            // backfilling off-screen history or pumping intermediate frames onto
+                            // the UI thread right after localLive; showing the pane resumes it.
+                            this.pause_session_chat_runtime(generation, cx);
+                        }
                         true
                     })
                     .unwrap_or(false);
