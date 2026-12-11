@@ -14690,6 +14690,17 @@
       "agentWritable": false
     },
     {
+      "key": "codexWeb",
+      "title": "Codex Web",
+      "subtitle": "Turn off Codex Web: the sidebar rail button and the Codex Web view, which shows Codex on chatgpt.com with a bar to switch between your saved Codex accounts. Off by default; each account's web sign-in is kept, and Native Codex chats are not affected.",
+      "tab": "extensions",
+      "tabTitle": "Extensions",
+      "section": "official",
+      "sectionTitle": "Built-in",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
       "key": "grokWeb",
       "title": "Grok Bot Embed",
       "subtitle": "Turn off Grok Bot Embed: the Grok Bot button in the header and the Grok Bot view, which shows grok.com with a bar to switch between your Grok logins, each signed in on its own. Off by default; every login's sign-in is kept. Its start page and logins are on its own page, Settings > Grok Bot Embed, while it is on.",
@@ -14951,6 +14962,18 @@
       "key": "claudeWebHidden",
       "title": "Turn off Claude",
       "subtitle": "Turn off Claude: the Claude button in the header and the Claude view, which shows claude.ai with a bar to switch between your saved Claude accounts. Off by default; each account's claude.ai sign-in is kept.",
+      "tab": "extensions",
+      "tabTitle": "Extensions",
+      "section": "official",
+      "sectionTitle": "Built-in",
+      "type": "boolean",
+      "default": true,
+      "agentWritable": true
+    },
+    {
+      "key": "codexWebHidden",
+      "title": "Turn off Codex Web",
+      "subtitle": "Turn off Codex Web: the sidebar rail button and the Codex Web view, which shows Codex on chatgpt.com with a bar to switch between your saved Codex accounts. Off by default; each account's web sign-in is kept, and Native Codex chats are not affected.",
       "tab": "extensions",
       "tabTitle": "Extensions",
       "section": "official",

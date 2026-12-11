@@ -581,6 +581,17 @@ pub(crate) const SUPPLEMENTAL_ROWS: &[Supplemental] = &[
         user_only: false,
     },
     Supplemental {
+        key: "codexWebHidden",
+        tab: EXTENSIONS,
+        group: None,
+        section: "official",
+        section_title: "Built-in",
+        title: "Turn off Codex Web",
+        subtitle: "Turn off Codex Web: the sidebar rail button and the Codex Web view, which shows Codex on chatgpt.com with a bar to switch between your saved Codex accounts. Off by default; each account's web sign-in is kept, and Native Codex chats are not affected.",
+        options: &[],
+        user_only: false,
+    },
+    Supplemental {
         key: "grokWebHidden",
         tab: EXTENSIONS,
         group: None,

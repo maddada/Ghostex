@@ -224,6 +224,14 @@ impl SharedSidebarSettingsSnapshot {
         )
     }
 
+    /// Whether the Codex Web built-in extension is on.
+    pub fn codex_web_enabled(&self) -> bool {
+        ghostex_settings_catalog::built_in_extensions::enabled(
+            &self.object,
+            ghostex_settings_catalog::built_in_extensions::CODEX_WEB,
+        )
+    }
+
     /// Whether the floating Ghostex Capture button, its hotkeys and its capture tools are on.
     pub fn ghostex_capture_enabled(&self) -> bool {
         strict_bool_field(&self.object, "ghostexCaptureEnabled")

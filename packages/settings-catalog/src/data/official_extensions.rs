@@ -453,6 +453,23 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
         ("appWide", J::Bool(true)),
         ("title", J::Str("CLIProxyAPI")),
     ]),
+    // CDXC:Extensions 2026-12-11 DECISION:
+    // User (W360, finishing PR #1568): Codex Web lives in Settings > Extensions > Built-in, off by default, takes the work area like Claude and Grok, and has an account switcher at the top left like Claude's. A whole-feature entry with a new key (`codexWebHidden`, default on = hidden). Off removes the rail button and the view; every account's web sign-in is kept.
+    // SEE-ALSO: apps/desktop/src/app/claude_web/codex.rs (the account bar), apps/desktop/src/app/claude_web/place.rs.
+    J::Obj(&[
+        (
+            "description",
+            J::Str(
+                "Codex on chatgpt.com inside Ghostex, opened from the sidebar rail, with a bar to switch between your saved Codex accounts. Each keeps its own web sign-in, separate from Codex CLI logins.",
+            ),
+        ),
+        ("category", J::Str("features")),
+        ("id", J::Str("codexWeb")),
+        ("placement", J::Str("feature")),
+        ("settingsKey", J::Str("codexWebHidden")),
+        ("appWide", J::Bool(true)),
+        ("title", J::Str("Codex Web")),
+    ]),
     // CDXC:Extensions 2026-11-09 DECISION:
     // User: "let's please add an extension to the app like the claude one that opens different claude accounts but this one is to open different grok bot logins". Built like Claude: its own sidebar button beside Claude's, the page in the sessions column's place with the same takeover (apps/desktop/src/app/claude_web/takeover.rs), and a bar above the page to switch logins. Ghostex has no saved Grok accounts, so the logins are its own (`grokWebLogins`), each a named browser profile with its own cookies; the bar adds one, its Settings page renames and removes them (Settings > Grok Bot Embed since 2026-12-10, general/tools.rs `grok_web`). The start page is one setting for every login (`grokWebStartPage`, grok.com by default; the coordinator, for the user: "that url is mine but it should open grok.com usually"), as Claude has no per-account settings. A whole-feature entry with a new key (`grokWebHidden`, default on = hidden, so it starts off like Claude). Off removes the button, the page and the two rows; every login's sign-in is kept.
     // SEE-ALSO: apps/desktop/src/app/claude_web/grok.rs (the logins and the bar), apps/desktop/src/app/claude_web/place.rs (Claude or Grok).

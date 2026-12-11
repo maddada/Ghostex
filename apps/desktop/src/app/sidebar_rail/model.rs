@@ -85,6 +85,7 @@ pub(crate) fn rail_item_icon(key: &str) -> &'static str {
         "autopilot" => "titlebar/plane.svg",
         "claude" => "agent-icons/claude.svg",
         "grok" => "agent-icons/grok-build.svg",
+        "codexWeb" => "agent-icons/codex.svg",
         "voiceCall" => "titlebar/headset.svg",
         "settings" => "titlebar/settings.svg",
         "theme" => "titlebar/palette.svg",
@@ -118,7 +119,7 @@ pub(crate) fn rail_item_hotkey(key: &str) -> Option<&'static str> {
 pub(crate) fn rail_item_icon_size(key: &str) -> f32 {
     match key {
         "claude" => 15.0,
-        "grok" => 16.0,
+        "grok" | "codexWeb" => 16.0,
         "hermes" => 18.0,
         _ => RAIL_ICON,
     }

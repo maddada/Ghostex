@@ -86,6 +86,7 @@ pub const RAIL_ITEMS: &[RailItem] = &[
     // sidebar_view/chief.rs `split_autopilot_rows`); drawn only while some computer has one.
     item("autopilot", "Autopilot", "Agents"),
     item("claude", "Claude", "Agents"),
+    item("codexWeb", "Codex Web", "Agents"),
     item("grok", "Grok Bot", "Agents"),
     item("voiceCall", "Voice Call", "Agents"),
     item("theme", "Theme", "Appearance"),
@@ -105,6 +106,7 @@ pub const RAIL_DEFAULT_PINS: &[&str] = &[
     "autopilot",
     "claude",
     "grok",
+    "codexWeb",
     "usage",
     "settings",
 ];
