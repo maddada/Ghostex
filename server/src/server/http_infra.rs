@@ -110,6 +110,7 @@ pub(crate) fn json_body_limit_bytes(endpoint_path: &str) -> usize {
     } else if endpoint_path == "/api/saveSessionChatAttachment" {
         crate::constants::GXSERVER_ATTACHMENT_BODY_LIMIT_BYTES
     } else if endpoint_path == "/api/sendFeedback"
+        || endpoint_path == crate::feedback::FEEDBACK_COMMENT_ENDPOINT
         || endpoint_path == "/api/startFeedbackAgent"
         || endpoint_path == crate::feedback::FEEDBACK_BRIEF_ENDPOINT
     {

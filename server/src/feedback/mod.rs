@@ -4,12 +4,14 @@
 //! Ask Ghostex AI) follows to file one.
 
 mod agent;
+mod attachments;
 mod brief;
 mod brief_wait;
 mod draft;
+mod follow_up;
 mod http;
 mod relay;
 
 pub(crate) use agent::handle_start_feedback_agent_http;
 pub(crate) use brief::{handle_feedback_brief_http, FEEDBACK_BRIEF_ENDPOINT};
-pub(crate) use http::handle_feedback_http;
+pub(crate) use http::{handle_feedback_http, FEEDBACK_COMMENT_ENDPOINT};

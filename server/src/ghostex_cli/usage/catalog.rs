@@ -347,8 +347,12 @@ pub fn usage() -> String {
             "List, add, remove or test the 1Password accounts Ghostex reads saved keys from (Settings > Secrets); check says only whether a reference can be read, never its value",
         ),
         format_help_command(
-            "feedback send --title text --body-file file --github-user name [--image file]... [--dry-run]",
-            "File a Ghostex bug or feedback issue on GitHub through the Ghostex feedback relay; --dry-run prints the request instead",
+            "feedback send --title text --body-file file --github-user name [--image file]... [--attach file]... [--dry-run]",
+            "File a Ghostex bug or feedback issue on GitHub through the Ghostex feedback relay, with screenshots (--image) and up to three .txt/.log/.md/.jsonl/.json/.zip files of 2 MB (--attach); --dry-run prints the request instead",
+        ),
+        format_help_command(
+            "feedback comment --issue number --body-file file [--image file]... [--attach file]... [--token key] [--dry-run]",
+            "Post a follow-up on an issue you sent earlier from this computer, as a comment there (--token for one sent from another computer)",
         ),
         format_help_command(
             "feedback brief --github-user name [--image file]...",

@@ -80,6 +80,9 @@ pub(super) fn save_screenshots(
 
 /// "What to do": checking the version, reading, gathering, changing nothing, keeping private
 /// things out, the issue's layout, showing the draft and posting it with `ghostex feedback send`.
+///
+/// CDXC:Feedback 2026-12-11 DECISION:
+/// User (GitHub #1572, from a reporter whose agent stopped on an outdated build): "Remove the version gate that blocks some reporters". The agent's first step only mentions a newer version and carries on; it no longer stops and waits for the user to update or say go on. Supersedes, for the agent's steps only, the 2026-11-20 "update first" rule; the Send Bug / Feedback pop-up keeps its "Please update first" line, which never blocked Review or Start Agent (apps/desktop/src/app/window/feedback_modal/state.rs).
 pub(super) fn report_steps(username: &str, report_folder: &Path, images: &[PathBuf]) -> String {
     let report_folder = report_folder.display();
     let image_flags = images
@@ -93,7 +96,7 @@ pub(super) fn report_steps(username: &str, report_folder: &Path, images: &[PathB
     };
     format!(
         r#"What to do:
-1. Check the version first. Run `ghostex app-update check`; its JSON says `updateAvailable` and `availableVersion` when a newer Ghostex than the installed `appVersion` is out. If one is, stop here: tell the user "You're on <appVersion>; <availableVersion> is out. Please update first: it may already be fixed.", say they can update from Settings > Updates (or the Update button in the top bar), and ask whether to update first or carry on anyway. Do not install it yourself. Carry on with the steps below only once they say to carry on; if they update, the report waits for them to come back on the new version. When the check says nothing is available, or cannot tell (an error, no network, `updateAvailable` missing), say nothing about it and go on.
+1. Check the version. Run `ghostex app-update check`; its JSON says `updateAvailable` and `availableVersion` when a newer Ghostex than the installed `appVersion` is out. If one is, tell the user once "You're on <appVersion>; <availableVersion> is out, and updating may already fix this.", say they can update from Settings > Updates (or the Update button in the top bar), and carry on with the report without waiting: a bug in the version they run is worth reporting, so the version never holds the report back. Do not install it yourself. When the check says nothing is available, or cannot tell (an error, no network, `updateAvailable` missing), say nothing about it and go on.
 2. Read `ghostex guide` (the overview) and `ghostex guide features` for how the part of Ghostex they describe is meant to work, so the issue says what was expected.
 3. Gather what helps us fix it from this computer: the Ghostex version (`ghostex server status --json`), the operating system, the settings that touch this feature (`ghostex settings list`, `ghostex settings get <key>`), the recent gxserver and app logs around it (`ghostex logs --lines 200`, `ghostex logs --grep <text>`), and the sessions involved (`ghostex sessions`).
 4. Debug it, and reproduce it where you can do that safely, to find what goes wrong and, if you can, why.

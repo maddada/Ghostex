@@ -15,9 +15,12 @@ const SEND_TIMEOUT_MS: &str = "180000";
 /// `collectedByAgent: true`; `--dry-run` prints the exact request instead of posting.
 /// `ghostex feedback brief` gives any other agent that files a report (Ask Ghostex AI) that same
 /// agent's steps and a report folder of its own (server/src/feedback/brief.rs).
+/// `ghostex feedback comment` posts a follow-up on an issue sent earlier
+/// (server/src/feedback/follow_up.rs).
 pub fn feedback_command(args: &[String]) -> CliResult<()> {
     match args.first().map(String::as_str) {
         Some("send") => send(&args[1..]),
+        Some("comment") | Some("follow-up") => comment(&args[1..]),
         Some("brief") => brief(&args[1..]),
         None | Some("help") | Some("-h") | Some("--help") => {
             println!("{}", crate::ghostex_cli::usage::feedback_usage());
@@ -47,6 +50,36 @@ fn image_params(args: &[String]) -> CliResult<Vec<Value>> {
             }))
         })
         .collect()
+}
+
+/// The files `--attach` names, as the relay's `attachments` (`{ name, dataBase64 }`); gxserver
+/// checks their kind and size.
+fn attachment_params(args: &[String]) -> CliResult<Vec<Value>> {
+    multi_value_flag(args, &["attach"])
+        .iter()
+        .map(|path| {
+            let bytes = std::fs::read(path)
+                .map_err(|error| CliError::Other(format!("Could not read {path}: {error}")))?;
+            let name = std::path::Path::new(path)
+                .file_name()
+                .map(|name| name.to_string_lossy().to_string())
+                .unwrap_or_default();
+            Ok(json!({
+                "name": name,
+                "dataBase64": base64::engine::general_purpose::STANDARD.encode(bytes),
+            }))
+        })
+        .collect()
+}
+
+/// `--body-file <file>` or `--body <text>`.
+fn body_text(flags: &crate::ghostex_cli::args::Flags) -> CliResult<Option<String>> {
+    match (flags.text("bodyFile"), flags.text("body")) {
+        (Some(path), _) => std::fs::read_to_string(&path)
+            .map(Some)
+            .map_err(|error| CliError::Other(format!("Could not read {path}: {error}"))),
+        (None, body) => Ok(body),
+    }
 }
 
 /// `ghostex feedback brief --github-user <name> [--image <file>]...`: a new report folder (the
@@ -106,11 +139,8 @@ fn send(args: &[String]) -> CliResult<()> {
     if title.trim().is_empty() {
         return Err(usage_error("feedback send requires --title."));
     }
-    let body = match (flags.text("bodyFile"), flags.text("body")) {
-        (Some(path), _) => std::fs::read_to_string(&path)
-            .map_err(|error| CliError::Other(format!("Could not read {path}: {error}")))?,
-        (None, Some(body)) => body,
-        (None, None) => return Err(usage_error("feedback send requires --body-file or --body.")),
+    let Some(body) = body_text(flags)? else {
+        return Err(usage_error("feedback send requires --body-file or --body."));
     };
     let github_user = flags
         .text("githubUser")
@@ -126,6 +156,7 @@ fn send(args: &[String]) -> CliResult<()> {
         "body": body,
         "githubUsername": github_user,
         "images": images,
+        "attachments": attachment_params(args)?,
         "collectedByAgent": true,
         "dryRun": flags.truthy("dryRun"),
     });
@@ -145,6 +176,72 @@ fn send(args: &[String]) -> CliResult<()> {
         let number = result["issueNumber"].as_u64().unwrap_or_default();
         let url = result["issueUrl"].as_str().unwrap_or_default();
         println!("Filed issue #{number}: {url}");
+        if result["followUpToken"].is_string() {
+            println!("Follow up on it later with: ghostex feedback comment --issue {number} --body-file <file>");
+        }
+    }
+    Ok(())
+}
+
+/// `ghostex feedback comment --issue <n> (--body-file <file> | --body <text>) [--github-user <name>]
+/// [--image <file>]... [--attach <file>]... [--token <key>] [--dry-run] [--json]`: a follow-up on
+/// an issue sent earlier, posted by the relay as a comment there.
+fn comment(args: &[String]) -> CliResult<()> {
+    if args.iter().any(|arg| arg == "-h" || arg == "--help") {
+        println!("{}", crate::ghostex_cli::usage::feedback_usage());
+        return Ok(());
+    }
+    let parsed = parse_args(args);
+    let flags = &parsed.flags;
+    let usage_error = |message: &str| {
+        CliError::Other(format!(
+            "{message}\n\n{}",
+            crate::ghostex_cli::usage::feedback_usage()
+        ))
+    };
+    let issue = flags.text("issue").unwrap_or_default();
+    if issue.trim().is_empty() {
+        return Err(usage_error("feedback comment requires --issue <number>."));
+    }
+    let Some(body) = body_text(flags)? else {
+        return Err(usage_error(
+            "feedback comment requires --body-file or --body.",
+        ));
+    };
+    let mut payload = json!({
+        "app": "desktop",
+        "issue": issue,
+        "body": body,
+        "images": image_params(args)?,
+        "attachments": attachment_params(args)?,
+        "collectedByAgent": true,
+        "dryRun": flags.truthy("dryRun"),
+    });
+    if let Some(github_user) = flags
+        .text("githubUser")
+        .or_else(|| flags.text("githubUsername"))
+    {
+        payload["githubUsername"] = json!(github_user);
+    }
+    if let Some(token) = flags.text("token") {
+        payload["followUpToken"] = json!(token);
+    }
+    let mut rpc_flags = flags.clone();
+    if rpc_flags.text("timeout").is_none() {
+        rpc_flags.insert_text("timeout", SEND_TIMEOUT_MS);
+    }
+    let result = call_gxserver_rpc("/api/feedbackComment", &payload, &rpc_flags)?;
+    if is_failed_cli_result(&result) {
+        print_json(&result);
+        crate::ghostex_cli::set_exit_code(1);
+        return Ok(());
+    }
+    if flags.truthy("json") || flags.truthy("dryRun") {
+        print_json(&result);
+    } else {
+        let number = result["issueNumber"].as_u64().unwrap_or_default();
+        let url = result["commentUrl"].as_str().unwrap_or_default();
+        println!("Posted a follow-up on issue #{number}: {url}");
     }
     Ok(())
 }

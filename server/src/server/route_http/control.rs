@@ -7,7 +7,7 @@ use crate::{
     extensions::handle_extensions_http,
     feedback::{
         handle_feedback_brief_http, handle_feedback_http, handle_start_feedback_agent_http,
-        FEEDBACK_BRIEF_ENDPOINT,
+        FEEDBACK_BRIEF_ENDPOINT, FEEDBACK_COMMENT_ENDPOINT,
     },
     protocol::rpc_success,
     remote_access::handle_remote_access_http,
@@ -100,8 +100,14 @@ pub(super) async fn route_control_http(
         "/api/queryLogs" => crate::server::blocking_section(|| {
             handle_query_logs_http(&state, endpoint.path, request_id, &body_json)
         }),
-        "/api/draftFeedback" | "/api/sendFeedback" => {
-            handle_feedback_http(endpoint.path, request_id, &body_json).await
+        "/api/draftFeedback" | "/api/sendFeedback" | FEEDBACK_COMMENT_ENDPOINT => {
+            handle_feedback_http(
+                state.paths.app_state_dir.clone(),
+                endpoint.path,
+                request_id,
+                &body_json,
+            )
+            .await
         }
         crate::agent_memory::AGENT_MEMORY_ENDPOINT => {
             match crate::domain::read_domain_rpc_params(&body_json) {

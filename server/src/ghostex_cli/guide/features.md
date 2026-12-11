@@ -11577,7 +11577,16 @@ changing anything, keeps tokens, passwords and your files' contents out of the
 issue, then shows you the whole draft in the chat and posts it once you say yes.
 It files the issue with `ghostex feedback send --title <text> --body-file <file>
 --github-user <name> [--image <file>]...`, which you or any agent can also run
-by hand (`--dry-run` prints what would be sent without posting). Ask Ghostex
+by hand (`--dry-run` prints what would be sent without posting). `--attach
+<file>` adds up to three files of 2 MB each (.txt, .log, .md, .jsonl, .json or
+.zip; zip anything else), linked under Attachments on the issue and public like
+it. To add more to an issue you sent from this computer later (a new log, an
+answer to a question on the issue), run `ghostex feedback comment --issue
+<number> --body-file <file> [--image <file>]... [--attach <file>]...`: it posts
+your follow-up as a comment there. Ghostex keeps each sent issue's follow-up key
+on this computer; `--json` on send shows it as `followUpToken`, and `--token
+<key>` uses it from another computer. If a newer Ghostex is out, the agent
+mentions it but files the report anyway. Ask Ghostex
 AI files reports the same way: `ghostex feedback brief --github-user <name>
 [--image <file>]...` gives it a report folder and this agent's own steps. When the
 session you are looking at (or, with none focused, the active project) is on a

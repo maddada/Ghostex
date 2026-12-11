@@ -57,7 +57,7 @@ pub(crate) struct FeedbackAgentMachine {
 /// A newer Ghostex than this computer's is out.
 ///
 /// CDXC:Feedback 2026-11-20 DECISION:
-/// User: "we need to recommend to people that they update to the latest version before they can post a bug using the Send Bug thingy. If they're not on the latest version, ask them to please upgrade before sending it, to make sure the issue isn't fixed on latest." The Compose step says "You're on X; Y is out. Please update first: it may already be fixed." with an Update now button, and Review / Start Agent stay possible but turn secondary (neutral). The version comes from what the app already knows (the Updates list's Ghostex item, gxserver's own check); while that is unknown (offline, never checked) the dialog says nothing. The feedback agent's brief checks the version first too (server/src/feedback/agent.rs).
+/// User: "we need to recommend to people that they update to the latest version before they can post a bug using the Send Bug thingy. If they're not on the latest version, ask them to please upgrade before sending it, to make sure the issue isn't fixed on latest." The Compose step says "You're on X; Y is out. Please update first: it may already be fixed." with an Update now button, and Review / Start Agent stay possible but turn secondary (neutral). The version comes from what the app already knows (the Updates list's Ghostex item, gxserver's own check); while that is unknown (offline, never checked) the dialog says nothing. The feedback agent's brief mentions a newer version too but no longer stops for it (CDXC:Feedback 2026-12-11 in server/src/feedback/brief.rs).
 #[derive(Clone)]
 pub(crate) struct FeedbackNewerVersion {
     pub(crate) installed: String,

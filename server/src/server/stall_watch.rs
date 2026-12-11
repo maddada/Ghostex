@@ -45,7 +45,7 @@ by design, so they never count as slow (each with the client limit or wait that 
 - installs and downloads: `/api/installTailcat` (900 s), `/api/installExtension` and
   `/api/uninstallExtension` (600 s), `/api/updates` (90 s);
 - other services doing the work: `/api/agentbox`, `/api/cloudBoxes`, `/api/claudeCloud`,
-  `/api/startCloudWork`, `/api/startWorkOnTicket`, `/api/sendFeedback`, `/api/draftFeedback`,
+  `/api/startCloudWork`, `/api/startWorkOnTicket`, `/api/sendFeedback`, `/api/feedbackComment`, `/api/draftFeedback`,
   `/api/startFeedbackAgent`, `/api/transcribeDictation`, `/api/setVoiceAgentKey`,
   `/api/agentAccounts`, and the connectors' sign-ins and catalog (Composio, Executor, connector CLIs);
 - a call relayed to another computer (`/api/computers/<id>/relay/...`), which lasts as long as that
@@ -71,6 +71,7 @@ const LONG_BY_DESIGN: &[&str] = &[
     "/api/startCloudWork",
     "/api/startWorkOnTicket",
     "/api/sendFeedback",
+    "/api/feedbackComment",
     "/api/draftFeedback",
     "/api/startFeedbackAgent",
     "/api/transcribeDictation",

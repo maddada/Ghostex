@@ -969,21 +969,30 @@ Notes:
 
 pub fn feedback_usage() -> String {
     r#"Usage:
-  ghostex feedback send --title <text> --body-file <file> --github-user <name> [--image <file>]... [--dry-run] [--json]
+  ghostex feedback send --title <text> --body-file <file> --github-user <name> [--image <file>]... [--attach <file>]... [--dry-run] [--json]
   ghostex feedback send --title <text> --body <text> --github-user <name>
+  ghostex feedback comment --issue <number> --body-file <file> [--github-user <name>] [--image <file>]... [--attach <file>]... [--token <key>] [--dry-run] [--json]
   ghostex feedback brief --github-user <name> [--image <file>]... [--json]
 
 Files a Ghostex bug or feedback issue on the Ghostex GitHub through the Ghostex feedback relay,
 the same way Send Bug / Feedback does. The issue starts with "Reported by @<name>" so GitHub
 notifies that user, and Ghostex adds a line with its version and the operating system. Attach
-up to five PNG, JPEG or WebP screenshots of 5 MB each with --image. The issue is public.
---dry-run prints the exact request (images shown by size) without posting it.
+up to five PNG, JPEG or WebP screenshots of 5 MB each with --image, and up to three files of
+2 MB each with --attach: .txt, .log, .md, .jsonl, .json or .zip (zip anything else); the issue
+links them under Attachments. Everything you attach is public, like the issue. --dry-run prints
+the exact request (images and files shown by size) without posting it.
+
+comment posts a follow-up on an issue you sent earlier (more detail, a new log, an answer to a
+question on the issue) as a comment there, with the same --image and --attach. It works on
+issues sent from this computer: when send files an issue, Ghostex keeps that issue's follow-up
+key here and --json shows it as followUpToken; on another computer pass it with --token.
 
 brief is for an agent filing a report from its own chat (Ask Ghostex AI): it makes a report
 folder in the Ghostex config folder, copies the screenshots into it, and prints the same steps
-Send Bug / Feedback's "Collect details with AI to help the developer" gives its agent: check the version, read
-logs and settings without changing anything, keep private things out, show the user the whole
-draft and post with feedback send only after they say yes. It posts nothing."#
+Send Bug / Feedback's "Collect details with AI to help the developer" gives its agent: mention a
+newer version if one is out (it never holds the report back), read logs and settings without
+changing anything, keep private things out, show the user the whole draft and post with
+feedback send only after they say yes. It posts nothing."#
         .to_string()
 }
 
