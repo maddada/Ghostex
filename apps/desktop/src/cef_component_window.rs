@@ -298,8 +298,8 @@ fn installed_cef_component_dir() -> Option<PathBuf> {
     if component.component_version != expected_cef_component_version() {
         return None;
     }
-    let installed = store.query_current(CEF_COMPONENT).ok()?;
-    installed.installed.then_some(installed.path)
+    let (installed, path, _) = store.installed_current_path(CEF_COMPONENT).ok()?;
+    installed.then_some(path)
 }
 
 pub(crate) fn verified_cef_runtime_readiness() -> Result<CefRuntimeReadiness, CefRuntimeProblem> {
@@ -345,13 +345,13 @@ fn component_cef_runtime_readiness() -> Result<CefRuntimeReadiness, CefRuntimePr
         )
         .into());
     }
-    let installed = store.query_current(CEF_COMPONENT)?;
-    if !installed.installed {
+    let (installed, path, _) = store.installed_current_path(CEF_COMPONENT)?;
+    if !installed {
         return Ok(CefRuntimeReadiness::InstallRequired {
             version: component.component_version.clone(),
         });
     }
-    verify_cef_runtime_dir(&installed.path)?;
+    verify_cef_runtime_dir(&path)?;
     Ok(CefRuntimeReadiness::Ready)
 }
 
@@ -376,9 +376,9 @@ pub(crate) fn install_and_verify_cef_component_phases(
             component.component_version
         ));
     }
-    let current = store.query_current(CEF_COMPONENT)?;
-    if current.installed && (reinstall || verify_cef_runtime_dir(&current.path).is_err()) {
-        store.uninstall(CEF_COMPONENT, &current.version)?;
+    let (installed, current_path, current_version) = store.installed_current_path(CEF_COMPONENT)?;
+    if installed && (reinstall || verify_cef_runtime_dir(&current_path).is_err()) {
+        store.uninstall(CEF_COMPONENT, &current_version)?;
     }
     let mut report_progress = |progress: component_store::ComponentStoreProgress| {
         let _ = progress_tx.unbounded_send(progress);
@@ -394,11 +394,11 @@ pub(crate) fn uninstall_cef_component() -> Result<bool, String> {
         "This build has no sealed component manifest, so the web runtime is not a removable component."
             .to_string()
     })?;
-    let current = store.query_current(CEF_COMPONENT)?;
-    if !current.installed {
+    let (installed, _, version) = store.installed_current_path(CEF_COMPONENT)?;
+    if !installed {
         return Ok(false);
     }
-    store.uninstall(CEF_COMPONENT, &current.version)
+    store.uninstall(CEF_COMPONENT, &version)
 }
 
 /// Settings > Browser's Uninstall: removes every version of the CEF component the store holds (an
@@ -619,36 +619,72 @@ fn verify_cef_runtime_dir(runtime_dir: &Path) -> Result<(), CefRuntimeProblem> {
         }
     }
     #[cfg(target_os = "macos")]
-    let framework = library_path
-        .parent()
-        .ok_or_else(|| "The CEF framework executable has no parent directory.".to_string())?;
-    #[cfg(target_os = "macos")]
-    let verification = Command::new("/usr/bin/codesign")
-        .args(["--verify", "--deep", "--strict"])
-        .arg(framework)
-        .output()
-        .map_err(|error| format!("Could not verify the downloaded CEF signature: {error}"))?;
-    #[cfg(target_os = "macos")]
-    if !verification.status.success() {
-        return Err(CefRuntimeProblem::files_unusable("The downloaded CEF component failed macOS code-signature verification. Retry to download a clean copy.".to_string()));
-    }
-
-    #[cfg(target_os = "macos")]
-    let app_team = code_signing_team_identifier(&env::current_exe().map_err(|error| {
-        format!("Could not resolve the Ghostex executable for signature verification: {error}")
-    })?)?;
-    #[cfg(target_os = "macos")]
-    let cef_team = code_signing_team_identifier(framework)?;
-    #[cfg(target_os = "macos")]
-    if app_team != cef_team {
-        return Err(format!(
-            "The downloaded CEF component is signed by a different Developer ID team (app: {}, CEF: {}).",
-            app_team.as_deref().unwrap_or("ad hoc"),
-            cef_team.as_deref().unwrap_or("ad hoc")
-        )
-        .into());
+    {
+        let framework = library_path
+            .parent()
+            .ok_or_else(|| "The CEF framework executable has no parent directory.".to_string())?;
+        // Run signature verification and team-ID inspection in parallel so the two `-d` spawns
+        // do not serialize behind `--verify --deep --strict`, while caching the running app's own
+        // TeamIdentifier once per process.
+        let (verify_result, app_team_result, cef_team_result) = std::thread::scope(|scope| {
+            let verify = scope.spawn(|| {
+                Command::new("/usr/bin/codesign")
+                    .args(["--verify", "--deep", "--strict"])
+                    .arg(framework)
+                    .output()
+                    .map_err(|error| {
+                        format!("Could not verify the downloaded CEF signature: {error}")
+                    })
+            });
+            let app_team = scope.spawn(current_app_code_signing_team_identifier);
+            let cef_team = scope.spawn(|| code_signing_team_identifier(framework));
+            (
+                verify.join().unwrap_or_else(|_| {
+                    Err("Could not verify the downloaded CEF signature.".to_string())
+                }),
+                app_team.join().unwrap_or_else(|_| {
+                    Err("Could not inspect code signature for Ghostex.".to_string())
+                }),
+                cef_team.join().unwrap_or_else(|_| {
+                    Err(format!(
+                        "Could not inspect code signature for {}.",
+                        framework.display()
+                    ))
+                }),
+            )
+        });
+        let verification = verify_result?;
+        if !verification.status.success() {
+            return Err(CefRuntimeProblem::files_unusable("The downloaded CEF component failed macOS code-signature verification. Retry to download a clean copy.".to_string()));
+        }
+        let app_team = app_team_result?;
+        let cef_team = cef_team_result?;
+        if app_team != cef_team {
+            return Err(format!(
+                "The downloaded CEF component is signed by a different Developer ID team (app: {}, CEF: {}).",
+                app_team.as_deref().unwrap_or("ad hoc"),
+                cef_team.as_deref().unwrap_or("ad hoc")
+            )
+            .into());
+        }
     }
     Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn current_app_code_signing_team_identifier() -> Result<Option<String>, String> {
+    static APP_TEAM: std::sync::OnceLock<Result<Option<String>, String>> =
+        std::sync::OnceLock::new();
+    APP_TEAM
+        .get_or_init(|| {
+            let exe = env::current_exe().map_err(|error| {
+                format!(
+                    "Could not resolve the Ghostex executable for signature verification: {error}"
+                )
+            })?;
+            code_signing_team_identifier(&exe)
+        })
+        .clone()
 }
 
 #[cfg(target_os = "macos")]

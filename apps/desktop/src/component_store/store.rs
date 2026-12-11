@@ -287,6 +287,23 @@ impl ComponentStore {
         self.query_for_platform(&component.name, &component.component_version, platform)
     }
 
+    /// Whether the current version is installed and its folder path, without measuring its folder
+    /// size (unlike `query_current`, which recursively walks the entire unpacked tree).
+    pub fn installed_current_path(&self, name: &str) -> Result<(bool, PathBuf, String), String> {
+        self.installed_current_path_for_platform(name, &current_platform()?)
+    }
+
+    pub fn installed_current_path_for_platform(
+        &self,
+        name: &str,
+        platform: &str,
+    ) -> Result<(bool, PathBuf, String), String> {
+        let component = self.current_component(name, platform)?;
+        let (installed, path) =
+            self.installed_at(&component.name, &component.component_version, platform)?;
+        Ok((installed, path, component.component_version.clone()))
+    }
+
     /// Whether the current version is installed, checked as `query_current` checks it but
     /// without measuring its folder: for the plugin status rows, which never show a size.
     pub fn installed_current(&self, name: &str) -> Result<bool, String> {
