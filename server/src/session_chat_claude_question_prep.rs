@@ -91,9 +91,13 @@ pub fn read_claude_question_tab(
         tab.ticked[index] = ticked;
         if index == rows - 1 && !question.preview_layout {
             // The placeholder is "Type something." (single-select) or
-            // "Type something" (multi-select).
+            // "Type something" (multi-select); "Type something else" in Claude Code 2.1.346.
             let text = text.trim();
-            tab.field_text = !text.is_empty() && text.trim_end_matches('.') != "Type something";
+            tab.field_text = !text.is_empty()
+                && !matches!(
+                    text.trim_end_matches('.'),
+                    "Type something" | "Type something else"
+                );
         }
     }
     Some(tab)

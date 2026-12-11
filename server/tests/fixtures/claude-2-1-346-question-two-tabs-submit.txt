@@ -1,0 +1,12 @@
+⏺ Asking you now.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  Size ✔   Toppings ✔   Submit
+
+  Size:      Large
+  Toppings:  Cheese
+
+  ❯ 1. Submit answers
+    2. Cancel
+
+  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel
