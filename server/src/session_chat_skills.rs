@@ -24,6 +24,8 @@ use crate::session_chat_skill_variants::collapse_session_chat_skill_variants;
 use crate::storage::open_gxserver_database;
 use axum::http::StatusCode;
 
+mod antigravity_plugins;
+
 const SESSION_CHAT_SKILL_DISCOVERY_MAX_DEPTH: usize = 8;
 const GROK_SKILL_INSPECT_TIMEOUT: Duration = Duration::from_secs(10);
 const GROK_SKILL_INSPECT_POLL_INTERVAL: Duration = Duration::from_millis(10);
@@ -123,6 +125,13 @@ pub fn read_session_chat_skills(
             discover_claude_plugin_skills(plugin, install, &mut skills);
         }
         plugins.into_iter().map(|(_, install)| install).collect()
+    } else if agent_id == "antigravity" {
+        antigravity_plugins::discover_antigravity_plugin_skills(
+            &paths.home_dir,
+            project_path,
+            &mut seen_skill_paths,
+            &mut skills,
+        )
     } else {
         Vec::new()
     };
@@ -1023,15 +1032,24 @@ enum PluginSkillFolder {
 /// CDXC:AgentSkills 2026-11-08 WHY:
 /// GitHub #513: plugins such as mattpocock-skills 1.3.1 (`"skills": ["./skills/engineering/to-spec", ...]`) and ui-ux-pro-max (`"skills": "./.claude/skills/"`) listed nothing after the 31 Oct change read only `skills/<name>/SKILL.md`. Checked against Claude Code 2.1.319's plugin loader: the manifest paths add to `skills/` rather than replace it, a path that escapes the plugin folder is refused, and a skill's name has every character outside `[A-Za-z0-9_-]` turned into `-`.
 fn claude_plugin_skill_folders(install: &Path) -> Vec<(PathBuf, PluginSkillFolder)> {
+    let manifest = fs::read(install.join(".claude-plugin").join("plugin.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+    plugin_skill_folders(install, manifest.as_ref())
+}
+
+/// [`claude_plugin_skill_folders`] for a manifest already read. Antigravity reads a plugin's
+/// `skills/` and its manifest's `skills` key the same way (agy 1.5.28).
+fn plugin_skill_folders(
+    install: &Path,
+    manifest: Option<&Value>,
+) -> Vec<(PathBuf, PluginSkillFolder)> {
     let default = install.join("skills");
     let mut folders = Vec::new();
     if default.is_dir() {
         folders.push((default.clone(), PluginSkillFolder::SkillsOf));
     }
-    let manifest = fs::read(install.join(".claude-plugin").join("plugin.json"))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
-    let declared = match manifest.as_ref().map(|manifest| &manifest["skills"]) {
+    let declared = match manifest.map(|manifest| &manifest["skills"]) {
         Some(Value::String(path)) => vec![path.as_str()],
         Some(Value::Array(paths)) => paths.iter().filter_map(Value::as_str).collect(),
         _ => {
