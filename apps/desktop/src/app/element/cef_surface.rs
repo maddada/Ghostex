@@ -335,6 +335,7 @@ impl CefSurface {
     }
 
     pub(crate) fn load_url(&mut self, url: &str) {
+        self.picture.borrow_mut().invalidate();
         self.browser.load_url(url);
     }
 
