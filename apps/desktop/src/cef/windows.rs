@@ -360,6 +360,7 @@ pub(super) fn apply_platform_settings(settings: &mut cef::Settings) {
 /// CDXC:CefRuntime 2026-12-11 WHY:
 /// Chromium's own Windows occlusion check (`CalculateNativeWinOcclusion`, run in the browser process) decides a page whose window it thinks is covered is hidden and stops drawing it. It misjudges Ghostex's pages: a page's host is a layered child window with a rounded-corner region (`ensure_child_composited_by_dwm`, `set_native_view_paint_held`, `apply_corner_shape`), which that check does not treat as a plain visible window, so in a Live page window a video showed about two frames and GIFs stood still while the window was in plain sight (GitHub #1564). Ghostex already tells each page when it is hidden (`set_visible`, Auto Sleep), so the check is turned off. `disable-backgrounding-occluded-windows` was only handed to the child processes (lifecycle.rs), and Chromium reads it in the browser process, so it goes here too.
 pub(super) fn append_platform_command_line_switches(command_line: &mut cef::CommandLine) {
+    use cef::ImplCommandLine as _;
     super::shell::append_chromium_feature(command_line, "enable-features", "OverlayScrollbar");
     super::shell::append_chromium_feature(
         command_line,
