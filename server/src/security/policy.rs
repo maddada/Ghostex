@@ -109,6 +109,9 @@ pub const DOOR_SESSION_ENDPOINTS: &[&str] = &[
     "/api/disconnectComposioApp",
     "/api/signOutComposio",
     "/api/signOutConnectorCli",
+    // GBot Settings: another computer, computer use and an approval level above ask are yours
+    // alone (CDXC:GBots 2026-12-11 at `Asker::of` in server/src/gbots/endpoint.rs).
+    crate::gbots::GBOTS_ENDPOINT,
     super::APPROVALS_LIST_ENDPOINT,
     super::APPROVALS_READ_ENDPOINT,
     super::APPROVALS_APPROVE_ENDPOINT,

@@ -418,9 +418,9 @@ fn run_gbot_computer_op(
         if let Some(op) = op {
             #[allow(unused_mut)]
             let mut answer = gx_rpc(remote.clone(), "/api/gbots", op.clone()).await;
-            // Letting the GBot do more asks for the owner's approval (server/src/server/
-            // security_gates.rs `gbots_computer_action`): Touch ID shows while the call is out,
-            // and the same call is made again once it was approved (the phone may approve it too).
+            // Letting the GBot do more is yours alone: this call goes with the app's owner
+            // session (`is_door_call` in app/owner_security/mod.rs). A gxserver that still
+            // answers `approvalRequired` for it gets the approval here and the same call again.
             #[cfg(not(ghostex_web))]
             if remote.is_none() {
                 if let Some(id) = answer

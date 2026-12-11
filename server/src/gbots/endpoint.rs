@@ -71,9 +71,14 @@ pub(super) enum Asker {
 }
 
 impl Asker {
-    fn of(caller: &Principal) -> Self {
+    /*
+    CDXC:GBots 2026-12-11 WHY:
+    User, on a red "Only you can give a GBot another computer, a Cloud Box or computer use" in their own GBot Settings > Computer on both computers: "pls fix". The desktop app calls gxserver on the token file since plain approvals (2026-11-10), so every one of its calls read as the terminal here and the owner-only steps (another computer, computer use, an approval level above ask) refused the owner. The app now sends its owner (door) session with those calls (`is_door_call` in apps/desktop/src/app/owner_security/mod.rs, `/api/gbots` in `DOOR_SESSION_ENDPOINTS`), and the token file counts as your device only while this computer has no owner device, the same rule as the pairing door (`SecurityState::keeps_door`). Agents' session tokens, and the token file on a computer you own, are still refused.
+    */
+    fn of(caller: &Principal, security: &crate::security::SecurityState) -> Self {
         match caller {
             Principal::Owner { .. } | Principal::Device { .. } => Self::OwnerDevice,
+            Principal::LocalAgent if security.keeps_door(caller) => Self::OwnerDevice,
             Principal::LocalAgent => Self::Terminal,
             caller if caller.is_head() => Self::Chief,
             Principal::Session { .. } => Self::Agent,
@@ -137,7 +142,7 @@ pub(crate) async fn handle_gbots_http(
     }
     // A retry restarts a chat, which awaits gxserver's own lifecycle calls (problems/ops.rs).
     if text(&params, "op") == Some("problemRetry") {
-        let may_manage = Asker::of(&caller).may_manage();
+        let may_manage = Asker::of(&caller, &state.security).may_manage();
         return match super::problems::retry(state, may_manage, params).await {
             Ok(result) => routed_json(
                 Some(endpoint_path),
@@ -205,7 +210,7 @@ fn run(
         message: format!("SQLite gxserver state error: {error}"),
     })?;
     let repository = DomainRepository::new(&db, &state.metadata.server_id);
-    let asker = Asker::of(caller);
+    let asker = Asker::of(caller, &state.security);
     let op = text(params, "op").unwrap_or("list");
     match op {
         "list" => list(state, &db, &repository),
@@ -667,7 +672,7 @@ fn brief(
 fn check_approval(asker: Asker, fields: &BotFields) -> Result<(), DomainStateError> {
     if fields.raises_approval() && asker != Asker::OwnerDevice {
         return Err(forbidden(
-            "Only you can let a GBot do more than ask first: set its approval level from Ghostex on your computer or phone.",
+            "Only you can let a GBot do more than ask first. Set its approval level in the Ghostex app or on your phone.",
         ));
     }
     Ok(())

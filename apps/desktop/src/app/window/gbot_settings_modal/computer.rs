@@ -198,8 +198,14 @@ impl GpuiGbotSettingsModalWindow {
                 "Computer",
                 "Where this GBot's chats run. Its folder, memory and routines stay on this computer.",
             ));
+        // Only after a change was refused (a computer that is not yours to change from here, or
+        // computer use off a Mac): one card, gone on the next pick.
         if let Some(error) = &self.computer.error {
-            column = column.child(modal_error(&kit, error.clone()));
+            column = column.child(
+                NoticeCard::new("gbot-computer-refused", "titlebar/lock.svg", "Not changed")
+                    .body(error.clone())
+                    .render(&NoticeColors::modal(&kit)),
+            );
         }
         let Some(answer) = &self.computer.answer else {
             return self.computer_frame(column.child(section(
@@ -322,9 +328,27 @@ impl GpuiGbotSettingsModalWindow {
         let on_box = text(current, "kind") == "cloudBox";
         let computer_use = current["computerUse"] == true;
         let busy = self.computer.busy;
+        // Off a Mac computer use can't work (CDXC:GBots 2026-12-11 in server/src/gbots/computer/
+        // ops.rs): no switch, one plain line, unless it is still on and needs turning off.
+        let needs_mac = current["computerUseAvailable"] == false && !computer_use;
+        if needs_mac && !on_box {
+            let runs = match text(current, "platform") {
+                "windows" => "Windows",
+                _ => "Linux",
+            };
+            column = column.child(section(
+                &p,
+                "Computer use",
+                vec![row(
+                    &p,
+                    &format!("Needs a Mac. {} runs {runs}.", text(current, "name")),
+                    div(),
+                )],
+            ));
+        }
         // CDXC:Settings 2026-11-14 DECISION (AGENTS.md, Q3107): a Cloud Box has no screen, so
         // Computer use is hidden there instead of greyed out.
-        if !on_box {
+        if !on_box && !needs_mac {
             let use_label = "Use the screen and apps";
             let use_row = h_flex()
                 .id("gbot-computer-use")

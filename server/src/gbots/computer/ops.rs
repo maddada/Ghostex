@@ -77,8 +77,43 @@ fn computer_row(computer: &crate::connected_computers::ConnectedComputer) -> Val
         "serverId": computer.server_id,
         "name": computer.name,
         "agentAccess": computer.agent_access,
+        "platform": computer.platform,
         "computer": Place::Computer(computer.server_id.clone()).wire(),
     })
+}
+
+/// What `place` runs (`macos`, `linux`, `windows`); `None` for a Cloud Box, and for a connected
+/// computer whose gxserver or app is older than the `platform` it now sends.
+fn place_platform(place: &Place) -> Option<String> {
+    match place {
+        Place::This => serde_json::to_value(crate::remote_access::RemoteAccessPlatform::current())
+            .ok()
+            .and_then(|value| value.as_str().map(str::to_string)),
+        Place::Computer(server_id) => {
+            crate::connected_computers::find(server_id).and_then(|computer| computer.platform)
+        }
+        Place::CloudBox(_) => None,
+    }
+}
+
+fn platform_label(platform: &str) -> &'static str {
+    match platform {
+        "macos" => "macOS",
+        "windows" => "Windows",
+        _ => "Linux",
+    }
+}
+
+/*
+CDXC:GBots 2026-12-11 DECISION:
+User, on "Use the screen and apps" offered for a GBot on their Linux PC although its own text says "macOS only": "pls fix". Computer use (SpaceO, cua-driver) works on a Mac only, so GBot Settings > Computer hides the switch on any other computer and says plainly that it needs a Mac (`computerUseAvailable: false`), as Settings hides rows that can't apply (AGENTS.md), and gxserver refuses turning it on there. A connected computer that doesn't say what it runs (an older Ghostex) keeps the switch.
+*/
+/// Whether computer use can work where `place` is: `Some(false)` off a Mac, `None` when unknown.
+fn computer_use_available(place: &Place) -> Option<bool> {
+    if matches!(place, Place::CloudBox(_)) {
+        return Some(false);
+    }
+    place_platform(place).map(|platform| platform == "macos")
 }
 
 /// A Cloud Box as the Computer tab lists it, with its project's name.
@@ -113,6 +148,12 @@ fn box_row(
 pub(crate) fn computer_status(state: &AppState, db: &Connection, bot_id: &str) -> Value {
     let computer = store::read(db, bot_id).unwrap_or_else(|_| BotComputer::this());
     let mut summary = computer.summary();
+    if let Some(platform) = place_platform(&computer.place) {
+        summary["platform"] = json!(platform);
+    }
+    if let Some(available) = computer_use_available(&computer.place) {
+        summary["computerUseAvailable"] = json!(available);
+    }
     match &computer.place {
         Place::This => {
             summary["available"] = json!(true);
@@ -187,14 +228,14 @@ fn set(
 ) -> Result<Value, DomainStateError> {
     if !caller.may_manage {
         return Err(forbidden(
-            "Only you can give a GBot a computer: pick it in GBot Settings > Computer in Ghostex on your computer.",
+            "Only you can give a GBot a computer. Do it in GBot Settings > Computer in the Ghostex app.",
         ));
     }
     let (before, next) = plan(state, db, repository, bot, params)?;
     let widens = widens(&before, &next);
     if widens && !caller.owner_device {
         return Err(forbidden(
-            "Only you can give a GBot another computer, a Cloud Box or computer use: pick it in GBot Settings > Computer in Ghostex on your computer.",
+            "Only you can give a GBot another computer, a Cloud Box or computer use. Do it in GBot Settings > Computer in the Ghostex app.",
         ));
     }
     store::write(db, &bot.bot_id, &next)?;
@@ -258,6 +299,15 @@ fn plan(
         return Err(DomainStateError::bad_request(
             "Computer use needs a computer with a screen: this one or a connected computer, not a Cloud Box.",
         ));
+    }
+    if next.computer_use && !before.computer_use {
+        if let Some(platform) = place_platform(&next.place).filter(|platform| platform != "macos") {
+            return Err(DomainStateError::bad_request(format!(
+                "Computer use needs a Mac. {} runs {}.",
+                next.label(),
+                platform_label(&platform)
+            )));
+        }
     }
     Ok((before, next))
 }

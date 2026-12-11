@@ -657,6 +657,13 @@ fn keep_linked(state: &AppState, link: &OutgoingLink) {
                             off_on_other_computer: false,
                             machine_id: None,
                             waiting: None,
+                            platform: answer
+                                .get("platform")
+                                .and_then(Value::as_str)
+                                .filter(|platform| {
+                                    crate::connected_computers::is_platform(platform)
+                                })
+                                .map(str::to_string),
                         },
                     );
                 }
@@ -697,6 +704,7 @@ fn register_off(server_id: &str, name: &str, other_computer: bool) {
         off_on_other_computer: other_computer,
         machine_id: None,
         waiting: None,
+        platform: None,
     });
 }
 

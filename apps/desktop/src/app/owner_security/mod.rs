@@ -213,6 +213,17 @@ fn is_door_call(path: &str, params: &Value) -> bool {
         // Remote screen's "Allow screen control?" answer, which gxserver takes from the owner
         // session only (`may_answer_screen_request` in server/src/remote_screen/endpoint.rs).
         "/api/remoteScreenApprove" => true,
+        // GBot Settings: another computer or computer use, and an approval level above ask,
+        // which gxserver takes from you alone (CDXC:GBots 2026-12-11 at `Asker::of` in
+        // server/src/gbots/endpoint.rs).
+        "/api/gbots" => match params.get("op").and_then(Value::as_str) {
+            Some("computerSet") => true,
+            Some("create" | "edit") => params
+                .get("approval")
+                .and_then(Value::as_str)
+                .is_some_and(|approval| approval.trim() != "ask"),
+            _ => false,
+        },
         _ => false,
     }
 }

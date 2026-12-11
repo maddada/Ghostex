@@ -7164,7 +7164,8 @@ you turn them back on.
   it; a chat Ghostex AI or another GBot starts there asks for your approval
   first, since the box gets your agent logins and the GBot's instructions and
   memory, and runs and bills while it works. Use the screen and apps
-  lets it drive apps on that computer with SpaceO or cua-driver (macOS); off,
+  lets it drive apps on that computer with SpaceO or cua-driver; it shows only
+  when that computer is a Mac (elsewhere the tab says it needs a Mac). Off,
   its chats start without those tools (a Codex GBot at Full permissions can still run
   their command-line tools from a shell). Its folder, memory and routine runs
   stay on this computer. Only you give a GBot a computer, a new folder there or

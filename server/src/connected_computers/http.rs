@@ -159,6 +159,9 @@ pub(crate) fn handle_connected_computers_http(
             json!({
                 "serverId": state.metadata.server_id,
                 "name": this_computer_name(),
+                // What this computer runs: the other app registers it with this, so GBots there
+                // offer computer use only on a Mac (gbots/computer/ops.rs).
+                "platform": crate::remote_access::RemoteAccessPlatform::current(),
                 // This computer's own switch is off for that computer: nothing is minted.
                 "denied": grant.is_err(),
                 "peerToken": grant.ok().flatten(),

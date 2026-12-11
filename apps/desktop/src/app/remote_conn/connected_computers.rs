@@ -405,6 +405,8 @@ struct Grant {
     peer_port: Option<u16>,
     server_id: String,
     name: String,
+    /// What the minting computer runs (`macos`, `linux`, `windows`); `None` from an older one.
+    platform: Option<String>,
 }
 
 fn grant_from(result: &Value) -> Option<Grant> {
@@ -420,6 +422,10 @@ fn grant_from(result: &Value) -> Option<Grant> {
             .and_then(Value::as_str)
             .unwrap_or("Another computer")
             .to_string(),
+        platform: result
+            .get("platform")
+            .and_then(Value::as_str)
+            .map(str::to_string),
     })
 }
 
@@ -632,11 +638,16 @@ fn register_machine(job: RegistrationJob) -> RegistrationOutcome {
             None => outcome.reverse_failed = true,
         }
     }
+    /*
+    CDXC:RemoteMachines 2026-12-11 WHY:
+    User, on GBot Settings > Computer: the same Mac was "Macbook 16" in its own list and "Mohamad's MacBook Pro (2)" in the PC's. This computer registered the machine under the name saved when it was added in Settings > Remote, which goes stale when the machine is renamed, while the machine side already used this computer's live name. The machine's own gxserver says its name in the grant it just minted (`this_computer_name`, CDXC:RemoteMachines 2026-11-19 in server/src/remote_access/identity.rs), so agents and GBots here use that one name.
+    */
     let _ = post_local(
         "/api/registerConnectedComputer",
         json!({
             "serverId": remote_server_id,
-            "name": job.name,
+            "name": if remote.name.trim().is_empty() { job.name.as_str() } else { remote.name.as_str() },
+            "platform": remote.platform,
             "baseUrl": format!("http://127.0.0.1:{}", job.target.local_port),
             "token": remote.token,
             "owner": true,
@@ -653,6 +664,7 @@ fn register_machine(job: RegistrationJob) -> RegistrationOutcome {
             json!({
                 "serverId": local.server_id,
                 "name": local.name,
+                "platform": local.platform,
                 "baseUrl": format!("http://127.0.0.1:{reverse_port}"),
                 "token": local.token,
                 "direction": "inbound",

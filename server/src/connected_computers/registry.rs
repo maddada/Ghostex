@@ -53,6 +53,10 @@ pub(crate) struct ConnectedComputer {
     pub(crate) machine_id: Option<String>,
     /// Connected, but the owner hasn't yet let the two computers' agents reach each other.
     pub(crate) waiting: Option<WaitingOn>,
+    /// `macos`, `linux` or `windows`, as that computer's gxserver said it (`issueComputerGrant`);
+    /// `None` from an older gxserver or app. GBot Settings > Computer offers computer use only on
+    /// a Mac (gbots/computer/ops.rs).
+    pub(crate) platform: Option<String>,
     expires_at: Instant,
 }
 
@@ -104,6 +108,9 @@ impl ConnectedComputer {
             "direction": self.direction.as_str(),
             "agentAccess": self.agent_access,
         });
+        if let Some(platform) = &self.platform {
+            view["platform"] = json!(platform);
+        }
         if let Some(message) = self.waiting_message() {
             view["waitingForApproval"] = json!(message);
         }
@@ -190,6 +197,8 @@ pub(crate) struct Registration {
     pub(crate) machine_id: Option<String>,
     /// `waitingOn`: registered while the owner's approval waits (no address, no token).
     pub(crate) waiting: Option<WaitingOn>,
+    /// `platform`: what the computer runs, when its gxserver said it.
+    pub(crate) platform: Option<String>,
 }
 
 impl Registration {
@@ -262,8 +271,14 @@ impl Registration {
             off_on_other_computer: flag("offOnOtherComputer"),
             machine_id: text("machineId").map(|id| id.chars().take(MAX_NAME_CHARS).collect()),
             waiting,
+            platform: text("platform").filter(|platform| is_platform(platform)),
         })
     }
+}
+
+/// The platforms `RemoteAccessPlatform` names (remote_access/identity.rs).
+pub(crate) fn is_platform(value: &str) -> bool {
+    matches!(value, "macos" | "linux" | "windows")
 }
 
 fn is_token(token: &str) -> bool {
@@ -332,6 +347,7 @@ pub(crate) fn register(registration: Registration) -> bool {
             off_by,
             machine_id: registration.machine_id,
             waiting,
+            platform: registration.platform,
             expires_at: now + registration.ttl,
         },
     );
