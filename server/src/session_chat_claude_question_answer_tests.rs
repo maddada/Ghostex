@@ -457,3 +457,40 @@ fn claude_2_1_346_question_is_open_at_the_bottom() {
     let other = format!("{rule}\n  Select model\n\n  ❯ 1. Opus\n    2. Sonnet\n\n  ↑/↓ to navigate · enter to select · esc to cancel\n");
     assert!(!claude_question_picker_on_screen(&other));
 }
+
+#[test]
+fn claude_2_1_346_other_hint_lines_are_placed() {
+    // On the free-text row the hints read "enter to submit · ctrl+g …", on a multi-select's
+    // Next row "enter to confirm".
+    const FIELD: &str =
+        include_str!("../tests/fixtures/claude-2-1-346-question-field-highlighted.txt");
+    const FIELD_TYPED: &str =
+        include_str!("../tests/fixtures/claude-2-1-346-question-field-typed-highlighted.txt");
+    const NEXT_ROW: &str =
+        include_str!("../tests/fixtures/claude-2-1-346-question-two-tabs-next-row.txt");
+    let fruit = vec![
+        question("Test 4a: which fruit?", &["Apple", "Pear"]),
+        question("Test 4b: which extras?", &["Xray", "Yak", "Zebra"]),
+    ];
+    for screen in [FIELD, FIELD_TYPED] {
+        assert_eq!(
+            classify_claude_question_screen(&fruit, screen),
+            new_placed(0, 2, Some(2)),
+            "{screen}"
+        );
+        assert!(claude_question_dialog_at_bottom(&fruit, screen), "{screen}");
+    }
+    use crate::session_chat_claude_question_prep::read_claude_question_tab;
+    assert!(!read_claude_question_tab(&fruit, FIELD).unwrap().field_text);
+    assert!(
+        read_claude_question_tab(&fruit, FIELD_TYPED)
+            .unwrap()
+            .field_text
+    );
+    let questions = size_and_toppings();
+    assert_eq!(
+        classify_claude_question_screen(&questions, NEXT_ROW),
+        new_placed(1, 4, Some(3))
+    );
+    assert!(claude_question_dialog_at_bottom(&questions, NEXT_ROW));
+}
