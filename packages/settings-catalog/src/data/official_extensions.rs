@@ -453,11 +453,14 @@ pub const GHOSTEX_OFFICIAL_EXTENSIONS: J = J::Arr(&[
         ("appWide", J::Bool(true)),
         ("title", J::Str("CLIProxyAPI")),
     ]),
+    // CDXC:Extensions 2026-12-11 DECISION:
+    // User (W360, finishing PR #1568): Codex Web lives in Settings > Extensions > Built-in, off by default, takes the work area like Claude and Grok, and has an account switcher at the top left like Claude's. A whole-feature entry with a new key (`codexWebHidden`, default on = hidden). Off removes the rail button and the view; every account's web sign-in is kept.
+    // SEE-ALSO: apps/desktop/src/app/claude_web/codex.rs (the account bar), apps/desktop/src/app/claude_web/place.rs.
     J::Obj(&[
         (
             "description",
             J::Str(
-                "Open Codex web inside Ghostex from the desktop sidebar rail. The web sign-in stays separate from Codex CLI accounts.",
+                "Codex on chatgpt.com inside Ghostex, opened from the sidebar rail, with a bar to switch between your saved Codex accounts. Each keeps its own web sign-in, separate from Codex CLI logins.",
             ),
         ),
         ("category", J::Str("features")),

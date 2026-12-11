@@ -313,13 +313,14 @@ impl GhostexGpuiApp {
                 if gpui_custom_view(id).is_some() {
                     // The built-in Claude view opens on the picked Claude account's own claude.ai
                     // sign-in, and waits while the account list loads (claude_web/accounts.rs);
-                    // the Grok view on the picked Grok login's own profile (claude_web/grok.rs).
+                    // the Grok view on the picked Grok login's own profile (claude_web/grok.rs);
+                    // Codex Web like Claude, on the picked Codex account's (claude_web/codex.rs).
                     let place_profile = if slot_key.titlebar_mode().is_claude_web() {
                         Some(self.claude_web_profile(&profile, cx)?)
                     } else if slot_key.titlebar_mode().is_grok_web() {
                         Some(self.grok_web_profile())
                     } else if slot_key.titlebar_mode().is_codex_web() {
-                        Some(crate::app::claude_web::CODEX_WEB_PROFILE.to_string())
+                        Some(self.codex_web_profile(cx)?)
                     } else if slot_key.titlebar_mode().is_link_web() {
                         // The links' own profile, or the Browser profile picked from the link
                         // page's toolbar (app/custom_links/page.rs).

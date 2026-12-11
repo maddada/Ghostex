@@ -6,7 +6,7 @@
 use crate::app::actions::*;
 use crate::app::claude_web::{
     AddGrokWebLogin, ManageClaudeWebAccounts, ManageGrokWebLogins, SelectClaudeWebAccount,
-    SelectGrokWebLogin, SignOutClaudeWebAccount,
+    SelectCodexWebAccount, SelectGrokWebLogin, SignOutClaudeWebAccount, SignOutCodexWebAccount,
 };
 use crate::app::consts::*;
 use crate::app::helpers::*;
@@ -878,6 +878,14 @@ impl GhostexGpuiApp {
             }))
             .on_action(cx.listener(|this, _: &ManageClaudeWebAccounts, _window, cx| {
                 this.open_gpui_settings_tab_from_new_thread_picker("accounts", cx);
+            }))
+            .on_action(
+                cx.listener(|this, action: &SelectCodexWebAccount, _window, cx| {
+                    this.select_codex_web_account(&action.account_id, cx);
+                }),
+            )
+            .on_action(cx.listener(|this, _: &SignOutCodexWebAccount, _window, cx| {
+                this.sign_out_codex_web_account(cx);
             }))
             .on_action(cx.listener(|this, action: &SelectGrokWebLogin, _window, cx| {
                 this.select_grok_web_login(&action.login_id, cx);

@@ -106,6 +106,7 @@ pub const RAIL_DEFAULT_PINS: &[&str] = &[
     "autopilot",
     "claude",
     "grok",
+    "codexWeb",
     "usage",
     "settings",
 ];

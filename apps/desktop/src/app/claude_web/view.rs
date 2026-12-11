@@ -65,9 +65,12 @@ pub(crate) fn grok_web_view() -> GpuiCustomView {
     }
 }
 
-/// Codex Web uses its own persistent browser profile, not a Codex CLI account or the workspace's
-/// browsing data. The reserved profile name cannot be a workspace UUID.
+/// Codex Web's shared browser profile, used while no Codex account is saved (each saved account
+/// has its own, claude_web/codex.rs). Never a Codex CLI login or the workspace's browsing data.
 pub(crate) const CODEX_WEB_PROFILE: &str = "workspace-codex-web";
+
+/// Where the Codex Web page opens, and where Sign out of ChatGPT sends it back to.
+pub(crate) const CODEX_WEB_URL: &str = "https://chatgpt.com/codex/";
 
 /// The Codex web workspace is the same built-in view in every project.
 pub(crate) fn codex_web_view() -> GpuiCustomView {
@@ -76,7 +79,7 @@ pub(crate) fn codex_web_view() -> GpuiCustomView {
         id: place.view_id(),
         title: place.title().into(),
         enabled: place.enabled(),
-        url: "https://chatgpt.com/codex/".into(),
+        url: CODEX_WEB_URL.into(),
         definition: json!({"id": CODEX_WEB_VIEW_ID, "name": place.title(), "availability": "all"}),
     }
 }

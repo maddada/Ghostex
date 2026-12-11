@@ -217,8 +217,8 @@ impl GhostexGpuiApp {
             .into_any_element()
     }
 
-    /// The bar above Claude's, Grok's or a link's page: Claude's accounts, Grok's logins or the
-    /// link page's address bar.
+    /// The bar above Claude's, Grok's, Codex Web's or a link's page: Claude's or Codex's
+    /// accounts, Grok's logins or the link page's address bar.
     pub(crate) fn render_web_place_bar(
         &self,
         place: WebPlace,
@@ -227,7 +227,7 @@ impl GhostexGpuiApp {
         match place {
             WebPlace::Claude => self.render_claude_web_account_bar(cx),
             WebPlace::Grok => self.render_grok_web_login_bar(cx),
-            WebPlace::Codex => div().into_any_element(),
+            WebPlace::Codex => self.render_codex_web_account_bar(cx),
             WebPlace::Link => self.render_custom_link_bar(cx),
         }
     }

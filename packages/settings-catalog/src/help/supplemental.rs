@@ -587,7 +587,7 @@ pub(crate) const SUPPLEMENTAL_ROWS: &[Supplemental] = &[
         section: "official",
         section_title: "Built-in",
         title: "Turn off Codex Web",
-        subtitle: "Turn off Codex Web: the desktop sidebar rail entry and its embedded Codex web page. Off by default; turning it off keeps your web sign-in and does not affect Native Codex chats.",
+        subtitle: "Turn off Codex Web: the sidebar rail button and the Codex Web view, which shows Codex on chatgpt.com with a bar to switch between your saved Codex accounts. Off by default; each account's web sign-in is kept, and Native Codex chats are not affected.",
         options: &[],
         user_only: false,
     },
