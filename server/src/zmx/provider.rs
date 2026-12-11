@@ -479,9 +479,9 @@ pub(crate) fn start_session_provider_with_observed_state(
     };
     if !was_stopped_before_start {
         let current = repository.get_session(&lifecycle.project_id, &lifecycle.session_id)?;
-        let closed_while_starting = current.as_ref().is_none_or(|row| {
-            string_field(row, "lifecycleState").as_deref() == Some("stopped")
-        });
+        let closed_while_starting = current
+            .as_ref()
+            .is_none_or(|row| string_field(row, "lifecycleState").as_deref() == Some("stopped"));
         if closed_while_starting {
             spawn_background_draft_kill(zmx_name.clone(), zmx.executable_path.clone());
             return Ok((

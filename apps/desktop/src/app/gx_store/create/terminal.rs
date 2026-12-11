@@ -201,8 +201,11 @@ impl GhostexGpuiApp {
                         return;
                     };
                     let created_project = created_project.unwrap_or(project.project_id.clone());
-                    let session =
-                        SessionKey::remote(machine_id.as_str(), created_project.clone(), session_id.clone());
+                    let session = SessionKey::remote(
+                        machine_id.as_str(),
+                        created_project.clone(),
+                        session_id.clone(),
+                    );
                     if this.gx_store_finish_pending_create(pending.as_ref(), &session, cx) {
                         return;
                     }

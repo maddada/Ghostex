@@ -1,20 +1,20 @@
-use crate::domain::{DomainRepository, DomainStateError, read_domain_rpc_params};
+use crate::domain::{read_domain_rpc_params, DomainRepository, DomainStateError};
 use crate::protocol::rpc_success;
 use crate::server::{
-    AppState, RoutedResponse, domain_error_response, read_runtime_text, routed_json,
-    session_observer_key,
+    domain_error_response, read_runtime_text, routed_json, session_observer_key, AppState,
+    RoutedResponse,
 };
 use crate::session_chat_follower::{
     is_session_chat_followable_session, session_chat_display_agent_for_session,
     session_chat_hook_working,
 };
 use crate::session_chat_options::{
-    SessionChatOptionDetector, cached_session_chat_screen_state,
-    cached_session_chat_terminal_notice,
+    cached_session_chat_screen_state, cached_session_chat_terminal_notice,
+    SessionChatOptionDetector,
 };
 use crate::storage::open_gxserver_database;
 use axum::http::StatusCode;
-use serde_json::{Map, Value, json};
+use serde_json::{json, Map, Value};
 
 /*
 CDXC:Mobile 2026-07-31:
@@ -807,12 +807,10 @@ pub(crate) async fn handle_read_session_chat_http(
     // so web and phone follow this computer's settings; older clients ignore both optional fields.
     result.insert(
         "offerCompactBeforeSending".to_string(),
-        json!(
-            settings
-                .get(crate::agents::claude_idle_compaction::OFFER_COMPACT_BEFORE_SENDING_SETTING)
-                .and_then(Value::as_bool)
-                .unwrap_or(true)
-        ),
+        json!(settings
+            .get(crate::agents::claude_idle_compaction::OFFER_COMPACT_BEFORE_SENDING_SETTING)
+            .and_then(Value::as_bool)
+            .unwrap_or(true)),
     );
     let compact_above =
         crate::agents::claude_idle_compaction::ClaudeCompaction::from_settings(Some(&settings))

@@ -293,7 +293,10 @@ impl GhostexGpuiApp {
             let target_project = resolved_group
                 .as_deref()
                 .and_then(ProjectKey::parse_sidebar_group_id)
-                .or_else(|| self.gx_store_active_local_project_id().map(ProjectKey::local));
+                .or_else(|| {
+                    self.gx_store_active_local_project_id()
+                        .map(ProjectKey::local)
+                });
             target_project.and_then(|project| {
                 let title_name = if project.machine.is_local() {
                     self.gx_store_bot_name(&project.project_id, &agent.agent_id)

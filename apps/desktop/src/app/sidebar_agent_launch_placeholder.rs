@@ -509,8 +509,8 @@ impl GhostexGpuiApp {
                     "sessionId": session_id,
                 });
                 cx.spawn(async move |_, _| {
-                    let _ = crate::app::gx_store::gx_rpc(None, "/api/transitionSession", params)
-                        .await;
+                    let _ =
+                        crate::app::gx_store::gx_rpc(None, "/api/transitionSession", params).await;
                 })
                 .detach();
             }

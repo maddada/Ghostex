@@ -293,7 +293,13 @@ impl GhostexGpuiApp {
             .pending_creates
             .iter()
             .position(|entry| &entry.key == pending)
-            .map(|index| self.gx_store.create.pending_creates.remove(index).cancelled_by_user)
+            .map(|index| {
+                self.gx_store
+                    .create
+                    .pending_creates
+                    .remove(index)
+                    .cancelled_by_user
+            })
             .unwrap_or(false);
         let now = now_ms();
         if cancelled {

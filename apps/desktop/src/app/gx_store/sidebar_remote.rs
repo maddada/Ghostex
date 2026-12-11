@@ -157,9 +157,7 @@ impl GhostexGpuiApp {
             self.gx_store.sidebar_remote.counters.declined_machine += 1;
             return None;
         };
-        if plan.kind == RemoteActionKind::Close
-            && is_pending_session_id(&plan.session.session_id)
-        {
+        if plan.kind == RemoteActionKind::Close && is_pending_session_id(&plan.session.session_id) {
             self.gx_store_close_pending_session_from_sidebar(&plan.session, cx);
             return Some(gpui::Task::ready(true));
         }
