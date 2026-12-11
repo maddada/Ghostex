@@ -38,7 +38,8 @@ impl Render for ComposerHost {
                 chat.update(cx, |chat, cx| {
                     let glass = crate::app::helpers::window_glass_active_in(window);
                     let art_active = crate::app::helpers::window_art_active();
-                    let p = ChatAppearance::current(&chat.snapshot).on_window_glass(
+                    let p = ChatAppearance::current_with_glass(
+                        &chat.snapshot,
                         crate::app::helpers::window_glass_active_for(chat.main_window),
                     );
                     let maximized = chat.maximized_window.is_some();
@@ -55,11 +56,11 @@ impl Render for ComposerHost {
                     if maximized {
                         return content;
                     }
-                    let inset = chat.current_transcript_inset.get();
                     let animating = chat.composer_animation.is_animating();
                     let collapsed = chat.composer_animation.shown_collapsed();
                     let outer_bounds = chat.composer_outer_bounds.clone();
                     let expanded_height = chat.composer_expanded_outer_height.clone();
+                    let collapsed_height = chat.composer_collapsed_outer_height.clone();
                     let overlay_travel = chat.composer_overlay_travel.clone();
                     let travel_now =
                         ((chat.composer_animation.collapse_travel(p.scale) * 2.0).round() * 0.5)
@@ -67,33 +68,48 @@ impl Render for ComposerHost {
                     let measure = gpui::canvas(
                         move |bounds, window, cx| {
                             outer_bounds.set(bounds);
-                            let h = bounds.size.height.as_f32();
+                            let h = (bounds.size.height.as_f32() * 2.0).round() * 0.5;
                             if h <= 0.0 || !h.is_finite() {
                                 return;
                             }
-                            let prev = expanded_height.get();
-                            if prev > 0.0 && animating {
+                            let prev_expanded = expanded_height.get();
+                            if prev_expanded > 0.0 && animating {
                                 return;
                             }
-                            let next = ((h + inset) * 2.0).round() * 0.5;
-                            let next_travel = travel_now.min(next);
-                            let prev_travel = overlay_travel.get();
-                            // When a collapse lands, keep `overlay_travel` and minor (<4px)
-                            // rounding drift fixed so finishing a collapse never busts
-                            // `TranscriptHost` mid-scroll; larger structural changes (e.g. a
-                            // banner appearing while collapsed) still update `expanded_height`.
-                            if prev > 0.0 && collapsed {
-                                if (prev - next).abs() < 4.0 {
-                                    return;
+                            let prev_collapsed = collapsed_height.get();
+                            if collapsed {
+                                if prev_expanded <= 0.0 {
+                                    let est_expanded = ((h + travel_now) * 2.0).round() * 0.5;
+                                    collapsed_height.set(h);
+                                    expanded_height.set(est_expanded);
+                                    overlay_travel.set(travel_now.min(est_expanded));
+                                } else if prev_collapsed <= 0.0 {
+                                    collapsed_height.set(h);
+                                    if h > prev_expanded {
+                                        expanded_height.set(h);
+                                    }
+                                } else {
+                                    if (prev_collapsed - h).abs() < 1.0 {
+                                        return;
+                                    }
+                                    // A structural change while collapsed (e.g. a banner or card
+                                    // appearing above the box) shifts both resting heights equally.
+                                    let delta = h - prev_collapsed;
+                                    collapsed_height.set(h);
+                                    expanded_height.set((prev_expanded + delta).max(h));
                                 }
-                                expanded_height.set(next);
                             } else {
-                                if (prev - next).abs() < 1.0
-                                    && (prev_travel - next_travel).abs() < 1.0
-                                {
+                                let next_travel = travel_now.min(h);
+                                let prev_travel = overlay_travel.get();
+                                let travel_changed = prev_collapsed <= 0.0
+                                    && (prev_travel - next_travel).abs() >= 1.0;
+                                if (prev_expanded - h).abs() < 1.0 && !travel_changed {
                                     return;
                                 }
-                                expanded_height.set(next);
+                                expanded_height.set(h);
+                                if prev_collapsed > 0.0 && h < prev_collapsed {
+                                    collapsed_height.set(h);
+                                }
                                 overlay_travel.set(next_travel);
                             }
                             let chat_weak = chat_weak.clone();

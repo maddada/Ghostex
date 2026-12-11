@@ -763,7 +763,7 @@ impl NativeChatView {
         }
         let model = text(&self.snapshot["optionLabels"], "model");
         let effort = text(&self.snapshot["optionLabels"], "options");
-        let measurement = self.composer_measurement(p, window, cx);
+        let measurement = (!collapsed).then(|| self.composer_measurement(p, window, cx));
         let composer_bounds = self.composer_bounds.clone();
         let chat = cx.weak_entity();
         let watch_suggestions =
@@ -1046,7 +1046,7 @@ impl NativeChatView {
                         this.child(self.render_option_pills(&model, &effort, p, cx))
                     })
                     .child(self.render_toolbar(p, cx))
-                    .when(!collapsed, |this| this.child(measurement)),
+                    .children(measurement),
             )
             .when(!maximized, |this| this.child(content_measure));
         // The saved copy's "Updating" line (saved_copy_line.rs).

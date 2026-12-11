@@ -171,12 +171,14 @@ impl NativeChatView {
         let item = &items[index];
         let mut p = if main {
             self.transcript_appearance.clone().unwrap_or_else(|| {
-                ChatAppearance::current(&self.snapshot).on_window_glass(
+                ChatAppearance::current_with_glass(
+                    &self.snapshot,
                     crate::app::helpers::window_glass_active_for(self.main_window),
                 )
             })
         } else {
-            ChatAppearance::current(&self.snapshot).on_window_glass(
+            ChatAppearance::current_with_glass(
+                &self.snapshot,
                 crate::app::helpers::window_glass_active_for(self.main_window),
             )
         };

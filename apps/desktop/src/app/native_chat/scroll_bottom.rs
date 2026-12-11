@@ -91,7 +91,10 @@ pub(super) struct ScrollChatToBottom {
 }
 
 #[derive(Default)]
-struct RegisteredShortcuts(HashSet<String>);
+struct RegisteredShortcuts {
+    settings_rev: Option<u64>,
+    shortcuts: HashSet<String>,
+}
 impl gpui::Global for RegisteredShortcuts {}
 
 fn shortcut() -> Option<String> {
@@ -110,13 +113,21 @@ fn shortcut() -> Option<String> {
 }
 
 pub(super) fn register(cx: &mut App) {
-    let Some(shortcut) = shortcut() else { return };
+    let rev = crate::shared_settings::shared_sidebar_settings_snapshot().revision();
+    if cx
+        .try_global::<RegisteredShortcuts>()
+        .is_some_and(|reg| reg.settings_rev == Some(rev))
+    {
+        return;
+    }
     if !cx.has_global::<RegisteredShortcuts>() {
         cx.set_global(RegisteredShortcuts::default());
     }
+    cx.global_mut::<RegisteredShortcuts>().settings_rev = Some(rev);
+    let Some(shortcut) = shortcut() else { return };
     if cx
         .global_mut::<RegisteredShortcuts>()
-        .0
+        .shortcuts
         .insert(shortcut.clone())
     {
         // Bound in the focused field's context too, the way search and zoom are: a binding on
@@ -153,7 +164,8 @@ impl gpui::Render for JumpDownHost {
             Some(chat) => chat.update(cx, |chat, cx| {
                 let glass = crate::app::helpers::window_glass_active_in(window);
                 let hosted = glass && crate::app::window::frosted_host::frosted_hosting_active();
-                let p = ChatAppearance::current(&chat.snapshot).on_window_glass(
+                let p = ChatAppearance::current_with_glass(
+                    &chat.snapshot,
                     crate::app::helpers::window_glass_active_for(chat.main_window),
                 );
                 let (jump_down, _) = chat.render_jump_down(&p, hosted, cx);
@@ -176,6 +188,11 @@ impl NativeChatView {
     pub(super) fn notify_scroll_bottom_changed(&self, cx: &mut Context<Self>) {
         if self.composer_overlay_active && self.row_motion.is_empty() {
             gpui::App::notify(cx, self.jump_down_host.entity_id());
+            if self.working_card_shown()
+                && let Some(host) = &self.composer_host
+            {
+                gpui::App::notify(cx, host.entity_id());
+            }
         } else {
             cx.notify();
         }
@@ -398,6 +415,11 @@ impl NativeChatView {
         } else {
             cx.entity_id()
         };
+        let composer_target = (self.composer_overlay_active
+            && self.row_motion.is_empty()
+            && self.working_card_shown())
+        .then(|| self.composer_host.as_ref().map(|host| host.entity_id()))
+        .flatten();
         let scale = ChatAppearance::current(&self.snapshot).scale;
         gpui::canvas(
             move |_, _, cx| {
@@ -405,6 +427,9 @@ impl NativeChatView {
                 let left = transcript_left_bottom(&list, &spliced, scale);
                 if drawn.replace(left) != left {
                     cx.notify(notify_target);
+                    if let Some(composer_target) = composer_target {
+                        cx.notify(composer_target);
+                    }
                 }
                 let top = list.logical_scroll_top();
                 let now_top = top.item_ix == 0 && top.offset_in_item <= px(0.0);
@@ -432,7 +457,7 @@ impl NativeChatView {
         // Drawn in the pane over the transcript, the pill keeps the chat box's solid colours: the
         // glass's see-through washes would let the rows read through it. Over an art theme it
         // shows the blurred artwork under that colour (helpers/floating_glass.rs).
-        let p = ChatAppearance::current(&self.snapshot).on_window_glass(hosted);
+        let p = ChatAppearance::current_with_glass(&self.snapshot, hosted);
         let toast = self.pill_toast();
         let shown = toast.is_some();
         if hosted {

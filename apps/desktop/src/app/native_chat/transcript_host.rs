@@ -49,7 +49,8 @@ impl NativeChatView {
                     && self.list.item_is_below_viewport(row) != Some(true)
             });
         }
-        let p = ChatAppearance::current(&self.snapshot).on_window_glass(
+        let p = ChatAppearance::current_with_glass(
+            &self.snapshot,
             crate::app::helpers::window_glass_active_for(self.main_window),
         );
         self.transcript_appearance = Some(p.clone());
@@ -98,25 +99,31 @@ impl NativeChatView {
         )
     }
 
-    /// Bottom padding on the transcript `List`: the frozen collapse travel when the composer
-    /// overlays the transcript (with `TranscriptHost` bottom-margined by the collapsed composer's
-    /// outer height so `margin + pb == expanded_outer_height`, keeping zero hidden rows behind a
-    /// collapsed composer and invariant layout across collapse/expand tweens), or the legacy tween
-    /// inset when drawn as a flex sibling.
+    /// Bottom padding on the transcript `List`: the difference between expanded and collapsed
+    /// composer outer heights when overlaid (so `margin_bottom + pb == expanded_outer_height`,
+    /// keeping zero hidden rows behind a collapsed composer and invariant layout across
+    /// collapse/expand tweens), or the legacy tween inset when drawn as a flex sibling.
     pub(super) fn transcript_bottom_pad(&self) -> f32 {
         if self.composer_overlay_active {
-            self.composer_overlay_travel.get()
+            (self.composer_expanded_outer_height.get() - self.transcript_overlay_margin_bottom())
+                .max(0.0)
         } else {
             self.transcript_inset
         }
     }
 
-    /// Bottom margin below `TranscriptHost` when overlaid: the collapsed composer's outer height
-    /// (`expanded_outer - collapse_travel`), constant across collapse/expand animations.
+    /// Bottom margin below `TranscriptHost` when overlaid: the collapsed composer's measured outer
+    /// height (falling back to `expanded_outer - collapse_travel` before the first collapse),
+    /// constant across collapse/expand animations.
     pub(super) fn transcript_overlay_margin_bottom(&self) -> f32 {
         if self.composer_overlay_active {
-            (self.composer_expanded_outer_height.get() - self.composer_overlay_travel.get())
-                .max(0.0)
+            let expanded = self.composer_expanded_outer_height.get();
+            let collapsed = self.composer_collapsed_outer_height.get();
+            if collapsed > 0.0 {
+                collapsed.min(expanded).max(0.0)
+            } else {
+                (expanded - self.composer_overlay_travel.get()).max(0.0)
+            }
         } else {
             0.0
         }

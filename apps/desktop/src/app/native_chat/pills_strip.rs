@@ -475,12 +475,14 @@ impl NativeChatView {
     /// while hovered in the place of its icon (gx-chat-core extras/chat_pills.rs `view_chips` has the user's words).
     fn view_chips(&self, p: &ChatAppearance, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let s = p.scale;
-        let chips = self.snapshot["viewChips"]
+        let Some(chips) = self.snapshot["viewChips"]
             .as_array()
-            .cloned()
-            .unwrap_or_default();
+            .filter(|chips| !chips.is_empty())
+        else {
+            return Vec::new();
+        };
         chips
-            .into_iter()
+            .iter()
             .map(|chip| {
                 let id = chip["id"].as_str().unwrap_or_default().to_string();
                 let group = format!("chat-view-chip-{id}");

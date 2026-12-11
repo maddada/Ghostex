@@ -703,11 +703,13 @@ pub(crate) struct NativeChatView {
     /// the overlaid full-height transcript ignore events over the composer.
     pub(super) composer_outer_bounds: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
     /// Expanded outer height of `ComposerHost` (constant across collapse/expand animations), used
-    /// together with `composer_overlay_travel` so `TranscriptHost` keeps constant bounds and `pb`.
+    /// together with `composer_collapsed_outer_height` so `TranscriptHost` keeps constant bounds and `pb`.
     pub(super) composer_expanded_outer_height: std::rc::Rc<std::cell::Cell<f32>>,
-    /// Frozen collapse travel (expanded - collapsed height) matching `composer_expanded_outer_height`,
-    /// so `TranscriptHost` stops at the collapsed composer's top edge (zero hidden rows while
-    /// scrolling collapsed) while keeping constant bounds and `pb` during collapse/expand tweens.
+    /// Collapsed outer height of `ComposerHost`, measured when collapsed at rest so `TranscriptHost`
+    /// ends right at the collapsed composer's top edge (zero clip work during steady scroll) and
+    /// never jitters `composer_expanded_outer_height` on collapse landing.
+    pub(super) composer_collapsed_outer_height: std::rc::Rc<std::cell::Cell<f32>>,
+    /// Fallback collapse travel estimate used only before the first collapse height is measured.
     pub(super) composer_overlay_travel: std::rc::Rc<std::cell::Cell<f32>>,
     /// Whether this frame overlays `ComposerHost` on top of a fixed-height `TranscriptHost`.
     pub(super) composer_overlay_active: bool,
@@ -1152,6 +1154,7 @@ impl NativeChatView {
             current_transcript_inset: Default::default(),
             composer_outer_bounds: Default::default(),
             composer_expanded_outer_height: Default::default(),
+            composer_collapsed_outer_height: Default::default(),
             composer_overlay_travel: Default::default(),
             composer_overlay_active: false,
             minimap: Default::default(),

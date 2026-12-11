@@ -45,7 +45,8 @@ fn tone_color(tone: &str, p: &ChatAppearance) -> Option<Hsla> {
 impl NativeChatView {
     /// The desk of this chat's GBot, or `None` in any other chat.
     pub(super) fn gbot_desk(&self, p: &ChatAppearance, cx: &Context<Self>) -> Option<AnyElement> {
-        let desk: GbotDesk = serde_json::from_value(self.snapshot.get("gbotDesk")?.clone()).ok()?;
+        let desk_value = self.snapshot.get("gbotDesk").filter(|v| v.is_object())?;
+        let desk: GbotDesk = serde_json::from_value(desk_value.clone()).ok()?;
         let s = p.scale;
         let open = desk.open;
         let color = gpui::Rgba::try_from(desk.color_hex.as_str())

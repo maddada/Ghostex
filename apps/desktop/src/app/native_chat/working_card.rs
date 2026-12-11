@@ -54,7 +54,7 @@ pub(super) struct WorkingCardCells {
 impl NativeChatView {
     /// The card shows: the transcript has rows and the core has a working (or worked) line, and a
     /// worked line has not had its minute yet (`worked_line_spent`).
-    fn working_card_shown(&self) -> bool {
+    pub(super) fn working_card_shown(&self) -> bool {
         self.list.item_count() > 0
             && self.snapshot["workingCard"]["visible"] == true
             && !self.worked_line_spent()
@@ -132,15 +132,17 @@ impl NativeChatView {
         if !self.working_card_shown() {
             return None;
         }
-        let card = self.snapshot["workingCard"].clone();
-        let left_bottom =
-            super::scroll_bottom::transcript_left_bottom(&self.list, &self.spliced_height, p.scale);
-        let header = self.working_card_header(&card, p, cx);
+        let card = &self.snapshot["workingCard"];
+        // Read the cached edge flag instead of `list.scroll_px_offset_for_scrollbar()` so
+        // `ComposerHost` does not record a GPUI Fast scroll-offset dependency on `self.list`
+        // (which would miss `ViewCache` and re-render the composer on every scroll tick).
+        let left_bottom = self.scroll_bottom_drawn.get();
+        let header = self.working_card_header(card, p, cx);
         let card = div()
             .id("chat-working-card")
             .relative()
             .role(gpui::Role::Status)
-            .aria_label(text(&card, "ariaLabel"))
+            .aria_label(text(card, "ariaLabel"))
             .w_full()
             .min_w_0()
             .flex()
@@ -200,6 +202,12 @@ impl NativeChatView {
         let activity = &card["activity"];
         let lead = self.capsule_lead(card, p, reduced_motion, cx);
         let chat = cx.entity_id();
+        let notify_target = self
+            .composer_host
+            .as_ref()
+            .filter(|_| self.maximized_window.is_none())
+            .map(|host| host.entity_id())
+            .unwrap_or(chat);
         // A tool's label in runs, its file paths shortened (the core's `labelParts`).
         let parts = card["labelParts"]
             .as_array()
@@ -207,7 +215,7 @@ impl NativeChatView {
             .cloned();
         let label = card["label"]
             .as_str()
-            .map(|label| self.working_card_label(label.to_owned(), kind, chat, parts, p));
+            .map(|label| self.working_card_label(label.to_owned(), kind, notify_target, parts, p));
         let mut trailing = Vec::new();
         if kind == "activity" {
             if let Some(hint) = activity["hint"].as_str() {

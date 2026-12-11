@@ -21,9 +21,13 @@ impl NativeChatView {
     /// The pane is too short for the full box (ported from React's
     /// `sessionChatComposerHeightConstrained`; the threshold is in composer-animation.json).
     fn composer_height_constrained(&self) -> bool {
+        let raw_height = f32::from(self.bounds.get().size.height);
+        if raw_height <= 0.0 {
+            return false;
+        }
         let scale = super::appearance::ChatAppearance::current(&self.snapshot).scale;
-        let height = f32::from(self.bounds.get().size.height) / scale.max(0.01);
-        height > 0.0 && height < super::composer_animation::METRICS.constrained_pane_height_px
+        let height = raw_height / scale.max(0.01);
+        height < super::composer_animation::METRICS.constrained_pane_height_px
     }
 
     /// CDXC:SessionChat 2026-09-23 WHY:
@@ -32,7 +36,7 @@ impl NativeChatView {
         if self.composer_height_constrained() {
             return self.composer_collapse_allowed() && !self.short_pane_composer_open;
         }
-        self.composer_scroll_collapsed()
+        self.composer_collapse_eligible() && self.composer_collapse.borrow().collapsed
     }
 
     /// Collapsed by the scroll gesture, which is not a short pane's resting shape.
@@ -140,7 +144,8 @@ impl NativeChatView {
         cx: &Context<Self>,
     ) -> AnyElement {
         let chat = cx.weak_entity();
-        let p = super::appearance::ChatAppearance::current(&self.snapshot).on_window_glass(
+        let p = super::appearance::ChatAppearance::current_with_glass(
+            &self.snapshot,
             crate::app::helpers::window_glass_active_for(self.main_window),
         );
         let scale = p.scale;
@@ -230,7 +235,7 @@ impl NativeChatView {
                                     // the gesture measures to the last row's end, so a collapsed
                                     // box expands again as soon as the rows are all in view.
                                     let maximum = (chat.list.max_offset_for_scrollbar().y.as_f32()
-                                        - chat.composer_animation.current_transcript_inset())
+                                        - chat.current_transcript_inset.get())
                                     .max(0.0);
                                     let end_distance = (maximum - offset).max(0.0);
                                     // CDXC:SessionChat 2026-09-23 WHY: A wheel in either direction that leaves an expanded box's list inside the band the collapsed box would only fill with the held inset is not a collapse gesture. Collapsing there uncovers no rows. Upward, a small wobble at the edge flipped the box on every reversal; downward, a box that had just expanded one band short of the real end collapsed again on the next 24px toward the end and re-expanded at once. Supersedes the 2026-09-21 upward-only guard.

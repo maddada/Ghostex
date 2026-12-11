@@ -68,6 +68,9 @@ pub(crate) struct MinimapMarker {
 #[derive(Default)]
 pub(crate) struct MinimapState {
     markers: Arc<Vec<MinimapMarker>>,
+    /// True while the pointer is over the minimap column; dashes and arrows are only built while
+    /// hovered so scrolling a long chat does not construct 100+ invisible interactive divs.
+    column_hovered: bool,
     /// The dash under the pointer, which widens its neighbours and names the turn.
     hovered: Option<usize>,
     /// The column's last measured height, which decides how far apart the dashes sit.
@@ -270,6 +273,13 @@ impl NativeChatView {
     ///
     /// CDXC:SessionChat 2026-12-05 DECISION:
     /// User, of the minimap's dashes: "when i click on the bottom one here then we need to scroll to the bottom of the chat please (add 1 extra one here at the bottom that scrolls me to bottom)". The newest prompt's dash scrolls to the end of the chat rather than to that prompt's top, and an extra dash below it always does; its tooltip is the pill's "Scroll to bottom". The phone has no minimap, so it has neither.
+    fn minimap_notify_target(&self, cx: &Context<Self>) -> gpui::EntityId {
+        self.transcript_host
+            .as_ref()
+            .map(|host| host.entity_id())
+            .unwrap_or_else(|| cx.entity_id())
+    }
+
     fn minimap_bottom_tick(
         &self,
         index: usize,
@@ -291,6 +301,7 @@ impl NativeChatView {
         );
         let color = self.minimap_dash_color(distance, at_bottom, p);
         let label = super::scroll_bottom::label();
+        let notify_target = self.minimap_notify_target(cx);
         div()
             .id("chat-minimap-bottom")
             .role(gpui::Role::Button)
@@ -306,7 +317,7 @@ impl NativeChatView {
                 if chat.minimap.hovered != next && (*hovered || chat.minimap.hovered == Some(index))
                 {
                     chat.minimap.hovered = next;
-                    cx.notify();
+                    gpui::App::notify(cx, notify_target);
                 }
             }))
             .on_click(cx.listener(|chat, _, _, cx| chat.jump_to_bottom(cx)))
@@ -329,6 +340,40 @@ impl NativeChatView {
         width: Pixels,
         cx: &Context<Self>,
     ) -> AnyElement {
+        let bounds = self.minimap.bounds.clone();
+        let notify_target = self.minimap_notify_target(cx);
+        let column = div()
+            // Hidden until the reader hovers this column, the rule session-chat-minimap.css
+            // carries as a user decision. The column keeps its width either way, so
+            // revealing the rail never moves the transcript under it; when not hovered we skip
+            // building the arrows, dashes and list offset queries completely.
+            .id("chat-minimap")
+            .relative()
+            .flex()
+            .flex_col()
+            .justify_center()
+            .flex_shrink_0()
+            .w(width)
+            .h_full()
+            .overflow_hidden()
+            .on_hover(cx.listener(move |chat, hovered: &bool, _, cx| {
+                if chat.minimap.column_hovered != *hovered {
+                    chat.minimap.column_hovered = *hovered;
+                    if !*hovered {
+                        chat.minimap.hovered = None;
+                    }
+                    gpui::App::notify(cx, notify_target);
+                }
+            }));
+        if !self.minimap.column_hovered {
+            return column
+                .child(
+                    gpui::canvas(move |rect, _, _| bounds.set(rect), |_, _, _, _| {})
+                        .absolute()
+                        .size_full(),
+                )
+                .into_any_element();
+        }
         let markers = self.minimap.markers.clone();
         let s = p.scale * SPEC.scale;
         let in_view = self.minimap_in_view(&markers);
@@ -351,7 +396,6 @@ impl NativeChatView {
         let slots = minimap_slots(markers.len(), (height - min_step).max(min_step), min_step);
         let step = px((SPEC.spacing * s).min(height / (slots.len() + 1) as f32));
         let dash_height = px(SPEC.dash_height * s).min(step);
-        let bounds = self.minimap.bounds.clone();
         let mut rail = div()
             .relative()
             .flex()
@@ -398,7 +442,7 @@ impl NativeChatView {
                             && (*hovered || chat.minimap.hovered == Some(index))
                         {
                             chat.minimap.hovered = next;
-                            cx.notify();
+                            gpui::App::notify(cx, notify_target);
                         }
                     }))
                     .on_click(cx.listener(move |chat, _, _, cx| {
@@ -426,21 +470,7 @@ impl NativeChatView {
             );
         }
         rail = rail.child(self.minimap_bottom_tick(bottom_index, step, dash_height, p, cx));
-        div()
-            // Hidden until the reader hovers this column, the rule session-chat-minimap.css
-            // carries as a user decision. The column keeps its width either way, so
-            // revealing the rail never moves the transcript under it.
-            .id("chat-minimap")
-            .opacity(0.0)
-            .hover(|style| style.opacity(1.0))
-            .relative()
-            .flex()
-            .flex_col()
-            .justify_center()
-            .flex_shrink_0()
-            .w(width)
-            .h_full()
-            .overflow_hidden()
+        column
             .pt(top_padding)
             .pb(padding)
             .pr(px(SPEC.line_offset * s))
@@ -468,7 +498,8 @@ impl NativeChatView {
     /// that may only eat the empty margin beside the centered rows. On a pane too narrow to have
     /// that margin the rail is dropped rather than made to wrap the text earlier than React did.
     pub(super) fn minimap_row(&self, transcript: AnyElement, cx: &Context<Self>) -> AnyElement {
-        let p = ChatAppearance::current(&self.snapshot).on_window_glass(
+        let p = ChatAppearance::current_with_glass(
+            &self.snapshot,
             crate::app::helpers::window_glass_active_for(self.main_window),
         );
         let Some(width) = self.minimap_gutter(&p) else {

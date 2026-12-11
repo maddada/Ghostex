@@ -263,16 +263,20 @@ impl ChatAppearance {
     }
 
     pub(crate) fn current(state: &serde_json::Value) -> Self {
+        Self::current_with_glass(state, false)
+    }
+
+    pub(crate) fn current_with_glass(state: &serde_json::Value, glass: bool) -> Self {
         let snapshot = crate::shared_settings::shared_sidebar_settings_snapshot();
         let light = gpui_session_chat_uses_light_theme(snapshot.object());
-        Self::resolve_cached(state, snapshot.revision(), light)
+        Self::resolve_cached(state, snapshot.revision(), light, glass)
     }
 
     /// The chat's look in one appearance, for chat content drawn outside a chat: the app's
     /// Markdown table popup follows the app's appearance, which can differ from the chat theme.
     pub(crate) fn for_variant(light: bool) -> Self {
         let snapshot = crate::shared_settings::shared_sidebar_settings_snapshot();
-        Self::resolve_cached(&serde_json::Value::Null, snapshot.revision(), light)
+        Self::resolve_cached(&serde_json::Value::Null, snapshot.revision(), light, false)
     }
 
     /// The chat's look in one appearance with no theme role laid over it: what each role paints
@@ -286,12 +290,18 @@ impl ChatAppearance {
         super::markdown_links::own_link_color(light)
     }
 
-    fn resolve_cached(state: &serde_json::Value, settings_rev: u64, light: bool) -> Self {
+    fn resolve_cached(
+        state: &serde_json::Value,
+        settings_rev: u64,
+        light: bool,
+        glass: bool,
+    ) -> Self {
         #[derive(Clone, Copy, PartialEq, Eq)]
         struct CacheKey {
             settings_rev: u64,
             roles_rev: u64,
             light: bool,
+            glass: bool,
             detailed: bool,
             collapse_page_cards: bool,
             marked_heading_bits: Option<u64>,
@@ -309,6 +319,7 @@ impl ChatAppearance {
             settings_rev,
             roles_rev: crate::app::helpers::theme_roles_revision(),
             light,
+            glass,
             detailed: state["viewLevel"].as_str() == Some("detailed"),
             collapse_page_cards: state["collapsePageCards"] == true,
             marked_heading_bits: state["markedHeadingStrength"].as_f64().map(f64::to_bits),
@@ -323,7 +334,10 @@ impl ChatAppearance {
         }) {
             return hit;
         }
-        let appearance = Self::resolve(state, light);
+        let mut appearance = Self::resolve(state, light);
+        if glass {
+            appearance = appearance.on_window_glass(true);
+        }
         CACHE.with_borrow_mut(|cache| {
             if cache.len() >= 8 {
                 cache.remove(0);

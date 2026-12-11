@@ -307,7 +307,8 @@ impl Render for NativeChatView {
         self.release_held_send(window, cx);
         self.sync_form_inputs(window, cx);
         self.sync_chat_zoom();
-        let p = ChatAppearance::current(&self.snapshot).on_window_glass(
+        let p = ChatAppearance::current_with_glass(
+            &self.snapshot,
             crate::app::helpers::window_glass_active_for(self.main_window),
         );
         let s = p.scale;
@@ -379,9 +380,21 @@ impl Render for NativeChatView {
             || self.composer_host_needs_render(animation_only, &p, glass, window, cx)
         {
             let frame = self.composer_frame(cx);
-            self.transcript_inset = frame.transcript_inset;
-            self.current_transcript_inset.set(frame.transcript_inset);
+            let effective_inset = if can_overlay && frame.collapsed && !frame.running {
+                self.transcript_bottom_pad()
+            } else {
+                frame.transcript_inset
+            };
+            self.transcript_inset = effective_inset;
+            self.current_transcript_inset.set(effective_inset);
             self.pending_composer_frame = Some(frame);
+        } else if can_overlay
+            && self.composer_animation.shown_collapsed()
+            && !self.composer_animation.is_animating()
+        {
+            let pad = self.transcript_bottom_pad();
+            self.transcript_inset = pad;
+            self.current_transcript_inset.set(pad);
         }
         // A view shown another session holds no rows for the last one's sent messages
         // (send_watch.rs); a no-op otherwise, since the watch keeps the list in step itself.

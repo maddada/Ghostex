@@ -328,11 +328,11 @@ impl NativeChatView {
             render_chat_extension_slots,
         };
         use std::{cell::RefCell, rc::Rc};
-        let slots: Vec<ChatExtensionSlotView> =
-            serde_json::from_value(self.snapshot["chatExtensionSlots"].clone()).ok()?;
-        if slots.is_empty() {
-            return None;
-        }
+        let raw_slots = self
+            .snapshot
+            .get("chatExtensionSlots")
+            .filter(|v| v.as_array().is_some_and(|a| !a.is_empty()))?;
+        let slots: Vec<ChatExtensionSlotView> = serde_json::from_value(raw_slots.clone()).ok()?;
         let session = format!("{}:{}", self.config.project_id, self.config.session_id);
         let sent = Rc::new(RefCell::new(String::new()));
         let input = self.input.clone();
