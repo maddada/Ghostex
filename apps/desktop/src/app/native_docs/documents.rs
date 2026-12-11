@@ -116,7 +116,8 @@ impl GhostexGpuiApp {
             return;
         }
         let generation = self.native_docs.generation;
-        let request = self.native_docs_request("read", json!({ "path": path }));
+        let request =
+            self.native_docs_request("read", json!({ "path": path, "deferGitBaseline": true }));
         let path = path.to_string();
         self.run_docs_files_request(request.to_string(), cx, move |this, response, cx| {
             if this.native_docs.generation != generation {
@@ -166,7 +167,8 @@ impl GhostexGpuiApp {
         let needs_text = document.svg_source && document.editor.is_none();
         if needs_text {
             let generation = self.native_docs.generation;
-            let request = self.native_docs_request("read", json!({ "path": path }));
+            let request =
+                self.native_docs_request("read", json!({ "path": path, "deferGitBaseline": true }));
             let path = path.to_string();
             self.run_docs_files_request(request.to_string(), cx, move |this, response, cx| {
                 if this.native_docs.generation != generation {

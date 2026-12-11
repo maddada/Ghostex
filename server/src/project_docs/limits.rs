@@ -18,7 +18,8 @@ that silently stops. The depth cap only stops descending (2026-10-20, see
 */
 pub(super) const DOCS_TREE_MAX_ENTRIES: usize = 20_000;
 pub(super) const DOCS_TREE_MAX_DEPTH: usize = 12;
-/// CDXC:Docs 2026-09-28 SEE-ALSO: `MANAGE_FILE_PREVIEW_MAX_BYTES` in apps/desktop/src/app/helpers/os_cli/process_and_constants.rs holds the decision: only files that open in the Markdown editor keep these limits.
+/// Maximum size in bytes that the Files view will preview; guards every previewed file type.
+/// SEE-ALSO: `MANAGE_FILE_PREVIEW_MAX_BYTES` in apps/desktop/src/app/helpers/os_cli/process_and_constants.rs.
 pub(super) const FILE_PREVIEW_MAX_BYTES: u64 = 2_000_000;
 pub const FILE_SAVE_MAX_BYTES: usize = 2_000_000;
 pub(super) const GIT_BASELINE_MAX_BYTES: usize = 1024 * 1024;
