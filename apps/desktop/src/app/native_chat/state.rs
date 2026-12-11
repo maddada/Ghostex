@@ -1270,6 +1270,10 @@ impl NativeChatView {
                             }
                             this.pending_suggestion_pick = false;
                             this.send_after_suggestion_pick = None;
+                            let caret = super::byte_offset_to_utf16_clamped(
+                                &draft,
+                                input.read(cx).cursor(),
+                            );
                             this.expand_composer(true, cx);
                             if this.composer_focused {
                                 this.short_pane_composer_open = true;
@@ -1278,7 +1282,15 @@ impl NativeChatView {
                             this.failed_upload_undo
                                 .note_input_change(&before, &this.draft);
                             this.draft_revision += 1;
-                            this.persist_draft(cx);
+                            if this.composer_ready {
+                                // Combine editDraft + composerSelection into a single worker turn:
+                                // InputState emits Change before notify(), so the observe_in
+                                // handler right after this sees suggestion_selection already up
+                                // to date and skips the duplicate composerSelection message.
+                                this.suggestion_selection = Some((this.draft.clone(), caret));
+                                this.suggestions.clear_hover();
+                                this.persist_draft_with_caret(Some(caret), cx);
+                            }
                             cx.emit(NativeChatEvent::DraftState(this.draft.is_empty()));
                             this.notify_composer(cx);
                         }
@@ -1735,8 +1747,25 @@ impl NativeChatView {
     }
 
     pub(crate) fn persist_draft(&mut self, cx: &mut Context<Self>) {
+        self.persist_draft_with_caret(None, cx);
+    }
+
+    fn persist_draft_with_caret(&mut self, caret: Option<usize>, cx: &mut Context<Self>) {
         if self.composer_ready {
-            self.invoke(json!({"type":"editDraft", "text":self.draft, "draftVersion":{"draftId":self.draft_id,"revision":self.draft_revision.max(1)}}), cx);
+            let mut action = json!({
+                "type": "editDraft",
+                "text": self.draft,
+                "draftVersion": {
+                    "draftId": self.draft_id,
+                    "revision": self.draft_revision.max(1)
+                }
+            });
+            if let Some(caret) = caret
+                && let Some(obj) = action.as_object_mut()
+            {
+                obj.insert("caret".into(), json!(caret));
+            }
+            self.invoke(action, cx);
         }
     }
 

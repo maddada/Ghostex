@@ -38,6 +38,8 @@ impl GhostexGpuiApp {
         // This computer's own copy, which the next launch's first frame is drawn from
         // (gx_store/local_last_seen.rs).
         self.gx_store_flush_local_last_seen();
+        // Flush any debounced chat drafts before the process exits (gx_chat/world.rs).
+        crate::app::gx_chat::flush_pending_writes();
     }
 
     pub(crate) fn project_scoped_workarea_availability(&self) -> ProjectScopedWorkareaAvailability {

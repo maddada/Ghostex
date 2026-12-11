@@ -23,6 +23,30 @@ static PUBLISHED: Mutex<Option<Published>> = Mutex::new(None);
 
 /// Reads every machine's `chatExtensions` from the store and publishes them when they moved.
 pub(crate) fn publish(store: &PresentationStore) {
+    let mut published = PUBLISHED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let published = published.get_or_insert_with(Default::default);
+    let mut matched = 0usize;
+    let mut unchanged = true;
+    for (machine, presentation) in store.machines() {
+        let Some(map) = presentation.side_state().chat_extensions.as_ref() else {
+            continue;
+        };
+        let key = match machine {
+            MachineId::Local => super::LOCAL_MACHINE_ID,
+            MachineId::Remote(id) => id.as_str(),
+        };
+        if published.extensions.get(key) == Some(map) {
+            matched += 1;
+        } else {
+            unchanged = false;
+            break;
+        }
+    }
+    if unchanged && matched == published.extensions.len() {
+        return;
+    }
     let extensions: BTreeMap<String, ChatExtensions> = store
         .machines()
         .filter_map(|(machine, presentation)| {
@@ -34,13 +58,6 @@ pub(crate) fn publish(store: &PresentationStore) {
             Some((key, map))
         })
         .collect();
-    let mut published = PUBLISHED
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let published = published.get_or_insert_with(Default::default);
-    if *published.extensions == extensions {
-        return;
-    }
     published.revision += 1;
     published.extensions = Arc::new(extensions);
     #[cfg(not(ghostex_web))]
