@@ -154,6 +154,33 @@ impl<V: Clone + Send + 'static> ChangeGatedCache<V> {
         }
     }
 
+    /// `look`, except a folder too big to watch (`entry.timed`) is never served from a timed
+    /// fallback: callers that must not serve stale diffs (Changes) use this so only a real watch
+    /// caches answers.
+    pub(crate) fn look_watched(&self, key: &str, project: &Path, git: GitFolders) -> Look<'_, V> {
+        let looked = self.look(key, project, git);
+        if matches!(looked, Look::Kept(_)) {
+            if let Ok(entries) = self.entries.lock() {
+                if entries.get(key).is_some_and(|entry| entry.timed) {
+                    return Look::Starting;
+                }
+            }
+        }
+        looked
+    }
+
+    /// Drops cached answers whose key starts with `prefix` (keeping watches running so the next
+    /// read can repopulate immediately without waiting for `WATCH_SETTLE`).
+    pub(crate) fn invalidate_prefix(&self, prefix: &str) {
+        if let Ok(mut entries) = self.entries.lock() {
+            for (key, entry) in entries.iter_mut() {
+                if key.starts_with(prefix) {
+                    entry.answer = None;
+                }
+            }
+        }
+    }
+
     /// The last answer for `key` when nothing under `project` (and `git`'s folders) changed since it was read; otherwise the watch is reset and the caller reads. Without a watch yet, the first caller gets the claim to start it and the others read without keeping anything until it has started.
     ///
     /// CDXC:Git 2026-12-05 WHY:
@@ -571,12 +598,15 @@ fn watched_folders(project: &Path, git: GitFolders) -> Vec<PathBuf> {
             };
             let mut folders = vec![project.to_path_buf(), git_dir.clone()];
             if git == GitFolders::WithSharedRefs {
-                match named_folder(&git_dir.join("commondir"), &git_dir, "") {
-                    Some(common) if !folders.iter().any(|folder| folder == &common) => {
-                        folders.push(common)
+                let commondir_file = git_dir.join("commondir");
+                if commondir_file.exists() {
+                    match named_folder(&commondir_file, &git_dir, "") {
+                        Some(common) if !folders.iter().any(|folder| folder == &common) => {
+                            folders.push(common)
+                        }
+                        Some(_) => {}
+                        None => return Vec::new(),
                     }
-                    Some(_) => {}
-                    None => return Vec::new(),
                 }
             }
             return folders;
@@ -719,6 +749,154 @@ fn named_folder(file: &Path, base: &Path, prefix: &str) -> Option<PathBuf> {
         base.join(named)
     };
     folder.is_dir().then_some(folder)
+}
+
+/// Resolves `(git_dir, optional_commondir)` for a repository folder without spawning `git`.
+pub(crate) fn resolve_git_dirs(repo: &Path) -> Option<(PathBuf, Option<PathBuf>)> {
+    for directory in repo.ancestors() {
+        let dot_git = directory.join(".git");
+        if dot_git.is_dir() {
+            return Some((dot_git, None));
+        }
+        if dot_git.is_file() {
+            let git_dir = named_folder(&dot_git, directory, "gitdir:")?;
+            let commondir_file = git_dir.join("commondir");
+            let commondir = if commondir_file.exists() {
+                Some(named_folder(&commondir_file, &git_dir, "")?)
+            } else {
+                None
+            };
+            return Some((git_dir, commondir));
+        }
+    }
+    None
+}
+
+/// Whether every repository working tree in `repos` lives inside `root` (canonicalized), so a
+/// single recursive watch on `root` sees working-tree writes in all of them.
+pub(crate) fn all_worktrees_under(root: &Path, repos: &[&Path]) -> bool {
+    let Ok(real_root) = std::fs::canonicalize(root) else {
+        return false;
+    };
+    repos.iter().all(|repo| {
+        std::fs::canonicalize(repo).is_ok_and(|real_repo| real_repo.starts_with(&real_root))
+    })
+}
+
+fn hash_file_meta(hasher: &mut std::collections::hash_map::DefaultHasher, path: &Path) {
+    use std::hash::Hash;
+    match std::fs::metadata(path) {
+        Ok(meta) => {
+            true.hash(hasher);
+            meta.len().hash(hasher);
+            if let Ok(mtime) = meta.modified() {
+                if let Ok(dur) = mtime.duration_since(std::time::UNIX_EPOCH) {
+                    dur.as_secs().hash(hasher);
+                    dur.subsec_nanos().hash(hasher);
+                }
+            }
+        }
+        Err(_) => {
+            false.hash(hasher);
+        }
+    }
+}
+
+/// Walks a small `refs/` subtree (up to `budget` entries) and hashes every file's path + metadata.
+/// Returns `false` if the tree exceeds `budget`, signalling the caller not to trust the stamp alone.
+fn hash_refs_tree(
+    hasher: &mut std::collections::hash_map::DefaultHasher,
+    dir: &Path,
+    budget: &mut usize,
+) -> bool {
+    use std::hash::Hash;
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return true;
+    };
+    let mut items: Vec<_> = entries.flatten().collect();
+    items.sort_by_key(|entry| entry.file_name());
+    for entry in items {
+        if *budget == 0 {
+            return false;
+        }
+        *budget -= 1;
+        let path = entry.path();
+        entry.file_name().hash(hasher);
+        let Ok(file_type) = entry.file_type() else {
+            return false;
+        };
+        if file_type.is_dir() {
+            if !hash_refs_tree(hasher, &path, budget) {
+                return false;
+            }
+        } else {
+            hash_file_meta(hasher, &path);
+        }
+    }
+    true
+}
+
+/// Fast pure-Rust fingerprint of Git metadata (`HEAD`, active ref, `index`, `packed-refs`,
+/// `FETCH_HEAD`, `config`, and refs) across one or more repositories.
+///
+/// Catches commits, checkouts, staging, fetches, and remote edits immediately (even before a
+/// folder watch's batch latency expires, and for submodule/worktree Git dirs outside `watched_root`).
+/// Returns `None` if an external Git dir has too many loose refs to stat cheaply, telling the
+/// caller not to assume unchanged.
+pub(crate) fn git_meta_stamp(repos: &[&Path], watched_root: Option<&Path>) -> Option<u64> {
+    use std::hash::{Hash, Hasher};
+    let real_watched_root = watched_root.and_then(|root| std::fs::canonicalize(root).ok());
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    let mut external_ref_budget: usize = 256;
+    for repo in repos {
+        repo.hash(&mut hasher);
+        let Some((git_dir, commondir)) = resolve_git_dirs(repo) else {
+            false.hash(&mut hasher);
+            continue;
+        };
+        true.hash(&mut hasher);
+        let head_path = git_dir.join("HEAD");
+        hash_file_meta(&mut hasher, &head_path);
+        let head_text = std::fs::read_to_string(&head_path).unwrap_or_default();
+        head_text.hash(&mut hasher);
+        let active_ref = head_text
+            .lines()
+            .next()
+            .and_then(|line| line.strip_prefix("ref:"))
+            .map(str::trim);
+
+        for dir in std::iter::once(&git_dir).chain(commondir.as_ref()) {
+            hash_file_meta(&mut hasher, &dir.join("index"));
+            hash_file_meta(&mut hasher, &dir.join("packed-refs"));
+            hash_file_meta(&mut hasher, &dir.join("FETCH_HEAD"));
+            hash_file_meta(&mut hasher, &dir.join("config"));
+            hash_file_meta(&mut hasher, &dir.join("refs/heads"));
+            hash_file_meta(&mut hasher, &dir.join("refs/remotes"));
+            hash_file_meta(&mut hasher, &dir.join("refs/remotes/origin"));
+            hash_file_meta(&mut hasher, &dir.join("refs/remotes/origin/HEAD"));
+            if let Some(ref_name) = active_ref {
+                hash_file_meta(&mut hasher, &dir.join(ref_name));
+            }
+            // If this Git dir sits outside the watched root, walk its loose heads/remotes refs
+            // so in-place ref overwrites (e.g. `git fetch` in an external worktree/submodule)
+            // never go unseen.
+            let covered_by_watch = real_watched_root.as_ref().is_some_and(|root| {
+                std::fs::canonicalize(dir).is_ok_and(|real_dir| real_dir.starts_with(root))
+            });
+            if !covered_by_watch {
+                if !hash_refs_tree(&mut hasher, &dir.join("refs/heads"), &mut external_ref_budget)
+                    || !hash_refs_tree(
+                        &mut hasher,
+                        &dir.join("refs/remotes"),
+                        &mut external_ref_budget,
+                    )
+                {
+                    return None;
+                }
+            }
+        }
+    }
+    Some(hasher.finish())
 }
 
 #[cfg(test)]
