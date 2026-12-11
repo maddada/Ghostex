@@ -82,7 +82,7 @@ pub(crate) struct FeedbackModalConfig {
     pub(crate) offline_diagnostics: Option<fn() -> String>,
     /// What to remove from that issue before the browser opens.
     pub(crate) scrub_context: FeedbackScrubContext,
-    /// Open with "Collect more data with an agent" on (the chat's Copy Report).
+    /// Open with "Collect details with AI to help the developer" on (the chat's Copy Report).
     pub(crate) collect_with_agent: bool,
     /// Set when a newer Ghostex is out; `None` when this one is current or that is not known.
     pub(crate) newer_version: Option<FeedbackNewerVersion>,
@@ -134,7 +134,7 @@ pub(crate) struct GpuiFeedbackModalWindow {
     pub(super) github_input: Entity<InputState>,
     /// Mirror of the GitHub username field, refreshed on every change.
     pub(super) github: String,
-    /// "Collect more data with an agent": the primary button starts the feedback agent instead of
+    /// "Collect details with AI to help the developer": the primary button starts the feedback agent instead of
     /// the Review step.
     pub(super) collect_with_agent: bool,
     pub(super) newer_version: Option<FeedbackNewerVersion>,

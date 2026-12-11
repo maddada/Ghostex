@@ -1,4 +1,5 @@
-//! `POST /api/startFeedbackAgent`: the "Collect more data with an agent" half of Send Bug /
+//! `POST /api/startFeedbackAgent`: the "Collect details with AI to help the developer" half of
+//! Send Bug /
 //! Feedback. gxserver saves the pasted screenshots, writes the agent's instructions, creates the
 //! agent session in the Ghostex config folder's project and starts it, so every client gets the
 //! same flow and only has to open the session it answers with.

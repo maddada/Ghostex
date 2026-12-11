@@ -10,8 +10,8 @@ impl GhostexGpuiApp {
     /// Opens the pop-up for the `feedback` modal kind, with the GitHub username the last feedback
     /// named and the default agent for new sessions. It needs nothing from the open message: the
     /// pop-up drafts, sends and starts the feedback agent through gxserver itself, and tells the app
-    /// when it closed or which agent session to open. `collect_with_agent` starts it with "Collect
-    /// more data with an agent" on, as the chat's Copy Report does.
+    /// when it closed or which agent session to open. `collect_with_agent` starts it with "Collect details with AI to help
+    /// the developer" on, as the chat's Copy Report does.
     pub(crate) fn open_gpui_feedback_modal(
         &mut self,
         collect_with_agent: bool,
