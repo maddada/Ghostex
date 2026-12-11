@@ -91,7 +91,7 @@ impl GpuiFeedbackModalWindow {
             .child(
                 modal_panel_row(
                     &p,
-                    "Collect more data with an agent",
+                    "Collect details with AI to help the developer",
                     Some(agent_hint),
                     modal_switch(&p, self.collect_with_agent, busy),
                     false,
@@ -99,7 +99,7 @@ impl GpuiFeedbackModalWindow {
                 .id("feedback-collect-with-agent")
                 .role(gpui::Role::Switch)
                 .aria_toggled(a11y_toggled(self.collect_with_agent))
-                .aria_label("Collect more data with an agent")
+                .aria_label("Collect details with AI to help the developer")
                 .switch_row_press(
                     switch_row_wash(p.foreground),
                     false,
@@ -125,8 +125,9 @@ impl GpuiFeedbackModalWindow {
         content
     }
 
-    /// CDXC:Feedback 2026-12-09 DECISION:
-    /// User: "please make the agent collecting more details enabled by default and say in a warning that issues that have agent details gathered by a good model will get fixed within 1 day", then "Dnt show this warning unless this toggle is off. Make it say also that sharing details from agent is completely private and you confirm before posting and can edit and also tell them they're helping ghostex improve faster with this." "Collect more data with an agent" is on whenever the pop-up opens (the ☰ row, the sidebar's feedback bar, Copy Report); this amber note shows only while the switch is off. Supersedes the switch starting off and the note showing under an on switch.
+    /// CDXC:Feedback 2026-12-11 DECISION:
+    /// User: "Rename that toggle to: Collect details with AI to help the developer" (was "Collect more data with an agent"), on the computer and the phone. Earlier decision (2026-12-09):
+    /// User: "please make the agent collecting more details enabled by default and say in a warning that issues that have agent details gathered by a good model will get fixed within 1 day", then "Dnt show this warning unless this toggle is off. Make it say also that sharing details from agent is completely private and you confirm before posting and can edit and also tell them they're helping ghostex improve faster with this." "Collect details with AI to help the developer" is on whenever the pop-up opens (the ☰ row, the sidebar's feedback bar, Copy Report); this amber note shows only while the switch is off. Supersedes the switch starting off and the note showing under an on switch.
     fn render_fix_speed_note(&self) -> AnyElement {
         let p = self.palette;
         let amber = gpui::rgb(0xD2A024);

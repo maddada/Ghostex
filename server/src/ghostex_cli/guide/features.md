@@ -2436,7 +2436,7 @@ On the computer, pointing at a command in a
 reply shows Copy and Paste in terminal at the command's bottom right.
 **Tips on new chats**: a new chat shows a card of tips under "What should we
 build with …?", one tip at a time: first how to report a bug (Send Bug /
-Feedback with Collect more data with an agent), split the view by dragging a
+Feedback with Collect details with AI to help the developer), split the view by dragging a
 session from the sidebar, start a coordinator and use Ghostex from your phone,
 then the rest of the app in a new order each day. Previous and Next walk the
 tips, and each new chat opens on the next one. Got it hides that tip for good,
@@ -6337,7 +6337,7 @@ drawn with its computer icon, this computer first.
   explains it, and fixes it only once you say yes (a setting it may change, for
   example); what only you can change, it shows you where. To report a bug, it
   asks for your GitHub username and follows the same steps as Send Bug /
-  Feedback's "Collect more data with an agent" (`ghostex feedback brief`): it
+  Feedback's "Collect details with AI to help the developer" (`ghostex feedback brief`): it
   checks you're on the latest version, gathers details without changing
   anything, keeps tokens, passwords and your files' contents out, shows you the
   whole draft issue and posts it only after you say yes.
@@ -11509,7 +11509,7 @@ system. The issue is public on the Ghostex GitHub, and after it is sent Open
 Issue takes you to it. Cmd+Enter (Ctrl+Enter) moves to the next step and Escape
 closes the pop-up. It works in the desktop app and in the web app.
 
-"Collect more data with an agent" is on each time the pop-up opens; turn it off
+"Collect details with AI to help the developer" is on each time the pop-up opens; turn it off
 for one report to review and send it yourself. While it is off, a note says that
 reports with an agent's details get fixed within 1 day and help Ghostex improve
 faster, and that what the agent gathers stays private until you edit and confirm
@@ -11549,8 +11549,8 @@ recent send problems, and the Ghostex version and operating system. It names
 nothing about you: the session's name and id, the project's name, folder paths,
 your user name, emails, account names and other ids are left out or masked
 (shown as `<path>`, `<email>` and the like), including on the screen. A toast says
-it was copied, and Send Bug / Feedback opens with "Collect more data with an
-agent" on, so you can paste the report there and send it to us as a GitHub
+it was copied, and Send Bug / Feedback opens with "Collect details with AI to help
+the developer" on, so you can paste the report there and send it to us as a GitHub
 issue. The phone's chat has the same button.
 
 If Ghostex's background service (gxserver) is not answering on this computer,
@@ -11578,7 +11578,7 @@ screen, under Settings. It has the same form: your GitHub username (required,
 remembered), the message, up to five screenshots from your photo library or
 pasted with Paste Image, and the same Review step. The phone posts the issue
 itself, so it works even when it cannot reach your computer. While a computer is
-connected, "Collect more data with an agent" is there too, on by default, with
+connected, "Collect details with AI to help the developer" is there too, on by default, with
 the same note while it is off: Start Agent starts the agent on that computer and opens its chat
 on the phone.
 

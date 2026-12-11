@@ -161,7 +161,7 @@ fn feedback_brief(
     let folder = new_report_folder(&state.paths.app_config_dir)?;
     let screenshots = save_screenshots(&folder, &images)?;
     let brief = format!(
-        "You are filing a Ghostex bug report or feedback as a GitHub issue on the Ghostex repository, the same way Send Bug / Feedback's \"Collect more data with an agent\" does. What the user wants reported is what they told you in your chat.\n\nTheir GitHub username: @{username}\n\n{}\n\n{}",
+        "You are filing a Ghostex bug report or feedback as a GitHub issue on the Ghostex repository, the same way Send Bug / Feedback's \"Collect details with AI to help the developer\" does. What the user wants reported is what they told you in your chat.\n\nTheir GitHub username: @{username}\n\n{}\n\n{}",
         screenshot_lines(&screenshots),
         report_steps(&username, &folder, &screenshots)
     );

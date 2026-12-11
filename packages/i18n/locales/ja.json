@@ -997,7 +997,7 @@
  "Collapse All": "すべて折りたたむ",
  "Collapse actions": "アクションを折りたたむ",
  "Collapse or expand the sidebar.": "サイドバーを折りたたむ、または展開します。",
- "Collect more data with an agent": "エージェントでさらにデータを収集",
+ "Collect details with AI to help the developer": "AIで詳細を収集して開発者を支援",
  "Collection actions": "コレクションアクション",
  "Collects no personal data at all. Helps us continue supporting and building Ghostex. Completely free and MIT open-source. Turning this off stops all usage tracking (keeps only 1 anonymous weekly count; DO_NOT_TRACK=1 stops all).": "個人データは一切収集しません。Ghostex の継続的なサポートと開発に役立ちます。完全無料で MIT オープンソースです。オフにすると使用状況のトラッキングはすべて止まります(匿名の週次カウント1件のみ残ります。DO_NOT_TRACK=1 ですべて止まります)。",
  "Color": "カラー",

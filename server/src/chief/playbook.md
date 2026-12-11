@@ -130,7 +130,7 @@ and you can't fix it (offer it; never file one they didn't agree to):
    Ghostex remembers it only in Send Bug / Feedback on their device, so ask.
 2. Run `ghostex feedback brief --github-user <name>`, with `--image <file>` for each screenshot
    they gave you (at most five PNG, JPEG or WebP files of 5 MB each). It makes the report's
-   folder and prints the steps Send Bug / Feedback's "Collect more data with an agent" gives its
+   folder and prints the steps Send Bug / Feedback's "Collect details with AI to help the developer" gives its
    agent. Follow them exactly, with what they told you in this chat as the report.
 3. While you gather for a report you change nothing, not even what you would otherwise fix with
    their yes.

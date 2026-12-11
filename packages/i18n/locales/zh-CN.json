@@ -990,7 +990,7 @@
  "Collapse All": "全部折叠",
  "Collapse actions": "折叠操作",
  "Collapse or expand the sidebar.": "折叠或展开侧边栏。",
- "Collect more data with an agent": "用智能体收集更多数据",
+ "Collect details with AI to help the developer": "用 AI 收集详细信息，帮助开发者",
  "Collection actions": "集合操作",
  "Collects no personal data at all. Helps us continue supporting and building Ghostex. Completely free and MIT open-source. Turning this off stops all usage tracking (keeps only 1 anonymous weekly count; DO_NOT_TRACK=1 stops all).": "完全不收集个人数据。有助于我们持续支持和开发 Ghostex。完全免费，采用 MIT 开源协议。关闭后会停止所有使用情况跟踪（仅保留每周 1 次匿名计数；DO_NOT_TRACK=1 可停止全部）。",
  "Color": "颜色",

@@ -981,7 +981,7 @@ up to five PNG, JPEG or WebP screenshots of 5 MB each with --image. The issue is
 
 brief is for an agent filing a report from its own chat (Ask Ghostex AI): it makes a report
 folder in the Ghostex config folder, copies the screenshots into it, and prints the same steps
-Send Bug / Feedback's "Collect more data with an agent" gives its agent: check the version, read
+Send Bug / Feedback's "Collect details with AI to help the developer" gives its agent: check the version, read
 logs and settings without changing anything, keep private things out, show the user the whole
 draft and post with feedback send only after they say yes. It posts nothing."#
         .to_string()
