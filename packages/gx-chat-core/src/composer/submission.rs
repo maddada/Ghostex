@@ -104,7 +104,7 @@ pub fn restore_undelivered_text(submitted: &str, current: &str) -> String {
     // A lone Side Chat pill is the box's only content; the refused message already carries it.
     if current.is_empty()
         || current == submitted
-        || current == crate::composer::side_chat::SIDE_CHAT_PREFIX
+        || crate::composer::side_chat::side_chat_prefix_len(current) == Some(current.len())
     {
         submitted.to_string()
     } else {

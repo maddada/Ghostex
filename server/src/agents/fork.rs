@@ -470,6 +470,16 @@ fn side_chat_plan(plan: &mut Value) {
     plan["startupText"] = json!(as_atuin_ignored_shell_input(&command));
 }
 
+/// A Native conversation id that is safe to put on the fork's host command line.
+fn is_safe_native_fork_reference(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 200
+        && !id.contains("..")
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ':'))
+}
+
 pub(crate) fn build_agent_fork_plan(
     project: &Value,
     session: &Value,
@@ -631,6 +641,31 @@ pub(crate) fn build_agent_fork_plan(
                     &profile,
                 )
             }),
+        // Grok Build (`_x.ai/session/fork`, acp/driver_grok/process.rs) and Antigravity (ACP
+        // `session/fork`, acp/host.rs) copy the conversation in their Native hosts. A Native Grok
+        // chat must not reach the terminal Grok arm below, which would start a Terminal fork.
+        (Some(family @ ("grok" | "antigravity")), Some(command)) if is_acp_source => {
+            exact_reference
+                .clone()
+                .filter(|id| is_safe_native_fork_reference(id))
+                .map(|reference| {
+                    acp_fork_family = Some(family.to_string());
+                    acp_fork_reference = Some(reference.clone());
+                    let profile = build_fork_profile(family);
+                    crate::acp::spec::build_acp_host_launch_command_with_profile(
+                        family,
+                        Some(command),
+                        Some(&reference),
+                        source_acp_level,
+                        &[],
+                        acp_model.as_deref(),
+                        acp_effort.as_deref(),
+                        true,
+                        source_read_only,
+                        &profile,
+                    )
+                })
+        }
         // Muse Code copies the conversation itself (MSP `session/fork`, `driver_muse`).
         (Some("muse"), Some(command)) if is_acp_source => exact_reference
             .clone()

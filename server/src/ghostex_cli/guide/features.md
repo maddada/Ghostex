@@ -2861,10 +2861,10 @@ phone shows the same pill and actions. Installing and allowing extensions: see E
 and integrations.
 A side chat is a separate conversation beside the main one: ask something on the
 side without interrupting or derailing the agent's work. Side Chat in the chat
-box's More actions puts a Side Chat pill in the chat box (typing `/btw` on its own
-and pressing Enter does the same); sending a message with the pill, or typing
-`/btw <question>`, forks the session into a side chat that starts with that
-question. The main agent never sees it. A side chat knows the conversation up to
+box's More actions puts a Side Chat pill in the chat box (typing `/btw` or `/side`
+on its own and pressing Enter does the same); sending a message with the pill, or
+typing `/btw <question>` or `/side <question>`, forks the session into a side chat
+that starts with that question, even while the main agent is still working. The main agent never sees it. A side chat knows the conversation up to
 that point, works in the same folder, and starts in ask-before-edits (Manual for
 Claude, Ask for approval for Codex) whatever mode the main session runs in. It
 opens as a tab in the side panel (its own chat screen on the phone), and you can
@@ -2876,8 +2876,9 @@ chat, **Bring back** sends what was said in the side chat to the main session as
 one message (a busy agent reads it at its next pause, and a sleeping one is
 woken for it), and **Delete**
 stops and removes the side chat. A side chat can't start another side chat.
-Side chats work with every agent Ghostex can fork (Claude Code, Codex, Pi,
-Empryo, Copilot and Grok Build). From the CLI: `ghostex side-chat start
+Side chats work with every agent Ghostex can fork: Claude Code, Codex, Grok Build,
+Pi, Empryo and Copilot, and in Native chats also OpenCode, Antigravity and Muse
+Code. From the CLI: `ghostex side-chat start
 "<question>" --session <session>`, `ghostex side-chat list`, `ghostex side-chat
 bring-back --session <side chat>` and `ghostex side-chat delete --session <side chat>`.
 On the desktop, the left end of that strip shows where a running chat's session
@@ -5053,7 +5054,7 @@ Claude and GPT only to some editors, and Ghostex always says it is Ghostex); on 
 older one, or one whose version Ghostex can't read, the chat stops before it starts
 and asks you to update Antigravity to 1.5.1 or newer (Settings > Updates) and try
 again, or switch to Terminal-based.
-A Native Codex chat's `/` list offers only `/compact`, `/btw` and `/mention`; the other
+A Native Codex chat's `/` list offers only `/compact`, `/btw`, `/side` and `/mention`; the other
 Codex commands need Terminal-based mode.
 A Native Codex chat's Fast mode and Plan mode (the options menu) work as they do in
 the terminal: Ghostex sends both to Codex with every message. Plan mode starts off in

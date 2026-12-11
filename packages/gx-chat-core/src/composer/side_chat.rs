@@ -15,6 +15,24 @@ use crate::state::ChatState;
 /// What Side chat puts at the start of the chat box.
 pub const SIDE_CHAT_PREFIX: &str = "/btw ";
 
+/// The other way to type it: `/side <question>` starts a side chat exactly like `/btw <question>`.
+pub const SIDE_CHAT_ALIAS_PREFIX: &str = "/side ";
+
+/// CDXC:SideChats 2026-12-09 DECISION:
+/// User: "let's please implement /side or /btw" for Native chats too. `/side ` is the same Side Chat pill as `/btw `: typed at the start of the chat box it shows the pill, sends as a side chat, and Side chat off takes it away. Picking either from the `/` list puts the `/btw ` pill in.
+/// SEE-ALSO: composer/reference_pills.rs (the pill), composer/slash_catalogs.rs (the `/` entries), apps/mobile/app/src/chat/native/composer/menus.ts (the phone's check mark).
+pub fn side_chat_prefix_len(text: &str) -> Option<usize> {
+    [SIDE_CHAT_PREFIX, SIDE_CHAT_ALIAS_PREFIX]
+        .into_iter()
+        .find(|prefix| text.starts_with(prefix))
+        .map(str::len)
+}
+
+/// Whether the chat box starts with the Side Chat pill (`/btw ` or `/side `).
+pub fn has_side_chat_prefix(text: &str) -> bool {
+    side_chat_prefix_len(text).is_some()
+}
+
 /// The pill's words in the chat box.
 pub const SIDE_CHAT_LABEL: &str = "Side Chat";
 
@@ -42,8 +60,8 @@ pub fn side_chat_available(state: &ChatState) -> bool {
 
 /// The question of a Side chat send: the text after the pill, when there is one.
 pub fn side_chat_question(text: &str) -> Option<&str> {
-    text.strip_prefix(SIDE_CHAT_PREFIX)
-        .map(str::trim)
+    side_chat_prefix_len(text)
+        .map(|len| text[len..].trim())
         .filter(|question| !question.is_empty())
 }
 
@@ -59,8 +77,8 @@ pub fn side_chat_prefix(state: &ChatState) -> Option<String> {
 
 /// The chat box with Side chat switched on (prefix added) or off (prefix removed).
 pub fn toggle_side_chat(text: &str) -> String {
-    match text.strip_prefix(SIDE_CHAT_PREFIX) {
-        Some(rest) => rest.to_string(),
+    match side_chat_prefix_len(text) {
+        Some(len) => text[len..].to_string(),
         None => format!("{SIDE_CHAT_PREFIX}{}", text.trim_start()),
     }
 }
