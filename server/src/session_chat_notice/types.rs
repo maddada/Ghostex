@@ -7,12 +7,12 @@ use super::*;
 /// The agent cannot talk to its provider until the user signs in again.
 pub const SESSION_CHAT_NOTICE_LOGIN_EXPIRED: &str = "loginExpired";
 /// The title of the `loginExpired` notice for a Claude login whose organization disabled
-/// subscription access: the account itself is unusable, so the fix is another account. A session on
+/// subscription access or whose plan lapsed: the account itself is unusable, so the fix is another account. A session on
 /// a saved account names it instead (session_chat_account_sign_in.rs).
 pub const CLAUDE_ACCOUNT_DISABLED_TITLE: &str = "This account can't use Claude";
 /// That notice's detail, which stays the same whatever the title names, so it is what marks the
 /// notice (`account_disabled`).
-pub const CLAUDE_ACCOUNT_DISABLED_DETAIL: &str = "Its organization turned off Claude access. Ghostex moves this chat to another account when you send, or switch now.";
+pub const CLAUDE_ACCOUNT_DISABLED_DETAIL: &str = "Its plan or organization no longer allows Claude Code. Ghostex moves this chat to another account when you send, or switch now.";
 /// A workspace/directory trust dialog is blocking the composer.
 pub const SESSION_CHAT_NOTICE_TRUST_PROMPT: &str = "trustPrompt";
 /// A sibling blocking dialog about settings/permissions.

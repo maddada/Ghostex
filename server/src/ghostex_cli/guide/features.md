@@ -4752,13 +4752,16 @@ A newly added account starts set to Use this account Automatically; set it to
 Only when I pick it in Settings > Accounts to keep that account out of automatic
 switching.
 When Claude says "Your organization has disabled Claude subscription access",
-that account cannot be used any more: Ghostex sets it to Only when I pick it (the
-account shows "Subscription access disabled"), and the next message you send to
-a session on it first moves the session to the best account set to Automatically,
-resuming the same conversation. When the rules say Switch accounts or Wait for
-reset, Ghostex moves the session by itself and continues the message that
-failed. Set it back to Automatically, reconnect the account, or pick it for a
-session when its access works again.
+or "Claude Code can't use your Claude subscription" (a payment past due or a plan
+that ended), that account cannot be used right now: Ghostex never retries on it
+but sets it to Only when I pick it (the account shows "Subscription access
+disabled" with the reason), and the next message you send to a session on it
+first moves the session to the best account set to Automatically, resuming the
+same conversation. When the rules say Switch accounts or Wait for reset, Ghostex
+moves the session by itself and continues the message that failed. With no other
+account to move to, the chat shows one card asking you to renew the plan or add
+another account. Set it back to Automatically, reconnect the account, or pick it
+for a session when it works again; a reply on it also brings it back by itself.
 When a session's login stops working mid-conversation ("Login expired · Please
 run /login"), the chat's sign-in card offers Reconnect beside Switch account.
 For a session on a saved account it opens the same browser sign-in as that

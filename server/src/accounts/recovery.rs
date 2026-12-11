@@ -826,7 +826,7 @@ pub(crate) fn plan_session(
         return Ok(None);
     }
     // Ahead of the Continue automatically check: a disabled login is marked out of automatic switching whatever this session's policy says.
-    if super::disabled::recover(state, db, repo, snapshot, &project, old, provider)? {
+    if super::disabled::recover(state, db, repo, registry, snapshot, &project, old, provider)? {
         return Ok(None);
     }
     let policy = launch::effective_policy(registry, provider, old);

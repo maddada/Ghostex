@@ -15,21 +15,76 @@ use serde_json::{json, Value};
 use std::time::Duration;
 
 const DISABLED_REASON: &str = "Its organization disabled Claude subscription access.";
+const UNPAID_REASON: &str =
+    "Its Claude plan can't be used: a payment is past due or the plan ended.";
+
+/// Why Claude refused the login, in the words the account row and the card show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Refusal {
+    /// The organization turned off Claude Code for subscriptions.
+    Organization,
+    /// The plan lapsed: a payment is past due, or the subscription ended or was cancelled.
+    Plan,
+}
+
+impl Refusal {
+    fn reason(self) -> &'static str {
+        match self {
+            Self::Organization => DISABLED_REASON,
+            Self::Plan => UNPAID_REASON,
+        }
+    }
+
+    /// The card shown when no other account can take the session over.
+    fn no_replacement(self) -> &'static str {
+        match self {
+            Self::Organization => "This account's organization disabled Claude subscription access, and no other account set to Automatic has usage left. Switch this session's account to continue.",
+            Self::Plan => "This account's Claude plan can't be used (a payment is past due or the plan ended), and no other account set to Automatic has usage left. Renew the plan or add another account.",
+        }
+    }
+}
+
+fn record_text(record: &Value) -> String {
+    record["message"]["content"]
+        .as_array()
+        .map(|blocks| {
+            blocks
+                .iter()
+                .filter_map(|block| block["text"].as_str())
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .unwrap_or_default()
+}
+
+/// Claude saying the login's plan can't be used ("Claude Code can't use your Claude subscription, usually because a payment is past due", a lapsed or cancelled plan).
+pub(crate) fn plan_refusal_text(text: &str) -> bool {
+    let lower = text.to_lowercase().replace('\u{2019}', "'");
+    lower.contains("can't use your claude subscription")
+        || lower.contains("payment is past due")
+        || lower.contains("subscription has expired")
+        || lower.contains("subscription has been cancel")
+        || lower.contains("subscription has ended")
+}
+
+/// Why a Claude transcript record is the API refusing this login for good, if it is one.
+pub(crate) fn transcript_refusal(record: &Value) -> Option<Refusal> {
+    if record["isApiErrorMessage"] != true {
+        return None;
+    }
+    let text = record_text(record);
+    if plan_refusal_text(&text) {
+        return Some(Refusal::Plan);
+    }
+    (record["apiErrorCode"] == "oauth_not_allowed_for_organization"
+        || record["error"] == "oauth_org_not_allowed"
+        || text.contains("disabled Claude subscription access"))
+    .then_some(Refusal::Organization)
+}
 
 /// Whether a Claude transcript record is the API refusing this login for good.
 pub(crate) fn transcript_record_disabled(record: &Value) -> bool {
-    record["isApiErrorMessage"] == true
-        && (record["apiErrorCode"] == "oauth_not_allowed_for_organization"
-            || record["error"] == "oauth_org_not_allowed"
-            || record["message"]["content"]
-                .as_array()
-                .is_some_and(|blocks| {
-                    blocks.iter().any(|block| {
-                        block["text"].as_str().is_some_and(|text| {
-                            text.contains("disabled Claude subscription access")
-                        })
-                    })
-                }))
+    transcript_refusal(record).is_some()
 }
 
 /// CDXC:AgentProviders 2026-10-11 WHY:
@@ -51,42 +106,15 @@ pub(super) fn written_by_other_login(
     .is_some_and(|identity| !saved.identity.is_empty() && identity != saved.identity)
 }
 
-/// Whether the session's transcript shows its current login refused: a refusal recorded after the session moved to this account, under this account's own login, with no real reply after it.
-fn current_login_refused(
-    state: &AppState,
-    registry: &Registry,
-    session: &Value,
-    account: Option<&str>,
-) -> bool {
-    if account.is_some_and(|id| written_by_other_login(state, registry, session, id)) {
-        return false;
-    }
-    let Some(agent) = crate::session_chat::resolve_session_chat_transcript_agent(Some("claude"))
-    else {
-        return false;
-    };
-    let Some(path) = crate::session_chat::resolve_session_chat_transcript_path(
-        agent,
-        session
-            .pointer("/runtimeSettings/agentSessionId")
-            .and_then(Value::as_str),
-        session
-            .pointer("/runtimeSettings/agentSessionPath")
-            .and_then(Value::as_str),
-    ) else {
-        return false;
-    };
-    let Ok(text) = crate::session_chat_options::transcript_tail_text(&path) else {
-        return false;
-    };
-    let since = session
-        .pointer("/runtimeSettings/accountSuppressedUsageNoticeAt")
-        .and_then(Value::as_str)
-        .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
-        .map(|t| t.timestamp_millis())
-        .unwrap_or(i64::MIN);
-    let mut refused_at = None;
-    let mut replied_at = None;
+/// The newest refusal (time and why) and the newest real reply in a Claude transcript tail.
+#[derive(Clone, Copy, Default)]
+struct RefusalScan {
+    refused: Option<(i64, Refusal)>,
+    replied_at: Option<i64>,
+}
+
+fn scan_refusals(text: &str) -> RefusalScan {
+    let mut scan = RefusalScan::default();
     for line in text.lines() {
         let Ok(record) = serde_json::from_str::<Value>(line) else {
             continue;
@@ -97,20 +125,116 @@ fn current_login_refused(
         let Some(timestamp) = crate::session_chat::parse_timestamp(record.get("timestamp")) else {
             continue;
         };
-        if transcript_record_disabled(&record) {
-            refused_at = Some(timestamp);
+        if let Some(refusal) = transcript_refusal(&record) {
+            scan.refused = Some((timestamp, refusal));
         } else if record["type"] == "assistant"
             && record["isApiErrorMessage"] != true
             && record["message"]["model"]
                 .as_str()
                 .is_some_and(|model| model != "<synthetic>")
         {
-            replied_at = Some(timestamp);
+            scan.replied_at = Some(timestamp);
         }
     }
-    refused_at.is_some_and(|refused| {
-        refused > since && replied_at.is_none_or(|replied| replied < refused)
+    scan
+}
+
+/// BLOCKING (a bounded transcript tail read, kept while the file is unchanged): every recovery pass asks this of each running Claude session.
+fn session_refusals(session: &Value) -> Option<RefusalScan> {
+    let agent = crate::session_chat::resolve_session_chat_transcript_agent(Some("claude"))?;
+    let path = crate::session_chat::resolve_session_chat_transcript_path(
+        agent,
+        session
+            .pointer("/runtimeSettings/agentSessionId")
+            .and_then(Value::as_str),
+        session
+            .pointer("/runtimeSettings/agentSessionPath")
+            .and_then(Value::as_str),
+    )?;
+    static MEMO: std::sync::LazyLock<crate::file_memo::FileMemo<Option<RefusalScan>>> =
+        std::sync::LazyLock::new(crate::file_memo::FileMemo::new);
+    MEMO.get_or_read(&path, || {
+        crate::session_chat_options::transcript_tail_text(&path)
+            .ok()
+            .map(|text| scan_refusals(&text))
     })
+}
+
+/// Why the session's current login was refused: a refusal recorded after the session moved to this account, under this account's own login, with no real reply after it.
+fn current_login_refused(
+    state: &AppState,
+    registry: &Registry,
+    session: &Value,
+    account: Option<&str>,
+) -> Option<Refusal> {
+    let scan = session_refusals(session)?;
+    let since = session
+        .pointer("/runtimeSettings/accountSuppressedUsageNoticeAt")
+        .and_then(Value::as_str)
+        .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
+        .map(|t| t.timestamp_millis())
+        .unwrap_or(i64::MIN);
+    let (refused, refusal) = scan.refused?;
+    if refused <= since || scan.replied_at.is_some_and(|replied| replied >= refused) {
+        return None;
+    }
+    if account.is_some_and(|id| written_by_other_login(state, registry, session, id)) {
+        return None;
+    }
+    Some(refusal)
+}
+
+/// CDXC:AgentProviders 2026-12-11 DECISION:
+/// User: "it should've switched my account instead of trying to continue". A Claude account whose plan lapsed ("Claude Code can't use your Claude subscription, usually because a payment is past due") is unusable like a disabled organization: marked, moved off and never retried. It comes back on its own once it works again: a real reply on it after the mark clears the mark and sets it back to Automatic, as reconnecting or picking it already did.
+fn clear_if_working(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    registry: &Registry,
+    session: &Value,
+) -> Result<(), DomainStateError> {
+    if !registry.accounts.iter().any(|a| a.disabled.is_some()) {
+        return Ok(());
+    }
+    let Some(id) = current_account(state, registry, session) else {
+        return Ok(());
+    };
+    let Some(marked_at) = registry
+        .accounts
+        .iter()
+        .find(|a| a.id == id)
+        .and_then(|a| a.disabled.as_ref())
+        .and_then(|d| chrono::DateTime::parse_from_rfc3339(&d.at).ok())
+        .map(|t| t.timestamp_millis())
+    else {
+        return Ok(());
+    };
+    let Some(scan) = session_refusals(session) else {
+        return Ok(());
+    };
+    if !scan.replied_at.is_some_and(|replied| {
+        replied > marked_at && scan.refused.is_none_or(|(refused, _)| replied > refused)
+    }) || written_by_other_login(state, registry, session, &id)
+    {
+        return Ok(());
+    }
+    let _gate = state.accounts.mutation_gate();
+    let mut fresh = store::read(db)?;
+    let Some(account) = fresh.accounts.iter_mut().find(|a| a.id == id) else {
+        return Ok(());
+    };
+    if account.disabled.take().is_none() {
+        return Ok(());
+    }
+    account.eligible = true;
+    let name = account.name.clone();
+    store::write(db, &fresh)?;
+    log(
+        state,
+        LogLevel::Info,
+        "accountDisabledCleared",
+        json!({ "accountId": id, "name": name }),
+    );
+    Ok(())
 }
 
 fn notice_shows_disabled(state: &AppState, project: &str, session: &str) -> bool {
@@ -147,6 +271,7 @@ fn mark(
     db: &rusqlite::Connection,
     registry: &mut Registry,
     id: &str,
+    refusal: Refusal,
 ) -> Result<bool, DomainStateError> {
     let Some(account) = registry.accounts.iter_mut().find(|a| a.id == id) else {
         return Ok(false);
@@ -156,7 +281,7 @@ fn mark(
     }
     account.eligible = false;
     account.disabled = Some(DisabledAccount {
-        reason: DISABLED_REASON.into(),
+        reason: refusal.reason().into(),
         at: Utc::now().to_rfc3339(),
     });
     let name = account.name.clone();
@@ -165,7 +290,7 @@ fn mark(
         state,
         LogLevel::Warn,
         "accountDisabled",
-        json!({ "accountId": id, "name": name }),
+        json!({ "accountId": id, "name": name, "reason": refusal.reason() }),
     );
     Ok(true)
 }
@@ -206,10 +331,12 @@ fn replacement(
 }
 
 /// Recovery-pass step for one running Claude session; true when it owned the session this pass.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn recover(
     state: &AppState,
     db: &rusqlite::Connection,
     repo: &DomainRepository<'_>,
+    registry: &Registry,
     snapshot: &Snapshot,
     project: &Value,
     old: &Value,
@@ -219,11 +346,16 @@ pub(crate) fn recover(
         return Ok(false);
     };
     // A session on its own login has no Ghostex account to replace (CDXC:AgentProviders 2026-10-09 in launch.rs).
-    if provider != Provider::Claude
-        || launch::session_uses_own_login(provider, old)
-        || !notice_shows_disabled(state, pid, sid)
-    {
+    if provider != Provider::Claude || launch::session_uses_own_login(provider, old) {
         return Ok(false);
+    }
+    // The transcript decides as well as the screen: Claude's newer refusal wordings never matched a screen rule, and a refusal read as a generic error was retried every hour on the same unusable login.
+    if !notice_shows_disabled(state, pid, sid) {
+        let current = current_account(state, registry, old);
+        if current_login_refused(state, registry, old, current.as_deref()).is_none() {
+            clear_if_working(state, db, registry, old)?;
+            return Ok(false);
+        }
     }
     let _gate = state.accounts.mutation_gate();
     let Some(session) = repo.get_session(pid, sid)? else {
@@ -234,11 +366,12 @@ pub(crate) fn recover(
     }
     let mut registry = store::read(db)?;
     let current = current_account(state, &registry, &session);
-    if !current_login_refused(state, &registry, &session, current.as_deref()) {
+    let Some(refusal) = current_login_refused(state, &registry, &session, current.as_deref())
+    else {
         return Ok(false);
-    }
+    };
     if let Some(id) = current.as_deref() {
-        mark(state, db, &mut registry, id)?;
+        mark(state, db, &mut registry, id, refusal)?;
     }
     let policy = launch::effective_policy(&registry, provider, &session);
     if !policy.enabled
@@ -267,7 +400,7 @@ pub(crate) fn recover(
         current.as_deref(),
         workspace_pool.as_deref(),
     ) else {
-        super::recovery::save(state, repo, &session, attention("This account's organization disabled Claude subscription access, and no other account set to Automatic has usage left. Switch this session's account to continue."))?;
+        super::recovery::save(state, repo, &session, attention(refusal.no_replacement()))?;
         return Ok(true);
     };
     match endpoint::select(
@@ -334,13 +467,19 @@ fn switch_if_disabled(state: &AppState, pid: &str, sid: &str) -> Result<bool, Do
     let marked = current
         .as_deref()
         .and_then(|id| registry.accounts.iter().find(|a| a.id == id))
-        .is_some_and(|account| account.disabled.is_some());
-    if !marked
-        && !(notice_shows_disabled(state, pid, sid)
-            && current_login_refused(state, &registry, &session, current.as_deref()))
-    {
+        .and_then(|account| account.disabled.as_ref())
+        .map(|disabled| {
+            if disabled.reason == UNPAID_REASON {
+                Refusal::Plan
+            } else {
+                Refusal::Organization
+            }
+        });
+    let Some(refusal) =
+        marked.or_else(|| current_login_refused(state, &registry, &session, current.as_deref()))
+    else {
         return Ok(false);
-    }
+    };
     // Usage is read before taking the account gate: it can wait on the network.
     let snapshot = state.accounts.refresh(&state.paths.home_dir, false);
     let _gate = state.accounts.mutation_gate();
@@ -352,7 +491,7 @@ fn switch_if_disabled(state: &AppState, pid: &str, sid: &str) -> Result<bool, Do
     }
     let mut registry = store::read(&db)?;
     if let Some(id) = current.as_deref() {
-        mark(state, &db, &mut registry, id)?;
+        mark(state, &db, &mut registry, id, refusal)?;
     }
     let workspace_pool =
         super::workspace_pool::session_pool(&db, &project, &session, Provider::Claude);
@@ -363,9 +502,10 @@ fn switch_if_disabled(state: &AppState, pid: &str, sid: &str) -> Result<bool, Do
         current.as_deref(),
         workspace_pool.as_deref(),
     ) else {
-        return Err(DomainStateError::bad_request(
-            "This session's Claude account can no longer be used: its organization disabled Claude subscription access. No other account set to Automatic has usage left, so the message was not sent. Switch the session to another account, or set one to Automatic in Settings > Accounts.",
-        ));
+        return Err(DomainStateError::bad_request(match refusal {
+            Refusal::Organization => "This session's Claude account can no longer be used: its organization disabled Claude subscription access. No other account set to Automatic has usage left, so the message was not sent. Switch the session to another account, or set one to Automatic in Settings > Accounts.",
+            Refusal::Plan => "This session's Claude plan can't be used: a payment is past due or the plan ended. No other account set to Automatic has usage left, so the message was not sent. Renew the plan or add another account in Settings > Accounts.",
+        }));
     };
     // A manual switch sends no continuation dot: the message being sent is the continuation.
     endpoint::select(
@@ -407,7 +547,7 @@ async fn wait_for_switch(
             == Some("failed")
         {
             return Err(DomainStateError::bad_request(format!(
-                "The message was not sent: moving the session off its disabled Claude account failed. {}",
+                "The message was not sent: moving the session off its unusable Claude account failed. {}",
                 row.pointer("/runtimeSettings/accountSwitch/reason")
                     .and_then(Value::as_str)
                     .unwrap_or_default()

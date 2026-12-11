@@ -480,8 +480,9 @@ const CLAUDE_RULES: &[NoticeRule] = &[
         actions: &[OPEN_TERMINAL],
         quote_evidence: true,
     },
-    // An account whose organization turned off Claude Code for subscriptions answers every
-    // prompt with this line; only another account or an API key gets past it. It stays a
+    // An account whose organization turned off Claude Code for subscriptions, or whose plan
+    // lapsed (a payment past due), answers every prompt with one of these lines; only another
+    // account, a renewed plan or an API key gets past it. It stays a
     // `loginExpired` kind so every chat keeps its Switch account button; the title is what the
     // account recovery pass recognises (`SessionChatTerminalNotice::account_disabled`).
     NoticeRule {
@@ -490,13 +491,22 @@ const CLAUDE_RULES: &[NoticeRule] = &[
         title: CLAUDE_ACCOUNT_DISABLED_TITLE,
         detail: CLAUDE_ACCOUNT_DISABLED_DETAIL,
         blocks_input: false,
-        signatures: &[NoticeSignature {
-            scope: NoticeScope::Banner,
-            parts: &[NoticePart::Text(
-                "Your organization has disabled Claude subscription access",
-            )],
-            corroborators: &[],
-        }],
+        signatures: &[
+            NoticeSignature {
+                scope: NoticeScope::Banner,
+                parts: &[NoticePart::Text(
+                    "Your organization has disabled Claude subscription access",
+                )],
+                corroborators: &[],
+            },
+            // A lapsed or unpaid plan (same API code, `oauth_not_allowed_for_organization`):
+            // "Claude Code can't use your Claude subscription, usually because a payment is past due".
+            NoticeSignature {
+                scope: NoticeScope::Banner,
+                parts: &[NoticePart::Text("t use your Claude subscription")],
+                corroborators: &[],
+            },
+        ],
         actions: &[OPEN_TERMINAL],
         quote_evidence: true,
     },
