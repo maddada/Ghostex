@@ -7,8 +7,12 @@
 //! SEE-ALSO: packages/paths/src/settings_file.rs, apps/desktop/src/shared_settings/service.rs.
 
 use std::{
-    path::Path,
-    sync::atomic::{AtomicBool, Ordering},
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex, OnceLock,
+    },
+    time::{Duration, SystemTime},
 };
 
 use serde_json::Value;
@@ -19,6 +23,61 @@ use crate::{
 };
 
 pub(crate) const SETTINGS_FILE_NAME: &str = "native-sidebar-settings.json";
+
+/// Skip the stat cache when the file was modified within this window so tight test loops or
+/// rapid in-place rewrites never observe stale bytes on filesystems with coarse mtime ticks.
+const RACY_CLEAN_WINDOW: Duration = Duration::from_millis(10);
+
+#[derive(Clone, PartialEq, Eq)]
+struct FileStamp {
+    path: PathBuf,
+    len: u64,
+    modified: Option<SystemTime>,
+    #[cfg(unix)]
+    ino: u64,
+    #[cfg(unix)]
+    ctime: i64,
+    #[cfg(unix)]
+    ctime_nsec: i64,
+}
+
+impl FileStamp {
+    fn from_metadata(path: PathBuf, metadata: &std::fs::Metadata) -> Self {
+        #[cfg(unix)]
+        use std::os::unix::fs::MetadataExt;
+        Self {
+            path,
+            len: metadata.len(),
+            modified: metadata.modified().ok(),
+            #[cfg(unix)]
+            ino: metadata.ino(),
+            #[cfg(unix)]
+            ctime: metadata.ctime(),
+            #[cfg(unix)]
+            ctime_nsec: metadata.ctime_nsec(),
+        }
+    }
+
+    fn is_safe_to_reuse(&self) -> bool {
+        let Some(modified) = self.modified else {
+            return false;
+        };
+        SystemTime::now()
+            .duration_since(modified)
+            .is_ok_and(|age| age >= RACY_CLEAN_WINDOW)
+    }
+}
+
+struct CachedSettings {
+    stamp: FileStamp,
+    value: Value,
+}
+
+static SETTINGS_CACHE: OnceLock<Mutex<Option<CachedSettings>>> = OnceLock::new();
+
+fn settings_cache() -> &'static Mutex<Option<CachedSettings>> {
+    SETTINGS_CACHE.get_or_init(|| Mutex::new(None))
+}
 
 /// Where the settings file is (`server/shared_settings_watch.rs` follows its size and time).
 pub(crate) fn shared_settings_path(paths: &GxserverPaths) -> std::path::PathBuf {
@@ -52,12 +111,25 @@ fn read_checked(
     app_config_dir: &Path,
     log_paths: impl FnOnce() -> GxserverPaths,
 ) -> Result<Option<Value>, std::io::Error> {
-    match ghostex_paths::settings_file::read(&app_config_dir.join(SETTINGS_FILE_NAME)) {
+    let path = app_config_dir.join(SETTINGS_FILE_NAME);
+    let stamp_before = std::fs::metadata(&path)
+        .ok()
+        .map(|metadata| FileStamp::from_metadata(path.clone(), &metadata));
+    if let Some(stamp) = stamp_before.as_ref().filter(|s| s.is_safe_to_reuse()) {
+        if let Ok(guard) = settings_cache().lock() {
+            if let Some(cached) = guard.as_ref() {
+                if &cached.stamp == stamp {
+                    return Ok(Some(cached.value.clone()));
+                }
+            }
+        }
+    }
+    match ghostex_paths::settings_file::read(&path) {
         Ok(read) => {
             if !read.problems.is_empty() {
                 log_problems(&log_paths(), &read.problems);
             }
-            Ok(read.object.map(|mut object| {
+            let value = read.object.map(|mut object| {
                 // Enable Experimental Features is one switch each now; until the app saves that
                 // (or a gxserver-owned file is saved), every read sees the switches it had
                 // (CDXC:Extensions 2026-11-09 in the settings catalog).
@@ -71,7 +143,23 @@ fn read_checked(
                 // Whoever is on a removed named preset moves to Default (CDXC:Theming 2026-11-28).
                 ghostex_settings_catalog::migrate_removed_theme_presets(&mut object);
                 Value::Object(object)
-            }))
+            });
+            if read.problems.is_empty() {
+                if let (Some(value), Some(stamp_before)) = (value.as_ref(), stamp_before) {
+                    let stamp_after = std::fs::metadata(&path)
+                        .ok()
+                        .map(|metadata| FileStamp::from_metadata(path, &metadata));
+                    if stamp_after.as_ref() == Some(&stamp_before) {
+                        if let Ok(mut guard) = settings_cache().lock() {
+                            *guard = Some(CachedSettings {
+                                stamp: stamp_before,
+                                value: value.clone(),
+                            });
+                        }
+                    }
+                }
+            }
+            Ok(value)
         }
         Err(error) => {
             log_refused_read(log_paths, &error);

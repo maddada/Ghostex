@@ -38,9 +38,12 @@ const REMOTE_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
 /// The machine id the desktop gives this computer's daemon (`gx_chat::LOCAL_MACHINE_ID`).
 const LOCAL_MACHINE_ID: &str = "local";
 const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
-/// How long one read may block, which bounds how late the thread notices a command. A subscribe is
-/// sent beside the chat's own seed read, so this is never what a chat waits for.
-const READ_TIMEOUT: Duration = Duration::from_millis(50);
+/// How long one read may block, which bounds how late the thread notices a command. Lowering this
+/// avoids stalling a newly-followed conversation's `subscribeSessionChat` behind a quiet socket.
+const READ_TIMEOUT: Duration = Duration::from_millis(10);
+/// Retry delay while gxserver answers HTTP 503 (`serverStarting`): the daemon is already up and
+/// finishing startup, so avoid escalating to the 2 s unreachable interval.
+const SERVER_STARTING_RETRY_DELAY: Duration = Duration::from_millis(100);
 /// How much wire text the thread keeps reading ahead, unparsed, while the host's backlog is full.
 ///
 /// CDXC:SessionChat 2026-11-10 WHY:
@@ -181,6 +184,8 @@ enum End {
     Moved,
     /// The daemon closed or the socket failed: walk the ladder.
     Lost,
+    /// The daemon answered HTTP 503 (`serverStarting`): retry briefly without escalating.
+    Starting,
 }
 
 /// The frames read from the socket and not yet handed to the host, oldest first.
@@ -248,11 +253,17 @@ impl Link {
                     let _ = socket.flush();
                     end
                 }
-                Err(()) => End::Lost,
+                Err(ConnectFailure::Starting) => End::Starting,
+                Err(ConnectFailure::Other) => End::Lost,
             };
             match end {
                 End::Stop => return,
                 End::Idle | End::Moved => {}
+                End::Starting => {
+                    if self.wait_delay(SERVER_STARTING_RETRY_DELAY) {
+                        return;
+                    }
+                }
                 End::Lost => {
                     if self.back_off() {
                         return;
@@ -289,6 +300,10 @@ impl Link {
     fn back_off(&mut self) -> bool {
         let delay = Duration::from_millis(wire::reconnect_delay_ms(self.attempts));
         self.attempts = self.attempts.saturating_add(1);
+        self.wait_delay(delay)
+    }
+
+    fn wait_delay(&mut self, delay: Duration) -> bool {
         let deadline = Instant::now() + delay;
         loop {
             let remaining = deadline.saturating_duration_since(Instant::now());
@@ -531,39 +546,47 @@ fn send(socket: &mut WebSocket<Counted>, text: String) -> Result<(), ()> {
     socket.send(Message::Text(text.into())).map_err(|_| ())
 }
 
+enum ConnectFailure {
+    Starting,
+    Other,
+}
+
 /// Opens the chat-only event stream. The token travels in the `Authorization` header, never in the
 /// URL. Only `http://` endpoints are served: every native endpoint is a loopback daemon or the
 /// loopback end of a remote machine's SSH forward.
-fn connect(endpoint: &Endpoint, handshake_timeout: Duration) -> Result<WebSocket<Counted>, ()> {
-    let url = wire::events_url(&endpoint.base_url).ok_or(())?;
+fn connect(
+    endpoint: &Endpoint,
+    handshake_timeout: Duration,
+) -> Result<WebSocket<Counted>, ConnectFailure> {
+    let url = wire::events_url(&endpoint.base_url).ok_or(ConnectFailure::Other)?;
     let authority = endpoint
         .base_url
         .trim()
         .strip_prefix("http://")
-        .ok_or(())?
+        .ok_or(ConnectFailure::Other)?
         .trim_end_matches('/');
     let address = authority
         .to_socket_addrs()
-        .map_err(|_| ())?
+        .map_err(|_| ConnectFailure::Other)?
         .next()
-        .ok_or(())?;
+        .ok_or(ConnectFailure::Other)?;
     // The token goes only to a listener of this account (ghostex_paths::loopback_owner). The event
     // socket has no words of its own on screen, so the refusal is logged; the chat's next call
     // through the host shows it.
     if let Err(error) = ghostex_paths::loopback_owner::check_url(&url) {
         eprintln!("ghostex-gx-chat-socket: {error}");
-        return Err(());
+        return Err(ConnectFailure::Other);
     }
     let stream = ghostex_paths::loopback_connect::connect_timeout(&address, CONNECT_TIMEOUT)
-        .map_err(|_| ())?;
-    stream.set_nodelay(true).map_err(|_| ())?;
+        .map_err(|_| ConnectFailure::Other)?;
+    stream.set_nodelay(true).map_err(|_| ConnectFailure::Other)?;
     stream
         .set_read_timeout(Some(handshake_timeout))
-        .map_err(|_| ())?;
+        .map_err(|_| ConnectFailure::Other)?;
     stream
         .set_write_timeout(Some(WRITE_TIMEOUT))
-        .map_err(|_| ())?;
-    let uri: Uri = url.parse().map_err(|_| ())?;
+        .map_err(|_| ConnectFailure::Other)?;
+    let uri: Uri = url.parse().map_err(|_| ConnectFailure::Other)?;
     let request = ClientRequestBuilder::new(uri)
         .with_header("Authorization", format!("Bearer {}", endpoint.auth_token))
         .with_header(
@@ -577,12 +600,20 @@ fn connect(endpoint: &Endpoint, handshake_timeout: Duration) -> Result<WebSocket
         stream,
         read_bytes: 0,
     };
-    let (socket, _response) = client_with_config(request, stream, Some(config)).map_err(|_| ())?;
+    let (socket, _response) =
+        client_with_config(request, stream, Some(config)).map_err(|error| match error {
+            tungstenite::HandshakeError::Failure(SocketError::Http(response))
+                if response.status().as_u16() == 503 =>
+            {
+                ConnectFailure::Starting
+            }
+            _ => ConnectFailure::Other,
+        })?;
     socket
         .get_ref()
         .stream
         .set_read_timeout(Some(READ_TIMEOUT))
-        .map_err(|_| ())?;
+        .map_err(|_| ConnectFailure::Other)?;
     Ok(socket)
 }
 

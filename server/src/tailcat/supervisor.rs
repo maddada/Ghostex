@@ -560,18 +560,33 @@ impl TailcatRuntime {
     }
 
     fn stop_because(&self, reason: &'static str) {
-        self.stop_lane(TailcatLane::Public, reason);
-        self.stop_lane(TailcatLane::Relay, reason);
-        self.stop_lane(TailcatLane::Door, reason);
+        let mut replies = Vec::new();
+        for lane in [TailcatLane::Public, TailcatLane::Relay, TailcatLane::Door] {
+            if let Some(reply_rx) = self.begin_stop_lane(lane, reason) {
+                replies.push(reply_rx);
+            }
+        }
+        let deadline = Instant::now() + STOP_WAIT_TIMEOUT;
+        for reply_rx in replies {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                break;
+            }
+            let _ = reply_rx.recv_timeout(remaining);
+        }
         if let Ok(mut inner) = self.inner.lock() {
             inner.admission = Default::default();
         }
     }
 
-    fn stop_lane(&self, lane: TailcatLane, reason: &'static str) {
+    fn begin_stop_lane(
+        &self,
+        lane: TailcatLane,
+        reason: &'static str,
+    ) -> Option<mpsc::Receiver<()>> {
         let stop_tx = {
             let Ok(mut inner) = self.inner.lock() else {
-                return;
+                return None;
             };
             let state = inner.lane(lane);
             state.stop_reason = Some(reason);
@@ -580,12 +595,13 @@ impl TailcatRuntime {
             state.running = false;
             state.token = None;
             state.stop_tx.take()
-        };
-        let Some(stop_tx) = stop_tx else {
-            return;
-        };
+        }?;
         let (reply_tx, reply_rx) = mpsc::sync_channel(1);
-        if stop_tx.send(reply_tx).is_ok() {
+        stop_tx.send(reply_tx).ok().map(|()| reply_rx)
+    }
+
+    fn stop_lane(&self, lane: TailcatLane, reason: &'static str) {
+        if let Some(reply_rx) = self.begin_stop_lane(lane, reason) {
             let _ = reply_rx.recv_timeout(STOP_WAIT_TIMEOUT);
         }
     }
@@ -879,7 +895,27 @@ fn supervise(
             }
             match child.try_wait() {
                 Ok(Some(status)) => break format!("tailcat serve exited with {status}."),
-                Ok(None) => thread::sleep(POLL_INTERVAL),
+                Ok(None) => match stop_rx.recv_timeout(POLL_INTERVAL) {
+                    Ok(reply) => {
+                        terminate_process_group(&mut child);
+                        let reason = runtime.take_stop_reason(lane);
+                        let uptime_ms = started_at.elapsed().as_millis() as u64;
+                        super::link_log::record_helper_event(
+                            &link_context,
+                            "stopped",
+                            reason,
+                            Some(uptime_ms),
+                        );
+                        super::link_log::record_links_ended(&link_context, &peers, reason);
+                        let _ = reply.send(());
+                        return;
+                    }
+                    Err(mpsc::RecvTimeoutError::Disconnected) => {
+                        terminate_process_group(&mut child);
+                        return;
+                    }
+                    Err(mpsc::RecvTimeoutError::Timeout) => {}
+                },
                 Err(error) => {
                     terminate_process_group(&mut child);
                     break format!("Could not inspect the tailcat process: {error}");

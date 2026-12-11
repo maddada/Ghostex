@@ -58,11 +58,6 @@ pub(crate) fn chat_setting_enabled(paths: &GxserverPaths, key: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// A numeric chat setting from the settings file, `None` while it is unset.
-pub(crate) fn chat_setting_number(paths: &GxserverPaths, key: &str) -> Option<f64> {
-    read_settings(paths).get(key).and_then(Value::as_f64)
-}
-
 pub(crate) fn read_settings(paths: &GxserverPaths) -> Value {
     crate::shared_settings_file::read_shared_settings(paths).unwrap_or(Value::Null)
 }

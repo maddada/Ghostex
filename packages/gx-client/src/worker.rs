@@ -16,7 +16,7 @@ use tungstenite::{Error as SocketError, Message};
 use crate::config::{
     handshake_timeout, subscribe_ack_overdue, subscribe_ack_timeout, GxClientConfig,
     DOMAIN_PROJECTS_READ_TIMEOUT, FORCED_RESUBSCRIBE_INTERVAL, HEALTHY_STREAM_DURATION,
-    RECONNECT_LADDER_MS,
+    RECONNECT_LADDER_MS, SERVER_STARTING_RETRY_DELAY,
 };
 use crate::http;
 use crate::output::{bump, redact_quoted_values, ClientDiagnostic, ClientOutput, ClientStats};
@@ -34,6 +34,8 @@ pub(crate) enum Command {
 struct ConnectionEnd {
     /// `None` when the host asked the thread to stop.
     lost: Option<String>,
+    /// True when the daemon answered HTTP 503 (`serverStarting`) on the handshake.
+    server_starting: bool,
     /// When the daemon first acknowledged a subscribe on this socket.
     acknowledged_at: Option<Instant>,
 }
@@ -124,19 +126,23 @@ impl Worker {
             ));
             // A close is the only signal that frames were lost, so every reconnect subscribes
             // again with the revision the store holds. The ladder starts over only after the
-            // stream had been healthy for a while; a flapping daemon keeps escalating.
-            if end
-                .acknowledged_at
-                .is_some_and(|at| at.elapsed() >= HEALTHY_STREAM_DURATION)
-            {
-                attempt = 0;
-            }
-            let step = (attempt as usize).min(RECONNECT_LADDER_MS.len() - 1);
-            attempt = attempt.saturating_add(1);
-            if self.wait(
-                Duration::from_millis(RECONNECT_LADDER_MS[step]),
-                &mut resubscribes,
-            ) {
+            // stream had been healthy for a while; a flapping daemon keeps escalating. While the
+            // daemon answers HTTP 503 (serverStarting), retry quickly without escalating into the
+            // 2 s unreachable interval.
+            let delay = if end.server_starting {
+                SERVER_STARTING_RETRY_DELAY
+            } else {
+                if end
+                    .acknowledged_at
+                    .is_some_and(|at| at.elapsed() >= HEALTHY_STREAM_DURATION)
+                {
+                    attempt = 0;
+                }
+                let step = (attempt as usize).min(RECONNECT_LADDER_MS.len() - 1);
+                attempt = attempt.saturating_add(1);
+                Duration::from_millis(RECONNECT_LADDER_MS[step])
+            };
+            if self.wait(delay, &mut resubscribes) {
                 return;
             }
         }
@@ -180,12 +186,15 @@ impl Worker {
         resubscribes: &mut Resubscribes,
     ) -> ConnectionEnd {
         let mut acknowledged_at = None;
-        let lost = match socket::connect(
+        let (lost, server_starting) = match socket::connect(
             &self.endpoint,
             &self.config.auth_token,
             handshake_timeout(&self.config.machine),
         ) {
-            Err(error) => Some(error),
+            Err(error) => {
+                let starting = error.ends_with("HTTP 503");
+                (Some(error), starting)
+            }
             Ok(mut socket) => {
                 bump(&self.stats.connects);
                 let leave =
@@ -194,13 +203,14 @@ impl Worker {
                 let _ = socket.close(None);
                 let _ = socket.flush();
                 match leave {
-                    Leave::Stop => None,
-                    Leave::Lost(error) => Some(error),
+                    Leave::Stop => (None, false),
+                    Leave::Lost(error) => (Some(error), false),
                 }
             }
         };
         ConnectionEnd {
             lost,
+            server_starting,
             acknowledged_at,
         }
     }

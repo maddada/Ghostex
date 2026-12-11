@@ -1027,6 +1027,7 @@ async fn events(state: Arc<AppState>, caller: Caller, query: Option<String>) -> 
         grants_read_at: Instant::now(),
         panels: state.extension_registry.panels().subscribe(),
         hub: is_extension.then(|| state.event_hub.subscribe()),
+        shutdown: state.shutdown_tx.subscribe(),
         projects: BTreeSet::new(),
         sessions: BTreeSet::new(),
         pending_since: None,
@@ -1060,6 +1061,7 @@ struct EventStream {
     grants_read_at: Instant,
     panels: broadcast::Receiver<super::PanelEvent>,
     hub: Option<broadcast::Receiver<crate::events::EventPayload>>,
+    shutdown: broadcast::Receiver<()>,
     projects: BTreeSet<String>,
     sessions: BTreeSet<String>,
     pending_since: Option<Instant>,
@@ -1093,6 +1095,8 @@ impl EventStream {
                 }
             };
             tokio::select! {
+                biased;
+                _ = self.shutdown.recv() => return None,
                 panel = self.panels.recv() => match panel {
                     Ok(event) if event.extension_id == self.id => return Some(sse(&event.payload)),
                     Ok(_) => {}

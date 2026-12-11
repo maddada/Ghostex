@@ -299,23 +299,38 @@ pub(crate) async fn handle_event_socket_scoped(
     */
     let broadcast_outbound_tx = outbound_tx.clone();
     let broadcast_filter = chat_filter.clone();
+    let mut broadcast_shutdown_rx = state.shutdown_tx.subscribe();
     let broadcast_task = tokio::spawn(async move {
+        let forward_event = |event: crate::events::EventPayload| -> bool {
+            if let Some(filter) = &broadcast_filter {
+                if !chat_event_matches(filter, &event) {
+                    return true;
+                }
+            }
+            if mode == EventStreamMode::Notifications && !notification_event_matches(&event) {
+                return true;
+            }
+            if mode == EventStreamMode::SessionsList && !daemon_lifecycle_event(&event) {
+                return true;
+            }
+            broadcast_outbound_tx.try_send(event).is_ok()
+        };
         loop {
-            match broadcast_rx.recv().await {
-                Ok(event) => {
-                    if let Some(filter) = &broadcast_filter {
-                        if !chat_event_matches(filter, &event) {
-                            continue;
+            let received = tokio::select! {
+                biased;
+                received = broadcast_rx.recv() => received,
+                _ = broadcast_shutdown_rx.recv() => {
+                    while let Ok(event) = broadcast_rx.try_recv() {
+                        if !forward_event(event) {
+                            break;
                         }
                     }
-                    if mode == EventStreamMode::Notifications && !notification_event_matches(&event)
-                    {
-                        continue;
-                    }
-                    if mode == EventStreamMode::SessionsList && !daemon_lifecycle_event(&event) {
-                        continue;
-                    }
-                    if broadcast_outbound_tx.try_send(event).is_err() {
+                    break;
+                }
+            };
+            match received {
+                Ok(event) => {
+                    if !forward_event(event) {
                         break;
                     }
                 }
@@ -352,7 +367,10 @@ pub(crate) async fn handle_event_socket_scoped(
             let event = tokio::select! {
                 event = outbound_rx.recv() => match event {
                     Some(event) => event,
-                    None => break,
+                    None => {
+                        let _ = socket_sender.send(Message::Close(None)).await;
+                        break;
+                    }
                 },
                 _ = async {
                     match ping.as_mut() {
@@ -413,12 +431,18 @@ pub(crate) async fn handle_event_socket_scoped(
     use super::phone_link_log::PhoneLinkEnd;
     let mut last_heard_at = opened_at;
     let mut phone_closed = false;
+    let mut shutting_down = false;
+    let mut shutdown_rx = state.shutdown_tx.subscribe();
     let end = loop {
         let silent_until = tokio::time::Instant::from_std(
             last_heard_at + super::phone_link_log::PHONE_SILENT_LIMIT,
         );
         let message = tokio::select! {
             biased;
+            _ = shutdown_rx.recv() => {
+                shutting_down = true;
+                break PhoneLinkEnd::Cut { error: None };
+            }
             _ = DeviceSocket::revoked(device_socket.as_ref()) => break PhoneLinkEnd::Revoked,
             _ = outbound_tx.wait_for_overflow() => break PhoneLinkEnd::Overflow,
             _ = tokio::time::sleep_until(silent_until), if phone => break PhoneLinkEnd::NoAnswer,
@@ -499,7 +523,6 @@ pub(crate) async fn handle_event_socket_scoped(
             last_heard_at,
         );
     }
-    sender_task.abort();
     if let Some(client_id) = renderer_client_id {
         state.event_hub.unregister_renderer_client(&client_id).await;
     }
@@ -510,9 +533,33 @@ pub(crate) async fn handle_event_socket_scoped(
     }
     drop(sessions_list);
     drop(outbound_tx);
-    broadcast_task.abort();
-    let _ = broadcast_task.await;
-    let _ = sender_task.await;
+    if shutting_down {
+        // Let broadcast_task drain any queued serverStopping frame and sender_task write it plus a
+        // Close frame so axum's graceful shutdown exits in milliseconds instead of waiting out the
+        // 3 s HTTP_DRAIN_LIMIT.
+        let mut broadcast_task = broadcast_task;
+        let mut sender_task = sender_task;
+        let drain_budget = Duration::from_millis(75);
+        if tokio::time::timeout(drain_budget, &mut broadcast_task)
+            .await
+            .is_err()
+        {
+            broadcast_task.abort();
+            let _ = broadcast_task.await;
+        }
+        if tokio::time::timeout(drain_budget, &mut sender_task)
+            .await
+            .is_err()
+        {
+            sender_task.abort();
+            let _ = sender_task.await;
+        }
+    } else {
+        sender_task.abort();
+        broadcast_task.abort();
+        let _ = broadcast_task.await;
+        let _ = sender_task.await;
+    }
 }
 
 pub(crate) async fn send_event_message(

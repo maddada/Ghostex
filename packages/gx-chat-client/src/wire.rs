@@ -15,7 +15,7 @@ use serde_json::Value;
 /// It now stops at the user's 2 s retry interval (`UNREACHABLE_RETRY_DELAY_MS` in
 /// packages/gx-chat-core/src/session/constants.rs), one connect attempt at a time, for as long as
 /// a chat follows the machine.
-pub const RECONNECT_DELAYS_MS: [u64; 3] = [500, 1_000, 2_000];
+pub const RECONNECT_DELAYS_MS: [u64; 3] = [150, 500, 2_000];
 
 /// The four chat frame types a chat-only stream carries.
 const FRAME_TYPES: [&str; 4] = [

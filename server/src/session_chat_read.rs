@@ -676,11 +676,17 @@ pub(crate) async fn handle_read_session_chat_http(
     // Rides every read, so the model menu on every client (the phone included) hides the tabs of
     // agents that are off.
     result.insert("enabledAgentIcons".to_string(), json!(enabled_agent_icons));
+    // One read of the shared settings file feeds all chat-read switches and look options.
+    let settings = crate::session_chat_catch_up::read_settings(&state.paths);
+    let setting_bool = |key: &str| {
+        settings
+            .get(key)
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+    };
+    let setting_number = |key: &str| settings.get(key).and_then(Value::as_f64);
     // The Catch me up switch rides every read, so a client without the settings file (the phone) learns it too.
-    result.insert(
-        "catchUp".to_string(),
-        json!(crate::session_chat_catch_up::catch_up_enabled(&state.paths)),
-    );
+    result.insert("catchUp".to_string(), json!(setting_bool("chatCatchMeUp")));
     // The chat's view pick rides every read, so each device opens the chat in the view picked last
     // on any of them (session_chat_view.rs).
     crate::session_chat_view::insert_into(&mut result, &state.paths, &project_id, &session_id);
@@ -690,35 +696,26 @@ pub(crate) async fn handle_read_session_chat_http(
     // The Send when you pick an answer switch rides every read too, so the phone follows the computer's value.
     result.insert(
         "sendOnPick".to_string(),
-        json!(crate::session_chat_catch_up::chat_setting_enabled(
-            &state.paths,
-            "chatSendOnPick"
-        )),
+        json!(setting_bool("chatSendOnPick")),
     );
     // The Branch changed card switch rides every read too, so the phone and the web follow the
     // computer's value (gx-chat-core `extras/composer_cards.rs`).
     result.insert(
         "branchChangedCard".to_string(),
-        json!(crate::session_chat_catch_up::chat_setting_enabled(
-            &state.paths,
-            "chatBranchChangedCard"
-        )),
+        json!(setting_bool("chatBranchChangedCard")),
     );
     // Varied thinking words rides every read too, so the phone's working strip says Thinking or the
     // stint's word as the computer does (gx-chat-core `extras/working_strip.rs`).
     result.insert(
         "variedWorkingWords".to_string(),
-        json!(crate::session_chat_catch_up::chat_setting_enabled(
-            &state.paths,
-            "chatVariedWorkingWords"
-        )),
+        json!(setting_bool("chatVariedWorkingWords")),
     );
     // The Inbox reply arrow setting rides every read too, so the phone's reply arrow goes where the
     // computer's does.
     result.insert(
         "inboxReplyInChat".to_string(),
         json!(
-            crate::session_chat_catch_up::read_settings(&state.paths)
+            settings
                 .get("chatInboxReplyArrow")
                 .and_then(Value::as_str)
                 == Some("chat")
@@ -728,46 +725,29 @@ pub(crate) async fn handle_read_session_chat_http(
     // clients ignore it, and an older daemon leaves the core's default (normal send) in place.
     result.insert(
         "answersWaitForIdle".to_string(),
-        json!(crate::session_chat_catch_up::chat_setting_enabled(
-            &state.paths,
-            "chatAnswersWaitForIdle"
-        )),
+        json!(setting_bool("chatAnswersWaitForIdle")),
     );
     // Show all effort levels rides every read too, so an orchestrator's pickers on the phone follow
     // the computer's value (CDXC:Coordinators 2026-10-20 in packages/gx-chat-core/src/menus/orchestrator_effort.rs).
     result.insert(
         "allOrchestratorEfforts".to_string(),
-        json!(crate::session_chat_catch_up::chat_setting_enabled(
-            &state.paths,
-            "orchestratorAllEfforts"
-        )),
+        json!(setting_bool("orchestratorAllEfforts")),
     );
     // Handover heading color strength rides every read too, so the phone draws the computer's
     // strength (CDXC:MarkedHandovers 2026-10-20 in packages/gx-chat-core/src/transcript/marked_sections.rs).
     result.insert(
         "markedHeadingStrength".to_string(),
-        json!(crate::session_chat_catch_up::chat_setting_number(
-            &state.paths,
-            "markedHandoversHeadingStrength"
-        )
-        .unwrap_or(30.0)),
+        json!(setting_number("markedHandoversHeadingStrength").unwrap_or(30.0)),
     );
     // Text strength rides every read too, so the phone draws the computer's strength
     // (CDXC:SessionChat 2026-10-31 in packages/gx-chat-core/src/transcript/text_strength.rs).
     result.insert(
         "chatTextStrength".to_string(),
-        json!(crate::session_chat_catch_up::chat_setting_number(
-            &state.paths,
-            "sessionChatTextStrengthPercent"
-        )
-        .unwrap_or(0.0)),
+        json!(setting_number("sessionChatTextStrengthPercent").unwrap_or(0.0)),
     );
     // The chat look rides every read too, so the phone draws the computer's look; an unset key is
     // sent as its default, so switching back to Default reaches the phone
     // (CDXC:SessionChat 2026-11-07 in packages/gx-chat-core/src/transcript/chat_look.rs).
-    // One read of the settings file for the five, as every chat read (and the phone's catch-ups)
-    // pays for it.
-    let settings = crate::session_chat_catch_up::read_settings(&state.paths);
     let look_option = |key: &str| {
         Some(
             settings

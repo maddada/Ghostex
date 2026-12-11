@@ -12,7 +12,11 @@ use ghostex_gx_core::MachineId;
 /// the daemon was down said "Unable to load sessions." long after the daemon was back. It now
 /// stops at the user's 2 s retry interval, one connect attempt at a time, for as long as the client
 /// runs. SEE-ALSO: packages/gx-core/src/sidebar_view/daemon_wait.rs (`DAEMON_RETRY_INTERVAL_MS`).
-pub const RECONNECT_LADDER_MS: [u64; 3] = [250, 1000, ghostex_gx_core::DAEMON_RETRY_INTERVAL_MS];
+pub const RECONNECT_LADDER_MS: [u64; 3] = [100, 400, ghostex_gx_core::DAEMON_RETRY_INTERVAL_MS];
+
+/// Retry interval while gxserver answers HTTP 503 (`serverStarting`): the daemon is already up and
+/// finishing startup, so avoid escalating to the 2 s unreachable interval.
+pub(crate) const SERVER_STARTING_RETRY_DELAY: Duration = Duration::from_millis(100);
 
 /// The ladder restarts from its first step only when the stream had been acknowledged for at
 /// least this long before it dropped. A stream that flaps faster keeps escalating.
