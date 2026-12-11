@@ -32,12 +32,25 @@ fn explain(rule: &str) -> &'static str {
     }
 }
 
-/// `composio:GMAIL_SEND_EMAIL` as (`GMAIL_SEND_EMAIL`, `Composio`).
-fn tool_label(key: &str) -> (String, &'static str) {
+/// `composio:GMAIL_SEND_EMAIL` as (`GMAIL_SEND_EMAIL`, `Composio`); a server connection's
+/// `mcp:<id>.<tool>` as the tool and the connection's name.
+fn tool_label(workspace: &Value, key: &str) -> (String, String) {
     match key.split_once(':') {
-        Some(("composio", tool)) => (tool.to_string(), "Composio"),
-        Some(("executor", tool)) => (tool.to_string(), "Executor"),
-        _ => (key.to_string(), ""),
+        Some(("composio", tool)) => (tool.to_string(), "Composio".to_string()),
+        Some(("executor", tool)) => (tool.to_string(), "Executor".to_string()),
+        Some(("mcp", rest)) => {
+            let (id, tool) = rest.split_once('.').unwrap_or((rest, ""));
+            let name = workspace
+                .get("servers")
+                .map(|servers| super::data::list(servers, "connections"))
+                .unwrap_or_default()
+                .iter()
+                .find(|connection| text(connection, "id") == id)
+                .map(|connection| text(connection, "name"))
+                .unwrap_or_else(|| "A removed connection".to_string());
+            (tool.to_string(), name)
+        }
+        _ => (key.to_string(), String::new()),
     }
 }
 
@@ -82,7 +95,7 @@ impl ConnectorsTab {
             })
             .unwrap_or_default();
         for (key, rule) in tools {
-            let (name, provider) = tool_label(&key);
+            let (name, provider) = tool_label(workspace, &key);
             let (set_workspace, set_key) = (id.clone(), key.clone());
             let (reset_workspace, reset_key) = (id.clone(), key.clone());
             let controls = h_flex()
@@ -126,7 +139,7 @@ impl ConnectorsTab {
             p,
             title,
             Some(
-                "Composio reads run on their own; every Executor call follows these rules. Always allow on a card adds that tool here.".into(),
+                "Reads run on their own; every Executor call, and every server tool not marked as only reading, follows these rules. Always allow on a card adds that tool here.".into(),
             ),
             None,
             rows,

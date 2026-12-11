@@ -9,4 +9,4 @@ mod services;
 
 pub(crate) use build::read_connectors_map;
 pub(crate) use own_wins::{description_note, left_out_message, session_own_services};
-pub(crate) use services::service_key;
+pub(crate) use services::{server_service, service_key};

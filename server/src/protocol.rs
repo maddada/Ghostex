@@ -1218,7 +1218,11 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/cancelConnectorCliSignIn"
         | "/api/signOutConnectorCli"
         | "/api/setConnectorCliClient"
-        | "/api/setConnectorsMainComputer" => full_local(path),
+        | "/api/setConnectorsMainComputer"
+        | "/api/addConnectorServer"
+        | "/api/signInConnectorServer"
+        | "/api/removeConnectorServer"
+        | "/api/refreshConnectorServer" => full_local(path),
         // CDXC:Connectors 2026-12-11 WHY: the user's other computers send their agents' connector calls to the main computer for connectors (connectors/main_computer/); that computer's gxserver sends the call (never its relay, relay.rs), and the handler answers only a peer, and only while this computer is the main one.
         "/api/connectorsRemote" => remote_allowed(path),
         /*

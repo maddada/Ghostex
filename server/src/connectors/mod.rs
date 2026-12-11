@@ -11,6 +11,7 @@ mod executor_api;
 mod gate;
 mod main_computer;
 mod map;
+mod servers;
 mod store;
 mod workspace;
 
@@ -32,4 +33,9 @@ pub(crate) use main_computer::{
     SET_CONNECTORS_MAIN_COMPUTER_ENDPOINT,
 };
 pub(crate) use map::read_connectors_map;
+pub(crate) use servers::{
+    add_connector_server, refresh_connector_server, remove_connector_server,
+    serve_server_oauth_redirect, sign_in_connector_server,
+    OAUTH_REDIRECT_PATH as SERVERS_OAUTH_REDIRECT_PATH,
+};
 pub(crate) use workspace::project_workspace;

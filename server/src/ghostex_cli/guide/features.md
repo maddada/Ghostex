@@ -10462,7 +10462,8 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   removes the agent's own copy. When a Claude login already has a claude.ai
   connector for a service the hub also has, the login's own one wins: Ghostex
   leaves that service out of the hub's tools for that login, and other
-  agents still get the hub's. Services lists each workspace's Composio apps
+  agents still get the hub's. Services lists each workspace's connections to
+  services' own servers (with Connect a service…), its Composio apps
   (Connect, Disconnect) and the Executor's apps; Sources holds the Executor
   CLI for the computer and each workspace's Composio sign-in and `gh` and
   `gws` sign-ins; Rules holds each workspace's Ask/Allow/Never rules.
@@ -10474,8 +10475,8 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   and Codex session, and every Antigravity, Grok Build and OpenCode chat
   (Native chats only for these three: their terminal versions can't take a
   tool server for one session), that starts or resumes while Connectors is
-  on gets its workspace's connector tools (Composio's and, once the Executor
-  CLI is signed in, Executor's), so you can just
+  on gets its workspace's connector tools (Composio's, its services' own
+  servers' and, once the Executor CLI is signed in, Executor's), so you can just
   ask an agent to read your mail or file a Linear issue. Apps connected
   later reach running sessions within seconds. Reads run at once. Before an
   agent sends, posts, creates, changes or deletes anything, Ghostex shows a
@@ -10512,6 +10513,31 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   or Use usual goes back). An Internal client only signs in accounts of its
   own Google organization, so a personal Gmail needs an External one. This is
   part of Connectors and also experimental.
+- Services' own MCP servers are a third way: Linear, Notion, Atlassian (Jira
+  and Confluence), Sentry, Supabase and Stripe, or any other remote MCP
+  server by its https:// address. Settings › Connectors › Services › Connect
+  a service… lists the services Ghostex knows, each with the way that works
+  best for it: a browser sign-in to the service's own server, signed in once
+  for every agent in the workspace; GitHub through the GitHub CLI sign-in
+  above; Figma, Vercel, Gmail, Google Calendar, Google Drive, Discord and
+  Telegram through Composio; and Custom MCP server for an address. Slack
+  shows two ways: connect Slack in each agent's own connectors (Claude's,
+  Codex's or Antigravity's) with your company's Slack, or connect it once
+  for every agent through Composio when your Slack admin approves
+  Composio's Slack app. Each connection can have a name, so two connections
+  to one service stay apart (Linear · acme and Linear · clients); the
+  workspace owns it, whatever account runs a chat there. The sign-in stays on
+  this computer, sealed like Composio's, and renews itself; when a service
+  stops accepting it, the connection shows Sign in again. Agents find the
+  servers' tools with `mcp_search_tools` and run one with `mcp_call_tool`;
+  tools the server marks as only reading run at once, anything else follows
+  the workspace's rules and cards. `ghostex connectors list` shows a
+  workspace's connections, `ghostex connectors add <service|url> [--name
+  <name>]` adds one and opens its sign-in, `ghostex connectors reconnect
+  <name>` signs it in again and `ghostex connectors remove <name>` removes
+  it. Adding one works only in Settings › Connectors in the Ghostex app on
+  this computer, or from a terminal outside Ghostex on a computer where the
+  app holds no owner key yet. The map shows each connection by its name.
 - Executor is the second way Connectors links apps, next to Composio, through
   the Executor CLI installed on this computer (Executor 2; Ghostex uses the
   one on your PATH or in `~/.executor` and never downloads its own copy).

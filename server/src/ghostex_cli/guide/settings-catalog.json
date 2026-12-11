@@ -16673,6 +16673,17 @@
       "agentWritable": false
     },
     {
+      "key": "connectorsConnectService",
+      "title": "Connect a service",
+      "subtitle": "Connect Linear, Notion, Atlassian, Sentry or any MCP server once for every agent in a workspace, each by its own sign-in and a name of your choosing, so two connections to one service stay apart. Slack, GitHub and apps without a server of their own show the way that works for them.",
+      "tab": "connectors",
+      "tabTitle": "Connectors",
+      "section": "services",
+      "sectionTitle": "Services",
+      "type": "ui",
+      "agentWritable": false
+    },
+    {
       "key": "composioApps",
       "title": "Composio apps",
       "subtitle": "Connect Discord, Gmail, Google Calendar, Slack, Notion, GitHub, Linear and more apps for a workspace's agents.",

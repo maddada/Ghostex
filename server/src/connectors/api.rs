@@ -28,7 +28,7 @@ pub(super) fn failed(message: String) -> DomainStateError {
 }
 
 /// gxserver's own origin on this computer, where Composio sends the browser back.
-fn redirect_base(state: &AppState) -> String {
+pub(super) fn redirect_base(state: &AppState) -> String {
     format!(
         "http://{}:{}",
         state.config.listeners.local.host, state.config.listeners.local.port
@@ -80,6 +80,7 @@ pub(crate) fn read_connectors(
                 "composio": composio.unwrap_or_else(|| composio_status(state, &workspace.id)),
                 "rules": super::agent::connector_rules(state, &workspace.id),
                 "cli": super::cli::status(&state.paths, &workspace.id),
+                "servers": super::servers::servers_status(&state.paths, &workspace.id),
             })
         })
         .collect::<Vec<_>>();
@@ -88,6 +89,7 @@ pub(crate) fn read_connectors(
         "secretsSealedWith": crate::vault::vault_backend(&state.paths),
         "workspaces": workspaces,
         "executor": super::executor::status(&state.paths),
+        "serverCatalog": super::servers::catalog_json(),
     }))
 }
 

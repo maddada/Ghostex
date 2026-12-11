@@ -30,6 +30,7 @@ mod computers;
 mod connectors;
 mod connectors_executor;
 mod connectors_mcp;
+mod connectors_servers;
 mod coordinator;
 mod debug;
 pub mod diagnostics;

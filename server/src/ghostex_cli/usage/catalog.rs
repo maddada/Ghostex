@@ -711,6 +711,10 @@ pub fn usage() -> String {
             "Which computer holds your connector sign-ins: your other computers send their agents' connector calls there, and sign-ins started on them finish there. auto (the default) uses the main computer picked in Settings > Sync, else this computer; without a value it shows the pick and whether that computer answers. Changing it is the user's, in Settings > Connectors (the CLI may change it only while the Ghostex app holds no owner key)",
         ),
         format_help_command(
+            "connectors list | add <service|url> [--name <name>] [--no-open] | reconnect <name> | remove <name>  (each takes --workspace name|id)",
+            "A workspace's connections to services' own MCP servers (linear, notion, atlassian, sentry, supabase, stripe, or any server's https:// address): add one and sign in once in your browser, sign it in again, or remove it; --name tells two connections to one service apart (Linear · acme). Agents in the workspace find their tools with mcp_search_tools and run them with mcp_call_tool. Adding one works only from Settings > Connectors or a terminal outside Ghostex",
+        ),
+        format_help_command(
             "connectors map  (takes --workspace name|id)",
             "The Connectors Hub map: per workspace, which services each agent account reaches and how (through the hub, as a Claude login's own claude.ai connector, or from the agent's own MCP settings), the ones reached two ways, and what each agent's own settings hold",
         ),

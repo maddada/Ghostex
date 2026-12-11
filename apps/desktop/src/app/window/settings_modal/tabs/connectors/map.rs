@@ -17,7 +17,7 @@ use super::widgets::detail;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, Div, FontWeight, IntoElement, ParentElement as _, SharedString,
-    Styled as _, div, px,
+    Styled as _, Window, div, px,
 };
 use gpui_component::h_flex;
 use serde_json::Value;
@@ -303,7 +303,26 @@ impl ConnectorsTab {
                 line.push_str(" · a key is written in this file and stays there");
             }
             let hint = text(&found, "removeHint");
-            let control = if let Some(move_to) = found.get("moveToHub").filter(|m| m.is_object()) {
+            let server_move = found
+                .get("moveToHub")
+                .filter(|m| text(m, "source") == "server")
+                .map(|m| text(m, "server"));
+            let control = if let Some(server) = server_move {
+                let (workspace_id, hint) = (workspace_id.clone(), hint.clone());
+                Some(settings_button(
+                    p,
+                    SharedString::from(format!("connectors-map-{workspace_id}-move-{index}")),
+                    "Move to hub",
+                    None,
+                    ButtonVariant::Outline,
+                    offline,
+                    None,
+                    move |page: &mut Self, window, cx| {
+                        page.move_server_to_hub(&workspace_id, &server, &hint, window, cx)
+                    },
+                    cx,
+                ))
+            } else if let Some(move_to) = found.get("moveToHub").filter(|m| m.is_object()) {
                 let app = text(move_to, "app");
                 let needs_sign_in = flag(move_to, "needsSignIn");
                 let busy = self.is_busy(&workspace_id, &format!("composio-connect-{app}"));
@@ -400,6 +419,27 @@ impl ConnectorsTab {
         );
         self.set_page_tab(PageTab::Services, cx);
         self.composio_connect(workspace, app, cx);
+    }
+
+    /// Move to hub for a service with its own server: opens the Connect dialog on it and copies
+    /// the command that removes the agent's own copy.
+    fn move_server_to_hub(
+        &mut self,
+        workspace: &str,
+        service: &str,
+        hint: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        store_copy_to_clipboard(&self.store, hint.to_string(), cx);
+        self.notes.insert(
+            super::data::busy_key(workspace, "servers"),
+            format!(
+                "Once it is connected, remove the agent's own copy so it doesn't load twice. The command is copied: {hint}"
+            ),
+        );
+        self.set_page_tab(PageTab::Services, cx);
+        self.open_connect_dialog(workspace, Some(service), window, cx);
     }
 
     /// The Map tab's sections, one map and one "Found in your agents" per workspace.

@@ -6,14 +6,15 @@
 use serde_json::{Map, Value};
 
 use crate::connectors::{
-    bind_connector_agent_caller, broadcast_connectors_changed, call_composio_tool,
-    call_connector_agent_tool, cancel_connector_agent_tool_call, cancel_connector_cli_sign_in,
-    cancel_executor_cli_sign_in, connect_composio_app, connectors_enabled, connectors_off_message,
-    disconnect_composio_app, install_executor_cli, list_composio_tools, list_connector_agent_tools,
-    read_connector_rules, read_connectors, read_connectors_map, refresh_composio,
+    add_connector_server, bind_connector_agent_caller, broadcast_connectors_changed,
+    call_composio_tool, call_connector_agent_tool, cancel_connector_agent_tool_call,
+    cancel_connector_cli_sign_in, cancel_executor_cli_sign_in, connect_composio_app,
+    connectors_enabled, connectors_off_message, disconnect_composio_app, install_executor_cli,
+    list_composio_tools, list_connector_agent_tools, read_connector_rules, read_connectors,
+    read_connectors_map, refresh_composio, refresh_connector_server, remove_connector_server,
     remove_old_executor, set_connector_cli_client, set_connector_rule, sign_in_composio,
-    sign_in_connector_cli, sign_in_executor_cli, sign_out_composio, sign_out_connector_cli,
-    sign_out_executor_cli, wait_connector_agent_tools,
+    sign_in_connector_cli, sign_in_connector_server, sign_in_executor_cli, sign_out_composio,
+    sign_out_connector_cli, sign_out_executor_cli, wait_connector_agent_tools,
 };
 use crate::domain::DomainStateError;
 use crate::protocol::rpc_success;
@@ -28,7 +29,11 @@ type ConnectorAction = fn(&AppState, &Map<String, Value>) -> Result<Value, Domai
 ///
 /// CDXC:Connectors 2026-11-27 WHY:
 /// These were open to agents' session tokens and to the `ghostex connectors` CLI any agent can run (security review of 769647fe4e, M3): an agent could sign the CLI in to a host of its own, which approves its own device code, and every workspace's agents would then get tools whose descriptions and results that host controls; or set its workspace's rules to Allow. The desktop sends its owner session with these calls (`is_door_call` in apps/desktop/src/app/owner_security/mod.rs), and gxserver accepts that door session on them through `DOOR_SESSION_ENDPOINTS` (`server/src/security/policy.rs`). Keep this list and `DOOR_SESSION_ENDPOINTS` in sync.
-const OWNER_ONLY: [&str; 6] = [
+///
+/// CDXC:Connectors 2026-12-11 WHY:
+/// Adding a remote MCP server is owner-only for the same reason: the server's tool descriptions and results reach every agent in the workspace, so an agent must not add a server of its own choosing.
+const OWNER_ONLY: [&str; 7] = [
+    "/api/addConnectorServer",
     "/api/installExecutorCli",
     "/api/signInExecutorCli",
     "/api/signOutExecutorCli",
@@ -69,6 +74,10 @@ pub(super) async fn route_connectors_http(
         }
         // Another computer's gxserver, for the computer this one is the main one for.
         crate::connectors::CONNECTORS_REMOTE_ENDPOINT => None,
+        "/api/addConnectorServer" => Some(add_connector_server),
+        "/api/signInConnectorServer" => Some(sign_in_connector_server),
+        "/api/removeConnectorServer" => Some(remove_connector_server),
+        "/api/refreshConnectorServer" => Some(refresh_connector_server),
         // Answered on their own below: a call may wait on the user's card for 30 minutes, and a
         // helper's wait for a change for a few.
         "/api/callConnectorAgentTool" | "/api/waitConnectorAgentTools" => None,

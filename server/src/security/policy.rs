@@ -94,14 +94,15 @@ pub const DOOR_SESSION_ENDPOINTS: &[&str] = &[
     "/api/signComputerConnectBack",
     // The owner's same-click Approve of a server link's way back (remote_access/server_link_back.rs).
     crate::remote_access::server_link_back::APPROVE_SERVER_LINK_BACK_ENDPOINT,
-    // Settings > Connectors: Executor CLI install/sign-in/sign-out/cleanup and connector rules
-    // (`OWNER_ONLY` in server/src/server/route_http/connectors.rs).
+    // Settings > Connectors: Executor CLI install/sign-in/sign-out/cleanup, connector rules and
+    // adding a remote MCP server (`OWNER_ONLY` in server/src/server/route_http/connectors.rs).
     "/api/installExecutorCli",
     "/api/signInExecutorCli",
     "/api/signOutExecutorCli",
     "/api/removeOldExecutor",
     "/api/setConnectorRule",
     "/api/setConnectorsMainComputer",
+    "/api/addConnectorServer",
     super::APPROVALS_LIST_ENDPOINT,
     super::APPROVALS_READ_ENDPOINT,
     super::APPROVALS_APPROVE_ENDPOINT,

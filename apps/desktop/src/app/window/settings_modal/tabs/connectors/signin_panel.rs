@@ -1,7 +1,7 @@
 //! The panel a browser sign-in leaves on the page until it is finished: what to do, the one-time
 //! code in large type with Copy (Ghostex copies it before it opens the page), and buttons to open
 //! the page again or copy its link. Every sign-in and connect on the page uses it: Composio, its
-//! apps, the Executor CLI and the gh and gws sign-ins.
+//! apps, services' own servers, the Executor CLI and the gh and gws sign-ins.
 //!
 //! CDXC:Connectors 2026-10-17 DECISION:
 //! User, on the first gh sign-in: "the ux for this is VERY bad", "we need to make the button that opens copy the code", "this tiny text is NOT GOOD", and "this ux needs to improve for all of them that have the same issue please, not just gh cli". Sign in copies the code before it opens the page, and every browser sign-in shows this panel in normal-size text, the code large, until the page sees it finished or the user closes it.
@@ -25,6 +25,8 @@ pub(super) enum DoneWhen {
     /// The computer's Executor CLI is signed in (`executor` in the read, not a workspace's).
     ExecutorCli,
     Cli(String),
+    /// A remote MCP server connection (its id) is signed in.
+    Server(String),
 }
 
 /// A browser sign-in waiting to be finished.
@@ -52,6 +54,12 @@ impl PendingSignIn {
                 .is_some_and(|composio| flag(composio, "signedIn")),
             DoneWhen::ComposioApp(slug) => app_done("composio", slug, "connected"),
             DoneWhen::ExecutorCli => false,
+            DoneWhen::Server(id) => workspace
+                .get("servers")
+                .map(|servers| data::list(servers, "connections"))
+                .unwrap_or_default()
+                .iter()
+                .any(|connection| text(connection, "id") == *id && flag(connection, "signedIn")),
             DoneWhen::Cli(tool) => workspace
                 .get("cli")
                 .and_then(|cli| cli.get(tool))

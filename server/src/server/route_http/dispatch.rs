@@ -193,6 +193,14 @@ async fn route_http_unboxed(
         let query = parts.uri.query().map(str::to_string);
         return crate::connectors::serve_oauth_redirect(state.clone(), query).await;
     }
+    // The same for a remote MCP server's sign-in (crate::connectors servers/oauth_route.rs).
+    if method == Method::GET
+        && path == crate::connectors::SERVERS_OAUTH_REDIRECT_PATH
+        && crate::connectors::connectors_enabled(&state.paths)
+    {
+        let query = parts.uri.query().map(str::to_string);
+        return crate::connectors::serve_server_oauth_redirect(state.clone(), query).await;
+    }
 
     // The GBot API (server/src/gbots/api/): opened only by a GBot's own key, which this handler
     // checks itself, so the key never passes the token gate below as any other caller.

@@ -273,6 +273,91 @@ impl ConnectorsTab {
         );
     }
 
+    // ---- Remote MCP servers --------------------------------------------------------------------
+
+    /// Opens a server connection's sign-in page and waits for it on the page.
+    fn server_signing_in(&mut self, workspace: &str, result: &Value, cx: &mut Context<Self>) {
+        let connection = result.get("connection").cloned().unwrap_or(Value::Null);
+        let name = data::text(&connection, "name");
+        match result.get("signInUrl").and_then(Value::as_str) {
+            Some(url) => {
+                self.clear_note(workspace, "servers");
+                self.begin_sign_in(
+                    workspace,
+                    "servers",
+                    PendingSignIn {
+                        title: format!("Finish signing in to {name}"),
+                        url: url.to_string(),
+                        code: None,
+                        done_when: DoneWhen::Server(data::text(&connection, "id")),
+                    },
+                    cx,
+                );
+            }
+            None => self.note(
+                workspace,
+                "servers",
+                format!("{name} is connected. Agents in this workspace can use it now."),
+            ),
+        }
+    }
+
+    /// Adds a service's own server (`target`: a service id or an address) under `name`.
+    pub(super) fn server_add(
+        &mut self,
+        workspace: &str,
+        target: &str,
+        name: &str,
+        cx: &mut Context<Self>,
+    ) {
+        self.act(
+            workspace,
+            "server-add",
+            "/api/addConnectorServer",
+            json!({ "server": target, "name": name }),
+            COMPOSIO_TIMEOUT,
+            "Couldn't connect the service",
+            |page, workspace, result, cx| page.server_signing_in(workspace, &result, cx),
+            cx,
+        );
+    }
+
+    pub(super) fn server_sign_in(
+        &mut self,
+        workspace: &str,
+        connection: &str,
+        cx: &mut Context<Self>,
+    ) {
+        self.act(
+            workspace,
+            &format!("server-sign-in-{connection}"),
+            "/api/signInConnectorServer",
+            json!({ "connection": connection }),
+            COMPOSIO_TIMEOUT,
+            "Couldn't start the sign-in",
+            |page, workspace, result, cx| page.server_signing_in(workspace, &result, cx),
+            cx,
+        );
+    }
+
+    pub(super) fn server_remove(
+        &mut self,
+        workspace: &str,
+        connection: &str,
+        cx: &mut Context<Self>,
+    ) {
+        self.act(
+            workspace,
+            &format!("server-remove-{connection}"),
+            "/api/removeConnectorServer",
+            json!({ "connection": connection }),
+            READ_TIMEOUT,
+            "Couldn't remove the connection",
+            |page, workspace, _, _| page.clear_note(workspace, "servers"),
+            cx,
+        );
+    }
+
     // ---- Executor CLI --------------------------------------------------------------------------
 
     pub(super) fn executor_install(&mut self, cx: &mut Context<Self>) {

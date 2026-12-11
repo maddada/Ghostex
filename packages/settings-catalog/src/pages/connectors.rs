@@ -42,6 +42,11 @@ pub(crate) fn services() -> Section {
         "Services",
         vec![
             row(
+                "connectorsConnectService",
+                "Connect a service",
+                "Connect Linear, Notion, Atlassian, Sentry or any MCP server once for every agent in a workspace, each by its own sign-in and a name of your choosing, so two connections to one service stay apart. Slack, GitHub and apps without a server of their own show the way that works for them.",
+            ),
+            row(
                 "composioApps",
                 "Composio apps",
                 "Connect Discord, Gmail, Google Calendar, Slack, Notion, GitHub, Linear and more apps for a workspace's agents.",

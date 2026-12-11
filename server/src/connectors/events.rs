@@ -1,6 +1,6 @@
 //! `connectorsChanged`: tells clients a workspace's connectors changed (signed in or out, apps
-//! connected, tools listed, the Executor CLI installed or signed in or out), so Settings refetches
-//! `/api/readConnectors`.
+//! connected, tools listed, the Executor CLI installed or signed in or out, a server connection
+//! added, signed in or removed), so Settings refetches `/api/readConnectors`.
 
 use std::sync::{Arc, Weak};
 
@@ -21,7 +21,7 @@ pub(crate) fn broadcast_connectors_changed(state: &AppState, workspace: &str) {
     }));
 }
 
-/// Wires the Composio, CLI and Executor change listeners to the event and stops the Executor CLI's
+/// Wires the Composio, CLI, server and Executor change listeners to the event and stops the Executor CLI's
 /// MCP relay when gxserver shuts down, for this gxserver's lifetime.
 pub(crate) fn start_connectors(state: Arc<AppState>) {
     let mut shutdown = state.shutdown_tx.subscribe();
@@ -33,6 +33,7 @@ pub(crate) fn start_connectors(state: Arc<AppState>) {
     });
     super::composio::set_changed_listener(listener.clone());
     super::cli::set_changed_listener(listener.clone());
+    super::servers::set_changed_listener(listener.clone());
     super::executor::set_changed_listener(listener);
     super::remember_connectors_state(&state);
     super::start_main_computer_watch(state.clone());

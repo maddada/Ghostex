@@ -42,15 +42,19 @@ fn escape(text: &str) -> String {
 }
 
 fn page(error: Option<&str>) -> String {
-    let title = if error.is_some() {
-        "Couldn't connect Composio"
-    } else {
-        "Composio is connected"
-    };
-    let body = match error {
-        Some(error) => escape(error),
-        None => "Composio is connected. You can close this tab and go back to Ghostex.".to_string(),
-    };
+    match error {
+        Some(error) => result_page("Couldn't connect Composio", error),
+        None => result_page(
+            "Composio is connected",
+            "Composio is connected. You can close this tab and go back to Ghostex.",
+        ),
+    }
+}
+
+/// The small page a browser sign-in ends on: `title` and one line of `body` (escaped here).
+pub(in crate::connectors) fn result_page(title: &str, body: &str) -> String {
+    let title = escape(title);
+    let body = escape(body);
     format!(
         r##"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{title} · Ghostex</title>
@@ -68,7 +72,7 @@ fn page(error: Option<&str>) -> String {
     )
 }
 
-fn html_response(status: StatusCode, html: String) -> RoutedResponse {
+pub(in crate::connectors) fn html_response(status: StatusCode, html: String) -> RoutedResponse {
     let mut response = Response::new(Body::from(html));
     *response.status_mut() = status;
     response.headers_mut().insert(

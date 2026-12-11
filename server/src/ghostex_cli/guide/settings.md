@@ -1097,6 +1097,7 @@ How to use this file:
 - **Found in your agents** `connectorsFoundInAgents` (Settings UI row without a settings key; use `ghostex settings open`): The MCP servers in Claude's, Codex's, OpenCode's, Antigravity's and Grok Build's own settings, with Move to hub to connect the service once for every agent.
 ### Services
 
+- **Connect a service** `connectorsConnectService` (Settings UI row without a settings key; use `ghostex settings open`): Connect Linear, Notion, Atlassian, Sentry or any MCP server once for every agent in a workspace, each by its own sign-in and a name of your choosing, so two connections to one service stay apart. Slack, GitHub and apps without a server of their own show the way that works for them.
 - **Composio apps** `composioApps` (Settings UI row without a settings key; use `ghostex settings open`): Connect Discord, Gmail, Google Calendar, Slack, Notion, GitHub, Linear and more apps for a workspace's agents.
 - **Executor apps** `executorApps` (Settings UI row without a settings key; use `ghostex settings open`): The apps the Executor CLI reaches; add apps and their accounts in Executor itself.
 ### Composio

@@ -31,7 +31,8 @@ pub(super) fn require_connectors() -> CliResult<()> {
     Err(CliError::Other(connectors_off_message()))
 }
 
-/// `ghostex connectors [status] | sign-in [--no-open] | sign-out | refresh | connect <app>
+/// `ghostex connectors [status] | list | add <service|url> [--name <name>] [--no-open] |
+/// reconnect <name> | remove <name> | sign-in [--no-open] | sign-out | refresh | connect <app>
 /// [--no-open] | disconnect <app> | tools | call <tool> [--args <json>] | rules | rule <tool|all> <ask|allow|never|default>
 /// | executor …`, each with `[--workspace name|id]`, and the hidden `mcp` that agent sessions
 /// start.
@@ -50,7 +51,7 @@ pub(super) fn connectors_command(args: &[String]) -> CliResult<()> {
     }
     let open = !flags.contains("no-open");
     match subcommand {
-        "status" | "list" | "ls" => {
+        "status" => {
             // Asks Composio which apps are connected first, so one disconnected on its dashboard
             // reads as disconnected without a refresh.
             params.insert("recheckApps".to_string(), json!("wait"));
@@ -182,11 +183,15 @@ pub(super) fn connectors_command(args: &[String]) -> CliResult<()> {
                 Ok(())
             }
         },
+        "list" | "ls" => super::connectors_servers::list(params, flags),
+        "add" => super::connectors_servers::add(rest, params, flags, open, open_in_browser),
+        "reconnect" => super::connectors_servers::reconnect(rest, params, flags, open, open_in_browser),
+        "remove" | "rm" => super::connectors_servers::remove(rest, params, flags),
         "gh" | "gws" => cli_command(subcommand, rest, params, flags, open),
         "executor" => super::connectors_executor::executor_command(rest, params, flags, open_in_browser),
         "mcp" => super::connectors_mcp::run(),
         other => Err(CliError::Other(format!(
-            "Unknown connectors command \"{other}\". Use status, map, main, sign-in, sign-out, refresh, connect, disconnect, tools, call, rules, rule, gh, gws or executor."
+            "Unknown connectors command \"{other}\". Use status, list, map, main, add, reconnect, remove, sign-in, sign-out, refresh, connect, disconnect, tools, call, rules, rule, gh, gws or executor."
         ))),
     }
 }

@@ -230,6 +230,7 @@ fn ensure_discovery(
         return Ok(discovery.clone());
     }
     let discovery = oauth::discover(
+        "Composio",
         MCP_URL,
         challenge.and_then(|challenge| challenge.resource_metadata_url.as_deref()),
     )?;
@@ -259,8 +260,14 @@ fn renew(
         Ok(discovery) => discovery,
         Err(error) => return Ok(Renewal::Unavailable(error)),
     };
-    let resource = oauth::select_resource(MCP_URL, &discovery)?;
-    match oauth::refresh_tokens(&discovery, &client, &refresh_token, resource.as_deref()) {
+    let resource = oauth::select_resource("Composio", MCP_URL, &discovery)?;
+    match oauth::refresh_tokens(
+        "Composio",
+        &discovery,
+        &client,
+        &refresh_token,
+        resource.as_deref(),
+    ) {
         Ok(tokens) => {
             stored.tokens = Some(tokens);
             save(paths, workspace, stored)?;
@@ -291,7 +298,7 @@ fn start_authorization(
 ) -> Result<String, String> {
     let discovery = ensure_discovery(paths, workspace, stored, Some(challenge))?;
     let scope = oauth::resolve_scope(challenge.scope.as_deref(), &discovery);
-    let resource = oauth::select_resource(MCP_URL, &discovery)?;
+    let resource = oauth::select_resource("Composio", MCP_URL, &discovery)?;
     let client = match &stored.client {
         Some(client)
             if client.redirect_uris.is_empty()
@@ -300,13 +307,20 @@ fn start_authorization(
             client.clone()
         }
         _ => {
-            let client = oauth::register_client(&discovery, redirect_uri, scope.as_deref())?;
+            let client = oauth::register_client(
+                "Composio",
+                &discovery,
+                redirect_uri,
+                scope.as_deref(),
+                false,
+            )?;
             stored.client = Some(client.clone());
             client
         }
     };
     let state = oauth::random_token();
     let (url, verifier) = oauth::authorization_url(
+        "Composio",
         &discovery,
         &client,
         redirect_uri,
@@ -422,8 +436,9 @@ pub(super) fn finish(
             return Err(STALE_LINK.to_string());
         }
         let discovery = ensure_discovery(paths, workspace, &mut stored, None)?;
-        let resource = oauth::select_resource(MCP_URL, &discovery)?;
+        let resource = oauth::select_resource("Composio", MCP_URL, &discovery)?;
         let tokens = oauth::exchange_code(
+            "Composio",
             &discovery,
             &client,
             code,

@@ -8,11 +8,11 @@
 mod account;
 mod connections;
 mod disconnect;
-mod http;
+pub(super) mod http;
 pub(super) mod mcp_client;
 mod names;
-mod oauth;
-mod oauth_route;
+pub(super) mod oauth;
+pub(super) mod oauth_route;
 mod read_rule;
 mod signin;
 mod tools;

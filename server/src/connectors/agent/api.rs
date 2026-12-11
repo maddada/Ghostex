@@ -37,8 +37,10 @@ fn workspace_tools(state: &AppState, workspace: &str) -> Vec<Value> {
     if let Some(tools) = cached {
         return tools;
     }
-    // This computer's own connectors, or the main computer's (connectors/main_computer/).
-    let tools = super::super::main_computer::workspace_tools(state, workspace);
+    // This computer's own connectors, or the main computer's (connectors/main_computer/), and
+    // this computer's own connections to services' MCP servers (connectors/servers/).
+    let mut tools = super::super::main_computer::workspace_tools(state, workspace);
+    tools.extend(super::super::servers::hub_tools(&state.paths, workspace));
     TOOLS
         .lock()
         .unwrap_or_else(PoisonError::into_inner)

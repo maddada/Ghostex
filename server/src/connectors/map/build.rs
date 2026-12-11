@@ -179,12 +179,32 @@ fn hub_services(
             }
         }
     }
+    // Each remote MCP server connection is a source of its own, by its name ("Slack · acme"), so
+    // two connections to one service show as two.
+    let connections = super::super::servers::connections_of(&state.paths, workspace);
+    for connection in &connections {
+        if connection.ready() {
+            add(
+                &connection.service,
+                &connection.service_name,
+                &connection.display_name(),
+                false,
+            );
+        }
+    }
     let cli = super::super::cli::status(&state.paths, workspace);
     if cli.pointer("/gh/signedIn").and_then(Value::as_bool) == Some(true) {
         add("github", "GitHub", "gh", true);
     }
     if cli.pointer("/gws/signedIn").and_then(Value::as_bool) == Some(true) {
         add("googleworkspace", "Google Workspace", "gws", true);
+    }
+    // A custom server's service goes by its host ("mcp.example.com"), which `service_name`
+    // can't spell from the key.
+    for connection in connections.iter().filter(|connection| connection.custom()) {
+        if let Some(entry) = hub.get_mut(&service_key(&connection.service)) {
+            entry.name = connection.service_name.clone();
+        }
     }
     hub
 }
@@ -281,13 +301,17 @@ fn workspace_map(
                 "secretsInline": server.secrets_inline,
                 "inHub": in_hub,
                 "twoWays": in_hub && column.gets_hub(),
-                // Move to hub: connect the service in the workspace's Composio, then remove the
-                // agent's own copy with `removeHint` (Ghostex never edits an agent's files).
-                "moveToHub": can_move.then(|| json!({
-                    "source": "composio",
-                    "app": composio_app(&server.service),
-                    "needsSignIn": !composio_signed_in,
-                })),
+                // Move to hub: connect the service on the hub (its own server where it has one
+                // the hub can sign in to, else Composio), then remove the agent's own copy with
+                // `removeHint` (Ghostex never edits an agent's files).
+                "moveToHub": can_move.then(|| match super::super::servers::own_server_service(&server.service) {
+                    Some(service) => json!({ "source": "server", "server": service, "needsSignIn": false }),
+                    None => json!({
+                        "source": "composio",
+                        "app": composio_app(&server.service),
+                        "needsSignIn": !composio_signed_in,
+                    }),
+                }),
                 "removeHint": remove_hint(settings, &server.name, column.config_dir.as_deref()),
             }));
         }

@@ -1,6 +1,7 @@
 //! The Connectors Hub page (experimental): what the `ghostex connectors` CLI does with buttons, in
 //! four tabs (page_tabs.rs). Map: which services each agent account reaches and how (map.rs).
-//! Services: each workspace's Composio apps and the Executor's apps. Sources: the computer's
+//! Services: each workspace's connections to services' own servers (and the Connect dialog), its
+//! Composio apps and the Executor's apps. Sources: the computer's
 //! Executor CLI (install it, sign it in or out, or use This computer), each workspace's Composio
 //! sign-in and its own gh and gws sign-ins. Rules: Ask, Allow or Never for calls that change
 //! something. It reads `/api/readConnectors` and `/api/readConnectorsMap` when it opens, on every
@@ -11,12 +12,14 @@ mod actions;
 mod cli;
 mod cli_start;
 mod composio;
+mod connect_dialog;
 mod data;
 mod executor;
 mod main_computer;
 mod map;
 mod page_tabs;
 mod rules;
+mod servers;
 mod signin_panel;
 mod widgets;
 
@@ -72,6 +75,8 @@ pub(crate) struct ConnectorsTab {
     was_active: bool,
     /// The next read while the Executor CLI installs.
     pending_reread: Option<gpui::Task<()>>,
+    /// The Connect dialog, while open (connect_dialog.rs).
+    connect: Option<connect_dialog::ConnectDialog>,
 }
 
 impl SettingsPage for ConnectorsTab {
@@ -127,6 +132,7 @@ impl ConnectorsTab {
             map_error: None,
             was_active: true,
             pending_reread: None,
+            connect: None,
         }
     }
 
@@ -163,7 +169,13 @@ impl Render for ConnectorsTab {
                 &matching,
                 move |tab, _window, cx| store.update(cx, |store, cx| store.set_active_tab(tab, cx)),
             )));
-            return settings_page(&self.store, SettingsTabId::Connectors, &p, blocks, cx);
+            return div().size_full().child(settings_page(
+                &self.store,
+                SettingsTabId::Connectors,
+                &p,
+                blocks,
+                cx,
+            ));
         }
         let intro = static_note(
             &p,
@@ -247,6 +259,11 @@ impl Render for ConnectorsTab {
             for workspace in &workspaces {
                 let id = data::text(workspace, "workspaceId");
                 if let Some(section) =
+                    self.servers_section(&p, workspace, title_of(workspace, "Connections"), cx)
+                {
+                    blocks.push(PageBlock::section(format!("{id}-servers"), section));
+                }
+                if let Some(section) =
                     self.composio_apps_section(&p, workspace, title_of(workspace, "Services"), cx)
                 {
                     blocks.push(PageBlock::section(format!("{id}-services"), section));
@@ -306,6 +323,16 @@ impl Render for ConnectorsTab {
                 block.element = greyed_out(element);
             }
         }
-        settings_page(&self.store, SettingsTabId::Connectors, &p, blocks, cx)
+        let dialog = self.render_connect_dialog(&p, window, cx);
+        div()
+            .size_full()
+            .child(settings_page(
+                &self.store,
+                SettingsTabId::Connectors,
+                &p,
+                blocks,
+                cx,
+            ))
+            .children(dialog)
     }
 }
