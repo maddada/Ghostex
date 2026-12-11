@@ -237,12 +237,7 @@ pub(crate) fn modal_legacy_text_input(
         .items_center()
         .rounded(px(MODAL_RADIUS_CONTROL))
         .border_1()
-        .border_color(hsla(if focused { lp.focus_border } else { lp.border }))
-        .when(focused, |this| {
-            this.shadow(crate::app::window::native_modal_kit::ui_focus_ring(
-                lp.focus_border,
-            ))
-        })
+        .border_color(hsla(if focused { lp.muted } else { lp.border }))
         .bg(hsla(css_fade(lp.raised, 0.82)))
         .when(disabled, |this| this.opacity(0.5))
         .child(

@@ -267,16 +267,7 @@ fn settings_select_shared<V: SettingsPage>(
         .gap(px(6.0))
         .rounded(px(MODAL_RADIUS_CONTROL))
         .border_1()
-        .border_color(hsla(if focused || open {
-            p.focus_border
-        } else {
-            p.hairline
-        }))
-        .when(focused, |this| {
-            this.shadow(crate::app::window::native_modal_kit::ui_focus_ring(
-                p.focus_border,
-            ))
-        })
+        .border_color(hsla(if focused || open { p.muted } else { p.hairline }))
         .bg(hsla(p.raised))
         .text_size(px(14.0))
         .line_height(px(20.0))

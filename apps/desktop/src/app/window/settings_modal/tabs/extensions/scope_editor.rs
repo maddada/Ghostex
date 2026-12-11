@@ -673,7 +673,6 @@ impl ExtensionsTab {
             )
             .child(settings_icon(icon::CHEVRON_DOWN, 14.0, p.muted).flex_shrink_0());
         let hover_border = p.foreground_alpha(0.22);
-        let ring = p.ring;
         let field = h_flex()
             .on_children_prepainted(move |bounds, _window, _cx| {
                 // The popover anchors to the trigger, the field's last child.
@@ -693,16 +692,13 @@ impl ExtensionsTab {
             .items_center()
             .rounded(px(MODAL_RADIUS_CONTROL))
             .border_1()
-            .border_color(hsla(if open { ring } else { p.hairline }))
+            .border_color(hsla(if open { p.muted } else { p.hairline }))
             // Under glass the field is the page's input wash, never the theme chrome (near-black).
             .bg(hsla(if p.glass {
                 p.input_background()
             } else {
                 p.surface
             }))
-            .when(open, |this| {
-                this.shadow(crate::app::window::native_modal_kit::ui_focus_ring(ring))
-            })
             .when(!open, |this| {
                 this.hover(move |this| this.border_color(hsla(hover_border)))
             })

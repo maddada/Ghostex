@@ -174,7 +174,7 @@ pub(crate) fn modal_select_trigger<V: 'static>(
         .justify_between()
         .rounded(px(MODAL_RADIUS_CONTROL))
         .border_1()
-        .border_color(hsla(if open { p.focus_border } else { p.hairline }))
+        .border_color(hsla(if open { p.muted } else { p.hairline }))
         .bg(hsla(p.raised))
         .text_size(px(14.0))
         .line_height(px(20.0))
@@ -520,13 +520,12 @@ pub(crate) struct ModalSearchableSelectRow {
 
 /// The filter field at the top of a searchable dropdown (the React `InputGroup` of
 /// `searchable-dropdown.css`): 32px, 6px radius, the `--input` border over a `bg-input/30` fill
-/// composited on `surface`, and while `focused` the `--ring` border with its 3px 20% halo. The
+/// composited on `surface`, and while `focused` the neutral `--ring` border alone (CDXC:DesignSystem 2026-12-11 on `ui_focus_ring`). The
 /// caller adds the text (an `Input`, or text it paints itself) and the trailing search icon or
 /// clear button. Every searchable dropdown's filter is drawn by this one helper.
 pub(crate) fn modal_filter_field(light: bool, surface: gpui::Rgba, focused: bool) -> gpui::Div {
     // `--input` and `bg-input/30` (theme.css, modals-light.css (deleted 2026-11-06)). The fill is
-    // composited over the popup surface because gpui paints the focus-ring
-    // shadow behind the element, where a translucent fill would let it through.
+    // composited over the popup surface.
     let (input_border, input_background) = if light {
         (
             modal_rgba(0x000000, 0.16),
@@ -551,9 +550,6 @@ pub(crate) fn modal_filter_field(light: bool, surface: gpui::Rgba, focused: bool
         .border_1()
         .border_color(hsla(if focused { ring } else { input_border }))
         .bg(hsla(input_background))
-        .when(focused, |this| {
-            this.shadow(crate::app::window::native_modal_kit::ui_focus_ring(ring))
-        })
 }
 
 /// A filter field whose keystrokes come from its menu (the menu lives in a frosted window that

@@ -24,8 +24,9 @@ pub(crate) const UI_RADIUS_CHAT: f32 = 18.0;
 /// User picked every group but "Spacing and row heights" on the "UI consistency, what's left" page
 /// ("Do all of it"): menus, header buttons, tabs, the sidebar, Quick Access, the Board and dialog
 /// buttons hover with this one wash; tooltips, popovers, Board lanes and the less-seen screens move
-/// to the 6 and 10 px corners; dialogs use the three text sizes below; every field and focusable
-/// button shows `ui_focus_ring`. Row heights and spacing stay as they are.
+/// to the 6 and 10 px corners; dialogs use the three text sizes below; every focusable button
+/// shows `ui_focus_ring` (fields no longer do: the 2026-12-11 decision on [`ui_focus_ring`]). Row
+/// heights and spacing stay as they are.
 pub(crate) const UI_HOVER_WASH_ALPHA: f32 = 0.04;
 /// A dialog's title.
 pub(crate) const UI_TEXT_TITLE: f32 = 15.0;
@@ -44,8 +45,11 @@ pub(crate) fn ui_hover_wash(foreground: Rgba) -> Rgba {
     super::rgba_of(foreground, UI_HOVER_WASH_ALPHA)
 }
 
-/// The focus ring drawn around a focused field or row: 3 px of the ring colour at 20%, outside
+/// The focus ring drawn around a focused button or row: 3 px of the ring colour at 20%, outside
 /// the element. Pair it with a border in the ring colour.
+///
+/// CDXC:DesignSystem 2026-12-11 DECISION:
+/// User, on the Send Bug / Feedback pop-up's focused GitHub username field: "I don't want this blueish glow at all. make all of them have similar effect [to the] search bar in settings pls instead". Text fields, text areas and the field-shaped controls (selects, number fields, filter boxes) in every modal, dialog, Settings page and the Board never wear this ring: focused, they show only their 1px border in the palette's muted text colour, the Settings search box's look (CDXC:DesignSystem 2026-12-09 on `render_search` in settings_modal/shell.rs), with no glow, no tint and no theme Focus ring colour. Supersedes the 2026-12-09 rule that every field shows this ring; buttons and rows keep it.
 pub(crate) fn ui_focus_ring(ring: Rgba) -> Vec<BoxShadow> {
     vec![BoxShadow {
         color: super::rgba_of(ring, UI_FOCUS_RING_ALPHA).into(),

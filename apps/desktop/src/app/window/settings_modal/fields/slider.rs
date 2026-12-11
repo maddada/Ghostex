@@ -417,12 +417,7 @@ pub(crate) fn settings_number_input(
         .items_center()
         .rounded(px(MODAL_RADIUS_CONTROL))
         .border_1()
-        .border_color(hsla(if focused { p.focus_border } else { p.hairline }))
-        .shadow(if focused {
-            crate::app::window::native_modal_kit::ui_focus_ring(p.focus_border)
-        } else {
-            Vec::new()
-        })
+        .border_color(hsla(if focused { p.muted } else { p.hairline }))
         .bg(hsla(p.input_background()))
         .child(
             div().flex_1().min_w_0().child(

@@ -107,16 +107,7 @@ pub(crate) fn modal_text_area_skinned(
         .py(px(12.0))
         .rounded(px(MODAL_RADIUS_CONTROL))
         .border_1()
-        .border_color(hsla(if focused {
-            skin.focus_border
-        } else {
-            skin.border
-        }))
-        .when(focused, |this| {
-            this.shadow(crate::app::window::native_modal_kit::ui_focus_ring(
-                skin.focus_border,
-            ))
-        })
+        .border_color(hsla(if focused { p.muted } else { skin.border }))
         .bg(hsla(skin.background))
         .when(disabled, |this| this.opacity(0.5))
         .child(
@@ -141,7 +132,7 @@ pub(crate) fn modal_text_area_skinned(
 }
 
 /// [`modal_text_input`] with a [`ModalFieldSkin`] and a caller-chosen side padding (the shadcn
-/// `Input` is `px-2.5`), 32px tall, its border turning `focus_border` while focused.
+/// `Input` is `px-2.5`), 32px tall, its border turning the muted text colour while focused.
 pub(crate) fn modal_text_input_skinned(
     p: &ModalPalette,
     state: &gpui::Entity<InputState>,
@@ -160,16 +151,7 @@ pub(crate) fn modal_text_input_skinned(
         .items_center()
         .rounded(px(MODAL_RADIUS_CONTROL))
         .border_1()
-        .border_color(hsla(if focused {
-            skin.focus_border
-        } else {
-            skin.border
-        }))
-        .when(focused, |this| {
-            this.shadow(crate::app::window::native_modal_kit::ui_focus_ring(
-                skin.focus_border,
-            ))
-        })
+        .border_color(hsla(if focused { p.muted } else { skin.border }))
         .bg(hsla(skin.background))
         .child(
             div().flex_1().min_w_0().child(

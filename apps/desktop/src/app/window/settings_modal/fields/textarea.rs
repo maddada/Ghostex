@@ -103,12 +103,7 @@ pub(crate) fn settings_textarea(
         .py(px(12.0))
         .rounded(px(MODAL_RADIUS_CONTROL))
         .border_1()
-        .border_color(hsla(if focused { p.focus_border } else { p.hairline }))
-        .when(focused, |this| {
-            this.shadow(crate::app::window::native_modal_kit::ui_focus_ring(
-                p.focus_border,
-            ))
-        })
+        .border_color(hsla(if focused { p.muted } else { p.hairline }))
         .bg(hsla(p.input_background()))
         .when(disabled, |this| this.opacity(0.5))
         .when(monospace, |this| this.font_family(MODAL_MONO_FONT))

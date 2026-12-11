@@ -278,12 +278,7 @@ pub(crate) fn command_icon_dropdown<V: 'static>(
         .items_center()
         .justify_between()
         .border_1()
-        .border_color(hsla(if focused { p.focus_border } else { p.hairline }))
-        .when(focused, |this| {
-            this.shadow(crate::app::window::native_modal_kit::ui_focus_ring(
-                p.focus_border,
-            ))
-        })
+        .border_color(hsla(if focused { p.muted } else { p.hairline }))
         .bg(hsla(css_fade(card_active, 0.92)))
         .text_size(px(14.0))
         .line_height(px(14.0))

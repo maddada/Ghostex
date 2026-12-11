@@ -668,7 +668,7 @@ pub(crate) fn select_menu_opens_upward(
 }
 
 /// The shadcn input skin the modals use: raised background, hairline border
-/// (white or #525252 when focused), 8px radius, 32px tall, 14px text. Wraps a
+/// (the muted text colour when focused, no ring: CDXC:DesignSystem 2026-12-11 on `ui_focus_ring`), 8px radius, 32px tall, 14px text. Wraps a
 /// gpui-component `Input`, whose window root must be a gpui-component `Root`.
 pub(crate) fn modal_text_input(
     p: &ModalPalette,
@@ -687,12 +687,7 @@ pub(crate) fn modal_text_input(
         .items_center()
         .rounded(px(MODAL_RADIUS_CONTROL))
         .border_1()
-        .border_color(hsla(if focused { p.focus_border } else { p.hairline }))
-        .when(focused, |this| {
-            this.shadow(crate::app::window::native_modal_kit::ui_focus_ring(
-                p.focus_border,
-            ))
-        })
+        .border_color(hsla(if focused { p.muted } else { p.hairline }))
         .bg(hsla(p.raised))
         .when(disabled, |this| this.opacity(0.5))
         .child(
@@ -754,12 +749,7 @@ pub(crate) fn modal_text_area_with_paste(
         .py(px(12.0))
         .rounded(px(MODAL_RADIUS_CONTROL))
         .border_1()
-        .border_color(hsla(if focused { p.focus_border } else { p.hairline }))
-        .when(focused, |this| {
-            this.shadow(crate::app::window::native_modal_kit::ui_focus_ring(
-                p.focus_border,
-            ))
-        })
+        .border_color(hsla(if focused { p.muted } else { p.hairline }))
         .bg(hsla(p.raised))
         .when(disabled, |this| this.opacity(0.5))
         .child(
