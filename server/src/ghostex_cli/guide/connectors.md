@@ -1,0 +1,120 @@
+# Connecting your apps
+
+Connectors let your agents read and act in the apps you use (Slack, Gmail,
+GitHub, Linear and more). Ghostex is the hub: a service connected in Settings ›
+Connectors reaches every agent in that workspace (Claude and Codex chats and
+terminals, and Antigravity, Grok Build and OpenCode in Native chats). Each
+workspace has its own connections, so work apps stay in Work. Connectors is
+experimental: it is on when Settings › Extensions › Experimental › Connectors
+is on (`ghostex settings set connectorsHidden false`; ask the user first).
+
+An agent can set a connection up for you, but the sign-in itself is always
+yours: it happens on the service's own page in your browser. No agent ever
+asks for your password or types it.
+
+## The ways to connect
+
+- **The service's own server** (Linear, Notion, Atlassian, Sentry, Supabase,
+  Stripe): one browser sign-in on this computer, every agent in the workspace
+  gets it. The sign-in stays sealed on this computer and calls go straight to
+  the service. The best way when the service offers it.
+- **Composio** (cloud): sign the workspace in to Composio once, then connect
+  each app. It covers hundreds of apps, including ones with no server of their
+  own (Gmail, Google Calendar, Google Drive, Figma, Vercel, Discord). Composio
+  holds those app sign-ins in its cloud.
+- **GitHub CLI and Google Workspace CLI** (`gh`, `gws`): a workspace's own
+  sign-in that every agent's terminal uses.
+- **Executor** (optional): the Executor CLI on this computer, signed in to
+  executor.sh (cloud) or run as a Local Executor on this computer with no
+  sign-in. Good when you already keep your tools in Executor; you add apps in
+  Executor itself.
+- **Each agent's own connectors**: a Claude login's claude.ai connectors, or
+  the MCP servers in an agent's own settings. They reach only that agent (or
+  that Claude login), so you set them up once per agent.
+
+The Connectors Hub is the right pick when you use more than one agent or more
+than one Claude login: one setup for all of them. Each agent's own connector
+is fine when you only ever use that one agent, or when only that agent's way
+is allowed (see Slack).
+
+## Which way for each service
+
+| Service | Best way | Notes |
+|---|---|---|
+| Linear, Notion, Sentry, Supabase, Stripe | Its own server | Notion's admin may limit which apps connect |
+| Jira and Confluence | Atlassian's own server | Your Atlassian admin may have to allow it |
+| GitHub | GitHub CLI sign-in | Enter the code GitHub shows; Composio's GitHub also works |
+| Gmail, Google Calendar, Google Drive | Composio | See Google below |
+| Slack | Each agent's own, or Composio | See Slack below |
+| Figma, Vercel | Composio | They only let approved apps use their own server |
+| Anything else | Composio, if it has the app | Or the service's own server, added by you by its address |
+
+## Slack
+
+Ghostex has no Slack app of its own. Two ways:
+
+- **Each agent's own Slack connector** (Claude: claude.ai › Customize ›
+  Connectors › Slack; Codex and Antigravity: their own connector settings).
+  It works without your Slack admin; you connect it once in each agent.
+- **Composio, once for every agent**: your Slack admin must approve
+  Composio's Slack app (or you are the admin). Pick it when you can get that
+  approval and don't want to set Slack up in every agent.
+
+## Google: Gmail, Calendar and Drive
+
+Google has no server of its own for agents, so connect each app through
+Composio (one connection each: gmail, googlecalendar, googledrive). A Google
+Workspace admin can block outside apps; then ask them to allow Composio, or
+use a Claude login's own Google connectors on claude.ai. For agents that work
+in the terminal, the workspace's `gws` sign-in also reaches Google; it needs a
+Google Cloud OAuth client of your own (`ghostex connectors gws client`).
+
+## When a Claude login already has it
+
+A Claude login keeps its own claude.ai connectors, and they win: when a login
+already has a service on claude.ai, Ghostex leaves the hub's copy out for that
+login's chats, and every other agent still gets the hub's. So nothing breaks
+when a service is connected both ways. To add a service to your other Claude
+logins, use Settings › Connectors › Map (Add on claude.ai).
+
+## Several computers
+
+With more than one computer, one of them holds every connector sign-in (the
+main computer for connectors, under Sources › Main computer); the others send
+their agents' calls there. Sign in once, on any computer.
+
+## What agents do, and what stays yours
+
+Agents may add a service Ghostex knows, connect a Composio app, start a sign-in
+(Composio, a service's server, gh, gws, executor.sh), sign a connection in
+again, pick the main computer and check what works. Each sign-in they start
+shows above their chat as a to-do with the link; you sign in on the service's
+own page.
+
+These stay yours, in Settings › Connectors (an agent opens it for you with
+`ghostex connectors open <section>` and says what to click):
+
+- Adding a server by its address (Services › Connect a service… › Custom).
+- The Ask / Allow / Never rules for what agents may change (Rules).
+- Removing a connection, disconnecting an app or signing out.
+- Adding a service to a Claude login (Map), and claude.ai's own pages.
+- Executor's install, a self-hosted Executor and This computer (Executor).
+
+Send the user to Settings › Connectors instead of setting things up when they
+want to see everything at once, when a step above is theirs, or when a
+command answers that only the user can change it.
+
+## Commands for agents
+
+```bash
+ghostex connectors how <service>       # where it stands and the best way here
+ghostex connectors setup <service>     # do it; --wait waits for the sign-in
+ghostex connectors check [<service>]   # what works, and the fix for what doesn't
+ghostex connectors open [map|services|composio|executor|cli|rules]
+ghostex connectors map                 # which agent reaches what, and how
+```
+
+`setup` connects in the agent's own workspace (`--workspace <name>` picks
+another), takes `--via server|composio|gh` to choose a way, and for Slack puts
+the two ways above the chat for the user to pick. When the user is done
+signing in, run `check`.

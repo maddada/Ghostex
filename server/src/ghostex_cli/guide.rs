@@ -27,6 +27,11 @@ const GUIDE_CHAPTERS: &[(&str, &str, &str)] = &[
         "Every hotkey action with its default binding",
         include_str!("guide/hotkeys.md"),
     ),
+    (
+        "connectors",
+        "Connecting Slack, Google, GitHub and other apps: the best way for each",
+        super::connectors_setup::CONNECTORS_GUIDE_MD,
+    ),
 ];
 
 pub fn guide_command(args: &[String]) -> CliResult<()> {

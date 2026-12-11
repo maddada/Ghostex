@@ -10449,8 +10449,24 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   '<json>'` runs a tool that only reads, such as `GMAIL_FETCH_EMAILS`;
   anything that would send, post, create, edit or delete is refused.
   `ghostex connectors sign-out` removes a workspace's sign-in. Every command
-  takes `--workspace <name>`, and `ghostex connectors help` lists them all,
-  so an agent can set connectors up for you. Settings › Connectors (shown while
+  takes `--workspace <name>` (inside a chat, the chat's own workspace without
+  it), and `ghostex connectors help` lists them all.
+  Any agent can set connectors up for you: ask it to "connect my Slack" or
+  "set up Linear for my agents". `ghostex guide connectors` (also `ghostex
+  connectors guide`) says the best way for each common service and why;
+  `ghostex connectors how <service>` says where a service stands and the best
+  way in this workspace, `ghostex connectors setup <service>` does it,
+  `ghostex connectors check` says what works and how to fix the rest, and
+  `ghostex connectors open <section>` opens Settings › Connectors at Map,
+  Services, Composio, Executor, cli or Rules. The sign-in itself is always
+  yours, on the service's own page: inside a chat the agent puts it above
+  the chat box as a to-do with the link (`--wait` waits for it and clears
+  the to-do), and no agent ever asks for or types a password. Agents may add
+  the services Ghostex knows, connect apps, start sign-ins, sign a
+  connection in again, pick the main computer and check; adding a server by
+  its address, the rules, removing a connection or app, signing out, a
+  Claude login's own connectors and Executor's install, self-hosted address
+  and This computer stay yours in Settings › Connectors. Settings › Connectors (shown while
   Connectors is on) is the Connectors Hub and does the same with buttons, in
   four tabs. Map shows, per workspace, which services each agent account
   reaches and how: through the hub, as a Claude login's own claude.ai
@@ -10484,9 +10500,11 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   update after this reply" and reloads right after. Session details ›
   Connectors has Reload connectors to do it now, and so does
   `ghostex connectors reload <session>`.
-  The rules and the Executor sign-in, its Install and Remove change only in
-  Settings › Connectors in the Ghostex app on this computer, as pairing codes
-  do: agents and the `ghostex` CLI can read them but not change them.
+  The rules, Executor's Install, Sign out, self-hosted address and This
+  computer, removing a connection, disconnecting an app and signing out
+  change only in Settings › Connectors in the Ghostex app on this computer
+  (or on your phone), as pairing codes do: agents and the `ghostex` CLI can
+  read them but not change them.
 - Agents use connectors on their own: Ghostex is the hub, so every Claude
   and Codex session, and every Antigravity, Grok Build and OpenCode chat
   (Native chats only for these three: their terminal versions can't take a
@@ -10551,9 +10569,10 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   workspace's connections, `ghostex connectors add <service|url> [--name
   <name>]` adds one and opens its sign-in, `ghostex connectors reconnect
   <name>` signs it in again and `ghostex connectors remove <name>` removes
-  it. Adding one works only in Settings › Connectors in the Ghostex app on
-  this computer, or from a terminal outside Ghostex on a computer where the
-  app holds no owner key yet. The map shows each connection by its name.
+  it. Agents can add the services Ghostex knows; a server by its address is
+  added in Settings › Connectors, and removing one is yours there too (or
+  from a terminal outside Ghostex on a computer where the app holds no
+  owner key yet). The map shows each connection by its name.
 - Executor is the second way Connectors links apps, next to Composio, through
   the Executor CLI installed on this computer (Executor 2; Ghostex uses the
   one on your PATH or in `~/.executor` and never downloads its own copy).
@@ -10587,8 +10606,8 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   finishes on the main computer. While the main computer is off or can't be
   reached, connector tools pause: an agent's call says so and to try again,
   and Settings › Connectors says it too. Pick it under Sources › Main computer
-  in Settings › Connectors, or with `ghostex connectors main auto|this|<computer>`
-  on a computer where the Ghostex app holds no owner key yet; Auto, the default, uses the main computer
+  in Settings › Connectors, or with `ghostex connectors main auto|this|<computer>`;
+  Auto, the default, uses the main computer
   picked in Settings > Sync, else this computer. `ghostex connectors main`
   shows the pick and whether it answers. A main computer on an older Ghostex
   can't hold connectors for the others, so they keep their own until it is

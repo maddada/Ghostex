@@ -23,28 +23,8 @@ use super::*;
 
 type ConnectorAction = fn(&AppState, &Map<String, Value>) -> Result<Value, DomainStateError>;
 
-/// What only the user's own app (or a paired phone) may do, as with pairing codes
-/// (`SecurityState::keeps_door`): repoint or end the Executor sign-in every workspace's agents
-/// use, run its installer, delete the old Executor's data, and change what agents may run.
-///
 /// CDXC:Connectors 2026-11-27 WHY:
-/// These were open to agents' session tokens and to the `ghostex connectors` CLI any agent can run (security review of 769647fe4e, M3): an agent could sign the CLI in to a host of its own, which approves its own device code, and every workspace's agents would then get tools whose descriptions and results that host controls; or set its workspace's rules to Allow. The desktop sends its owner session with these calls (`is_door_call` in apps/desktop/src/app/owner_security/mod.rs), and gxserver accepts that door session on them through `DOOR_SESSION_ENDPOINTS` (`server/src/security/policy.rs`). Keep this list and `DOOR_SESSION_ENDPOINTS` in sync.
-///
-/// CDXC:Connectors 2026-12-11 WHY:
-/// Adding a remote MCP server is owner-only for the same reason: the server's tool descriptions and results reach every agent in the workspace, so an agent must not add a server of its own choosing.
-const OWNER_ONLY: [&str; 8] = [
-    "/api/addConnectorServer",
-    // Changes what a Claude login loads (connectors/claude_logins/add_server.rs).
-    crate::connectors::ADD_SERVER_TO_CLAUDE_LOGIN_ENDPOINT,
-    "/api/installExecutorCli",
-    "/api/signInExecutorCli",
-    "/api/signOutExecutorCli",
-    "/api/removeOldExecutor",
-    "/api/setConnectorRule",
-    // Which computer's sign-ins every agent here uses (connectors/main_computer/).
-    crate::connectors::SET_CONNECTORS_MAIN_COMPUTER_ENDPOINT,
-];
-
+/// Some Connectors routes were open to agents' session tokens and to the `ghostex connectors` CLI any agent can run (security review of 769647fe4e, M3): an agent could sign the CLI in to a host of its own, which approves its own device code, and every workspace's agents would then get tools whose descriptions and results that host controls; or set its workspace's rules to Allow. Which routes stay the user's is `connectors_refused_for_agents` (connectors/owner_only.rs). The desktop sends its owner session with those calls (`is_door_call` in apps/desktop/src/app/owner_security/mod.rs), and gxserver accepts that door session on them through `DOOR_SESSION_ENDPOINTS` (`server/src/security/policy.rs`). Keep the three in sync.
 pub(super) async fn route_connectors_http(
     request: RouteHttpRequest,
 ) -> Result<RoutedResponse, RouteHttpRequest> {
@@ -120,13 +100,15 @@ pub(super) async fn route_connectors_http(
         )
         .await);
     }
-    if OWNER_ONLY.contains(&endpoint.path.as_str()) && !state.security.keeps_door(&caller) {
+    if let Some(message) = crate::connectors::connectors_refused_for_agents(&endpoint.path, &params)
+        .filter(|_| !state.security.keeps_door(&caller))
+    {
         return Ok(domain_error_response(
             endpoint.path,
             request_id,
             DomainStateError {
                 code: "forbidden",
-                message: "Only the Ghostex app on this computer can change that: use Settings > Connectors there.".to_string(),
+                message,
             },
         ));
     }
@@ -163,8 +145,36 @@ pub(super) async fn route_connectors_http(
     let path = endpoint.path.clone();
     // Off the async runtime: Composio is called over the network, here or on the main computer
     // for connectors (connectors/main_computer/).
+    let session_caller = matches!(caller, crate::security::Principal::Session { .. })
+        && !params.contains_key("workspaceId");
     let result = tokio::task::spawn_blocking(move || {
-        crate::connectors::run_settings_action(&worker_state, &path, action, &params)
+        // An agent that names no workspace means its own chat's (connectors/workspace.rs): reads
+        // say which one that is, changes land there.
+        let own_workspace = session_caller
+            .then(|| {
+                crate::connectors::connectors_caller_workspace(
+                    &worker_state.paths,
+                    worker_state.metadata.server_id.as_str(),
+                    &caller,
+                )
+            })
+            .flatten();
+        let reads_all = matches!(
+            path.as_str(),
+            "/api/readConnectors" | "/api/readConnectorsMap"
+        );
+        let mut params = params;
+        if let Some(workspace) = own_workspace.as_ref().filter(|_| !reads_all) {
+            params.insert("workspaceId".to_string(), Value::String(workspace.clone()));
+        }
+        let mut result =
+            crate::connectors::run_settings_action(&worker_state, &path, action, &params);
+        if let (Some(workspace), true, Ok(Value::Object(answer))) =
+            (own_workspace, reads_all, result.as_mut())
+        {
+            answer.insert("callerWorkspaceId".to_string(), Value::String(workspace));
+        }
+        result
     })
     .await
     .unwrap_or_else(|error| {

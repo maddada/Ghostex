@@ -762,7 +762,7 @@ fn reset_command(args: &[String]) -> CliResult<()> {
     apply_setting(entry, default, &parsed.flags, "reset")
 }
 
-fn open_command(args: &[String]) -> CliResult<()> {
+pub(super) fn open_command(args: &[String]) -> CliResult<()> {
     let parsed = parse_args(args);
     let key = parsed
         .rest

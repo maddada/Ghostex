@@ -307,10 +307,22 @@ mail comes in. It only reads: Ghostex refuses anything it tries to send or chang
   pause a routine or Day Watcher itself in its GBot Settings, or remove it.
 
 <!-- /gbots -->
+## Connecting the user's apps
+
+When the user wants an app connected or asks what their agents can reach ("connect my Slack",
+"read my Gmail", "set up Linear for my agents"), read `ghostex connectors guide` first: it says
+the best way for each service (Slack, Google, GitHub, Linear, Notion, Jira…) by which agents they
+use, whether a team admin must approve, one setup for every agent or one per agent, and on this
+computer or in the cloud. Then `ghostex connectors how <service>` for where it stands, `ghostex
+connectors setup <service> --wait` to connect it (the sign-in shows above your chat for them) and
+`ghostex connectors check` to confirm. What stays theirs (a server by its address, the Ask /
+Allow / Never rules, removing a connection, claude.ai's own pages) you open for them with
+`ghostex connectors open <section>` and say what to click.
+
 ## What only the user can do
 
 Never ask the user to copy, paste or run a `ghostex` command you can run yourself: run setup,
-sign-in, connect (`ghostex grokbot connect <url>`, `ghostex connectors sign-in`, `ghostex
+sign-in, connect (`ghostex grokbot connect <url>`, `ghostex connectors setup <service>`, `ghostex
 connectors connect <app>`, `ghostex cloud connect <provider>`, `ghostex account-login claude|codex`,
 `ghostex tailcat enable`, `ghostex agent-cli install`) and `ghostex settings open <key|--tab …>`
 commands yourself, and ask only for the step that needs their hands (Touch ID or fingerprint,

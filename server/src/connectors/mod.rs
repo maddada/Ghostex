@@ -12,6 +12,7 @@ mod executor_api;
 mod gate;
 mod main_computer;
 mod map;
+mod owner_only;
 mod reload;
 mod servers;
 mod store;
@@ -39,7 +40,8 @@ pub(crate) use main_computer::{
     set_connectors_main_computer, start_main_computer_watch, CONNECTORS_REMOTE_ENDPOINT,
     SET_CONNECTORS_MAIN_COMPUTER_ENDPOINT,
 };
-pub(crate) use map::read_connectors_map;
+pub(crate) use map::{read_connectors_map, service_key as connector_service_key};
+pub(crate) use owner_only::refused_for_agents as connectors_refused_for_agents;
 pub(crate) use reload::{
     handle_reload_session_connectors_http, read_connectors_reload, resume_waiting_reloads,
     start_reload_watch,
@@ -49,4 +51,4 @@ pub(crate) use servers::{
     serve_server_oauth_redirect, sign_in_connector_server,
     OAUTH_REDIRECT_PATH as SERVERS_OAUTH_REDIRECT_PATH,
 };
-pub(crate) use workspace::project_workspace;
+pub(crate) use workspace::{caller_workspace as connectors_caller_workspace, project_workspace};

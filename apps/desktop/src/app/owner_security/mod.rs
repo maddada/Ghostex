@@ -197,7 +197,7 @@ fn is_door_call(path: &str, params: &Value) -> bool {
         | server_link_back::APPROVE_SERVER_LINK_BACK => true,
         // Settings > Connectors: the Executor sign-in every workspace's agents use, its
         // installer, the old Executor's data, what agents may run, and adding a remote MCP
-        // server (`OWNER_ONLY` in server/src/server/route_http/connectors.rs).
+        // server (`OWNER_ONLY` in server/src/connectors/owner_only.rs).
         "/api/addConnectorServer"
         | "/api/addServerToClaudeLogin"
         | "/api/installExecutorCli"
@@ -205,7 +205,11 @@ fn is_door_call(path: &str, params: &Value) -> bool {
         | "/api/signOutExecutorCli"
         | "/api/removeOldExecutor"
         | "/api/setConnectorRule"
-        | "/api/setConnectorsMainComputer" => true,
+        | "/api/setConnectorsMainComputer"
+        | "/api/removeConnectorServer"
+        | "/api/disconnectComposioApp"
+        | "/api/signOutComposio"
+        | "/api/signOutConnectorCli" => true,
         // Remote screen's "Allow screen control?" answer, which gxserver takes from the owner
         // session only (`may_answer_screen_request` in server/src/remote_screen/endpoint.rs).
         "/api/remoteScreenApprove" => true,

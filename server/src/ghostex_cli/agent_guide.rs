@@ -10,6 +10,8 @@ use crate::ghostex_cli::rpc::{CliError, CliResult};
 /// User picked "Live page" (Q4207, Q4208) for what the decision above named Ghostex page / gx page, superseding that part; the guide names Live pages and lists the old words beside them.
 /// CDXC:AgentSkills 2026-11-20 DECISION:
 /// User (Q4262 "B"): Ghostex's own skills are retired for CLI help, superseding the "installing Ghostex skills for the user" part of Q1065 above: the guide's Guides section names the `ghostex … guide` to read for each job instead, and the one remaining skill, `ghostex`, only sends an agent here.
+/// CDXC:Connectors 2026-12-11 DECISION:
+/// User: "add a guide about these features so any agent the user uses can help him connect stuff correctly or tell him to go to settings to connect slack/google etc and what's best way for each one based on different criteria". Every agent reads this guide, so it names `ghostex connectors guide` (guide/connectors.md) and the two verbs that act on it.
 /// SEE-ALSO: server/src/agents/ghostex_note.rs (the note and the browser setting), skills/ghostex/SKILL.md.
 const GUIDE: &str = "Ghostex agent guide
 
@@ -44,7 +46,7 @@ Steps only the user can do
 - Link a local file in `--detail` as `[Report](</absolute/path with spaces/report.html>)`. A bare path such as `/absolute/path/report.html` also links, as in chat.
 
 Guides (read the one for the job)
-- `ghostex agents guide` (other agents, threads, renaming), `ghostex coordinator guide` (if you are one), `ghostex help guide` (explaining Ghostex, its settings), `ghostex board guide` (Project Board beads), `ghostex secret guide`, `ghostex spaceo guide` (a Mac app on a hidden display).
+- `ghostex agents guide` (other agents, threads, renaming), `ghostex coordinator guide` (if you are one), `ghostex help guide` (explaining Ghostex, its settings), `ghostex board guide` (Project Board beads), `ghostex secret guide`, `ghostex spaceo guide` (a Mac app on a hidden display), `ghostex connectors guide` (connecting the user's apps).
 - Chrome, Edge, Electron or desktop apps: read the `cua-driver` skill.
 
 Anything else

@@ -79,7 +79,7 @@ pub const DOOR_SESSION_TTL_MS: u64 = 12 * 60 * 60 * 1000;
 /// The only routes a door session opens (review M2 above): pairing codes, approvals and paired
 /// devices, the signed ask that has another computer connect back here, and Settings > Connectors'
 /// owner-only Executor and rule changes (`OWNER_ONLY` in
-/// `server/src/server/route_http/connectors.rs`).
+/// `server/src/connectors/owner_only.rs`).
 ///
 /// CDXC:Connectors 2026-12-08 FIX:
 /// Every owner session opened by the desktop app is a door session (`open_owner_session` in
@@ -104,6 +104,11 @@ pub const DOOR_SESSION_ENDPOINTS: &[&str] = &[
     "/api/setConnectorsMainComputer",
     "/api/addConnectorServer",
     "/api/addServerToClaudeLogin",
+    // Removing a connection or a sign-in (connectors/owner_only.rs).
+    "/api/removeConnectorServer",
+    "/api/disconnectComposioApp",
+    "/api/signOutComposio",
+    "/api/signOutConnectorCli",
     super::APPROVALS_LIST_ENDPOINT,
     super::APPROVALS_READ_ENDPOINT,
     super::APPROVALS_APPROVE_ENDPOINT,

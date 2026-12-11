@@ -15,6 +15,7 @@ they ask for one.
    ghostex guide features    # every feature: views, sidebar, sessions, chat, agents, coordinators, remote, board
    ghostex guide settings    # every setting: key, type, allowed values, default, what it does
    ghostex guide hotkeys     # every shortcut and its default binding
+   ghostex guide connectors  # connecting Slack, Google, GitHub and other apps: the best way for each
    ```
 
    The guide is printed by the installed `ghostex` binary, so it always matches
@@ -169,7 +170,14 @@ they ask for one.
    attached, not the running one); and projects and sessions share one
    sidebar unless Computers (`sidebarSeparateByMachine`) is set to A tab each.
 
-8. For anything beyond settings (start or steer agents, sessions, automations,
+8. When the user wants an app connected ("connect my Slack", "can you read my
+   Gmail?", "set up Linear for my agents"), follow `ghostex guide connectors`:
+   `ghostex connectors how <service>` says the best way here, `ghostex
+   connectors setup <service>` does it and puts the sign-in above the chat for
+   the user, and `ghostex connectors check` confirms it works. What only the
+   user may do there, open with `ghostex connectors open <section>`.
+
+9. For anything beyond settings (start or steer agents, sessions, automations,
    the project board, prompt history, servers, diagnostics), read
    `ghostex --help`, then the focused help it points to
    (`ghostex <command> --help`), and act on exact ids from its JSON output.

@@ -691,12 +691,16 @@ pub fn usage() -> String {
             "List this computer's workspaces and their projects, read a workspace's instructions, or change workspaces. Creating, renaming, deleting, moving projects, and setting or clearing instructions only work in Settings > Workspaces, on your phone, or from a terminal outside Ghostex (agent sessions and Ghostex terminal panes are refused); a workspace is named by id or name",
         ),
         format_help_command(
-            "connectors [status] | sign-in | sign-out | refresh | connect <app> | disconnect <app> | tools | call <tool> [--args <json>]  (each takes --workspace name|id; sign-in and connect take --no-open)",
-            "A workspace's connectors: sign it in to Composio in your browser, connect one of its apps (gmail, slack, discordbot to read a Discord server…) or disconnect one, list the apps and tools its agents get, and run a tool that only reads",
+            "connectors how <service> | setup <service> [--via server|composio|gh] [--name <name>] [--wait [minutes]] | check [<service>] | open [map|services|composio|executor|cli|rules] | guide",
+            "Connect a service for the user the best way: how says where it stands and the best way in this workspace (Slack, Google, GitHub, Linear, Notion, Jira…), setup does it (the user signs in on the service's own page; inside a chat that step shows above the chat box as a to-do with the link, and --wait waits for it, then clears it), check says what works and the command that fixes the rest, open opens Settings > Connectors at that section for what only the user may do, and guide prints the Connectors chapter (which way for which service, and why). Inside a chat the workspace is the chat's own",
         ),
         format_help_command(
-            "connectors gh|gws [status] | sign-in | sign-out | gws client <client_secret.json>|default  (each takes --workspace name|id; sign-in takes --no-open)",
-            "A workspace's own GitHub CLI or Google Workspace CLI sign-in: Claude and Codex agents started in that workspace use it instead of your usual one",
+            "connectors [status] | sign-in | sign-out | refresh | connect <app> | disconnect <app> | tools | call <tool> [--args <json>]  (each takes --workspace name|id; sign-in and connect take --no-open and --wait)",
+            "A workspace's connectors: sign it in to Composio in your browser, connect one of its apps (gmail, slack, discordbot to read a Discord server…) or disconnect one, list the apps and tools its agents get, and run a tool that only reads. Signing out and disconnecting are the user's, in Settings > Connectors",
+        ),
+        format_help_command(
+            "connectors gh|gws [status] | sign-in | sign-out | gws client <client_secret.json>|default  (each takes --workspace name|id; sign-in takes --no-open and --wait)",
+            "A workspace's own GitHub CLI or Google Workspace CLI sign-in: Claude and Codex agents started in that workspace use it instead of your usual one. Signing out is the user's, in Settings > Connectors",
         ),
         format_help_command(
             "connectors rules | rule <tool|all> <ask|allow|never|default>  (each takes --workspace name|id)",
@@ -704,15 +708,15 @@ pub fn usage() -> String {
         ),
         format_help_command(
             "connectors executor [status] | install | sign-in [--host <url>] [--no-open] | this-computer | sign-out | remove-old",
-            "This computer's Executor CLI, shared by every workspace: install it with Executor's own installer, sign it in to executor.sh (or a self-hosted Executor) or out, use a Local Executor on this computer without signing in (this-computer; sign-out stops using it), and remove what the old built-in Executor left. Add apps and their accounts in Executor itself",
+            "This computer's Executor CLI, shared by every workspace: install it with Executor's own installer, sign it in to executor.sh (or a self-hosted Executor) or out, use a Local Executor on this computer without signing in (this-computer; sign-out stops using it), and remove what the old built-in Executor left. Add apps and their accounts in Executor itself. Agents may only sign in to executor.sh; the rest is the user's, in Settings > Connectors",
         ),
         format_help_command(
             "connectors main [auto|this|<computer>]",
-            "Which computer holds your connector sign-ins: your other computers send their agents' connector calls there, and sign-ins started on them finish there. auto (the default) uses the main computer picked in Settings > Sync, else this computer; without a value it shows the pick and whether that computer answers. Changing it is the user's, in Settings > Connectors (the CLI may change it only while the Ghostex app holds no owner key)",
+            "Which computer holds your connector sign-ins: your other computers send their agents' connector calls there, and sign-ins started on them finish there. auto (the default) uses the main computer picked in Settings > Sync, else this computer; without a value it shows the pick and whether that computer answers",
         ),
         format_help_command(
-            "connectors list | add <service|url> [--name <name>] [--no-open] | reconnect <name> | remove <name>  (each takes --workspace name|id)",
-            "A workspace's connections to services' own MCP servers (linear, notion, atlassian, sentry, supabase, stripe, or any server's https:// address): add one and sign in once in your browser, sign it in again, or remove it; --name tells two connections to one service apart (Linear · acme). Agents in the workspace find their tools with mcp_search_tools and run them with mcp_call_tool. Adding one works only from Settings > Connectors or a terminal outside Ghostex",
+            "connectors list | add <service|url> [--name <name>] [--no-open] [--wait] | reconnect <name> [--wait] | remove <name>  (each takes --workspace name|id)",
+            "A workspace's connections to services' own MCP servers (linear, notion, atlassian, sentry, supabase, stripe, or any server's https:// address): add one and sign in once in your browser, sign it in again, or remove it; --name tells two connections to one service apart (Linear · acme). Agents in the workspace find their tools with mcp_search_tools and run them with mcp_call_tool. Agents may add the services Ghostex knows; adding a server by its address and removing one are the user's, in Settings > Connectors",
         ),
         format_help_command(
             "connectors map  (takes --workspace name|id)",

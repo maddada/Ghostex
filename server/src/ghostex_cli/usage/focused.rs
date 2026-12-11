@@ -576,7 +576,7 @@ pub fn guide_usage() -> String {
 
 Usage:
   gx guide                       Print the overview chapter
-  gx guide <chapter>             Print one chapter: overview, features, settings, hotkeys
+  gx guide <chapter>             Print one chapter: overview, features, settings, hotkeys, connectors
   gx guide list                  List the chapters
   gx guide --help
 

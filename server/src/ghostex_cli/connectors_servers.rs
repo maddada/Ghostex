@@ -73,26 +73,19 @@ pub(super) fn list(params: Map<String, Value>, flags: &Flags) -> CliResult<()> {
 
 fn finish_sign_in(
     result: &Value,
+    params: Map<String, Value>,
+    flags: &Flags,
     open: bool,
-    open_in_browser: impl Fn(&str) -> CliResult<()>,
+    open_in_browser: &dyn Fn(&str) -> CliResult<()>,
 ) -> CliResult<()> {
-    let name = result
-        .pointer("/connection/name")
-        .and_then(Value::as_str)
-        .unwrap_or("The server");
-    match result.get("signInUrl").and_then(Value::as_str) {
-        Some(url) => {
-            println!("Sign in to {name} in your browser:\n{url}");
-            if open {
-                open_in_browser(url)?;
-            }
-            println!("Then check with: ghostex connectors list");
-        }
-        None => println!(
-            "{name} is connected. Agents in this workspace find its tools with mcp_search_tools."
-        ),
-    }
-    Ok(())
+    super::connectors_setup::server_sign_in_step(
+        result,
+        params,
+        flags,
+        open,
+        open_in_browser,
+        "ghostex connectors check",
+    )
 }
 
 /// `add <service|url> [--name <name>]`.
@@ -101,7 +94,7 @@ pub(super) fn add(
     mut params: Map<String, Value>,
     flags: &Flags,
     open: bool,
-    open_in_browser: impl Fn(&str) -> CliResult<()>,
+    open_in_browser: &dyn Fn(&str) -> CliResult<()>,
 ) -> CliResult<()> {
     let server = rest.join(" ");
     let server = server.trim();
@@ -116,10 +109,10 @@ pub(super) fn add(
     }
     let result = rpc::call_gxserver_rpc(
         "/api/addConnectorServer",
-        &Value::Object(params),
+        &Value::Object(params.clone()),
         &slow(flags),
     )?;
-    finish_sign_in(&result, open, open_in_browser)
+    finish_sign_in(&result, params, flags, open, open_in_browser)
 }
 
 fn connection_param(rest: &[String], verb: &str) -> CliResult<String> {
@@ -139,7 +132,7 @@ pub(super) fn reconnect(
     mut params: Map<String, Value>,
     flags: &Flags,
     open: bool,
-    open_in_browser: impl Fn(&str) -> CliResult<()>,
+    open_in_browser: &dyn Fn(&str) -> CliResult<()>,
 ) -> CliResult<()> {
     params.insert(
         "connection".to_string(),
@@ -147,10 +140,10 @@ pub(super) fn reconnect(
     );
     let result = rpc::call_gxserver_rpc(
         "/api/signInConnectorServer",
-        &Value::Object(params),
+        &Value::Object(params.clone()),
         &slow(flags),
     )?;
-    finish_sign_in(&result, open, open_in_browser)
+    finish_sign_in(&result, params, flags, open, open_in_browser)
 }
 
 /// `remove <name>`.
