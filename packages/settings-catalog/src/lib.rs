@@ -144,6 +144,15 @@ pub fn migrate_chat_view_default(settings: &mut serde_json::Map<String, serde_js
     }
 }
 
+/// Drops the retired Faster rendering setting (`fasterRendering`). Returns whether it was saved.
+///
+/// CDXC:Settings 2026-12-11 DECISION: User, after Faster rendering was removed (GitHub #1564): "make sure ppl that had fast rendering on we switch it off for them". The desktop deletes the key from the settings file once at start (shared_settings/experimental_switches.rs), so going back to an older version finds no saved value and starts with it at that version's default, off.
+pub fn drop_retired_faster_rendering(
+    settings: &mut serde_json::Map<String, serde_json::Value>,
+) -> bool {
+    settings.remove("fasterRendering").is_some()
+}
+
 /// Drops the retired Agent work (`chatAgentWorkStyle`) and Tool call cards (`chatToolCallCards`)
 /// settings, and turns Quiet View on for other chats (`chatQuietViewChats`) for someone who had
 /// Agent work Reduced or Quiet or Tool call cards on. Returns whether it changed anything; a

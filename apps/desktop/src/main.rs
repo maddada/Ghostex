@@ -433,6 +433,9 @@ fn main() {
     // before the window opens so first paint already uses the real color.
     initialize_workspace_background_color_from_ghostty_config();
     refresh_gpui_visual_settings(&shared_settings::shared_sidebar_settings_snapshot());
+    // Faster rendering is gone (CDXC:Settings 2026-12-11 in the settings catalog): every window
+    // draws in full, whatever `GPUI_VIEW_RETENTION` says, as when the setting was off.
+    gpui::set_default_view_retention(false);
 
     let application = gpui_platform::application().with_assets(assets::GhostexAssets);
     // OS-integration URL/file opens (ghostex:// + Finder Open With) hook the

@@ -122,6 +122,8 @@ pub fn run() -> Result<(), JsValue> {
 
     #[cfg(target_family = "wasm")]
     gpui_platform::web_init();
+    // Every window draws in full, as on the desktop (Faster rendering was removed 2026-12-11).
+    gpui::set_default_view_retention(false);
     #[cfg(not(target_family = "wasm"))]
     let app = gpui_platform::application();
     #[cfg(target_family = "wasm")]

@@ -39,7 +39,10 @@ pub fn migrate_experimental_features_switch_once() {
     // The permission level is named from Agent approvals once (CDXC:Permissions 2026-12-06 in
     // the settings catalog `permission_level`).
     let level = ghostex_settings_catalog::permission_level::migrate_permission_level(&mut object);
-    if !experimental && !retired && !marked && !presets && !level {
+    // Faster rendering is gone and switched off for whoever had it on (CDXC:Settings 2026-12-11
+    // in the settings catalog `drop_retired_faster_rendering`).
+    let faster_rendering = ghostex_settings_catalog::drop_retired_faster_rendering(&mut object);
+    if !experimental && !retired && !marked && !presets && !level && !faster_rendering {
         return;
     }
     let saved = serde_json::to_vec_pretty(&Value::Object(object))
