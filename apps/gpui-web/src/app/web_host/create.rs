@@ -92,6 +92,16 @@ impl GhostexGpuiApp {
     ) {
     }
 
+    pub(crate) fn discard_created_session_if_placeholder_closed_by_user(
+        &mut self,
+        _remote_machine_id: Option<&str>,
+        _project_id: &str,
+        _session_id: &str,
+        _cx: &mut Context<Self>,
+    ) -> bool {
+        false
+    }
+
     /// The desktop selects a new terminal's tab before its attach returns; the page's open already shows the session.
     pub(crate) fn show_created_terminal_tab_while_attaching(
         &mut self,

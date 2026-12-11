@@ -460,6 +460,8 @@ pub(crate) fn start_session_provider_with_observed_state(
             ),
         })
     };
+    let was_stopped_before_start =
+        string_field(&probed_session, "lifecycleState").as_deref() == Some("stopped");
     let start = match run_zmx_start_command(&zmx_name, &zmx.executable_path, command) {
         Ok(start) => start,
         Err(error) => {
@@ -475,6 +477,27 @@ pub(crate) fn start_session_provider_with_observed_state(
             return Err(error);
         }
     };
+    if !was_stopped_before_start {
+        let current = repository.get_session(&lifecycle.project_id, &lifecycle.session_id)?;
+        let closed_while_starting = current.as_ref().is_none_or(|row| {
+            string_field(row, "lifecycleState").as_deref() == Some("stopped")
+        });
+        if closed_while_starting {
+            spawn_background_draft_kill(zmx_name.clone(), zmx.executable_path.clone());
+            return Ok((
+                json!({
+                    "exitCode": start.result.exit_code,
+                    "provider": "zmx",
+                    "providerState": missing_provider_state_patch(&probed_session, &now_iso())?,
+                    "session": current.unwrap_or(probed_session),
+                    "started": false,
+                    "startupTextDisposition": startup_text_disposition,
+                    "zmxName": zmx_name,
+                }),
+                ObservedProviderState::Missing,
+            ));
+        }
+    }
     // CDXC:SessionChat 2026-09-28 WHY: A new terminal is not the screen a slash command's output was being read from. A capture left open read the restore banner as that command's result and replaced it (observed 2026-09-28 with Hermes's `/compress`).
     crate::session_chat_app_command::stop_local_command_output(
         &lifecycle.project_id,
@@ -650,6 +673,34 @@ pub(crate) fn kill_and_cache_session_provider(
     let session = require_session(repository, lifecycle)?;
     let zmx = require_zmx()?;
     let zmx_name = provider_zmx_session_name(&session)?;
+    // CDXC:Drafts 2026-12-11 WHY:
+    // Closing an unprompted draft permanently transitions it to `stopped` and it is never woken
+    // again, so waiting synchronously on `zmx kill` + `stop_orphaned_session_daemons` (540 ms on
+    // macOS, 1.25-2.37 s on Linux) stalled every client (desktop, web, phone, CLI). Commit the
+    // stopped row immediately so the presentation delta broadcasts in ~2 ms and tear down the
+    // draft's zmx daemon in the background. Sleep keeps its synchronous wait so a fast wake
+    // cannot race a dying daemon.
+    if lifecycle_state == "stopped" && crate::agents::session_is_draft(&session) {
+        let timestamp = now_iso();
+        let provider_state = missing_provider_state_patch(&session, &timestamp)?;
+        let mut update = Map::new();
+        update.insert("projectId".to_string(), json!(lifecycle.project_id));
+        update.insert("sessionId".to_string(), json!(lifecycle.session_id));
+        update.insert("lifecycleState".to_string(), json!("stopped"));
+        update.insert("providerState".to_string(), Value::Object(provider_state));
+        let updated = repository.update_session_for_lifecycle(&update)?;
+        crate::agentbox::stop_session_box_in_background(repository, &updated);
+        let kill = ProviderKill {
+            error: None,
+            exit_code: 0,
+            killed: true,
+            stderr: String::new(),
+            stdout: String::new(),
+            zmx_name: zmx_name.clone(),
+        };
+        spawn_background_draft_kill(zmx_name, zmx.executable_path);
+        return Ok((kill, updated));
+    }
     let mut kill = kill_zmx_session(&zmx_name, &zmx.executable_path);
     // `zmx kill` cannot reach a daemon that lost its socket and reports success for it, which left
     // that daemon's agent running behind a closed or sleeping session (GitHub #786 follow-up).
@@ -704,6 +755,18 @@ pub(crate) fn kill_and_cache_session_provider(
         crate::agentbox::stop_session_box_in_background(repository, &updated);
     }
     Ok((kill, updated))
+}
+
+fn spawn_background_draft_kill(zmx_name: String, zmx_executable_path: String) {
+    let _ = std::thread::Builder::new()
+        .name("zmx-close-draft".to_string())
+        .spawn(move || {
+            let _ = kill_zmx_session(&zmx_name, &zmx_executable_path);
+            #[cfg(unix)]
+            {
+                let _ = stop_orphaned_session_daemons(&zmx_name);
+            }
+        });
 }
 
 pub(crate) fn apply_wake_session_activity_suppression(

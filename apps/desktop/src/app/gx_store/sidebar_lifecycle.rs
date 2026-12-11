@@ -446,6 +446,10 @@ impl GhostexGpuiApp {
         }
         if moved {
             self.gx_store_update_sidebar_list(cx);
+            #[cfg(not(ghostex_web))]
+            if focus_target.is_none() {
+                self.gx_store_publish_workspace_focus(cx);
+            }
         }
         if let Some(session) = focus_target {
             self.gx_store_focus_local_workspace_session(&session, cx);

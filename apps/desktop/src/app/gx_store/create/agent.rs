@@ -669,6 +669,14 @@ impl GhostexGpuiApp {
                         return;
                     };
                     let created_project_id = created_project.as_deref().unwrap_or(&project_id);
+                    if this.discard_created_session_if_placeholder_closed_by_user(
+                        None,
+                        created_project_id,
+                        &session_id,
+                        cx,
+                    ) {
+                        return;
+                    }
                     if track_untouched {
                         this.gx_store_track_untouched_draft(SessionKey::local(
                             created_project_id,
@@ -814,6 +822,14 @@ impl GhostexGpuiApp {
                     return;
                 };
                 let created_project = created_project.unwrap_or(project.project_id.clone());
+                if this.discard_created_session_if_placeholder_closed_by_user(
+                    Some(machine_id.as_str()),
+                    created_project.as_str(),
+                    session_id.as_str(),
+                    cx,
+                ) {
+                    return;
+                }
                 if chat {
                     this.adopt_remote_agent_launch_placeholder(
                         machine_id.as_str(),

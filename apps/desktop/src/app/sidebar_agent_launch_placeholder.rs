@@ -12,6 +12,7 @@ pub(crate) struct AgentLaunchPlaceholder {
     project_id: String,
     shell_session_id: TerminalSessionId,
     staged_at: Instant,
+    closed_by_user: bool,
 }
 
 impl GhostexGpuiApp {
@@ -25,7 +26,9 @@ impl GhostexGpuiApp {
     /// The sidebar publishes its session list before the create operation's focus message. Reconciling that list first deleted the unmapped composer and allocated a different tab for the new server ID, losing text typed during launch. Keep the local tab until the focus message binds its identity.
     pub(crate) fn has_unbound_agent_chat_launch(&self) -> bool {
         self.agent_launch_placeholders.iter().any(|placeholder| {
-            self.agents_workspace_project_id.as_deref() == Some(placeholder.project_id.as_str())
+            !placeholder.closed_by_user
+                && self.agents_workspace_project_id.as_deref()
+                    == Some(placeholder.project_id.as_str())
                 && self
                     .native_chat_views
                     .contains_key(&placeholder.shell_session_id)
@@ -141,6 +144,9 @@ impl GhostexGpuiApp {
         let shown_project = self.agents_workspace_project_id.as_deref();
         let workspace = &self.agents_workspace;
         self.agent_launch_placeholders.retain(|placeholder| {
+            if placeholder.closed_by_user {
+                return placeholder.staged_at.elapsed() < AGENT_LAUNCH_PLACEHOLDER_TIMEOUT;
+            }
             shown_project != Some(placeholder.project_id.as_str())
                 || workspace
                     .pane_id_for_session(placeholder.shell_session_id)
@@ -292,6 +298,7 @@ impl GhostexGpuiApp {
                 project_id: workspace_project_id,
                 shell_session_id,
                 staged_at: Instant::now(),
+                closed_by_user: false,
             });
         self.focus_staged_chat_after_picker(cx);
         cx.notify();
@@ -327,7 +334,8 @@ impl GhostexGpuiApp {
             .agent_launch_placeholders
             .iter()
             .position(|placeholder| {
-                placeholder.project_id == message.project_id
+                !placeholder.closed_by_user
+                    && placeholder.project_id == message.project_id
                     && self.agent_launch_placeholder_shown(placeholder)
                     && (placeholder.staged_at.elapsed() < AGENT_LAUNCH_PLACEHOLDER_TIMEOUT
                         || self
@@ -382,7 +390,8 @@ impl GhostexGpuiApp {
             .agent_launch_placeholders
             .iter()
             .position(|placeholder| {
-                placeholder.project_id == workspace_project_id
+                !placeholder.closed_by_user
+                    && placeholder.project_id == workspace_project_id
                     && self.agent_launch_placeholder_shown(placeholder)
                     && (placeholder.staged_at.elapsed() < AGENT_LAUNCH_PLACEHOLDER_TIMEOUT
                         || self
@@ -411,6 +420,95 @@ impl GhostexGpuiApp {
         true
     }
 
+    /// Records that the user closed an unbound launch placeholder tab before its create RPC
+    /// returned, so the created draft will be closed in the background instead of reopening.
+    pub(crate) fn mark_agent_launch_placeholder_closed_by_user(
+        &mut self,
+        shell_session_id: TerminalSessionId,
+    ) {
+        for placeholder in &mut self.agent_launch_placeholders {
+            if !placeholder.closed_by_user
+                && placeholder.shell_session_id == shell_session_id
+                && self.agents_workspace_project_id.as_deref()
+                    == Some(placeholder.project_id.as_str())
+            {
+                placeholder.closed_by_user = true;
+                break;
+            }
+        }
+    }
+
+    /// If the user already closed this launch's unbound placeholder tab before create returned,
+    /// consume that cancellation, hide the newly created row immediately, and close it in the
+    /// background so it never pops back onto screen.
+    pub(crate) fn discard_created_session_if_placeholder_closed_by_user(
+        &mut self,
+        remote_machine_id: Option<&str>,
+        project_id: &str,
+        session_id: &str,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        let workspace_project_id = match remote_machine_id {
+            Some(machine_id) => gpui_remote_scoped_project_id(machine_id, project_id),
+            None => project_id.to_string(),
+        };
+        let Some(index) = self
+            .agent_launch_placeholders
+            .iter()
+            .position(|placeholder| {
+                placeholder.closed_by_user
+                    && placeholder.project_id == workspace_project_id
+                    && placeholder.staged_at.elapsed() < AGENT_LAUNCH_PLACEHOLDER_TIMEOUT
+            })
+        else {
+            return false;
+        };
+        self.agent_launch_placeholders.remove(index);
+        let session = match remote_machine_id {
+            Some(machine_id) => ghostex_gx_core::SessionKey::remote(
+                machine_id.to_string(),
+                project_id.to_string(),
+                session_id.to_string(),
+            ),
+            None => ghostex_gx_core::SessionKey::local(project_id, session_id),
+        };
+        self.gx_store_tab_lifecycle_intent(ghostex_gx_core::Intent::HideSession { session }, cx);
+        match remote_machine_id {
+            Some(machine_id) => {
+                let params = serde_json::json!({
+                    "closeSource": "desktop.tabCloseBeforeCreate",
+                    "projectId": project_id,
+                    "reason": "closeTerminal",
+                    "sessionId": session_id,
+                });
+                let task = self.start_gpui_remote_sidebar_rpc(
+                    machine_id,
+                    "/api/killSession",
+                    Some(params),
+                    Duration::from_secs(15),
+                    crate::app::remote_conn::sidebar_rpc::GpuiRemoteSidebarRpcMode::FireAndForget,
+                    cx,
+                );
+                task.detach();
+            }
+            None => {
+                let params = serde_json::json!({
+                    "action": "close",
+                    "closeSource": "desktop.tabCloseBeforeCreate",
+                    "projectId": project_id,
+                    "reason": "closeTerminal",
+                    "sessionId": session_id,
+                });
+                cx.spawn(async move |_, _| {
+                    let _ = crate::app::gx_store::gx_rpc(None, "/api/transitionSession", params)
+                        .await;
+                })
+                .detach();
+            }
+        }
+        true
+    }
+
     /// Tears down an unbound placeholder tab when its background launch failed, was refused, or
     /// stopped on the Hooks Required modal before creating a session.
     pub(crate) fn cancel_agent_launch_placeholder_for_workspace_project(
@@ -421,7 +519,9 @@ impl GhostexGpuiApp {
         let Some(index) = self
             .agent_launch_placeholders
             .iter()
-            .rposition(|placeholder| placeholder.project_id == workspace_project_id)
+            .rposition(|placeholder| {
+                !placeholder.closed_by_user && placeholder.project_id == workspace_project_id
+            })
         else {
             return;
         };

@@ -271,7 +271,24 @@ impl GhostexGpuiApp {
                 project_id: project_id.clone(),
                 session_id: request.session_id.clone(),
             };
-            let restorable = session_is_restorable_on_close(&self.gx_store.core, &closed_key);
+            let keeps_row = close_keeps_claude_cloud_row(&self.gx_store.core, &closed_key);
+            let restorable =
+                !keeps_row && session_is_restorable_on_close(&self.gx_store.core, &closed_key);
+            let replacement = replacement.or_else(|| {
+                (!request.skip_replacement_fallback)
+                    .then(|| terminal_lifecycle_fallback_focus(&self.gx_store.core, &closed_key))
+                    .flatten()
+            });
+            if keeps_row {
+                self.gx_store_patch_tab_lifecycle(&closed_key, LifecycleState::Sleeping, cx);
+            } else {
+                self.gx_store_tab_lifecycle_intent(
+                    Intent::HideSession {
+                        session: closed_key.clone(),
+                    },
+                    cx,
+                );
+            }
             // CDXC:RemoteMachines 2026-08-08 WHY: a remote direct close focuses its surviving terminal through the same native open as a remote session click; a presentation-only focus update selected the row but never moved keyboard ownership.
             if let Some(replacement) = replacement {
                 self.gx_store_open_remote_tab(&replacement, cx);
@@ -285,9 +302,19 @@ impl GhostexGpuiApp {
                 cx,
             );
             cx.spawn(async move |this, cx| {
-                if task.await.is_ok() && restorable {
+                let result = task.await;
+                if result.is_ok() && restorable {
                     let _ = this.update(cx, |this, _| {
                         this.gx_store_record_closed_session(closed_key);
+                    });
+                } else if result.is_err() && !keeps_row {
+                    let _ = this.update(cx, |this, cx| {
+                        this.gx_store_tab_lifecycle_intent(
+                            Intent::UnhideSession {
+                                session: closed_key,
+                            },
+                            cx,
+                        );
                     });
                 }
             })
@@ -323,7 +350,11 @@ impl GhostexGpuiApp {
         .detach();
     }
 
-    fn gx_store_open_remote_tab(&mut self, session: &SessionKey, cx: &mut gpui::Context<Self>) {
+    pub(crate) fn gx_store_open_remote_tab(
+        &mut self,
+        session: &SessionKey,
+        cx: &mut gpui::Context<Self>,
+    ) {
         let action = open_remote_session_terminal(&session.to_sidebar_session_id(), false, None);
         self.receive_sidebar_native_project_path_action_payload(&action.to_string(), cx);
     }
@@ -347,7 +378,11 @@ impl GhostexGpuiApp {
         );
     }
 
-    fn gx_store_tab_lifecycle_intent(&mut self, intent: Intent, cx: &mut gpui::Context<Self>) {
+    pub(crate) fn gx_store_tab_lifecycle_intent(
+        &mut self,
+        intent: Intent,
+        cx: &mut gpui::Context<Self>,
+    ) {
         let output = self.gx_store.core.handle(Event::Intent(intent), now_ms());
         if !output.changes.is_empty() {
             self.gx_store.sidebar_list.note_changes(&output.changes);

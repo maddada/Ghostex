@@ -195,12 +195,22 @@ impl GhostexGpuiApp {
                         .then_some(*id)
                 })
                 .collect();
-            if session.machine.is_local() {
-                let local_key = crate::app::model::GpuiLocalWorkspaceSessionKey {
-                    project_id: session.project_id.clone(),
-                    session_id: session.session_id.clone(),
-                };
-                self.local_workspace_session_mappings.remove(&local_key);
+            match &session.machine {
+                MachineId::Local => {
+                    let local_key = crate::app::model::GpuiLocalWorkspaceSessionKey {
+                        project_id: session.project_id.clone(),
+                        session_id: session.session_id.clone(),
+                    };
+                    self.local_workspace_session_mappings.remove(&local_key);
+                }
+                MachineId::Remote(remote_machine_id) => {
+                    let remote_key = crate::GpuiRemoteAttachSessionKey {
+                        remote_machine_id: remote_machine_id.clone(),
+                        project_id: session.project_id.clone(),
+                        session_id: session.session_id.clone(),
+                    };
+                    self.remote_attach_sessions.remove(&remote_key);
+                }
             }
             let mut closed_any = false;
             for shell_id in shell_ids {

@@ -24,12 +24,14 @@
 use std::time::{Duration, Instant};
 
 use ghostex_gx_core::{
-    RemoteActionKind, RemoteCallMode, RemoteSessionPlan, RemoteStep, owns_remote_session_message,
-    plan_remote_session_action, session_is_restorable_on_close,
+    Event, Intent, RemoteActionKind, RemoteCallMode, RemoteSessionPlan, RemoteStep,
+    close_keeps_claude_cloud_row, owns_remote_session_message, plan_remote_session_action,
+    session_is_restorable_on_close, terminal_lifecycle_fallback_focus,
 };
 use serde_json::{Value, json};
 
 use super::diagnostics::{record, routine_logging_enabled};
+use super::host::now_ms;
 use crate::GhostexGpuiApp;
 use crate::app::helpers::gpui_normalize_remote_machine_id;
 use crate::app::remote_conn::sidebar_rpc::GpuiRemoteSidebarRpcMode;
@@ -155,8 +157,32 @@ impl GhostexGpuiApp {
             self.gx_store.sidebar_remote.counters.declined_machine += 1;
             return None;
         };
+        let keeps_row_on_close = plan.kind == RemoteActionKind::Close
+            && close_keeps_claude_cloud_row(&self.gx_store.core, &plan.session);
         let restorable_close = plan.kind == RemoteActionKind::Close
+            && !keeps_row_on_close
             && session_is_restorable_on_close(&self.gx_store.core, &plan.session);
+        let hid_row_on_close = if plan.kind == RemoteActionKind::Close && !keeps_row_on_close {
+            let replacement = terminal_lifecycle_fallback_focus(&self.gx_store.core, &plan.session);
+            let output = self.gx_store.core.handle(
+                Event::Intent(Intent::HideSession {
+                    session: plan.session.clone(),
+                }),
+                now_ms(),
+            );
+            let hidden = !output.changes.is_empty();
+            if hidden {
+                self.gx_store.sidebar_list.note_changes(&output.changes);
+                self.gx_store_update_sidebar_list(cx);
+                self.gx_store_publish_workspace_focus(cx);
+            }
+            if let Some(replacement) = replacement {
+                self.gx_store_open_remote_tab(&replacement, cx);
+            }
+            hidden
+        } else {
+            false
+        };
         let counters = &mut self.gx_store.sidebar_remote.counters;
         counters.actions += 1;
         match plan.kind {
@@ -173,6 +199,7 @@ impl GhostexGpuiApp {
         Some(cx.spawn(async move |this, cx| {
             let started = Instant::now();
             let mut index = 0;
+            let mut any_leg_failed = false;
             let outcome = loop {
                 let Some(leg) = plan.legs.get(index) else {
                     break RemoteStep::Done;
@@ -204,6 +231,9 @@ impl GhostexGpuiApp {
                 // its answer delays nothing and decides nothing: `step_after` does not read it.
                 let result = task.await;
                 let ok = result.is_ok();
+                if !ok {
+                    any_leg_failed = true;
+                }
                 if this
                     .update(cx, |this, _| {
                         let counters = &mut this.gx_store.sidebar_remote.counters;
@@ -238,10 +268,22 @@ impl GhostexGpuiApp {
                 }
             };
             let stopped = matches!(outcome, RemoteStep::Stopped { .. });
-            let _ = this.update(cx, |this, _| {
+            let _ = this.update(cx, |this, cx| {
                 if stopped {
                     this.gx_store.sidebar_remote.counters.stopped += 1;
-                } else if restorable_close {
+                } else if any_leg_failed && hid_row_on_close {
+                    let output = this.gx_store.core.handle(
+                        Event::Intent(Intent::UnhideSession {
+                            session: plan.session.clone(),
+                        }),
+                        now_ms(),
+                    );
+                    if !output.changes.is_empty() {
+                        this.gx_store.sidebar_list.note_changes(&output.changes);
+                        this.gx_store_update_sidebar_list(cx);
+                        this.gx_store_publish_workspace_focus(cx);
+                    }
+                } else if !any_leg_failed && restorable_close {
                     this.gx_store_record_closed_session(plan.session.clone());
                 }
                 this.gx_store_record_remote_action(

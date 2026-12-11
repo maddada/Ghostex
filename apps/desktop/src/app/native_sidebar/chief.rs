@@ -1168,6 +1168,11 @@ impl GhostexGpuiApp {
                             Self::native_sidebar_chief_row_id(&machine, project_id, session_id);
                         app.focus_native_sidebar_chief(&row_id, cx);
                     } else if machine.is_empty() || machine == ghostex_gx_core::LOCAL_MACHINE_ID {
+                        if app.discard_created_session_if_placeholder_closed_by_user(
+                            None, project_id, session_id, cx,
+                        ) {
+                            return;
+                        }
                         app.gx_store_focus_created_session(
                             project_id,
                             session_id,
@@ -1176,6 +1181,14 @@ impl GhostexGpuiApp {
                             cx,
                         );
                     } else {
+                        if app.discard_created_session_if_placeholder_closed_by_user(
+                            Some(&machine),
+                            project_id,
+                            session_id,
+                            cx,
+                        ) {
+                            return;
+                        }
                         app.adopt_remote_agent_launch_placeholder(
                             &machine, project_id, session_id, cx,
                         );
