@@ -53,6 +53,11 @@ export interface SessionChatQueuedPrompt {
   waitReason?: string;
   /** The status chip's few words for `waitReason` (server wait_reason.rs). */
   waitLabel?: string;
+  /**
+   * The user paused it: it stays below every row that is not paused and never sends on its own
+   * (server session_chat_queue.rs `deliverable_head`). Always written by a gxserver that can pause rows.
+   */
+  paused?: boolean;
   /** ISO-8601 millis. */
   createdAt: string;
   /** ISO-8601 millis. */
@@ -185,6 +190,11 @@ export interface GxserverUpdateSessionChatQueuedPromptParams {
    * are not `failed`.
    */
   retry?: boolean;
+  /**
+   * `true` pauses the row (it moves to the bottom and never sends on its own), `false` resumes it
+   * (back in line behind the rows that are not paused). A gxserver from before it answers an error.
+   */
+  paused?: boolean;
 }
 
 export interface GxserverRemoveSessionChatQueuedPromptParams {

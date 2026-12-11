@@ -157,6 +157,7 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::DismissIncomingDraft
         | ActionKind::UseIncomingDraft
         | ActionKind::RetryQueue
+        | ActionKind::PauseQueue
         | ActionKind::RemoveQueue
         | ActionKind::TakeBackQueued
         | ActionKind::FirstMessageStart

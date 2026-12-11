@@ -30,6 +30,7 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
     if matches!(
         action.kind,
         ActionKind::RetryQueue
+            | ActionKind::PauseQueue
             | ActionKind::RemoveQueue
             | ActionKind::SendQueue
             | ActionKind::MoveQueue
@@ -214,6 +215,16 @@ pub fn handle(state: &mut ChatState, action: &UserAction, context: &ChatContext)
                 None,
             )
         }
+        ActionKind::PauseQueue => queue_rpc(
+            state,
+            ChatRpcMethod::UpdateSessionChatQueuedPrompt,
+            json!({
+                "promptId": string_param(action, "promptId"),
+                "paused": action.param("paused").and_then(Value::as_bool) == Some(true),
+            }),
+            state.composer.transport.update_queued_prompt,
+            None,
+        ),
         // Removing a failed message also closes the notice that stood for it, which its card
         // replaced, so the notice cannot come back once the message is gone (and gxserver drops
         // the sidebar's dot and the notification with it).

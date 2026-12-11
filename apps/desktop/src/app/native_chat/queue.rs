@@ -82,6 +82,7 @@ fn wait_chip(
     id: &str,
     label: String,
     reason: String,
+    icon: &'static str,
     composer: gpui::Bounds<gpui::Pixels>,
     p: &ChatAppearance,
 ) -> AnyElement {
@@ -113,7 +114,7 @@ fn wait_chip(
         )
         .child(
             gpui::svg()
-                .path("titlebar/clock.svg")
+                .path(icon)
                 .size(px(10.0 * s))
                 .text_color(p.muted),
         )
@@ -295,6 +296,7 @@ impl NativeChatView {
             let id = text(prompt, "id");
             let busy = prompt["busy"] == true;
             let failed = prompt["state"] == "failed";
+            let paused = prompt["paused"] == true;
             let preview = text(prompt, "preview");
             let drag = QueuedPromptDrag {
                 session,
@@ -352,6 +354,24 @@ impl NativeChatView {
                         icon,
                         busy || blocked,
                         command,
+                        p,
+                        cx,
+                    ));
+                }
+                // Pause / Resume sits before Send now (CDXC:SessionChat 2026-12-12 on
+                // server/src/session_chat_queue.rs `deliverable_head`).
+                if capability == "canEdit" && prompt["canPause"] == true {
+                    let (label, icon) = if paused {
+                        ("Resume", "titlebar/player-play.svg")
+                    } else {
+                        ("Pause", "titlebar/player-pause.svg")
+                    };
+                    actions = actions.child(self.queue_action(
+                        format!("queue-pause:{id}"),
+                        label,
+                        icon,
+                        busy,
+                        json!({"type":"pauseQueue","promptId":id,"paused":!paused}),
                         p,
                         cx,
                     ));
@@ -427,7 +447,12 @@ impl NativeChatView {
                         .map(str::to_string),
                     |this, reason| {
                         let label = text(prompt, "waitLabel");
-                        this.child(wait_chip(&id, label, reason, composer, p))
+                        let icon = if paused {
+                            "titlebar/player-pause.svg"
+                        } else {
+                            "titlebar/clock.svg"
+                        };
+                        this.child(wait_chip(&id, label, reason, icon, composer, p))
                     },
                 )
                 .child(actions);
@@ -455,6 +480,8 @@ impl NativeChatView {
                 // `tone_tile`, tone_card.rs).
                 .border_color(p.border.opacity(0.58))
                 .text_color(p.muted)
+                // A paused row reads as set aside; its chip says Paused.
+                .when(paused, |this| this.opacity(0.55).border_dashed())
                 .hover(|style| {
                     let style = style.bg(p.foreground.opacity(0.05));
                     if failed {

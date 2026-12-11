@@ -2077,6 +2077,7 @@ mod tests {
             created_at: created.clone(),
             updated_at: created,
             version: None,
+            paused: false,
         }
     }
 

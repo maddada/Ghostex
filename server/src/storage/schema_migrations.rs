@@ -1456,4 +1456,8 @@ pub const GXSERVER_STORAGE_MIGRATIONS: &[Migration] = &[
         id: "0101_gbots_face",
         sql: include_str!("migrations/0101_gbots_face.sql"),
     },
+    Migration {
+        id: "0102_session_chat_queue_paused",
+        sql: include_str!("migrations/0102_session_chat_queue_paused.sql"),
+    },
 ];

@@ -48,6 +48,12 @@ pub(crate) const MODEL_CHANGE_FAILED_WAIT_REASON: &str =
 /// The status chip's words for [`MODEL_CHANGE_FAILED_WAIT_REASON`].
 pub(crate) const MODEL_CHANGE_FAILED_WAIT_LABEL: &str = "Model change failed";
 
+/// What a paused row's status chip says, and its tooltip. Worded here so every client, an older
+/// phone that has no Pause control included, shows the same chip.
+pub(crate) const PAUSED_WAIT_REASON: &str =
+    "Paused. It stays at the bottom of the queue and won't send until you resume it.";
+pub(crate) const PAUSED_WAIT_LABEL: &str = "Paused";
+
 /// Reason stamped on a row that was mid-delivery when the daemon went down.
 /// Never silently re-sent: the agent may already have received it.
 pub const SESSION_CHAT_QUEUE_RESTART_REASON: &str =
@@ -81,6 +87,9 @@ pub struct SessionChatQueuedPrompt {
     pub updated_at: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub version: Option<u64>,
+    /// The user paused it (`set_prompt_paused`). Always written, so its presence tells a client
+    /// this gxserver can pause rows; a client from before it ignores the field.
+    pub paused: bool,
 }
 
 /// What a waiting row shows: the full sentence and the status chip's short label.
@@ -381,6 +390,7 @@ impl SessionChatQueueSnapshot {
             revision.push_str(prompt.error_message.as_deref().unwrap_or(""));
             revision.push(':');
             revision.push_str(prompt.wait_reason.as_deref().unwrap_or(""));
+            revision.push_str(if prompt.paused { ":paused" } else { "" });
             revision.push('|');
         }
         revision.push('#');
@@ -420,11 +430,14 @@ impl SessionChatQueueSnapshot {
     /// empty or blocked behind a `failed`/`sending` head.
     ///
     /// CDXC:SessionChat 2026-10-12 WHY: a startup send marked Not sent (a message the chat already shows as sent, which waited too long for its session to wake or whose session cannot be woken) is passed over instead of blocking the rows behind it; otherwise every later message to that session waited behind it until someone pressed Remove. Retry puts it back in its old place, ahead of them. A failed row queued for the next stop still blocks the queue.
+    ///
+    /// CDXC:SessionChat 2026-12-12 DECISION: User: "let me please pause sending a queued item so it stays bottom of queue". A paused row is passed over: it never sends on its own, only through its own Send now, and it sits below every row that is not paused (`settle_paused_order`).
     pub fn deliverable_head(&self) -> Option<&SessionChatQueuedPrompt> {
         self.queue
             .iter()
             .find(|prompt| {
-                !(prompt.startup_send && prompt.state == SESSION_CHAT_QUEUE_STATE_FAILED)
+                !prompt.paused
+                    && !(prompt.startup_send && prompt.state == SESSION_CHAT_QUEUE_STATE_FAILED)
             })
             .filter(|prompt| prompt.state == SESSION_CHAT_QUEUE_STATE_QUEUED)
     }
@@ -578,6 +591,7 @@ pub fn handle_session_chat_queue_endpoint(
                     created_at: now_iso(),
                     updated_at: now_iso(),
                     version: None,
+                    paused: false,
                 };
                 let snapshot = read_snapshot(&transaction, &project_id, &session_id)?;
                 let mut value = snapshot_value(&snapshot);
@@ -637,6 +651,20 @@ pub fn handle_session_chat_queue_endpoint(
             let transaction =
                 rusqlite::Transaction::new_unchecked(&db, rusqlite::TransactionBehavior::Immediate)
                     .map_err(sql_error)?;
+            // Pause or Resume alone: the row moves, its text and state stay.
+            if let Some(paused) = params.get("paused").and_then(Value::as_bool) {
+                set_prompt_paused(&transaction, &project_id, &session_id, &prompt_id, paused)?;
+                if text.is_none() && !retry {
+                    let snapshot = read_snapshot(&transaction, &project_id, &session_id)?;
+                    transaction.commit().map_err(sql_error)?;
+                    return Ok(SessionChatQueueEndpointResult {
+                        value: snapshot_value(&snapshot),
+                        project_id,
+                        session_id,
+                        broadcast: true,
+                    });
+                }
+            }
             update_prompt(
                 &transaction,
                 &project_id,
@@ -1181,7 +1209,7 @@ pub fn list_sessions_with_pending_queue(
             r#"
             SELECT DISTINCT projectId, sessionId
             FROM session_chat_queued_prompts
-            WHERE state <> 'failed'
+            WHERE state <> 'failed' AND paused = 0
             UNION SELECT projectId, sessionId FROM session_chat_model_selections
             WHERE state <> 'failed'
             ORDER BY projectId, sessionId
@@ -1214,7 +1242,7 @@ pub fn session_has_pending_session_chat_queue(
     db.query_row(
         r#"
         SELECT COUNT(*) FROM session_chat_queued_prompts
-        WHERE projectId = ?1 AND sessionId = ?2 AND state <> 'failed'
+        WHERE projectId = ?1 AND sessionId = ?2 AND state <> 'failed' AND paused = 0
         "#,
         params![project_id, session_id],
         |row| row.get::<_, i64>(0),
@@ -1379,7 +1407,7 @@ fn read_snapshot(
             .prepare(
                 r#"
                 SELECT promptId, text, state, errorMessage, createdAt, updatedAt, startupSend,
-                  imagePaths, version
+                  imagePaths, version, paused
                 FROM session_chat_queued_prompts
                 WHERE projectId = ?1 AND sessionId = ?2
                 ORDER BY position, createdAt, promptId
@@ -1391,9 +1419,15 @@ fn read_snapshot(
                 let id: String = row.get(0)?;
                 let state: String = row.get(2)?;
                 let version: i64 = row.get(8)?;
+                let paused: bool = row.get(9)?;
                 // A failed pick holds every queued row. In particular, a form answer behind
                 // another message cannot inherit the head row's scheduler annotation.
-                let wait = if model_change_failed && state == SESSION_CHAT_QUEUE_STATE_QUEUED {
+                let wait = if paused && state != SESSION_CHAT_QUEUE_STATE_FAILED {
+                    Some(QueueWait {
+                        text: PAUSED_WAIT_REASON.to_string(),
+                        label: PAUSED_WAIT_LABEL.to_string(),
+                    })
+                } else if model_change_failed && state == SESSION_CHAT_QUEUE_STATE_QUEUED {
                     Some(QueueWait {
                         text: MODEL_CHANGE_FAILED_WAIT_REASON.to_string(),
                         label: MODEL_CHANGE_FAILED_WAIT_LABEL.to_string(),
@@ -1414,6 +1448,7 @@ fn read_snapshot(
                     startup_send: row.get(6)?,
                     image_paths: crate::session_chat_queue_attachments::decode(row.get(7)?),
                     version: u64::try_from(version).ok(),
+                    paused,
                 })
             })
             .map_err(sql_error)?
@@ -1571,6 +1606,7 @@ fn append_prompt(
             created_at: now_iso(),
             updated_at: now_iso(),
             version: Some(next_version),
+            paused: false,
         };
         db.execute(
             r#"
@@ -1598,6 +1634,8 @@ fn append_prompt(
             }
             sql_error(error)
         })?;
+        // A new row goes in ahead of the paused ones, which stay at the bottom.
+        settle_paused_order(db, project_id, session_id, None)?;
         Ok(prompt)
     })
 }
@@ -1797,6 +1835,104 @@ fn remove_prompt(
     })
 }
 
+/// Pauses or resumes one row. Pausing moves it to the very bottom; resuming puts it back in line
+/// at the bottom of the rows that are not paused, ahead of any still paused. A row going to the
+/// agent right now can't be paused.
+fn set_prompt_paused(
+    db: &Connection,
+    project_id: &str,
+    session_id: &str,
+    prompt_id: &str,
+    paused: bool,
+) -> Result<(), DomainStateError> {
+    with_write_tx(db, |db| {
+        let prompt = read_prompt(db, project_id, session_id, prompt_id)?;
+        if prompt.state == SESSION_CHAT_QUEUE_STATE_SENDING {
+            return Err(DomainStateError::bad_request(
+                "This message is going to the agent now, so it can't be changed.",
+            ));
+        }
+        if prompt.paused == paused {
+            return Ok(());
+        }
+        let next_version = bump_queue_version(db, project_id, session_id)? as i64;
+        db.execute(
+            r#"
+            UPDATE session_chat_queued_prompts
+            SET paused = ?4, updatedAt = ?5, version = ?6
+            WHERE promptId = ?1 AND projectId = ?2 AND sessionId = ?3
+            "#,
+            params![
+                prompt_id,
+                project_id,
+                session_id,
+                paused,
+                now_iso(),
+                next_version
+            ],
+        )
+        .map_err(sql_error)?;
+        settle_paused_order(db, project_id, session_id, Some((prompt_id, paused)))
+    })
+}
+
+/// Rewrites the session's positions so every paused row sits below every row that is not,
+/// keeping each group's own order. `moved` is a row just paused (it goes last of all) or resumed
+/// (it goes last of the rows that are not paused).
+fn settle_paused_order(
+    db: &Connection,
+    project_id: &str,
+    session_id: &str,
+    moved: Option<(&str, bool)>,
+) -> Result<(), DomainStateError> {
+    let rows: Vec<(String, bool, i64)> = {
+        let mut statement = db
+            .prepare(
+                r#"
+                SELECT promptId, paused, position FROM session_chat_queued_prompts
+                WHERE projectId = ?1 AND sessionId = ?2
+                ORDER BY position, createdAt, promptId
+                "#,
+            )
+            .map_err(sql_error)?;
+        let rows = statement
+            .query_map(params![project_id, session_id], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })
+            .map_err(sql_error)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(sql_error)?;
+        rows
+    };
+    let moved_id = moved.map(|(id, _)| id);
+    let (mut ordered, mut paused): (Vec<&(String, bool, i64)>, Vec<_>) = rows
+        .iter()
+        .filter(|row| Some(row.0.as_str()) != moved_id)
+        .partition(|row| !row.1);
+    if let Some(row) = moved_id.and_then(|id| rows.iter().find(|row| row.0 == id)) {
+        if row.1 {
+            paused.push(row);
+        } else {
+            ordered.push(row);
+        }
+    }
+    ordered.extend(paused);
+    for (position, (prompt_id, _, old_position)) in ordered.into_iter().enumerate() {
+        if *old_position == position as i64 {
+            continue;
+        }
+        db.execute(
+            r#"
+            UPDATE session_chat_queued_prompts SET position = ?4
+            WHERE promptId = ?1 AND projectId = ?2 AND sessionId = ?3
+            "#,
+            params![prompt_id, project_id, session_id, position as i64],
+        )
+        .map_err(sql_error)?;
+    }
+    Ok(())
+}
+
 /*
 Reorder contract: ids the server does not know are IGNORED, and rows the caller
 omitted keep their relative order AFTER the listed ones. That is what stops a
@@ -1825,6 +1961,15 @@ fn reorder_queue(
                 ordered.push(prompt.id.clone());
             }
         }
+        // A drag never lifts a paused row above one that is not paused.
+        let is_paused = |id: &String| {
+            existing
+                .iter()
+                .any(|prompt| &prompt.id == id && prompt.paused)
+        };
+        let (mut ordered, paused): (Vec<String>, Vec<String>) =
+            ordered.into_iter().partition(|id| !is_paused(id));
+        ordered.extend(paused);
         let next_version = bump_queue_version(db, project_id, session_id)? as i64;
         let timestamp = now_iso();
         for (position, prompt_id) in ordered.iter().enumerate() {
@@ -2339,7 +2484,7 @@ fn read_prompt(
     db.query_row(
         r#"
         SELECT promptId, text, state, errorMessage, createdAt, updatedAt, startupSend, imagePaths,
-          version
+          version, paused
         FROM session_chat_queued_prompts
         WHERE promptId = ?1 AND projectId = ?2 AND sessionId = ?3
         "#,
@@ -2362,6 +2507,7 @@ fn read_prompt(
                 startup_send: row.get(6)?,
                 image_paths: crate::session_chat_queue_attachments::decode(row.get(7)?),
                 version: u64::try_from(version).ok(),
+                paused: row.get(9)?,
             })
         },
     )

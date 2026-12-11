@@ -269,6 +269,10 @@ pub fn queue(state: &ChatState) -> Queue {
                 })
         })
         .map(queued_prompt)
+        .map(|mut row| {
+            row.can_pause = capabilities.can_retry && !row.paused.is_absent() && !row.busy;
+            row
+        })
         .collect();
     prompts.extend(queueing_prompts(state, &prompts));
     Queue {

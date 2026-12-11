@@ -199,6 +199,8 @@ action_kinds! {
 
     // The queue.
     RetryQueue => "retryQueue",
+    // Pause or Resume a queued row (`paused` true or false).
+    PauseQueue => "pauseQueue",
     RemoveQueue => "removeQueue",
     TakeBackQueued => "takeBackQueued",
     // A new coordinator's first message card (composer/first_message.rs).

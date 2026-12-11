@@ -2347,7 +2347,9 @@ Related settings: `autoSleep*`, `keepViewsLoaded`, `clickToWakeSleepingSessions`
 Session Chat renders the same agent session as a chat GUI: composer with
 image paste and Ctrl+G rich prompt editor, a prompt queue that sends when the
 agent stops (a queued message with pictures shows their count; click or tap a
-queued message to see all of it and its pictures), transcript with thinking, tool, and edit cards, subagent
+queued message to see all of it and its pictures; Pause on a queued message
+keeps it at the bottom of the queue, dimmed with a Paused chip, and it never
+sends on its own until you press Resume, while Send now still sends it at once), transcript with thinking, tool, and edit cards, subagent
 transcripts, question and approval cards, rewind, and a note per session (with
 the Session notes extension on).
 **Chat settings** are on three Settings pages: Chat (the default view, tips on new
