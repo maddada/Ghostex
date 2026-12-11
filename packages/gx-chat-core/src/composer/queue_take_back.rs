@@ -45,9 +45,11 @@ pub struct QueueTakeBack {
 }
 
 /// Agents whose own queue gxserver can take a message back out of (Claude Code with Up and its
-/// transcript, Grok Build with its queue panel's `x`).
-fn agent_supports_take_back(agent: Option<&str>) -> bool {
-    matches!(agent, Some("claude" | "grok"))
+/// transcript, Grok Build with its queue panel's `x`). Only their terminal apps have that queue.
+///
+/// CDXC:SessionChat 2026-12-12 WHY: A Native chat writes a message sent mid-turn straight into the agent's input stream (driver_claude.rs `mid_turn_send`), which has no way to take one back, and its pane has no terminal input box for the take-back to read. Offering Back to composer there failed with "Claude is not showing its input box, so nothing was taken back" under the "Not sent" card.
+fn agent_supports_take_back(state: &ChatState) -> bool {
+    !state.session.non_cli_mode && matches!(state.session.agent.as_deref(), Some("claude" | "grok"))
 }
 
 /// A user message the agent holds in its own queue: Claude's enqueue row, or chat's echo of a send
@@ -65,7 +67,7 @@ fn is_takeable(message: &ChatMessage) -> bool {
 pub fn takeable_ids(state: &ChatState) -> Vec<String> {
     // A message still waiting for its pictures never left, whatever the agent (attaching.rs).
     let attaching = crate::composer::attaching::takeable_ids(state);
-    if !agent_supports_take_back(state.session.agent.as_deref()) {
+    if !agent_supports_take_back(state) {
         return attaching;
     }
     let mut ids: Vec<String> = state
@@ -174,7 +176,10 @@ pub fn advance(state: &mut ChatState, request_id: u64, outcome: &RpcOutcome) -> 
     state.core.request_publish();
     let result = match outcome {
         RpcOutcome::Ok { result } => result,
+        // A take-back never sends anything, so its refusal is a plain error line and never the
+        // send's `composerNotReady` card ("Not sent. Your message is back in the chat box.").
         RpcOutcome::Err { message, .. } => {
+            state.core.claim_refusal();
             state.core.fail(message, None);
             return Vec::new();
         }

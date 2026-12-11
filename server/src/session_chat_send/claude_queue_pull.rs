@@ -428,6 +428,16 @@ pub(crate) async fn handle_take_back_session_chat_queued_message_http(
             DomainStateError::bad_request("takeBackSessionChatQueuedMessage requires text."),
         );
     }
+    // CDXC:SessionChat 2026-12-12 WHY: A Native chat's mid-turn message is already in the agent's input stream and its pane shows no terminal input box, so the terminal take-back below can only fail there. Older chat cores still offer Back to composer on Native chats; they read this answer as "The agent already took this message, so it stays sent."
+    if crate::acp::session_is_acp(&target.session)
+        || crate::acp::channel::live(&target.project_id, &target.session_id, "send").is_some()
+    {
+        return routed_json(
+            Some(endpoint_path),
+            StatusCode::OK,
+            rpc_success(request_id, json!({ "takenBack": false, "text": "" })),
+        );
+    }
     match session_chat_agent_for_session(&target.session).as_deref() {
         Some("claude") => {}
         Some("grok") => {
