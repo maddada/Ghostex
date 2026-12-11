@@ -108,7 +108,7 @@ impl GpuiTitlebarReadingPanel {
                 cx.listener(|this, _event: &MouseDownEvent, window, cx| {
                     window.prevent_default();
                     cx.stop_propagation();
-                    let _ = this.main_app.update_in(cx, |app, _window, cx| {
+                    defer_to_main_app(&this.main_app, cx, |app, _window, cx| {
                         app.dispatch_gpui_workspace_sleep_inactive_sessions(cx);
                     });
                 }),
@@ -201,7 +201,7 @@ impl GpuiTitlebarReadingPanel {
             *clean_ram_copied = true;
         }
         cx.notify();
-        let _ = self.main_app.update_in(cx, |app, _window, cx| {
+        defer_to_main_app(&self.main_app, cx, |app, _window, cx| {
             app.upsert_gpui_app_toast(
                 GpuiAppToast {
                     id: "gpui-resources-clean-ram-copied".to_string(),
@@ -498,7 +498,7 @@ impl GpuiTitlebarReadingPanel {
                                 .iter()
                                 .filter_map(|row| row.session_id.clone())
                                 .collect::<Vec<_>>();
-                            let _ = this.main_app.update_in(cx, move |app, _window, cx| {
+                            defer_to_main_app(&this.main_app, cx, move |app, _window, cx| {
                                 for session_id in session_ids {
                                     app.sleep_gpui_titlebar_resource_session(&session_id, cx);
                                 }
@@ -507,7 +507,8 @@ impl GpuiTitlebarReadingPanel {
                             for row in &rows_for_action {
                                 match row.action {
                                     GpuiNativeResourceAction::Browser(tab_id) => {
-                                        let _ = this.main_app.update_in(
+                                        defer_to_main_app(
+                                            &this.main_app,
                                             cx,
                                             move |app, main_window, cx| {
                                                 app.close_browser_tab_model(
@@ -519,9 +520,13 @@ impl GpuiTitlebarReadingPanel {
                                         );
                                     }
                                     GpuiNativeResourceAction::Code => {
-                                        let _ = this.main_app.update_in(cx, |app, _window, cx| {
-                                            app.sleep_titlebar_view(TitlebarMode::Source, cx);
-                                        });
+                                        defer_to_main_app(
+                                            &this.main_app,
+                                            cx,
+                                            |app, _window, cx| {
+                                                app.sleep_titlebar_view(TitlebarMode::Source, cx);
+                                            },
+                                        );
                                     }
                                     GpuiNativeResourceAction::Orphan => {
                                         gpui_terminate_native_resource_processes(
@@ -663,7 +668,7 @@ impl GpuiTitlebarReadingPanel {
                             window.prevent_default();
                             cx.stop_propagation();
                             let main_url = main_url.clone();
-                            let _ = this.main_app.update_in(cx, move |app, main_window, cx| {
+                            defer_to_main_app(&this.main_app, cx, move |app, main_window, cx| {
                                 let settings = shared_settings::shared_sidebar_settings_snapshot();
                                 if !settings.web_links_open_in_app() {
                                     let _ = gpui_spawn_os_open(std::ffi::OsStr::new(&main_url));
@@ -707,7 +712,8 @@ impl GpuiTitlebarReadingPanel {
                 cx.listener(move |this, _event: &MouseDownEvent, window, cx| {
                     window.prevent_default();
                     cx.stop_propagation();
-                    let _ = this.main_app.update_in(cx, |app, _window, cx| {
+                    let focus_session_id = focus_session_id.clone();
+                    defer_to_main_app(&this.main_app, cx, move |app, _window, cx| {
                         app.focus_gpui_titlebar_resource_session(&focus_session_id, cx);
                     });
                     this.close_popup(window, cx);
@@ -722,7 +728,7 @@ impl GpuiTitlebarReadingPanel {
                         window.prevent_default();
                         cx.stop_propagation();
                         let url = url.clone();
-                        let _ = this.main_app.update_in(cx, move |app, main_window, cx| {
+                        defer_to_main_app(&this.main_app, cx, move |app, main_window, cx| {
                             app.open_gpui_browser_action_url(url, main_window, cx);
                         });
                     }),

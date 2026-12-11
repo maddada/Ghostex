@@ -104,6 +104,8 @@ pub(crate) enum GpuiTitlebarPopupContent {
 
 pub(crate) struct GpuiTitlebarPopupWindow {
     main_app: gpui::WeakEntity<GhostexGpuiApp>,
+    /// The dropdown's own window, which its close removes (never a window a callback was handed).
+    popup_window: gpui::AnyWindowHandle,
     kind: GpuiTitlebarPopupKind,
     content: GpuiTitlebarPopupContent,
     _dismiss_subscription: Option<gpui::Subscription>,
@@ -157,13 +159,13 @@ impl GpuiTitlebarPopupWindow {
         if let GpuiTitlebarPopupContent::AccountUsage(panel) = &content {
             panel.update(cx, |panel, cx| panel.focus(window, cx));
         }
+        let popup_window = gpui::Window::window_handle(window);
         cx.new(|cx| {
             let dismiss_subscription = match &content {
-                GpuiTitlebarPopupContent::Menu(menu) => Some(cx.subscribe_in(
+                GpuiTitlebarPopupContent::Menu(menu) => Some(cx.subscribe(
                     menu,
-                    window,
-                    |this: &mut Self, _, _: &DismissEvent, window, cx| {
-                        this.close_from_popup_window(window, cx);
+                    |this: &mut Self, _, _: &DismissEvent, cx| {
+                        this.close_from_popup_window(cx);
                     },
                 )),
                 GpuiTitlebarPopupContent::Reading(_) => None,
@@ -175,6 +177,7 @@ impl GpuiTitlebarPopupWindow {
             };
             Self {
                 main_app,
+                popup_window,
                 kind,
                 content,
                 _dismiss_subscription: dismiss_subscription,
@@ -189,29 +192,26 @@ impl GpuiTitlebarPopupWindow {
         cx: &mut gpui::Context<Self>,
     ) {
         menu.focus_handle(cx).focus(window, cx);
-        self._dismiss_subscription = Some(cx.subscribe_in(
-            &menu,
-            window,
-            |this, _, _: &DismissEvent, window, cx| this.close_from_popup_window(window, cx),
-        ));
+        self._dismiss_subscription = Some(cx.subscribe(&menu, |this, _, _: &DismissEvent, cx| {
+            this.close_from_popup_window(cx)
+        }));
         self.content = GpuiTitlebarPopupContent::Menu(menu);
         cx.notify();
     }
 
-    fn close_from_popup_window(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) {
-        let kind = self.kind;
-        let _ = self.main_app.update_in(cx, |app, _main_window, cx| {
-            app.clear_gpui_titlebar_popup_from_window(kind, cx);
-        });
-        window.remove_window();
+    /// CDXC:Titlebar 2026-12-11 WHY:
+    /// Issue #1561: the app crashed (Windows, "cannot update GpuiTitlebarPopupWindow while it is already being updated"). A dropdown's row, Escape or dismiss called the app from inside the dropdown's own update, and the app updates the dropdown back (closing it, refreshing its rows or feed), re-entering it. `update_in` also found the app's window from whichever window last drew the app, so the call could land in the dropdown's window or another one. The dropdown now reaches the app only once its own update has ended, in the app's own window, and closes through its own window handle.
+    fn close_from_popup_window(&mut self, cx: &mut gpui::Context<Self>) {
+        close_titlebar_popup_window(&self.main_app, self.popup_window, self.kind, cx);
     }
 
     fn update_main_window(
         &self,
         cx: &mut gpui::Context<Self>,
-        update: impl FnOnce(&mut GhostexGpuiApp, &mut Window, &mut gpui::Context<GhostexGpuiApp>),
+        update: impl FnOnce(&mut GhostexGpuiApp, &mut Window, &mut gpui::Context<GhostexGpuiApp>)
+        + 'static,
     ) {
-        let _ = self.main_app.update_in(cx, update);
+        defer_to_main_app(&self.main_app, cx, update);
     }
 
     pub(crate) fn dismiss_account_reset_menu(
@@ -250,6 +250,51 @@ impl GpuiTitlebarPopupWindow {
     }
 }
 
+/// Runs `update` on the main app in the app's own window once the current update has ended, so a
+/// dropdown (or its panel) never calls the app from inside its own update (CDXC:Titlebar 2026-12-11
+/// on `GpuiTitlebarPopupWindow::close_from_popup_window`).
+pub(crate) fn defer_to_main_app(
+    main_app: &gpui::WeakEntity<GhostexGpuiApp>,
+    cx: &mut App,
+    update: impl FnOnce(&mut GhostexGpuiApp, &mut Window, &mut gpui::Context<GhostexGpuiApp>) + 'static,
+) {
+    let main_app = main_app.clone();
+    cx.defer(move |cx| run_in_main_app(&main_app, cx, update));
+}
+
+fn run_in_main_app(
+    main_app: &gpui::WeakEntity<GhostexGpuiApp>,
+    cx: &mut App,
+    update: impl FnOnce(&mut GhostexGpuiApp, &mut Window, &mut gpui::Context<GhostexGpuiApp>),
+) {
+    let Some(app) = main_app.upgrade() else {
+        return;
+    };
+    let Some(main_window) = app.read(cx).main_window_handle else {
+        return;
+    };
+    let _ = main_window.update(cx, |_, window, cx| {
+        app.update(cx, |app, cx| update(app, window, cx));
+    });
+}
+
+/// Closes dropdown `kind` from inside its own window: the app forgets it, then its window
+/// `popup_window` goes, once the current update has ended.
+pub(crate) fn close_titlebar_popup_window(
+    main_app: &gpui::WeakEntity<GhostexGpuiApp>,
+    popup_window: gpui::AnyWindowHandle,
+    kind: GpuiTitlebarPopupKind,
+    cx: &mut App,
+) {
+    let main_app = main_app.clone();
+    cx.defer(move |cx| {
+        run_in_main_app(&main_app, cx, |app, _main_window, cx| {
+            app.clear_gpui_titlebar_popup_from_window(kind, cx);
+        });
+        let _ = popup_window.update(cx, |_, window, _| window.remove_window());
+    });
+}
+
 impl Render for GpuiTitlebarPopupWindow {
     fn render(&mut self, _window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
         let _profile = crate::profiling::span(crate::profiling::Metric::PopupRender);
@@ -263,38 +308,43 @@ impl Render for GpuiTitlebarPopupWindow {
                     cx.stop_propagation();
                     return;
                 }
-                this.close_from_popup_window(window, cx);
+                this.close_from_popup_window(cx);
             }))
             .on_action(
                 cx.listener(|this, action: &ToggleBrowserDevTools, _window, cx| {
-                    this.update_main_window(cx, |_, window, cx| {
-                        window.dispatch_action(Box::new(*action), cx);
+                    let action = *action;
+                    this.update_main_window(cx, move |_, window, cx| {
+                        window.dispatch_action(Box::new(action), cx);
                     });
                 }),
             )
             .on_action(cx.listener(|this, action: &OpenBrowserPaneHistory, _window, cx| {
-                this.update_main_window(cx, |_, window, cx| {
-                    window.dispatch_action(Box::new(*action), cx);
+                let action = *action;
+                this.update_main_window(cx, move |_, window, cx| {
+                    window.dispatch_action(Box::new(action), cx);
                 });
             }))
             .on_action(
                 cx.listener(|this, action: &ShowBrowserPageSizeMenu, _window, cx| {
-                    this.update_main_window(cx, |_, window, cx| {
-                        window.dispatch_action(Box::new(*action), cx);
+                    let action = *action;
+                    this.update_main_window(cx, move |_, window, cx| {
+                        window.dispatch_action(Box::new(action), cx);
                     });
                 }),
             )
             .on_action(
                 cx.listener(|this, action: &SetBrowserDeviceView, _window, cx| {
-                    this.update_main_window(cx, |_, window, cx| {
-                        window.dispatch_action(Box::new(*action), cx);
+                    let action = *action;
+                    this.update_main_window(cx, move |_, window, cx| {
+                        window.dispatch_action(Box::new(action), cx);
                     });
                 }),
             )
             .on_action(
                 cx.listener(|this, action: &SetBrowserPageAppearance, _window, cx| {
-                    this.update_main_window(cx, |_, window, cx| {
-                        window.dispatch_action(Box::new(*action), cx);
+                    let action = *action;
+                    this.update_main_window(cx, move |_, window, cx| {
+                        window.dispatch_action(Box::new(action), cx);
                     });
                 }),
             )
@@ -311,9 +361,10 @@ impl Render for GpuiTitlebarPopupWindow {
             )
             .on_action(
                 cx.listener(|this, action: &OpenGpuiWorkspaceInTarget, _window, cx| {
-                    this.update_main_window(cx, |app, window, cx| {
+                    let target_index = action.target_index as usize;
+                    this.update_main_window(cx, move |app, window, cx| {
                         app.open_active_project_with_open_target_index(
-                            action.target_index as usize,
+                            target_index,
                             window,
                             cx,
                         );
@@ -334,7 +385,7 @@ impl Render for GpuiTitlebarPopupWindow {
                 )
             })
             .on_action(
-                cx.listener(|this, action: &LaunchGpuiExtension, window, cx| {
+                cx.listener(|this, action: &LaunchGpuiExtension, _window, cx| {
                     let extension_id = action.extension_id.clone();
                     this.update_main_window(cx, move |app, main_window, cx| {
                         let Some(trigger_bounds) = app
@@ -352,37 +403,37 @@ impl Render for GpuiTitlebarPopupWindow {
                             cx,
                         );
                     });
-                    this.close_from_popup_window(window, cx);
+                    this.close_from_popup_window(cx);
                 }),
             )
             .on_action(
-                cx.listener(|this, action: &ToggleGpuiExtensionPin, window, cx| {
+                cx.listener(|this, action: &ToggleGpuiExtensionPin, _window, cx| {
                     let extension_id = action.extension_id.clone();
                     let pinned = action.pinned;
                     this.update_main_window(cx, move |app, _window, cx| {
                         app.update_extension_pin(extension_id, pinned, cx);
                     });
-                    this.close_from_popup_window(window, cx);
+                    this.close_from_popup_window(cx);
                 }),
             )
             // The ⋯ menu's rows close it and then act, so a row that opens a popover of its own
             // (Commit's Git menu, Share) opens it on a cleared popup slot.
             .on_action(cx.listener(
-                |this, action: &crate::app::render::workarea_header::header_pins::RunWorkareaHeaderSlot, window, cx| {
+                |this, action: &crate::app::render::workarea_header::header_pins::RunWorkareaHeaderSlot, _window, cx| {
                     let Some(slot) =
                         crate::app::render::workarea_header::header_pins::HeaderSlot::from_key(&action.slot)
                     else {
                         return;
                     };
-                    this.close_from_popup_window(window, cx);
+                    this.close_from_popup_window(cx);
                     this.update_main_window(cx, move |app, main_window, cx| {
                         app.run_header_slot(slot, main_window, cx);
                     });
                 },
             ))
             .on_action(cx.listener(
-                |this, _: &crate::app::render::workarea_header::header_pins::CustomizeWorkareaHeaderButtons, window, cx| {
-                    this.close_from_popup_window(window, cx);
+                |this, _: &crate::app::render::workarea_header::header_pins::CustomizeWorkareaHeaderButtons, _window, cx| {
+                    this.close_from_popup_window(cx);
                     this.update_main_window(cx, |app, main_window, cx| {
                         app.open_gpui_settings_header_buttons(Some(main_window), cx);
                     });
@@ -401,16 +452,17 @@ impl Render for GpuiTitlebarPopupWindow {
                     });
                 },
             ))
-            .on_action(cx.listener(|this, _: &BrowseGpuiExtensions, window, cx| {
+            .on_action(cx.listener(|this, _: &BrowseGpuiExtensions, _window, cx| {
                 this.update_main_window(cx, |app, main_window, cx| {
                     app.open_gpui_settings_extensions_page(Some(main_window), cx);
                 });
-                this.close_from_popup_window(window, cx);
+                this.close_from_popup_window(cx);
             }))
             .on_action(
                 cx.listener(|this, action: &RunGpuiTitlebarGitMenuAction, _window, cx| {
-                    this.update_main_window(cx, |app, _window, cx| {
-                        app.run_gpui_titlebar_git_menu_row(action.row_index as usize, cx);
+                    let row_index = action.row_index as usize;
+                    this.update_main_window(cx, move |app, _window, cx| {
+                        app.run_gpui_titlebar_git_menu_row(row_index, cx);
                     });
                 }),
             )
@@ -449,14 +501,14 @@ impl Render for GpuiTitlebarPopupWindow {
                 }),
             )
             .on_action(
-                cx.listener(|this, action: &RunGpuiTitlebarUpdates, window, cx| {
+                cx.listener(|this, action: &RunGpuiTitlebarUpdates, _window, cx| {
                     let update_all = action.update_all;
                     this.update_main_window(cx, move |app, main_window, cx| {
                         app.run_gpui_titlebar_updates(update_all, Some(main_window), cx);
                     });
                     // Update all keeps the list open so its rows show their spinners.
                     if !update_all {
-                        this.close_from_popup_window(window, cx);
+                        this.close_from_popup_window(cx);
                     }
                 }),
             )
@@ -477,12 +529,12 @@ impl Render for GpuiTitlebarPopupWindow {
                 },
             ))
             .on_action(
-                cx.listener(|this, action: &RunGpuiTitlebarHelpQuestion, window, cx| {
+                cx.listener(|this, action: &RunGpuiTitlebarHelpQuestion, _window, cx| {
                     let question_index = action.question_index as usize;
                     this.update_main_window(cx, move |app, _main_window, cx| {
                         app.run_gpui_titlebar_help_question(question_index, cx);
                     });
-                    this.close_from_popup_window(window, cx);
+                    this.close_from_popup_window(cx);
                 }),
             )
             .on_action(cx.listener(
@@ -612,20 +664,18 @@ impl GpuiTitlebarReadingPanel {
     }
 
     pub(super) fn close_popup(&self, window: &mut Window, cx: &mut gpui::Context<Self>) {
-        let _ = self.main_app.update_in(cx, |app, _main_window, cx| {
-            app.clear_gpui_titlebar_popup_from_window(
-                match self.state {
-                    GpuiTitlebarReadingPanelState::Resources { .. } => {
-                        GpuiTitlebarPopupKind::Resources
-                    }
-                    GpuiTitlebarReadingPanelState::Notifications { .. } => {
-                        GpuiTitlebarPopupKind::Notifications
-                    }
-                },
-                cx,
-            );
-        });
-        window.remove_window();
+        let kind = match self.state {
+            GpuiTitlebarReadingPanelState::Resources { .. } => GpuiTitlebarPopupKind::Resources,
+            GpuiTitlebarReadingPanelState::Notifications { .. } => {
+                GpuiTitlebarPopupKind::Notifications
+            }
+        };
+        close_titlebar_popup_window(
+            &self.main_app,
+            gpui::Window::window_handle(window),
+            kind,
+            cx,
+        );
     }
 
     fn run_resource_secondary_action(
@@ -657,18 +707,18 @@ impl GpuiTitlebarReadingPanel {
         match row.action {
             GpuiNativeResourceAction::Session => {
                 if let Some(session_id) = row.session_id {
-                    let _ = self.main_app.update_in(cx, move |app, _window, cx| {
+                    defer_to_main_app(&self.main_app, cx, move |app, _window, cx| {
                         app.sleep_gpui_titlebar_resource_session(&session_id, cx);
                     });
                 }
             }
             GpuiNativeResourceAction::Browser(tab_id) => {
-                let _ = self.main_app.update_in(cx, move |app, main_window, cx| {
+                defer_to_main_app(&self.main_app, cx, move |app, main_window, cx| {
                     app.close_browser_tab_model(tab_id, main_window, cx);
                 });
             }
             GpuiNativeResourceAction::Code => {
-                let _ = self.main_app.update_in(cx, |app, _window, cx| {
+                defer_to_main_app(&self.main_app, cx, |app, _window, cx| {
                     app.sleep_titlebar_view(TitlebarMode::Source, cx);
                 });
             }

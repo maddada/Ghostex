@@ -153,7 +153,7 @@ impl GpuiTitlebarReadingPanel {
         row: Option<(MachineId, String)>,
         cx: &mut gpui::Context<Self>,
     ) {
-        let _ = self.main_app.update_in(cx, move |app, _main_window, cx| {
+        defer_to_main_app(&self.main_app, cx, move |app, _main_window, cx| {
             app.request_notification_feed_command(
                 action,
                 row.as_ref().map(|(machine, id)| (machine, id.as_str())),
@@ -190,7 +190,7 @@ impl GpuiTitlebarReadingPanel {
         self.send_notification_feed_command("open", Some(row), cx);
         // The store (gx_store/notifications/) focuses and reveals the session; this only makes sure a collapsed sidebar opens so the reveal is visible, the same as the titlebar's reveal-active-session button.
         if let Some(session_id) = reveal_session_id {
-            let _ = self.main_app.update_in(cx, move |app, _main_window, cx| {
+            defer_to_main_app(&self.main_app, cx, move |app, _main_window, cx| {
                 app.reveal_sidebar_session(&session_id, cx);
             });
         }
@@ -249,7 +249,7 @@ impl GpuiTitlebarReadingPanel {
         };
         self.sync_notification_rows(true);
         cx.notify();
-        let _ = self.main_app.update_in(cx, move |app, _main_window, cx| {
+        defer_to_main_app(&self.main_app, cx, move |app, _main_window, cx| {
             app.gx_store_remove_notification_device(machine, device_id, cx);
         });
     }
@@ -310,11 +310,7 @@ impl GpuiTitlebarReadingPanel {
     }
 
     /// Clears every row, on every online computer, and closes the dropdown (CDXC:Notifications
-    /// 2026-11-29 on `render_notifications_header`).
-    ///
-    /// It closes from inside the dropdown's own window the way `close_from_popup_window` does: the
-    /// main app's close removes the dropdown through its window handle, which does nothing while
-    /// that window is the one handling this click.
+    /// 2026-11-29 on `render_notifications_header`), the way `close_from_popup_window` does.
     fn clear_all_notifications(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) {
         if let Some(feed) = self.notifications_feed_mut() {
             feed.items.retain(|item| item.awaiting_approval);
@@ -322,10 +318,7 @@ impl GpuiTitlebarReadingPanel {
         }
         self.sync_notification_rows(false);
         self.send_notification_feed_command("clearAll", None, cx);
-        let _ = self.main_app.update(cx, |app, cx| {
-            app.clear_gpui_titlebar_popup_from_window(GpuiTitlebarPopupKind::Notifications, cx);
-        });
-        window.remove_window();
+        self.close_popup(window, cx);
     }
 
     fn set_hovered_notification(&mut self, id: &str, hovered: bool, cx: &mut gpui::Context<Self>) {
@@ -953,7 +946,7 @@ impl GpuiTitlebarReadingPanel {
             "Notification settings",
             super::native_modal_kit::bind_press(cx, |this: &mut Self, window, cx| {
                 this.close_popup(window, cx);
-                let _ = this.main_app.update(cx, |app, cx| {
+                defer_to_main_app(&this.main_app, cx, |app, _main_window, cx| {
                     app.open_gpui_settings_tab("notifications", None, cx);
                 });
             }),
