@@ -96,6 +96,7 @@ pub(crate) fn resolve_session_chat_file(
     let local_project_path = local_session_chat_path(&context.project_path)
         .ok_or(GpuiSessionChatFileResolutionError::ProjectUnavailable)?;
     let project_root = fs::canonicalize(&local_project_path)
+        .map(ghostex_paths::chat_link::plain_windows_path)
         .map_err(|_| GpuiSessionChatFileResolutionError::ProjectUnavailable)?;
     if !fs::metadata(&project_root).is_ok_and(|metadata| metadata.is_dir()) {
         return Err(GpuiSessionChatFileResolutionError::ProjectUnavailable);
@@ -117,56 +118,50 @@ pub(crate) fn resolve_session_chat_file(
             .map(|relative| home_dir().join(relative))
     };
 
-    let mut candidates = Vec::with_capacity(2);
-    if let Some(candidate) = explicit_candidate {
-        candidates.push((candidate, false));
-    } else {
-        candidates.push((project_root.join(trimmed), true));
-        let working_directory = context
-            .working_directory
-            .as_deref()
-            .filter(|working_directory| !working_directory.as_os_str().is_empty())
-            .map(Path::to_path_buf)
-            .filter(|working_directory| {
-                working_directory.is_absolute()
-                    || working_directory.to_string_lossy().starts_with('/')
-            })
-            .and_then(|working_directory| local_session_chat_path(&working_directory))
-            .and_then(|working_directory| fs::canonicalize(working_directory).ok())
-            .filter(|working_directory| working_directory.starts_with(&project_root));
-        if let Some(working_directory) = working_directory {
-            let cwd_candidate = working_directory.join(trimmed);
-            if candidates
-                .first()
-                .is_none_or(|(candidate, _)| candidate != &cwd_candidate)
+    // A relative link resolves against the project, then the session's working folder, wherever
+    // that leads, and a shortened `.../x` link finds its one file there (CDXC:SessionChat
+    // 2026-12-11 in packages/paths/src/chat_link.rs, GitHub #1562).
+    let candidate = match explicit_candidate {
+        Some(candidate) => fs::canonicalize(&candidate)
+            .ok()
+            .map(ghostex_paths::chat_link::plain_windows_path)
+            .or_else(|| {
+                ghostex_paths::chat_link::resolve_elided_absolute_path(&candidate.to_string_lossy())
+            }),
+        None => {
+            let mut bases = vec![project_root.clone()];
+            if let Some(working_directory) = context
+                .working_directory
+                .as_deref()
+                .filter(|working_directory| {
+                    working_directory.is_absolute()
+                        || working_directory.to_string_lossy().starts_with('/')
+                })
+                .and_then(local_session_chat_path)
+                .and_then(|working_directory| fs::canonicalize(working_directory).ok())
+                .map(ghostex_paths::chat_link::plain_windows_path)
+                .filter(|working_directory| working_directory != &project_root)
             {
-                candidates.push((cwd_candidate, true));
+                bases.push(working_directory);
             }
+            ghostex_paths::chat_link::resolve_relative_chat_link(trimmed, &bases)
         }
-    }
+    };
 
     let mut found_non_file = false;
-    for (candidate, must_stay_in_project) in candidates {
-        let Ok(file_path) = fs::canonicalize(candidate) else {
-            continue;
-        };
-        if must_stay_in_project && !file_path.starts_with(&project_root) {
-            continue;
+    if let Some(file_path) = candidate
+        && let Ok(metadata) = fs::metadata(&file_path)
+    {
+        if metadata.is_file() || metadata.is_dir() {
+            return Ok(GpuiResolvedSessionChatFile {
+                file_path,
+                is_directory: metadata.is_dir(),
+                project_id: context.project_id,
+                project_path: context.project_path,
+                project_root,
+            });
         }
-        let Ok(metadata) = fs::metadata(&file_path) else {
-            continue;
-        };
-        if !metadata.is_file() && !metadata.is_dir() {
-            found_non_file = true;
-            continue;
-        }
-        return Ok(GpuiResolvedSessionChatFile {
-            file_path,
-            is_directory: metadata.is_dir(),
-            project_id: context.project_id,
-            project_path: context.project_path,
-            project_root,
-        });
+        found_non_file = true;
     }
 
     Err(if found_non_file {

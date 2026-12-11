@@ -794,7 +794,10 @@ view from the strip.
   is listed but cannot be picked. A remote session's file cannot reach this
   computer's apps, so System App opens it in VS Code instead. A chat file link can be a
   plain path, a `file://` URL or, on Windows, `C:/...`, `/C:/...` or
-  `file:///C:/...`; all of them open the same file. If you had changed the old Markdown or
+  `file:///C:/...`, on any drive; all of them open the same file. A relative path opens
+  from the project folder, or else from the folder the agent is working in, even when it
+  climbs out of the project (`../other/page.html`), and a shortened path (`.../docs/page.html`)
+  opens the one file in the project that ends that way. If you had changed the old Markdown or
   Images setting, the Markdown and images dropdown reads As before and keeps those choices
   until you pick something else. Videos and audio keep their own Files or system
   app choice; AVIF pictures follow the Markdown and images dropdown, and fonts and

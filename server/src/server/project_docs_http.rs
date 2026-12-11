@@ -144,7 +144,8 @@ async fn browser_link(
     let project_path = {
         let state = state.clone();
         let project_id = request.project_id.clone();
-        tokio::task::spawn_blocking(move || -> Result<String, String> {
+        let session_id = request.session_id.clone();
+        tokio::task::spawn_blocking(move || -> Result<(String, Option<String>), String> {
             let db = open_gxserver_database(&state.paths)
                 .map_err(|error| format!("SQLite gxserver state error: {error}"))?;
             let repository = DomainRepository::new(&db, state.metadata.server_id.as_str());
@@ -153,12 +154,24 @@ async fn browser_link(
                 .ok()
                 .flatten()
                 .ok_or_else(|| format!("Project {project_id} does not exist."))?;
+            // The session's working folder, which a relative link is also read against.
+            let working_directory = (!session_id.is_empty())
+                .then(|| {
+                    repository
+                        .get_session(&project_id, &session_id)
+                        .ok()
+                        .flatten()
+                })
+                .flatten()
+                .and_then(|session| {
+                    crate::session_git_status::effective_session_git_cwd(&session, Some(&project))
+                });
             project
                 .get("path")
                 .and_then(Value::as_str)
                 .map(str::trim)
                 .filter(|path| !path.is_empty())
-                .map(str::to_string)
+                .map(|path| (path.to_string(), working_directory))
                 .ok_or_else(|| "Project has no filesystem path.".to_string())
         })
         .await
@@ -166,8 +179,8 @@ async fn browser_link(
     };
     let path = request.path.clone();
     let target = match project_path {
-        Ok(project_path) => tokio::task::spawn_blocking(move || {
-            project_docs::browser_link_target(&project_path, &path)
+        Ok((project_path, working_directory)) => tokio::task::spawn_blocking(move || {
+            project_docs::browser_link_target(&project_path, working_directory.as_deref(), &path)
         })
         .await
         .unwrap_or_else(|error| Err(error.to_string())),

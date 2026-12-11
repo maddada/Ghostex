@@ -1,0 +1,182 @@
+//! Where a file path an agent wrote in its chat points: a relative path (`src/x.rs`,
+//! `../other/page.html`), a shortened one (`.../docs/page.html`, `…/docs/page.html`), and the plain
+//! spelling of a Windows path once it was made real (`C:\x`, never `\\?\C:\x`).
+//!
+//! CDXC:SessionChat 2026-12-11 WHY:
+//! GitHub #1562: a chat link written relative to the project (`../sibling/page.html`) was refused
+//! when it climbed out of the project, a path relative to the folder the agent's shell was in was
+//! tried only when that folder sat inside the project, and a path some agent UIs shorten with an
+//! ellipsis (`.../x/page.html`) was no path at all, so all three said the file could not be found
+//! while the same file opened as an absolute path. A relative path now resolves against the
+//! project, then against the session's working folder, wherever either leads (the app already
+//! opens any absolute path the chat names); a shortened one is the only file under those folders
+//! that ends with what follows the ellipsis. On Windows a real path is `\\?\X:\…`, which gxserver
+//! refuses as a device path, so the other-drive link `X:\…` failed as soon as it was made real;
+//! [`plain_windows_path`] spells it the way the agent did.
+//! SEE-ALSO: apps/desktop/src/app/session_chat_context_menu.rs (`resolve_session_chat_file`),
+//! server/src/project_docs/browser_link.rs (`browser_link_target`, the web build and the phone).
+
+use std::fs;
+use std::path::{Component, Path, PathBuf};
+
+/// Entries a shortened path's search looks at, at most, before it gives up.
+const ELIDED_SEARCH_MAX_ENTRIES: usize = 50_000;
+/// Folder levels below a search root the shortened path's search goes down.
+const ELIDED_SEARCH_MAX_DEPTH: usize = 16;
+/// Folders the search never enters: dependencies and build output, never what an agent links.
+const ELIDED_SEARCH_SKIPPED_FOLDERS: &[&str] = &["node_modules", "target", "zig-cache"];
+
+/// `path` without Windows' `\\?\` prefix: `\\?\C:\x` as `C:\x`, `\\?\UNC\host\share\x` as
+/// `\\host\share\x`. Any other path is returned as it is.
+pub fn plain_windows_path(path: PathBuf) -> PathBuf {
+    let Some(text) = path.to_str() else {
+        return path;
+    };
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        return PathBuf::from(format!(r"\\{rest}"));
+    }
+    match text.strip_prefix(r"\\?\") {
+        Some(rest)
+            if rest.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+                && rest.as_bytes().get(1) == Some(&b':') =>
+        {
+            PathBuf::from(rest)
+        }
+        _ => path,
+    }
+}
+
+/// What follows the ellipsis of a shortened path (`.../a/b.html`, `…/a/b.html`, `...\a\b.html`),
+/// with `/` between its names; `None` for any other path.
+pub fn elided_path_tail(path: &str) -> Option<String> {
+    let rest = path
+        .strip_prefix("...")
+        .or_else(|| path.strip_prefix('\u{2026}'))?;
+    let rest = rest.strip_prefix(['/', '\\'])?;
+    let names: Vec<&str> = rest
+        .split(['/', '\\'])
+        .filter(|name| !name.is_empty())
+        .collect();
+    if names.is_empty() || names.iter().any(|name| matches!(*name, "." | ".." | "...")) {
+        return None;
+    }
+    Some(names.join("/"))
+}
+
+/// The real file or folder a relative chat link names: `link` joined to each of `bases` in turn
+/// (the project's folder, then the session's working folder), and for a shortened link
+/// ([`elided_path_tail`]) the one file under those folders whose path ends with its tail. `None`
+/// when nothing there exists, or when a shortened link matches more than one file.
+pub fn resolve_relative_chat_link(link: &str, bases: &[PathBuf]) -> Option<PathBuf> {
+    if let Some(tail) = elided_path_tail(link) {
+        for base in bases {
+            if let Ok(found) = fs::canonicalize(base.join(&tail)) {
+                return Some(plain_windows_path(found));
+            }
+        }
+        return find_unique_path_ending_with(&tail, bases);
+    }
+    bases
+        .iter()
+        .find_map(|base| fs::canonicalize(base.join(link)).ok())
+        .map(plain_windows_path)
+}
+
+/// The one file below `roots` whose path ends with the names of `tail`, skipping hidden folders,
+/// dependencies and build output. `None` when none or several do, or the search ran past its
+/// limits without an answer.
+fn find_unique_path_ending_with(tail: &str, roots: &[PathBuf]) -> Option<PathBuf> {
+    let wanted: Vec<&str> = tail.split('/').collect();
+    let file_name = *wanted.last()?;
+    let mut found: Option<PathBuf> = None;
+    let mut seen_roots: Vec<PathBuf> = Vec::new();
+    let mut visited = 0usize;
+    for root in roots {
+        let Ok(root) = fs::canonicalize(root) else {
+            continue;
+        };
+        // The working folder is often inside the project: its files are already searched.
+        if seen_roots.iter().any(|seen| root.starts_with(seen)) {
+            continue;
+        }
+        seen_roots.push(root.clone());
+        let mut folders = vec![(root, 0usize)];
+        while let Some((folder, depth)) = folders.pop() {
+            let Ok(entries) = fs::read_dir(&folder) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                visited += 1;
+                if visited > ELIDED_SEARCH_MAX_ENTRIES {
+                    return None;
+                }
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                let Ok(kind) = entry.file_type() else {
+                    continue;
+                };
+                if kind.is_dir() {
+                    if depth < ELIDED_SEARCH_MAX_DEPTH
+                        && !name.starts_with('.')
+                        && !ELIDED_SEARCH_SKIPPED_FOLDERS.contains(&name.as_ref())
+                    {
+                        folders.push((entry.path(), depth + 1));
+                    }
+                    continue;
+                }
+                if !same_name(&name, file_name) {
+                    continue;
+                }
+                let path = entry.path();
+                if !ends_with_names(&path, &wanted) {
+                    continue;
+                }
+                let real = fs::canonicalize(&path).map(plain_windows_path).ok()?;
+                match &found {
+                    Some(earlier) if earlier != &real => return None,
+                    _ => found = Some(real),
+                }
+            }
+        }
+    }
+    found
+}
+
+fn same_name(a: &str, b: &str) -> bool {
+    if cfg!(windows) {
+        a.eq_ignore_ascii_case(b)
+    } else {
+        a == b
+    }
+}
+
+fn ends_with_names(path: &Path, wanted: &[&str]) -> bool {
+    let names: Vec<String> = path
+        .components()
+        .filter_map(|component| match component {
+            Component::Normal(name) => Some(name.to_string_lossy().into_owned()),
+            _ => None,
+        })
+        .collect();
+    names.len() >= wanted.len()
+        && names[names.len() - wanted.len()..]
+            .iter()
+            .zip(wanted)
+            .all(|(name, wanted)| same_name(name, wanted))
+}
+
+/// An absolute path with a shortened middle (`/home/me/proj/.../docs/page.html`, as the phone
+/// writes a `.../docs/page.html` link of a project at `/home/me/proj`): the one file under the
+/// part before the ellipsis whose path ends with the part after it. `None` for a path without one.
+pub fn resolve_elided_absolute_path(path: &str) -> Option<PathBuf> {
+    let (start, length) = ["/.../", "\\...\\", "/\u{2026}/", "\\\u{2026}\\"]
+        .iter()
+        .filter_map(|marker| path.find(marker).map(|start| (start, marker.len())))
+        .min_by_key(|(start, _)| *start)?;
+    let root = &path[..start];
+    if root.is_empty() {
+        return None;
+    }
+    let tail = &path[start + length..];
+    resolve_relative_chat_link(&format!(".../{tail}"), &[PathBuf::from(root)])
+}

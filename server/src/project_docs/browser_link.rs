@@ -99,8 +99,14 @@ fn lowercase_extension(path: &Path) -> String {
         .to_ascii_lowercase()
 }
 
-/// Resolves `path` against the project folder `project_path`.
-pub fn browser_link_target(project_path: &str, path: &str) -> Result<BrowserLinkTarget, String> {
+/// Resolves `path` against the project folder `project_path`, and a relative path that is not
+/// there against the session's `working_directory` too, or as a shortened `.../x` path
+/// (CDXC:SessionChat 2026-12-11 in packages/paths/src/chat_link.rs, GitHub #1562).
+pub fn browser_link_target(
+    project_path: &str,
+    working_directory: Option<&str>,
+    path: &str,
+) -> Result<BrowserLinkTarget, String> {
     if path.is_empty() || path.contains('\0') {
         return Err("Select a file to open.".to_string());
     }
@@ -108,15 +114,30 @@ pub fn browser_link_target(project_path: &str, path: &str) -> Result<BrowserLink
         return Err(CHAT_FILE_NETWORK_PATH.to_string());
     }
     let root = std::fs::canonicalize(project_path)
+        .map(ghostex_paths::chat_link::plain_windows_path)
         .map_err(|_| "The active project root is unavailable.".to_string())?;
     let asked = expanded_chat_file_path(path);
-    let asked = if asked.is_absolute() {
-        asked
+    let (asked, file) = if asked.is_absolute() {
+        let file = std::fs::canonicalize(&asked)
+            .ok()
+            .map(ghostex_paths::chat_link::plain_windows_path)
+            .or_else(|| {
+                ghostex_paths::chat_link::resolve_elided_absolute_path(&asked.to_string_lossy())
+            });
+        (asked, file)
     } else {
-        root.join(asked)
+        let mut bases = vec![root.clone()];
+        bases.extend(
+            working_directory
+                .map(PathBuf::from)
+                .filter(|folder| folder.is_absolute() && folder != &root),
+        );
+        let file = ghostex_paths::chat_link::resolve_relative_chat_link(path, &bases);
+        let asked = file.clone().unwrap_or_else(|| root.join(&asked));
+        (asked, file)
     };
-    let file = std::fs::canonicalize(&asked)
-        .map_err(|_| "That file is not on the session computer any more.".to_string())?;
+    let file =
+        file.ok_or_else(|| "That file is not on the session computer any more.".to_string())?;
     if !file.is_file() {
         return Err("That path is not a file.".to_string());
     }
