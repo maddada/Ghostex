@@ -83,6 +83,12 @@ pub(crate) fn call(
         } else {
             "remoteError"
         },
-        message: format!("{}: {message}", computer.name),
+        // A message that already names that computer isn't prefixed with its name again
+        // ("m7-arch: m7-arch isn't your main computer").
+        message: if message.contains(computer.name.as_str()) {
+            message
+        } else {
+            format!("{}: {message}", computer.name)
+        },
     })
 }

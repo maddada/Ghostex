@@ -38,20 +38,24 @@ fn sql(error: rusqlite::Error) -> DomainStateError {
     }
 }
 
-fn not_main() -> DomainStateError {
+fn not_main(state: &AppState) -> DomainStateError {
+    let this = crate::connected_computers::this_computer_name();
     DomainStateError {
         code: "conflict",
-        message: format!(
-            "{} isn't your main computer any more. Try again in a moment.",
-            crate::connected_computers::this_computer_name()
-        ),
+        message: match super::status::main_computer(state) {
+            Some(main) => format!(
+                "{this} isn't your main computer: {} is. Pick the main computer in Settings > Sync.",
+                main.name
+            ),
+            None => format!("{this} isn't your main computer yet. Pick it in Settings > Sync."),
+        },
     }
 }
 
 fn require_main(state: &AppState) -> Result<(), DomainStateError> {
     match super::status::main_computer(state) {
         Some(main) if main.this_computer => Ok(()),
-        _ => Err(not_main()),
+        _ => Err(not_main(state)),
     }
 }
 
@@ -62,6 +66,14 @@ pub(crate) fn run(
     from_server: &str,
     params: &Map<String, Value>,
 ) -> Result<Value, DomainStateError> {
+    // The asking computer's copy of the pick, so a pick made there a moment ago counts here
+    // before the next sync round brings it (CDXC:GBots 2026-12-11 in settings_sync/group_view.rs).
+    if let Some(pick) = params.get("pick").filter(|pick| pick.is_object()) {
+        if crate::settings_sync::take_main_computer_pick(state, pick) {
+            super::status::forget_group();
+            super::status::refresh_soon();
+        }
+    }
     match text(params, "op").unwrap_or("count") {
         "count" => {
             let names: Vec<String> = list_bots(db)?.into_iter().map(|bot| bot.name).collect();

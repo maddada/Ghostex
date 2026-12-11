@@ -58,9 +58,19 @@ fn reach_main(
         .ok_or_else(|| away_message(main))
 }
 
-fn call_main(main: &MainComputer, op: &str, extra: Value) -> Result<Value, DomainStateError> {
+fn call_main(
+    state: &AppState,
+    main: &MainComputer,
+    op: &str,
+    extra: Value,
+) -> Result<Value, DomainStateError> {
     let peer = reach_main(main)?;
     let mut call = json!({ "op": op });
+    // This computer's copy of the pick, which made it ask `main` (CDXC:GBots 2026-12-11 in
+    // settings_sync/group_view.rs).
+    if let Some(pick) = crate::settings_sync::main_computer_pick(state) {
+        call["pick"] = pick;
+    }
     if let (Some(call), Some(extra)) = (call.as_object_mut(), extra.as_object()) {
         call.extend(extra.clone());
     }
@@ -87,6 +97,7 @@ pub(crate) fn create_on_main(
         _ => "terminal",
     };
     let mut answer = call_main(
+        state,
         &main,
         "create",
         json!({ "params": Value::Object(params.clone()), "asker": asker }),
@@ -142,6 +153,7 @@ pub(crate) fn run(
                     .find(|computer| computer.server_id == from)
                     .map(|computer| computer.name);
                 call_main(
+                    state,
                     &main,
                     "moveStart",
                     json!({ "from": from, "fromName": from_name, "bots": bots }),
@@ -166,7 +178,7 @@ pub(crate) fn run(
             };
             match main {
                 Some(main) if !main.this_computer => {
-                    call_main(&main, peer_op, json!({}))?;
+                    call_main(state, &main, peer_op, json!({}))?;
                     status::refresh_soon();
                 }
                 _ if op == "mainMoveCancel" => super::job::cancel(state),
