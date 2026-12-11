@@ -140,5 +140,6 @@ pub fn document(state: &ChatState, context: &ChatContext, into: &mut Document) {
     into.marked_heading_strength = state.core.marked_heading_strength;
     into.chat_text_strength = state.core.chat_text_strength;
     into.chat_look = state.transcript_view.effective_chat_look().published();
+    into.reply_sender = crate::transcript::chat_look::reply_sender(state);
     let _ = rows::rows;
 }

@@ -536,6 +536,14 @@ fn your_message(ink: &Ink, state: &PreviewState) -> AnyElement {
     v_flex()
         .w_full()
         .when(!left, |this| this.items_end())
+        .child(block_part(
+            state.look(Part::SenderNames),
+            18.0,
+            ink,
+            h_flex()
+                .when(!left, |this| this.justify_end())
+                .child(label("You", 11.5, ink.muted)),
+        ))
         .child(message)
         .child(action_row(ink, state, !left))
         .into_any_element()
@@ -665,8 +673,23 @@ fn agent_reply(ink: &Ink, state: &PreviewState) -> AnyElement {
                 .rounded(z(14.0))
                 .bg(hsla(ink.reply))
         });
+    let sender = block_part(
+        state.look(Part::SenderNames),
+        20.0,
+        ink,
+        h_flex()
+            .gap(z(5.0))
+            .items_center()
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(label("Claude", 11.5, ink.fg)),
+            )
+            .child(label("· Opus 5.5", 11.5, ink.muted)),
+    );
     v_flex()
         .w_full()
+        .child(sender)
         .child(marked(bubble, ink, body).w_full())
         .child(action_row(ink, state, false))
         .into_any_element()

@@ -388,6 +388,7 @@ pub(crate) mod tests {
                 status_in_transcript: Some(true),
                 spacing: Some("compact".into()),
                 agent_bubble: Some(true),
+                sender_names: Some(true),
             }),
             chat_view: Some(
                 [(

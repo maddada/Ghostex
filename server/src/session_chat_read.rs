@@ -767,6 +767,12 @@ pub(crate) async fn handle_read_session_chat_http(
                     .and_then(Value::as_bool)
                     .unwrap_or(false),
             ),
+            sender_names: Some(
+                settings
+                    .get("chatShowMessageSender")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+            ),
         }),
     );
     // The three Quiet View settings ride every read too, so the phone opens a coordinator's chat in

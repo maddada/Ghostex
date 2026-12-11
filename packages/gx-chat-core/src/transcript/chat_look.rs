@@ -21,6 +21,9 @@
 //! CDXC:SessionChat 2026-12-09 DECISION:
 //! Agent replies in a bubble (`chatAgentReplyBubble`). User: "i want a new setting that makes the agent's final messages appear inside a bubble like we do for the user message (but bit different shade of gray so it's different) cuz now it's hard to differentiate multiple last messages". When on, each turn's final reply (an id in the document's `finalIds`, the same rule that gives a reply its copy and hover actions) draws its words inside a bubble shaped like your message bubble, filled with your message bubble's own colour (user, 2026-12-10: "please make the bg color of agent chat bubble match the user's message bg"); its thinking, tool calls and cards stay outside the bubble. It changes no row the core projects, so the renderers read it from the document's `chatLook.agentBubble`, present only when on. Off by default, like every chat look row: "all of these things need to be advanced mode and if we don't enable anything then it should remain to look like it does now". The bubble's padding is in `visual/agent-reply-bubble.json`.
 //!
+//! CDXC:SessionChat 2026-12-11 DECISION:
+//! Show who sent each message (`chatShowMessageSender`). User: "when i get a reply from the agent or i send a message to an agent please let's show some indicator above the messages or around them somehow to tell me who sent each message (i just want this for final agent replies, and for the user's messages)"; on the mockup page they picked "Name line above" and asked to "add new toggle for this please". When on, each turn's final reply (an id in `finalIds`) has a line above it with the agent's logo, name and the model the chat is on ("Claude · Opus 5.5", [`reply_sender`] plus `optionLabels.modelDisplay`), and each of your messages has a quiet "You" above it; tool calls, thinking and in-between words stay unmarked. It works with and without Agent replies in a bubble. It changes no row, so the renderers read `chatLook.senderNames`, present only when on. Off by default, like every chat look row.
+//!
 //! CDXC:SessionChat 2026-11-07 SEE-ALSO:
 //! packages/settings-catalog/src/general/chat.rs (the rows), server/src/session_chat_read.rs (`chatLook` on every read), apps/desktop/src/app/gx_chat/boot.rs and world.rs (the desktop host's read and live updates), apps/desktop/src/app/native_chat/ (desktop and web) and apps/mobile/app/src/chat/ (phone) draw the document's `chatLook` and must match.
 
@@ -88,6 +91,9 @@ pub struct ChatLook {
     /// Agent replies in a bubble (`chatAgentReplyBubble`): published only when on, like `spacing`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub agent_bubble: bool,
+    /// Show who sent each message (`chatShowMessageSender`): published only when on.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sender_names: bool,
 }
 
 /// A stored Message layout; an unknown value reads as Default.
@@ -158,6 +164,7 @@ impl ChatLook {
                 .as_deref()
                 .map_or(self.spacing, parse_spacing),
             agent_bubble: settings.agent_bubble.unwrap_or(self.agent_bubble),
+            sender_names: settings.sender_names.unwrap_or(self.sender_names),
         }
     }
 
@@ -169,6 +176,24 @@ impl ChatLook {
             ..*self
         })
     }
+}
+
+/// The agent a final reply's sender line names, `{"name", "icon"}` (`chatLook.senderNames`): the
+/// chat's agent as the app writes it ("Claude") and its artwork id, or `None` while the setting is
+/// off or the chat's agent is not known yet. The renderers add the model from
+/// `optionLabels.modelDisplay`.
+pub fn reply_sender(state: &crate::state::ChatState) -> Option<serde_json::Value> {
+    if !state.transcript_view.chat_look.sender_names {
+        return None;
+    }
+    let agent = state
+        .session
+        .agent
+        .as_deref()
+        .filter(|agent| !agent.trim().is_empty())?;
+    let name = crate::transcript::agent_message_card::agent_display_name(agent, agent);
+    let icon = crate::extras::agents::agent_icon_id(Some(agent));
+    Some(serde_json::json!({ "name": name, "icon": icon }))
 }
 
 /// Adopts the look the host sent with its chat settings. From then on the chat read's `chatLook`
@@ -190,7 +215,7 @@ pub fn apply_from_read(view: &mut crate::state::TranscriptViewState, settings: &
 
 /// Adopts what `settings` names, throwing the cached projections away when the look moved, the
 /// same way [`crate::transcript::tool_card::set_enabled`] does: every row's model depends on it.
-/// Message spacing and Agent replies in a bubble move no row (only the renderers read them), so
+/// Message spacing, Agent replies in a bubble and Show who sent each message move no row (only the renderers read them), so
 /// they keep them.
 ///
 /// CDXC:SessionChat 2026-11-13 DECISION:
@@ -205,6 +230,7 @@ fn apply(view: &mut crate::state::TranscriptViewState, settings: &ChatLookSettin
         let rows_moved = ChatLook {
             spacing: view.chat_look.spacing,
             agent_bubble: view.chat_look.agent_bubble,
+            sender_names: view.chat_look.sender_names,
             ..next
         } != view.chat_look;
         view.chat_look = next;

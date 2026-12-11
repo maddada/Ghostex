@@ -747,6 +747,9 @@ pub struct ChatLookSettings {
     /// Agent replies in a bubble (`chatAgentReplyBubble`); an older computer leaves it out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_bubble: Option<bool>,
+    /// Show who sent each message (`chatShowMessageSender`); an older computer leaves it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sender_names: Option<bool>,
 }
 
 /// Result of `POST /api/readSessionChat`: a snapshot without the routing keys.

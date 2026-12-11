@@ -139,6 +139,7 @@ pub const PAGES: &[PageFlags] = &[
             "chatTypeToReply",
             "sessionChatFileEditPreviews",
             "chatAgentReplyBubble",
+            "chatShowMessageSender",
         ],
     },
     PageFlags {

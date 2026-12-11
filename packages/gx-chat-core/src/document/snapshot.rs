@@ -468,6 +468,10 @@ pub struct Document {
     /// `messageLayout` is the effective layout and `spacing` shows only at Compact. Family b.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chat_look: Option<crate::transcript::chat_look::ChatLook>,
+    /// The agent a final reply's sender line names, `{"name","icon"}`, present only while Show
+    /// who sent each message is on (`transcript/chat_look.rs` `reply_sender`). Family b.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_sender: Option<Value>,
     /// Quiet View (`transcript/quiet_view.rs`): the chat's choice, its default and the quiet
     /// lines; absent where the host sends no Quiet View settings (the phone). Family b.
     #[serde(default, skip_serializing_if = "Option::is_none")]

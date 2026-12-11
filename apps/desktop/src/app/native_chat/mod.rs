@@ -197,6 +197,7 @@ mod send_control;
 mod send_popup;
 mod send_tip;
 mod send_watch;
+mod sender_line;
 mod tone_card;
 mod toolbar;
 mod transcript_host;

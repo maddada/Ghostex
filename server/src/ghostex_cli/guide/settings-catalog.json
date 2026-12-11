@@ -700,6 +700,19 @@
       "agentWritable": true
     },
     {
+      "key": "chatShowMessageSender",
+      "title": "Show who sent each message",
+      "subtitle": "Put the agent's name and model above each final reply, and \"You\" above your own messages.",
+      "tab": "chatTranscript",
+      "tabTitle": "Chat Transcript",
+      "section": "chatTranscript",
+      "sectionTitle": "Chat Transcript",
+      "type": "boolean",
+      "default": false,
+      "powerUserFlag": true,
+      "agentWritable": true
+    },
+    {
       "key": "chatMessageSpacing",
       "title": "Message spacing",
       "subtitle": "Compact puts messages closer together and keeps a small row under each message for its buttons, which show on hover.",

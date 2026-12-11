@@ -754,6 +754,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("chatUserMessageStyle", J::Str("default")),
     // CDXC:SessionChat 2026-12-09 SEE-ALSO: Agent replies in a bubble is opt-in, off; the user decision is in packages/gx-chat-core/src/transcript/chat_look.rs.
     ("chatAgentReplyBubble", J::Bool(false)),
+    // CDXC:SessionChat 2026-12-11 SEE-ALSO: Show who sent each message is opt-in, off; the user decision is in packages/gx-chat-core/src/transcript/chat_look.rs.
+    ("chatShowMessageSender", J::Bool(false)),
     // CDXC:SessionChat 2026-11-07 SEE-ALSO: Chat box matches transcript width is opt-in, off; the user decision is on the chat box in apps/desktop/src/app/native_chat/composer.rs.
     ("chatComposerMatchesTranscriptWidth", J::Bool(false)),
     // CDXC:SessionChat 2026-11-07 SEE-ALSO: Message spacing's user decision is in packages/gx-chat-core/src/transcript/chat_look.rs.

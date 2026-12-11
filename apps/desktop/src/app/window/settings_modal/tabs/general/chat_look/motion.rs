@@ -50,6 +50,8 @@ pub(super) enum Part {
     /// Your messages on a full-width strip.
     Band,
     AgentBubble,
+    /// The name line above the agent's reply and "You" above yours.
+    SenderNames,
     Compact,
     /// The code lines in a file edit.
     FileEditCode,
@@ -87,6 +89,7 @@ impl Part {
             Part::LeftAligned => "Left aligned",
             Part::Band => "Band",
             Part::AgentBubble => "Agent reply bubble",
+            Part::SenderNames => "Who sent it",
             Part::Compact => "Compact spacing",
             Part::FileEditCode => "File edit preview",
             Part::QuietLine => "Quiet View",
@@ -118,6 +121,7 @@ pub(super) fn parts_of(key: &str) -> &'static [Part] {
         "chatMessageLayout" => &[Part::LeftAligned],
         "chatUserMessageStyle" => &[Part::Band],
         "chatAgentReplyBubble" => &[Part::AgentBubble],
+        "chatShowMessageSender" => &[Part::SenderNames],
         "chatMessageSpacing" => &[Part::Compact],
         "sessionChatFileEditPreviews" => &[Part::FileEditCode],
         "sessionChatDetailedView" => &[Part::Detailed],
@@ -165,6 +169,7 @@ pub(super) fn parts(values: &SettingsValues, status_line: bool) -> HashMap<Part,
         ),
         (Part::Band, band),
         (Part::AgentBubble, on("chatAgentReplyBubble")),
+        (Part::SenderNames, on("chatShowMessageSender")),
         (
             Part::Compact,
             values.string("chatMessageSpacing") == "compact",

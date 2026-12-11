@@ -191,6 +191,12 @@ pub(super) fn chat_settings() -> ChatSettings {
                         .and_then(Value::as_bool)
                         .unwrap_or(false),
                 ),
+                sender_names: Some(
+                    object
+                        .get("chatShowMessageSender")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false),
+                ),
             }
         }),
         // Quiet View (gx-chat-core `transcript/quiet_view.rs`), the same way: a web page whose

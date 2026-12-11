@@ -17,8 +17,9 @@
 //! - Integers stay integers. A JSON `1` written back as `1.0` is a contract break.
 //! - `chatLook` (`transcript/chat_look.rs`) is absent while every chat look setting is Default,
 //!   which is today's chat; otherwise it is
-//!   `{"messageLayout":"default|left","userStyle":"default|band","agentWork":"default|reduced|quiet","spacing"?:"compact","agentBubble"?:true}`,
-//!   and `messageLayout` is the effective layout (Left whenever `userStyle` is Band).
+//!   `{"messageLayout":"default|left","userStyle":"default|band","agentWork":"default|reduced|quiet","spacing"?:"compact","agentBubble"?:true,"senderNames"?:true}`,
+//!   and `messageLayout` is the effective layout (Left whenever `userStyle` is Band). While
+//!   `senderNames` is on, `replySender` is `{"name","icon"}` (the chat's agent); else absent.
 //! - With `agentWork` Reduced or Quiet, the transcript carries `grouped-work` items
 //!   (`transcript/grouped_work.rs`) where it carried `completed-work`:
 //!   `{"kind":"grouped-work","id":"<first turn id>","label","stats"?,"filesCard","files","filesLabel","simpleFilesLabel","expandable","work","turns","readImages"?,"workButton","workCarrier"?}`.

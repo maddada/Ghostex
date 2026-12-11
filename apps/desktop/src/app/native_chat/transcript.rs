@@ -760,6 +760,8 @@ impl NativeChatView {
                 .into_any_element();
         }
         if message["role"] == "user" && message["suppressed"].is_null() {
+            // Show who sent each message: "You" above your message, on its side (sender_line.rs).
+            row = row.children(self.you_sender_line(!p.left_aligned(), p));
             if p.left_aligned() {
                 return self.left_user_message(row, message, body, reply_focused, p, cx);
             }
@@ -982,13 +984,24 @@ impl NativeChatView {
                     cx,
                 );
                 // Agent replies in a bubble: a turn's final reply wears one (agent_reply_bubble.rs).
-                let words = if p.agent_bubble()
-                    && message["role"] == "assistant"
-                    && self.is_final_reply(message)
-                {
+                let final_reply = message["role"] == "assistant" && self.is_final_reply(message);
+                let words = if p.agent_bubble() && final_reply {
                     p.agent_reply_bubble(words)
                 } else {
                     words
+                };
+                // Show who sent each message: the agent's name and model above a final reply,
+                // bubble or not (sender_line.rs).
+                let words = match final_reply.then(|| self.reply_sender_line(p)).flatten() {
+                    Some(sender) => div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.0 * s))
+                        .min_w_0()
+                        .child(sender)
+                        .child(words)
+                        .into_any_element(),
+                    None => words,
                 };
                 let prose = div().min_w_0().flex_1().child(words);
                 let heading = div()

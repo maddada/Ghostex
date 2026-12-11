@@ -73,6 +73,8 @@ pub(crate) fn chat_transcript() -> Section {
             row("chatUserMessageStyle", "Your messages", "How your messages stand out from the agent's: Default keeps the bubble, Band puts them on a soft full-width strip. Band also left-aligns them.").options(CHAT_USER_MESSAGE_STYLE_OPTIONS),
             // CDXC:SessionChat 2026-12-09 SEE-ALSO: the user's words are in packages/gx-chat-core/src/transcript/chat_look.rs.
             row("chatAgentReplyBubble", "Agent replies in a bubble", "Show each agent reply in a bubble like your own messages, so replies stand apart from the work around them and from each other."),
+            // CDXC:SessionChat 2026-12-11 SEE-ALSO: the user's words are in packages/gx-chat-core/src/transcript/chat_look.rs.
+            row("chatShowMessageSender", "Show who sent each message", "Put the agent's name and model above each final reply, and \"You\" above your own messages."),
             row("chatMessageSpacing", "Message spacing", "Compact puts messages closer together and keeps a small row under each message for its buttons, which show on hover.").options(CHAT_MESSAGE_SPACING_OPTIONS),
             row("sessionChatFileEditPreviews", "Show file edit previews", "Show the first seven code lines in each file edit. Turn off to show only the path and change counts."),
             row("sessionChatDetailedView", "New chats open in", "Normal view, or Detailed view: Quiet View with every line open, so all the work between replies shows. More actions > View in a chat picks Summary, Normal or Detailed for that chat."),
