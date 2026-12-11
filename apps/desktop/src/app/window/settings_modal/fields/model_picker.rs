@@ -549,7 +549,10 @@ impl ModelPickerField {
             point(trigger.origin.x, below)
         };
         let trigger_frame = trigger;
+        // Issue #1569: without `occlude` a click on a row also reached the next row's button
+        // under the card, so each pick opened the next picker.
         let content = div()
+            .occlude()
             .flex()
             .items_start()
             .gap(px(4.0))
