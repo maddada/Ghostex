@@ -64,3 +64,19 @@ pub(crate) fn grok_web_view() -> GpuiCustomView {
         definition: json!({"id": GROK_WEB_VIEW_ID, "name": "Grok Bot", "availability": "all"}),
     }
 }
+
+/// Codex Web uses its own persistent browser profile, not a Codex CLI account or the workspace's
+/// browsing data. The reserved profile name cannot be a workspace UUID.
+pub(crate) const CODEX_WEB_PROFILE: &str = "workspace-codex-web";
+
+/// The Codex web workspace is the same built-in view in every project.
+pub(crate) fn codex_web_view() -> GpuiCustomView {
+    let place = super::place::WebPlace::Codex;
+    GpuiCustomView {
+        id: place.view_id(),
+        title: place.title().into(),
+        enabled: place.enabled(),
+        url: "https://chatgpt.com/codex/".into(),
+        definition: json!({"id": CODEX_WEB_VIEW_ID, "name": place.title(), "availability": "all"}),
+    }
+}

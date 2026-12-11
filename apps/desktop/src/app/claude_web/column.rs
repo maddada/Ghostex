@@ -227,6 +227,7 @@ impl GhostexGpuiApp {
         match place {
             WebPlace::Claude => self.render_claude_web_account_bar(cx),
             WebPlace::Grok => self.render_grok_web_login_bar(cx),
+            WebPlace::Codex => div().into_any_element(),
             WebPlace::Link => self.render_custom_link_bar(cx),
         }
     }

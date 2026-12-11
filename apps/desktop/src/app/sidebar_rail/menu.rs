@@ -42,6 +42,7 @@ fn menu_icon(key: &str) -> (&'static str, Option<&'static str>) {
         "hermes" => ("robot", Some("hermes-agent")),
         "claude" => ("robot", Some("claude")),
         "grok" => ("robot", Some("grok-build")),
+        "codexWeb" => ("robot", Some("codex")),
         _ => {
             let path = super::rail_item_icon(key);
             let name = path

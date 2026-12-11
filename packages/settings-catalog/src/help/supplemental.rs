@@ -581,6 +581,17 @@ pub(crate) const SUPPLEMENTAL_ROWS: &[Supplemental] = &[
         user_only: false,
     },
     Supplemental {
+        key: "codexWebHidden",
+        tab: EXTENSIONS,
+        group: None,
+        section: "official",
+        section_title: "Built-in",
+        title: "Turn off Codex Web",
+        subtitle: "Turn off Codex Web: the desktop sidebar rail entry and its embedded Codex web page. Off by default; turning it off keeps your web sign-in and does not affect Native Codex chats.",
+        options: &[],
+        user_only: false,
+    },
+    Supplemental {
         key: "grokWebHidden",
         tab: EXTENSIONS,
         group: None,

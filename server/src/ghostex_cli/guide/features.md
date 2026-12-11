@@ -10195,6 +10195,12 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   signed in as a different email than its account offers **Sign in as** the
   right account. With no saved Claude account, the page uses one shared
   sign-in. Setting: `claudeWebHidden`.
+- **Codex Web** opens the Codex web workspace inside the Ghostex desktop app.
+  Turn it on in Settings > Extensions > Built-in, then open or pin **Codex Web**
+  from the sidebar rail's ⋯ menu under **Agents**. Click the rail icon again or
+  open a session to go back. Sign in on the web page with your ChatGPT account;
+  the sign-in stays separate from your Native Codex chats and Codex CLI. Turning
+  the extension off keeps the web sign-in. Setting: `codexWebHidden`.
 - **Grok Bot Embed** is a built-in extension, off by default: turn it on with its switch
   in Settings > Extensions > Built-in to use grok.com inside Ghostex. (Not Grok Bot
   Integration, which lets a bot in the Grok Bot app control your agents: see "Grok Bot".) It adds a

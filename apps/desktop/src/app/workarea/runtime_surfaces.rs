@@ -318,6 +318,8 @@ impl GhostexGpuiApp {
                         Some(self.claude_web_profile(&profile, cx)?)
                     } else if slot_key.titlebar_mode().is_grok_web() {
                         Some(self.grok_web_profile())
+                    } else if slot_key.titlebar_mode().is_codex_web() {
+                        Some(crate::app::claude_web::CODEX_WEB_PROFILE.to_string())
                     } else if slot_key.titlebar_mode().is_link_web() {
                         // The links' own profile, or the Browser profile picked from the link
                         // page's toolbar (app/custom_links/page.rs).

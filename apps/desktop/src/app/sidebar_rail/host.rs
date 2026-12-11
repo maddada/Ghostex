@@ -13,6 +13,7 @@ fn rail_web_place(key: &str) -> Option<WebPlace> {
     match key {
         "claude" => Some(WebPlace::Claude),
         "grok" => Some(WebPlace::Grok),
+        "codexWeb" => Some(WebPlace::Codex),
         _ => None,
     }
 }

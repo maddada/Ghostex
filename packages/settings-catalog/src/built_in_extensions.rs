@@ -43,6 +43,8 @@ pub const GBOTS: &str = "gbots";
 /// Claude (claude.ai in a view opened from a header button, with an account bar to switch
 /// between the saved Claude accounts' sign-ins). Off by default.
 pub const CLAUDE_WEB: &str = "claudeWeb";
+/// Codex Web, opened from the desktop sidebar rail. Off by default.
+pub const CODEX_WEB: &str = "codexWeb";
 /// Grok (grok.com in the same place as Claude, opened from its own header button, with a bar to
 /// switch between Grok logins, each with its own browser profile). Off by default.
 pub const GROK_WEB: &str = "grokWeb";
