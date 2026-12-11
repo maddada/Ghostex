@@ -8,7 +8,6 @@ use super::*;
 
 pub(crate) fn apply_browser_page_appearance(browser: &cef::Browser) {
     apply_page_color_scheme(browser, browser_page_appearance());
-    apply_browser_page_colours(browser);
 }
 
 pub(crate) fn next_page_appearance_devtools_message_id() -> c_int {
@@ -1488,7 +1487,6 @@ pub(crate) fn unregister_native_view_browser(native_view: *mut c_void) {
     if let Some(closed) = closed {
         note_windowless_page_focus(closed.identifier(), false);
         cef_devtools_relay_browser_closed(closed.identifier());
-        forget_browser_page_colours(closed.identifier());
     }
     KEYBOARD_ZOOM_CEF_NATIVE_VIEWS.with(|views| {
         views.borrow_mut().remove(&(native_view as usize));

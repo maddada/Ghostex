@@ -235,11 +235,9 @@ wrap_load_handler! {
             if self.app_initiated_close.get() {
                 return;
             }
-            // Chromium drops the colour under the page with the page (browser_page_colours.rs).
             if let (Some(browser), Some(frame)) = (browser, frame)
                 && frame.is_main() != 0
             {
-                reapply_browser_page_backdrop_after_navigation(browser);
                 // A navigation can swap the page's renderer for one that starts unfocused; the
                 // page the user has in front gets Chromium's focus back (CDXC:FocusRouting
                 // 2026-12-09 in app/element/page_frame.rs).
