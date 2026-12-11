@@ -657,11 +657,23 @@ wrap_keyboard_handler! {
             event: Option<&KeyEvent>,
             _os_event: SurfaceKeyOsEvent<'_>,
         ) -> c_int {
+            // CDXC:Hotkeys 2026-12-12 WHY: User, on a Live page: "when i hit the d key i get
+            // 'start dictation' toggling on and off". A 0 here lets CEF hand the key it rebuilt to
+            // `[NSApp mainMenu] performKeyEquivalent:`, and CEF has no Fn flag, so a plain "d"
+            // matched Edit > Start Dictation (Fn+D), through the key down and through the CHAR
+            // that types the letter. Plain typing the page left alone, and every CHAR and key up,
+            // is answered here and never reaches a menu; key downs a shortcut could be (Command,
+            // Control, Alt, Fn, the F keys, Escape, noted in page_keys.rs) still go on to the
+            // menu and GPUI, so Fn+D still dictates and Command chords still work.
             if self.windowless
                 && let (Some(browser), Some(event)) = (browser, event)
-                && event.type_ == KeyEventType::RAWKEYDOWN
             {
-                page_key_unhandled(browser.identifier(), event.windows_key_code);
+                if event.type_ != KeyEventType::RAWKEYDOWN {
+                    return 1;
+                }
+                if !page_key_unhandled(browser.identifier(), event.windows_key_code) {
+                    return 1;
+                }
             }
             0
         }

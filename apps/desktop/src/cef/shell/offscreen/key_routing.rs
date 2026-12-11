@@ -56,8 +56,10 @@ pub(crate) fn note_forwarded_page_key(browser_id: c_int, windows_key_code: i32) 
 }
 
 /// CEF reports a key down the page did not take (`OnKeyEvent`). Keys sent to the same page before
-/// it were taken (Chromium answers in order) and are forgotten.
-pub(crate) fn page_key_unhandled(browser_id: c_int, windows_key_code: i32) {
+/// it were taken (Chromium answers in order) and are forgotten. Returns whether the key was one a
+/// shortcut could be (noted by `note_forwarded_page_key`, now handed back to GPUI); plain typing
+/// returns false.
+pub(crate) fn page_key_unhandled(browser_id: c_int, windows_key_code: i32) -> bool {
     let token = FORWARDED.with(|keys| {
         let mut keys = keys.borrow_mut();
         let index = keys.iter().position(|key| {
@@ -73,10 +75,11 @@ pub(crate) fn page_key_unhandled(browser_id: c_int, windows_key_code: i32) {
         Some(token)
     });
     let Some(token) = token else {
-        return;
+        return false;
     };
     let sink = UNHANDLED_SINK.with(|slot| slot.borrow().clone());
     if let Some(sink) = sink {
         sink(token);
     }
+    true
 }
