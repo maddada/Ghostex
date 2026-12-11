@@ -21,7 +21,7 @@ use tungstenite::protocol::WebSocketConfig;
 use tungstenite::{ClientRequestBuilder, Error as SocketError, Message, Utf8Bytes, WebSocket};
 
 use crate::backlog::{InboundBacklog, Place};
-use crate::wire::{self, Endpoint, Followers, Inbound, StreamKey};
+use crate::wire::{self, Endpoint, FollowerState, Followers, Inbound, StreamKey};
 
 /// Where the thread hands what it read. Called on the socket thread, under the backlog's lock: it
 /// must only queue the value for the host's own thread and return.
@@ -281,18 +281,32 @@ impl Link {
                 self.endpoint = endpoint;
                 if moved {
                     self.attempts = 0;
+                    for follower in self.followers.values_mut() {
+                        follower.position = None;
+                    }
                 }
                 moved
             }
             Command::Follow(key, limit) => {
-                self.followers.insert(key, limit);
+                match self.followers.get_mut(&key) {
+                    Some(follower) => follower.limit = limit,
+                    None => {
+                        self.followers.insert(key, FollowerState::new(limit));
+                    }
+                }
                 false
             }
             Command::Unfollow(key) => {
                 self.followers.remove(&key);
                 false
             }
-            Command::Refresh(_) | Command::Shutdown => false,
+            Command::Refresh(key) => {
+                if let Some(follower) = self.followers.get_mut(&key) {
+                    follower.position = None;
+                }
+                false
+            }
+            Command::Shutdown => false,
         }
     }
 
@@ -353,6 +367,7 @@ impl Link {
                     }
                 }
             };
+            let position_update = wire::position_update(&inbound);
             let sink = &self.sink;
             // A refusal keeps this thread's place in line, so the frame goes over before anything
             // another machine's thread offers after it (`backlog.rs`).
@@ -361,6 +376,9 @@ impl Link {
                 .place
                 .try_admit(bytes, inbound, |inbound| sink(inbound))
             else {
+                if let Some(update) = position_update {
+                    wire::apply_position_update(&mut self.followers, update);
+                }
                 continue;
             };
             if !flush && self.ahead.bytes < READ_AHEAD_BYTES {
@@ -368,12 +386,20 @@ impl Link {
                 return;
             }
             self.ahead.place.admit(bytes, || sink(inbound));
+            if let Some(update) = position_update {
+                wire::apply_position_update(&mut self.followers, update);
+            }
         }
     }
 
     fn serve_reading(&mut self, socket: &mut WebSocket<Counted>) -> End {
-        for (key, limit) in &self.followers {
-            if send(socket, wire::subscribe_message(key, *limit)).is_err() {
+        for (key, follower) in &self.followers {
+            if send(
+                socket,
+                wire::subscribe_message(key, follower.limit, follower.position.clone()),
+            )
+            .is_err()
+            {
                 return End::Lost;
             }
         }
@@ -397,17 +423,27 @@ impl Link {
                             continue;
                         }
                         self.endpoint = endpoint;
+                        for follower in self.followers.values_mut() {
+                            follower.position = None;
+                        }
                         return End::Moved;
                     }
-                    Command::Follow(key, limit) => {
-                        let fresh = self.followers.insert(key.clone(), limit).is_none();
-                        if !fresh {
+                    Command::Follow(key, limit) => match self.followers.get_mut(&key) {
+                        Some(follower) => {
+                            follower.limit = limit;
                             continue;
                         }
-                        send(socket, wire::subscribe_message(&key, limit))
-                    }
-                    Command::Refresh(key) => match self.followers.get(&key) {
-                        Some(limit) => send(socket, wire::subscribe_message(&key, *limit)),
+                        None => {
+                            self.followers.insert(key.clone(), FollowerState::new(limit));
+                            send(socket, wire::subscribe_message(&key, limit, None))
+                        }
+                    },
+                    Command::Refresh(key) => match self.followers.get_mut(&key) {
+                        Some(follower) => {
+                            follower.position = None;
+                            let limit = follower.limit;
+                            send(socket, wire::subscribe_message(&key, limit, None))
+                        }
                         None => continue,
                     },
                     Command::Unfollow(key) => {
