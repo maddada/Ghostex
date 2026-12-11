@@ -74,12 +74,21 @@ impl GhostexGpuiApp {
                 project.display_name.clone()
             };
             self.native_kanban.issue_prefix = normalize_issue_prefix(&prefix_source);
-            self.native_kanban.load_state = Some(KanbanLoadState::Idle);
+            if !self.native_kanban.initial_load_done {
+                self.native_kanban.load_state = Some(KanbanLoadState::Idle);
+            } else {
+                self.native_kanban.invalidate_derived();
+            }
             // Out of render: the conversation request reaches into the store (gx_store/create/board.rs).
             let generation = self.native_kanban.generation;
+            let refresh_mode = if self.native_kanban.initial_load_done {
+                KanbanRefreshMode::Background
+            } else {
+                KanbanRefreshMode::Initial
+            };
             cx.defer_in(window, move |this, _window, cx| {
                 if this.native_kanban.generation == generation {
-                    this.native_kanban_refresh(KanbanRefreshMode::Initial, cx);
+                    this.native_kanban_refresh(refresh_mode, cx);
                     this.native_kanban_request_conversation_state(cx);
                 }
             });

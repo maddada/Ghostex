@@ -20,7 +20,7 @@ use crate::app::model::GpuiSidebarCommandRunState;
 
 impl GhostexGpuiApp {
     /// The store as Quick Access reads it, at `now_ms`.
-    pub(crate) fn gx_store_quick_access_data(&self, now_ms: u64) -> QuickAccessData {
+    pub(crate) fn gx_store_quick_access_data(&mut self, now_ms: u64) -> QuickAccessData {
         let store = &self.gx_store;
         let presentation = store.core.presentation();
         let mut machines: Vec<MachineId> = vec![MachineId::Local];
@@ -30,19 +30,37 @@ impl GhostexGpuiApp {
                 .map(|(machine, _)| machine.clone())
                 .filter(|machine| !machine.is_local()),
         );
-        let mut groups: Vec<QuickAccessStoreGroup> = Vec::new();
-        for machine in &machines {
-            let mut inputs = store.sidebar_list.last_inputs.clone();
-            inputs.ui.selected_machine_id = match machine.remote_id() {
-                Some(id) => id.to_string(),
-                None => ghostex_gx_core::LOCAL_MACHINE_ID.to_string(),
-            };
-            // One machine's list each, or the merged one would list the others twice.
-            inputs.host.merge_machines = false;
-            let mut model = SidebarViewModel::new();
-            model.update(&store.core, &inputs, &ChangeSummary::default(), now_ms);
-            groups.extend(quick_access_store_groups(&model, machine));
-        }
+        let cache_key: crate::app::quick_access::host::QuickAccessGroupsCacheKey = machines
+            .iter()
+            .map(|machine| {
+                let loaded = presentation.loaded(machine);
+                (
+                    machine.clone(),
+                    loaded.map(|l| l.revision),
+                    loaded.is_some_and(|l| l.last_seen),
+                )
+            })
+            .collect();
+        let groups = match self.quick_access.cached_groups(&cache_key) {
+            Some(cached) => cached,
+            None => {
+                let mut groups: Vec<QuickAccessStoreGroup> = Vec::new();
+                for machine in &machines {
+                    let mut inputs = store.sidebar_list.last_inputs.clone();
+                    inputs.ui.selected_machine_id = match machine.remote_id() {
+                        Some(id) => id.to_string(),
+                        None => ghostex_gx_core::LOCAL_MACHINE_ID.to_string(),
+                    };
+                    // One machine's list each, or the merged one would list the others twice.
+                    inputs.host.merge_machines = false;
+                    let mut model = SidebarViewModel::new();
+                    model.update(&store.core, &inputs, &ChangeSummary::default(), now_ms);
+                    groups.extend(quick_access_store_groups(&model, machine));
+                }
+                self.quick_access.store_groups(cache_key, groups.clone());
+                groups
+            }
+        };
         let local_custom_tags = presentation
             .machine(&MachineId::Local)
             .and_then(|entry| entry.side_state().custom_session_tags.clone());

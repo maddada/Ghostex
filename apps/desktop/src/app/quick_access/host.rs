@@ -16,27 +16,68 @@ use std::time::Duration;
 
 use chrono::TimeZone;
 use ghostex_gx_core::{
-    QuickAccessClock, QuickAccessContext, QuickAccessController, QuickAccessEffect,
-    QuickAccessUpdate,
+    MachineId, QuickAccessClock, QuickAccessContext, QuickAccessController, QuickAccessEffect,
+    QuickAccessStoreGroup, QuickAccessUpdate,
 };
 use serde_json::{Value, json};
+use web_time::Instant;
 
 use super::storage::DesktopQuickAccessStorage;
 use crate::GhostexGpuiApp;
 
-/// What `requestAnimationFrame` was in the QuickJS runtime.
+/// Coalescing window for background `store_changed` bursts while Quick Access is open.
 const PUBLISH_FRAME_MS: u64 = 16;
 
-/// The controller and nothing else: the model owns the state.
+/// How long cached per-machine `QuickAccessStoreGroup`s can be reused across rapid keystrokes when
+/// the presentation store has not moved.
+const GROUPS_CACHE_TTL: Duration = Duration::from_secs(1);
+
+pub(crate) type QuickAccessGroupsCacheKey = Vec<(MachineId, Option<i64>, bool)>;
+
+pub(crate) struct QuickAccessGroupsCache {
+    pub(crate) key: QuickAccessGroupsCacheKey,
+    pub(crate) built_at: Instant,
+    pub(crate) groups: Vec<QuickAccessStoreGroup>,
+}
+
+/// The controller and its short-lived per-machine groups cache across rapid keystrokes.
 pub(crate) struct QuickAccessHost {
     controller: QuickAccessController,
+    pub(crate) groups_cache: Option<QuickAccessGroupsCache>,
 }
 
 impl Default for QuickAccessHost {
     fn default() -> Self {
         Self {
             controller: QuickAccessController::new(now_ms()),
+            groups_cache: None,
         }
+    }
+}
+
+impl QuickAccessHost {
+    pub(crate) fn cached_groups(
+        &self,
+        key: &QuickAccessGroupsCacheKey,
+    ) -> Option<Vec<QuickAccessStoreGroup>> {
+        let cache = self.groups_cache.as_ref()?;
+        if &cache.key == key && cache.built_at.elapsed() < GROUPS_CACHE_TTL {
+            Some(cache.groups.clone())
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn store_groups(
+        &mut self,
+        key: QuickAccessGroupsCacheKey,
+        groups: Vec<QuickAccessStoreGroup>,
+    ) {
+        self.groups_cache = Some(QuickAccessGroupsCache {
+            key,
+            built_at: Instant::now(),
+            groups,
+        });
     }
 }
 
@@ -90,9 +131,24 @@ impl GhostexGpuiApp {
     }
 
     /// One command from the Quick Access window (open, a keystroke, a click, a menu item).
+    /// Flushes any `SchedulePublish` immediately on the same `QuickAccessData` snapshot instead of
+    /// sleeping 16 ms and rebuilding every machine's `SidebarViewModel` a second time.
     pub(crate) fn quick_access_command(&mut self, command: Value, cx: &mut gpui::Context<Self>) {
         let effects = self.with_quick_access(cx, |controller, context| {
-            controller.command(&command, context)
+            let mut effects = controller.command(&command, context);
+            let mut flush_now = false;
+            effects.retain(|effect| {
+                if matches!(effect, QuickAccessEffect::SchedulePublish) {
+                    flush_now = true;
+                    false
+                } else {
+                    true
+                }
+            });
+            if flush_now {
+                effects.extend(controller.flush_publish(context));
+            }
+            effects
         });
         self.perform_quick_access_effects(effects, cx);
     }
@@ -101,18 +157,35 @@ impl GhostexGpuiApp {
     /// sizes, saved prompts and their tags).
     pub(crate) fn quick_access_receive(&mut self, message: Value, cx: &mut gpui::Context<Self>) {
         let effects = self.with_quick_access(cx, |controller, context| {
-            controller.receive(&message, context)
+            let mut effects = controller.receive(&message, context);
+            let mut flush_now = false;
+            effects.retain(|effect| {
+                if matches!(effect, QuickAccessEffect::SchedulePublish) {
+                    flush_now = true;
+                    false
+                } else {
+                    true
+                }
+            });
+            if flush_now {
+                effects.extend(controller.flush_publish(context));
+            }
+            effects
         });
         self.perform_quick_access_effects(effects, cx);
     }
 
-    /// The store moved: a showing window republishes, as `sidebarStore.subscribe(publish)` did.
+    /// The store moved: invalidate the groups cache and coalesce republishes while open.
     pub(crate) fn gx_store_quick_access_store_changed(
         &mut self,
         changed: bool,
         cx: &mut gpui::Context<Self>,
     ) {
-        if !changed || !self.quick_access.controller.is_open() {
+        if !changed {
+            return;
+        }
+        self.quick_access.groups_cache = None;
+        if !self.quick_access.controller.is_open() {
             return;
         }
         let effects = self.quick_access.controller.store_changed();

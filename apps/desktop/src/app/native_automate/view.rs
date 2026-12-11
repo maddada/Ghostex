@@ -75,6 +75,9 @@ pub(crate) struct NativeAutomateView {
     appearance: Option<(bool, bool)>,
     /// `None` until the first load for the current scope answers.
     pub(crate) state: Option<AutomationState>,
+    /// Last loaded state per recently visited scope (capped at 12), so switching projects shows
+    /// the last known automations immediately while refreshing in the background.
+    scope_cache: std::collections::HashMap<AutomateScope, AutomationState>,
     pub(crate) loading: bool,
     /// The first load failed, so there is nothing to show but the error and Retry.
     pub(crate) load_error: Option<String>,
@@ -120,6 +123,7 @@ impl NativeAutomateView {
             host: None,
             appearance: None,
             state: None,
+            scope_cache: std::collections::HashMap::new(),
             loading: false,
             load_error: None,
             error_message: None,
@@ -181,9 +185,19 @@ impl NativeAutomateView {
             }
             return appearance_changed;
         }
+        if let (Some(previous_scope), Some(previous_state)) =
+            (self.scope.take(), self.state.take())
+        {
+            if self.scope_cache.len() >= 12 && !self.scope_cache.contains_key(&previous_scope) {
+                if let Some(evict) = self.scope_cache.keys().next().cloned() {
+                    self.scope_cache.remove(&evict);
+                }
+            }
+            self.scope_cache.insert(previous_scope, previous_state);
+        }
         let load = !scope.coming_soon;
+        self.state = self.scope_cache.remove(&scope);
         self.scope = Some(scope);
-        self.state = None;
         self.load_error = None;
         self.error_message = None;
         self.busy_id = None;

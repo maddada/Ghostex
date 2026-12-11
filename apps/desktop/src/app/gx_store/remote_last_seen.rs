@@ -31,8 +31,10 @@
 //! (`seed_last_seen`, and the revision rules that make these rows "held, not live").
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use ghostex_gx_core::protocol::PresentationSnapshot;
 use ghostex_gx_core::{MachineId, encode_uri_component, snapshot_storage_json};
 
 use super::records_storage::{RecordRead, RecordStore, RecordWrite, read_record_raw, write_record};
@@ -125,8 +127,10 @@ pub(crate) struct RemoteLastSeenWriter {
     /// Machines whose copy is owed a build. Ids only: the payload is built when the debounce
     /// fires, because building it clones every row of the machine.
     dirty: BTreeSet<String>,
-    /// Payloads that have been built and have not reached the database yet.
-    owed: BTreeMap<String, String>,
+    /// Snapshots that have been taken and have not reached the database yet; serialized to JSON on
+    /// the background executor (matching `local_last_seen.rs`) so large remote workspaces never
+    /// stall the UI thread.
+    owed: BTreeMap<String, Arc<PresentationSnapshot>>,
     retries: u32,
     /// Bumped by every booking, so a fired timer of a booking that was replaced does nothing.
     booking: u64,
@@ -224,8 +228,7 @@ impl GhostexGpuiApp {
         .detach();
     }
 
-    /// Turns every dirty machine into the payload its key holds. On the UI thread, because the
-    /// store is, and measured (`build_max_us`) rather than assumed to be cheap.
+    /// Captures each dirty machine's snapshot for background serialization.
     fn gx_store_build_last_seen_writes(&mut self) {
         let dirty: Vec<String> = self.gx_store.last_seen.dirty.iter().cloned().collect();
         for machine_id in dirty {
@@ -238,51 +241,63 @@ impl GhostexGpuiApp {
                 .machine(&machine)
                 .filter(|entry| entry.loaded().is_some_and(|loaded| !loaded.last_seen))
                 .and_then(|entry| entry.to_snapshot())
-                .map(|snapshot| (snapshot.revision, snapshot_storage_json(&snapshot)));
+                .map(|snapshot| (snapshot.revision, Arc::new(snapshot)));
             let writer = &mut self.gx_store.last_seen;
             writer.dirty.remove(&machine_id);
-            let Some((revision, raw)) = built else {
+            let Some((revision, snapshot)) = built else {
                 continue;
             };
             let elapsed = started.elapsed().as_micros() as u64;
             writer.counters.build_max_us = writer.counters.build_max_us.max(elapsed);
-            writer.counters.largest_bytes = writer.counters.largest_bytes.max(raw.len() as u64);
             // Recorded as written BEFORE the door answers: what this field means is "the copy for
-            // this revision has been built and handed to the door", and a failure leaves the
-            // payload owed rather than the machine dirty, so a second build of the same rows would
-            // be waste.
+            // this revision has been captured and handed to the door", and a failure leaves the
+            // snapshot owed rather than the machine dirty, so a second capture of the same rows
+            // would be waste.
             writer.written_revision.insert(machine_id.clone(), revision);
-            writer.owed.insert(machine_id, raw);
+            writer.owed.insert(machine_id, snapshot);
         }
     }
 
-    /// Hands everything owed to the door, one machine at a time, on the background executor.
+    /// Serializes and hands everything owed to the door, one machine at a time, on the background
+    /// executor.
     fn gx_store_run_last_seen_writes(&mut self, cx: &mut gpui::Context<Self>) {
-        let owed: Vec<(String, String)> = self
+        let owed: Vec<(String, Arc<PresentationSnapshot>)> = self
             .gx_store
             .last_seen
             .owed
             .iter()
-            .map(|(machine_id, raw)| (machine_id.clone(), raw.clone()))
+            .map(|(machine_id, snapshot)| (machine_id.clone(), snapshot.clone()))
             .collect();
         if owed.is_empty() {
             self.gx_store.last_seen.retries = 0;
             return;
         }
         let now_ms = super::host::now_ms() as i64;
-        for (machine_id, raw) in owed {
+        for (machine_id, snapshot) in owed {
             self.gx_store.last_seen.counters.attempts += 1;
             let background = cx.background_executor().clone();
             cx.spawn(async move |this, cx| {
-                let attempted = raw.clone();
-                let result = background
+                let attempted = snapshot.clone();
+                let (bytes, result) = background
                     .spawn({
                         let machine_id = machine_id.clone();
-                        async move { write_record(STORE, &machine_key(&machine_id), &raw, now_ms) }
+                        async move {
+                            let raw = snapshot_storage_json(&snapshot);
+                            (
+                                raw.len(),
+                                write_record(STORE, &machine_key(&machine_id), &raw, now_ms),
+                            )
+                        }
                     })
                     .await;
                 let _ = this.update(cx, |this, cx| {
-                    this.gx_store_note_last_seen_write(&machine_id, &attempted, result, cx);
+                    this.gx_store_note_last_seen_write(
+                        &machine_id,
+                        &attempted,
+                        bytes,
+                        result,
+                        cx,
+                    );
                 });
             })
             .detach();
@@ -294,13 +309,18 @@ impl GhostexGpuiApp {
     fn gx_store_note_last_seen_write(
         &mut self,
         machine_id: &str,
-        attempted: &str,
+        attempted: &Arc<PresentationSnapshot>,
+        bytes: usize,
         result: Result<RecordWrite, &'static str>,
         cx: &mut gpui::Context<Self>,
     ) {
         let writer = &mut self.gx_store.last_seen;
-        // A payload a newer build replaced is not this attempt's to clear.
-        let current = writer.owed.get(machine_id).map(String::as_str) == Some(attempted);
+        writer.counters.largest_bytes = writer.counters.largest_bytes.max(bytes as u64);
+        // A snapshot a newer build replaced is not this attempt's to clear.
+        let current = writer
+            .owed
+            .get(machine_id)
+            .is_some_and(|owed| Arc::ptr_eq(owed, attempted));
         match result {
             Ok(outcome) => {
                 if current {
@@ -351,18 +371,21 @@ impl GhostexGpuiApp {
     /// Rust row with its own queued one.
     pub(crate) fn gx_store_flush_last_seen_writes(&mut self) {
         self.gx_store_build_last_seen_writes();
-        let owed: Vec<(String, String)> = self
+        let owed: Vec<(String, Arc<PresentationSnapshot>)> = self
             .gx_store
             .last_seen
             .owed
             .iter()
-            .map(|(machine_id, raw)| (machine_id.clone(), raw.clone()))
+            .map(|(machine_id, snapshot)| (machine_id.clone(), snapshot.clone()))
             .collect();
         let now_ms = super::host::now_ms() as i64;
-        for (machine_id, raw) in owed {
+        for (machine_id, snapshot) in owed {
             self.gx_store.last_seen.counters.attempts += 1;
+            let raw = snapshot_storage_json(&snapshot);
+            let bytes = raw.len() as u64;
             let result = write_record(STORE, &machine_key(&machine_id), &raw, now_ms);
             let writer = &mut self.gx_store.last_seen;
+            writer.counters.largest_bytes = writer.counters.largest_bytes.max(bytes);
             writer.owed.remove(&machine_id);
             match result {
                 Ok(RecordWrite::Stored) => writer.counters.writes += 1,

@@ -227,12 +227,7 @@ impl Render for UsageWindowRoot {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_accounts(cx);
         let p = Ink::new();
-        let view = data::build(
-            &self.computers,
-            &self.chosen_computers,
-            &self.hidden_agents,
-            self.metric,
-        );
+        let view = self.cached_or_build_view();
         let body = v_flex()
             .id("usage-window-body")
             .flex_1()

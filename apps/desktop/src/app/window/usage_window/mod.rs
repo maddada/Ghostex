@@ -114,6 +114,10 @@ pub(crate) struct UsageWindowRoot {
     last_answers: BTreeMap<(String, i64), Saved>,
     /// The Update buttons as last drawn (`update_buttons_shown`).
     update_buttons_seen: Vec<(String, String, bool)>,
+    /// Bumped whenever `computers`, `chosen_computers`, `hidden_agents` or `metric` changes so
+    /// `render` reuses the last aggregated `data::View` across hover and scroll frames.
+    view_revision: u64,
+    cached_view: Option<(u64, std::rc::Rc<data::View>)>,
 }
 
 impl UsageWindowRoot {
@@ -142,7 +146,30 @@ impl UsageWindowRoot {
             reading_list_hovered: false,
             last_answers: BTreeMap::new(),
             update_buttons_seen: Vec::new(),
+            view_revision: 0,
+            cached_view: None,
         }
+    }
+
+    pub(crate) fn invalidate_view(&mut self) {
+        self.view_revision = self.view_revision.wrapping_add(1);
+        self.cached_view = None;
+    }
+
+    pub(crate) fn cached_or_build_view(&mut self) -> std::rc::Rc<data::View> {
+        if let Some((revision, view)) = &self.cached_view
+            && *revision == self.view_revision
+        {
+            return view.clone();
+        }
+        let view = std::rc::Rc::new(data::build(
+            &self.computers,
+            &self.chosen_computers,
+            &self.hidden_agents,
+            self.metric,
+        ));
+        self.cached_view = Some((self.view_revision, view.clone()));
+        view
     }
 
     /// The computers to ask: this one, then each connected computer (not a connection back to
@@ -235,6 +262,7 @@ impl UsageWindowRoot {
         for (computer, target) in targets {
             self.ask(computer.id, target, params.clone(), generation, cx);
         }
+        self.invalidate_view();
         cx.notify();
     }
 
@@ -264,6 +292,7 @@ impl UsageWindowRoot {
                     if let Some(computer) = this.computers.iter_mut().find(|c| c.id == id) {
                         if computer.saved.is_none() {
                             computer.saved = Some(saved);
+                            this.invalidate_view();
                         }
                     }
                 }
@@ -338,6 +367,7 @@ impl UsageWindowRoot {
                                 .spawn(async move { saved::write(&id, days, &saved) })
                                 .detach();
                         }
+                        this.invalidate_view();
                     }
                     cx.notify();
                     scanning
@@ -366,7 +396,10 @@ impl UsageWindowRoot {
     }
 
     pub(crate) fn set_metric(&mut self, metric: Metric, cx: &mut Context<Self>) {
-        self.metric = metric;
+        if self.metric != metric {
+            self.metric = metric;
+            self.invalidate_view();
+        }
         if metric == Metric::Limits {
             // Its computer and agent choices are not shown on Limits.
             self.computer_menu = false;
@@ -403,11 +436,13 @@ impl UsageWindowRoot {
         if !self.chosen_computers.remove(id) {
             self.chosen_computers.insert(id.to_string());
         }
+        self.invalidate_view();
         cx.notify();
     }
 
     pub(crate) fn choose_all_computers(&mut self, cx: &mut Context<Self>) {
         self.chosen_computers = self.computers.iter().map(|c| c.id.clone()).collect();
+        self.invalidate_view();
         cx.notify();
     }
 
@@ -415,6 +450,7 @@ impl UsageWindowRoot {
         if !self.hidden_agents.remove(agent) {
             self.hidden_agents.insert(agent.to_owned());
         }
+        self.invalidate_view();
         cx.notify();
     }
 
@@ -429,6 +465,7 @@ impl UsageWindowRoot {
         };
         if let Some(computer) = self.computers.iter_mut().find(|c| c.id == id) {
             computer.state = ComputerState::Loading;
+            self.invalidate_view();
         }
         let params = json!({
             "operation": "usageSummary",
@@ -674,8 +711,13 @@ impl UsageWindowRoot {
     /// The app's account limits, for the Limits view (titlebar/account_usage.rs keeps them fresh).
     fn sync_accounts(&mut self, cx: &gpui::App) {
         if let Some(app) = self.app.upgrade() {
-            self.accounts = app.read(cx).titlebar_accounts.clone();
-            self.limits_order = app.read(cx).titlebar_limits_order.clone();
+            let app = app.read(cx);
+            if self.accounts != app.titlebar_accounts {
+                self.accounts = app.titlebar_accounts.clone();
+            }
+            if self.limits_order != app.titlebar_limits_order {
+                self.limits_order = app.titlebar_limits_order.clone();
+            }
         }
     }
 

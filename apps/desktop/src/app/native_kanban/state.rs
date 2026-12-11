@@ -12,7 +12,7 @@ use super::filters::{KanbanCardView, KanbanViewPreferences};
 use super::model::{BeadsIssue, BoardColumn, BoardTicket, KanbanConversationState};
 
 /// The project a board belongs to. A change of any part reloads the board from scratch.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct KanbanProjectKey {
     pub(crate) project_id: Option<String>,
     pub(crate) project_path: String,
@@ -154,9 +154,21 @@ pub(crate) struct KanbanLaneList {
     pub(crate) measure_key: u64,
 }
 
+/// Cached board snapshot for a recently visited project, shown immediately on project switch
+/// while a fresh Beads read runs in the background.
+pub(crate) struct CachedKanbanProject {
+    pub(crate) column_config: String,
+    pub(crate) columns: Vec<BoardColumn>,
+    pub(crate) hidden_columns: Option<Vec<String>>,
+    pub(crate) issues: Vec<BeadsIssue>,
+    pub(crate) tickets: Vec<BoardTicket>,
+    pub(crate) issues_signature: String,
+}
+
 #[derive(Default)]
 pub(crate) struct NativeKanbanState {
     pub(crate) project: Option<KanbanProjectKey>,
+    pub(crate) project_cache: HashMap<KanbanProjectKey, CachedKanbanProject>,
     /// The project's computer can write a title for a bead created without one; `None` until it
     /// answered, which counts as no.
     pub(crate) title_generation: Option<bool>,
@@ -224,9 +236,32 @@ pub(crate) struct NativeKanbanState {
 }
 
 impl NativeKanbanState {
-    /// Drops everything that belongs to the previous project; the toolbar's view choices, the
-    /// card-detail toggles and the search box carry over like the React board's app-wide ones.
+    /// Switches the board to `project`, caching the previous project's loaded board and restoring
+    /// `project` from cache when available so switching back renders immediately while refreshing
+    /// in the background.
     pub(crate) fn reset_for_project(&mut self, project: KanbanProjectKey) {
+        let mut project_cache = std::mem::take(&mut self.project_cache);
+        if self.initial_load_done
+            && let Some(previous_key) = self.project.take()
+        {
+            if project_cache.len() >= 12 && !project_cache.contains_key(&previous_key) {
+                if let Some(evict) = project_cache.keys().next().cloned() {
+                    project_cache.remove(&evict);
+                }
+            }
+            project_cache.insert(
+                previous_key,
+                CachedKanbanProject {
+                    column_config: std::mem::take(&mut self.column_config),
+                    columns: std::mem::take(&mut self.columns),
+                    hidden_columns: self.hidden_columns.take(),
+                    issues: std::mem::take(&mut self.issues),
+                    tickets: std::mem::take(&mut self.tickets),
+                    issues_signature: std::mem::take(&mut self.issues_signature),
+                },
+            );
+        }
+        let cached = project_cache.remove(&project);
         let generation = self.generation.wrapping_add(1);
         let view = std::mem::take(&mut self.view);
         let card_view = self.card_view;
@@ -242,10 +277,49 @@ impl NativeKanbanState {
         // The board's window stays open across a project switch and shows the new board.
         let detached = self.detached.take();
         let window_redraws = self.window_redraws;
+        let (
+            column_config,
+            columns,
+            hidden_columns,
+            issues,
+            tickets,
+            issues_signature,
+            initial_load_done,
+            load_state,
+        ) = match cached {
+            Some(cached) => (
+                cached.column_config,
+                cached.columns,
+                cached.hidden_columns,
+                cached.issues,
+                cached.tickets,
+                cached.issues_signature,
+                true,
+                Some(KanbanLoadState::Ready),
+            ),
+            None => (
+                String::new(),
+                super::model::build_board_columns(""),
+                None,
+                Vec::new(),
+                Vec::new(),
+                String::new(),
+                false,
+                None,
+            ),
+        };
         *self = Self {
             project: Some(project),
+            project_cache,
             generation,
-            columns: super::model::build_board_columns(""),
+            load_state,
+            initial_load_done,
+            column_config,
+            columns,
+            hidden_columns,
+            issues,
+            tickets,
+            issues_signature,
             view,
             card_view,
             search,

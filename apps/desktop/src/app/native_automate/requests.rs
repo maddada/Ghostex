@@ -9,7 +9,7 @@ use crate::app::helpers::{
 use serde_json::{Value, json};
 
 /// Which automations the view shows, from the sidebar's active project.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct AutomateScope {
     /// The All Automations overview (`scope=all` on the React page).
     pub(crate) all_projects: bool,
