@@ -34,13 +34,27 @@ impl CodexSessionStats {
         {
             return;
         }
-        let Ok(record) = serde_json::from_str::<Value>(line) else {
+        let Ok(Value::Object(record)) = serde_json::from_str::<Value>(line) else {
             return;
         };
+        self.observe_record(&record, reverse);
+    }
+
+    /// Same as [`Self::observe`] for a line the caller already parsed into a JSON object.
+    pub(crate) fn observe_record(&mut self, record: &Map<String, Value>, reverse: bool) {
+        let Some(kind) = record.get("type").and_then(Value::as_str) else {
+            return;
+        };
+        if !matches!(
+            kind,
+            "session_meta" | "turn_context" | "token_usage_record" | "event_msg"
+        ) {
+            return;
+        }
         let Some(payload) = record.get("payload") else {
             return;
         };
-        match record.get("type").and_then(Value::as_str) {
+        match Some(kind) {
             Some("session_meta") => {
                 for (source, target) in [
                     ("cli_version", "version"),

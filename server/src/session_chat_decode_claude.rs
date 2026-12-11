@@ -341,8 +341,13 @@ trigger it. Transient API errors (retries, overloads) carry
 `isApiErrorMessage` without a `refusal` stop reason and are deliberately not
 matched: they resolve on their own and a notice for them would be noise.
 */
+#[allow(dead_code)]
 pub(crate) fn claude_api_refusal_text(line: &str) -> Option<String> {
-    let record = parse_json_object(line)?;
+    claude_api_refusal_record(&parse_json_object(line)?)
+}
+
+/// Same as [`claude_api_refusal_text`] for a record the caller already parsed.
+pub(crate) fn claude_api_refusal_record(record: &Map<String, Value>) -> Option<String> {
     if record.get("type").and_then(Value::as_str) != Some("assistant")
         || record.get("isApiErrorMessage") != Some(&Value::Bool(true))
     {
@@ -972,20 +977,36 @@ pub(crate) fn decode_claude_transcript_line_as_typed(
     decode_claude_line(line, fallback_id, false)
 }
 
+/// Same as [`decode_claude_transcript_line`] for a record the caller already parsed.
+pub(crate) fn decode_claude_transcript_record(
+    record: &Map<String, Value>,
+    fallback_id: &str,
+) -> Option<SessionChatMessage> {
+    decode_claude_record(record, fallback_id, true).map(crate::chat_import::continued::hide_lead_in)
+}
+
 fn decode_claude_line(
     line: &str,
     fallback_id: &str,
     keep_pasted_pictures: bool,
 ) -> Option<SessionChatMessage> {
     let record = parse_json_object(line)?;
+    decode_claude_record(&record, fallback_id, keep_pasted_pictures)
+}
+
+fn decode_claude_record(
+    record: &Map<String, Value>,
+    fallback_id: &str,
+    keep_pasted_pictures: bool,
+) -> Option<SessionChatMessage> {
     let role = record.get("type").and_then(Value::as_str)?;
     if role == CLAUDE_ATTACHMENT_RECORD_TYPE {
-        return decode_claude_queued_command(&record, fallback_id);
+        return decode_claude_queued_command(record, fallback_id);
     }
     if role == CLAUDE_QUEUE_RECORD_TYPE {
-        return decode_claude_queued_prompt(&record, fallback_id);
+        return decode_claude_queued_prompt(record, fallback_id);
     }
-    if let Some(output) = decode_claude_local_command_output(&record, fallback_id) {
+    if let Some(output) = decode_claude_local_command_output(record, fallback_id) {
         return Some(output);
     }
     if role == "system" && record.get("subtype").and_then(Value::as_str) == Some("compact_boundary")
@@ -1002,7 +1023,7 @@ fn decode_claude_line(
             queued: false,
             api_error: None,
             custom_message: None,
-            compaction: claude_compaction_info(&record),
+            compaction: claude_compaction_info(record),
         });
     }
     /*
@@ -1382,7 +1403,14 @@ pub fn decode_claude_turn_lifecycle(
     line: &str,
     fallback_id: &str,
 ) -> Option<SessionChatTurnLifecycle> {
-    let record = parse_json_object(line)?;
+    decode_claude_turn_lifecycle_record(&parse_json_object(line)?, fallback_id)
+}
+
+/// Same as [`decode_claude_turn_lifecycle`] for a record the caller already parsed.
+pub(crate) fn decode_claude_turn_lifecycle_record(
+    record: &Map<String, Value>,
+    fallback_id: &str,
+) -> Option<SessionChatTurnLifecycle> {
     let message = record.get("message").and_then(Value::as_object);
     let timestamp = parse_timestamp(record.get("timestamp"));
 
@@ -1405,14 +1433,14 @@ pub fn decode_claude_turn_lifecycle(
     }
 
     // 1. Interrupt beats everything.
-    if let Some(interrupted_message_id) = claude_interrupted_message_id(&record) {
+    if let Some(interrupted_message_id) = claude_interrupted_message_id(record) {
         return Some(SessionChatTurnLifecycle {
             state: SessionChatTurnLifecycleState::Interrupted,
             turn_id: interrupted_message_id,
             timestamp,
         });
     }
-    if claude_interrupt_marker_row(&record) {
+    if claude_interrupt_marker_row(record) {
         return Some(SessionChatTurnLifecycle {
             state: SessionChatTurnLifecycleState::Interrupted,
             turn_id: extract_string(record.get("uuid")).unwrap_or_else(|| fallback_id.to_string()),
@@ -1449,7 +1477,7 @@ pub fn decode_claude_turn_lifecycle(
     if record.get("type").and_then(Value::as_str) != Some("user") {
         return None;
     }
-    let decoded = decode_claude_transcript_line(line, fallback_id)?;
+    let decoded = decode_claude_transcript_record(record, fallback_id)?;
     if decoded.role != SessionChatRole::User || decoded.blocks.iter().any(is_tool_result_block) {
         return None; // tool-result user rows continue the ACTIVE turn
     }
