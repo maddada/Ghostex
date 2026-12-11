@@ -145,6 +145,11 @@ pub(crate) fn note_registration_pass() {
     REGISTRATION_PASS_DONE.store(true, std::sync::atomic::Ordering::Release);
 }
 
+/// Whether at least one full connected-computers registration pass has completed.
+pub(crate) fn registration_pass_done() -> bool {
+    REGISTRATION_PASS_DONE.load(std::sync::atomic::Ordering::Acquire)
+}
+
 /// Part of LEGACY-SHARED-KEY-SESSION (see [`approve_with_shared_key_session`]): holds the old
 /// shared key's door session in this thread's slot for one machine, and empties the slot when
 /// dropped, on a panic too (review finding 6).
