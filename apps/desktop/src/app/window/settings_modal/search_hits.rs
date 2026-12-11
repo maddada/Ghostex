@@ -51,6 +51,8 @@ pub(crate) enum HitAction {
 /// One result row: an extension that is off whose page or rows match the search.
 pub(crate) struct HiddenSearchHit {
     pub(crate) title: String,
+    /// The page's product-state label (`SettingsTabId::badge`), drawn beside the title.
+    pub(crate) badge: Option<&'static str>,
     pub(crate) line: String,
     pub(crate) action: HitAction,
 }
@@ -105,6 +107,11 @@ pub(crate) fn hidden_search_hits(store: &SettingsStore) -> Vec<HiddenSearchHit> 
             };
             Some(HiddenSearchHit {
                 title: title.to_string(),
+                badge: page.and_then(SettingsTabId::badge).or_else(|| {
+                    gate.pages
+                        .iter()
+                        .find_map(|page| SettingsTabId::from_id(page)?.badge())
+                }),
                 line: built_in::off_search_line(gate.id, page.is_some()),
                 action: HitAction::TurnOn { id: gate.id, page },
             })
@@ -113,6 +120,7 @@ pub(crate) fn hidden_search_hits(store: &SettingsStore) -> Vec<HiddenSearchHit> 
     if !store.collab_installed() && store.tab_search(SettingsTabId::Collab).has_matches() {
         hits.push(HiddenSearchHit {
             title: SettingsTabId::Collab.title().to_string(),
+            badge: SettingsTabId::Collab.badge(),
             line: "Shows once Ghostex Collab is installed.".to_string(),
             action: HitAction::InstallCollab,
         });
@@ -228,11 +236,19 @@ impl GpuiSettingsModalWindow {
                             .flex_1()
                             .min_w_0()
                             .child(
-                                div()
-                                    .text_size(px(14.0))
-                                    .line_height(px(20.0))
-                                    .text_color(hsla(p.foreground))
-                                    .child(ghostex_i18n::tr(&hit.title).to_string()),
+                                h_flex()
+                                    .items_center()
+                                    .gap(px(6.0))
+                                    .child(
+                                        div()
+                                            .text_size(px(14.0))
+                                            .line_height(px(20.0))
+                                            .text_color(hsla(p.foreground))
+                                            .child(ghostex_i18n::tr(&hit.title).to_string()),
+                                    )
+                                    .when_some(hit.badge, |line, badge| {
+                                        line.child(super::fields::title_badge(badge, p))
+                                    }),
                             )
                             .child(
                                 div()

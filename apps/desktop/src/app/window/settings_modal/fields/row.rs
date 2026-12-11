@@ -393,6 +393,22 @@ pub(crate) fn description_info_button(
 
 /// CDXC:Settings 2026-09-09 DECISION:
 /// User: rows show no subtitle text. The description (and any subtitle) lives only in the tooltip behind the hover-revealed info icon next to the label.
+/// The small outlined label beside a title ("Beta", "Not recommended"): a Settings row's badge,
+/// also drawn beside a page's title and its search result.
+pub(crate) fn title_badge(badge: impl Into<SharedString>, p: &SettingsPalette) -> Div {
+    div()
+        .flex_shrink_0()
+        .px(px(6.0))
+        .py(px(2.0))
+        .rounded(px(6.0))
+        .border_1()
+        .border_color(hsla(p.hairline))
+        .text_size(px(11.0))
+        .line_height(px(14.0))
+        .text_color(hsla(p.muted))
+        .child(tr_text(badge.into()))
+}
+
 /// `SettingRow`: the label line on the left (asterisk, `↳` prefix, label, badge and info icon) and the control on the right, or under the label for a wide row.
 ///
 /// CDXC:Release 2026-10-22 WHY: the body lives in the non-generic `setting_row_bound`; generic over the page it was copied into the release binary once per page and id type (14 copies, about 0.15 MB).
@@ -474,19 +490,7 @@ fn setting_row_bound(
         );
     }
     if let Some(badge) = spec.badge.clone() {
-        label_line = label_line.child(
-            div()
-                .flex_shrink_0()
-                .px(px(6.0))
-                .py(px(2.0))
-                .rounded(px(6.0))
-                .border_1()
-                .border_color(hsla(p.hairline))
-                .text_size(px(11.0))
-                .line_height(px(14.0))
-                .text_color(hsla(p.muted))
-                .child(tr_text(badge)),
-        );
+        label_line = label_line.child(title_badge(badge, p));
     }
     if spec.experimental {
         label_line = label_line.child(

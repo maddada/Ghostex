@@ -79,12 +79,20 @@ fn page_header(tab: SettingsTabId, p: &SettingsPalette, intro: Option<String>) -
         .px(px(2.0))
         .gap(px(4.0))
         .child(
-            div()
-                .text_size(px(20.0))
-                .line_height(px(26.0))
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(hsla(p.foreground))
-                .child(ghostex_i18n::tr(tab.title())),
+            gpui_component::h_flex()
+                .items_center()
+                .gap(px(8.0))
+                .child(
+                    div()
+                        .text_size(px(20.0))
+                        .line_height(px(26.0))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(hsla(p.foreground))
+                        .child(ghostex_i18n::tr(tab.title())),
+                )
+                .when_some(tab.badge(), |line, badge| {
+                    line.child(super::fields::title_badge(badge, p))
+                }),
         )
         .when_some(intro, |header, intro| {
             header.child(

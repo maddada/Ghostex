@@ -454,6 +454,16 @@ impl SettingsTabId {
         Self::RAIL_ORDER.into_iter().find(|tab| tab.id() == id)
     }
 
+    /// A product-state label drawn beside the page's title and its search result ("Beta").
+    ///
+    /// CDXC:Connectors 2026-12-11 DECISION: the user asked to mark the Connectors page and the Connectors Hub as Beta for now: a Beta badge beside its title in Settings, its Settings search row and the phone's Connectors screen.
+    pub(crate) fn badge(self) -> Option<&'static str> {
+        match self {
+            SettingsTabId::Connectors => Some("Beta"),
+            _ => None,
+        }
+    }
+
     /// The rail label.
     ///
     /// CDXC:Settings 2026-12-08 DECISION:
