@@ -56,6 +56,7 @@ const NUDGE_WORKER_IDLE_CLOSE: Duration = Duration::from_secs(30);
 
 struct CachedStore {
     store: SearchStore,
+    store_root: PathBuf,
     favorites: FavoriteSet,
     favorites_path: PathBuf,
     opencode_error: Option<String>,
@@ -67,6 +68,48 @@ struct CachedStore {
     /// Whether it was built with Read chats from outside Ghostex on; a store built the other way
     /// is stale (CDXC:AgentDataAccess 2026-11-29 in agent_data_access.rs).
     outside_chats: bool,
+    facets_cache: HashMap<(u8, u16), ((i64, u64), Vec<String>, Vec<Agent>)>,
+    total_cache: HashMap<(u8, u16), ((i64, u64), usize)>,
+}
+
+fn facet_cache_key(kinds: &[RecordKind], agents: &[Agent]) -> (u8, u16) {
+    let k = kinds.iter().fold(0u8, |mask, kind| {
+        mask | match kind {
+            RecordKind::User => 1 << 0,
+            RecordKind::AgentAnswer => 1 << 1,
+        }
+    });
+    let a = agents.iter().fold(0u16, |mask, agent| mask | agent.bit());
+    (k, a)
+}
+
+impl CachedStore {
+    fn cached_total_count(&mut self, kinds: &[RecordKind], agents: &[Agent]) -> usize {
+        let key = facet_cache_key(kinds, agents);
+        let token = self.store.change_token();
+        if let Some(&(cached_token, total)) = self.total_cache.get(&key) {
+            if cached_token == token {
+                return total;
+            }
+        }
+        let total = self.store.total_count(kinds, agents);
+        self.total_cache.insert(key, (token, total));
+        total
+    }
+
+    fn cached_facets(&mut self, kinds: &[RecordKind], agents: &[Agent]) -> (Vec<String>, Vec<Agent>) {
+        let key = facet_cache_key(kinds, agents);
+        let token = self.store.change_token();
+        if let Some((cached_token, projects, present_agents)) = self.facets_cache.get(&key) {
+            if *cached_token == token {
+                return (projects.clone(), present_agents.clone());
+            }
+        }
+        let (projects, present_agents) = self.store.facets(kinds, agents);
+        self.facets_cache
+            .insert(key, (token, projects.clone(), present_agents.clone()));
+        (projects, present_agents)
+    }
 }
 
 /// While Read chats from outside Ghostex is off, Find keeps its store in this folder of the cache:
@@ -77,6 +120,8 @@ const GHOSTEX_CHATS_ONLY_STORE_DIR: &str = "ghostex-chats-only";
 static CACHE: OnceLock<Mutex<Option<CachedStore>>> = OnceLock::new();
 static SYNC_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 static BACKFILL_RUNNING: AtomicBool = AtomicBool::new(false);
+static BG_SYNC_RUNNING: AtomicBool = AtomicBool::new(false);
+static FORCE_NEXT_SYNC: AtomicBool = AtomicBool::new(false);
 
 fn cache() -> &'static Mutex<Option<CachedStore>> {
     CACHE.get_or_init(|| Mutex::new(None))
@@ -195,6 +240,74 @@ impl Drop for BackfillGuard {
     }
 }
 
+struct BgSyncGuard;
+impl Drop for BgSyncGuard {
+    fn drop(&mut self) {
+        BG_SYNC_RUNNING.store(false, Ordering::Release);
+    }
+}
+
+fn spawn_background_sync(paths: crate::paths::GxserverPaths) {
+    if BG_SYNC_RUNNING
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return;
+    }
+    if std::thread::Builder::new()
+        .name("ghostex-find-sync".to_string())
+        .spawn(move || {
+            let _guard = BgSyncGuard;
+            let Ok(_sync_guard) = sync_lock().lock() else {
+                return;
+            };
+            let outside_chats = crate::agent_data_access::outside_chats_allowed(&paths);
+            let prev_epoch = {
+                let Ok(guard) = cache().lock() else {
+                    return;
+                };
+                if let Some(cached) = guard.as_ref() {
+                    if cached.sync_complete
+                        && cached.synced_at.elapsed() <= INDEX_MAX_AGE
+                        && cached.outside_chats == outside_chats
+                    {
+                        return;
+                    }
+                    cached.epoch
+                } else {
+                    0
+                }
+            };
+            let Ok(mut refreshed) = sync_store(&paths, prev_epoch) else {
+                return;
+            };
+            let Ok(mut guard) = cache().lock() else {
+                return;
+            };
+            // Only install if the outside-chats setting did not flip while syncing.
+            if crate::agent_data_access::outside_chats_allowed(&paths) != refreshed.outside_chats {
+                return;
+            }
+            // Reload favorites under `CACHE` lock so any star toggled during sync survives.
+            let mut favorites = FavoriteSet::new();
+            favorites.load(&refreshed.favorites_path);
+            refreshed.favorites = favorites;
+            *guard = Some(refreshed);
+        })
+        .is_err()
+    {
+        BG_SYNC_RUNNING.store(false, Ordering::Release);
+    }
+}
+
+fn store_root_for(cache_root: &Path, outside_chats: bool) -> PathBuf {
+    if outside_chats {
+        cache_root.to_path_buf()
+    } else {
+        cache_root.join(GHOSTEX_CHATS_ONLY_STORE_DIR)
+    }
+}
+
 fn sync_store(
     paths: &crate::paths::GxserverPaths,
     prev_epoch: u64,
@@ -202,11 +315,7 @@ fn sync_store(
     let (home, cache_root, favorites_path) = resolve_search_paths(paths);
     let scope = crate::agent_data_access::session_scope(paths);
     let outside_chats = scope.is_all();
-    let store_root = if outside_chats {
-        cache_root.clone()
-    } else {
-        cache_root.join(GHOSTEX_CHATS_ONLY_STORE_DIR)
-    };
+    let store_root = store_root_for(&cache_root, outside_chats);
     let mut store = SearchStore::open(&store_root).ok_or_else(|| PromptSearchError {
         code: "internalError",
         message: "Could not open the rebuildable search index database.".to_string(),
@@ -227,13 +336,14 @@ fn sync_store(
         Duration::from_millis(FOREGROUND_ANSWER_BUDGET_MS),
     );
     if stats.remaining_files > 0 {
-        spawn_answer_backfill(home_path, store_root, scope);
+        spawn_answer_backfill(home_path, store_root.clone(), scope);
     }
     // Reload favorites right before installing so any star toggled while syncing survives.
     let mut favorites = FavoriteSet::new();
     favorites.load(&favorites_path);
     Ok(CachedStore {
         store,
+        store_root,
         favorites,
         favorites_path,
         opencode_error: built.opencode_error,
@@ -243,15 +353,17 @@ fn sync_store(
         synced_at: Instant::now(),
         synced_at_unix: now_unix(),
         outside_chats,
+        facets_cache: HashMap::new(),
+        total_cache: HashMap::new(),
     })
 }
 
-/// Run `action` against the SQLite search store, catching up incrementally when
-/// missing, stale, or refreshed.
+/// Run `action` against the SQLite search store, serving the persisted index
+/// immediately on cold or stale opens while refreshing in the background.
 fn with_store<T>(
     paths: &crate::paths::GxserverPaths,
     force_refresh: bool,
-    action: impl FnOnce(&mut CachedStore) -> Result<T, PromptSearchError>,
+    action: impl FnOnce(&mut CachedStore, bool) -> Result<T, PromptSearchError>,
 ) -> Result<T, PromptSearchError> {
     with_store_policy(paths, force_refresh, true, action)
 }
@@ -264,34 +376,74 @@ fn with_warm_store<T>(
     paths: &crate::paths::GxserverPaths,
     action: impl FnOnce(&mut CachedStore) -> Result<T, PromptSearchError>,
 ) -> Result<T, PromptSearchError> {
-    with_store_policy(paths, false, false, action)
+    with_store_policy(paths, false, false, |cached, _| action(cached))
 }
 
 fn with_store_policy<T>(
     paths: &crate::paths::GxserverPaths,
     force_refresh: bool,
     sync_when_stale: bool,
-    action: impl FnOnce(&mut CachedStore) -> Result<T, PromptSearchError>,
+    action: impl FnOnce(&mut CachedStore, bool) -> Result<T, PromptSearchError>,
 ) -> Result<T, PromptSearchError> {
     let outside_chats = crate::agent_data_access::outside_chats_allowed(paths);
-    {
+    let (_, cache_root, favorites_path) = resolve_search_paths(paths);
+    let store_root = store_root_for(&cache_root, outside_chats);
+    let force_sync = force_refresh || (sync_when_stale && FORCE_NEXT_SYNC.swap(false, Ordering::AcqRel));
+
+    if !force_sync {
         let mut guard = cache().lock().map_err(|_| PromptSearchError {
             code: "internalError",
             message: "The prompt index lock was poisoned.".to_string(),
         })?;
-        let fresh = match guard.as_ref() {
-            None => false,
-            Some(cached) => {
-                !force_refresh
-                    && (!sync_when_stale
-                        || (cached.sync_complete
-                            && cached.synced_at.elapsed() <= INDEX_MAX_AGE
-                            && cached.outside_chats == outside_chats))
-            }
-        };
-        if fresh {
+        let same_store = guard.as_ref().is_some_and(|cached| {
+            cached.outside_chats == outside_chats && cached.store_root == store_root
+        });
+        if same_store {
             let cached = guard.as_mut().expect("checked Some above");
-            return action(cached);
+            let is_fresh = !sync_when_stale
+                || (cached.sync_complete && cached.synced_at.elapsed() <= INDEX_MAX_AGE);
+            if is_fresh {
+                return action(cached, BG_SYNC_RUNNING.load(Ordering::Acquire));
+            }
+            // Stale-while-revalidate: answer immediately from the warm store and
+            // refresh in the background so 60s expiry never blocks the user.
+            let outcome = action(cached, true);
+            drop(guard);
+            spawn_background_sync(paths.clone());
+            return outcome;
+        }
+        if SearchStore::exists(&store_root) {
+            // Cold open with an existing persisted SQLite index: open immediately (~1ms)
+            // and serve right away while catching up in the background.
+            if let Some(store) = SearchStore::open(&store_root) {
+                if store.has_any_items() {
+                    let prev_epoch = guard.as_ref().map(|prev| prev.epoch).unwrap_or(0);
+                    let mut favorites = FavoriteSet::new();
+                    favorites.load(&favorites_path);
+                    *guard = Some(CachedStore {
+                        store,
+                        store_root: store_root.clone(),
+                        favorites,
+                        favorites_path: favorites_path.clone(),
+                        opencode_error: None,
+                        empryo_error: None,
+                        epoch: prev_epoch,
+                        sync_complete: false,
+                        synced_at: Instant::now(),
+                        synced_at_unix: now_unix(),
+                        outside_chats,
+                        facets_cache: HashMap::new(),
+                        total_cache: HashMap::new(),
+                    });
+                    let cached = guard.as_mut().expect("installed above");
+                    let outcome = action(cached, sync_when_stale);
+                    drop(guard);
+                    if sync_when_stale {
+                        spawn_background_sync(paths.clone());
+                    }
+                    return outcome;
+                }
+            }
         }
     }
 
@@ -306,36 +458,41 @@ fn with_store_policy<T>(
             code: "internalError",
             message: "The prompt index lock was poisoned.".to_string(),
         })?;
-        if !force_refresh {
+        if !force_sync {
             let fresh = match guard.as_ref() {
                 None => false,
                 Some(cached) => {
-                    !sync_when_stale
-                        || (cached.sync_complete
-                            && cached.synced_at.elapsed() <= INDEX_MAX_AGE
-                            && cached.outside_chats == outside_chats)
+                    cached.outside_chats == outside_chats
+                        && cached.store_root == store_root
+                        && (!sync_when_stale
+                            || (cached.sync_complete
+                                && cached.synced_at.elapsed() <= INDEX_MAX_AGE))
                 }
             };
             if fresh {
                 let cached = guard.as_mut().expect("checked Some above");
-                return action(cached);
+                return action(cached, false);
             }
         }
         guard.as_ref().map(|prev| prev.epoch).unwrap_or(0)
     };
 
-    let refreshed = sync_store(paths, prev_epoch)?;
+    let mut refreshed = sync_store(paths, prev_epoch)?;
     let mut guard = cache().lock().map_err(|_| PromptSearchError {
         code: "internalError",
         message: "The prompt index lock was poisoned.".to_string(),
     })?;
+    let mut favorites = FavoriteSet::new();
+    favorites.load(&refreshed.favorites_path);
+    refreshed.favorites = favorites;
     *guard = Some(refreshed);
     let cached = guard.as_mut().expect("store opened above");
-    action(cached)
+    action(cached, false)
 }
 
 /// Drop the warm store handle so the next call re-syncs.
 pub fn invalidate_index() {
+    FORCE_NEXT_SYNC.store(true, Ordering::Release);
     if let Ok(mut guard) = cache().lock() {
         *guard = None;
     }
@@ -678,8 +835,27 @@ fn prompt_row_excerpt(text: &str, highlights: &[u16], limit: usize) -> (String, 
     (text[start..end].to_string(), visible_highlights, true)
 }
 
+fn index_open_sessions<'a>(
+    open_sessions: &'a [PromptLaunchSession],
+) -> HashMap<&'a str, Vec<&'a PromptLaunchSession>> {
+    let mut by_id: HashMap<&'a str, Vec<&'a PromptLaunchSession>> =
+        HashMap::with_capacity(open_sessions.len());
+    for candidate in open_sessions {
+        let stored = candidate
+            .session
+            .get("runtimeSettings")
+            .and_then(|settings| settings.get("agentSessionId"))
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if !stored.is_empty() {
+            by_id.entry(stored).or_default().push(candidate);
+        }
+    }
+    by_id
+}
+
 fn build_prompt_row(
-    open_sessions: &[PromptLaunchSession],
+    open_sessions_by_id: &HashMap<&str, Vec<&PromptLaunchSession>>,
     rec: &ghostex_find::scan::Record,
     index: usize,
     favorite: bool,
@@ -698,7 +874,7 @@ fn build_prompt_row(
         "text": text,
         "textLength": rec.text.len(),
         "truncated": truncated,
-        "title": open_session_title(open_sessions, rec)
+        "title": open_session_title_indexed(open_sessions_by_id, rec)
             .unwrap_or_else(|| rec.display_title()),
         "project": rec.project,
         "projectName": rec.project_display_name(),
@@ -772,7 +948,9 @@ pub fn search_agent_prompts(
         .and_then(Value::as_bool)
         .unwrap_or(false);
 
-    with_store(paths, refresh, |cached| {
+    let open_sessions_by_id = index_open_sessions(open_sessions);
+
+    with_store(paths, refresh, |cached, syncing| {
         let (rows, matched, total) = if query.is_empty() {
             let page =
                 cached
@@ -781,7 +959,7 @@ pub fn search_agent_prompts(
             let total = if agents == shown_filter && project.is_none() {
                 page.matched
             } else {
-                cached.store.total_count(&kinds, &shown_filter)
+                cached.cached_total_count(&kinds, &shown_filter)
             };
             let rows: Vec<Value> = page
                 .records
@@ -790,7 +968,7 @@ pub fn search_agent_prompts(
                 .map(|(idx, rec)| {
                     let favorite = cached.favorites.contains(zehn_index::record_key(rec));
                     build_prompt_row(
-                        open_sessions,
+                        &open_sessions_by_id,
                         rec,
                         offset.saturating_add(idx),
                         favorite,
@@ -821,14 +999,14 @@ pub fn search_agent_prompts(
                 limit,
             };
             let result = zehn_index::rank_records(&candidates, &cached.favorites, &options);
-            let total = cached.store.total_count(&kinds, &shown_filter);
+            let total = cached.cached_total_count(&kinds, &shown_filter);
             let rows: Vec<Value> = result
                 .hits
                 .iter()
                 .map(|hit| {
                     let rec = &candidates[hit.index];
                     build_prompt_row(
-                        open_sessions,
+                        &open_sessions_by_id,
                         rec,
                         hit.index,
                         hit.favorite,
@@ -849,6 +1027,9 @@ pub fn search_agent_prompts(
             "offset": offset,
             "rows": rows,
         });
+        if syncing {
+            payload["syncing"] = json!(true);
+        }
         if let Some(error) = &cached.opencode_error {
             payload["opencodeError"] = json!(error);
         }
@@ -856,7 +1037,7 @@ pub fn search_agent_prompts(
             payload["empryoError"] = json!(error);
         }
         if include_facets {
-            let (projects, present_agents) = cached.store.facets(&kinds, &shown_filter);
+            let (projects, present_agents) = cached.cached_facets(&kinds, &shown_filter);
             payload["projects"] = json!(projects
                 .into_iter()
                 .map(|path| json!({
@@ -973,16 +1154,27 @@ pub struct PromptLaunchSession {
 
 /// CDXC:PromptSearch 2026-09-21 WHY:
 /// A result whose conversation is open in the sidebar shows that session's Ghostex name, so the row reads the same as the sidebar row Enter focuses. Every other result keeps the title recorded in the agent's own transcript.
-fn open_session_title<'a>(
-    open_sessions: &'a [PromptLaunchSession],
+fn open_session_title_indexed<'a>(
+    open_sessions_by_id: &HashMap<&str, Vec<&'a PromptLaunchSession>>,
     rec: &ghostex_find::scan::Record,
 ) -> Option<&'a str> {
     if rec.session.is_empty() {
         return None;
     }
-    open_session_owner(open_sessions, &rec.session, rec.agent)?
-        .named_title
-        .as_deref()
+    let candidates = open_sessions_by_id.get(rec.session.as_str())?;
+    let mut owners = candidates
+        .iter()
+        .copied()
+        .filter(|candidate| session_owns_agent_conversation(candidate, &rec.session, rec.agent));
+    let first = owners.next()?;
+    let owner = if session_lifecycle(first) == "running" {
+        first
+    } else {
+        owners
+            .find(|candidate| session_lifecycle(candidate) == "running")
+            .unwrap_or(first)
+    };
+    owner.named_title.as_deref()
 }
 
 /// The open session that owns a conversation, a running one ahead of a sleeping one.
