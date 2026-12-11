@@ -70,8 +70,8 @@ pub(super) struct PageGlass {
 /// async-decode flash against the page below.
 pub(super) struct Backdrop {
     pub(super) image: Arc<gpui::RenderImage>,
-    /// The JPEG `image` was decoded from, so an unchanged picture is not decoded again.
-    jpeg: Vec<u8>,
+    /// The JPEG `image` was built from, so an unchanged picture is not rebuilt.
+    jpeg: Arc<Vec<u8>>,
     /// Where the picture lies, in the window's coordinates.
     pub(super) rect: Bounds<Pixels>,
     pub(super) tint: Rgba,
@@ -79,9 +79,25 @@ pub(super) struct Backdrop {
 
 /// The glass the page gets: its picture and where it lies in the window, and the work area's tint.
 struct Glass {
-    jpeg: Vec<u8>,
+    jpeg: Arc<Vec<u8>>,
+    /// Pre-swapped BGRA pixels built on the background thread beside `jpeg`, avoiding a second
+    /// JPEG decode on the UI thread when creating the window's header `RenderImage`.
+    bgra: Option<Arc<image::RgbaImage>>,
     rect: Bounds<Pixels>,
     tint: Rgba,
+}
+
+struct PendingSoften {
+    key: u64,
+    raw_jpeg: Vec<u8>,
+    screen_width: f32,
+    remember_source: Option<String>,
+}
+
+enum PageGlassLookup {
+    Ready(Glass),
+    Pending(PendingSoften),
+    None,
 }
 
 impl PageGlass {
@@ -144,11 +160,18 @@ impl GpuiVisualPageModalWindow {
     ) {
         let light = crate::app::helpers::chrome_uses_light_appearance();
         let controls_on_left = crate::app::window::round_close_button::close_buttons_on_left();
-        let glass = page_glass(window, cx);
+        let glass = match page_glass(window, cx) {
+            PageGlassLookup::Ready(glass) => Some(glass),
+            PageGlassLookup::Pending(pending) => {
+                self.schedule_page_glass_soften(pending, keep, window, cx);
+                None
+            }
+            PageGlassLookup::None => None,
+        };
         if let Some(surface) = self.surface.clone() {
             let jpeg = glass
                 .as_ref()
-                .map(|glass| glass.jpeg.clone())
+                .map(|glass| glass.jpeg.as_ref().clone())
                 .unwrap_or_default();
             // Page scripts run in the current document and in every one it loads later, in the
             // order they were added, so a reload ends on the latest of each.
@@ -173,8 +196,18 @@ impl GpuiVisualPageModalWindow {
         }
         let backdrop = glass.and_then(|glass| {
             let image = match &self.glass.backdrop {
-                Some(backdrop) if backdrop.jpeg == glass.jpeg => backdrop.image.clone(),
-                _ => decode_backdrop_image(&glass.jpeg)?,
+                Some(backdrop)
+                    if Arc::ptr_eq(&backdrop.jpeg, &glass.jpeg)
+                        || backdrop.jpeg.as_ref() == glass.jpeg.as_ref() =>
+                {
+                    backdrop.image.clone()
+                }
+                _ => match &glass.bgra {
+                    Some(bgra) => Arc::new(gpui::RenderImage::new(vec![image::Frame::new(
+                        (**bgra).clone(),
+                    )])),
+                    None => decode_backdrop_image(&glass.jpeg)?,
+                },
             };
             Some(Backdrop {
                 image,
@@ -208,6 +241,34 @@ impl GpuiVisualPageModalWindow {
             cx.notify();
         }
     }
+
+    fn schedule_page_glass_soften(
+        &mut self,
+        pending: PendingSoften,
+        keep: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !claim_soften_in_flight(pending.key) {
+            return;
+        }
+        let background = cx.background_executor().clone();
+        let job = background.spawn(async move {
+            let entry = compute_softened_entry(pending.key, &pending.raw_jpeg, pending.screen_width);
+            if let Some(source) = pending.remember_source.as_deref() {
+                remember_picture(&entry.jpeg, source);
+            }
+            entry
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let entry = job.await;
+            store_softened_entry(entry);
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.sync_page_glass(keep, window, cx);
+            });
+        })
+        .detach();
+    }
 }
 
 /// Decodes a softened backdrop JPEG into a BGRA `RenderImage` so GPUI paints the header band
@@ -227,9 +288,9 @@ fn decode_backdrop_image(jpeg: &[u8]) -> Option<Arc<gpui::RenderImage>> {
 /// The picture behind the main window's backdrop (Art, Your image, Animated, or Window
 /// transparency's wallpaper/picture), where it lies in the page window `window`, and the tint
 /// over it; `None` while the window is solid or uses a custom video.
-fn page_glass(window: &Window, cx: &mut App) -> Option<Glass> {
+fn page_glass(window: &Window, cx: &mut App) -> PageGlassLookup {
     if !crate::app::helpers::window_glass_active() {
-        return None;
+        return PageGlassLookup::None;
     }
     let bounds = window.bounds();
     let display_width = window
@@ -245,12 +306,23 @@ fn page_glass(window: &Window, cx: &mut App) -> Option<Glass> {
     // text stay as readable as in the chat behind it. Never fall through to the desktop wallpaper
     // while Art is active.
     if crate::app::helpers::window_art_active() {
-        let art = crate::app::helpers::window_art_snapshot(cx)?;
-        let jpeg = softened(&art.jpeg, display_width);
+        let Some(art) = crate::app::helpers::window_art_snapshot(cx) else {
+            return PageGlassLookup::None;
+        };
+        let key = softened_key(&art.jpeg, display_width);
+        let Some((jpeg, bgra)) = softened_if_cached(key) else {
+            return PageGlassLookup::Pending(PendingSoften {
+                key,
+                raw_jpeg: art.jpeg,
+                screen_width: display_width,
+                remember_source: None,
+            });
+        };
         let tint =
             crate::app::helpers::live_page_art_tint(workspace, work_alpha, art.dim, art.light);
-        return Some(Glass {
+        return PageGlassLookup::Ready(Glass {
             jpeg,
+            bgra,
             rect: picture_rect(bounds.size, art.size, None),
             tint,
         });
@@ -264,17 +336,30 @@ fn page_glass(window: &Window, cx: &mut App) -> Option<Glass> {
     // Animated (Live): render a snapshot of the active animated style in the current theme's
     // colours and brightness and soften it like Wallpaper mode. Custom video keeps dusk/dawn.
     if crate::app::helpers::window_glass_live::window_glass_live_mode() {
-        let live = crate::app::helpers::window_glass_live::window_glass_live()?;
-        let (raw_jpeg, art_size) = super::live_backdrop::render_snapshot(&live)?;
-        let jpeg = softened(&raw_jpeg, display_width);
-        return Some(Glass {
+        let Some(live) = crate::app::helpers::window_glass_live::window_glass_live() else {
+            return PageGlassLookup::None;
+        };
+        let Some((raw_jpeg, art_size)) = super::live_backdrop::render_snapshot(&live) else {
+            return PageGlassLookup::None;
+        };
+        let key = softened_key(&raw_jpeg, display_width);
+        let Some((jpeg, bgra)) = softened_if_cached(key) else {
+            return PageGlassLookup::Pending(PendingSoften {
+                key,
+                raw_jpeg,
+                screen_width: display_width,
+                remember_source: None,
+            });
+        };
+        return PageGlassLookup::Ready(Glass {
             jpeg,
+            bgra,
             rect: picture_rect(bounds.size, art_size, None),
             tint,
         });
     }
 
-    let (snapshot, main_bounds) = crate::app::helpers::main_window_handle(cx).and_then(|main| {
+    let Some((snapshot, main_bounds)) = crate::app::helpers::main_window_handle(cx).and_then(|main| {
         main.update(cx, |_, window, _| {
             (
                 window.background_wallpaper_snapshot(PICTURE_MAX_WIDTH),
@@ -282,12 +367,18 @@ fn page_glass(window: &Window, cx: &mut App) -> Option<Glass> {
             )
         })
         .ok()
-    })?;
+    }) else {
+        return PageGlassLookup::None;
+    };
     let desktop = desktop_picture_path(bounds.center());
     let source = picture_source(desktop.as_deref());
     let Some(snapshot) = snapshot else {
-        return stand_in_glass(window, cx, tint, desktop.as_deref(), &source)
-            .or_else(|| remembered_glass(bounds.size, tint, &source));
+        return match stand_in_glass(window, cx, tint, desktop.as_deref(), &source)
+            .or_else(|| remembered_glass(bounds.size, tint, &source))
+        {
+            Some(glass) => PageGlassLookup::Ready(glass),
+            None => PageGlassLookup::None,
+        };
     };
     // Held against the screen (and always under the live blur, which is the screen behind the
     // window), the page window shows the part of the screen it sits over, like the main window
@@ -300,10 +391,20 @@ fn page_glass(window: &Window, cx: &mut App) -> Option<Glass> {
         let offset: Point<Pixels> = bounds.origin - main_bounds.origin;
         snapshot.window.origin + offset
     });
-    let jpeg = softened(&snapshot.jpeg, f32::from(snapshot.screen.width));
-    remember_picture(&jpeg, &source);
-    Some(Glass {
+    let screen_width = f32::from(snapshot.screen.width);
+    let key = softened_key(&snapshot.jpeg, screen_width);
+    let Some((jpeg, bgra)) = softened_if_cached(key) else {
+        return PageGlassLookup::Pending(PendingSoften {
+            key,
+            raw_jpeg: snapshot.jpeg,
+            screen_width,
+            remember_source: (!source.is_empty()).then_some(source),
+        });
+    };
+    remember_picture_async(jpeg.clone(), source, cx.background_executor());
+    PageGlassLookup::Ready(Glass {
         jpeg,
+        bgra,
         rect: picture_rect(bounds.size, snapshot.screen, on_screen),
         tint,
     })
@@ -330,7 +431,8 @@ fn picture_source(desktop: Option<&std::path::Path>) -> String {
 fn remembered_glass(window_size: Size<Pixels>, tint: Rgba, source: &str) -> Option<Glass> {
     let (jpeg, screen) = remembered_picture(source)?;
     Some(Glass {
-        jpeg,
+        jpeg: Arc::new(jpeg),
+        bgra: None,
         rect: picture_rect(window_size, screen, None),
         tint,
     })
@@ -353,12 +455,13 @@ fn stand_in_glass(
         .and_then(wallspace_poster)
         .and_then(|poster| stand_in_picture(&poster, display.size))
         .or_else(|| captured_desktop(display, source, cx))?;
-    remember_picture(&jpeg, source);
+    remember_picture_async(Arc::new(jpeg.clone()), source.to_string(), cx.background_executor());
     let on_screen = (crate::app::helpers::window_glass_shows_live_blur()
         || crate::app::helpers::window_glass_picture_follows_screen())
     .then(|| bounds.origin - display.origin);
     Some(Glass {
-        jpeg,
+        jpeg: Arc::new(jpeg),
+        bgra: None,
         rect: picture_rect(bounds.size, display.size, on_screen),
         tint,
     })
@@ -606,6 +709,26 @@ fn remembered_source_path() -> std::path::PathBuf {
     remembered_path().with_extension("source")
 }
 
+fn remember_picture_async(
+    jpeg: Arc<Vec<u8>>,
+    source: String,
+    background: &gpui::BackgroundExecutor,
+) {
+    if source.is_empty() {
+        return;
+    }
+    if let Ok(remembered) = REMEMBERED.lock()
+        && matches!(&*remembered, Some(Some(known)) if known.jpeg == *jpeg && known.source == source)
+    {
+        return;
+    }
+    background
+        .spawn(async move {
+            remember_picture(&jpeg, &source);
+        })
+        .detach();
+}
+
 /// Keeps `jpeg`, a picture of `source`, for the times that can't be read; written only when it
 /// changed.
 fn remember_picture(jpeg: &[u8], source: &str) {
@@ -670,32 +793,109 @@ fn picture_size(jpeg: &[u8]) -> Option<Size<Pixels>> {
     ))
 }
 
-/// `jpeg`, the main window's picture of a screen `screen_width` points wide, softened for the page
-/// (`soften`). The last one is kept, so the check every second costs nothing while the picture
-/// stays the same; a picture that can't be read is handed over as it is.
-fn softened(jpeg: &[u8], screen_width: f32) -> Vec<u8> {
+struct SoftenedEntry {
+    key: u64,
+    jpeg: Arc<Vec<u8>>,
+    bgra: Option<Arc<image::RgbaImage>>,
+}
+
+struct SoftenedCache {
+    last: Option<SoftenedEntry>,
+    in_flight: Option<u64>,
+}
+
+static SOFTENED_CACHE: std::sync::Mutex<SoftenedCache> = std::sync::Mutex::new(SoftenedCache {
+    last: None,
+    in_flight: None,
+});
+
+fn softened_key(jpeg: &[u8], screen_width: f32) -> u64 {
     use std::hash::{Hash as _, Hasher as _};
-    static LAST: std::sync::Mutex<Option<(u64, Vec<u8>)>> = std::sync::Mutex::new(None);
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     jpeg.hash(&mut hasher);
     screen_width.to_bits().hash(&mut hasher);
-    let key = hasher.finish();
-    if let Ok(last) = LAST.lock()
-        && let Some((last_key, soft)) = last.as_ref()
-        && *last_key == key
-    {
-        return soft.clone();
+    hasher.finish()
+}
+
+fn softened_if_cached(key: u64) -> Option<(Arc<Vec<u8>>, Option<Arc<image::RgbaImage>>)> {
+    let cache = SOFTENED_CACHE.lock().ok()?;
+    let last = cache.last.as_ref()?;
+    (last.key == key).then(|| (last.jpeg.clone(), last.bgra.clone()))
+}
+
+fn claim_soften_in_flight(key: u64) -> bool {
+    let Ok(mut cache) = SOFTENED_CACHE.lock() else {
+        return false;
+    };
+    if cache.last.as_ref().is_some_and(|last| last.key == key) || cache.in_flight == Some(key) {
+        return false;
     }
-    let soft = soften(jpeg, screen_width, PICTURE_BLUR_POINTS).unwrap_or_else(|| jpeg.to_vec());
-    if let Ok(mut last) = LAST.lock() {
-        *last = Some((key, soft.clone()));
+    cache.in_flight = Some(key);
+    true
+}
+
+fn store_softened_entry(entry: SoftenedEntry) {
+    if let Ok(mut cache) = SOFTENED_CACHE.lock() {
+        if cache.in_flight == Some(entry.key) {
+            cache.in_flight = None;
+        }
+        cache.last = Some(entry);
     }
-    soft
+}
+
+fn compute_softened_entry(key: u64, jpeg: &[u8], screen_width: f32) -> SoftenedEntry {
+    match soften_with_bgra(jpeg, screen_width, PICTURE_BLUR_POINTS) {
+        Some((soft_jpeg, bgra)) => SoftenedEntry {
+            key,
+            jpeg: Arc::new(soft_jpeg),
+            bgra: Some(Arc::new(bgra)),
+        },
+        None => SoftenedEntry {
+            key,
+            jpeg: Arc::new(jpeg.to_vec()),
+            bgra: None,
+        },
+    }
+}
+
+/// Pre-softens a raw backdrop JPEG off the UI thread (called as soon as the active window art
+/// finishes encoding its preview) so opening a Live page hits the softened cache on frame 0.
+pub(crate) fn warm_page_glass_picture(raw_jpeg: Vec<u8>, screen_width: f32, cx: &mut App) {
+    let key = softened_key(&raw_jpeg, screen_width);
+    if !claim_soften_in_flight(key) {
+        return;
+    }
+    cx.background_executor()
+        .spawn(async move {
+            let entry = compute_softened_entry(key, &raw_jpeg, screen_width);
+            store_softened_entry(entry);
+        })
+        .detach();
+}
+
+/// `jpeg`, the main window's picture of a screen `screen_width` points wide, softened for the page
+/// (`soften`). The last one is kept, so the check every second costs nothing while the picture
+/// stays the same; a picture that can't be read is handed over as it is.
+#[cfg(test)]
+fn softened(jpeg: &[u8], screen_width: f32) -> Vec<u8> {
+    let key = softened_key(jpeg, screen_width);
+    if let Some((soft, _)) = softened_if_cached(key) {
+        return soft.as_ref().clone();
+    }
+    let entry = compute_softened_entry(key, jpeg, screen_width);
+    let out = entry.jpeg.as_ref().clone();
+    store_softened_entry(entry);
+    out
 }
 
 /// `jpeg`, a picture of a whole screen `screen_width` points wide, made at most
-/// `SOFT_PICTURE_WIDTH` pixels wide and blurred by `blur_points` points of that screen.
-fn soften(jpeg: &[u8], screen_width: f32, blur_points: f32) -> Option<Vec<u8>> {
+/// `SOFT_PICTURE_WIDTH` pixels wide and blurred by `blur_points` points of that screen, returning
+/// both the JPEG for CEF and a pre-swapped BGRA image for GPUI's header band.
+fn soften_with_bgra(
+    jpeg: &[u8],
+    screen_width: f32,
+    blur_points: f32,
+) -> Option<(Vec<u8>, image::RgbaImage)> {
     let picture = image::load_from_memory_with_format(jpeg, image::ImageFormat::Jpeg)
         .ok()?
         .to_rgb8();
@@ -715,7 +915,16 @@ fn soften(jpeg: &[u8], screen_width: f32, blur_points: f32) -> Option<Vec<u8>> {
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 88)
         .encode_image(&soft)
         .ok()?;
-    Some(out)
+    let mut bgra = image::RgbaImage::new(soft.width(), soft.height());
+    for (dst, src) in bgra.pixels_mut().zip(soft.pixels()) {
+        *dst = image::Rgba([src.0[2], src.0[1], src.0[0], 255]);
+    }
+    Some((out, bgra))
+}
+
+#[cfg(test)]
+fn soften(jpeg: &[u8], screen_width: f32, blur_points: f32) -> Option<Vec<u8>> {
+    soften_with_bgra(jpeg, screen_width, blur_points).map(|(jpeg, _)| jpeg)
 }
 
 /// Where a picture laid out on a whole screen of `screen` lies in a window of `window_size`, in

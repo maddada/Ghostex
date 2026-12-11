@@ -32,7 +32,7 @@ mod page_submit;
 mod question_steps;
 mod source;
 
-pub(crate) use glass::{PAGE_TOP_DARK, PAGE_TOP_LIGHT};
+pub(crate) use glass::{PAGE_TOP_DARK, PAGE_TOP_LIGHT, warm_page_glass_picture};
 pub(crate) use page::{
     READ_PAGE_THEME, page_id, set_page_theme_script, switchable_theme, with_theme_menu_query,
 };

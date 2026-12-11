@@ -441,6 +441,14 @@ fn dark_frost(
 /// on the desktop the file it keeps, in the browser the bytes in its answer. Your image is the
 /// picture gxserver keeps for the appearance `light` names.
 async fn fetch_artwork(id: &'static str, light: bool) -> Option<Vec<u8>> {
+    fetch_artwork_with(id, light, None).await
+}
+
+async fn fetch_artwork_with(
+    id: &'static str,
+    light: bool,
+    background: Option<&gpui::BackgroundExecutor>,
+) -> Option<Vec<u8>> {
     let inline = cfg!(ghostex_web);
     let answer = crate::app::gx_store::gx_rpc(
         None,
@@ -450,6 +458,7 @@ async fn fetch_artwork(id: &'static str, light: bool) -> Option<Vec<u8>> {
     .await
     .ok()?;
     if inline {
+        let _ = background;
         use base64::Engine as _;
         return base64::engine::general_purpose::STANDARD
             .decode(answer.get("bytesBase64")?.as_str()?)
@@ -457,7 +466,11 @@ async fn fetch_artwork(id: &'static str, light: bool) -> Option<Vec<u8>> {
     }
     #[cfg(not(ghostex_web))]
     {
-        return std::fs::read(answer.get("path")?.as_str()?).ok();
+        let path = answer.get("path")?.as_str()?.to_string();
+        if let Some(background) = background {
+            return background.spawn(async move { std::fs::read(path).ok() }).await;
+        }
+        return std::fs::read(path).ok();
     }
     #[allow(unreachable_code)]
     None
@@ -522,8 +535,11 @@ fn artwork_image(choice: ArtChoice, cx: &mut App) -> Option<Arc<RenderImage>> {
     showing
 }
 
-/// The artwork file for `choice`: kept in memory, else from gxserver (`fetch_artwork`).
-async fn artwork_file(choice: ArtChoice) -> Option<Arc<Vec<u8>>> {
+/// The artwork file for `choice`: kept in memory, else from gxserver (`fetch_artwork_with`).
+async fn artwork_file(
+    choice: ArtChoice,
+    background: &gpui::BackgroundExecutor,
+) -> Option<Arc<Vec<u8>>> {
     let key = source_key(choice);
     if let Ok(mut files) = ART_FILES.lock()
         && let Some(at) = files.iter().position(|(kept, _)| *kept == key)
@@ -533,7 +549,7 @@ async fn artwork_file(choice: ArtChoice) -> Option<Arc<Vec<u8>>> {
         files.push(file);
         return Some(bytes);
     }
-    let bytes = Arc::new(fetch_artwork(choice.id, choice.light).await?);
+    let bytes = Arc::new(fetch_artwork_with(choice.id, choice.light, Some(background)).await?);
     if let Ok(mut files) = ART_FILES.lock() {
         files.retain(|(kept, _)| *kept != key);
         files.push((key, bytes.clone()));
@@ -559,7 +575,7 @@ fn make_artwork(choice: ArtChoice, cx: &mut App) {
         });
         let source = match kept {
             Some(source) => Some(source),
-            None => match artwork_file(choice).await {
+            None => match artwork_file(choice, &background).await {
                 Some(bytes) => {
                     let source = background
                         .spawn(async move { decode_artwork_rgba(&bytes, yours).map(Arc::new) })
@@ -595,7 +611,7 @@ fn keep_artwork(key: ArtKey, result: Option<DecodedArtwork>, cx: &mut App) {
         .lock()
         .ok()
         .and_then(|art| art.map(|art| art.key()));
-    let (evicted, fade) = {
+    let (evicted, fade, preview_image) = {
         let Ok(mut decoded) = DECODED.lock() else {
             return;
         };
@@ -604,9 +620,10 @@ fn keep_artwork(key: ArtKey, result: Option<DecodedArtwork>, cx: &mut App) {
             None => {
                 // Offline or refused: the window stays solid in the theme's colour.
                 decoded.failed = Some(key);
-                (Vec::new(), false)
+                (Vec::new(), false, None)
             }
             Some((image, frosted)) => {
+                let preview_image = (current == Some(key)).then(|| image.clone());
                 let entry = ReadyArt {
                     key,
                     image,
@@ -625,10 +642,16 @@ fn keep_artwork(key: ArtKey, result: Option<DecodedArtwork>, cx: &mut App) {
                     };
                     evicted.push(decoded.ready.remove(at));
                 }
-                (evicted, fade)
+                (evicted, fade, preview_image)
             }
         }
     };
+    #[cfg(not(ghostex_web))]
+    if let Some(image) = preview_image {
+        warm_art_preview(key, image, cx);
+    }
+    #[cfg(ghostex_web)]
+    let _ = preview_image;
     for old in evicted {
         cx.drop_image(old.image, None);
         if let Some(frosted) = old.frosted {
@@ -650,11 +673,60 @@ fn keep_artwork(key: ArtKey, result: Option<DecodedArtwork>, cx: &mut App) {
     cx.refresh_windows();
 }
 
+/// Encodes the Live page preview JPEG off the UI thread and immediately pre-warms its softened
+/// copy so opening a Live page never encodes, blurs or decodes the artwork on the UI thread.
+#[cfg(not(ghostex_web))]
+fn warm_art_preview(key: ArtKey, image: Arc<RenderImage>, cx: &mut App) {
+    let Ok(mut previews) = ART_PREVIEW.lock() else {
+        return;
+    };
+    if previews.made.as_ref().is_some_and(|made| made.0 == key) || previews.making == Some(key) {
+        return;
+    }
+    previews.making = Some(key);
+    drop(previews);
+    let base = key.3.base;
+    let display_width = cx
+        .displays()
+        .first()
+        .map(|display| f32::from(display.bounds().size.width))
+        .unwrap_or(1512.0);
+    let job = cx
+        .background_executor()
+        .spawn(async move { encode_art_preview(&image, base) });
+    cx.spawn(async move |cx| {
+        let made = job.await;
+        let warmed_jpeg = if let Ok(mut previews) = ART_PREVIEW.lock() {
+            if previews.making == Some(key) {
+                previews.making = None;
+            }
+            if let Some((jpeg, size)) = made {
+                let copy = jpeg.clone();
+                previews.made = Some((key, jpeg, size));
+                Some(copy)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        if let Some(jpeg) = warmed_jpeg {
+            let _ = cx.update(|cx| {
+                crate::app::window::visual_page_modal::warm_page_glass_picture(
+                    jpeg,
+                    display_width,
+                    cx,
+                );
+            });
+        }
+    })
+    .detach();
+}
+
 /// The active artwork's JPEG preview, aspect size, dimming and appearance, for the floating Live
 /// page window (`visual_page_modal/glass.rs`, which asks every second while it is open). Starts
-/// making the artwork if it is not made yet, and returns `None` when no artwork is active or while
-/// the window is solid. The preview is made from the artwork on screen when first asked (at once
-/// the first time, off the main thread after a change, showing the previous one meanwhile).
+/// making the artwork and its preview off the main thread if not ready yet, never blocking the UI
+/// thread with JPEG encoding.
 #[cfg(not(ghostex_web))]
 pub(crate) fn window_art_snapshot(cx: &mut App) -> Option<WindowArtSnapshot> {
     if !window_art_active() {
@@ -667,30 +739,14 @@ pub(crate) fn window_art_snapshot(cx: &mut App) -> Option<WindowArtSnapshot> {
         let ready = on_screen(&decoded, choice.key())?;
         (ready.key, ready.image.clone())
     };
-    let base = key.3.base;
-    let mut previews = ART_PREVIEW.lock().ok()?;
-    let current = previews.made.as_ref().is_some_and(|made| made.0 == key);
-    if !current && previews.making.is_none() {
-        if previews.made.is_none() {
-            let (jpeg, size) = encode_art_preview(&image, base)?;
-            previews.made = Some((key, jpeg, size));
-        } else {
-            previews.making = Some(key);
-            let job = cx
-                .background_executor()
-                .spawn(async move { encode_art_preview(&image, base) });
-            cx.spawn(async move |_| {
-                let made = job.await;
-                if let Ok(mut previews) = ART_PREVIEW.lock() {
-                    previews.making = None;
-                    if let Some((jpeg, size)) = made {
-                        previews.made = Some((key, jpeg, size));
-                    }
-                }
-            })
-            .detach();
-        }
+    let needs_warm = {
+        let previews = ART_PREVIEW.lock().ok()?;
+        !previews.made.as_ref().is_some_and(|made| made.0 == key) && previews.making != Some(key)
+    };
+    if needs_warm {
+        warm_art_preview(key, image, cx);
     }
+    let previews = ART_PREVIEW.lock().ok()?;
     let (_, jpeg, (width, height)) = previews.made.as_ref()?;
     Some(WindowArtSnapshot {
         jpeg: jpeg.clone(),
