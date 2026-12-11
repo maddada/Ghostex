@@ -100,12 +100,14 @@ struct WireAgentFacet {
 #[serde(rename_all = "camelCase", default)]
 struct WireSearchResult {
     agents: Option<Vec<WireAgentFacet>>,
+    index_epoch: u64,
     matched: usize,
     offset: usize,
     opencode_error: Option<String>,
     empryo_error: Option<String>,
     projects: Option<Vec<ProjectFacet>>,
     rows: Vec<WireRow>,
+    syncing: bool,
     total: usize,
 }
 
@@ -181,6 +183,8 @@ pub(crate) struct SearchPage {
     pub(crate) offset: usize,
     pub(crate) matched: usize,
     pub(crate) total: usize,
+    pub(crate) index_epoch: u64,
+    pub(crate) syncing: bool,
     pub(crate) projects: Option<Vec<ProjectFacet>>,
     /// Facet colors in `FIND_PROMPT_AGENTS` order; `None` where the server sent none.
     pub(crate) agent_colors: Option<[Option<Rgba>; FIND_PROMPT_AGENTS.len()]>,
@@ -258,6 +262,8 @@ pub(crate) fn parse_search_page(value: serde_json::Value) -> Result<SearchPage, 
         offset: wire.offset,
         matched: wire.matched,
         total: wire.total,
+        index_epoch: wire.index_epoch,
+        syncing: wire.syncing,
         projects: wire.projects,
         agent_colors,
         opencode_error: wire.opencode_error.filter(|error| !error.is_empty()),

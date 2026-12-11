@@ -106,6 +106,13 @@ pub(crate) struct GpuiFindPromptsModalWindow {
     pub(super) total: usize,
     pub(super) project_facets: Vec<ProjectFacet>,
     pub(super) agent_colors: [Option<Rgba>; FIND_PROMPT_AGENTS.len()],
+    /// Scope for which project and agent facets have already been loaded, so typing
+    /// and pagination skip recomputing/transferring 400 project facets on every call.
+    facets_loaded_scope: Option<FindSearchScope>,
+    /// Last index epoch received from gxserver; used to detect when a background sync finishes.
+    last_index_epoch: Option<u64>,
+    /// Counts silent post-sync catch-up checks scheduled on a cold/stale open (capped at 3).
+    post_sync_refresh_attempts: u8,
     /// Absolute position of the selected row inside the matched list.
     pub(super) selection: usize,
     /// Full text of the selected prompt once fetched; the row text until then.
@@ -274,6 +281,9 @@ impl GpuiFindPromptsModalWindow {
             total: 0,
             project_facets: Vec::new(),
             agent_colors: [None; FIND_PROMPT_AGENTS.len()],
+            facets_loaded_scope: None,
+            last_index_epoch: None,
+            post_sync_refresh_attempts: 0,
             selection: 0,
             selected_text: None,
             selected_text_key: None,
@@ -362,10 +372,24 @@ impl GpuiFindPromptsModalWindow {
     }
 
     fn run_search(&mut self, offset: usize, cx: &mut Context<Self>) {
+        self.run_search_inner(offset, false, false, cx);
+    }
+
+    fn run_search_inner(
+        &mut self,
+        offset: usize,
+        silent: bool,
+        force_facets: bool,
+        cx: &mut Context<Self>,
+    ) {
         self.search_generation += 1;
         let generation = self.search_generation;
-        self.loading = true;
-        cx.notify();
+        if !silent {
+            self.loading = true;
+            cx.notify();
+        }
+        let scope = self.scope;
+        let include_facets = force_facets || self.facets_loaded_scope != Some(scope);
         let agents: Vec<&str> = FIND_PROMPT_AGENTS
             .iter()
             .zip(self.agents)
@@ -376,8 +400,8 @@ impl GpuiFindPromptsModalWindow {
             "agents": agents,
             "knownAgents": FIND_PROMPT_AGENTS,
             "groupByDay": self.group_by_day,
-            "includeFacets": true,
-            "kinds": self.scope.kinds(),
+            "includeFacets": include_facets,
+            "kinds": scope.kinds(),
             "limit": FIND_PROMPTS_PAGE_SIZE,
             "offset": offset,
             "query": self.debounced_query,
@@ -394,7 +418,9 @@ impl GpuiFindPromptsModalWindow {
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
-            let _ = this.update(cx, |this, cx| this.apply_search(generation, result, cx));
+            let _ = this.update(cx, |this, cx| {
+                this.apply_search(generation, scope, include_facets, silent, result, cx)
+            });
         })
         .detach();
     }
@@ -402,6 +428,9 @@ impl GpuiFindPromptsModalWindow {
     fn apply_search(
         &mut self,
         generation: u64,
+        requested_scope: FindSearchScope,
+        requested_facets: bool,
+        silent: bool,
         result: Result<SearchPage, String>,
         cx: &mut Context<Self>,
     ) {
@@ -411,36 +440,74 @@ impl GpuiFindPromptsModalWindow {
         self.loading = false;
         match result {
             Ok(page) => {
-                self.rows = page.rows;
-                self.window_offset = page.offset;
-                self.matched = page.matched;
-                self.total = page.total;
+                let epoch_changed = self.last_index_epoch != Some(page.index_epoch);
+                self.last_index_epoch = Some(page.index_epoch);
+                if requested_facets {
+                    self.facets_loaded_scope = Some(requested_scope);
+                }
                 if let Some(projects) = page.projects {
                     self.project_facets = projects;
                 }
                 if let Some(colors) = page.agent_colors {
                     self.agent_colors = colors;
                 }
-                self.notice = match (page.opencode_error, page.empryo_error) {
-                    (None, None) => None,
-                    (Some(detail), None) => Some(("opencode history could not be read.", detail)),
-                    (None, Some(detail)) => Some(("Empryo history could not be read.", detail)),
-                    (Some(opencode), Some(empryo)) => Some((
-                        "opencode and Empryo history could not be read.",
-                        format!("{opencode}\n{empryo}"),
-                    )),
+                if !silent || epoch_changed {
+                    self.rows = page.rows;
+                    self.window_offset = page.offset;
+                    self.matched = page.matched;
+                    self.total = page.total;
+                    self.notice = match (page.opencode_error, page.empryo_error) {
+                        (None, None) => None,
+                        (Some(detail), None) => {
+                            Some(("opencode history could not be read.", detail))
+                        }
+                        (None, Some(detail)) => {
+                            Some(("Empryo history could not be read.", detail))
+                        }
+                        (Some(opencode), Some(empryo)) => Some((
+                            "opencode and Empryo history could not be read.",
+                            format!("{opencode}\n{empryo}"),
+                        )),
+                    }
+                    .map(|(message, detail)| FindNotice {
+                        kind: FindNoticeKind::Info,
+                        message: SharedString::new_static(message),
+                        detail: Some(detail.into()),
+                    });
+                    self.rebuild_view_rows();
+                    self.pending_reveal = true;
+                    self.sync_selected_text(cx);
+                    self.page_toward_selection(cx);
                 }
-                .map(|(message, detail)| FindNotice {
-                    kind: FindNoticeKind::Info,
-                    message: SharedString::new_static(message),
-                    detail: Some(detail.into()),
-                });
-                self.rebuild_view_rows();
-                self.pending_reveal = true;
-                self.sync_selected_text(cx);
-                self.page_toward_selection(cx);
+                if !page.syncing || (silent && epoch_changed) {
+                    self.post_sync_refresh_attempts = 3;
+                } else if self.post_sync_refresh_attempts < 3 {
+                    self.post_sync_refresh_attempts += 1;
+                    let delay_ms = 500u64 << (self.post_sync_refresh_attempts - 1);
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor()
+                            .timer(Duration::from_millis(delay_ms))
+                            .await;
+                        let _ = this.update(cx, |this, cx| {
+                            // Only refresh silently if the user is still viewing the initial
+                            // top of the list so we never shift rows under an active cursor.
+                            if this.debounced_query.is_empty()
+                                && this.selection == 0
+                                && this.window_offset == 0
+                                && !this.loading
+                            {
+                                this.run_search_inner(0, true, true, cx);
+                            }
+                        });
+                    })
+                    .detach();
+                }
             }
-            Err(detail) => self.notice = Some(FindNotice::error("Search failed.", detail)),
+            Err(detail) => {
+                if !silent {
+                    self.notice = Some(FindNotice::error("Search failed.", detail));
+                }
+            }
         }
         cx.notify();
     }
