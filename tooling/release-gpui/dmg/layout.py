@@ -13,6 +13,13 @@ User, on the first-run page (step 1, install), picked "Add the drag picture to t
 a nice looking picture matching ghostex.dev". The window is 660 by 400 points with 88-point icons,
 Ghostex at 180,200 and Applications at 480,200, the places the art (background.tiff, built from the
 first-run art thread's dmg-with-instruction 1x and 2x PNGs) leaves empty for them.
+
+CDXC:Release 2026-12-11 DECISION:
+User: the DMG art must be light, because Finder draws the icon labels ("Ghostex", "Applications")
+in dark text that vanished on the old dark art, and must have no frames behind the two icons (they
+clashed with the labels). background.tiff is now ghostex.dev's light homepage look (pastel blooms,
+glass arcs, grain, Geist, accent #2858b8) with the arrow between the two icon places above; the icon
+places and window size did not change.
 """
 
 import sys
