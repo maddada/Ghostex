@@ -169,6 +169,42 @@ pub(super) fn connectors_command(args: &[String]) -> CliResult<()> {
             call_and_print("/api/setConnectorRule", params, flags)
         }
         "map" => call_and_print("/api/readConnectorsMap", params, &slow(flags)),
+        // The Claude logins helper's Check (crate::connectors claude_logins/): which claude.ai
+        // connectors and MCP servers a saved Claude login has, and whether `--service` landed.
+        "check-login" => {
+            let Some(account) = rest.first() else {
+                return Err(CliError::Other(
+                    "Name the Claude login: ghostex connectors check-login <account id> [--service <name>] (ghostex connectors map lists the logins).".to_string(),
+                ));
+            };
+            let mut params = Map::new();
+            params.insert("accountId".to_string(), json!(account));
+            if let Some(service) = flags.string_value("service") {
+                params.insert("service".to_string(), json!(service));
+            }
+            call_and_print("/api/checkClaudeLoginConnectors", params, &slow(flags))
+        }
+        // Session details > Connectors' Reload connectors (crate::connectors reload/).
+        "reload" => {
+            let Some(selector) = rest.first() else {
+                return Err(CliError::Other(
+                    "Name the chat: ghostex connectors reload <session>.".to_string(),
+                ));
+            };
+            let session = super::selector::resolve_cli_session_selector(selector, flags)?;
+            let text = |key: &str| session.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
+            let params = Map::from_iter([
+                ("projectId".to_string(), json!(text("projectId"))),
+                ("sessionId".to_string(), json!(text("sessionId"))),
+            ]);
+            let result =
+                rpc::call_gxserver_rpc("/api/reloadSessionConnectors", &Value::Object(params), flags)?;
+            match result.get("reload").and_then(Value::as_str) {
+                Some("notRunning") => println!("That chat isn't running; it loads its connectors when it starts again."),
+                _ => println!("Reloading: the agent restarts on its own conversation now if it is idle, else right after its current reply."),
+            }
+            Ok(())
+        }
         // The main computer for connectors (crate::connectors main_computer/).
         "main" => match rest.first() {
             Some(pick) => call_and_print(
@@ -191,7 +227,7 @@ pub(super) fn connectors_command(args: &[String]) -> CliResult<()> {
         "executor" => super::connectors_executor::executor_command(rest, params, flags, open_in_browser),
         "mcp" => super::connectors_mcp::run(),
         other => Err(CliError::Other(format!(
-            "Unknown connectors command \"{other}\". Use status, list, map, main, add, reconnect, remove, sign-in, sign-out, refresh, connect, disconnect, tools, call, rules, rule, gh, gws or executor."
+            "Unknown connectors command \"{other}\". Use status, list, map, check-login, reload, main, add, reconnect, remove, sign-in, sign-out, refresh, connect, disconnect, tools, call, rules, rule, gh, gws or executor."
         ))),
     }
 }

@@ -38,6 +38,7 @@ pub const FORCE_STOP_TIMER: &str = "extras.forceStop";
 pub const FORCE_STOP_CARD: &str = "forceStop";
 pub const BRANCH_CHANGED_CARD: &str = "branchChanged";
 pub const COORDINATOR_V1_BACKUP_CARD: &str = "coordinatorV1Backup";
+pub const CONNECTORS_RELOAD_CARD: &str = "connectorsReload";
 
 /// What the cards remember in one chat.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -236,6 +237,25 @@ fn branch_changed_card(state: &ChatState) -> Option<Value> {
     }))
 }
 
+/// A connectors reload waits for this reply (server/src/connectors/reload/).
+///
+/// CDXC:Connectors 2026-12-11 DECISION:
+/// User (Connectors Hub, Q1104 B): "show B (the card) only when not idle so user knows it's coming soon this change". So the card shows only while the agent works and gxserver holds a reload for the end of the reply; an idle chat reloads quietly and never shows it. No buttons: the reload happens on its own right after the reply.
+fn connectors_reload_card(state: &ChatState) -> Option<Value> {
+    if !state.session.connectors_reload.pending || !crate::session::working::is_working(state) {
+        return None;
+    }
+    Some(json!({
+        "id": CONNECTORS_RELOAD_CARD,
+        "tone": "info",
+        "icon": "refresh",
+        "title": "Connectors update after this reply",
+        "body": "Your connector change reaches this chat when the agent finishes its current reply. It reloads on its own right after.",
+        "busy": false,
+        "actions": [],
+    }))
+}
+
 fn coordinator_v2_upgrade(state: &ChatState) -> Option<&Value> {
     state
         .session
@@ -279,6 +299,7 @@ pub fn project(state: &ChatState, context: &ChatContext) -> Value {
         [
             force_stop_card(state, context),
             coordinator_v1_backup_card(state),
+            connectors_reload_card(state),
             branch_changed_card(state),
             crate::extras::branch_picker::card(state),
             crate::extras::chat_extensions::replace_card(state),

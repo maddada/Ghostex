@@ -103,6 +103,7 @@ pub const DOOR_SESSION_ENDPOINTS: &[&str] = &[
     "/api/setConnectorRule",
     "/api/setConnectorsMainComputer",
     "/api/addConnectorServer",
+    "/api/addServerToClaudeLogin",
     super::APPROVALS_LIST_ENDPOINT,
     super::APPROVALS_READ_ENDPOINT,
     super::APPROVALS_APPROVE_ENDPOINT,

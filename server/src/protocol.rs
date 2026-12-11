@@ -758,6 +758,8 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/restartSessionInMode"
         // CDXC:SessionChat 2026-11-28 WHY: remote-allowed like restartSessionInMode: the Mode menu's "Claude in Chrome" switch restarts Claude on the machine that runs it; it carries only ids and on or off (session_chat_chrome_switch.rs).
         | "/api/setSessionClaudeChrome"
+        // CDXC:Connectors 2026-12-11 WHY: remote-allowed like restartSessionInMode: Session details' Reload connectors restarts the agent on the machine that runs it; it carries only ids (connectors/reload/api.rs).
+        | "/api/reloadSessionConnectors"
         | "/api/readSessionChatSkills"
         | "/api/readSessionChatFiles"
         // CDXC:SessionChat 2026-12-03 WHY: remote-allowed like readSessionChatFiles: the `#` list reads the pull requests of the project on the machine that runs the session, with that machine's `gh` (session_chat_pull_requests.rs). It carries only ids.
@@ -1222,7 +1224,10 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/addConnectorServer"
         | "/api/signInConnectorServer"
         | "/api/removeConnectorServer"
-        | "/api/refreshConnectorServer" => full_local(path),
+        | "/api/refreshConnectorServer"
+        // The Claude logins helper (connectors/claude_logins/): runs this computer's Claude logins.
+        | "/api/checkClaudeLoginConnectors"
+        | "/api/addServerToClaudeLogin" => full_local(path),
         // CDXC:Connectors 2026-12-11 WHY: the user's other computers send their agents' connector calls to the main computer for connectors (connectors/main_computer/); that computer's gxserver sends the call (never its relay, relay.rs), and the handler answers only a peer, and only while this computer is the main one.
         "/api/connectorsRemote" => remote_allowed(path),
         /*

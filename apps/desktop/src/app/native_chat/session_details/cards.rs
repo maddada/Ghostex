@@ -827,10 +827,37 @@ impl NativeChatView {
             "context" => section["refresh"]
                 .is_object()
                 .then(|| self.refresh_button(section, p, cx)),
-            "connectors" => section["manage"].is_object().then(|| {
-                let action = section["manage"].clone();
-                self.link_button("session-details-manage", "Manage", action, p, cx)
-            }),
+            "connectors" => {
+                // Reload connectors (gx-chat-core `connectors`, server/src/connectors/reload/),
+                // then Manage.
+                let reload = section["reload"].is_object().then(|| {
+                    let label = if section["reloading"] == true {
+                        "Reloading…"
+                    } else {
+                        "Reload connectors"
+                    };
+                    self.link_button(
+                        "session-details-reload-connectors",
+                        label,
+                        section["reload"].clone(),
+                        p,
+                        cx,
+                    )
+                });
+                let manage = section["manage"].is_object().then(|| {
+                    let action = section["manage"].clone();
+                    self.link_button("session-details-manage", "Manage", action, p, cx)
+                });
+                (reload.is_some() || manage.is_some()).then(|| {
+                    div()
+                        .flex()
+                        .items_center()
+                        .flex_shrink_0()
+                        .children(reload)
+                        .children(manage)
+                        .into_any_element()
+                })
+            }
             "background" => Some(self.background_header_trailing(section, p, cx)),
             _ => section["meta"].as_str().map(|meta| {
                 div()

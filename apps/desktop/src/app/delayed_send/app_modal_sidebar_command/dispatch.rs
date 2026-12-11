@@ -307,12 +307,29 @@ impl GhostexGpuiApp {
                     let email = text("email")
                         .filter(|email| email.contains('@'))
                         .map(str::to_string);
-                    self.step_settings_aside_for_claude_return(&account_id, "workspaces", cx);
+                    // Settings > Connectors' Claude logins helper comes back to its own tab.
+                    let return_tab = match text("returnTab") {
+                        Some("connectors") => "connectors",
+                        _ => "workspaces",
+                    };
+                    self.step_settings_aside_for_claude_return(&account_id, return_tab, cx);
                     self.open_claude_account_connectors(
                         &account_id,
                         &name,
                         email.as_deref(),
                         window,
+                        cx,
+                    );
+                }
+            }
+            // Settings > Connectors' "Sign in with a Claude chat": a pop-up Claude chat on the
+            // login that signs in the server Ghostex just added (connectors_sign_in_chat.rs).
+            "openConnectorsSignInChat" => {
+                let text = |key: &str| command.get(key).and_then(serde_json::Value::as_str);
+                if let (Some(account_id), Some(prompt)) = (text("accountId"), text("prompt")) {
+                    self.open_connectors_sign_in_chat(
+                        account_id.to_string(),
+                        prompt.to_string(),
                         cx,
                     );
                 }

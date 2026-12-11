@@ -249,6 +249,10 @@ pub fn fold_state(previous: Option<&FoldedSnapshot>, incoming: StateCarrier<'_>)
         .claude_chrome
         .clone()
         .or_else(|| previous_side.and_then(|state| state.claude_chrome.clone()));
+    folded.result.state.connectors_reload = side
+        .connectors_reload
+        .clone()
+        .or_else(|| previous_side.and_then(|state| state.connectors_reload.clone()));
     folded.result.state.non_cli_mode = side
         .non_cli_mode
         .or_else(|| previous_side.and_then(|state| state.non_cli_mode));

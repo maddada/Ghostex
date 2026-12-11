@@ -199,6 +199,7 @@ fn is_door_call(path: &str, params: &Value) -> bool {
         // installer, the old Executor's data, what agents may run, and adding a remote MCP
         // server (`OWNER_ONLY` in server/src/server/route_http/connectors.rs).
         "/api/addConnectorServer"
+        | "/api/addServerToClaudeLogin"
         | "/api/installExecutorCli"
         | "/api/signInExecutorCli"
         | "/api/signOutExecutorCli"

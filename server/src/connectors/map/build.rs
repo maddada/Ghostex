@@ -56,6 +56,8 @@ struct Column {
     settings: Option<AgentSettings>,
     /// The `CLAUDE_CONFIG_DIR` of a saved Claude login, for its remove command.
     config_dir: Option<PathBuf>,
+    /// A saved Claude login (its `id` is the account's), which the Claude logins helper can open.
+    saved_login: bool,
 }
 
 impl Column {
@@ -106,6 +108,7 @@ fn claude_columns(
             ),
             settings: claude_settings(&file),
             config_dir: None,
+            saved_login: false,
         }];
     }
     logins
@@ -134,6 +137,7 @@ fn claude_columns(
                 claude_ai: claude_ai_apps(&connectors.apps),
                 settings,
                 config_dir,
+                saved_login: true,
             }
         })
         .collect()
@@ -263,6 +267,16 @@ fn workspace_map(
                 json!({ "ways": ways, "leftOut": left_out, "twoWays": two_ways }),
             );
         }
+        // The Claude logins helper (connectors/claude_logins/): the saved logins without this
+        // service on claude.ai, and the service's own MCP server Ghostex can add to a login.
+        let claude_logins: Vec<&Column> =
+            columns.iter().filter(|column| column.saved_login).collect();
+        let claude_missing: Vec<&str> = claude_logins
+            .iter()
+            .filter(|column| !column.claude_ai.contains_key(key))
+            .map(|column| column.id.as_str())
+            .collect();
+        let claude_has = claude_logins.len() - claude_missing.len();
         rows.push(json!({
             "service": key,
             "name": service_label,
@@ -270,6 +284,9 @@ fn workspace_map(
             "inHub": hub_service.is_some(),
             "cells": cells,
             "twoWays": row_two_ways,
+            "claudeMissing": claude_missing,
+            "claudeHas": claude_has,
+            "ownServer": super::super::servers::own_server_service(key),
         }));
     }
     // Rows reached two ways first, then the hub's, then the rest, each by name.
@@ -325,6 +342,7 @@ fn workspace_map(
                 "label": column.label,
                 "detail": column.detail,
                 "getsHub": column.gets_hub(),
+                "savedLogin": column.saved_login,
                 "hubIn": hub_reach(column.agent),
                 "settingsPath": column.settings.as_ref().map(|s| s.path.to_string_lossy().into_owned()),
             })
@@ -390,6 +408,7 @@ pub(crate) fn read_connectors_map(
                 claude_ai: BTreeMap::new(),
                 settings: Some(settings.clone()),
                 config_dir: None,
+                saved_login: false,
             }));
             workspace_map(state, &workspace.id, &workspace.name, &columns, &executor)
         })

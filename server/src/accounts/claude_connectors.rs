@@ -105,6 +105,18 @@ pub(crate) fn read_account_claude_ai_connectors(
         }
     }
 
+    // What the Claude logins helper's last check of this login listed (connectors/claude_logins/
+    // seen.rs): a connector added on claude.ai shows before a chat on the login has run.
+    for app in crate::connectors::seen_claude_ai_apps(identity) {
+        detected = true;
+        if !apps
+            .iter()
+            .any(|existing| existing.eq_ignore_ascii_case(&app))
+        {
+            apps.push(app);
+        }
+    }
+
     let slack = apps.iter().any(|app| is_slack_connector(app));
     let linear = apps.iter().any(|app| is_linear_connector(app));
     ClaudeAiConnectorsSummary {

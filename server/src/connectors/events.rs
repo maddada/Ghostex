@@ -37,6 +37,10 @@ pub(crate) fn start_connectors(state: Arc<AppState>) {
     super::executor::set_changed_listener(listener);
     super::remember_connectors_state(&state);
     super::start_main_computer_watch(state.clone());
+    // Chats reload their connectors when their login's change, and reloads that were waiting
+    // when gxserver stopped wait again (connectors/reload/).
+    super::start_reload_watch(state.clone());
+    super::resume_waiting_reloads(&state);
     tokio::spawn(async move {
         let _ = shutdown.recv().await;
         let _ = tokio::task::spawn_blocking(super::executor::stop_relay).await;

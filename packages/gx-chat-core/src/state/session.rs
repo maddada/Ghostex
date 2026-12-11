@@ -40,6 +40,9 @@ pub struct SessionState {
     pub unavailable_modes: Vec<ghostex_gx_protocol::UnavailableMode>,
     /// The Mode menu's "Claude in Chrome" switch, as gxserver keeps it. Absent means unchanged.
     pub claude_chrome: ghostex_gx_protocol::ClaudeChromeSwitch,
+    /// A connectors reload waiting for the reply to end, as gxserver keeps it
+    /// (`extras/composer_cards.rs` draws its card). Absent means unchanged.
+    pub connectors_reload: ghostex_gx_protocol::ConnectorsReload,
     /// True while this session runs through a Non-CLI (ACP) host. Absent means unchanged.
     pub non_cli_mode: bool,
     /// True when this computer's gxserver turns quote pills into plain quotes for the agent
@@ -238,6 +241,7 @@ impl Default for SessionState {
             later_question_ids: Default::default(),
             unavailable_modes: Vec::new(),
             claude_chrome: Default::default(),
+            connectors_reload: Default::default(),
             non_cli_mode: false,
             quote_pills: false,
             switch_to_native_queued: false,

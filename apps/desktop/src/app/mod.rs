@@ -61,6 +61,7 @@ pub(crate) mod command_pane_remote_action;
 pub(crate) mod computer_load_warning;
 pub(crate) mod connect_computer_lifecycle;
 pub(crate) mod connect_device_modal_lifecycle;
+pub(crate) mod connectors_sign_in_chat;
 pub(crate) mod coordinator_details_modal_lifecycle;
 mod coordinators_v2_intro;
 pub(crate) mod crash_report_modal_lifecycle;

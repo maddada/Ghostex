@@ -338,6 +338,15 @@ pub struct ModeRestart {
     pub background_tasks: Option<u32>,
 }
 
+/// A chat's connectors reload (server/src/connectors/reload/): `pending` while it waits for the
+/// agent's current reply to end, which the chat shows as a card while the agent works.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectorsReload {
+    #[serde(default)]
+    pub pending: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TurnLifecycle {
@@ -511,6 +520,10 @@ pub struct ChatSideState {
     /// The Mode menu's "Claude in Chrome" switch. Absent means unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claude_chrome: Option<ClaudeChromeSwitch>,
+    /// A connectors reload waiting for the agent's current reply to end
+    /// (server/src/connectors/reload/). Absent means unchanged (an older gxserver never sends it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connectors_reload: Option<ConnectorsReload>,
     /// True while this session runs through a Non-CLI host (e.g. ACP), so the chat box's Mode
     /// button offers the four approval levels instead of the agent CLI's Shift+Tab modes.
     /// Absent means unchanged.

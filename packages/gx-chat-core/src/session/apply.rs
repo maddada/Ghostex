@@ -84,6 +84,9 @@ pub fn apply_state_frame(
     if let Some(switch) = frame.state.claude_chrome.clone() {
         state.session.claude_chrome = switch;
     }
+    if let Some(reload) = frame.state.connectors_reload.clone() {
+        state.session.connectors_reload = reload;
+    }
     if let Some(non_cli) = frame.state.non_cli_mode {
         state.session.non_cli_mode = non_cli;
     }
@@ -235,6 +238,7 @@ pub fn apply_agent_identity(state: &mut ChatState, patch: &AgentIdentity) {
         session.agent_restarted_at = Vec::new();
         session.unavailable_modes = Vec::new();
         session.claude_chrome = Default::default();
+        session.connectors_reload = Default::default();
         session.non_cli_mode = false;
         session.quote_pills = false;
         session.switch_to_native_queued = false;
@@ -733,6 +737,9 @@ pub fn apply_authoritative(
     }
     if let Some(switch) = result.state.claude_chrome.clone() {
         state.session.claude_chrome = switch;
+    }
+    if let Some(reload) = result.state.connectors_reload.clone() {
+        state.session.connectors_reload = reload;
     }
     if let Some(non_cli) = result.state.non_cli_mode {
         state.session.non_cli_mode = non_cli;

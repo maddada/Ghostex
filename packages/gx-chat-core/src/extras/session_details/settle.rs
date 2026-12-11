@@ -125,6 +125,39 @@ pub fn settle_rpc(
     context: &ChatContext,
     mut next_request_id: impl FnMut() -> u64,
 ) -> Option<Vec<Effect>> {
+    if state.extras.session_details.reload_connectors_request == Some(request_id) {
+        state.extras.session_details.reload_connectors_request = None;
+        state.core.claim_refusal();
+        state.core.request_publish();
+        return Some(match outcome {
+            // A busy chat shows the connectors card until its reply ends (extras/composer_cards.rs);
+            // an idle one restarts at once, which its frames show.
+            RpcOutcome::Ok { result } => {
+                if result.get("reload").and_then(Value::as_str) == Some("notRunning") {
+                    vec![Effect::Toast {
+                        level: "info".to_string(),
+                        message:
+                            "This chat isn't running. It loads its connectors when it starts again."
+                                .to_string(),
+                    }]
+                } else if crate::session::working::is_working(state) {
+                    Vec::new()
+                } else {
+                    vec![Effect::Toast {
+                        level: "info".to_string(),
+                        message: "Reloading this chat's connectors.".to_string(),
+                    }]
+                }
+            }
+            RpcOutcome::Err { message, .. } => vec![Effect::Toast {
+                level: "error".to_string(),
+                message: crate::session::error_card::failure_toast_message(
+                    "Connectors not reloaded",
+                    message,
+                ),
+            }],
+        });
+    }
     if state.extras.session_details.stop_all_request == Some(request_id) {
         state.extras.session_details.stop_all_request = None;
         state.core.claim_refusal();

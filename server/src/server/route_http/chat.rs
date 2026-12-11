@@ -209,6 +209,16 @@ pub(super) async fn route_chat_http(
             )
             .await
         }
+        "/api/reloadSessionConnectors" => {
+            crate::connectors::handle_reload_session_connectors_http(
+                &state,
+                &caller,
+                endpoint.path,
+                request_id,
+                &body_json,
+            )
+            .await
+        }
         "/api/setSessionClaudeChrome" => {
             crate::session_chat_chrome_switch::handle_set_session_claude_chrome_http(
                 &state,

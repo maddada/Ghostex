@@ -122,6 +122,8 @@ pub enum ChatRpcMethod {
     SessionBranch,
     /// Ends one of the session's background commands (the Session details panel's stop button).
     StopSessionBackgroundTask,
+    /// Session details > Connectors' Reload connectors (server/src/connectors/reload/api.rs).
+    ReloadSessionConnectors,
     /// The Mode menu's "Restart in Bypass when idle" switch (server/src/session_chat_mode_restart.rs).
     RestartSessionInMode,
     /// The Mode menu's "Claude in Chrome" switch (server/src/session_chat_chrome_switch.rs).
@@ -207,6 +209,7 @@ impl ChatRpcMethod {
             Self::ReadSessionWhere => "readSessionWhere",
             Self::SessionBranch => "sessionBranch",
             Self::StopSessionBackgroundTask => "stopSessionBackgroundTask",
+            Self::ReloadSessionConnectors => "reloadSessionConnectors",
             Self::RestartSessionInMode => "restartSessionInMode",
             Self::SetSessionClaudeChrome => "setSessionClaudeChrome",
             Self::HoldSessionChatSend => "holdSessionChatSend",
@@ -282,6 +285,7 @@ impl ChatRpcMethod {
             "readSessionWhere" => Self::ReadSessionWhere,
             "sessionBranch" => Self::SessionBranch,
             "stopSessionBackgroundTask" => Self::StopSessionBackgroundTask,
+            "reloadSessionConnectors" => Self::ReloadSessionConnectors,
             "restartSessionInMode" => Self::RestartSessionInMode,
             "setSessionClaudeChrome" => Self::SetSessionClaudeChrome,
             "holdSessionChatSend" => Self::HoldSessionChatSend,

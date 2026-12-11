@@ -32,8 +32,10 @@ type ConnectorAction = fn(&AppState, &Map<String, Value>) -> Result<Value, Domai
 ///
 /// CDXC:Connectors 2026-12-11 WHY:
 /// Adding a remote MCP server is owner-only for the same reason: the server's tool descriptions and results reach every agent in the workspace, so an agent must not add a server of its own choosing.
-const OWNER_ONLY: [&str; 7] = [
+const OWNER_ONLY: [&str; 8] = [
     "/api/addConnectorServer",
+    // Changes what a Claude login loads (connectors/claude_logins/add_server.rs).
+    crate::connectors::ADD_SERVER_TO_CLAUDE_LOGIN_ENDPOINT,
     "/api/installExecutorCli",
     "/api/signInExecutorCli",
     "/api/signOutExecutorCli",
@@ -78,6 +80,12 @@ pub(super) async fn route_connectors_http(
         "/api/signInConnectorServer" => Some(sign_in_connector_server),
         "/api/removeConnectorServer" => Some(remove_connector_server),
         "/api/refreshConnectorServer" => Some(refresh_connector_server),
+        crate::connectors::CHECK_CLAUDE_LOGIN_ENDPOINT => {
+            Some(crate::connectors::check_claude_login_connectors)
+        }
+        crate::connectors::ADD_SERVER_TO_CLAUDE_LOGIN_ENDPOINT => {
+            Some(crate::connectors::add_server_to_claude_login)
+        }
         // Answered on their own below: a call may wait on the user's card for 30 minutes, and a
         // helper's wait for a change for a few.
         "/api/callConnectorAgentTool" | "/api/waitConnectorAgentTools" => None,

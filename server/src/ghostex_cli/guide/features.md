@@ -10468,6 +10468,22 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   CLI for the computer and each workspace's Composio sign-in and `gh` and
   `gws` sign-ins; Rules holds each workspace's Ask/Allow/Never rules.
   `ghostex connectors map` prints the map.
+  Each Claude login keeps its own claude.ai connectors. Where one of your
+  saved Claude logins lacks a service, the Map and Services show it under
+  Claude logins with Add on claude.ai: Ghostex opens claude.ai's connector
+  page in each login's own browser, one login after another; connect the
+  service there, come back to Settings, and Check confirms it landed before
+  the next login's page opens (Skip and Stop are there too). For a service
+  with its own server, Sign in with a Claude chat instead adds that server to
+  the login and opens a Claude chat in a pop-up that walks you through
+  signing in. `ghostex connectors check-login <account id> [--service <key>]`
+  reads which connectors a login has.
+  A running chat picks up connector changes on its own: the hub's tools
+  update in place, and when its login's claude.ai connectors or added servers
+  change, an idle chat reloads quietly while a busy one shows "Connectors
+  update after this reply" and reloads right after. Session details ›
+  Connectors has Reload connectors to do it now, and so does
+  `ghostex connectors reload <session>`.
   The rules and the Executor sign-in, its Install and Remove change only in
   Settings › Connectors in the Ghostex app on this computer, as pairing codes
   do: agents and the `ghostex` CLI can read them but not change them.

@@ -341,6 +341,7 @@ pub(crate) mod tests {
                 failed: Some(tag.into()),
                 background_tasks: flag.then_some(2),
             }),
+            connectors_reload: Some(ghostex_gx_protocol::ConnectorsReload { pending: flag }),
             non_cli_mode: Some(flag),
             quote_pills: Some(!flag),
             switch_to_native_queued: Some(!flag),

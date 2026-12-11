@@ -291,6 +291,7 @@ pub fn owner(kind: &ActionKind) -> Option<Family> {
         | ActionKind::SessionDetailsList
         | ActionKind::SessionDetailsStop
         | ActionKind::SessionDetailsOpen
+        | ActionKind::SessionDetailsReloadConnectors
         | ActionKind::StopBackgroundWork
         | ActionKind::WherePill => Family::Extras,
 

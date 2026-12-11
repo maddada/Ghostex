@@ -9,6 +9,7 @@
 //! SEE-ALSO: server/src/connectors/ (the routes), server/src/connectors/gate.rs (the experimental
 //! switch this page follows, `SettingsStore::connectors_visible`).
 mod actions;
+mod claude_steps;
 mod cli;
 mod cli_start;
 mod composio;
@@ -111,7 +112,10 @@ impl ConnectorsTab {
         )
         .detach();
         cx.spawn(async move |page, cx| {
-            let _ = page.update(cx, |page, cx| page.reload_and_recheck(cx));
+            let _ = page.update(cx, |page, cx| {
+                page.reload_and_recheck(cx);
+                page.resume_claude_steps(cx);
+            });
         })
         .detach();
         Self {
@@ -226,6 +230,10 @@ impl Render for ConnectorsTab {
             == Some(true);
         let searching = search.tab.is_searching;
         blocks.push(PageBlock::plain(self.render_page_tabs(&p, searching, cx)));
+        // The Claude logins helper's steps, whichever tab is open (claude_steps.rs).
+        if let Some(section) = self.claude_steps_section(&p, cx) {
+            blocks.push(PageBlock::section("claude-steps".to_string(), section));
+        }
         let tab = self.page_tab;
         // While searching, every matching section shows whatever the tab.
         let section_shown = |section: &str| {
@@ -254,6 +262,9 @@ impl Render for ConnectorsTab {
             for (key, section) in self.map_sections(&p, cx) {
                 blocks.push(PageBlock::section(key, section));
             }
+            for (key, section) in self.claude_logins_sections(&p, false, cx) {
+                blocks.push(PageBlock::section(key, section));
+            }
         }
         if section_shown("services") {
             for workspace in &workspaces {
@@ -274,6 +285,9 @@ impl Render for ConnectorsTab {
                 .and_then(|executor| self.executor_apps_section(&p, executor, cx))
             {
                 blocks.push(PageBlock::section("executor-apps".to_string(), section));
+            }
+            for (key, section) in self.claude_logins_sections(&p, true, cx) {
+                blocks.push(PageBlock::section(key, section));
             }
         }
         // Which computer holds the sign-ins (main_computer.rs), above the sources themselves.

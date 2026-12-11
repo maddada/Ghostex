@@ -31,6 +31,7 @@ pub fn handle_with_ids(
         | ActionKind::SessionDetailsList
         | ActionKind::SessionDetailsStop
         | ActionKind::SessionDetailsOpen
+        | ActionKind::SessionDetailsReloadConnectors
         | ActionKind::StopBackgroundWork => {
             crate::extras::session_details::actions::handle(state, action, context, next_request_id)
         }

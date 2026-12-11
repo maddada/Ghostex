@@ -7,6 +7,7 @@
 //!   `messages`); `{list: "tasks", step}` sets how far the Tasks card's done list is shown.
 //! - `sessionDetailsStop {id}`: a background command's stop button.
 //! - `sessionDetailsOpen {target, …}`: a row that opens something elsewhere in the app.
+//! - `sessionDetailsReloadConnectors`: the Connectors card's Reload connectors.
 
 use serde_json::{json, Value};
 
@@ -126,6 +127,20 @@ pub fn handle(
             }]
         }
         ActionKind::SessionDetailsOpen => open(action),
+        ActionKind::SessionDetailsReloadConnectors => {
+            let details = &mut state.extras.session_details;
+            if details.reload_connectors_request.is_some() {
+                return Vec::new();
+            }
+            let request_id = next_request_id();
+            details.reload_connectors_request = Some(request_id);
+            state.core.request_publish();
+            vec![Effect::SendRpc {
+                request_id,
+                method: ChatRpcMethod::ReloadSessionConnectors,
+                params: Box::new(json!({})),
+            }]
+        }
         _ => Vec::new(),
     }
 }

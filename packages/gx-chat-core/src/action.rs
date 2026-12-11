@@ -337,6 +337,7 @@ action_kinds! {
     SessionDetailsList => "sessionDetailsList",
     SessionDetailsStop => "sessionDetailsStop",
     SessionDetailsOpen => "sessionDetailsOpen",
+    SessionDetailsReloadConnectors => "sessionDetailsReloadConnectors",
     // Stop all running background work for this session (Background pill menu).
     StopBackgroundWork => "stopBackgroundWork",
 

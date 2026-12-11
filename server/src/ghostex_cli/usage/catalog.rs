@@ -719,6 +719,14 @@ pub fn usage() -> String {
             "The Connectors Hub map: per workspace, which services each agent account reaches and how (through the hub, as a Claude login's own claude.ai connector, or from the agent's own MCP settings), the ones reached two ways, and what each agent's own settings hold",
         ),
         format_help_command(
+            "connectors check-login <account id> [--service <name>]",
+            "Check which claude.ai connectors and MCP servers a saved Claude login has (its Claude starts for a moment without using any messages), and with --service whether that service is there now. The map shows what it found. Adding a service to a login is the user's, in Settings > Connectors",
+        ),
+        format_help_command(
+            "connectors reload <session>",
+            "Reload a chat's connectors: the agent restarts on its own conversation now if it is idle, else right after its current reply, and loads its claude.ai connectors and MCP servers again. The same as Session details > Connectors > Reload connectors",
+        ),
+        format_help_command(
             "team join <invite link> [--name n] [--slack-user U… --slack-code gxl_…] | status | invite | identity [--slack-user U… --slack-code gxl_…] [--linear-user id] | threads <ticket> | ping | leave | deploy [--team-name n] [--project slug] [--convex-team slug] [--dev]  (each takes --workspace name|id)",
             "Connect a Work workspace to its team's Convex project: join with an invite link, or deploy Ghostex's functions with your Convex CLI login. Joining and invites are the user's, in Settings > Workspaces; the CLI is refused. deploy's last step (connecting this workspace) waits for the user's approval on their computer or phone. status, threads, ping and leave stay open",
         ),
