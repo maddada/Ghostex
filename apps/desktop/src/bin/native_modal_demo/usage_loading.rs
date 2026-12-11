@@ -456,6 +456,15 @@ impl UsageWindowRoot {
 
     fn sync_accounts(&mut self, _cx: &App) {}
 
+    pub(crate) fn cached_or_build_view(&mut self) -> std::rc::Rc<data::View> {
+        std::rc::Rc::new(data::build(
+            &self.computers,
+            &self.chosen_computers,
+            &self.hidden_agents,
+            self.metric,
+        ))
+    }
+
     /// A card dropped on another: the preview keeps the order and prints what the app would save.
     pub(crate) fn save_limits_order(&mut self, shown: Vec<String>, cx: &mut Context<Self>) {
         eprintln!("setLimitsOrder {shown:?}");
