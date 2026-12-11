@@ -20,7 +20,7 @@ use gpui::{
     SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled as _, StyledText, div,
     px,
 };
-use gpui_component::text::{TextView, TextViewStyle};
+use gpui_component::text::TextViewStyle;
 use serde_json::Value;
 
 /// The spacing between the rows of a run, kept the same inside an expansion as
@@ -1259,16 +1259,12 @@ impl NativeChatView {
             .text_size(px(12.6 * s))
             .line_height(px(20.5 * s))
             .text_color(color);
-        let text_view = TextView::markdown(
-            SharedString::from(format!("{key}:text")),
-            verbatim_fence(&content),
-        )
-        // A row's first height must be its real one (`rich_markdown.rs`, `text_view`).
-        .parse_synchronously(true)
-        .selectable(true)
-        .style(style)
-        .min_w_0()
-        .text_color(color);
+        let text_view = self.cached_tool_text_view(
+            format!("{key}:text"),
+            SharedString::from(verbatim_fence(&content)),
+            style,
+            color,
+        );
         div()
             .flex()
             .flex_col()

@@ -124,7 +124,7 @@ impl NativeChatView {
             // In the panel's quieter colour, as its plain words were.
             let mut toned = p.clone();
             toned.prose = p.card_muted;
-            column = column.child(self.prompt_markdown(
+            column = column.child(self.prompt_markdown_projected(
                 format!("queued-prompt:{prompt_id}"),
                 marked,
                 &row["detailReferences"],

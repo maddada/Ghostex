@@ -7,7 +7,9 @@ use gpui::{
     LayoutId, ParentElement as _, Pixels, SharedString, StatefulInteractiveElement as _,
     Styled as _, Window, div, px, rgb, svg,
 };
-use gpui_component::text::{TextView, TextViewState, TextViewStyle};
+use gpui_component::text::{
+    TextView, TextViewLayoutState, TextViewPrepaintState, TextViewState, TextViewStyle,
+};
 use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
@@ -102,30 +104,28 @@ pub(super) struct TextViewCache {
 }
 
 impl TextViewCache {
-    fn contains(&self, id: &str) -> bool {
-        self.entries.contains_key(id)
-    }
-
-    fn get_or_create(
+    fn get_and_update(
         &mut self,
         id: &str,
         content: &SharedString,
         cx: &mut App,
-    ) -> Entity<TextViewState> {
+    ) -> Option<Entity<TextViewState>> {
         self.seq = self.seq.wrapping_add(1);
         let seq = self.seq;
-        if let Some(entry) = self.entries.get_mut(id) {
-            entry.last_used = seq;
-            let same_ptr =
-                entry.text.as_ptr() == content.as_ptr() && entry.text.len() == content.len();
-            if !same_ptr && entry.text != *content {
-                entry.text = content.clone();
-                entry
-                    .state
-                    .update(cx, |state, cx| state.set_text(content.as_str(), cx));
-            }
-            return entry.state.clone();
+        let entry = self.entries.get_mut(id)?;
+        entry.last_used = seq;
+        let same_ptr =
+            entry.text.as_ptr() == content.as_ptr() && entry.text.len() == content.len();
+        if !same_ptr && entry.text != *content {
+            entry.text = content.clone();
+            entry
+                .state
+                .update(cx, |state, cx| state.set_text(content.as_str(), cx));
         }
+        Some(entry.state.clone())
+    }
+
+    fn evict_if_full(&mut self) {
         if self.entries.len() >= MAX_CACHED_TEXT_VIEWS
             && let Some(oldest_key) = self
                 .entries
@@ -135,15 +135,32 @@ impl TextViewCache {
         {
             self.entries.remove(&oldest_key);
         }
-        let state = cx.new(|cx| TextViewState::markdown(content.as_str(), cx));
+    }
+
+    fn insert(&mut self, id: String, state: Entity<TextViewState>, content: SharedString) {
+        self.seq = self.seq.wrapping_add(1);
+        let seq = self.seq;
+        if !self.entries.contains_key(&id) {
+            self.evict_if_full();
+        }
         self.entries.insert(
-            id.to_owned(),
+            id,
             TextViewCacheEntry {
-                state: state.clone(),
-                text: content.clone(),
+                state,
+                text: content,
                 last_used: seq,
             },
         );
+    }
+
+    fn create_small(
+        &mut self,
+        id: &str,
+        content: &SharedString,
+        cx: &mut App,
+    ) -> Entity<TextViewState> {
+        let state = cx.new(|cx| TextViewState::markdown(content.as_str(), cx));
+        self.insert(id.to_owned(), state.clone(), content.clone());
         state
     }
 }
@@ -155,6 +172,19 @@ struct CachedTextView {
     configure: Option<Box<dyn FnOnce(TextView) -> TextView>>,
 }
 
+enum CachedTextViewLayout {
+    Cached(AnyElement),
+    Seeded {
+        view: TextView,
+        layout: TextViewLayoutState,
+    },
+}
+
+enum CachedTextViewPrepaint {
+    Cached,
+    Seeded(TextViewPrepaintState),
+}
+
 impl IntoElement for CachedTextView {
     type Element = Self;
     fn into_element(self) -> Self::Element {
@@ -163,8 +193,8 @@ impl IntoElement for CachedTextView {
 }
 
 impl Element for CachedTextView {
-    type RequestLayoutState = AnyElement;
-    type PrepaintState = ();
+    type RequestLayoutState = CachedTextViewLayout;
+    type PrepaintState = CachedTextViewPrepaint;
 
     fn id(&self) -> Option<ElementId> {
         None
@@ -181,39 +211,83 @@ impl Element for CachedTextView {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
-        let state = self
+        let configure = self.configure.take().expect("CachedTextView laid out once");
+        if let Some(state) = self
             .cache
             .borrow_mut()
-            .get_or_create(&self.id, &self.content, cx);
-        let configure = self.configure.take().expect("CachedTextView laid out once");
-        let mut el = configure(TextView::new(&state)).into_any_element();
-        let layout_id = el.request_layout(window, cx);
-        (layout_id, el)
+            .get_and_update(&self.id, &self.content, cx)
+        {
+            let mut el = configure(TextView::new(&state)).into_any_element();
+            let layout_id = el.request_layout(window, cx);
+            return (layout_id, CachedTextViewLayout::Cached(el));
+        }
+        if self.content.len() <= MAX_SYNC_TEXT_VIEW_BYTES {
+            let state = self
+                .cache
+                .borrow_mut()
+                .create_small(&self.id, &self.content, cx);
+            let mut el = configure(TextView::new(&state)).into_any_element();
+            let layout_id = el.request_layout(window, cx);
+            return (layout_id, CachedTextViewLayout::Cached(el));
+        }
+        // Chunks larger than 4 KB need `parse_synchronously = true` on initial construction so
+        // frame-1 layout measures the real height (`TextViewState::markdown` defaults to async
+        // above 4 KB). Lay out via `TextView::markdown` once, then capture its keyed state into
+        // `TextViewCache` so subsequent frames and scroll-out/scroll-in keep the parsed AST warm.
+        let mut view = configure(TextView::markdown(
+            SharedString::from(self.id.clone()),
+            self.content.clone(),
+        ));
+        let (layout_id, layout) = Element::request_layout(&mut view, None, None, window, cx);
+        let state: Entity<TextViewState> = window.use_keyed_state(
+            SharedString::from(format!("{}/state", self.id)),
+            cx,
+            |_, cx| TextViewState::markdown("", cx),
+        );
+        self.cache
+            .borrow_mut()
+            .insert(self.id.clone(), state, self.content.clone());
+        (layout_id, CachedTextViewLayout::Seeded { view, layout })
     }
 
     fn prepaint(
         &mut self,
         _id: Option<&GlobalElementId>,
         _inspector_id: Option<&InspectorElementId>,
-        _bounds: Bounds<Pixels>,
+        bounds: Bounds<Pixels>,
         request_layout: &mut Self::RequestLayoutState,
         window: &mut Window,
         cx: &mut App,
-    ) {
-        request_layout.prepaint(window, cx);
+    ) -> Self::PrepaintState {
+        match request_layout {
+            CachedTextViewLayout::Cached(el) => {
+                el.prepaint(window, cx);
+                CachedTextViewPrepaint::Cached
+            }
+            CachedTextViewLayout::Seeded { view, layout } => CachedTextViewPrepaint::Seeded(
+                Element::prepaint(view, None, None, bounds, layout, window, cx),
+            ),
+        }
     }
 
     fn paint(
         &mut self,
         _id: Option<&GlobalElementId>,
         _inspector_id: Option<&InspectorElementId>,
-        _bounds: Bounds<Pixels>,
+        bounds: Bounds<Pixels>,
         request_layout: &mut Self::RequestLayoutState,
-        _prepaint: &mut Self::PrepaintState,
+        prepaint: &mut Self::PrepaintState,
         window: &mut Window,
         cx: &mut App,
     ) {
-        request_layout.paint(window, cx);
+        match (request_layout, prepaint) {
+            (CachedTextViewLayout::Cached(el), _) => el.paint(window, cx),
+            (
+                CachedTextViewLayout::Seeded { view, layout },
+                CachedTextViewPrepaint::Seeded(prepaint),
+            ) => Element::paint(view, None, None, bounds, layout, prepaint, window, cx),
+            _ => {}
+        }
     }
 }
 
@@ -1014,6 +1088,64 @@ impl NativeChatView {
         self.text_view_look(id, content, references, p, look, cx)
     }
 
+    /// Cached verbatim Markdown text view for tool call arguments and outputs (`tool_run.rs`),
+    /// keeping the parsed `TextViewState` warm in `TextViewCache` across frames and scrolling.
+    pub(super) fn cached_tool_text_view(
+        &self,
+        id: String,
+        content: SharedString,
+        style: TextViewStyle,
+        color: gpui::Hsla,
+    ) -> AnyElement {
+        CachedTextView {
+            cache: self.text_view_cache.clone(),
+            id,
+            content,
+            configure: Some(Box::new(move |base: TextView| {
+                base.parse_synchronously(true)
+                    .selectable(true)
+                    .style(style)
+                    .min_w_0()
+                    .text_color(color)
+            })),
+        }
+        .into_any_element()
+    }
+
+    fn text_view_with_projection(
+        &self,
+        id: String,
+        content: String,
+        references: &Value,
+        p: &ChatAppearance,
+        projected: bool,
+        cx: &gpui::Context<Self>,
+    ) -> AnyElement {
+        self.text_view_toned_with_projection(id, content, references, p, None, projected, cx)
+    }
+
+    fn text_view_toned_with_projection(
+        &self,
+        id: String,
+        content: String,
+        references: &Value,
+        p: &ChatAppearance,
+        label_color: Option<gpui::Hsla>,
+        projected: bool,
+        cx: &gpui::Context<Self>,
+    ) -> AnyElement {
+        let look = TextLook {
+            color: label_color.unwrap_or(p.prose),
+            semibold: label_color.is_some(),
+            size: PROSE_SIZE,
+            line_height: PROSE_LINE_HEIGHT,
+            arrow: false,
+            quiet_links: false,
+        };
+        let content = self.issue_linked_with_projection(SharedString::from(content), projected);
+        self.text_view_look_shared(id, content, references, p, look, cx)
+    }
+
     /// `text_view` in its own colour and size (both unscaled sizes): a work item ask's
     /// description in the dock and the Work panel, in the quieter colour at its card's size.
     pub(super) fn text_view_look(
@@ -1114,19 +1246,13 @@ impl NativeChatView {
             .when(look.semibold, |view| view.font_weight(FontWeight::SEMIBOLD));
             view
         };
-        let use_cache = content.len() <= MAX_SYNC_TEXT_VIEW_BYTES
-            || self.text_view_cache.borrow().contains(&id);
-        if use_cache {
-            CachedTextView {
-                cache: self.text_view_cache.clone(),
-                id,
-                content,
-                configure: Some(Box::new(configure)),
-            }
-            .into_any_element()
-        } else {
-            configure(TextView::markdown(id, content)).into_any_element()
+        CachedTextView {
+            cache: self.text_view_cache.clone(),
+            id,
+            content,
+            configure: Some(Box::new(configure)),
         }
+        .into_any_element()
     }
 
     /// `content` with its `#123` references pointing at the project's GitHub issues, or as plain
@@ -1139,37 +1265,46 @@ impl NativeChatView {
     /// from) go back to the text they wrapped: this view's text code finds the colours itself and
     /// draws their swatches as it did before the rule moved into the core.
     fn issue_linked(&self, content: String) -> SharedString {
-        if !content.contains('#') {
-            return SharedString::from(content);
-        }
-        self.issue_linked_str(&content)
+        self.issue_linked_with_projection(SharedString::from(content), false)
     }
 
-    fn issue_linked_shared(&self, content: SharedString) -> SharedString {
+    fn issue_linked_with_projection(
+        &self,
+        content: SharedString,
+        projected: bool,
+    ) -> SharedString {
+        use ghostex_gx_chat_core::transcript::hex_colors::COLOR_LINK_SCHEME;
+        use ghostex_gx_chat_core::transcript::issue_links::{
+            ISSUE_LINK_SCHEME, resolve_desktop_links,
+        };
         if !content.contains('#') {
             return content;
         }
-        self.issue_linked_str(content.as_str())
-    }
-
-    fn issue_linked_str(&self, content: &str) -> SharedString {
-        use ghostex_gx_chat_core::transcript::hex_colors::unmark_hex_colors;
-        use ghostex_gx_chat_core::transcript::issue_links::resolve_issue_links;
+        // Projected message bodies already have every linkable `#123` marked as `ghostex-issue:`
+        // and every hex colour marked as `ghostex-color:`. Skip parsing altogether when neither
+        // mark appears (e.g. headings or `#123` inside code blocks).
+        if projected
+            && !content.contains(ISSUE_LINK_SCHEME)
+            && !content.contains(COLOR_LINK_SCHEME)
+        {
+            return content;
+        }
         let base = self.issue_link_base.as_deref();
         let mut memo = self.issue_link_memo.borrow_mut();
         if memo.0.as_deref() != base {
             *memo = (base.map(str::to_string), Default::default());
         }
-        if let Some(linked) = memo.1.get(content) {
+        if let Some(linked) = memo.1.get(content.as_str()) {
             return linked.clone();
         }
-        let linked = SharedString::from(
-            resolve_issue_links(&unmark_hex_colors(content), base).into_owned(),
-        );
+        let linked = match resolve_desktop_links(content.as_str(), base, !projected) {
+            std::borrow::Cow::Borrowed(_) => content.clone(),
+            std::borrow::Cow::Owned(resolved) => SharedString::from(resolved),
+        };
         if memo.1.len() >= 512 {
             memo.1.clear();
         }
-        memo.1.insert(content.to_owned(), linked.clone());
+        memo.1.insert(content.as_str().to_owned(), linked.clone());
         linked
     }
 
@@ -1244,6 +1379,7 @@ impl NativeChatView {
             .on_link_secondary_click(super::markdown_links::secondary_click(menu_chat))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn segment(
         &self,
         id: &str,
@@ -1251,13 +1387,19 @@ impl NativeChatView {
         segment: &Segment,
         references: &Value,
         p: &ChatAppearance,
+        projected: bool,
         cx: &gpui::Context<Self>,
     ) -> AnyElement {
         let s = p.scale;
         match segment {
-            Segment::Markdown(content) => {
-                self.text_view(format!("{id}:{index}"), content.clone(), references, p, cx)
-            }
+            Segment::Markdown(content) => self.text_view_with_projection(
+                format!("{id}:{index}"),
+                content.clone(),
+                references,
+                p,
+                projected,
+                cx,
+            ),
             Segment::Table(source) => {
                 let key = format!("{id}:{index}");
                 div()
@@ -1267,7 +1409,14 @@ impl NativeChatView {
                     .w_full()
                     .min_w_0()
                     .gap(px(2.0 * s))
-                    .child(self.text_view(key.clone(), source.clone(), references, p, cx))
+                    .child(self.text_view_with_projection(
+                        key.clone(),
+                        source.clone(),
+                        references,
+                        p,
+                        projected,
+                        cx,
+                    ))
                     .child(table_actions(
                         key.clone(),
                         source.clone(),
@@ -1339,7 +1488,7 @@ impl NativeChatView {
                         .iter()
                         .enumerate()
                         .map(|(child, segment)| {
-                            self.segment(&key, child, segment, references, p, cx)
+                            self.segment(&key, child, segment, references, p, projected, cx)
                         })
                         .collect()
                 };
@@ -1347,17 +1496,25 @@ impl NativeChatView {
                 let look = super::marked_sections::look(p);
                 if style.draws_first_line(look.emoji) {
                     let first = style.first_line_text(meta).map(|first| {
-                        self.text_view(format!("{key}:first"), first, references, p, cx)
+                        self.text_view_with_projection(
+                            format!("{key}:first"),
+                            first,
+                            references,
+                            p,
+                            projected,
+                            cx,
+                        )
                     });
                     // The label is Markdown too: a marked heading's label is the whole heading,
                     // with its links and code spans, and it wraps like any paragraph.
                     let label = style.label_color(meta, &look).map(|color| {
-                        self.text_view_toned(
+                        self.text_view_toned_with_projection(
                             format!("{key}:label"),
                             meta.label_markdown.clone(),
                             references,
                             p,
                             Some(color),
+                            projected,
                             cx,
                         )
                     });
@@ -1408,14 +1565,23 @@ impl NativeChatView {
                             .child(label),
                     )
                     .children(children.iter().enumerate().map(|(child, segment)| {
-                        self.segment(&format!("{id}:{index}"), child, segment, references, p, cx)
+                        self.segment(
+                            &format!("{id}:{index}"),
+                            child,
+                            segment,
+                            references,
+                            p,
+                            projected,
+                            cx,
+                        )
                     }))
                     .into_any_element()
             }
         }
     }
 
-    /// One message body, as the transcript renders it.
+    /// One message body, as the transcript renders it (runs raw-HTML escaping for cards/notices
+    /// that did not go through `gx-chat-core::transcript::native_markdown`).
     pub(super) fn rich_markdown(
         &self,
         id: String,
@@ -1424,7 +1590,20 @@ impl NativeChatView {
         p: &ChatAppearance,
         cx: &gpui::Context<Self>,
     ) -> AnyElement {
-        self.marked_markdown(id, content, references, p, true, cx)
+        self.marked_markdown(id, content, references, p, true, false, cx)
+    }
+
+    /// One message body already projected by `gx-chat-core::transcript::native_markdown`, skipping
+    /// redundant UI-thread raw-HTML escaping and bare-issue parsing.
+    pub(super) fn rich_markdown_projected(
+        &self,
+        id: String,
+        content: String,
+        references: &Value,
+        p: &ChatAppearance,
+        cx: &gpui::Context<Self>,
+    ) -> AnyElement {
+        self.marked_markdown(id, content, references, p, true, true, cx)
     }
 
     /// A prompt somebody sent: its pictures stay small thumbnails (see `parse`).
@@ -1436,9 +1615,22 @@ impl NativeChatView {
         p: &ChatAppearance,
         cx: &gpui::Context<Self>,
     ) -> AnyElement {
-        self.marked_markdown(id, content, references, p, false, cx)
+        self.marked_markdown(id, content, references, p, false, false, cx)
     }
 
+    /// A prompt already projected by `gx-chat-core::transcript::native_markdown_with_mentions`.
+    pub(super) fn prompt_markdown_projected(
+        &self,
+        id: String,
+        content: String,
+        references: &Value,
+        p: &ChatAppearance,
+        cx: &gpui::Context<Self>,
+    ) -> AnyElement {
+        self.marked_markdown(id, content, references, p, false, true, cx)
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn marked_markdown(
         &self,
         id: String,
@@ -1446,12 +1638,18 @@ impl NativeChatView {
         references: &Value,
         p: &ChatAppearance,
         strips: bool,
+        projected: bool,
         cx: &gpui::Context<Self>,
     ) -> AnyElement {
-        // Card and notice text reaches this without the core's message pass; the rule is idempotent.
-        let content = escaped_raw_html(content);
+        // Card and notice text reaches this without the core's message pass; core-projected
+        // message bodies already passed through `escape_raw_html` in `gx-chat-core`.
+        let content = if projected {
+            SharedString::from(content)
+        } else {
+            escaped_raw_html(content)
+        };
         if !content.contains('\u{E000}') {
-            let linked = self.issue_linked_shared(content);
+            let linked = self.issue_linked_with_projection(content, projected);
             let look = TextLook {
                 color: p.prose,
                 semibold: false,
@@ -1464,7 +1662,7 @@ impl NativeChatView {
         }
         let segments = parsed_segments(content.as_str(), strips);
         if segments.is_empty() {
-            return self.text_view(id, String::new(), references, p, cx);
+            return self.text_view_with_projection(id, String::new(), references, p, projected, cx);
         }
         div()
             .flex()
@@ -1472,12 +1670,9 @@ impl NativeChatView {
             .w_full()
             .min_w_0()
             .gap(px(super::markdown_style::paragraph_gap(p)))
-            .children(
-                segments
-                    .iter()
-                    .enumerate()
-                    .map(|(index, segment)| self.segment(&id, index, segment, references, p, cx)),
-            )
+            .children(segments.iter().enumerate().map(|(index, segment)| {
+                self.segment(&id, index, segment, references, p, projected, cx)
+            }))
             .into_any_element()
     }
 }

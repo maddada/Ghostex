@@ -9,11 +9,11 @@ use std::collections::{HashMap, HashSet};
 
 /// One row of a transcript list: the session's own (`main`) or the subagent viewer's, with the
 /// list's length when it was drawn, since a splice that changes the length moves the rows after it.
-#[derive(Clone, Copy)]
-struct RowRef {
-    main: bool,
-    index: usize,
-    count: usize,
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct RowRef {
+    pub(super) main: bool,
+    pub(super) index: usize,
+    pub(super) count: usize,
 }
 
 /// Which transcript row asked for each detail, and the rows drawn since the last sync.
@@ -38,6 +38,10 @@ impl DetailRows {
 
     pub(super) fn end_row(&mut self) {
         self.drawing = None;
+    }
+
+    pub(super) fn current_row(&self) -> Option<RowRef> {
+        self.drawing
     }
 
     fn drawn(&self, main: bool) -> &HashSet<usize> {

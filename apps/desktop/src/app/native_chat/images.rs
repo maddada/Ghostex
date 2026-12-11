@@ -250,6 +250,10 @@ pub(crate) struct ChatImageCache {
     /// Filmstrip copies at the picture's own shape, keyed like `thumbnails` by the strip's height
     /// and widest frame.
     strip: RefCell<HashMap<(u64, u32, u32), Kept<ChatStripPicture>>>,
+    /// Transcript list rows that requested each picture `source_id`, so completing an image or
+    /// strip thumbnail remeasures only the affected row(s) instead of wiping every measured row
+    /// height in the transcript.
+    row_owners: RefCell<HashMap<u64, Vec<super::row_details::RowRef>>>,
     /// The trim a pane that went off screen waits for (`schedule_hidden_image_trim`); the web
     /// page never hides a chat pane.
     #[cfg_attr(ghostex_web, allow(dead_code))]
@@ -363,6 +367,7 @@ impl ChatImageCache {
                 Slot::Diagram(key) => released.rendered.extend(diagrams.take_painted(&key)),
             }
         }
+        self.row_owners.borrow_mut().clear();
         released
     }
 
@@ -384,6 +389,7 @@ impl ChatImageCache {
                 released.rendered.push(shrunk);
             }
         }
+        self.row_owners.borrow_mut().clear();
         released
     }
 
@@ -754,6 +760,7 @@ impl NativeChatView {
         let Some(id) = image_source_id(image) else {
             return ChatImageSource::Unavailable(ChatImageFailure::new("unavailable"));
         };
+        self.note_image_row(id);
         let known = drawn(&self.images.entries, &id, |entry| match entry {
             ChatImageEntry::Ready(image) => ChatImageSource::Bytes(image.clone()),
             ChatImageEntry::Failed(failure) => ChatImageSource::Unavailable(failure.clone()),
@@ -1051,6 +1058,82 @@ impl NativeChatView {
         }
     }
 
+    fn note_image_row(&self, key: u64) {
+        let Some(row) = self.detail_rows.borrow().current_row() else {
+            return;
+        };
+        let mut owners = self.images.row_owners.borrow_mut();
+        if owners.len() >= 512 && !owners.contains_key(&key) {
+            owners.clear();
+        }
+        let list = owners.entry(key).or_default();
+        if let Some(existing) = list
+            .iter_mut()
+            .find(|existing| existing.main == row.main && existing.index == row.index)
+        {
+            existing.count = row.count;
+        } else if list.len() < 16 {
+            list.push(row);
+        }
+    }
+
+    fn remeasure_image_rows(&self, key: u64) {
+        let subagent_open = self.snapshot["subagent"].is_object();
+        let owners = self.images.row_owners.borrow();
+        let Some(rows) = owners.get(&key) else {
+            self.list.remeasure();
+            if subagent_open {
+                self.subagent_list.remeasure();
+            }
+            return;
+        };
+        if rows.is_empty() {
+            self.list.remeasure();
+            if subagent_open {
+                self.subagent_list.remeasure();
+            }
+            return;
+        }
+        let main_count = self.list.item_count();
+        let subagent_count = self.subagent_list.item_count();
+        let mut fallback_main = false;
+        let mut fallback_subagent = false;
+        let mut main_rows = Vec::new();
+        let mut subagent_rows = Vec::new();
+        for row in rows {
+            if row.main {
+                if row.count == main_count && row.index < main_count {
+                    main_rows.push(row.index);
+                } else {
+                    fallback_main = true;
+                }
+            } else if subagent_open {
+                if row.count == subagent_count && row.index < subagent_count {
+                    subagent_rows.push(row.index);
+                } else {
+                    fallback_subagent = true;
+                }
+            }
+        }
+        drop(owners);
+        if fallback_main {
+            self.list.remeasure();
+        } else {
+            for row in main_rows {
+                self.list.remeasure_items(row..row + 1);
+            }
+        }
+        if subagent_open {
+            if fallback_subagent {
+                self.subagent_list.remeasure();
+            } else {
+                for row in subagent_rows {
+                    self.subagent_list.remeasure_items(row..row + 1);
+                }
+            }
+        }
+    }
+
     fn store_chat_image(
         &mut self,
         key: u64,
@@ -1068,7 +1151,7 @@ impl NativeChatView {
         if ready {
             self.trim_chat_images(cx);
         }
-        self.list.remeasure();
+        self.remeasure_image_rows(key);
         cx.notify();
     }
 
@@ -1383,7 +1466,10 @@ impl NativeChatView {
     ) -> (ChatImageTile, Option<(u32, u32)>) {
         let device = |logical: f32| (logical * THUMBNAIL_PIXEL_RATIO).ceil().max(1.0) as u32;
         // A shrunk copy is drawn without the picture's bytes, which the cache may have let go.
-        let key = image_source_id(image).map(|id| (id, device(height), device(max_width)));
+        let key = image_source_id(image).map(|id| {
+            self.note_image_row(id);
+            (id, device(height), device(max_width))
+        });
         let whole_size = match key.and_then(|key| {
             drawn(&self.images.strip, &key, |picture| match picture {
                 ChatStripPicture::Ready(shrunk, size) => {
@@ -1435,7 +1521,7 @@ impl NativeChatView {
                 if ready {
                     this.trim_chat_images(cx);
                 }
-                this.list.remeasure();
+                this.remeasure_image_rows(key.0);
                 cx.notify();
             });
         })
