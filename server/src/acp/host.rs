@@ -3151,7 +3151,9 @@ pub fn run(args: &[String]) -> i32 {
             supports_session_fork,
             source_id,
             &cwd,
-            with_meta(json!({ "sessionId": source_id, "cwd": cwd, "mcpServers": mcp_servers.clone() })),
+            with_meta(
+                json!({ "sessionId": source_id, "cwd": cwd, "mcpServers": mcp_servers.clone() }),
+            ),
         )
     } else if let Some(resume_id) = parsed.resume_session_id.as_deref() {
         let load_params = with_meta(json!({
