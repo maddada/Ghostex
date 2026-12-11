@@ -122,6 +122,7 @@ const CEF_CONTEXT_MENU_OPEN_IMAGE_NEW_TAB_COMMAND_ID: c_int = 26_504;
 const CEF_CONTEXT_MENU_SAVE_IMAGE_AS_COMMAND_ID: c_int = 26_505;
 const CEF_CONTEXT_MENU_COPY_IMAGE_COMMAND_ID: c_int = 26_506;
 const CEF_CONTEXT_MENU_COPY_IMAGE_ADDRESS_COMMAND_ID: c_int = 26_507;
+const CEF_CONTEXT_MENU_OPEN_LINK_DEFAULT_BROWSER_COMMAND_ID: c_int = 26_508;
 const BROWSER_APP_OWNED_SCRIPT_URL: &str = "ghostex://gpui/browser-feedback";
 thread_local! {
     static CEF_BROWSERS_BY_NATIVE_VIEW: RefCell<HashMap<usize, cef::Browser>> = RefCell::new(HashMap::new());

@@ -138,11 +138,17 @@ fn insert_browser_page_context_menu_items(
     can_open_tabs: bool,
 ) {
     let mut items: Vec<Option<(c_int, &str)>> = Vec::new();
-    if context_menu_link_url(params).is_some() {
+    if let Some(link_url) = context_menu_link_url(params) {
         if can_open_tabs {
             items.push(Some((
                 CEF_CONTEXT_MENU_APP_OPEN_LINK_NEW_TAB_COMMAND_ID,
                 "Open link in new tab",
+            )));
+        }
+        if crate::app::helpers::gpui_link_is_web_or_email(&link_url) {
+            items.push(Some((
+                CEF_CONTEXT_MENU_OPEN_LINK_DEFAULT_BROWSER_COMMAND_ID,
+                "Open link in default browser",
             )));
         }
         items.push(Some((
@@ -191,6 +197,18 @@ fn insert_browser_page_context_menu_items(
     if had_default_items {
         model.insert_separator_at(items.len());
     }
+}
+
+/// Hands a right-clicked web or email link to the system's default browser or mail app.
+///
+/// CDXC:ContextMenus 2026-12-12 DECISION:
+/// User, passing on a Discord request ("i'm missing the open in external browser option here"): every page's link menu gets "Open link in default browser" right after "Open link in new tab", for http(s) and mailto links only, so a Live page, the Browser, an extension page or the Files embed can send a link out of Ghostex.
+fn open_context_menu_link_in_default_browser(url: &str) -> bool {
+    if crate::app::helpers::gpui_terminal_link_is_web_url(url) {
+        return crate::app::helpers::gpui_open_external_http_url(url).is_ok();
+    }
+    crate::app::helpers::gpui_link_is_web_or_email(url)
+        && crate::app::helpers::gpui_spawn_os_open(std::ffi::OsStr::new(url.trim())).is_ok()
 }
 
 fn start_browser_download(browser: Option<&mut cef::Browser>, url: &str) -> c_int {
@@ -348,6 +366,7 @@ fn browser_context_menu_label(command_id: c_int, cef_label: &str) -> Option<Stri
         MENU_ID_SPELLCHECK_SUGGESTION_0..=MENU_ID_SPELLCHECK_SUGGESTION_LAST
         | CEF_CONTEXT_MENU_INSPECT_ELEMENT_COMMAND_ID
         | CEF_CONTEXT_MENU_APP_OPEN_LINK_NEW_TAB_COMMAND_ID
+        | CEF_CONTEXT_MENU_OPEN_LINK_DEFAULT_BROWSER_COMMAND_ID
         | CEF_CONTEXT_MENU_SAVE_LINK_AS_COMMAND_ID
         | CEF_CONTEXT_MENU_COPY_LINK_ADDRESS_COMMAND_ID
         | CEF_CONTEXT_MENU_OPEN_IMAGE_NEW_TAB_COMMAND_ID
@@ -491,6 +510,10 @@ fn run_browser_context_menu_command(
             popup_open_handler(url, BrowserPopupPlacement::Selected);
             true
         }
+        CEF_CONTEXT_MENU_OPEN_LINK_DEFAULT_BROWSER_COMMAND_ID => target
+            .link_url
+            .as_deref()
+            .is_some_and(open_context_menu_link_in_default_browser),
         CEF_CONTEXT_MENU_SAVE_LINK_AS_COMMAND_ID => target
             .link_url
             .as_deref()
