@@ -142,36 +142,38 @@ void GhostexReadAloudStop(void) {
 /* This Mac's voices as a JSON array of {id, name, language, languageName, quality, novelty},
    malloc'd; free it with GhostexReadAloudFree. */
 char *GhostexReadAloudVoicesJson(void) {
-  NSLocale *locale = [NSLocale currentLocale];
-  NSMutableArray *voices = [NSMutableArray array];
-  for (AVSpeechSynthesisVoice *voice in [AVSpeechSynthesisVoice speechVoices]) {
-    NSString *languageName = [locale localizedStringForLocaleIdentifier:voice.language];
-    BOOL novelty = NO;
-    if (@available(macOS 14.0, *)) {
-      novelty = (voice.voiceTraits & AVSpeechSynthesisVoiceTraitIsNoveltyVoice) != 0;
+  @autoreleasepool {
+    NSLocale *locale = [NSLocale currentLocale];
+    NSMutableArray *voices = [NSMutableArray array];
+    for (AVSpeechSynthesisVoice *voice in [AVSpeechSynthesisVoice speechVoices]) {
+      NSString *languageName = [locale localizedStringForLocaleIdentifier:voice.language];
+      BOOL novelty = NO;
+      if (@available(macOS 14.0, *)) {
+        novelty = (voice.voiceTraits & AVSpeechSynthesisVoiceTraitIsNoveltyVoice) != 0;
+      }
+      [voices addObject:@{
+        @"id" : voice.identifier ?: @"",
+        @"name" : voice.name ?: @"",
+        @"language" : voice.language ?: @"",
+        @"languageName" : languageName ?: (voice.language ?: @""),
+        @"quality" : @((NSInteger)voice.quality),
+        @"novelty" : @(novelty),
+      }];
     }
-    [voices addObject:@{
-      @"id" : voice.identifier ?: @"",
-      @"name" : voice.name ?: @"",
-      @"language" : voice.language ?: @"",
-      @"languageName" : languageName ?: (voice.language ?: @""),
-      @"quality" : @((NSInteger)voice.quality),
-      @"novelty" : @(novelty),
-    }];
+    NSString *current = [AVSpeechSynthesisVoice currentLanguageCode] ?: @"";
+    NSDictionary *answer = @{@"voices" : voices, @"currentLanguage" : current};
+    NSData *data = [NSJSONSerialization dataWithJSONObject:answer options:0 error:nil];
+    if (data == nil) {
+      return NULL;
+    }
+    char *buffer = malloc(data.length + 1);
+    if (buffer == NULL) {
+      return NULL;
+    }
+    memcpy(buffer, data.bytes, data.length);
+    buffer[data.length] = '\0';
+    return buffer;
   }
-  NSString *current = [AVSpeechSynthesisVoice currentLanguageCode] ?: @"";
-  NSDictionary *answer = @{@"voices" : voices, @"currentLanguage" : current};
-  NSData *data = [NSJSONSerialization dataWithJSONObject:answer options:0 error:nil];
-  if (data == nil) {
-    return NULL;
-  }
-  char *buffer = malloc(data.length + 1);
-  if (buffer == NULL) {
-    return NULL;
-  }
-  memcpy(buffer, data.bytes, data.length);
-  buffer[data.length] = '\0';
-  return buffer;
 }
 
 void GhostexReadAloudFree(char *buffer) { free(buffer); }

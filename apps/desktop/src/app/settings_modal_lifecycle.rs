@@ -132,7 +132,10 @@ impl GhostexGpuiApp {
         request.window_workspace_id = self.gx_store_window_non_default_workspace_id();
         // The React page got its gxserver RPC from the page bootstrap; here it is the local token.
         request.gxserver_rpc_available = read_gpui_gxserver_auth_token().is_ok();
-        request.read_aloud_voices = crate::app::read_aloud::voice_options();
+        let voices_ready = crate::app::read_aloud::voice_options_if_ready();
+        let needs_async_voices = voices_ready.is_none();
+        request.read_aloud_voices =
+            voices_ready.unwrap_or_else(|| vec![(String::new(), "System voice".to_string())]);
         // The dialogs and forms Settings had open when it last closed (settings_modal/restore.rs).
         let open_forms = read_preference_value(OPEN_FORMS_STORAGE_KEY)
             .ok()
@@ -166,6 +169,26 @@ impl GhostexGpuiApp {
                 crate::app::settings_open_timing::follow_first_frames(window, Some(page));
             },
         );
+        if needs_async_voices {
+            cx.spawn(async move |this, cx| {
+                let voices = cx
+                    .background_executor()
+                    .spawn(async move { crate::app::read_aloud::voice_options() })
+                    .await;
+                let _ = this.update(cx, |app, cx| {
+                    app.update_native_app_modal(
+                        kind,
+                        cx,
+                        |settings: &mut GpuiSettingsModalWindow, _window, cx| {
+                            settings
+                                .store()
+                                .update(cx, |store, cx| store.set_read_aloud_voices(voices, cx));
+                        },
+                    );
+                });
+            })
+            .detach();
+        }
     }
 
     /// Opens the compact draggable floating Theme Editor window (Q4386), replacing Settings or any

@@ -268,6 +268,8 @@ pub(crate) fn open_workspace_window(
                 // What the sidebar showed on that frame (gx_store/local_last_seen.rs).
                 let facts = view_for_cef.read(cx).gx_store_startup_sidebar_facts();
                 support_logs::append_startup_timing("firstFrame", facts);
+                // Warm system speech voices off the UI thread so Settings opens immediately.
+                crate::app::read_aloud::warm_voice_options();
             }
             view_for_cef.update(cx, |app, cx| {
                 if reopen_popups {

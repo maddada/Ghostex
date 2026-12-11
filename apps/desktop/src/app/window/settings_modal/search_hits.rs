@@ -49,6 +49,7 @@ pub(crate) enum HitAction {
 }
 
 /// One result row: an extension that is off whose page or rows match the search.
+#[derive(Clone)]
 pub(crate) struct HiddenSearchHit {
     pub(crate) title: String,
     /// The page's product-state label (`SettingsTabId::badge`), drawn beside the title.
@@ -154,10 +155,11 @@ impl GpuiSettingsModalWindow {
         p: &SettingsPalette,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let hits = hidden_search_hits(self.store.read(cx));
+        let hits = self.store.read(cx).cached_hidden_search_hits();
         if hits.is_empty() {
             return None;
         }
+        let hits = hits.to_vec();
         let component = self.store.read(cx).collab_component();
         // Not read yet counts as installable: gxserver answers the Install either way.
         let can_install = component.is_null() || component["canInstall"] == true;

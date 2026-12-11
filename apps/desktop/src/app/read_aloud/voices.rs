@@ -1,10 +1,63 @@
 //! The Voice row's choices on Settings > Chat (`readAloudVoice`, `RuntimeOptions::SystemVoices`):
 //! System voice first (stored as `""`), then the voices installed on this computer.
 
-/// `(value, label)` for every choice, System voice first. Settings asks once as it opens.
-pub(crate) fn voice_options() -> Vec<(String, String)> {
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
+
+static CACHED_VOICES: OnceLock<Mutex<Option<Vec<(String, String)>>>> = OnceLock::new();
+static WARM_STARTED: AtomicBool = AtomicBool::new(false);
+
+fn cache() -> &'static Mutex<Option<Vec<(String, String)>>> {
+    CACHED_VOICES.get_or_init(|| Mutex::new(None))
+}
+
+fn build_voice_options() -> Vec<(String, String)> {
     let mut options = vec![(String::new(), "System voice".to_string())];
     options.extend(installed_voices());
+    options
+}
+
+/// Pre-warms `[AVSpeechSynthesisVoice speechVoices]` on a background thread once after launch so
+/// opening Settings never blocks the UI thread for 60-130 ms enumerating system voices.
+pub(crate) fn warm_voice_options() {
+    #[cfg(target_os = "macos")]
+    {
+        if WARM_STARTED.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let _ = std::thread::Builder::new()
+            .name("ghostex-voices-warm".into())
+            .spawn(|| {
+                let options = build_voice_options();
+                if let Ok(mut guard) = cache().lock() {
+                    *guard = Some(options);
+                }
+            });
+    }
+}
+
+/// Returns cached voice options immediately if already warmed; `None` only when called before the
+/// post-launch background warm completes.
+pub(crate) fn voice_options_if_ready() -> Option<Vec<(String, String)>> {
+    #[cfg(not(target_os = "macos"))]
+    {
+        Some(vec![(String::new(), "System voice".to_string())])
+    }
+    #[cfg(target_os = "macos")]
+    {
+        cache().lock().ok().and_then(|guard| guard.clone())
+    }
+}
+
+/// `(value, label)` for every choice, System voice first. Cached across opens.
+pub(crate) fn voice_options() -> Vec<(String, String)> {
+    if let Some(cached) = voice_options_if_ready() {
+        return cached;
+    }
+    let options = build_voice_options();
+    if let Ok(mut guard) = cache().lock() {
+        *guard = Some(options.clone());
+    }
     options
 }
 

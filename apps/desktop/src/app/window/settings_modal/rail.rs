@@ -130,16 +130,10 @@ pub(crate) fn hotkey_section_searches(
 /// searching) and the expandable sections of Hotkeys.
 pub(crate) fn rail_pages(store: &SettingsStore) -> Vec<RailPage> {
     let searching = store.is_searching();
-    let query = store.search_query().to_string();
     let active_tab = store.active_tab();
     let general = store.general_search();
     let power_visible = store.keep_awake_on();
-    let hotkey_sections = hotkey_section_searches(&query, &|id| {
-        !general.hidden_keys.contains(&id)
-            && ghostex_settings_catalog::built_in_extensions::hotkey_shown_with(id, |key| {
-                Some(store.bool(key))
-            })
-    });
+    let hotkey_sections = store.cached_hotkey_searches();
     let active_hotkey = store
         .active_section(SettingsTabId::Hotkeys)
         .unwrap_or_else(|| "general".to_string());

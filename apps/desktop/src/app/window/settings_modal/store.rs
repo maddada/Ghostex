@@ -311,6 +311,10 @@ pub(crate) struct SettingsStore {
     search_query: String,
     general_search: GeneralSearch,
     tab_searches: HashMap<String, TabSearch>,
+    hotkey_searches: Vec<(String, String, SectionSearch)>,
+    hidden_search_hits: Vec<super::search_hits::HiddenSearchHit>,
+    search_cache_debugging_mode: bool,
+    search_cache_collab_installed: bool,
     scroll_handles: HashMap<SettingsTabId, ScrollHandle>,
     trackers: HashMap<SettingsTabId, Rc<RefCell<SectionTracker>>>,
     /// `pendingSettingsPatchRef`: debounced numeric edits not yet posted.
@@ -398,6 +402,10 @@ impl SettingsStore {
             search_query: String::new(),
             general_search: GeneralSearch::default(),
             tab_searches: HashMap::new(),
+            hotkey_searches: Vec::new(),
+            hidden_search_hits: Vec::new(),
+            search_cache_debugging_mode: false,
+            search_cache_collab_installed: false,
             scroll_handles: HashMap::new(),
             trackers: HashMap::new(),
             pending_patch: None,
@@ -796,25 +804,47 @@ impl SettingsStore {
 
     // ---- what the app pushes -----------------------------------------------------------------
 
+    /// Updates the cached macOS Read Aloud voice choices when warmed asynchronously after open.
+    pub(crate) fn set_read_aloud_voices(
+        &mut self,
+        voices: Vec<(String, String)>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.request.read_aloud_voices == voices {
+            return;
+        }
+        self.request.read_aloud_voices = voices;
+        self.notify_content(cx);
+    }
+
     /// A new `sidebarState` hydrate (after a save anywhere): the settings the modal shows follow
     /// it, keeping a debounced edit that has not been posted yet.
     pub(crate) fn receive_sidebar_state(&mut self, message: Value, cx: &mut Context<Self>) {
+        let mut settings_changed = false;
         if let Some(settings) = message
             .get("hud")
             .and_then(|hud| hud.get("settings"))
             .and_then(Value::as_object)
         {
-            let mut settings = settings.clone();
+            let mut merged = settings.clone();
             if let Some(pending) = &self.pending_patch {
                 for (key, value) in pending {
-                    settings.insert(key.clone(), value.clone());
+                    merged.insert(key.clone(), value.clone());
                 }
             }
-            self.settings = SettingsValues::from_map(settings);
-            self.setup_view_cache.borrow_mut().take();
+            if self.settings.settings.as_ref() != &merged {
+                self.settings = SettingsValues::from_map(merged);
+                self.setup_view_cache.borrow_mut().take();
+                settings_changed = true;
+            }
+        }
+        if !settings_changed && self.sidebar_state == message {
+            return;
         }
         self.sidebar_state = message;
-        self.refresh_search();
+        if settings_changed {
+            self.refresh_search();
+        }
         self.notify_content(cx);
     }
 
@@ -865,7 +895,7 @@ impl SettingsStore {
         self.apply_host_answer(&kind, &payload, cx);
         self.host_payloads.insert(kind.clone(), payload);
         // An uninstall or install of the built-in browser hides or shows its rows at once.
-        if kind == "pluginSettingsStatus" {
+        if kind == "pluginSettingsStatus" || kind == "extensionComponents" {
             self.refresh_search();
         }
         cx.emit(SettingsStoreEvent::HostPayload(kind));
@@ -1016,28 +1046,55 @@ impl SettingsStore {
             hidden_keys.extend(super::tabs::general::web_runtime::BUILT_IN_BROWSER_SETTING_KEYS);
         }
         let tab_hidden_keys = hidden_keys.clone();
-        if self.general_search.query != self.search_query
+        let debugging_mode = self.bool("debuggingMode");
+        let collab_installed = self.collab_installed();
+        let general_changed = self.general_search.query != self.search_query
             || self.general_search.hidden_keys != hidden_keys
-            || self.general_search.sections.is_empty()
-        {
+            || self.general_search.sections.is_empty();
+        if general_changed {
             self.general_search = GeneralSearch::new(&self.search_query, hidden_keys);
         }
-        let debugging_mode = self.bool("debuggingMode");
-        self.tab_searches = settings_catalog()
-            .extra_tabs
-            .iter()
-            .map(|tab| {
-                (
-                    tab.id.clone(),
-                    extra_tab_search(
-                        &self.search_query,
-                        &tab.id,
-                        debugging_mode,
-                        &tab_hidden_keys,
-                    ),
-                )
-            })
-            .collect();
+        if general_changed
+            || self.tab_searches.is_empty()
+            || self.search_cache_debugging_mode != debugging_mode
+            || self.search_cache_collab_installed != collab_installed
+        {
+            self.search_cache_debugging_mode = debugging_mode;
+            self.search_cache_collab_installed = collab_installed;
+            self.tab_searches = settings_catalog()
+                .extra_tabs
+                .iter()
+                .map(|tab| {
+                    (
+                        tab.id.clone(),
+                        extra_tab_search(
+                            &self.search_query,
+                            &tab.id,
+                            debugging_mode,
+                            &tab_hidden_keys,
+                        ),
+                    )
+                })
+                .collect();
+            self.hotkey_searches = super::rail::hotkey_section_searches(&self.search_query, &|id| {
+                !self.general_search.hidden_keys.contains(&id)
+                    && ghostex_settings_catalog::built_in_extensions::hotkey_shown_with(id, |key| {
+                        Some(self.bool(key))
+                    })
+            });
+            self.hidden_search_hits = super::search_hits::hidden_search_hits(self);
+        }
+    }
+
+    /// Cached `hotkey_section_searches` for the current query and built-in extension flags, so
+    /// `rail_pages` never clones the hotkey catalog or rescans on every hover/scroll frame.
+    pub(crate) fn cached_hotkey_searches(&self) -> &[(String, String, SectionSearch)] {
+        &self.hotkey_searches
+    }
+
+    /// Cached hidden-extension search hits for the current query and flags.
+    pub(crate) fn cached_hidden_search_hits(&self) -> &[super::search_hits::HiddenSearchHit] {
+        &self.hidden_search_hits
     }
 
     /// The search and visibility of the pages General split into (and Theme).
@@ -1258,8 +1315,17 @@ impl SettingsStore {
         self.group_last_tab.insert(tab.tier(), tab);
         REMEMBERED_TAB.with(|remembered| remembered.set(Some(tab)));
         self.active_tab = tab;
-        self.persist_navigation(cx);
+        self.schedule_navigation_persist(cx);
         self.notify_content(cx);
+    }
+
+    fn schedule_navigation_persist(&mut self, cx: &mut Context<Self>) {
+        self.navigation_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(NAVIGATION_SCROLL_DEBOUNCE)
+                .await;
+            let _ = this.update(cx, |this, cx| this.persist_navigation(cx));
+        }));
     }
 
     /// The page's scroll container handle.
