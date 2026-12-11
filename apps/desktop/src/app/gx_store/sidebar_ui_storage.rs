@@ -535,6 +535,14 @@ fn open(flags: OpenFlags) -> Result<Connection, &'static str> {
     )
     .map_err(|_| "open")?;
     connection.busy_timeout(BUSY_TIMEOUT).map_err(|_| "busy")?;
+    // PRAGMA synchronous is per-connection in SQLite (defaults to FULL); match WAL + NORMAL used
+    // by client-storage-native and state.db so commits write to the OS WAL without blocking on
+    // per-transaction fsync while still surviving app crashes.
+    if flags.contains(OpenFlags::SQLITE_OPEN_READ_WRITE) {
+        connection
+            .execute_batch("PRAGMA synchronous=NORMAL;")
+            .map_err(|_| "sync")?;
+    }
     Ok(connection)
 }
 
