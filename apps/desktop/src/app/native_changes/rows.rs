@@ -101,8 +101,22 @@ pub(crate) fn checkbox(s: &ChangesStyle, checked: bool) -> AnyElement {
         .into_any_element()
 }
 
+fn token_color(s: &ChangesStyle, kind: DiffTokenKind) -> Option<Rgba> {
+    match kind {
+        DiffTokenKind::Keyword => Some(s.keyword),
+        DiffTokenKind::Type | DiffTokenKind::Literal => Some(s.type_name),
+        DiffTokenKind::Function => Some(s.function),
+        DiffTokenKind::String => Some(s.string),
+        DiffTokenKind::Number => Some(s.number),
+        DiffTokenKind::Comment => Some(s.comment),
+        DiffTokenKind::Attribute => Some(s.function),
+        DiffTokenKind::Operator | DiffTokenKind::Plain => None,
+    }
+}
+
 /// Token colours plus the word-level change background, as non-overlapping highlights over the
-/// tab-expanded text.
+/// tab-expanded text. Runs in a single O(T + C) sweep over the already-sorted token and word-change
+/// spans without allocating or sorting boundary vectors.
 fn line_highlights(
     s: &ChangesStyle,
     text: &str,
@@ -123,60 +137,85 @@ fn line_highlights(
         LineKind::Removed => Some(s.removed_word),
         LineKind::Context => None,
     };
-    // Boundaries where either a token or a changed span starts or ends.
     let tokens = if plain {
         Vec::new()
     } else {
         tokenize_diff_line(text)
     };
-    let mut cuts: Vec<usize> = vec![0, text.len()];
-    for (range, _) in &tokens {
-        cuts.push(range.start);
-        cuts.push(range.end);
-    }
-    for range in changed {
-        cuts.push(range.start.min(text.len()));
-        cuts.push(range.end.min(text.len()));
-    }
-    cuts.sort_unstable();
-    cuts.dedup();
     let mut highlights = Vec::new();
-    for pair in cuts.windows(2) {
-        let (start, end) = (pair[0], pair[1]);
-        if start >= end {
-            continue;
+    if changed.is_empty() || word_bg.is_none() {
+        for (range, tok_kind) in &tokens {
+            let Some(color) = token_color(s, *tok_kind) else {
+                continue;
+            };
+            if range.start >= range.end {
+                continue;
+            }
+            highlights.push((
+                map(range.start)..map(range.end),
+                HighlightStyle {
+                    color: Some(hsla(color)),
+                    font_style: (*tok_kind == DiffTokenKind::Comment)
+                        .then_some(gpui::FontStyle::Italic),
+                    ..HighlightStyle::default()
+                },
+            ));
         }
-        let token = tokens
-            .iter()
-            .find(|(range, _)| range.start <= start && end <= range.end)
-            .map(|(_, kind)| *kind);
-        let color = match token {
-            Some(DiffTokenKind::Keyword) => Some(s.keyword),
-            Some(DiffTokenKind::Type) | Some(DiffTokenKind::Literal) => Some(s.type_name),
-            Some(DiffTokenKind::Function) => Some(s.function),
-            Some(DiffTokenKind::String) => Some(s.string),
-            Some(DiffTokenKind::Number) => Some(s.number),
-            Some(DiffTokenKind::Comment) => Some(s.comment),
-            Some(DiffTokenKind::Attribute) => Some(s.function),
-            _ => None,
+        return (display.into(), highlights);
+    }
+
+    let len = text.len();
+    let mut pos = 0usize;
+    let mut ti = 0usize;
+    let mut ci = 0usize;
+    while pos < len {
+        while ti < tokens.len() && tokens[ti].0.end <= pos {
+            ti += 1;
+        }
+        while ci < changed.len() && changed[ci].end.min(len) <= pos {
+            ci += 1;
+        }
+        let (active_tok, tok_next) = match tokens.get(ti) {
+            Some((range, tok_kind)) if range.start <= pos => {
+                (Some(*tok_kind), range.end.min(len))
+            }
+            Some((range, _)) => (None, range.start.min(len)),
+            None => (None, len),
         };
-        let in_change = changed
-            .iter()
-            .any(|range| range.start <= start && end <= range.end);
-        let background = word_bg.filter(|_| in_change);
-        if color.is_none() && background.is_none() {
+        let (in_change, chg_next) = match changed.get(ci) {
+            Some(range) => {
+                let start = range.start.min(len);
+                let end = range.end.min(len);
+                if start <= pos && pos < end {
+                    (true, end)
+                } else if start > pos {
+                    (false, start)
+                } else {
+                    (false, len)
+                }
+            }
+            None => (false, len),
+        };
+        let next = tok_next.min(chg_next).min(len);
+        if next <= pos {
+            pos += 1;
             continue;
         }
-        highlights.push((
-            map(start)..map(end),
-            HighlightStyle {
-                color: color.map(hsla),
-                background_color: background.map(hsla),
-                font_style: (token == Some(DiffTokenKind::Comment))
-                    .then_some(gpui::FontStyle::Italic),
-                ..HighlightStyle::default()
-            },
-        ));
+        let color = active_tok.and_then(|tok_kind| token_color(s, tok_kind));
+        let background = word_bg.filter(|_| in_change);
+        if color.is_some() || background.is_some() {
+            highlights.push((
+                map(pos)..map(next),
+                HighlightStyle {
+                    color: color.map(hsla),
+                    background_color: background.map(hsla),
+                    font_style: (active_tok == Some(DiffTokenKind::Comment))
+                        .then_some(gpui::FontStyle::Italic),
+                    ..HighlightStyle::default()
+                },
+            ));
+        }
+        pos = next;
     }
     (display.into(), highlights)
 }
@@ -366,18 +405,27 @@ impl ChangesView {
         sticky: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let Some(file) = self
+        let Some((path, folder, file_name, uncommitted, status, additions, deletions)) = self
             .data
             .as_ref()
             .and_then(|data| data.files.get(file_index))
-            .cloned()
+            .map(|file| {
+                (
+                    file.path.clone(),
+                    file.folder().to_string(),
+                    file.file_name().to_string(),
+                    file.uncommitted,
+                    file.status,
+                    file.additions,
+                    file.deletions,
+                )
+            })
         else {
             return div().into_any_element();
         };
-        let path = file.path.clone();
         let collapsed = self.collapsed.contains(&path) || self.viewed.contains_key(&path);
         let viewed = self.viewed.contains_key(&path);
-        let included = file.uncommitted && !self.excluded.contains(&path);
+        let included = uncommitted && !self.excluded.contains(&path);
         let confirming = self.confirm == Some(Confirm::RevertFile(path.clone()));
         let id: SharedString = format!(
             "changes-file-{}-{}",
@@ -442,7 +490,7 @@ impl ChangesView {
                 ICON_SIZE - 1.0,
                 s.muted,
             )))
-            .when(file.uncommitted, |this| {
+            .when(uncommitted, |this| {
                 this.child(
                     div()
                         .flex_none()
@@ -465,7 +513,7 @@ impl ChangesView {
                         .child(checkbox(s, included)),
                 )
             })
-            .child(status_badge(s, file.status))
+            .child(status_badge(s, status))
             .child(
                 h_flex()
                     .min_w_0()
@@ -479,17 +527,17 @@ impl ChangesView {
                             .overflow_hidden()
                             .text_ellipsis()
                             .text_color(hsla(s.muted))
-                            .child(file.folder().to_string()),
+                            .child(folder),
                     )
                     .child(
                         div()
                             .flex_none()
                             .text_color(hsla(s.text))
                             .font_weight(FontWeight::MEDIUM)
-                            .child(file.file_name().to_string()),
+                            .child(file_name),
                     ),
             )
-            .child(stat(s, file.additions, file.deletions))
+            .child(stat(s, additions, deletions))
             .child(div().flex_1())
             .when(confirming, |this| {
                 this.child(
@@ -1107,11 +1155,16 @@ impl ChangesView {
 
 /// Prose and data files whose words the code colouring would misread as keywords.
 pub(crate) fn is_prose(path: &str) -> bool {
-    let extension = path.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
-    matches!(
-        extension.as_str(),
-        "md" | "markdown" | "mdx" | "txt" | "rst" | "adoc" | "csv" | "tsv" | "log"
-    )
+    let extension = path.rsplit('.').next().unwrap_or("");
+    extension.eq_ignore_ascii_case("md")
+        || extension.eq_ignore_ascii_case("markdown")
+        || extension.eq_ignore_ascii_case("mdx")
+        || extension.eq_ignore_ascii_case("txt")
+        || extension.eq_ignore_ascii_case("rst")
+        || extension.eq_ignore_ascii_case("adoc")
+        || extension.eq_ignore_ascii_case("csv")
+        || extension.eq_ignore_ascii_case("tsv")
+        || extension.eq_ignore_ascii_case("log")
 }
 
 /// A text button sized to the view's secondary text; `primary` fills it with the accent.

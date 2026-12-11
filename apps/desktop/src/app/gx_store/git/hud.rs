@@ -306,8 +306,10 @@ impl GhostexGpuiApp {
             this.update(cx, |this, cx| {
                 let state = this.git_apply_read(&scope, options, attempt, result, cx);
                 if this.git_scope_is_active(&scope) {
-                    this.gx_store.git.state = state.clone();
-                    this.git_publish_menu_state(cx);
+                    if this.gx_store.git.state != state || this.titlebar_git_menu_state.is_none() {
+                        this.gx_store.git.state = state.clone();
+                        this.git_publish_menu_state(cx);
+                    }
                 }
                 state
             })

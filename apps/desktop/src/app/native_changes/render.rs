@@ -911,6 +911,7 @@ impl ChangesView {
 
     fn render_stream(&mut self, s: &ChangesStyle, cx: &mut Context<Self>) -> AnyElement {
         let pinned = self.pinned_file_header();
+        self.last_pinned_header = pinned;
         let header = pinned.map(|(file, shift)| {
             div()
                 .absolute()
@@ -920,16 +921,7 @@ impl ChangesView {
                 .child(self.render_file_header(s, file, true, cx))
         });
         let resolved = self.resolved_count();
-        let view = cx.entity().downgrade();
-        let center_view = view.clone();
-        let list_state = self.list.clone();
-        list_state.set_scroll_handler(move |_, _, cx| {
-            // A header that scrolls away never hears the pointer leave it.
-            let _ = view.update(cx, |this, cx| {
-                this.hovered_header = None;
-                cx.notify();
-            });
-        });
+        let center_view = cx.entity().downgrade();
         div()
             .relative()
             .flex_1()
@@ -1003,7 +995,7 @@ impl ChangesView {
     /// CDXC:Changes 2026-10-25 WHY: a folded file's header used to stay pinned while the next
     /// files' headers scrolled under it, drawing two rows over each other; now a folded file never
     /// pins and the next header pushes the pinned one off instead of sliding beneath it.
-    fn pinned_file_header(&self) -> Option<(usize, gpui::Pixels)> {
+    pub(crate) fn pinned_file_header(&self) -> Option<(usize, gpui::Pixels)> {
         let top = self.list.logical_scroll_top();
         let (index, file) = (0..=top.item_ix.min(self.rows.len().checked_sub(1)?))
             .rev()
