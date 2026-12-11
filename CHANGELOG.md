@@ -2,6 +2,42 @@
 
 ## Unreleased
 
+## 13.2.0 - 2026-12-11
+
+**Ghostex 13.2.0 is out.** Side chats with `/side` and for Grok Build and Antigravity, an optional name line on each chat message, file links in chat that open, Antigravity plugin skills in the skill menus, connectors through your main computer, and a faster app all round.
+
+### 💬 Chat
+
+- **Enter sends right after you pick from a `*`, `/`, `@` or `$` list,** instead of needing a second press.
+- **`/side` starts a side chat like `/btw`,** and Native Grok Build and Antigravity chats get side chats too. ([#1501](https://github.com/maddada/Ghostex/issues/1501))
+- **Show who sent each message:** an optional switch in Settings > Chat Transcript puts the agent's logo, name and model above each reply and "You" above your own messages. On the computer and the phone.
+- **File links in chat open the file:** relative links, `../` and `.../` links, links to another drive, and `X:\` paths written in `<>`. On the computer and the phone. ([#1562](https://github.com/maddada/Ghostex/issues/1562))
+- **Antigravity's plugin skills show in the chat's skill menus** and in Agents Hub > Skills, which marks skills you can only start by name as Manual only. ([#1491](https://github.com/maddada/Ghostex/issues/1491))
+
+### 🔌 Connectors
+
+- **Connectors run through your main computer:** your other computers send their agents' connector calls there, so you sign in to each app once. Pick it under Settings > Connectors > Sources > Main computer.
+- **Apps' own connector servers can be added** in Settings > Connectors > Services (Linear, a custom server by its address, and more), with a browser sign-in, and two connections to one app can sit side by side.
+- **Claude logins helper:** Settings > Connectors shows which apps each saved Claude login is missing on claude.ai and opens claude.ai's page in that login's browser to add them; a running Claude chat picks up connector changes on its own.
+- **Agents can set up a connection for you** and show any sign-in they need as a to-do above the chat. Connectors is marked Beta, and the phone gets a Connectors page.
+
+### ⚡ Faster
+
+- **Settings, Quick Access, Live pages, Usage, Kanban and Automate open faster,** the sidebar reacts at once when you open or close a session, and closing an unsent new chat is instant.
+- **Reconnecting after Ghostex's background service restarts takes about half a second** instead of several seconds, and macOS launches skip a slow shell check.
+
+### 🩹 Fixes and polish
+
+- **MP4 and other video files open in your system's player** instead of a player that never starts. ([#1563](https://github.com/maddada/Ghostex/issues/1563))
+- **Autopilot judges a folder access card by its folder,** not as if it were a command. ([#1560](https://github.com/maddada/Ghostex/issues/1560))
+- **Faster rendering is removed,** and it is switched off for anyone who had it on; Windows: Live page videos and GIFs keep playing. ([#1564](https://github.com/maddada/Ghostex/issues/1564))
+- **Titlebar dropdowns no longer crash the app** when you pick a row or press Escape. ([#1561](https://github.com/maddada/Ghostex/issues/1561))
+- **Crash reports name the code lines involved,** so crashes are quicker to fix. ([#1559](https://github.com/maddada/Ghostex/issues/1559))
+- **GBot Settings > Computer works from your own app again,** moving GBots to a main computer you just picked works the first time, and computer use is shown only on a Mac.
+- **Text fields in dialogs and Settings show a plain outline when focused,** with no blue glow.
+- **The feedback switch is now called "Collect details with AI to help the developer".**
+- **macOS: the DMG has a new light background.**
+
 ## 13.1.0 - 2026-12-11
 
 **Ghostex 13.1.0 is out.** GBots get a main computer, a desk above their chats and memory they keep on their own; automations can start when something happens; GitLab merge requests join pull requests; Catch up gets Reply; Settings gets a Connectors Hub; the Unified sidebar gets one-line cards; and chat scrolls and redraws more smoothly.
