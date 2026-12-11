@@ -135,8 +135,97 @@ fn find_job(
         .map(|(_, _, config_dir, job, state)| (config_dir, job, state))
 }
 
-/// Every running `claude attach <id|name>`.
-#[cfg(unix)]
+/// Every running `claude attach <id|name>` on macOS, read directly from the kernel process table
+/// instead of spawning `/bin/ps` every 2 seconds.
+#[cfg(target_os = "macos")]
+fn list_attach_clients() -> Vec<Client> {
+    crate::zmx::process_table_macos::claude_processes()
+        .into_iter()
+        .filter_map(|(pid, started_at, argv)| {
+            let target = attach_target(argv.iter().skip(1).map(String::as_str))?;
+            Some(Client {
+                pid,
+                target,
+                started_at,
+            })
+        })
+        .collect()
+}
+
+/// Every running `claude attach <id|name>` on Linux, read directly from `/proc` without spawning
+/// `/bin/ps`.
+#[cfg(target_os = "linux")]
+fn list_attach_clients() -> Vec<Client> {
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return Vec::new();
+    };
+    let mut clients = Vec::new();
+    let mut boot_time_secs: Option<i64> = None;
+    let ticks_per_sec = unsafe { libc::sysconf(libc::_SC_CLK_TCK) }.max(1) as i64;
+    for entry in entries.flatten() {
+        let Ok(pid) = entry.file_name().to_string_lossy().parse::<u32>() else {
+            continue;
+        };
+        let Ok(cmdline) = std::fs::read(entry.path().join("cmdline")) else {
+            continue;
+        };
+        let mut parts = cmdline.split(|byte| *byte == 0).filter(|s| !s.is_empty());
+        let Some(program) = parts.next() else {
+            continue;
+        };
+        let basename = match program.iter().rposition(|byte| *byte == b'/') {
+            Some(pos) => &program[pos + 1..],
+            None => program,
+        };
+        if basename != b"claude" {
+            continue;
+        }
+        let args: Vec<String> = parts
+            .map(|part| String::from_utf8_lossy(part).into_owned())
+            .collect();
+        let Some(target) = attach_target(args.iter().map(String::as_str)) else {
+            continue;
+        };
+        let btime = *boot_time_secs.get_or_insert_with(linux_boot_time_secs);
+        let started_at = linux_process_started_at_ms(pid, btime, ticks_per_sec)
+            .unwrap_or_else(|| chrono::Utc::now().timestamp_millis());
+        clients.push(Client {
+            pid,
+            target,
+            started_at,
+        });
+    }
+    clients
+}
+
+#[cfg(target_os = "linux")]
+fn linux_boot_time_secs() -> i64 {
+    std::fs::read_to_string("/proc/stat")
+        .ok()
+        .and_then(|stat| {
+            stat.lines().find_map(|line| {
+                line.strip_prefix("btime ")
+                    .and_then(|value| value.trim().parse::<i64>().ok())
+            })
+        })
+        .unwrap_or(0)
+}
+
+#[cfg(target_os = "linux")]
+fn linux_process_started_at_ms(pid: u32, boot_time_secs: i64, ticks_per_sec: i64) -> Option<i64> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let start_ticks: i64 = stat
+        .rsplit_once(')')?
+        .1
+        .split_whitespace()
+        .nth(19)?
+        .parse()
+        .ok()?;
+    Some(boot_time_secs * 1000 + (start_ticks * 1000) / ticks_per_sec)
+}
+
+/// Every running `claude attach <id|name>` on other Unix systems.
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "linux"))))]
 fn list_attach_clients() -> Vec<Client> {
     let Ok(output) = std::process::Command::new("/bin/ps")
         .args(["-A", "-o", "pid=,etime=,command="])
@@ -170,7 +259,10 @@ fn list_attach_clients() -> Vec<Client> {
 }
 
 /// `<pid> <elapsed> <command…>` as `ps -o pid=,etime=,command=` prints it.
-#[cfg_attr(not(any(unix, test)), allow(dead_code))]
+#[cfg_attr(
+    not(any(all(unix, not(any(target_os = "macos", target_os = "linux"))), test)),
+    allow(dead_code)
+)]
 fn parse_ps_line(line: &str, now: i64) -> Option<Client> {
     let mut words = line.split_whitespace();
     let pid = words.next()?.parse::<u32>().ok()?;
@@ -227,7 +319,10 @@ fn attach_target<'a>(mut words: impl Iterator<Item = &'a str>) -> Option<String>
 }
 
 /// `[[dd-]hh:]mm:ss` in milliseconds.
-#[cfg_attr(not(any(unix, test)), allow(dead_code))]
+#[cfg_attr(
+    not(any(all(unix, not(any(target_os = "macos", target_os = "linux"))), test)),
+    allow(dead_code)
+)]
 fn elapsed_ms(etime: &str) -> Option<i64> {
     let (days, clock) = match etime.split_once('-') {
         Some((days, clock)) => (days.parse::<i64>().ok()?, clock),

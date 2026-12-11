@@ -113,6 +113,8 @@ struct EventHubInner {
     broadcast_tx: broadcast::Sender<EventPayload>,
     /// Events broadcast so far (`change_count`).
     broadcasts: AtomicU64,
+    /// Events that can change session/project presentation or tray status (`tray_change_count`).
+    tray_changes: AtomicU64,
     pending_renderer_commands: Mutex<HashMap<String, oneshot::Sender<Value>>>,
     renderer_clients: Mutex<VecDeque<RendererClient>>,
     server_id: String,
@@ -152,6 +154,7 @@ impl GxserverEventHub {
             inner: Arc::new(EventHubInner {
                 broadcast_tx,
                 broadcasts: AtomicU64::new(0),
+                tray_changes: AtomicU64::new(0),
                 pending_renderer_commands: Mutex::new(HashMap::new()),
                 renderer_clients: Mutex::new(VecDeque::new()),
                 server_id: server_id.into(),
@@ -161,13 +164,23 @@ impl GxserverEventHub {
 
     pub fn broadcast(&self, event: Value) {
         self.inner.broadcasts.fetch_add(1, Ordering::Relaxed);
+        if event_affects_tray_status(&event) {
+            self.inner.tray_changes.fetch_add(1, Ordering::Relaxed);
+        }
         let _ = self.inner.broadcast_tx.send(event.into());
     }
 
-    /// How many events were broadcast so far: an answer built from the sessions while this number
-    /// stays the same was told of no change since (`tray::status` keeps its rows by it).
+    /// How many events were broadcast so far.
+    #[allow(dead_code)]
     pub(crate) fn change_count(&self) -> u64 {
         self.inner.broadcasts.load(Ordering::Relaxed)
+    }
+
+    /// How many session/project events that can change what the tray menu shows were broadcast so
+    /// far. High-frequency chat streaming, settings, and unrelated UI events do not bump this,
+    /// keeping `tray::status`'s cache warm while agents stream.
+    pub(crate) fn tray_change_count(&self) -> u64 {
+        self.inner.tray_changes.load(Ordering::Relaxed)
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<EventPayload> {
@@ -358,6 +371,43 @@ impl RendererCommandError {
             message: format!("Timed out waiting {timeout_ms}ms for renderer command {action}."),
         }
     }
+}
+
+/// Whether a broadcast event can change what `/api/trayStatus` reports (working/needsYou/done
+/// counts, project names, or session titles). High-frequency chat stream frames and unrelated UI
+/// or settings notifications return false so the tray cache stays warm while agents stream.
+fn event_affects_tray_status(event: &Value) -> bool {
+    let Some(kind) = event.get("type").and_then(Value::as_str) else {
+        return true;
+    };
+    if kind.starts_with("sessionChat") {
+        return false;
+    }
+    !matches!(
+        kind,
+        "sharedSettingsChanged"
+            | "agentModelCatalogChanged"
+            | "notificationFeedChanged"
+            | "settingsSyncNote"
+            | "sharingChanged"
+            | "connectorsChanged"
+            | "cloudBoxesChanged"
+            | "chatExtensionsChanged"
+            | "extensionPanelsChanged"
+            | "customSessionTagsChanged"
+            | "globalSidebarCommandsChanged"
+            | "sidebarProjectCollectionsChanged"
+            | "sidebarSpacesChanged"
+            | "sidebarWorkspacesChanged"
+            | "workspaceGroupsChanged"
+            | "remoteScreenStateChanged"
+            | "remoteScreenApprovalRequested"
+            | "approvalsChanged"
+            | "switchRequest"
+            | "switchRequestChanged"
+            | "rendererCommand"
+            | "rendererCommandResult"
+    )
 }
 
 fn now_iso() -> String {

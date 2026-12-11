@@ -572,7 +572,9 @@ pub(super) fn move_coordinator(
     )
     .map_err(sql)?;
     crate::coordinators::carry_guide_records(db, old, new)?;
-    transaction.commit().map_err(sql)
+    transaction.commit().map_err(sql)?;
+    crate::coordinators::note_work_items_written();
+    Ok(())
 }
 
 #[cfg(test)]

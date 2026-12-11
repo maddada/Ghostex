@@ -6,6 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use rusqlite::OptionalExtension;
 use serde_json::{json, Map, Value};
 
 use crate::{
@@ -296,6 +297,82 @@ fn stored_zmx_wire_generation(
         .map(|_| LEGACY_STAMP_WIRE_GENERATION)
 }
 
+/// Splits `<server_id>-<project_id>-<session_id>` into `(project_id, session_id)` when neither
+/// id contains `-`. Returns `None` if the name does not match this server's prefix or contains
+/// extra hyphens (in which case callers fall back to the full table query).
+fn parse_derived_zmx_session_key<'a>(
+    zmx_name: &'a str,
+    server_id: &str,
+) -> Option<(&'a str, &'a str)> {
+    let rest = zmx_name.strip_prefix(server_id)?.strip_prefix('-')?;
+    let (project_id, session_id) = rest.split_once('-')?;
+    if project_id.is_empty() || session_id.is_empty() || session_id.contains('-') {
+        return None;
+    }
+    Some((project_id, session_id))
+}
+
+/// Wire-cycle metadata for a specific set of `(project_id, session_id)` primary keys, in the same
+/// `updatedAt DESC, projectId ASC, sessionId ASC` order as `list_wire_cycle_rows`.
+#[cfg(unix)]
+fn list_wire_cycle_rows_for_keys(
+    repository: &DomainRepository<'_>,
+    keys: &[(&str, &str)],
+) -> Result<Vec<WireCycleRow>, DomainStateError> {
+    let mut statement = repository
+        .db
+        .prepare(&format!(
+            "SELECT projectId, sessionId, lifecycleState,
+                    json_type(providerStateJson, '$.{ZMX_WIRE_GENERATION_KEY}'),
+                    CASE WHEN json_type(providerStateJson, '$.{ZMX_WIRE_GENERATION_KEY}') = 'integer'
+                         THEN json_extract(providerStateJson, '$.{ZMX_WIRE_GENERATION_KEY}') END,
+                    CASE WHEN json_type(providerStateJson, '$.{LEGACY_ZMX_BINARY_STAMP_KEY}') = 'text'
+                         THEN json_extract(providerStateJson, '$.{LEGACY_ZMX_BINARY_STAMP_KEY}') END,
+                    CASE WHEN json_type(providerStateJson, '$.nativeSessionProtocol') = 'integer'
+                         THEN json_extract(providerStateJson, '$.nativeSessionProtocol') END,
+                    updatedAt
+             FROM sessions
+             WHERE projectId = ?1 AND sessionId = ?2"
+        ))
+        .map_err(crate::domain::sql_error)?;
+    let mut matched: Vec<(String, WireCycleRow)> = Vec::with_capacity(keys.len());
+    for (project_id, session_id) in keys {
+        let mut rows = statement
+            .query_map([project_id, session_id], |row| {
+                let generation_type: Option<String> = row.get(3)?;
+                let generation: Option<i64> = row.get(4)?;
+                let legacy_stamp: Option<String> = row.get(5)?;
+                let native_protocol: Option<i64> = row.get(6)?;
+                let updated_at: Option<String> = row.get(7)?;
+                Ok((
+                    updated_at.unwrap_or_default(),
+                    WireCycleRow {
+                        project_id: row.get(0)?,
+                        session_id: row.get(1)?,
+                        stopped: row.get::<_, String>(2)? == "stopped",
+                        recorded_generation: stored_zmx_wire_generation(
+                            generation_type.as_deref(),
+                            generation,
+                            legacy_stamp.as_deref(),
+                            native_protocol,
+                        ),
+                    },
+                ))
+            })
+            .map_err(crate::domain::sql_error)?;
+        if let Some(item) = rows.next() {
+            matched.push(item.map_err(crate::domain::sql_error)?);
+        }
+    }
+    matched.sort_by(|(a_updated, a_row), (b_updated, b_row)| {
+        b_updated
+            .cmp(a_updated)
+            .then_with(|| a_row.project_id.cmp(&b_row.project_id))
+            .then_with(|| a_row.session_id.cmp(&b_row.session_id))
+    });
+    Ok(matched.into_iter().map(|(_, row)| row).collect())
+}
+
 /// Terminates every live daemon this gxserver owns that a zmx of a different
 /// wire generation spawned, and leaves its session sleeping so the ordinary
 /// wake path restores it. Runs before the listener starts serving so no client can attach to a
@@ -323,36 +400,122 @@ pub(crate) fn cycle_wire_incompatible_zmx_session_daemons(
         });
         return;
     };
-    let Ok(rows) = list_wire_cycle_rows(repository) else {
-        return;
+    #[cfg(unix)]
+    let live_candidates: Vec<_> =
+        if let Some(present_sockets) = super::zmx_present_session_sockets() {
+            let prefix = format!("{server_id}-");
+            let own_sockets: Vec<&str> = present_sockets
+                .iter()
+                .map(String::as_str)
+                .filter(|name| name.starts_with(&prefix))
+                .collect();
+            if own_sockets.is_empty() {
+                return;
+            }
+            let parsed_keys: Option<Vec<(&str, &str)>> = own_sockets
+                .iter()
+                .map(|name| parse_derived_zmx_session_key(name, server_id))
+                .collect();
+            let rows = match parsed_keys {
+                Some(keys) => match list_wire_cycle_rows_for_keys(repository, &keys) {
+                    Ok(rows) => rows,
+                    Err(_) => return,
+                },
+                None => match list_wire_cycle_rows(repository) {
+                    Ok(rows) => rows,
+                    Err(_) => return,
+                },
+            };
+            rows.into_iter()
+                .filter(|row| row.recorded_generation != Some(current_generation))
+                .filter_map(|row| {
+                    let zmx_name = crate::ids::create_zmx_session_name(
+                        server_id,
+                        &row.project_id,
+                        &row.session_id,
+                    );
+                    present_sockets.contains(&zmx_name).then_some((
+                        row.project_id,
+                        row.session_id,
+                        zmx_name,
+                        row.recorded_generation,
+                        row.stopped,
+                    ))
+                })
+                .collect()
+        } else {
+            let Ok(rows) = list_wire_cycle_rows(repository) else {
+                return;
+            };
+            let candidates: Vec<_> = rows
+                .into_iter()
+                .filter(|row| row.recorded_generation != Some(current_generation))
+                .map(|row| {
+                    let zmx_name = crate::ids::create_zmx_session_name(
+                        server_id,
+                        &row.project_id,
+                        &row.session_id,
+                    );
+                    (
+                        row.project_id,
+                        row.session_id,
+                        zmx_name,
+                        row.recorded_generation,
+                        row.stopped,
+                    )
+                })
+                .collect();
+            let live = zmx_session_daemons_present(
+                &candidates
+                    .iter()
+                    .map(|(_, _, zmx_name, _, _)| zmx_name.as_str())
+                    .collect::<Vec<_>>(),
+            );
+            candidates
+                .into_iter()
+                .zip(live)
+                .filter_map(|(candidate, live)| live.then_some(candidate))
+                .collect()
+        };
+    #[cfg(not(unix))]
+    let live_candidates: Vec<_> = {
+        let Ok(rows) = list_wire_cycle_rows(repository) else {
+            return;
+        };
+        // A session stamped with the current generation is compatible whether or not its daemon lives, so only the others are probed.
+        let candidates: Vec<_> = rows
+            .into_iter()
+            .filter(|row| row.recorded_generation != Some(current_generation))
+            .map(|row| {
+                let zmx_name = crate::ids::create_zmx_session_name(
+                    server_id,
+                    &row.project_id,
+                    &row.session_id,
+                );
+                (
+                    row.project_id,
+                    row.session_id,
+                    zmx_name,
+                    row.recorded_generation,
+                    row.stopped,
+                )
+            })
+            .collect();
+        let live = zmx_session_daemons_present(
+            &candidates
+                .iter()
+                .map(|(_, _, zmx_name, _, _)| zmx_name.as_str())
+                .collect::<Vec<_>>(),
+        );
+        candidates
+            .into_iter()
+            .zip(live)
+            .filter_map(|(candidate, live)| live.then_some(candidate))
+            .collect()
     };
-    // A session stamped with the current generation is compatible whether or not its daemon lives, so only the others are probed.
-    let candidates: Vec<_> = rows
-        .into_iter()
-        .filter(|row| row.recorded_generation != Some(current_generation))
-        .map(|row| {
-            let zmx_name =
-                crate::ids::create_zmx_session_name(server_id, &row.project_id, &row.session_id);
-            (
-                row.project_id,
-                row.session_id,
-                zmx_name,
-                row.recorded_generation,
-                row.stopped,
-            )
-        })
-        .collect();
-    let live = zmx_session_daemons_present(
-        &candidates
-            .iter()
-            .map(|(_, _, zmx_name, _, _)| zmx_name.as_str())
-            .collect::<Vec<_>>(),
-    );
-    let live_candidates: Vec<_> = candidates
-        .into_iter()
-        .zip(live)
-        .filter_map(|(candidate, live)| live.then_some(candidate))
-        .collect();
+    if live_candidates.is_empty() {
+        return;
+    }
     let outcomes = cycle_wire_incompatible_zmx_session_daemon_batch(
         repository,
         &live_candidates
@@ -637,24 +800,85 @@ fn zmx_endpoint_error_message(error: ZmxEndpointError) -> String {
 ///
 /// CDXC:ServerDaemon 2026-11-10 WHY:
 /// The default socket folder is shared with `cargo xtask start --isolated` variants (GHOSTEX_HOME without ZMX_DIR), and server ids (360 of them) can collide, so a name with this server's prefix does not prove the daemon is this server's. On unix a daemon is ended only when the `GHOSTEX_GXSERVER_AUTH_TOKEN_FILE` it was started with is this server's token file, only that verified pid is signalled, and anything unproven is kept and logged. gxserver never removes the socket of a daemon it ended: zmx unlinks its own socket when SIGTERM ends it (`daemonLoop` exit in .dependencies/zmx/src/loop.zig), and `zmx list` deletes a socket that refuses connections (`get_session_entries` in .dependencies/zmx/src/util.zig), so a SIGKILLed daemon's leftover goes at the next listing. An unlink here, guarded by a connect probe, could still remove a same-named daemon's socket bound between the probe and the unlink, and a blocking connect could stall startup.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn end_unowned_zmx_session_daemons(
     repository: &DomainRepository<'_>,
     logger: &GxserverLogger,
     server_id: &str,
     auth_token_file: &std::path::Path,
 ) {
+    end_unowned_zmx_session_daemons_with_live(repository, logger, server_id, auth_token_file, None);
+}
+
+/// Same as [`end_unowned_zmx_session_daemons`], reusing a pre-read live daemon name set when
+/// startup already queried `zmx list`.
+pub(crate) fn end_unowned_zmx_session_daemons_with_live(
+    repository: &DomainRepository<'_>,
+    logger: &GxserverLogger,
+    server_id: &str,
+    auth_token_file: &std::path::Path,
+    pre_read_live: Option<&std::collections::HashSet<String>>,
+) {
     // A shared socket folder holds other profiles' daemons, which may carry this server's id (CDXC:ServerDaemon 2026-11-06 in screen_capture.rs).
     #[cfg(unix)]
     if super::zmx_socket_directory_is_shared() {
         return;
     }
-    let Ok(live) = read_zmx_existing_session_names() else {
-        return;
+    let owned_live;
+    let live: &std::collections::HashSet<String> = match pre_read_live {
+        Some(live) => live,
+        None => match read_zmx_existing_session_names() {
+            Ok(live) => {
+                owned_live = live;
+                &owned_live
+            }
+            Err(_) => return,
+        },
     };
+    let prefix = format!("{server_id}-");
+    let own_live: Vec<&String> = live
+        .iter()
+        .filter(|name| name.starts_with(&prefix))
+        .collect();
+    if own_live.is_empty() {
+        return;
+    }
+    // Fast path: check each live name against the primary key `(projectId, sessionId)` first so
+    // startups with thousands of stopped rows do not full-scan `sessions` when every live daemon
+    // matches its derived row. Only if any live name is not found by PK do we fall back to the
+    // full `owned_zmx_session_names` scan (which also checks stored `zmxName` / `providerStateJson`).
+    let mut needs_full_scan = false;
+    if let Ok(mut stmt) = repository
+        .db
+        .prepare("SELECT 1 FROM sessions WHERE projectId = ?1 AND sessionId = ?2 LIMIT 1")
+    {
+        for name in &own_live {
+            let Some((project_id, session_id)) = parse_derived_zmx_session_key(name, server_id)
+            else {
+                needs_full_scan = true;
+                break;
+            };
+            let exists = stmt
+                .query_row([project_id, session_id], |_| Ok(()))
+                .optional()
+                .ok()
+                .flatten()
+                .is_some();
+            if !exists {
+                needs_full_scan = true;
+                break;
+            }
+        }
+    } else {
+        needs_full_scan = true;
+    }
+    if !needs_full_scan {
+        return;
+    }
     let Ok(owned) = owned_zmx_session_names(repository, server_id) else {
         return;
     };
-    let unowned = unowned_zmx_session_names(live, &owned, server_id);
+    let unowned = unowned_zmx_session_names(own_live.into_iter().cloned(), &owned, server_id);
     if unowned.is_empty() {
         return;
     }

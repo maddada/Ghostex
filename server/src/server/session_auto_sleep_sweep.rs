@@ -20,9 +20,6 @@ use crate::session_auto_sleep::{sessions_to_sleep, sweep_allowed, AutoSleepSetti
 
 /// How often the sweep runs (the runtime's `GPUI_AUTO_SLEEP_MONITOR_INTERVAL_MS`).
 const SWEEP_INTERVAL: Duration = Duration::from_secs(60);
-/// How often the settings file is read, so a changed setting sweeps promptly, as the runtime's
-/// `onRuntimeSettingsChanged` did.
-const SETTINGS_POLL: Duration = Duration::from_secs(5);
 /// No sweep before clients have had one renewal (60 s) to report what they show again.
 const STARTUP_GRACE: Duration = Duration::from_secs(90);
 /// The pacing between two sleeps (`GPUI_SIDEBAR_BULK_SLEEP_INTERVAL_MS`).
@@ -30,19 +27,32 @@ const SLEEP_PACING: Duration = Duration::from_millis(350);
 
 pub(crate) fn start_session_auto_sleep_sweep(state: Arc<AppState>) {
     let mut shutdown = state.shutdown_tx.subscribe();
+    let mut settings_rx = super::subscribe_shared_settings_changes();
     tokio::spawn(async move {
-        let started = Instant::now();
+        // Wait out the startup grace once instead of waking every 5 seconds during it.
+        tokio::select! {
+            _ = shutdown.recv() => return,
+            _ = tokio::time::sleep(STARTUP_GRACE) => {}
+        }
         let mut last_sweep: Option<Instant> = None;
         let mut last_settings: Option<AutoSleepSettings> = None;
-        let mut poll = crate::ticks::steady_interval(SETTINGS_POLL);
+        let mut first_pass = true;
         loop {
-            tokio::select! {
-                _ = shutdown.recv() => break,
-                _ = poll.tick() => {}
+            if !first_pass {
+                let wait = last_sweep
+                    .map(|at| SWEEP_INTERVAL.saturating_sub(at.elapsed()))
+                    .unwrap_or(SWEEP_INTERVAL);
+                tokio::select! {
+                    _ = shutdown.recv() => break,
+                    changed = settings_rx.changed() => {
+                        if changed.is_err() {
+                            break;
+                        }
+                    }
+                    _ = tokio::time::sleep(wait) => {}
+                }
             }
-            if started.elapsed() < STARTUP_GRACE {
-                continue;
-            }
+            first_pass = false;
             let settings = read_auto_sleep_settings(&state.paths);
             let changed = last_settings != Some(settings);
             last_settings = Some(settings);
