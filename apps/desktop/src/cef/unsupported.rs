@@ -144,6 +144,11 @@ pub type BrowserMediaAccessHandler = Rc<dyn Fn(BrowserMediaAccessRequest)>;
 pub enum BrowserSiteRequest {
     OpenExternalApp(BrowserExternalAppRequest),
     LocalNetworkAccess(BrowserLocalNetworkAccessRequest),
+    OpenInSystemPlayer(BrowserSystemPlayerRequest),
+}
+
+pub struct BrowserSystemPlayerRequest {
+    pub url: String,
 }
 
 pub struct BrowserExternalAppRequest {

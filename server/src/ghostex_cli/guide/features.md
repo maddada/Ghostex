@@ -457,6 +457,11 @@ view from the strip.
   only you can turn on), and the **External browser** switch at the toast's
   left (Cmd+Shift+E) sends it to Ghostex's Browser instead when turned off. The
   phone's toast has the same switch and Always.
+  The Browser plays WebM (VP9, AV1, Opus) but not H.264 or AAC, so opening a
+  link to an .mp4, .mov, .m4v or .m4a file opens it in the system's default
+  video or audio player instead, on macOS, Windows and Linux (a file from a web
+  address is downloaded to a temporary folder first). A video inside a page
+  plays only when it is WebM.
   **Lend to Agent** (the robot button in the Browser toolbar) hands the tab you
   are looking at to one running coordinator or main agent of the tab's project
   (never a coordinator's worker): pick it from the list, and a message in that

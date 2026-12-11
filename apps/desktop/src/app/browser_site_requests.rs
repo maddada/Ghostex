@@ -9,7 +9,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use futures::future::{Either, select};
-use gpui::{App, AsyncApp, WeakEntity};
+use gpui::{AsyncApp, WeakEntity};
 
 use crate::BrowserProfileId;
 use crate::app::element::{CefSurface, SitePromptContent, SitePromptIcon, cef_surface_for_browser};
@@ -25,19 +25,30 @@ thread_local! {
     static DECLINED_EXTERNAL_APPS: RefCell<HashMap<String, Instant>> = RefCell::new(HashMap::new());
 }
 
-pub(crate) fn register_browser_site_request_handler(cx: &App) {
+pub(crate) fn register_browser_site_request_handler(cx: &gpui::Context<crate::GhostexGpuiApp>) {
     let async_cx = cx.to_async();
+    let app = cx.weak_entity();
     crate::cef::set_browser_site_request_handler(Rc::new(move |request| {
+        let app = app.clone();
         // CEF calls this from inside its message pump; the question opens on the app's next turn.
         async_cx
-            .spawn(async move |cx| answer_browser_site_request(request, cx).await)
+            .spawn(async move |cx| answer_browser_site_request(request, app, cx).await)
             .detach();
     }));
     crate::cef::set_browser_context_ready_handler(Rc::new(forget_pending_site_answers));
 }
 
-async fn answer_browser_site_request(request: BrowserSiteRequest, cx: &mut AsyncApp) {
+async fn answer_browser_site_request(
+    request: BrowserSiteRequest,
+    app: WeakEntity<crate::GhostexGpuiApp>,
+    cx: &mut AsyncApp,
+) {
     match request {
+        BrowserSiteRequest::OpenInSystemPlayer(request) => {
+            let _ = app.update(cx, |app, cx| {
+                app.open_browser_media_in_system_player(request, cx)
+            });
+        }
         BrowserSiteRequest::OpenExternalApp(request) => {
             answer_external_app_request(request, cx).await
         }

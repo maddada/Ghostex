@@ -22,6 +22,60 @@ pub enum BrowserSiteRequest {
     LocalNetworkAccess(BrowserLocalNetworkAccessRequest),
     /// Any other permission prompt (site_permissions.rs).
     Permission(BrowserSitePermissionRequest),
+    /// A video or audio file the page cannot play, for the system's own player.
+    OpenInSystemPlayer(BrowserSystemPlayerRequest),
+}
+
+/// A navigation to a video or audio file Ghostex's CEF cannot decode (`system_player_media_url`),
+/// cancelled so the app plays it in the system's default player instead.
+pub struct BrowserSystemPlayerRequest {
+    /// An `http(s)://` or `file://` address.
+    pub url: String,
+    /// Closes the Browser tab that was opened only for this file once the app is done with it.
+    close_link_only_tab: Option<BrowserPageMetadataHandler>,
+}
+
+impl Drop for BrowserSystemPlayerRequest {
+    fn drop(&mut self) {
+        if let Some(handler) = self.close_link_only_tab.take() {
+            handler(BrowserPageMetadataEvent::CloseRequested);
+        }
+    }
+}
+
+/// CDXC:Browser 2026-12-11 DECISION:
+/// User picked on issue #1563: clicking an MP4 in the Browser opens it in the system's default video player instead of a player stuck at 0:00. Ghostex's CEF is the standard build without licensed codecs, so H.264 and AAC never play in it (WebM, VP9, AV1 and Opus do). Any page navigation to a file Files also hands to the system app (`.mp4`, `.mov`, `.m4v`, `.m4a`, `.aac` and the like) is cancelled and given to the app, on macOS, Windows and Linux; a `<video>` inside a page is not a navigation and stays as it is.
+/// SEE-ALSO: `DocsFileKind::SystemApp` in app/native_docs/state.rs (the same formats), app/browser_system_player.rs (the opening).
+pub(crate) fn system_player_media_url(url: &str) -> bool {
+    let Ok(parsed) = url::Url::parse(url.trim()) else {
+        return false;
+    };
+    if !matches!(parsed.scheme(), "http" | "https" | "file") {
+        return false;
+    }
+    let name = parsed
+        .path_segments()
+        .and_then(|mut segments| segments.next_back())
+        .unwrap_or_default();
+    crate::app::native_docs::state::plays_only_in_system_player(name)
+}
+
+/// Hands a navigation `system_player_media_url` matched to the app. True when it was one and the
+/// navigation must be cancelled.
+fn dispatch_system_player_navigation(
+    url: &str,
+    close_link_only_tab: Option<BrowserPageMetadataHandler>,
+) -> bool {
+    if !system_player_media_url(url) {
+        return false;
+    }
+    dispatch_browser_site_request(BrowserSiteRequest::OpenInSystemPlayer(
+        BrowserSystemPlayerRequest {
+            url: url.trim().to_string(),
+            close_link_only_tab,
+        },
+    ));
+    true
 }
 
 pub struct BrowserExternalAppRequest {
@@ -449,6 +503,9 @@ pub(crate) fn dispatch_external_app_popup(
     target_url: Option<&CefString>,
 ) -> bool {
     let url = target_url.map(CefString::to_string).unwrap_or_default();
+    if dispatch_system_player_navigation(&url, None) {
+        return true;
+    }
     let Some(scheme) = external_app_link_scheme(&url) else {
         return false;
     };
@@ -484,13 +541,17 @@ pub(crate) fn cancel_external_app_navigation(
         .as_deref()
         .map(|browser| browser.identifier())
         .unwrap_or_default();
+    let committed_page = browser.as_deref().is_some_and(browser_committed_a_page);
+    if is_main_frame && system_player_media_url(&url) {
+        let close_link_only_tab = page_metadata_handler.filter(|_| !committed_page).cloned();
+        return dispatch_system_player_navigation(&url, close_link_only_tab);
+    }
     let Some(scheme) = external_app_link_scheme(&url) else {
         if is_main_frame {
             site_prompts_page_navigated(browser_id, &web_page_origin(&url));
         }
         return false;
     };
-    let committed_page = browser.as_deref().is_some_and(browser_committed_a_page);
     let close_link_only_tab = page_metadata_handler
         .filter(|_| is_main_frame && !committed_page)
         .cloned();
