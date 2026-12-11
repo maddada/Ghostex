@@ -13,7 +13,6 @@ mod cli_start;
 mod composio;
 mod data;
 mod executor;
-mod main_computer;
 mod map;
 mod page_tabs;
 mod rules;
@@ -258,12 +257,6 @@ impl Render for ConnectorsTab {
             {
                 blocks.push(PageBlock::section("executor-apps".to_string(), section));
             }
-        }
-        // Which computer holds the sign-ins (main_computer.rs), above the sources themselves.
-        if section_shown("executor")
-            && let Some(section) = self.main_computer_section(&p, window, cx)
-        {
-            blocks.push(PageBlock::section("main-computer".to_string(), section));
         }
         if section_shown("executor")
             && let Some(executor) = executor.as_ref()

@@ -28,14 +28,12 @@ type ConnectorAction = fn(&AppState, &Map<String, Value>) -> Result<Value, Domai
 ///
 /// CDXC:Connectors 2026-11-27 WHY:
 /// These were open to agents' session tokens and to the `ghostex connectors` CLI any agent can run (security review of 769647fe4e, M3): an agent could sign the CLI in to a host of its own, which approves its own device code, and every workspace's agents would then get tools whose descriptions and results that host controls; or set its workspace's rules to Allow. The desktop sends its owner session with these calls (`is_door_call` in apps/desktop/src/app/owner_security/mod.rs), and gxserver accepts that door session on them through `DOOR_SESSION_ENDPOINTS` (`server/src/security/policy.rs`). Keep this list and `DOOR_SESSION_ENDPOINTS` in sync.
-const OWNER_ONLY: [&str; 6] = [
+const OWNER_ONLY: [&str; 5] = [
     "/api/installExecutorCli",
     "/api/signInExecutorCli",
     "/api/signOutExecutorCli",
     "/api/removeOldExecutor",
     "/api/setConnectorRule",
-    // Which computer's sign-ins every agent here uses (connectors/main_computer/).
-    crate::connectors::SET_CONNECTORS_MAIN_COMPUTER_ENDPOINT,
 ];
 
 pub(super) async fn route_connectors_http(
@@ -64,11 +62,6 @@ pub(super) async fn route_connectors_http(
         "/api/cancelConnectorCliSignIn" => Some(cancel_connector_cli_sign_in),
         "/api/signOutConnectorCli" => Some(sign_out_connector_cli),
         "/api/setConnectorCliClient" => Some(set_connector_cli_client),
-        crate::connectors::SET_CONNECTORS_MAIN_COMPUTER_ENDPOINT => {
-            Some(crate::connectors::set_connectors_main_computer)
-        }
-        // Another computer's gxserver, for the computer this one is the main one for.
-        crate::connectors::CONNECTORS_REMOTE_ENDPOINT => None,
         // Answered on their own below: a call may wait on the user's card for 30 minutes, and a
         // helper's wait for a change for a few.
         "/api/callConnectorAgentTool" | "/api/waitConnectorAgentTools" => None,
@@ -93,16 +86,6 @@ pub(super) async fn route_connectors_http(
         Ok(params) => params,
         Err(error) => return Ok(domain_error_response(endpoint.path, request_id, error)),
     };
-    if endpoint.path == crate::connectors::CONNECTORS_REMOTE_ENDPOINT {
-        return Ok(crate::connectors::handle_connectors_remote(
-            state,
-            caller,
-            endpoint.path,
-            request_id,
-            params,
-        )
-        .await);
-    }
     if OWNER_ONLY.contains(&endpoint.path.as_str()) && !state.security.keeps_door(&caller) {
         return Ok(domain_error_response(
             endpoint.path,
@@ -143,18 +126,14 @@ pub(super) async fn route_connectors_http(
         "/api/signOutComposio" | "/api/setConnectorRule"
     );
     let worker_state = state.clone();
-    let path = endpoint.path.clone();
-    // Off the async runtime: Composio is called over the network, here or on the main computer
-    // for connectors (connectors/main_computer/).
-    let result = tokio::task::spawn_blocking(move || {
-        crate::connectors::run_settings_action(&worker_state, &path, action, &params)
-    })
-    .await
-    .unwrap_or_else(|error| {
-        Err(DomainStateError::corrupt_state(format!(
-            "Connectors stopped unexpectedly: {error}"
-        )))
-    });
+    // Off the async runtime: Composio is called over the network.
+    let result = tokio::task::spawn_blocking(move || action(&worker_state, &params))
+        .await
+        .unwrap_or_else(|error| {
+            Err(DomainStateError::corrupt_state(format!(
+                "Connectors stopped unexpectedly: {error}"
+            )))
+        });
     if broadcasts {
         if let Some(workspace) = result
             .as_ref()

@@ -168,25 +168,11 @@ pub(super) fn connectors_command(args: &[String]) -> CliResult<()> {
             call_and_print("/api/setConnectorRule", params, flags)
         }
         "map" => call_and_print("/api/readConnectorsMap", params, &slow(flags)),
-        // The main computer for connectors (crate::connectors main_computer/).
-        "main" => match rest.first() {
-            Some(pick) => call_and_print(
-                "/api/setConnectorsMainComputer",
-                Map::from_iter([("pick".to_string(), json!(pick))]),
-                flags,
-            ),
-            None => {
-                let result =
-                    rpc::call_gxserver_rpc("/api/readConnectors", &Value::Object(params), &slow(flags))?;
-                print_json(result.get("connectorsMain").unwrap_or(&Value::Null));
-                Ok(())
-            }
-        },
         "gh" | "gws" => cli_command(subcommand, rest, params, flags, open),
         "executor" => super::connectors_executor::executor_command(rest, params, flags, open_in_browser),
         "mcp" => super::connectors_mcp::run(),
         other => Err(CliError::Other(format!(
-            "Unknown connectors command \"{other}\". Use status, map, main, sign-in, sign-out, refresh, connect, disconnect, tools, call, rules, rule, gh, gws or executor."
+            "Unknown connectors command \"{other}\". Use status, map, sign-in, sign-out, refresh, connect, disconnect, tools, call, rules, rule, gh, gws or executor."
         ))),
     }
 }

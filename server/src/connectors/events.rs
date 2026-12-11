@@ -34,8 +34,6 @@ pub(crate) fn start_connectors(state: Arc<AppState>) {
     super::composio::set_changed_listener(listener.clone());
     super::cli::set_changed_listener(listener.clone());
     super::executor::set_changed_listener(listener);
-    super::remember_connectors_state(&state);
-    super::start_main_computer_watch(state.clone());
     tokio::spawn(async move {
         let _ = shutdown.recv().await;
         let _ = tokio::task::spawn_blocking(super::executor::stop_relay).await;

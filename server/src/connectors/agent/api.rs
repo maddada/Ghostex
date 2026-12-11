@@ -12,6 +12,7 @@ use crate::domain::DomainStateError;
 use crate::server::AppState;
 
 use super::super::api::{failed, workspace_param};
+use super::super::composio;
 use super::super::executor::agent as executor;
 use super::rules::{self, Rule};
 
@@ -37,8 +38,13 @@ fn workspace_tools(state: &AppState, workspace: &str) -> Vec<Value> {
     if let Some(tools) = cached {
         return tools;
     }
-    // This computer's own connectors, or the main computer's (connectors/main_computer/).
-    let tools = super::super::main_computer::workspace_tools(state, workspace);
+    let mut tools = composio::mcp_tools(&state.paths, workspace);
+    if executor::enabled() {
+        // A workspace whose Executor can't answer still gets its Composio tools.
+        if let Ok(executor_tools) = executor::agent_tools() {
+            tools.extend(executor_tools);
+        }
+    }
     TOOLS
         .lock()
         .unwrap_or_else(PoisonError::into_inner)

@@ -43,8 +43,6 @@ pub(crate) fn parse_relay_path(path: &str) -> Option<(&str, &str)> {
 ///
 /// `/api/gbotsRemote` names the session asking by its ids, which only this computer's gxserver
 /// may vouch for, so it is sent by gxserver itself (gbots/computer/home.rs) and never relayed.
-/// `/api/connectorsRemote` runs connector tools on the main computer's sign-ins after this
-/// computer's own card and rules (connectors/main_computer/), so only gxserver itself sends it.
 /// `/api/settingsSyncExchange` writes the other computer's synced settings, owner-only ones
 /// included, under this computer's peer token; gxserver's own sync sends it straight to the
 /// other computer (settings_sync/exchange.rs), so an agent here never may (CDXC:Security
@@ -61,7 +59,6 @@ pub(crate) fn parse_relay_path(path: &str) -> Option<(&str, &str)> {
 pub(crate) fn relay_forwards(forwarded: &str) -> bool {
     !forwarded.starts_with(RELAY_ROUTE_PREFIX)
         && forwarded != crate::gbots::GBOTS_REMOTE_ENDPOINT
-        && forwarded != crate::connectors::CONNECTORS_REMOTE_ENDPOINT
         && forwarded != crate::settings_sync::EXCHANGE_ENDPOINT
         && forwarded != crate::coordinators::THREAD_NOTE_ENDPOINT
         && forwarded != crate::coordinators::READ_REMOTE_THREAD_WAIT_ENDPOINT

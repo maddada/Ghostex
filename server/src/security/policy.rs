@@ -101,7 +101,6 @@ pub const DOOR_SESSION_ENDPOINTS: &[&str] = &[
     "/api/signOutExecutorCli",
     "/api/removeOldExecutor",
     "/api/setConnectorRule",
-    "/api/setConnectorsMainComputer",
     super::APPROVALS_LIST_ENDPOINT,
     super::APPROVALS_READ_ENDPOINT,
     super::APPROVALS_APPROVE_ENDPOINT,

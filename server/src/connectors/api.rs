@@ -35,7 +35,7 @@ fn redirect_base(state: &AppState) -> String {
     )
 }
 
-pub(super) fn composio_status(state: &AppState, workspace: &str) -> Value {
+fn composio_status(state: &AppState, workspace: &str) -> Value {
     let signed_in = composio::signed_in(&state.paths, workspace);
     json!({
         "signedIn": signed_in,

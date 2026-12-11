@@ -28,7 +28,7 @@ pub(crate) use launch::{
     acp_connector_mcp_servers, native_connector_tool_args, opencode_connector_config_content,
     with_connector_tools, CONNECTORS_MCP_SERVER_NAME,
 };
-pub(crate) use revision::{bump_tools_revision, tools_revision};
+pub(crate) use revision::bump_tools_revision;
 // The Session details panel lists the apps of the workspace a session's agent gets.
 pub(crate) use session::bind_caller as bind_connector_agent_caller;
 pub(crate) use session::resolve_cached as resolve_connector_session;
