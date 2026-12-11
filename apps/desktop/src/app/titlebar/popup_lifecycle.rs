@@ -292,7 +292,7 @@ impl GhostexGpuiApp {
         if gpui::AnyWindowHandle::from(popup) == main {
             return;
         }
-        let _ = popup.update(cx, |_, window, _| {
+        let _ = gpui::AnyWindowHandle::from(popup).update(cx, |_, window, _| {
             window.on_next_frame(|window, cx| {
                 crate::app::window::popup_frame::reveal_popup_window(window, cx.reduce_motion());
             });
@@ -380,6 +380,7 @@ impl GhostexGpuiApp {
         self.context_menu = None;
         self.titlebar_popup_menu = None;
         if let Some(popup_window) = self.titlebar_popup_window.take() {
+            let popup_window = gpui::AnyWindowHandle::from(popup_window);
             let _ = popup_window.update(cx, |_, popup_window, _| {
                 popup_window.remove_window();
             });
@@ -505,9 +506,14 @@ impl GhostexGpuiApp {
                     id.as_str(),
                 )
                 .expect("account checked before opening usage popup");
+                let fold_duration = self.native_sidebar_fold_duration();
                 GpuiTitlebarPopupContent::AccountUsage(cx.new(|cx| {
                     crate::app::window::account_usage::AccountUsagePanel::new(
-                        main_app, id, account, cx,
+                        main_app,
+                        id,
+                        account,
+                        fold_duration,
+                        cx,
                     )
                 }))
             }

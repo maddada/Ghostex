@@ -45,6 +45,10 @@ pub(crate) struct AccountUsagePanel {
     reveal: Option<gpui::Task<()>>,
     /// The Available resets list's fold, on the sidebar's Collapse animation clock.
     pub(super) resets_fold: crate::fold_motion::FoldMotion,
+    /// The sidebar's Collapse animation time when the popup opened. Kept here so opening or
+    /// closing the list never reads the app, which may be the one updating this panel (Escape
+    /// from the main window, CDXC:Titlebar 2026-12-11 on `forward_account_usage_key`).
+    fold_duration: Duration,
     /// The list's own height, the height the fold shows now, and the body's laid-out height,
     /// each from the last prepaint.
     fold_natural: Rc<Cell<f32>>,
@@ -62,6 +66,7 @@ impl AccountUsagePanel {
         main_app: gpui::WeakEntity<GhostexGpuiApp>,
         id: ExtensionId,
         account: Value,
+        fold_duration: Duration,
         cx: &mut gpui::Context<Self>,
     ) -> Self {
         let provider = super::provider::UsageProvider::of(&account);
@@ -76,6 +81,7 @@ impl AccountUsagePanel {
             revealed: false,
             reveal: None,
             resets_fold: crate::fold_motion::FoldMotion::settled(true),
+            fold_duration,
             fold_natural: Rc::new(Cell::new(0.0)),
             fold_shown: Rc::new(Cell::new(0.0)),
             body_height: Rc::new(Cell::new(0.0)),
@@ -184,12 +190,7 @@ impl AccountUsagePanel {
             return;
         }
         self.resets_open = open;
-        let duration = self
-            .main_app
-            .upgrade()
-            .map(|app| app.read(cx).native_sidebar_fold_duration())
-            .unwrap_or_default();
-        self.resets_fold.fold_to(!open, duration);
+        self.resets_fold.fold_to(!open, self.fold_duration);
         cx.notify();
     }
 

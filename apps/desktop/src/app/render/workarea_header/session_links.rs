@@ -90,17 +90,13 @@ impl GhostexGpuiApp {
         }) else {
             return false;
         };
+        let popup = gpui::AnyWindowHandle::from(popup);
         let current = popup.update(cx, |_, window, _| window.bounds()).ok();
         if current.is_some_and(|current| current.size == frame.size) {
             return true;
         }
         parent.is_some_and(|parent| {
-            crate::app::native_chat::child_window::move_child_window(
-                popup.into(),
-                parent,
-                frame,
-                cx,
-            )
+            crate::app::native_chat::child_window::move_child_window(popup, parent, frame, cx)
         })
     }
 }

@@ -712,17 +712,13 @@ impl GhostexGpuiApp {
         }) else {
             return;
         };
+        let popup = gpui::AnyWindowHandle::from(popup);
         let current = popup.update(cx, |_, window, _| window.bounds().size).ok();
         if current == Some(frame.size) {
             return;
         }
         let moved = parent.is_some_and(|parent| {
-            crate::app::native_chat::child_window::move_child_window(
-                popup.into(),
-                parent,
-                frame,
-                cx,
-            )
+            crate::app::native_chat::child_window::move_child_window(popup, parent, frame, cx)
         });
         if !moved {
             let _ = popup.update(cx, |_, window, _| window.resize(frame.size));
@@ -748,7 +744,7 @@ impl GhostexGpuiApp {
         machine: Option<String>,
         cx: &mut gpui::Context<Self>,
     ) {
-        let popup = self.titlebar_popup_window;
+        let popup = self.titlebar_popup_window.map(gpui::AnyWindowHandle::from);
         self.clear_gpui_titlebar_popup_from_window(GpuiTitlebarPopupKind::AccountUsage(id), cx);
         if let Some(popup) = popup {
             let _ = popup.update(cx, |_, window, _| window.remove_window());
@@ -769,7 +765,7 @@ impl GhostexGpuiApp {
         machine: &str,
         cx: &mut gpui::Context<Self>,
     ) {
-        let popup = self.titlebar_popup_window;
+        let popup = self.titlebar_popup_window.map(gpui::AnyWindowHandle::from);
         self.clear_gpui_titlebar_popup_from_window(GpuiTitlebarPopupKind::AccountUsage(id), cx);
         if let Some(popup) = popup {
             let _ = popup.update(cx, |_, window, _| window.remove_window());
@@ -1366,6 +1362,9 @@ impl GhostexGpuiApp {
 
     /// CDXC:AgentProviders 2026-09-12 WHY:
     /// Native titlebar panels keep the main window active; route usage keyboard controls to their owning popup so Tab and Space cannot operate the underlying chat.
+    ///
+    /// CDXC:Titlebar 2026-12-11 WHY:
+    /// Issue #1570: the key was handed to the popup through its typed handle while the app was still handling it, which holds the popup's root and the app. The popup's own key actions (Escape's cancel, its rows) then updated the root again ("cannot update GpuiTitlebarPopupWindow while it is already being updated") and its panel read the app back. The key now reaches the popup once the app's update has ended, through the window handle, which does not hold the root.
     pub(crate) fn forward_account_usage_key(
         &self,
         event: &gpui::KeyDownEvent,
@@ -1383,9 +1382,12 @@ impl GhostexGpuiApp {
             return;
         }
         if let Some(popup) = self.titlebar_popup_window {
+            let popup = gpui::AnyWindowHandle::from(popup);
             let event = event.clone();
-            let _ = popup.update(cx, |_, window, cx| {
-                window.dispatch_event(gpui::PlatformInput::KeyDown(event), cx);
+            cx.defer(move |cx| {
+                let _ = popup.update(cx, |_, window, cx| {
+                    window.dispatch_event(gpui::PlatformInput::KeyDown(event), cx);
+                });
             });
             cx.stop_propagation();
         }
