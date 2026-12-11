@@ -101,6 +101,9 @@ pub(crate) const PEER_ALLOWED_ENDPOINTS: &[&str] = &[
     // A GBot's chat there reading its brief and keeping its memory here (gbots/computer/home.rs).
     // Only gxserver itself sends it: the relay never forwards it (relay.rs `relay_forwards`).
     "/api/gbotsRemote",
+    // The main computer for connectors serving this computer's agents' connector calls
+    // (connectors/main_computer/). Only gxserver itself sends it: the relay never forwards it.
+    "/api/connectorsRemote",
     // Settings sync: one exchange trades both computers' synced settings (server/src/settings_sync/).
     "/api/settingsSyncExchange",
     // CDXC:ProjectStatus 2026-11-15: `ghostex project status` reads a project's checkout there

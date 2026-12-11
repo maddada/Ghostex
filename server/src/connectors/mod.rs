@@ -9,6 +9,7 @@ mod events;
 mod executor;
 mod executor_api;
 mod gate;
+mod main_computer;
 mod map;
 mod store;
 mod workspace;
@@ -25,5 +26,10 @@ pub(crate) use composio::{serve_oauth_redirect, OAUTH_REDIRECT_PATH};
 pub(crate) use events::*;
 pub(crate) use executor_api::*;
 pub(crate) use gate::*;
+pub(crate) use main_computer::{
+    handle_connectors_remote, remember_state as remember_connectors_state, run_settings_action,
+    set_connectors_main_computer, start_main_computer_watch, CONNECTORS_REMOTE_ENDPOINT,
+    SET_CONNECTORS_MAIN_COMPUTER_ENDPOINT,
+};
 pub(crate) use map::read_connectors_map;
 pub(crate) use workspace::project_workspace;
