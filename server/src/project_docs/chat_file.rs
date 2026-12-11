@@ -187,8 +187,7 @@ fn serve(request: &ChatFileRequest) -> Result<Served, String> {
     let file = expanded_chat_file_path(&request.path);
     // A shortened `<project>/.../x` path, as the phone writes a `.../x` link, is its one file
     // there (CDXC:SessionChat 2026-12-11 in packages/paths/src/chat_link.rs).
-    let real = fs::canonicalize(&file)
-        .ok()
+    let real = ghostex_paths::chat_link::real_path(&file)
         .or_else(|| ghostex_paths::chat_link::resolve_elided_absolute_path(&file.to_string_lossy()))
         .ok_or_else(|| CHAT_FILE_UNAVAILABLE.to_string())?;
     // The real file's own name decides what it is, not the link's.

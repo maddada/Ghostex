@@ -95,9 +95,8 @@ pub(crate) fn resolve_session_chat_file(
 
     let local_project_path = local_session_chat_path(&context.project_path)
         .ok_or(GpuiSessionChatFileResolutionError::ProjectUnavailable)?;
-    let project_root = fs::canonicalize(&local_project_path)
-        .map(ghostex_paths::chat_link::plain_windows_path)
-        .map_err(|_| GpuiSessionChatFileResolutionError::ProjectUnavailable)?;
+    let project_root = ghostex_paths::chat_link::real_path(&local_project_path)
+        .ok_or(GpuiSessionChatFileResolutionError::ProjectUnavailable)?;
     if !fs::metadata(&project_root).is_ok_and(|metadata| metadata.is_dir()) {
         return Err(GpuiSessionChatFileResolutionError::ProjectUnavailable);
     }
@@ -121,13 +120,15 @@ pub(crate) fn resolve_session_chat_file(
     // A relative link resolves against the project, then the session's working folder, wherever
     // that leads, and a shortened `.../x` link finds its one file there (CDXC:SessionChat
     // 2026-12-11 in packages/paths/src/chat_link.rs, GitHub #1562).
+    // What was tried, for the warning a link that does not open leaves in the log.
+    let mut tried: Vec<PathBuf> = Vec::new();
     let candidate = match explicit_candidate {
-        Some(candidate) => fs::canonicalize(&candidate)
-            .ok()
-            .map(ghostex_paths::chat_link::plain_windows_path)
-            .or_else(|| {
+        Some(candidate) => {
+            tried.push(candidate.clone());
+            ghostex_paths::chat_link::real_path(&candidate).or_else(|| {
                 ghostex_paths::chat_link::resolve_elided_absolute_path(&candidate.to_string_lossy())
-            }),
+            })
+        }
         None => {
             let mut bases = vec![project_root.clone()];
             if let Some(working_directory) = context
@@ -138,12 +139,14 @@ pub(crate) fn resolve_session_chat_file(
                         || working_directory.to_string_lossy().starts_with('/')
                 })
                 .and_then(local_session_chat_path)
-                .and_then(|working_directory| fs::canonicalize(working_directory).ok())
-                .map(ghostex_paths::chat_link::plain_windows_path)
+                .and_then(|working_directory| {
+                    ghostex_paths::chat_link::real_path(&working_directory)
+                })
                 .filter(|working_directory| working_directory != &project_root)
             {
                 bases.push(working_directory);
             }
+            tried.extend(bases.iter().map(|base| base.join(trimmed)));
             ghostex_paths::chat_link::resolve_relative_chat_link(trimmed, &bases)
         }
     };
@@ -164,6 +167,15 @@ pub(crate) fn resolve_session_chat_file(
         found_non_file = true;
     }
 
+    // A link that did not open leaves one line saying why (`link_check_details`).
+    support_logs::append_always(
+        support_logs::GpuiSupportLog::SessionChat,
+        "sessionChat.fileLinkNotOpened",
+        serde_json::json!({
+            "reason": if found_non_file { "notAFile" } else { "notFound" },
+            "link": ghostex_paths::chat_link::link_check_details(trimmed, &tried),
+        }),
+    );
     Err(if found_non_file {
         GpuiSessionChatFileResolutionError::NotFile
     } else {

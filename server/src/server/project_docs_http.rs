@@ -180,7 +180,15 @@ async fn browser_link(
     let path = request.path.clone();
     let target = match project_path {
         Ok((project_path, working_directory)) => tokio::task::spawn_blocking(move || {
-            project_docs::browser_link_target(&project_path, working_directory.as_deref(), &path)
+            let target = project_docs::browser_link_target(
+                &project_path,
+                working_directory.as_deref(),
+                &path,
+            );
+            if let Err(error) = &target {
+                log_file_link_not_opened(&project_path, working_directory.as_deref(), &path, error);
+            }
+            target
         })
         .await
         .unwrap_or_else(|error| Err(error.to_string())),
@@ -214,6 +222,39 @@ async fn browser_link(
         _ => false,
     };
     project_docs::browser_link_answer(request, target, named)
+}
+
+/// One warning line for a browser link that was refused, saying why without naming folders
+/// (`link_check_details`, CDXC:SessionChat 2026-12-11 in packages/paths/src/chat_link.rs).
+fn log_file_link_not_opened(
+    project_path: &str,
+    working_directory: Option<&str>,
+    path: &str,
+    error: &str,
+) {
+    let asked = project_docs::expanded_chat_file_path(path);
+    let tried: Vec<std::path::PathBuf> = if asked.is_absolute() {
+        vec![asked]
+    } else {
+        std::iter::once(project_path)
+            .chain(working_directory)
+            .map(|base| std::path::Path::new(base).join(path))
+            .collect()
+    };
+    static LOGGER: OnceLock<crate::logging::GxserverLogger> = OnceLock::new();
+    let logger = LOGGER.get_or_init(|| {
+        crate::logging::GxserverLogger::new(crate::paths::get_gxserver_paths(None))
+    });
+    let _ = logger.log(crate::logging::GxserverLogInput {
+        level: crate::logging::LogLevel::Warn,
+        event: "sessionChat.fileLinkNotOpened".to_string(),
+        server_id: None,
+        request_id: None,
+        client: None,
+        duration_ms: None,
+        error: Some(error.to_string()),
+        details: Some(ghostex_paths::chat_link::link_check_details(path, &tried)),
+    });
 }
 
 /// The `openPage` answer: `{id, path, title, answerable}` for a Ghostex page file, `null` for any

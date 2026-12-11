@@ -46,6 +46,21 @@ pub fn plain_windows_path(path: PathBuf) -> PathBuf {
     }
 }
 
+/// The real path of an existing file or folder, spelled plainly ([`plain_windows_path`]). When
+/// the file exists but its real path can't be read, it is `path` made absolute as written.
+///
+/// CDXC:SessionChat 2026-12-11 WHY: GitHub #1562 follow-up. On Windows the real path is asked of
+/// the drive itself, and some drives cannot answer (RAM disks, some virtual or encrypted drives),
+/// so a link to `X:\…` on such a drive said the file could not be found while `ghostex open`, which
+/// only opens the path, worked.
+pub fn real_path(path: &Path) -> Option<PathBuf> {
+    match fs::canonicalize(path) {
+        Ok(real) => Some(plain_windows_path(real)),
+        Err(_) if fs::metadata(path).is_ok() => std::path::absolute(path).ok(),
+        Err(_) => None,
+    }
+}
+
 /// What follows the ellipsis of a shortened path (`.../a/b.html`, `…/a/b.html`, `...\a\b.html`),
 /// with `/` between its names; `None` for any other path.
 pub fn elided_path_tail(path: &str) -> Option<String> {
@@ -70,16 +85,13 @@ pub fn elided_path_tail(path: &str) -> Option<String> {
 pub fn resolve_relative_chat_link(link: &str, bases: &[PathBuf]) -> Option<PathBuf> {
     if let Some(tail) = elided_path_tail(link) {
         for base in bases {
-            if let Ok(found) = fs::canonicalize(base.join(&tail)) {
-                return Some(plain_windows_path(found));
+            if let Some(found) = real_path(&base.join(&tail)) {
+                return Some(found);
             }
         }
         return find_unique_path_ending_with(&tail, bases);
     }
-    bases
-        .iter()
-        .find_map(|base| fs::canonicalize(base.join(link)).ok())
-        .map(plain_windows_path)
+    bases.iter().find_map(|base| real_path(&base.join(link)))
 }
 
 /// The one file below `roots` whose path ends with the names of `tail`, skipping hidden folders,
@@ -92,7 +104,7 @@ fn find_unique_path_ending_with(tail: &str, roots: &[PathBuf]) -> Option<PathBuf
     let mut seen_roots: Vec<PathBuf> = Vec::new();
     let mut visited = 0usize;
     for root in roots {
-        let Ok(root) = fs::canonicalize(root) else {
+        let Some(root) = real_path(root) else {
             continue;
         };
         // The working folder is often inside the project: its files are already searched.
@@ -131,7 +143,7 @@ fn find_unique_path_ending_with(tail: &str, roots: &[PathBuf]) -> Option<PathBuf
                 if !ends_with_names(&path, &wanted) {
                     continue;
                 }
-                let real = fs::canonicalize(&path).map(plain_windows_path).ok()?;
+                let real = real_path(&path)?;
                 match &found {
                     Some(earlier) if earlier != &real => return None,
                     _ => found = Some(real),
@@ -179,4 +191,65 @@ pub fn resolve_elided_absolute_path(path: &str) -> Option<PathBuf> {
     }
     let tail = &path[start + length..];
     resolve_relative_chat_link(&format!(".../{tail}"), &[PathBuf::from(root)])
+}
+
+/// What a log may keep about a chat link that did not open, with no folder names in it (Ghostex's
+/// logs never keep paths): the link's shape, its file name, and for each path tried whether it
+/// exists, whether its real path could be read (and the error if not), and how many of its folders
+/// exist, from the top of the disk down.
+///
+/// CDXC:SessionChat 2026-12-11 WHY: GitHub #1562 follow-up: a link to an existing `X:\…` file said
+/// it could not be found and nothing was logged, so there was no telling whether the drive, a
+/// folder, the file or reading its real path failed. This names which, without the path itself.
+pub fn link_check_details(link: &str, tried: &[PathBuf]) -> serde_json::Value {
+    let bytes = link.as_bytes();
+    let drive = (bytes.len() > 2
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'\\' | b'/'))
+    .then(|| (bytes[0] as char).to_ascii_uppercase().to_string());
+    let shape = if elided_path_tail(link).is_some() {
+        "shortened"
+    } else if drive.is_some() {
+        "drive"
+    } else if link.starts_with("\\\\") || link.starts_with("//") {
+        "network"
+    } else if link.starts_with('/') {
+        "absolute"
+    } else if link.starts_with('~') {
+        "home"
+    } else if link.starts_with("..") {
+        "relativeUp"
+    } else {
+        "relative"
+    };
+    let checks: Vec<serde_json::Value> = tried
+        .iter()
+        .map(|path| {
+            let ancestors: Vec<&Path> = path.ancestors().collect();
+            let existing_folders = ancestors
+                .iter()
+                .skip(1)
+                .filter(|folder| !folder.as_os_str().is_empty() && folder.is_dir())
+                .count();
+            let canonical_error = fs::canonicalize(path)
+                .err()
+                .map(|error| error.to_string().replace(['/', '\\'], " "));
+            serde_json::json!({
+                "exists": fs::metadata(path).is_ok(),
+                "realPathError": canonical_error,
+                "folders": ancestors.len().saturating_sub(1),
+                "existingFolders": existing_folders,
+            })
+        })
+        .collect();
+    serde_json::json!({
+        "shape": shape,
+        "drive": drive,
+        "backslashes": link.contains('\\'),
+        "fileName": Path::new(&link.replace('\\', "/"))
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned()),
+        "tried": checks,
+    })
 }

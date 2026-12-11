@@ -113,17 +113,13 @@ pub fn browser_link_target(
     if is_network_or_device_path(path) {
         return Err(CHAT_FILE_NETWORK_PATH.to_string());
     }
-    let root = std::fs::canonicalize(project_path)
-        .map(ghostex_paths::chat_link::plain_windows_path)
-        .map_err(|_| "The active project root is unavailable.".to_string())?;
+    let root = ghostex_paths::chat_link::real_path(Path::new(project_path))
+        .ok_or_else(|| "The active project root is unavailable.".to_string())?;
     let asked = expanded_chat_file_path(path);
     let (asked, file) = if asked.is_absolute() {
-        let file = std::fs::canonicalize(&asked)
-            .ok()
-            .map(ghostex_paths::chat_link::plain_windows_path)
-            .or_else(|| {
-                ghostex_paths::chat_link::resolve_elided_absolute_path(&asked.to_string_lossy())
-            });
+        let file = ghostex_paths::chat_link::real_path(&asked).or_else(|| {
+            ghostex_paths::chat_link::resolve_elided_absolute_path(&asked.to_string_lossy())
+        });
         (asked, file)
     } else {
         let mut bases = vec![root.clone()];
