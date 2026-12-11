@@ -133,6 +133,13 @@ impl Limits {
         self
     }
 
+    /// Just `limit`.
+    pub(in crate::server) fn only(limit: Limit) -> Self {
+        let mut limits = Self::default();
+        limits.add(limit);
+        limits
+    }
+
     pub(in crate::server) fn is_empty(self) -> bool {
         self.0 == 0
     }
@@ -262,8 +269,17 @@ const WRITTEN_FILES_ARE_NOT_RUN: bool = true;
 /// CDXC:Autopilot 2026-12-01 DECISION: User (Q323): "Leave it off".
 const MAIN_TEXT_CHECKS_ARE_A_FLOOR: bool = false;
 
-/// Tools whose text is a path, a pattern, an address or a call's fields, never a shell command.
-pub(super) const NOT_SHELL: [&str; 14] = [
+/// Tools whose text is a path, a pattern, an address, a call's fields or prose, never a shell
+/// command: Pi's web tools (acp/driver_pi/transport.rs), a sub-agent's task and its output (Grok's
+/// variants, acp/driver_grok/protocol.rs) and Codex's request for more access
+/// (acp/driver_codex.rs), whose text is its reason. Reading prose as a command line declined it
+/// as unreadable (GitHub #1560).
+pub(super) const NOT_SHELL: [&str; 19] = [
+    "web_fetch",
+    "web_search",
+    "task",
+    "task output",
+    "permissions",
     "read",
     "glob",
     "grep",

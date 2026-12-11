@@ -6592,7 +6592,10 @@ build tool leaves behind; changes there count as inside the project. Keys,
 logins and settings files stay protected inside them, `/` and your home folder
 can't be added, and only you add a folder (also `ghostex autopilot
 allowed-folders list|add <folder>|remove <folder>`; an agent that tries is
-refused). A prompt that would cross one you
+refused). A request to open a folder (OpenCode's External Directory) is
+approved when the folder is in the project or an Allowed folder, or when change
+files outside the project is on; otherwise it waits for you, and one that holds
+keys or settings always does. A prompt that would cross one you
 left off, or that asks for a sign-in, 2FA, an identity check or a payment
 (never done), is declined: the agent is told to carry on without it, and the
 log notes it for you. A command counts however it is written (extra spaces,

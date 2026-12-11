@@ -150,6 +150,31 @@ fn classify_request(
     claude_flagged_place: bool,
 ) -> Class {
     let tool = tool.to_ascii_lowercase();
+    // A card that asks to open a folder names no command (autopilot_folder_access.rs).
+    if super::autopilot_folder_access::opens_folder(&tool) {
+        use super::autopilot_folder_access::{judge, FolderAccess, OUTSIDE_NOTE};
+        return match judge(text, project_path) {
+            FolderAccess::Inside => Class::Safe,
+            // Allowed: approved as that limit. Not allowed: it may only read there, so it
+            // waits for the user rather than being declined.
+            FolderAccess::Outside(limits) => {
+                if refused_limit(config, Class::Limit(limits)).is_none() {
+                    Class::Limit(limits)
+                } else {
+                    Class::Left(Limits::default(), OUTSIDE_NOTE)
+                }
+            }
+            FolderAccess::Left(note) => Class::Left(Limits::default(), note),
+        };
+    }
+    // Codex's request for more access than its sandbox gives (files or the network): the card
+    // shows only its reason, so what it opens cannot be judged.
+    if tool == "permissions" {
+        return Class::Left(
+            Limits::default(),
+            "It asked for more access to files or the network, which Autopilot can't judge, so it waits for you.",
+        );
+    }
     let mut asked =
         super::autopilot_hard_limits::asked(&tool, text, project_path, claude_flagged_place);
     // The user's "GitHub commands" choice (CDXC:Autopilot 2026-12-01 DECISION in
@@ -183,6 +208,8 @@ fn classify_request(
         "notebookread",
         "webfetch",
         "websearch",
+        "web_fetch",
+        "web_search",
         "todowrite",
         "edit",
         "write",
@@ -277,6 +304,8 @@ fn reads_only(tool: &str, text: &str) -> bool {
         "notebookread",
         "webfetch",
         "websearch",
+        "web_fetch",
+        "web_search",
         "todowrite",
     ]
     .contains(&tool.as_str())
