@@ -169,7 +169,14 @@ server id pinned to one machine is refused for another.
 Phones: once the computer has an owner device, `/api/removePairedDevice` removes a paired phone
 (a row with its own token) only for the door's keepers (the owner session, a paired phone); an
 agent's session token or the token file can still deny a pending one and remove a computer, which
-only close doors. Recovery when no owner device is left (the app's key is gone and no phone is
+only close doors. This computer's own app removes a phone without an owner session too: it sends
+the one-time value it handed gxserver at start (`firstKeySecret`, only on that call, only while it
+holds one), which only the app that started this gxserver has (GitHub #1571: a phone paired before
+the app's key went in, then uninstalled, left nobody to approve the app or remove the phone). The
+first owner key goes by what is here now (`take_first_key`: no owner key and no paired phone),
+not by the remembered `ownerDevice`, so once that phone is gone the app's key goes in as the
+first; the token file alone still keeps no door. An app that holds no value (gxserver was already
+running when it started) says to stop the server and open Ghostex again. Recovery when no owner device is left (the app's key is gone and no phone is
 paired): stop gxserver (`gxserver stop`; quitting the app leaves it running), move
 `auth/security.json` aside, delete the rows of `remote_paired_devices` in `state.db` and the
 `ghostex-paired:` lines in `~/.ssh/authorized_keys`, then open the app: it starts gxserver with its

@@ -572,6 +572,51 @@ pub(crate) fn hand_first_key_secret_to_gxserver() {
     }
 }
 
+/// `params` for a call to this computer's gxserver that this app makes with the token file, with
+/// the proof that it is this computer's own app: the one-time value it handed gxserver as it
+/// started it, added to `/api/removePairedDevice` only (CDXC:Security 2026-12-11 at that route in
+/// server/src/remote_access/http.rs). `None` for every other call, or when this app holds no value
+/// (gxserver was already running when it started).
+pub(crate) fn with_this_app_proof(path: &str, params: &Value) -> Option<Value> {
+    if path != "/api/removePairedDevice" {
+        return None;
+    }
+    let secret = FIRST_KEY_SECRET
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()?;
+    let mut params = params.clone();
+    params
+        .as_object_mut()?
+        .insert("firstKeySecret".to_string(), json!(secret));
+    Some(params)
+}
+
+/// gxserver's refusal to remove a phone, reworded when this app holds no one-time value to prove
+/// itself with (gxserver was already running as this app started, so it never handed one over):
+/// the words say how to let this app start it (GitHub #1571). `None` leaves the answer as it is.
+pub(crate) fn explain_remove_refusal(path: &str, status: u16, body: &str) -> Option<String> {
+    if path != "/api/removePairedDevice" || status != 403 {
+        return None;
+    }
+    if FIRST_KEY_SECRET
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .is_some()
+    {
+        return None;
+    }
+    let mut envelope: Value = serde_json::from_str(body).ok()?;
+    if envelope.get("error").and_then(Value::as_str) != Some("forbidden") {
+        return None;
+    }
+    envelope.as_object_mut()?.insert(
+        "message".to_string(),
+        json!("Ghostex's server was started without this app, so it can't remove this phone yet. Quit Ghostex, run `ghostex server stop` in a terminal, then open Ghostex and remove it again."),
+    );
+    Some(envelope.to_string())
+}
+
 /// A fresh one-time value for gxserver's first owner key, not kept yet: the caller hands it to
 /// the gxserver it starts and keeps it with [`keep_first_key_secret`] once that worked.
 pub(crate) fn new_first_key_secret() -> Option<String> {

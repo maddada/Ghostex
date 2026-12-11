@@ -8156,7 +8156,12 @@ agents, a connection from either side is enough.
   app approve there again. A phone paired with a computer shows a card when a
   new request waits there; Open takes it to that computer's Approvals. Too many such asks from that computer's terminal in an hour are
   refused for the rest of the hour (the asking app says so), and the security
-  log notes it. If the app here no
+  log notes it. The app on a computer can always remove a phone paired with
+  it in Settings > Remote, also a phone whose Ghostex app was uninstalled; once
+  no phone is left, that app owns the computer again and Connect a Phone shows
+  its code. If it says Ghostex's server was started without the app, quit
+  Ghostex, run `ghostex server stop`, open Ghostex and remove the phone again.
+  If the app here no
   longer counts as you (its key is gone: a new Keychain, a reinstall) and no
   paired phone is left to approve it, reset who owns that computer in your own
   terminal there: stop Ghostex's server with `gxserver stop` (quitting the app

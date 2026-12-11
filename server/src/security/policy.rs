@@ -183,12 +183,16 @@ impl SecurityState {
             Some(Sha256::digest(secret.trim().as_bytes()).to_vec());
     }
 
+    /*
+    CDXC:Security 2026-12-11 FIX:
+    GitHub #1571: a phone paired before this computer's app enrolled its key, then its app was uninstalled. The remembered `ownerDevice` kept the first key shut although no phone was left, so the app's key waited for an Approve on a phone that was gone, and nobody could approve anything here again without the manual reset in Help. The first key now goes by what is here now: no owner key and no paired phone (`phones_paired`, the loaded device tokens). `ownerDevice` still stays remembered, so the token file alone keeps no door back; only the app with this start's one-time value gets in.
+    */
     /// Whether the token file may add an owner key without a card now (review round 2, R2-3
-    /// below): only while this computer has no owner key and no paired phone, and only with the
-    /// one-time value the app handed gxserver as it started it, which this spends.
-    pub fn take_first_key(&self, presented: Option<&str>) -> bool {
+    /// below): only while this computer has no owner key and no paired phone (`phones_paired`),
+    /// and only with the one-time value the app handed gxserver as it started it, which this spends.
+    pub fn take_first_key(&self, presented: Option<&str>, phones_paired: bool) -> bool {
         use sha2::{Digest, Sha256};
-        if self.has_owner_device() {
+        if phones_paired || !self.owner_keys.list().is_empty() {
             return false;
         }
         let Some(presented) = presented.map(str::trim).filter(|value| !value.is_empty()) else {

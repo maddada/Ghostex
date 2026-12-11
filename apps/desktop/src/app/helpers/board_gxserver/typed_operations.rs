@@ -69,6 +69,9 @@ pub(crate) fn gxserver_post_typed_operation_waiting_out_restart(
     {
         return gxserver_post_typed_operation_across_restart(path, &params, timeout, restart_wait);
     }
+    if let Some(body) = crate::app::owner_security::explain_remove_refusal(path, *status, body) {
+        return Ok((*status, body));
+    }
     answer
 }
 
@@ -272,6 +275,13 @@ fn gxserver_post_typed_operation_on_connection(
         None => read_gpui_gxserver_auth_token()?,
     };
     let owner_token = token.starts_with("gxo_").then(|| token.clone());
+    // Removing a phone without an owner session: this app proves it is this computer's own
+    // (`with_this_app_proof`, GitHub #1571).
+    let proved = owner_token
+        .is_none()
+        .then(|| crate::app::owner_security::with_this_app_proof(path, params))
+        .flatten();
+    let params = proved.as_ref().unwrap_or(params);
     // CDXC:ServerDaemon 2026-12-05 WHY: setting a time limit fails on a connection that is already gone (macOS can answer EINVAL once the other side closed it), most likely what happened on the MacBook on 2026-12-05 while gxserver was stuck after an update. It said "Could not configure gxserver read timeout.", was not tried again, and its word "timeout" put "Terminal took too long to open" on a chat although nothing had timed out. It is a dropped connection that never carried the request: it goes again, and reads as gxserver not answering.
     let not_sent = |error: std::io::Error| {
         GxserverPostFailure::NotSent(format!(

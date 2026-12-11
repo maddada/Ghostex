@@ -483,10 +483,18 @@ fn enroll_key(
     CDXC:Security 2026-11-16 DECISION:
     User (W524, "Owner only"): an owner key opens the owner session, which makes pairing codes and approves new devices, so once this computer has an owner device the token file (every program of the user, agents included) adds one only with an Approve on the app's owner session or a paired phone: one `addApproverKey` card, reused while it waits, that the desktop already waits on and repeats its call with (`owner_security::enroll_owner_key`). Before that (no owner key and no paired phone: the first key) it goes in at once only with the one-time value the app handed gxserver at start (review round 2, R2-3 in security/policy.rs). An owner session adding a key is the owner. Another computer's app reaching this one through its SSH tunnel (the same token file) asks the same way, once per computer, so it can approve this computer's devices from there (CDXC:Security 2026-11-16 at `is_door_call` in apps/desktop/src/app/owner_security/mod.rs).
     */
+    // The first key: no owner key and no paired phone here now, from the app with this start's
+    // value (CDXC:Security 2026-12-11 at `take_first_key`).
+    let took_first_key = owner
+        && matches!(caller, Principal::LocalAgent)
+        && security.take_first_key(
+            first_key_secret.as_deref(),
+            state.device_api_tokens.names_any_device(),
+        );
     if owner
         && matches!(caller, Principal::LocalAgent)
+        && !took_first_key
         && !security.has_owner_device()
-        && !security.take_first_key(first_key_secret.as_deref())
     {
         // No owner device yet, so nobody could approve a card: the first key comes only from the
         // app that started gxserver; until then the token file keeps the door.
@@ -496,7 +504,11 @@ fn enroll_key(
                 .to_string(),
         ));
     }
-    if owner && matches!(caller, Principal::LocalAgent) && security.has_owner_device() {
+    if owner
+        && matches!(caller, Principal::LocalAgent)
+        && !took_first_key
+        && security.has_owner_device()
+    {
         if !ask_owner {
             return Err(EnrollRefusal::Reply(
                 OWNER_APPROVAL_NEEDED,

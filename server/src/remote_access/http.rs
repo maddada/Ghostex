@@ -223,6 +223,13 @@ pub(crate) async fn handle_remote_access_http(
                 Ok(device_id) => device_id,
                 Err(error) => return error.into_response(endpoint_path, request_id),
             };
+            /*
+            CDXC:Security 2026-12-11 FIX:
+            GitHub #1571: a phone paired before this computer's app enrolled its owner key, and its app was then uninstalled. The app's key waited for an Approve on that phone, so the app had no owner session, removing the phone answered 403, and the computer stayed locked. The app proves it is this computer's own app with the one-time value it handed gxserver as it started it (`firstKeySecret`, the same proof as its first owner key, review round 2, R2-3 in security/policy.rs), sent only on this call; it never comes from the token file or a session token alone, so agents still can't remove a phone. Once no phone and no owner key are left, that app's key goes in as the first one (`take_first_key`).
+            */
+            let from_this_app = matches!(caller, Principal::LocalAgent)
+                && security
+                    .is_first_key_secret(params.get("firstKeySecret").and_then(Value::as_str));
             let removed = tokio::task::spawn_blocking(move || {
                 let db = open_gxserver_database(&paths)?;
                 let now = crate::security::now_ms();
@@ -259,7 +266,7 @@ pub(crate) async fn handle_remote_access_http(
                 CDXC:Security 2026-11-16 FIX:
                 Review M3 of the owner-only door: removing a paired phone needed nothing, so any agent's session token could remove every phone, and on a computer without the app's key nobody would be left to approve anything. Once this computer has an owner device, a paired phone (a row with its own token) is removed only by the door's keepers: the app's owner session or a paired phone. Denying a phone still waiting and removing a computer stay open to anyone here: they only close doors. Recovery when no owner device is left is in ai/security-tokens-and-approvals.md and Help.
                 */
-                if security.has_owner_device() && !security.keeps_door(&caller) {
+                if security.has_owner_device() && !security.keeps_door(&caller) && !from_this_app {
                     let is_phone = super::repository::RemotePairingRepository::new(&db)
                         .find_device(&device_id)?
                         .is_some_and(|device| device.api_token_hash.is_some());
