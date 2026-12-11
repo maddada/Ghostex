@@ -130,19 +130,18 @@ pub fn switch_draft_agent_with(
     }
     // `await composer('flush')` comes first: the draft outbox is on disk before the agent changes
     // under it. The call itself goes out when the flush answers (`switch_after_flush`), and the
-    // arm's `finally { chat.refresh() }` runs when the call answers (`switch_settled`); the
-    // closing publish waits for all three, as the TypeScript's does.
+    // arm's `finally { chat.refresh() }` runs when the call answers (`switch_settled`). Publish
+    // right away so the composer pill shows the newly picked agent/model without waiting on the
+    // flush + RPC + resync round trip.
     state.menus.draft_agent_switch = Some(crate::state::DraftAgentSwitch {
         agent_id: agent_id.to_string(),
         model,
         effort,
         request_id: None,
     });
-    let effects = vec![Effect::FlushStorage {
+    vec![Effect::FlushStorage {
         store: crate::composer::storage::DRAFTS_STORE.to_string(),
-    }];
-    state.core.publish_after(&effects);
-    effects
+    }]
 }
 
 /// The flush answered: the `switchDraftAgent` call goes out now.

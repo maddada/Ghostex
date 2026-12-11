@@ -1761,6 +1761,7 @@ impl NativeChatView {
         // remeasure keeps their heights as hints, so the frames after it read the same scroll
         // position either way.
         let drawn = Arc::clone(&self.snapshot);
+        let had_items = !self.items.is_empty();
         let mut changed = false;
         for output in outputs {
             match output {
@@ -1775,6 +1776,10 @@ impl NativeChatView {
                 }
             }
         }
+        let immediate = (!had_items && !self.items.is_empty())
+            || (!Arc::ptr_eq(&drawn, &self.snapshot)
+                && (drawn["optionLabels"] != self.snapshot["optionLabels"]
+                    || drawn["optionMenu"] != self.snapshot["optionMenu"]));
         if Arc::ptr_eq(&drawn, &self.snapshot) {
             drop(drawn);
         } else {
@@ -1782,8 +1787,20 @@ impl NativeChatView {
             drop_off_main_thread(drawn, cx);
         }
         if changed {
-            self.notify_if_shown(cx);
+            if immediate {
+                self.notify_if_shown_immediate(cx);
+            } else {
+                self.notify_if_shown(cx);
+            }
         }
+    }
+
+    fn notify_if_shown_immediate(&mut self, cx: &mut Context<Self>) {
+        if self.option_menu.is_none() && (self.pane_hidden || self.last_render.is_none()) {
+            return;
+        }
+        self.last_notified = Some(web_time::Instant::now());
+        cx.notify();
     }
 
     /// CDXC:SessionChat 2026-09-18 WHY:

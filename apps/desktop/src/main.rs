@@ -294,6 +294,11 @@ fn main() {
     // delay first paint, and only after the PATH normalization above so the
     // scan sees the user's standard tool directories.
     profiling::start();
+    #[cfg(target_os = "macos")]
+    spawn_startup_thread(
+        "ghostex-refresh-shell-path",
+        gpui_refresh_cached_login_shell_path,
+    );
     spawn_startup_thread(
         "ghostex-cli-wrappers",
         gpui_auto_install_ghostex_cli_wrappers,

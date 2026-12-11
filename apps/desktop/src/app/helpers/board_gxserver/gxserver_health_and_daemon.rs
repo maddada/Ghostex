@@ -744,17 +744,71 @@ pub(crate) fn gpui_normalized_user_tool_path(current_path: Option<&str>) -> Stri
     ghostex_paths::tool_path::normalized_user_tool_path(current_path, &home)
 }
 
-/// `gpui_normalized_user_tool_path` for the app's own startup PATH: it waits for the login
-/// shell at most `STARTUP_PROBE_WAIT`, then uses the fallbacks alone and lets the probe finish
-/// in the background for later callers (CDXC:OsIntegration 2026-10-31 in tool_path.rs).
+#[cfg(target_os = "macos")]
+fn login_shell_path_cache_file() -> PathBuf {
+    crate::shared_settings::ghostex_storage_paths()
+        .cache_dir
+        .join("login-shell-path.txt")
+}
+
+#[cfg(target_os = "macos")]
+fn read_cached_login_shell_path_entries() -> Option<Vec<String>> {
+    let raw = std::fs::read_to_string(login_shell_path_cache_file()).ok()?;
+    let entries: Vec<String> = raw
+        .lines()
+        .map(str::trim)
+        .filter(|entry| !entry.is_empty())
+        .map(ToString::to_string)
+        .collect();
+    (!entries.is_empty()).then_some(entries)
+}
+
+#[cfg(target_os = "macos")]
+fn write_cached_login_shell_path_entries(entries: &[String]) {
+    if entries.is_empty() {
+        return;
+    }
+    let path = login_shell_path_cache_file();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let partial = path.with_extension("partial");
+    if std::fs::write(&partial, entries.join("\n")).is_ok() {
+        let _ = std::fs::rename(&partial, &path);
+    }
+}
+
+/// Refreshes the cached macOS login-shell PATH entries off the main startup path so future
+/// launches inherit the user's shell PATH without blocking startup on `zsh -l`.
+#[cfg(target_os = "macos")]
+pub(crate) fn gpui_refresh_cached_login_shell_path() {
+    let home = ghostex_paths::user_home_dir();
+    if let Some(entries) = ghostex_paths::tool_path::login_shell_path_entries_within(
+        &home,
+        Duration::from_secs(4),
+    ) {
+        write_cached_login_shell_path_entries(&entries);
+    }
+}
+
+/// `gpui_normalized_user_tool_path` for the app's own startup PATH: reuses the cached login-shell
+/// entries when present (sub-millisecond startup, refreshed off the main thread in `main.rs`) and
+/// falls back to the bounded `STARTUP_PROBE_WAIT` probe only on a cold cache.
 #[cfg(target_os = "macos")]
 pub(crate) fn gpui_startup_user_tool_path(current_path: Option<&str>) -> String {
     let home = ghostex_paths::user_home_dir();
-    let login_shell_entries = ghostex_paths::tool_path::login_shell_path_entries_within(
-        &home,
-        ghostex_paths::tool_path::STARTUP_PROBE_WAIT,
-    )
-    .unwrap_or_default();
+    let login_shell_entries = match read_cached_login_shell_path_entries() {
+        Some(entries) => entries,
+        None => {
+            let entries = ghostex_paths::tool_path::login_shell_path_entries_within(
+                &home,
+                ghostex_paths::tool_path::STARTUP_PROBE_WAIT,
+            )
+            .unwrap_or_default();
+            write_cached_login_shell_path_entries(&entries);
+            entries
+        }
+    };
     ghostex_paths::tool_path::normalized_user_tool_path_with(
         login_shell_entries,
         current_path,

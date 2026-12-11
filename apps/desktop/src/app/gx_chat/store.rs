@@ -69,11 +69,10 @@ impl std::io::Write for Utf16Count {
 /// Whether what a retained chat holds passes `MAX_RETAINED_BYTES`, in the UTF-16 bytes the
 /// TypeScript store measured its snapshot in.
 ///
-/// CDXC:SessionChat 2026-10-23 WHY: only the document used to be measured, which carries no
-/// transcript rows, so the cap never tripped. The transcript is held several times over: the
-/// authoritative list, the composed list, the retained fold, each message's projection and the
-/// built rows. All of them are counted, except that a built row shares its message's cached model
-/// (2026-10-24, `ProjectedMessage` in gx-chat-core), so the cache's models are not counted twice.
+/// Measures one authoritative copy (`document` + `messages.composed` + `transcript_view.deferred`)
+/// instead of serializing 6 overlapping internal representations (`list`, `composed`, `snapshot`,
+/// `items`, `projected.source`, `projected.arrived`) on the chat worker thread, which previously
+/// spent 6x the CPU and evicted ~600-800 KB sessions immediately on detach.
 fn retained_past_limit(core: &ChatCore) -> bool {
     let state = core.state();
     let mut count = Utf16Count {
@@ -82,17 +81,8 @@ fn retained_past_limit(core: &ChatCore) -> bool {
     };
     let walked = (|| -> serde_json::Result<()> {
         serde_json::to_writer(&mut count, core.document())?;
-        serde_json::to_writer(&mut count, &state.messages.list)?;
         serde_json::to_writer(&mut count, &state.messages.composed)?;
-        serde_json::to_writer(&mut count, &state.messages.snapshot)?;
-        serde_json::to_writer(&mut count, &*state.transcript_view.items)?;
         serde_json::to_writer(&mut count, &state.transcript_view.deferred)?;
-        for projected in state.transcript_view.projected.values() {
-            serde_json::to_writer(&mut count, &projected.source)?;
-            if let Some(arrived) = &projected.arrived {
-                serde_json::to_writer(&mut count, arrived)?;
-            }
-        }
         Ok(())
     })();
     // A value that does not serialize at all says nothing about its size, as before.

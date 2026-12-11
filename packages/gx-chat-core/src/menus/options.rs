@@ -215,7 +215,10 @@ pub fn compute_native_chat_options(state: &ChatState, _context: &ChatContext) ->
         );
     let can_send_key = menus.can_send_key;
     let draft_agents = DraftAgent::list(state.session.available_agents.as_ref());
-    let draft_agent_id = state.session.session_agent_id.clone();
+    let pending_draft_switch = state.menus.draft_agent_switch.as_ref();
+    let draft_agent_id = pending_draft_switch
+        .map(|switch| switch.agent_id.clone())
+        .or_else(|| state.session.session_agent_id.clone());
     // `selectionError: modelSelection.selectionError` (`native-options.ts:112`), which is the
     // pending selection's own `errorMessage` once it has failed (`model-selection.ts:223`). It was
     // hardcoded to `None` here, so the option pill's model menu could never draw the "Not applied"
@@ -372,6 +375,25 @@ pub fn compute_native_chat_options(state: &ChatState, _context: &ChatContext) ->
             option_labels.model = Some(draft_agent.name.clone());
             option_labels.model_display = Some(draft_agent.name.clone());
             option_labels.agent_icon = draft_agent.icon.clone();
+        }
+    }
+    // Optimistically reflect an in-flight draft agent switch in the pill before the RPC settles;
+    // a refused switch clears `draft_agent_switch` and restores the server's values.
+    if let Some(switch) = pending_draft_switch {
+        if let Some(draft_agent) = draft_agent {
+            option_labels.agent_icon = draft_agent.icon.clone();
+            if let Some(model) = switch.model.as_deref().filter(|m| !m.trim().is_empty()) {
+                option_labels.model = Some(model.to_string());
+                option_labels.model_display = Some(
+                    crate::menus::catalog::truncate_agent_model_label(
+                        model,
+                        crate::menus::catalog::AGENT_MODEL_LABEL_MAX_CHARS,
+                    ),
+                );
+            } else {
+                option_labels.model = Some(draft_agent.name.clone());
+                option_labels.model_display = Some(draft_agent.name.clone());
+            }
         }
     }
     let session_options = SessionOptionsDocument {
