@@ -1110,6 +1110,7 @@ pub fn parse_status(word: &str) -> Option<(&'static str, &'static str)> {
         "next" | "up-next" | "upnext" => ("later", "next"),
         "held" | "held-for-release" => ("later", "held"),
         "backlog" | "ideas" | "idea" => ("later", "backlog"),
+        "reminder" | "reminders" | "remind" => ("later", "reminder"),
         "needs" | "needs-you" | "you" => ("needs", ""),
         "blocked" | "block" => ("blocked", ""),
         "waiting" | "wait" | "hold" | "on-hold" | "onhold" | "paused" => ("waiting", ""),
@@ -1849,6 +1850,9 @@ pub fn ready_items(work: &Value) -> Vec<Value> {
                 "held" => (5u8, "held".to_string()),
                 "backlog" => (5u8, "backlog".to_string()),
                 "parked" => (6u8, "parked".to_string()),
+                // CDXC:Coordinators 2026-12-12 DECISION (Q1104 `separate-reminders`):
+                // Intentional "remind me later" user ideas stay separate from ready backlog work.
+                "reminder" => continue,
                 other => (5u8, other.to_string()),
             }
         } else {
@@ -2630,6 +2634,12 @@ fn parked_reason(
     now: DateTime<Utc>,
 ) -> Option<String> {
     if item.for_thread || status != "later" {
+        return None;
+    }
+    // CDXC:Coordinators 2026-12-12 DECISION (Q1104 `separate-reminders`):
+    // User reminders ("remind me later" notes like W106) stay separate from the bug/engineering
+    // backlog and must not trigger the 3-day stale-Later nag.
+    if item.reason == "reminder" {
         return None;
     }
     let running = item
@@ -4020,7 +4030,7 @@ pub fn handle_work_request(
     }
     if op == "add" {
         let title = param_text(params, "title").ok_or_else(|| bad("An item needs a title."))?;
-        let title_warning = super::work_requests::check_title_smell(&title)?;
+        let mut title_warning = super::work_requests::check_title_smell(&title)?;
         let existing_items = list_work_items(db, key)?;
         let incoming_threads = param_threads(params);
         let explicit_status = param_text(params, "status").is_some();
@@ -4097,12 +4107,55 @@ pub fn handle_work_request(
             item.status = "moving".to_string();
         }
         apply_edit(&mut item, params, &now)?;
+        if params.get("reminder").and_then(Value::as_bool) == Some(true) {
+            item.status = "later".to_string();
+            item.reason = "reminder".to_string();
+        }
         attach_threads(&mut item, incoming_threads, &now);
+        let matching_later: Vec<Value> = if item.status != "later" || !item.threads.is_empty() {
+            super::later_hygiene::find_matching_open_later(
+                &existing_items,
+                &item.title,
+                &super::work_requests::normalized_links(&item),
+            )
+            .into_iter()
+            .map(|m| {
+                json!({
+                    "ref": m.reference(),
+                    "title": m.title,
+                    "reason": m.reason,
+                })
+            })
+            .collect()
+        } else {
+            Vec::new()
+        };
         write_work_item(db, key, &item)?;
         prune(db, key)?;
         let mut out = answer(&item, threads, db, key);
         if !earlier.is_empty() {
             out["earlierMatches"] = json!(earlier);
+        }
+        if !matching_later.is_empty() {
+            out["matchingLater"] = json!(matching_later);
+            let refs: Vec<String> = matching_later
+                .iter()
+                .filter_map(|m| {
+                    Some(format!(
+                        "{} ({})",
+                        m.get("ref")?.as_str()?,
+                        m.get("title")?.as_str()?
+                    ))
+                })
+                .collect();
+            let later_note = format!(
+                "Matching open Later item(s) exist: {}. Reuse or close them if this covers the same work.",
+                refs.join("; ")
+            );
+            title_warning = Some(match title_warning {
+                Some(existing_warn) => format!("{existing_warn} {later_note}"),
+                None => later_note,
+            });
         }
         if let Some(warning) = title_warning {
             out["warning"] = json!(warning);
@@ -4842,6 +4895,37 @@ pub fn handle_work_request(
             item.record("done", words, &now);
             super::coming_pages::settle_coming_pages_for_threads(db, key, &item.threads);
             write_work_item(db, key, &item)?;
+            // CDXC:Coordinators 2026-12-12 DECISION (Q1102 `smart-match-auto-close`, Q1104
+            // `retire-older-releases`):
+            // Auto-close matching open threadless Later twins and superseded older `Release <ver>`
+            // Later items when real work finishes, so finished items never rot in Later.
+            let auto_candidates =
+                super::later_hygiene::find_auto_close_candidates_on_done(&all_items, &item);
+            let mut auto_closed_rows = Vec::new();
+            for cand in auto_candidates {
+                if let Ok(Some(mut twin)) = read_item(db, key, cand.number) {
+                    if twin.dropped_at.is_some()
+                        || twin.finished_at.is_some()
+                        || twin.status == "finished"
+                    {
+                        continue;
+                    }
+                    twin.status = "finished".to_string();
+                    twin.finished_at = Some(now.clone());
+                    twin.user_seen_at = Some(now.clone());
+                    twin.landed = cand.landed.clone();
+                    twin.waits.clear();
+                    twin.now = cand.reason.clone();
+                    twin.record("auto-close", cand.reason.clone(), &now);
+                    if write_work_item(db, key, &twin).is_ok() {
+                        auto_closed_rows.push(json!({
+                            "ref": twin.reference(),
+                            "title": twin.title,
+                            "reason": cand.reason,
+                        }));
+                    }
+                }
+            }
             prune(db, key)?;
             let mut out = answer(&item, threads, db, key);
             if let Some(headline) = incoming_headline {
@@ -4849,6 +4933,9 @@ pub fn handle_work_request(
             }
             if let Some(note) = incoming_note {
                 out["doneNote"] = json!(note);
+            }
+            if !auto_closed_rows.is_empty() {
+                out["autoClosedLater"] = json!(auto_closed_rows);
             }
             return Ok((out, true));
         }
@@ -4891,13 +4978,49 @@ pub fn handle_work_request(
         }
         "edit" => {
             let explicit_status = param_text(params, "status").is_some();
+            let was_later = item.status == "later";
+            let snapshot_before = (
+                item.status.clone(),
+                item.reason.clone(),
+                item.title.clone(),
+                item.link.clone(),
+                item.links.clone(),
+                item.release.clone(),
+                item.now.clone(),
+                item.untested,
+                item.parent_number,
+                item.threads.clone(),
+                item.requests.len(),
+            );
+            let explicit_nonempty_note = params
+                .get("note")
+                .and_then(Value::as_str)
+                .is_some_and(|v| !v.trim().is_empty());
             if params.get("clearParent").and_then(Value::as_bool) == Some(true) {
                 item.parent_number = None;
             } else if let Some(raw_parent) = param_text(params, "parent") {
                 let all_items = list_work_items(db, key)?;
                 item.parent_number = Some(validate_parent_ref(&all_items, Some(item.number), &raw_parent)?);
             }
+            for raw_req in param_list(params, "unlinkRequest") {
+                if let Some(req_num) = super::work_requests::request_number_of(&raw_req) {
+                    let target_id = format!("R{req_num}");
+                    let before_len = item.requests.len();
+                    item.requests
+                        .retain(|r| !r.id.eq_ignore_ascii_case(&target_id));
+                    if item.requests.len() < before_len {
+                        item.record("edit", format!("Unlinked {target_id}"), &now);
+                    }
+                }
+            }
             apply_edit(&mut item, params, &now)?;
+            if params.get("reminder").and_then(Value::as_bool) == Some(true) {
+                if item.status != "later" || item.reason != "reminder" {
+                    item.status = "later".to_string();
+                    item.reason = "reminder".to_string();
+                    item.record("status", "Later (reminder)", &now);
+                }
+            }
             let threads_before = item.threads.len();
             attach_threads(&mut item, param_threads(params), &now);
             if item.threads.len() > threads_before && !explicit_status && item.status == "later" {
@@ -4923,6 +5046,31 @@ pub fn handle_work_request(
                         }
                     }
                 }
+            }
+            let snapshot_after = (
+                item.status.clone(),
+                item.reason.clone(),
+                item.title.clone(),
+                item.link.clone(),
+                item.links.clone(),
+                item.release.clone(),
+                item.now.clone(),
+                item.untested,
+                item.parent_number,
+                item.threads.clone(),
+                item.requests.len(),
+            );
+            let meaningfully_changed = snapshot_before != snapshot_after || explicit_nonempty_note;
+            // CDXC:Coordinators 2026-12-12 DECISION (Q1104 `close-snooze-loophole`):
+            // A no-op `item edit W<n> --status later` with no real change or explicit `--note`
+            // must NOT reset `updated_at` (which silently snoozed 16 stale Later items for 3 days).
+            if was_later && item.status == "later" && !meaningfully_changed && unmatched_detach.is_empty() {
+                let mut out = answer(&item, threads, db, key);
+                out["timerNotReset"] = json!(true);
+                out["warning"] = json!(format!(
+                    "{name} is already Later with no change; its {RECHECK_PARKED_DAYS}d stale timer was not reset. Pass --note \"<why still later>\" after rechecking, start a thread, or close/drop it."
+                ));
+                return Ok((out, false));
             }
             item.updated_at = now.clone();
             if !unmatched_detach.is_empty() {
@@ -5276,7 +5424,11 @@ fn apply_edit(
     if let Some(reason) = param_text(params, "reason") {
         item.reason = match parse_status(&reason) {
             Some(("later", reason)) if !reason.is_empty() => reason.to_string(),
-            _ => return Err(bad("A Later kind is next, held, parked or backlog.")),
+            _ => {
+                return Err(bad(
+                    "A Later kind is next, held, parked, backlog or reminder.",
+                ))
+            }
         };
     }
     if let Some(title) = param_text(params, "title") {

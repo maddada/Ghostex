@@ -1256,6 +1256,31 @@ pub fn transfer_items_with_options(
     tag_state: &mut TransferTagState,
     now: &str,
 ) -> Result<TransferOutcome, DomainStateError> {
+    transfer_items_with_exclusions(
+        db,
+        source_key,
+        dest_key,
+        refs,
+        all_open,
+        dry_run,
+        &HashSet::new(),
+        tag_state,
+        now,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn transfer_items_with_exclusions(
+    db: &Connection,
+    source_key: &SessionKey,
+    dest_key: &SessionKey,
+    refs: &[String],
+    all_open: bool,
+    dry_run: bool,
+    exclude_numbers: &HashSet<i64>,
+    tag_state: &mut TransferTagState,
+    now: &str,
+) -> Result<TransferOutcome, DomainStateError> {
     if source_key == dest_key {
         return Err(bad(
             "Source and destination coordinators are the same session.",
@@ -1270,7 +1295,7 @@ pub fn transfer_items_with_options(
         source_items
             .iter()
             .filter(|item| {
-                if item.dropped_at.is_some() {
+                if item.dropped_at.is_some() || exclude_numbers.contains(&item.number) {
                     return false;
                 }
                 let has_open_ask = item.asks.iter().any(|ask| ask.is_open());
@@ -1317,14 +1342,24 @@ pub fn transfer_items_with_options(
         .into_iter()
         .map(|req| (req.number, req))
         .collect();
-    let mut next_req_num: i64 = db
+    let max_table_req: i64 = db
         .query_row(
-            "SELECT COALESCE(MAX(requestNumber), 0) + 1 FROM coordinator_user_requests \
+            "SELECT COALESCE(MAX(requestNumber), 0) FROM coordinator_user_requests \
              WHERE coordinatorProjectId = ?1 AND coordinatorSessionId = ?2",
             params![dest_key.0, dest_key.1],
             |row| row.get(0),
         )
         .map_err(sql_error)?;
+    // CDXC:Coordinators 2026-12-12 DECISION (Q1104 `import-hygiene-and-r-remap`):
+    // Reserve past BOTH `coordinator_user_requests` and any `R<n>` already referenced on
+    // destination work items so transferred requests never collide with destination R# numbers.
+    let max_item_req: i64 = list_work_items(db, dest_key)?
+        .iter()
+        .flat_map(|it| it.requests.iter())
+        .filter_map(|r| request_number_of(&r.id))
+        .max()
+        .unwrap_or(0);
+    let mut next_req_num: i64 = max_table_req.max(max_item_req) + 1;
     let mut next_num = next_item_number(db, dest_key)?;
     let mut num_map: HashMap<i64, i64> = HashMap::new();
     for item in &selected {
@@ -1361,14 +1396,29 @@ pub fn transfer_items_with_options(
             .filter(|&parent_new| parent_new != new_num);
 
         // Copy & remap linked user request ids (`R<old>` -> `R<new>`) so destination's own `R<n>`
-        // requests are never falsely marked as linked.
-        for linked_req in &mut dest.requests {
+        // requests are never falsely marked as linked, and drop orphaned cross-wired links whose
+        // source request does not exist and shares zero topical tokens with the item.
+        let item_tokens =
+            super::later_hygiene::content_tokens(&format!("{} {}", dest.title, dest.now));
+        let mut kept_requests = Vec::with_capacity(dest.requests.len());
+        for mut linked_req in dest.requests {
             if let Some(old_r) = request_number_of(&linked_req.id) {
+                let source_req = source_requests.get(&old_r);
+                if source_req.is_none()
+                    && !linked_req.text.trim().is_empty()
+                    && !item_tokens.is_empty()
+                {
+                    let req_tokens = super::later_hygiene::content_tokens(&linked_req.text);
+                    if !req_tokens.is_empty()
+                        && item_tokens.intersection(&req_tokens).next().is_none()
+                    {
+                        continue;
+                    }
+                }
                 let new_r = *request_map.entry(old_r).or_insert_with(|| {
                     let assigned = next_req_num;
                     next_req_num += 1;
-                    let (text, created_at) = source_requests
-                        .get(&old_r)
+                    let (text, created_at) = source_req
                         .map(|r| (r.text.clone(), r.created_at.clone()))
                         .unwrap_or_else(|| (linked_req.text.clone(), now.to_string()));
                     new_requests.push((assigned, text, created_at));
@@ -1376,7 +1426,9 @@ pub fn transfer_items_with_options(
                 });
                 linked_req.id = format!("R{new_r}");
             }
+            kept_requests.push(linked_req);
         }
+        dest.requests = kept_requests;
 
         // Apply Q-tag preservation / collision remap to open asks.
         let mut ask_rows = Vec::new();

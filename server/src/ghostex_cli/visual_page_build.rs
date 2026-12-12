@@ -85,7 +85,7 @@ const STATUS_EXAMPLE_SPEC: &str = r#"{
   "title": "Work items fixes are on main",
   "area": "Work items",
   "summary": "All four fixes are merged.",
-  "chips": ["Merged", "4 PRs", "Nothing needs you"],
+  "chips": ["Merged", "4 PRs", "Ready to check"],
   "bullets": [
     "A crashed thread frees its work item right away ([#1315](https://github.com/maddada/Ghostex/pull/1315))",
     "Coordinators get a \"what can move now\" list ([#1317](https://github.com/maddada/Ghostex/pull/1317))",

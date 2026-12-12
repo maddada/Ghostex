@@ -405,7 +405,7 @@ Inbox, and they read it in a few seconds. Build it from a status spec
 - `title`: the outcome, such as "Work items fixes are on main", never the
   first sentence of your reply.
 - `summary`: one line under it.
-- `chips`: two to four states, such as "Merged", "4 PRs", "Nothing needs you".
+- `chips`: two to four states, such as "Merged", "4 PRs", "Ready to check".
 - `bullets`: two to four short points, in the product's words. A PR or issue
   is a Markdown link (`[#1315](https://…)`); no inline code.
 - `left`: what is left, only when something is.

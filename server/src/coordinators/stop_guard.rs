@@ -510,6 +510,44 @@ pub(crate) fn maybe_auto_convert_long_reply(state: &AppState, project_id: &str, 
         return;
     }
 
+    // CDXC:Coordinators 2026-12-12 DECISION (Q1105-Q1107 `block-fallback-midstep`):
+    // User: "whenever he asks for something and it has a bunch of steps, the middle steps are also
+    // sending messages to him, which shouldn't appear in the inbox. We should only show a message in
+    // the inbox when the whole task is done." Never auto-wrap a long reply into an Inbox
+    // Finished/Seen status page when the reply signals remaining work or the thread's attached
+    // work item / multi-step group is still open.
+    if super::report_page::reply_still_working(&reply)
+        || super::report_page::reply_signals_remaining_work(&reply)
+    {
+        if role == StopRole::Thread {
+            if let Ok(Some(thread)) = read_thread(&db, project_id, session_id) {
+                let coord_key = (thread.coordinator_project_id, thread.coordinator_session_id);
+                let worker = (project_id.to_string(), session_id.to_string());
+                let _ = super::progress_row::note_thread_progress(&db, &coord_key, &worker, &reply);
+            }
+        }
+        record_converted_identity(&db, project_id, session_id, &identity);
+        return;
+    }
+    if role == StopRole::Thread {
+        if let Ok(Some(thread)) = read_thread(&db, project_id, session_id) {
+            let coord_key = (thread.coordinator_project_id, thread.coordinator_session_id);
+            if let Ok(all_items) = super::work::list_work_items(&db, &coord_key) {
+                if super::completion_gate::thread_midstep_hold_reason(
+                    &all_items, project_id, session_id,
+                )
+                .is_some()
+                {
+                    let worker = (project_id.to_string(), session_id.to_string());
+                    let _ =
+                        super::progress_row::note_thread_progress(&db, &coord_key, &worker, &reply);
+                    record_converted_identity(&db, project_id, session_id, &identity);
+                    return;
+                }
+            }
+        }
+    }
+
     let session_title = session
         .get("title")
         .and_then(Value::as_str)

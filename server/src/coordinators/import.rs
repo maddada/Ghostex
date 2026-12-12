@@ -43,7 +43,7 @@ use super::v2_rollout::is_coordinator_v2;
 use super::work::{
     list_work_items, next_item_number, write_work_item, WorkEvent, WorkItem, WorkThread,
 };
-use super::work_requests::{transfer_items_with_options, TransferTagState};
+use super::work_requests::{list_archived_items, transfer_items_with_exclusions, TransferTagState};
 use crate::domain::{DomainRepository, DomainStateError};
 use crate::ids::create_global_session_ref;
 use crate::presentation::{effective_lifecycle_state, project_session_title};
@@ -153,26 +153,61 @@ pub(crate) fn run_coordinator_import(
     let mut tag_state = build_dest_tag_state(root_dir, db, dest_key)?;
 
     // Track normalized existing open work-item titles on destination so suggestions and reminder
-    // notes stay idempotent across repeated runs.
-    let mut existing_open_titles: HashSet<String> = list_work_items(db, dest_key)?
-        .into_iter()
+    // notes stay idempotent across repeated runs, and filter out source Later items already
+    // shipped on destination or superseded by a newer release (Q1104 `import-hygiene-and-r-remap`).
+    let dest_all_items = list_work_items(db, dest_key)?;
+    let dest_archived = list_archived_items(db, dest_key)?;
+    let source_all_items = list_work_items(db, source_key)?;
+    let mut existing_open_titles: HashSet<String> = dest_all_items
+        .iter()
         .filter(|it| it.dropped_at.is_none() && it.finished_at.is_none() && it.status != "finished")
         .map(|it| normalize_title(&it.title))
         .collect();
+    let mut skip_shipped_later_nums: HashSet<i64> = HashSet::new();
+    let mut skipped_shipped_later: Vec<Value> = Vec::new();
+    for cand in &source_all_items {
+        if cand.dropped_at.is_some() || cand.finished_at.is_some() || cand.for_thread {
+            continue;
+        }
+        if let Some(reason) = super::later_hygiene::already_shipped_reason_for_import(
+            cand,
+            &dest_all_items,
+            &dest_archived,
+            &source_all_items,
+        ) {
+            skip_shipped_later_nums.insert(cand.number);
+            skipped_shipped_later.push(json!({
+                "from": cand.reference(),
+                "title": cand.title,
+                "reason": reason,
+            }));
+            if !options.dry_run {
+                let mut closed = cand.clone();
+                closed.status = "finished".to_string();
+                closed.finished_at = Some(now.clone());
+                closed.user_seen_at = Some(now.clone());
+                closed.waits.clear();
+                closed.now = reason.clone();
+                closed.record("auto-close", format!("Skipped on import: {reason}"), &now);
+                let _ = write_work_item(db, source_key, &closed);
+            }
+        }
+    }
 
     // 1. Move open coming Live pages FIRST so dropping source work items cannot cause
     //    `prune_finished_coming_pages` to discard pending pages.
     let moved_coming_pages = transfer_open_coming_pages(db, source_key, dest_key, options.dry_run)?;
 
     // 2. Transfer open work items (including finished items that still hold open asks, plus any
-    //    `for_thread` pins holding open asks) via the shared `transfer_items_with_options`.
-    let transfer_outcome = transfer_items_with_options(
+    //    `for_thread` pins holding open asks) via the shared `transfer_items_with_exclusions`.
+    let transfer_outcome = transfer_items_with_exclusions(
         db,
         source_key,
         dest_key,
         &[],
         true,
         options.dry_run,
+        &skip_shipped_later_nums,
         &mut tag_state,
         &now,
     )?;
@@ -850,7 +885,14 @@ pub(crate) fn run_coordinator_import(
                 number: num,
                 title: plan.title.clone(),
                 status: "later".to_string(),
-                reason: "backlog".to_string(),
+                // CDXC:Coordinators 2026-12-12 DECISION (Q1104 `separate-reminders`):
+                // Reminder-type memories import with `reason = "reminder"` so they never trigger
+                // the 3-day bug-backlog nag.
+                reason: if plan.source_kind == "reminder" {
+                    "reminder".to_string()
+                } else {
+                    "backlog".to_string()
+                },
                 now: plan.detail.clone(),
                 history: vec![WorkEvent {
                     at: now.clone(),
@@ -960,6 +1002,7 @@ pub(crate) fn run_coordinator_import(
         "statuses": moved_statuses.len(),
         "requestsCopied": transfer_outcome.request_map.len(),
         "unlinkedRequestsSkipped": skipped_unlinked_requests,
+        "skippedShippedLater": skipped_shipped_later.len(),
         "skippedSleepingThreads": skipped_sleeping_threads.len(),
         "leftResolvedOrClosedThreads": left_resolved_or_closed_count,
         "totalMoved": total_moved,
@@ -1084,6 +1127,7 @@ pub(crate) fn run_coordinator_import(
         "reminders": moved_reminders,
         "statuses": moved_statuses,
         "skippedSleepingThreads": skipped_sleeping_threads,
+        "skippedAlreadyShippedLater": skipped_shipped_later,
         "skippedPolicy": skipped_policy,
         "tagRemaps": tag_state.remap,
         "summaryPage": summary_page,

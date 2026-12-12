@@ -15,6 +15,90 @@ pub(super) fn reply_still_working(reply: &str) -> bool {
     parse_handover(reply).has_any(&["in progress", "kicked off"])
 }
 
+/// Whether `reply` indicates a mid-step update with work still remaining (either an `In progress` /
+/// `Kicked off` handover section, a "What's left" / "Next steps" / "Remaining" section, or an
+/// explicit incomplete progress ratio such as "Round 2 of 3" or "Step 1 of 4").
+///
+/// CDXC:Coordinators 2026-12-12 DECISION (Q1107 `block-fallback-midstep`):
+/// User: "whenever he asks for something and it has a bunch of steps, the middle steps are also
+/// sending messages to him, which shouldn't appear in the inbox. We should only show a message in
+/// the inbox when the whole task is done." Never auto-wrap a long reply into an Inbox
+/// Finished/Seen status page while work is still left.
+pub(super) fn reply_signals_remaining_work(reply: &str) -> bool {
+    let parsed = parse_handover(reply);
+    if parsed.has_any(&["in progress", "kicked off", "parked"]) {
+        return true;
+    }
+    if parsed.headings.iter().any(|heading| {
+        let lower = heading.to_ascii_lowercase();
+        lower.contains("what's left")
+            || lower.contains("whats left")
+            || lower.contains("still left")
+            || lower.contains("remaining")
+            || lower.starts_with("next step")
+            || lower.starts_with("up next")
+            || lower == "next"
+            || lower == "to do"
+            || lower == "todo"
+    }) {
+        return true;
+    }
+    for line in prose_lines(reply) {
+        let lower = clean_line(line).to_ascii_lowercase();
+        if lower.starts_with("what's left")
+            || lower.starts_with("whats left")
+            || lower.starts_with("still left")
+            || lower.starts_with("next step")
+            || lower.starts_with("up next")
+            || lower.starts_with("remaining work")
+            || lower.starts_with("remaining steps")
+        {
+            return true;
+        }
+        if has_incomplete_step_ratio(&lower) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Detects incomplete progress cues such as "step 1 of 3", "round 2 of 4", "part 1/3", or
+/// "phase 2 of 5" (only when `current < total`, so final "step 3 of 3" does not block).
+fn has_incomplete_step_ratio(lower: &str) -> bool {
+    let words: Vec<&str> = lower.split_whitespace().collect();
+    for i in 0..words.len() {
+        if !matches!(words[i], "step" | "round" | "part" | "phase") {
+            continue;
+        }
+        let Some(next) = words.get(i + 1) else {
+            continue;
+        };
+        let cleaned_next = next.trim_matches(|c: char| !c.is_ascii_digit() && c != '/');
+        if let Some((a, b)) = cleaned_next.split_once('/') {
+            if let (Ok(curr), Ok(total)) = (a.parse::<u32>(), b.parse::<u32>()) {
+                if curr >= 1 && curr < total {
+                    return true;
+                }
+            }
+            continue;
+        }
+        if let Ok(curr) = cleaned_next.parse::<u32>() {
+            if words.get(i + 2).copied() == Some("of") {
+                if let Some(total_raw) = words.get(i + 3) {
+                    let digits: String =
+                        total_raw.chars().take_while(char::is_ascii_digit).collect();
+                    if let Ok(total) = digits.parse::<u32>() {
+                        if curr >= 1 && curr < total {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
 /// The one line a progress update puts on its item's In progress row: the reply's opening
 /// paragraph, cut as a page's lede is.
 pub(super) fn progress_line(reply: &str) -> Option<String> {
@@ -76,10 +160,12 @@ pub(super) fn fallback_status_page(
         1 => chips.push("1 PR".to_string()),
         count => chips.push(format!("{count} PRs")),
     }
+    // CDXC:SessionChat 2026-12-12 DECISION (Q1107 `drop-nothing-needs-you-pill`):
+    // Final Finished pages are for the user's review and comments (with a Seen / Reply footer),
+    // so emitting a contradictory "Nothing needs you" pill is removed. Supersedes the "Nothing
+    // needs you" chip of the 2026-12-06 Q686 decision above.
     if parsed.has_any(&["needs you", "open questions"]) {
         chips.push("Needs you".to_string());
-    } else if !asks_a_question(reply) {
-        chips.push("Nothing needs you".to_string());
     }
 
     let page = StatusPage {
@@ -453,14 +539,19 @@ fn plain_enough(text: &str) -> bool {
     })
 }
 
-/// Untested, Read this and Blocked items, each named by its bold label when it has one, at most
-/// `LEFT_MAX`, in plain words.
+/// Untested, Read this and Blocked items, kept as readable sentences (never collapsed to bare
+/// 1-2 word bold label stubs like "Read this: Grouping"), at most `LEFT_MAX`, in plain words.
+///
+/// CDXC:SessionChat 2026-12-12 DECISION (Q1107 `drop-nothing-needs-you-pill`):
+/// Previously forced `bold_label(item)` unconditionally, turning bullets into confusing 2-word
+/// stubs ("Read this: Other layouts", "Read this: Grouping"). Now preserves the readable sentence
+/// and drops bare label-only stubs.
 fn whats_left(parsed: &Handover) -> Vec<String> {
     let items = parsed.items(&["untested", "read this", "caveats", "blocked"]);
     items
         .iter()
         .filter_map(|(label, item)| {
-            let text = plain_point(&bold_label(item).unwrap_or_else(|| item.to_string()))?;
+            let text = whats_left_point(item)?;
             let kind = match *label {
                 "untested" => "Not tested",
                 "blocked" => "Blocked",
@@ -470,6 +561,42 @@ fn whats_left(parsed: &Handover) -> Vec<String> {
         })
         .take(LEFT_MAX)
         .collect()
+}
+
+/// Plain readable sentence for one "What's left" item: prefers the full bullet or its first
+/// sentence, and drops bare 1-2 word bold label stubs that lack any explanation.
+fn whats_left_point(item: &str) -> Option<String> {
+    let trimmed = item.trim().trim_end_matches(':').trim_end();
+    let label = bold_label(trimmed);
+    let cleaned = plain_words(&without_code_spans(trimmed));
+    let cleaned = cleaned.trim().trim_end_matches(':').trim_end().to_string();
+    if cleaned.is_empty() {
+        return None;
+    }
+    let candidate = if cleaned.chars().count() <= POINT_MAX_CHARS {
+        cleaned
+    } else {
+        let sentence = first_sentence(&cleaned);
+        if sentence.chars().count() <= POINT_MAX_CHARS {
+            sentence.to_string()
+        } else {
+            cut_at_word(sentence, POINT_MAX_CHARS)
+        }
+    };
+    let candidate = candidate
+        .trim()
+        .trim_end_matches(':')
+        .trim_end()
+        .to_string();
+    // Never emit a bare bold label with no explanation ("Grouping", "Other layouts").
+    if let Some(ref lbl) = label {
+        if clean_line(&candidate).eq_ignore_ascii_case(&clean_line(lbl))
+            || candidate.split_whitespace().count() < 3
+        {
+            return None;
+        }
+    }
+    (!candidate.is_empty() && plain_enough(&candidate)).then_some(candidate)
 }
 
 /// `Label` from an item that starts with `**Label:**` (or `**Label**:`).
@@ -574,13 +701,6 @@ fn heading_text(line: &str) -> Option<String> {
     }
     let text = clean_line(line.trim_start_matches('#'));
     (!text.is_empty() && text.chars().count() <= TITLE_MAX_CHARS).then_some(text)
-}
-
-/// Whether a prose line (outside code) ends in a question mark.
-fn asks_a_question(reply: &str) -> bool {
-    prose_lines(reply)
-        .into_iter()
-        .any(|line| line.trim().trim_end_matches(['*', '_']).ends_with('?'))
 }
 
 /// Distinct GitHub pull request links in the reply.
