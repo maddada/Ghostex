@@ -22,9 +22,10 @@
 //! on: picking Advanced in Settings > Experience (picking Chill or Regular turns it off), saved as
 //! `experienceLevel`. People who already changed a flag: "that page's Power User Flags section
 //! still shows". Coordinators: "let's not add coordinator tab please keep all coordinator stuff in
-//! the coordinator page", so no coordinator row moved off that page; since 2026-12-10 (GitHub
-//! #1534, W286) the Coordinators page has flags of its own, its per-project checks. Phone: desktop
-//! first, no phone change.
+//! the coordinator page", so no coordinator row moved off that page; since 2026-12-12 (Q1111),
+//! per-project coordinator guards moved into the Customize coordinator modal on Settings >
+//! Coordinators instead of a separate Power User Flags section. Phone: desktop first, with JS-only
+//! parity in Coordinators settings.
 //! This supersedes the Advanced fold of CDXC:Settings 2026-10-29 (data/sections.rs).
 //! SEE-ALSO: apps/desktop/src/app/window/settings_modal/search.rs (`RowTier`), store.rs
 //! (`power_user_flags_shown`), tabs/general/experience/page.rs (saving the level).
@@ -326,16 +327,6 @@ pub const PAGES: &[PageFlags] = &[
             "chiefConfirmNewChat",
             "gbotsChiefAddsOnItsOwn",
             "claudePromptSuggestions",
-        ],
-    },
-    PageFlags {
-        page: "coordinators",
-        keys: &[
-            "coordinatorChecksByProject",
-            "coordinatorReplyLengthCheck",
-            "coordinatorReplyMaxLines",
-            "coordinatorReplyMaxChars",
-            "coordinatorReminders",
         ],
     },
     PageFlags {

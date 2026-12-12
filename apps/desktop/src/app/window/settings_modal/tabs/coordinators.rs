@@ -10,26 +10,25 @@
 use super::super::catalog::{SettingOption, module, settings_catalog};
 use super::super::fields::notice::{is_service_unreachable, service_unreachable_state};
 use super::super::fields::{
-    ButtonVariant, FieldStates, RowSpec, SettingsPage, push_power_user_flags, reset_key,
-    segmented_field, select_field, setting_row, settings_button, settings_section, static_note,
-    switch_control, toggle_field,
+    ButtonVariant, FieldStates, RowSpec, SettingsPage, reset_key, segmented_field, select_field,
+    setting_row, settings_button, settings_section, static_note, switch_control, toggle_field,
 };
 use super::super::model::SettingsTabId;
 use super::super::page::{PageBlock, settings_page};
 use super::super::palette::SettingsPalette;
 use super::super::rail::{rail_pages, render_no_matches};
 use super::super::store::{SettingsStore, store_gxserver_rpc};
-use super::orchestrator_playbook::{
-    HasOrchestratorPlaybook, OrchestratorPlaybookState, open_playbook_sheet, open_playbook_view,
-    playbook_control, playbook_overrides, preview_arm_switch, preview_opens_editor,
-    render_playbook_sheet, render_playbook_view_sheet,
+use super::HoldsUnsavedInput;
+use super::customize_coordinator_modal::{
+    CoordinatorModeKind, CustomizeCoordinatorState, HasCustomizeCoordinator,
+    customize_coordinator_control, ensure_summary_loaded, open_customize_sheet, preview_arm_switch,
+    preview_opens_customize, render_customize_sheet,
 };
 use gpui::{
     AnyView, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render,
     SharedString, Styled as _, Task, Window, div, px,
 };
 
-mod project_checks;
 mod work_picker;
 use gpui_component::h_flex;
 use serde_json::{Value, json};
@@ -63,7 +62,7 @@ pub(crate) fn coordinators_tab_view(
 pub(crate) struct CoordinatorsTab {
     store: Entity<SettingsStore>,
     fields: FieldStates,
-    orchestrator_playbook: OrchestratorPlaybookState,
+    customize: CustomizeCoordinatorState,
     /// The Thread models rows' pickers (coordinators/work_picker.rs).
     work_pickers: work_picker::WorkPickers,
     /// The last `/api/readCoordinatorSettings` answer.
@@ -72,8 +71,6 @@ pub(crate) struct CoordinatorsTab {
     /// Changes not yet saved; a read that lands meanwhile keeps the page as it is.
     saving: usize,
     was_active: bool,
-    /// The project the Checks per project rows change (coordinators/project_checks.rs).
-    checks_project: String,
     _refresh: Option<Task<()>>,
 }
 
@@ -87,9 +84,15 @@ impl SettingsPage for CoordinatorsTab {
     }
 }
 
-impl HasOrchestratorPlaybook for CoordinatorsTab {
-    fn orchestrator_playbook(&mut self) -> &mut OrchestratorPlaybookState {
-        &mut self.orchestrator_playbook
+impl HasCustomizeCoordinator for CoordinatorsTab {
+    fn customize_coordinator(&mut self) -> &mut CustomizeCoordinatorState {
+        &mut self.customize
+    }
+}
+
+impl HoldsUnsavedInput for CoordinatorsTab {
+    fn holds_unsaved_input(&self, _cx: &App) -> bool {
+        self.customize.is_open()
     }
 }
 
@@ -134,33 +137,42 @@ impl CoordinatorsTab {
         Self {
             store,
             fields: FieldStates::default(),
-            orchestrator_playbook: Default::default(),
+            customize: Default::default(),
             work_pickers,
             view: None,
             error: None,
             saving: 0,
             was_active: true,
-            checks_project: String::new(),
             _refresh: Some(refresh),
         }
     }
 
-    /// The preview binary's `orchestrator-playbook…-edit` and `…-armed` states open the overrides
-    /// editor, `…-view` the read-only playbook.
+    /// The preview binary's `orchestrator-playbook…` states open the Customize Coordinator modal
+    /// (in Ghostex, Custom, Guards, or Preview view).
     fn open_preview_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(state) = self.store.read(cx).request().preview_state.clone() else {
             return;
         };
-        if !state.starts_with("orchestrator-playbook") {
+        if !preview_opens_customize(&state) {
             return;
         }
-        if preview_opens_editor(&state) {
-            open_playbook_sheet(self, window, cx);
-            if state.ends_with("-armed") {
-                preview_arm_switch(self);
-            }
-        } else if state.ends_with("-view") {
-            open_playbook_view(self, window, cx);
+        let initial_mode = if state.ends_with("-custom") {
+            Some(CoordinatorModeKind::Custom)
+        } else {
+            None
+        };
+        let open_preview_tab = state.ends_with("-view");
+        let open_guards_tab = state.ends_with("-guards");
+        open_customize_sheet(
+            self,
+            initial_mode,
+            open_preview_tab,
+            open_guards_tab,
+            window,
+            cx,
+        );
+        if state.ends_with("-armed") {
+            preview_arm_switch(self);
         }
     }
 
@@ -497,20 +509,20 @@ impl CoordinatorsTab {
             ));
         }
         if visible("orchestratorPlaybook") {
-            let known = playbook_overrides(self, cx);
+            let summary = ensure_summary_loaded(self, cx);
             let rpc_available = self.rpc_available(cx);
-            let control = playbook_control(
+            let control = customize_coordinator_control(
                 p,
                 "orchestrator-playbook",
-                known.as_ref(),
+                summary.as_deref(),
                 rpc_available,
                 cx,
             );
             rows.push(setting_row(
                 p,
                 "orchestratorPlaybook",
-                RowSpec::new("Coordinator playbook").description(
-                    "How your coordinators work: Ghostex's playbook, then your overrides, which they follow over it.",
+                RowSpec::new("Customize coordinator").description(
+                    "Switch between Ghostex Coordinator v2 and a Custom Coordinator, edit playbook sections, worker rules and guards per project, or edit as markdown files.",
                 ),
                 None,
                 control,
@@ -671,23 +683,10 @@ impl Render for CoordinatorsTab {
         if shown("playbook") {
             blocks.extend(self.playbook_section(&p, cx));
         }
-        if shown("projectChecks") {
-            let flag_blocks: Vec<PageBlock> = self
-                .project_checks_section(&p, window, cx)
-                .into_iter()
-                .collect();
-            if search.tab.is_searching {
-                blocks.extend(flag_blocks);
-            } else {
-                push_power_user_flags(&self.store, &p, tab, &mut blocks, flag_blocks, cx);
-            }
-        }
-        let instructions = render_playbook_sheet(self, &p, window, cx);
-        let playbook_view = render_playbook_view_sheet(self, &p, window, cx);
+        let customize_sheet = render_customize_sheet(self, &p, window, cx);
         div()
             .size_full()
             .child(settings_page(&self.store, tab, &p, blocks, cx))
-            .children(instructions)
-            .children(playbook_view)
+            .children(customize_sheet)
     }
 }

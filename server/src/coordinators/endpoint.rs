@@ -1436,6 +1436,13 @@ pub fn coordinator_view(
     threads.sort_by_key(|thread| order(thread["state"].as_str().unwrap_or_default()));
     let playbook_notice =
         super::playbook::playbook_status_notice(db, repository, &coordinator.key())?;
+    let paths = crate::paths::get_gxserver_paths(None);
+    let custom = super::customize::resolve_customization(
+        db,
+        repository,
+        &paths,
+        Some(&coordinator.project_id),
+    );
     Ok(json!({
         "coordinator": {
             "globalRef": create_global_session_ref(repository.server_id.as_str(), &coordinator.project_id, &coordinator.session_id),
@@ -1448,6 +1455,12 @@ pub fn coordinator_view(
             "memory": coordinator.memory_value(),
             "createdAt": coordinator.created_at,
             "version": super::v2_rollout::coordinator_release(db, &coordinator.key()).to_string(),
+            "customization": {
+                "mode": custom.mode.as_str(),
+                "workerRules": custom.worker_rules,
+                "workItems": custom.work_items,
+                "inboxAndPages": custom.inbox_and_pages,
+            },
         },
         "threads": threads,
         "playbookNotice": playbook_notice,

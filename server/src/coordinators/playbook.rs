@@ -454,6 +454,15 @@ fn section_overrides_summary(map: &Map<String, Value>) -> Value {
     Value::Object(out)
 }
 
+/// Summary of stored playbook overrides for `customize::summary_badge` and `customize_view`.
+pub struct PlaybooksSnapshot {
+    pub global_section_overrides: usize,
+    pub has_global_extra_rules: bool,
+    pub global_extra_rules_text: String,
+    pub project_section_override_projects: usize,
+    pub project_section_override_ids: Vec<String>,
+}
+
 /// The stored copies: the all-projects one and each project's, plus global/project section
 /// overrides and legacy appended overrides.
 struct Playbooks {
@@ -570,6 +579,30 @@ impl Playbooks {
         let text = text.trim();
         self.overrides = (!text.is_empty())
             .then(|| json!({ "text": text, "updatedAt": Utc::now().to_rfc3339() }));
+    }
+
+    fn snapshot(&self) -> PlaybooksSnapshot {
+        let project_ids: Vec<String> = self
+            .project_section_overrides
+            .iter()
+            .filter(|(_, v)| {
+                v.as_object()
+                    .is_some_and(|m| m.values().any(|e| SectionOverride::from_value(e).is_some()))
+            })
+            .map(|(k, _)| k.clone())
+            .collect();
+        let global_extra_rules_text = self.overrides_text();
+        PlaybooksSnapshot {
+            global_section_overrides: self
+                .section_overrides
+                .values()
+                .filter(|v| SectionOverride::from_value(v).is_some())
+                .count(),
+            has_global_extra_rules: !global_extra_rules_text.is_empty(),
+            global_extra_rules_text,
+            project_section_override_projects: project_ids.len(),
+            project_section_override_ids: project_ids,
+        }
     }
 
     fn project(&self, project_id: &str) -> Option<EditedPlaybook> {
@@ -1138,6 +1171,16 @@ fn playbook_view(
     }
     view["effectiveText"] = json!(effective_text);
     view["oldCopies"] = Value::Array(old_copies(&playbooks, repository));
+    let paths = crate::paths::get_gxserver_paths(None);
+    let ghostex_guide = coordinator_guide_for_version(
+        &effective_text,
+        &playbooks.overrides_text(),
+        &paths,
+        super::v2_rollout::CoordinatorVersion::V2,
+    );
+    let snap = playbooks.snapshot();
+    view["customize"] =
+        super::customize::customize_view(db, repository, &paths, project_id, &ghostex_guide, &snap);
     Ok(view)
 }
 
@@ -1434,7 +1477,15 @@ fn set_playbook(
             )));
         }
         playbooks.set_overrides(text);
-        return playbooks.write(db);
+        let written = playbooks.write(db);
+        if written.is_ok() {
+            if let Ok(mut store) = super::customize::CustomizationStore::read(db) {
+                let trimmed = text.trim();
+                store.all_projects.extra_rules = (!trimmed.is_empty()).then(|| trimmed.to_string());
+                let _ = store.write(db);
+            }
+        }
+        return written;
     }
     let owner_id = match param_text(params, "projectId") {
         Some(project_id) => {
@@ -1535,6 +1586,21 @@ fn guide_for_detailed_version(
     project_id: Option<&str>,
     coord_version: super::v2_rollout::CoordinatorVersion,
 ) -> Result<(String, String, PlaybookSource, bool), DomainStateError> {
+    // CDXC:Coordinators 2026-12-12 DECISION (Q1108-Q1110):
+    // When Custom Coordinator mode is active (globally for All projects or for this project),
+    // return the user's custom coordinator prompt + opted-in Ghostex tools instead of the
+    // shipped Ghostex playbook. Running coordinators still receive PLAYBOOK_CHANGED_NOTE on edits.
+    let custom = super::customize::resolve_customization(db, repository, paths, project_id);
+    if custom.mode == super::customize::CoordinatorMode::Custom {
+        let guide = super::customize::compose_custom_coordinator_guide(&custom);
+        let version = digest(&guide);
+        let source = if project_id.is_some() && !custom.inherits_mode {
+            PlaybookSource::Project
+        } else {
+            PlaybookSource::AllProjects
+        };
+        return Ok((guide, version, source, false));
+    }
     let playbooks = Playbooks::read(db)?;
     let (resolved_playbook, source) = resolve_playbook(db, repository, project_id)?;
     let base_playbook = if source == PlaybookSource::Shipped
@@ -1553,7 +1619,14 @@ fn guide_for_detailed_version(
         .and_then(|id| playbooks.project_sections(id));
     let (effective_playbook, has_section_override) =
         apply_section_overrides(&base_playbook, &playbooks.section_overrides, project_map);
-    let overrides = playbooks.overrides_text();
+    let mut overrides = playbooks.overrides_text();
+    if !custom.extra_rules.is_empty() && !overrides.contains(&custom.extra_rules) {
+        if overrides.is_empty() {
+            overrides = custom.extra_rules.clone();
+        } else {
+            overrides = format!("{}\n\n{}", overrides.trim_end(), custom.extra_rules);
+        }
+    }
     let guide =
         coordinator_guide_for_version(&effective_playbook, &overrides, paths, coord_version);
     let version = digest(&guide);
@@ -2005,6 +2078,94 @@ pub fn handle_coordinator_playbook_endpoint(
                     retire_old_copies(db, repository, &paths.root_dir.join(OLD_PLAYBOOKS_DIR))?;
                 let mut view = playbook_view(db, repository, project_id)?;
                 view["savedFiles"] = json!(saved);
+                return Ok(view);
+            }
+            if let Some(customize_map) = params.get("customize").and_then(Value::as_object) {
+                if let (Some(pid), Some(sid)) = (
+                    param_text(params, "projectId"),
+                    param_text(params, "sessionId"),
+                ) {
+                    if super::records::read_thread(db, pid, sid)?.is_some() {
+                        return Err(DomainStateError {
+                            code: "forbidden",
+                            message: "Worker threads cannot change coordinator customization."
+                                .to_string(),
+                        });
+                    }
+                }
+                let paths = crate::paths::get_gxserver_paths(None);
+                let mut playbooks = Playbooks::read(db)?;
+                let global_extra_fallback = playbooks.overrides_text();
+                let (global_extra_sync, exported_dir, target_owner_id) =
+                    super::customize::apply_customize_update(
+                        db,
+                        repository,
+                        &paths,
+                        customize_map,
+                        &global_extra_fallback,
+                    )?;
+                let mut pb_dirty = false;
+                if let Some(extra) = global_extra_sync {
+                    playbooks.set_overrides(&extra);
+                    pb_dirty = true;
+                }
+                if customize_map
+                    .get("resetProjectScope")
+                    .and_then(Value::as_bool)
+                    == Some(true)
+                {
+                    if let Some(ref oid) = target_owner_id {
+                        if playbooks.project_section_overrides.remove(oid).is_some() {
+                            pb_dirty = true;
+                        }
+                    }
+                }
+                if let Some(section_updates) = customize_map
+                    .get("sectionOverrides")
+                    .and_then(Value::as_array)
+                {
+                    if pb_dirty {
+                        playbooks.write(db)?;
+                        pb_dirty = false;
+                    }
+                    let scope_name = if target_owner_id.is_some() {
+                        "project"
+                    } else {
+                        "allProjects"
+                    };
+                    for item in section_updates {
+                        let Some(obj) = item.as_object() else {
+                            continue;
+                        };
+                        let mut sec_entry = obj.clone();
+                        sec_entry.insert("scope".to_string(), json!(scope_name));
+                        if let Some(ref oid) = target_owner_id {
+                            sec_entry.insert("projectId".to_string(), json!(oid));
+                        }
+                        let mut sub_params = Map::new();
+                        sub_params.insert("sectionOverride".to_string(), Value::Object(sec_entry));
+                        set_playbook(db, repository, &sub_params)?;
+                    }
+                    playbooks = Playbooks::read(db)?;
+                }
+                if pb_dirty {
+                    playbooks.write(db)?;
+                }
+                let view_project = target_owner_id
+                    .as_deref()
+                    .or_else(|| param_text(params, "targetProjectId"))
+                    .or(
+                        if customize_map.get("scope").and_then(Value::as_str) == Some("allProjects")
+                        {
+                            None
+                        } else {
+                            project_id
+                        },
+                    );
+                let mut view = playbook_view(db, repository, view_project)?;
+                if let Some(dir) = exported_dir {
+                    view["exportedDir"] = json!(dir);
+                }
                 return Ok(view);
             }
             set_playbook(db, repository, params)?;

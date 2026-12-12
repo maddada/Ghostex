@@ -153,7 +153,13 @@ fn sidebar_state(settings: &serde_json::Map<String, Value>) -> Value {
                 "custom-demo0001": { "color": "#59d9ff", "icon": "rocket", "name": "Launch", "tagId": "custom-demo0001" }
             }
         },
-        "hud": { "settings": Value::Object(settings.clone()) },
+        "hud": {
+            "settings": Value::Object(settings.clone()),
+            "projectSettingsProjects": [
+                { "projectId": "P-ghostex", "name": "Ghostex" },
+                { "projectId": "P-acme", "name": "Acme Web" }
+            ]
+        },
         "revision": 1,
         "type": "hydrate",
     });
@@ -1114,6 +1120,16 @@ fn orchestrator_playbook_rpc(
                 saved.push("~/.ghostex/coordinators/old-playbooks/all-projects-2026-11-07.md");
             }
         }
+        let custom_mode = state.ends_with("-custom");
+        let mode_str = if custom_mode { "custom" } else { "ghostex" };
+        let summary = if custom_mode {
+            "Custom Coordinator · All projects"
+        } else if !overrides.is_empty() {
+            "Ghostex Coordinator v2 · extra rules"
+        } else {
+            "Ghostex Coordinator v2 · Default"
+        };
+        let guard_default = !custom_mode;
         let mut view = json!({
             "source": if *old { "allProjects" } else { "shipped" },
             "overrides": { "text": overrides.clone() },
@@ -1122,14 +1138,99 @@ fn orchestrator_playbook_rpc(
             } else {
                 json!([])
             },
+            "customize": {
+                "scope": "allProjects",
+                "projectId": Value::Null,
+                "projectName": Value::Null,
+                "customizedProjectIds": ["P-acme"],
+                "mode": mode_str,
+                "inheritsMode": false,
+                "hasProjectOverrides": false,
+                "customCoordinatorPrompt": if custom_mode {
+                    "# Custom Coordinator\n\nAnswer quick questions directly. Spin up worker threads for code changes and summarize results clearly without extra ceremony."
+                } else {
+                    ""
+                },
+                "workerRules": if custom_mode {
+                    "Run cargo check before returning. Keep reports under 6 bullet points."
+                } else {
+                    ""
+                },
+                "extraRules": overrides.clone(),
+                "guards": {
+                    "replyLengthCheck": guard_default,
+                    "replyMaxLines": Value::Null,
+                    "replyMaxChars": Value::Null,
+                    "reminders": guard_default,
+                    "blockSubagents": guard_default,
+                },
+                "features": {
+                    "workItems": true,
+                    "inboxAndPages": true,
+                    "autoHeal": true,
+                },
+                "files": {
+                    "dir": "~/.config/ghostex/coordinator",
+                    "enabled": false,
+                    "exists": false,
+                    "files": [],
+                },
+                "effectivePreview": if custom_mode {
+                    "# Custom Coordinator\n\nAnswer quick questions directly. Spin up worker threads for code changes and summarize results clearly without extra ceremony.\n\n## Ghostex tools\n- Start worker threads with `ghostex coordinator start-thread`\n- Work items enabled\n- Inbox & Live pages enabled"
+                } else {
+                    "## Start & context\n\nRead the board first.\n\n## Starting threads\n\nOne thread per item.\n\n## Automatic handling\n\nMerge when green."
+                },
+                "wordCount": if custom_mode { 42 } else { 1150 },
+                "charCount": if custom_mode { 290 } else { 7100 },
+                "summaryBadge": summary,
+                "starters": {
+                    "minimalCoordinator": "# Custom Coordinator\n\nYou coordinate work for this project. Answer short questions directly, start worker threads (`ghostex coordinator start-thread`) for larger coding or research tasks, and keep replies concise and direct.",
+                    "minimalWorker": "Finish the assigned task cleanly, verify your changes, and return a concise summary of what changed, what you checked, and any caveats."
+                },
+            },
         });
-        // The shipped playbook's overridable sections, so the editor's section picker shows.
+        // The shipped playbook's overridable sections, so the editor's left rail shows.
         view["sections"] = json!([
-            { "id": "start", "heading": "Start & context", "text": "Read the board first." },
-            { "id": "threads", "heading": "Starting threads", "text": "One thread per item." },
-            { "id": "automatic", "heading": "Automatic handling", "text": "Merge when green." },
-            { "id": "wake", "heading": "When you wake up", "text": "Check Statuses." },
-            { "id": "asking", "heading": "Asking, memory & safety", "text": "Ask once." },
+            {
+                "id": "start",
+                "heading": "Start & context",
+                "defaultText": "Read `ghostex coordinator status` first. Keep replies short and direct.",
+                "text": "Read `ghostex coordinator status` first. Keep replies short and direct.",
+                "overridden": false,
+                "defaultChanged": false
+            },
+            {
+                "id": "threads",
+                "heading": "Starting threads",
+                "defaultText": "Start one worker thread per task with `ghostex coordinator start-thread`.",
+                "text": "Start one worker thread per task with `ghostex coordinator start-thread`. Prefer worktrees for feature branches.",
+                "overridden": state.contains("overrides"),
+                "defaultChanged": false
+            },
+            {
+                "id": "automatic",
+                "heading": "Automatic handling",
+                "defaultText": "Merge green PRs when approved and close finished work items.",
+                "text": "Merge green PRs when approved and close finished work items.",
+                "overridden": false,
+                "defaultChanged": false
+            },
+            {
+                "id": "wake",
+                "heading": "When you wake up",
+                "defaultText": "Check Statuses and Needs you first before replying.",
+                "text": "Check Statuses and Needs you first before replying.",
+                "overridden": false,
+                "defaultChanged": false
+            },
+            {
+                "id": "asking",
+                "heading": "Asking, memory & safety",
+                "defaultText": "Ask once with clickable choices. Never bypass access controls.",
+                "text": "Ask once with clickable choices. Never bypass access controls.",
+                "overridden": false,
+                "defaultChanged": false
+            },
         ]);
         if path == "/api/setCoordinatorPlaybook" && params.get("retireOldCopies").is_some() {
             view["savedFiles"] = json!(saved);

@@ -223,7 +223,33 @@ pub fn strip_agent_message_header(text: &str) -> &str {
 /// CDXC:Coordinators 2026-12-06 DECISION:
 /// User (Q618 "use"): replaced the fixed thread rules with the trimmed wording, dropping the retired Parked marker (CDXC:MarkedHandovers 2026-11-05) while keeping every rule and the optional worktree paragraph.
 /// SEE-ALSO: server/src/coordinators/playbook.md "Briefing a thread" (the coordinator picks the notes a thread needs).
+/// Optional per-scope customization applied to a worker thread's brief (`Q1108-Q1110`).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct WorkerBriefCustom<'a> {
+    pub custom_mode: bool,
+    pub worker_rules: &'a str,
+    pub work_items: bool,
+    pub inbox_and_pages: bool,
+}
+
 pub fn thread_brief(coordinator: &BriefContext<'_>, task: &str) -> String {
+    thread_brief_with_custom(
+        coordinator,
+        &WorkerBriefCustom {
+            custom_mode: false,
+            worker_rules: "",
+            work_items: true,
+            inbox_and_pages: true,
+        },
+        task,
+    )
+}
+
+pub fn thread_brief_with_custom(
+    coordinator: &BriefContext<'_>,
+    custom: &WorkerBriefCustom<'_>,
+    task: &str,
+) -> String {
     let mut brief = task.trim().to_string();
     brief.push_str("\n\n---\n");
     brief.push_str("You are a thread started by a Ghostex coordinator.");
@@ -238,6 +264,27 @@ pub fn thread_brief(coordinator: &BriefContext<'_>, task: &str) -> String {
         brief.push_str(
             "\n\nYou work in your own git worktree. Ghostex renames its temporary ghostex/<id> branch after this thread's title once you start; that is expected, so keep working on whichever branch is checked out.",
         );
+    }
+    if custom.custom_mode {
+        let rules = if custom.worker_rules.trim().is_empty() {
+            super::customize::MINIMAL_CUSTOM_WORKER_STARTER
+        } else {
+            custom.worker_rules.trim()
+        };
+        brief.push_str("\n\nWorker instructions:\n");
+        brief.push_str(rules);
+        let mut tools = Vec::new();
+        if custom.work_items {
+            tools.push("- Update your work item with `ghostex coordinator item now \"<step>\"` and finish with `ghostex coordinator item done \"<summary>\" --landed main|app|release|phone|none`.");
+        }
+        if custom.inbox_and_pages {
+            tools.push("- Ask the user via `ghostex needs-you add` or publish Live pages via `ghostex show <file.html>`.");
+        }
+        if !tools.is_empty() {
+            brief.push_str("\n\nGhostex tools:\n");
+            brief.push_str(&tools.join("\n"));
+        }
+        return brief;
     }
     brief.push_str(
         "\n\nMatch your title to your latest task: before starting a different one, run `ghostex coordinator rename-self \"<3 to 6 words>\"` (keep it if the user renamed you).",
@@ -262,6 +309,10 @@ pub fn thread_brief(coordinator: &BriefContext<'_>, task: &str) -> String {
     brief.push_str(
         "\n- Pictures: show any picture the user should see on a Live page with it embedded (`ghostex show`), never as an image path (`.png`, `.jpg`, `.gif`, `.webp`) pasted as text in your report, a `needs-you` detail, a question or a status: the user can't see a picture from a path. On a different computer from the coordinator, build that page and give its full path in your report; the coordinator publishes it with `ghostex show --computer`.",
     );
+    if !custom.worker_rules.trim().is_empty() {
+        brief.push_str("\n\nCustom worker rules:\n");
+        brief.push_str(custom.worker_rules.trim());
+    }
     brief
 }
 

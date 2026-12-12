@@ -2104,7 +2104,30 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                 None => continue,
             }
             if due.round == 1 {
-                stall_nudge = Some(nudge_thread(&state, &memory, &report.thread, due).await);
+                let allow_heal = {
+                    let check_state = state.clone();
+                    let coord_pid = report.thread.coordinator_project_id.clone();
+                    tokio::task::spawn_blocking(move || {
+                        open_gxserver_database(&check_state.paths)
+                            .map(|db| {
+                                let repo = DomainRepository::new(
+                                    &db,
+                                    check_state.metadata.server_id.as_str(),
+                                );
+                                coordinators::coordinator_auto_heal_enabled(
+                                    &check_state.paths,
+                                    &repo,
+                                    &coord_pid,
+                                )
+                            })
+                            .unwrap_or(true)
+                    })
+                    .await
+                    .unwrap_or(true)
+                };
+                if allow_heal {
+                    stall_nudge = Some(nudge_thread(&state, &memory, &report.thread, due).await);
+                }
             }
         }
         // An idle report is dropped when the thread started a turn since; its first round nudges
@@ -2118,16 +2141,39 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                 continue;
             }
             if due.round == 1 {
-                stall_nudge = Some(
-                    send_nudge(
-                        &state,
-                        &memory,
-                        &report.thread.key(),
-                        due.reason.nudge_message(),
-                        idle_nudge_send_key(due),
-                    )
-                    .await,
-                );
+                let allow_heal = {
+                    let check_state = state.clone();
+                    let coord_pid = report.thread.coordinator_project_id.clone();
+                    tokio::task::spawn_blocking(move || {
+                        open_gxserver_database(&check_state.paths)
+                            .map(|db| {
+                                let repo = DomainRepository::new(
+                                    &db,
+                                    check_state.metadata.server_id.as_str(),
+                                );
+                                coordinators::coordinator_auto_heal_enabled(
+                                    &check_state.paths,
+                                    &repo,
+                                    &coord_pid,
+                                )
+                            })
+                            .unwrap_or(true)
+                    })
+                    .await
+                    .unwrap_or(true)
+                };
+                if allow_heal {
+                    stall_nudge = Some(
+                        send_nudge(
+                            &state,
+                            &memory,
+                            &report.thread.key(),
+                            due.reason.nudge_message(),
+                            idle_nudge_send_key(due),
+                        )
+                        .await,
+                    );
+                }
             }
         }
         let thread_ref = report.sender.global_ref.clone();

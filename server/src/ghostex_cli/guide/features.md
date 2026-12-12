@@ -6218,19 +6218,26 @@ version of the Projects features in Cursor and Claude Code.
   can save one too: give it a lasting rule for every coordinator and it proposes
   the wording, then saves it once you confirm. `ghostex coordinator set-playbook
   --use-ghostex` moves off an old copy.
-- **Checks per project**: on top of your rules, Ghostex asks a coordinator and
-  its threads to shorten a long reply or put it on a Live page (the
-  reply-length check), and adds short reminders under your messages to a
-  coordinator (open questions to close, pages to link, slips from its
-  playbook), logging your requests as R#. Both stay on by default, which is
-  recommended. For a project whose own rules already decide this, turn them
-  off in **Settings > Coordinators > Power User Flags > Checks per project**
-  (the Power User Flags show once Settings > Experience is on Advanced): pick the project, then **Reply-length check** (with **Most lines** and
-  **Most characters** for your own limits while it is on) and **Coordinator
-  reminders**. A project's worktrees follow it, and a change applies from the
-  coordinator's next message or reply. The playbook-changed line and the
-  questions you dismissed still reach it. Settings key:
-  `coordinatorChecksByProject`.
+- **Customize coordinator (Ghostex Coordinator vs Custom Coordinator)**: open
+  **Settings > Coordinators > Customize coordinator** to switch between
+  **Ghostex Coordinator** and **Custom Coordinator**, either for **All projects
+  (default)** or for a single project (worktrees follow their parent repo).
+  - **Ghostex Coordinator** keeps Ghostex's v2 workflow and lets you override
+    individual `## ` playbook sections in place (untouched sections keep
+    receiving v2 updates), append **Extra rules** and **Worker rules**, and tune
+    **Guards & limits** (**Reply-length check** with custom line/character
+    limits, **Coordinator reminders**, and **Block built-in subagent tools**).
+  - **Custom Coordinator** replaces the shipped workflow instructions with your
+    own **Coordinator prompt** and **Worker prompt**. Ghostex's opinionated
+    reply-length Stop guard, drift reminders and subagent lock default to off
+    there, while opt-in switches let you keep **Work items**, **Inbox & Live
+    pages**, **Auto-heal**, or any guard you still want. Wire and protocol
+    framing stays protected.
+  - **Edit as files** exports the active scope to
+    `~/.config/ghostex/coordinator/` (All projects) or
+    `<project>/.ghostex/coordinator/` (`coordinator.md`, `worker.md`,
+    `extra.md`) and reloads saved edits live. Existing `coordinatorChecksByProject`
+    entries remain supported for older clients.
 - **Settings > Coordinators**: one setup every coordinator shares. **Thread
   models** picks the agent, model and effort a coordinator starts a thread on
   for large and complex, hard and focused, and simple work: each row opens the
