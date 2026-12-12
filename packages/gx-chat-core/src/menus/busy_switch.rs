@@ -89,7 +89,11 @@ fn account_name(state: &ChatState, account_id: &str, given: Option<&str>) -> Str
         .and_then(|data| data.account(Some(account_id)))
         .map(|account| account.name.clone())
         .filter(|name| !name.is_empty())
-        .or_else(|| given.filter(|name| !name.is_empty()).map(str::to_string))
+        .or_else(|| {
+            given
+                .filter(|name| !state.core.screenshot_mode && !name.is_empty())
+                .map(str::to_string)
+        })
         .unwrap_or_else(|| "the other account".to_string());
     account_text(state.core.hide_account_emails, &name)
 }
@@ -102,12 +106,23 @@ pub fn cards(
     error: impl Fn(&str) -> String,
 ) -> Vec<Value> {
     let mut out = Vec::new();
-    if state.menus.busy_switch.is_some() {
+    if let Some(pick) = &state.menus.busy_switch {
+        let accounts = crate::menus::options::accounts_state(state);
+        let current = accounts
+            .as_ref()
+            .and_then(|data| data.account(data.session.as_ref()?.account_id.as_deref()))
+            .map(|account| account_text(state.core.hide_account_emails, &account.name))
+            .filter(|name| !name.is_empty());
+        let target = account_name(state, &pick.account_id, None);
+        let change = current.map_or_else(
+            || format!("to {target}"),
+            |from| format!("from {from} to {target}"),
+        );
         out.push(json!({
             "id": CONFIRM_CARD,
             "tone": "wait",
             "title": "A task is running",
-            "body": "Switching now will stop the task. You'll keep the chat history.",
+            "body": format!("Switching {change} now will stop this task. You’ll keep the chat history and the default for new chats."),
             "error": error(CONFIRM_CARD),
             "busy": busy(CONFIRM_CARD),
             "actions": [
@@ -212,7 +227,19 @@ pub fn card_action(
 
 /// gxserver took the card's call: the question is answered, and a queued switch now shows from
 /// gxserver's own state.
-pub fn settled(state: &mut ChatState, card: &str) {
+pub fn settled(state: &mut ChatState, card: &str, result: &Value) {
+    if !matches!(card, CONFIRM_CARD | QUEUED_CARD) {
+        return;
+    }
+    // Older computers omit this field. A null from a newer one explicitly clears the wait.
+    if let Some(queued) = result.pointer("/session/accountSwitchQueued") {
+        let next = if queued.is_null() {
+            Tri::Null
+        } else {
+            Tri::Value(queued.clone())
+        };
+        apply(state, &next);
+    }
     if card == CONFIRM_CARD {
         state.menus.busy_switch = None;
     }

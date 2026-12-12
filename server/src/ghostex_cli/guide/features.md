@@ -4397,17 +4397,16 @@ start of the pill strip above the chat box (it shortens to Draft, or just its
 icon, when the chat box is narrow). Click (or tap) it to preview the draft, then
 choose Use draft to load it into your input, or Dismiss to keep what you have.
 
-**What Ghostex reads** is on the Privacy tab of Settings > Accounts (it shows at
-the top of the page until you choose, and is the first section of Accounts on
-the phone). **Claude and Codex sign-ins** asks whether Ghostex may
+Open **Privacy** in Settings > Accounts for **What Ghostex reads**. On an
+empty page, Privacy is beside Accounts. On the phone, open Accounts > Privacy. **Claude and Codex sign-ins** asks whether Ghostex may
 read them: it uses them to show your usage and limits, switch accounts when one
 hits its limit, claim free limit resets, open Claude cloud sessions and use
 ChatGPT for voice (Details lists the files it reads). **Allow** keeps all of
 that. **Don't allow** turns all of that off, along with the account badges on
 sessions and your Codex sign-in on cloud boxes (boxes already running keep the
 copy they have), and hides your Claude and Codex
-accounts (Cursor, Copilot and Antigravity stay); the rest of Ghostex keeps working, and Allow
-on the same row turns them back on. Until you choose, Ghostex reads them as
+accounts (Grok Build, Cursor, Copilot and Antigravity stay). To turn access
+back on, choose **Change access** and **Allow**. Until you choose, Ghostex reads them as
 before. **Read chats from outside
 Ghostex** (on by default) lets Search by Prompt, Import Chats, Quick Access >
 Sessions > External, session search and the Last 30 days chart also use the
@@ -4426,11 +4425,10 @@ and each account shows its 5-hour and weekly usage with reset times, or "Sign in
 needed" with **Reconnect** when its login stopped working; usage-only accounts
 sit under Usage only. Turned-off accounts (Paused) sit at the bottom.
 **Add account** starts by picking the agent (Claude or Codex), with Track usage
-only for Grok Build, Cursor, Copilot and Antigravity, and CLIProxyAPI hub while
-that is on; with nothing saved yet, that choice is the page itself. Every task
+only for Grok Build, Cursor, Copilot and Antigravity, and CLIProxyAPI hub. With nothing saved yet, that choice is the page itself. Every task
 (adding an account, a sign-in, an account's details) takes the whole page, with
 **Back to accounts** above it. **Manage** on an account opens its details: its
-usage bars (labelled 5 hours, 7 days and Fable), Name, **Use this account** (Automatically: Ghostex may start sessions on
+usage bars and reset times, **Edit name & badge**, **Use this account** (Automatically: Ghostex may start sessions on
 it and move sessions to it at a limit; Only when I pick it: automatic switching
 skips it; Paused), Show usage in the sidebar, and under Advanced the Session
 badge (up to two letters or numbers on its session icons) and its Account
@@ -4438,9 +4436,10 @@ number, which you can swap with another account's. A Claude account also shows
 **claude.ai in Ghostex**: whether its own Browser profile is signed in to
 claude.ai for its cloud sessions and the Claude view, with **Sign in to
 claude.ai** or **Sign out** (see Claude cloud sessions). Changes save as you make
-them; **Start work** makes it the account new chats of that agent start on, or
-starts a chat on it now; the account's ⋯ menu holds Sign in again and Remove…,
-which asks first and says how many sessions use the account.
+them. **Start new chats here** changes the default. **Start chatting** starts
+one chat without changing that default. With a compatible chat open, **Use in
+this chat** switches that chat alone. **Manage** includes Sign in again and
+Remove…, which asks first and says how many chats use the account.
 While a Native Claude or Codex chat works, the 5-hour and weekly bars of the
 account it runs on move as the agent reports its limits, without waiting for
 Ghostex's next reading; a Native chat on a login with no saved account shows
@@ -4471,10 +4470,13 @@ the account's email filled in, Settings shows "Waiting for you to sign in…" (a
 box for a sign-in code appears only if the browser shows one, and the sign-in
 log stays under Details), and the account shows Connected with fresh usage when
 you finish. If the browser signed in to another account, Settings names it and
-offers Try again or adding it as a new account. To add an account, click **Add
-account** and pick the agent: your browser opens on its sign-in page right
-away, and Settings waits with Copy link and Open browser until you finish (or
-**Finish later**, which keeps the sign-in waiting at the top of the Overview).
+offers Try again or adding it as a new account. Pick an agent, then choose
+**Save a Claude account** or **Save a Codex account** to see usage and switch
+accounts. **Sign in to chat** uses the agent's own login on that computer
+without adding a saved account. For another account, choose **Add account**
+and pick the agent. The browser opens right away. Choose **Open browser
+again** if you closed it, or **Finish later** and **Resume sign-in** from
+Overview. Signing in to a saved identity keeps one copy and its preferences.
 When Claude Swap or Codex Swap isn't installed yet, **Install & sign in**
 installs it and then opens the browser. Nothing needs typing first: pick the
 account in the browser (Codex needs Codex Swap 0.3.6 or later for this;
@@ -4842,7 +4844,7 @@ When Codex still has to stop first, Settings lists the sessions in the way and
 offers Pause sessions and continue; paused sessions stay in the sidebar and
 resume when you open them.
 
-Hide emails in Settings > Accounts > Power User Flags keeps the first and last characters before
+Hide emails in Settings > Accounts > Privacy > Screen sharing keeps the first and last characters before
 `@` and shows the same `•••••.•••` for every domain, with no blur effect.
 It also masks email addresses in the status
 line below the chat box, the context meter's More details popover, and the
@@ -4850,7 +4852,7 @@ Context details dialog previews and hover text. It also covers account choices
 and selected dropdown values, account setup and reconnect fields, and account
 errors and recovery messages in Settings, launchers, and the account usage popup.
 
-Screenshot mode (Settings > Accounts > Power User Flags, or Toggle Screenshot Mode in the command
+Screenshot mode (Settings > Accounts > Privacy > Screen sharing, or Toggle Screenshot Mode in the command
 palette, where you can also give it a hotkey) hides what is private before a
 screenshot or a screen share: it masks every email the way Hide emails does,
 calls each account "Account" and its number instead of its name, hides the

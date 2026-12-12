@@ -20,27 +20,25 @@ use gpui_component::{h_flex, v_flex};
 use serde_json::json;
 
 impl AccountsTab {
-    /// Privacy: What Ghostex reads. Screen sharing's power-user flags follow it in the page's fold (mod.rs).
+    /// Privacy is independent of the selected computer’s account list.
     pub(crate) fn render_privacy_view(
         &mut self,
         p: &SettingsPalette,
         cx: &mut Context<Self>,
     ) -> Vec<(String, AnyElement)> {
         let mut sections = Vec::new();
-        let search = self.store.read(cx).tab_search(SettingsTabId::Accounts);
-        if let Some(section) = self.render_agent_reads_section(p, &search, cx) {
+        if let Some(section) = self.render_agent_reads_section(p, cx) {
             sections.push((super::agent_reads::SECTION.to_string(), section));
+        }
+        if let Some(section) = self.render_screen_sharing_section(cx) {
+            sections.push(("accounts-screen-sharing".into(), section));
         }
         sections.push((
             "accounts-privacy-note".to_string(),
-            div()
-                .text_size(px(12.0))
-                .line_height(px(17.0))
-                .text_color(hsla(p.muted))
-                .child(ghostex_i18n::tr(
-                    "Each computer keeps its own logins. Settings sync can carry names, numbers and preferences, but a new computer still needs a sign-in.",
-                ))
-                .into_any_element(),
+            v_flex().w_full().rounded(px(MODAL_RADIUS_CONTROL)).border_1().border_color(hsla(p.hairline)).bg(hsla(p.raised)).p(px(16.0)).gap(px(7.))
+                .child(div().text_size(px(14.)).text_color(hsla(p.foreground)).child("Each computer keeps its logins"))
+                .child(div().text_size(px(12.5)).line_height(px(17.)).text_color(hsla(p.muted))
+                    .child("Settings sync can carry names, numbers and preferences. A new computer still needs a sign-in.")).into_any_element(),
         ));
         sections
     }
@@ -589,7 +587,7 @@ impl AccountsTab {
                     return;
                 }
                 let _ = this.update(cx, |page, cx| {
-                    if page.pane != Some(Pane::Add(provider)) {
+                    if page.sign_ins_denied(cx) || page.pane != Some(Pane::Add(provider)) {
                         return;
                     }
                     if let Some(data) = page.client.read(cx).data.clone() {

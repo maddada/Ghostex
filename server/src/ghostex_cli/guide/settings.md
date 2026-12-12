@@ -481,21 +481,23 @@ How to use this file:
 - **Global Actions** `globalActions` (Settings UI row without a settings key; use `ghostex settings open`): Global actions apply to every project, are stored by the Ghostex daemon, and appear under Global in every project's Start menu.
 ## Accounts (tab `accounts`)
 
-### What Ghostex reads
-
-- **Claude and Codex sign-ins** `agentSignIns` (structured value; change it in Settings, not with `ghostex settings set`): Allow Ghostex to read your Claude and Codex sign-ins to show your usage and limits, switch accounts at a limit, claim free limit resets, open Claude cloud sessions and use ChatGPT for voice. Don't allow turns those off; the rest of Ghostex keeps working.
-- **Read chats from outside Ghostex** `readChatsOutsideGhostex` (boolean, default true) [not agent-writable]: Search by Prompt, Import Chats, session search and the Last 30 days chart also use the chats you had outside Ghostex. Off: only chats started in Ghostex.
 ### Configuration
 
-- **Accounts, usage stats and automatic continuation** `accounts` (Settings UI row without a settings key; use `ghostex settings open`): Current CLI login, Claude cswap, Codex xswap, add account, Grok Build, Antigravity, Cursor and Copilot usage, reconnect, sign in again, use this account automatically, only when I pick it, or paused, update, reinstall or uninstall Claude Swap and Codex Swap, show usage in the sidebar, status lines, usage limits and resets (5h, 7d, Mo), session badges, account numbers, auto-switch, new sessions start on, when an account hits its limit, hide emails, privacy, error recovery and retry settings.
+- **Accounts, usage stats and automatic continuation** `accounts` (Settings UI row without a settings key; use `ghostex settings open`): Current CLI login, Claude cswap, Codex xswap, add account, Grok Build, Antigravity, Cursor and Copilot usage, reconnect, sign in again, use this account automatically, only when I pick it, or paused, update, reinstall or uninstall Claude Swap and Codex Swap, show usage in the sidebar, status lines, usage limits and resets (5h, 7d, Mo), session badges, account numbers, auto-switch, new sessions start on, when an account hits its limit, CLIProxyAPI hubs, tools, rules, error recovery and retry settings.
 - **Account usage in the sidebar** `accountTitlebarUsage` (Settings UI row without a settings key; use `ghostex settings open`): Show or hide usage stats for saved Claude, Codex, Grok Build, Cursor and Copilot accounts at the bottom of the desktop sidebar. Adding an account pins the usage there.
 - **Continue on Opus when Fable runs out** `claudeFableFallbackToOpus` (boolean, default true) [not agent-writable]: When a Claude session on Fable hits its limit and no account with Auto-switch on has Fable usage left, Ghostex continues it on Opus, at the same effort, on an account that has room. It never picks an account set to manual only, and it stays on Opus until you pick Fable again.
 - **Auto-redeem expiring Claude resets** `claudeAutoRedeemExpiringResets` (boolean, default false) [not agent-writable]: Ghostex automatically uses a banked Claude reset 5 minutes before it expires, so it isn't lost.
 - **Also use expiring Claude resets at a limit** `claudeAutoRedeemResetsAtLimit` (boolean, default false) [power user flag, not agent-writable]: When you hit a Claude usage limit and a banked reset expires within 24 hours, Ghostex automatically uses it right away instead of waiting for its last 5 minutes. Needs Auto-redeem expiring Claude resets.
 - **Auto-redeem expiring Codex resets** `codexAutoRedeemExpiringResets` (boolean, default false) [not agent-writable]: Ghostex automatically uses a banked Codex reset 5 minutes before it expires, so it isn't lost.
 - **Also use expiring Codex resets at a limit** `codexAutoRedeemResetsAtLimit` (boolean, default false) [power user flag, not agent-writable]: When you hit a Codex usage limit and a banked reset expires within 24 hours, Ghostex automatically uses it right away instead of waiting for its last 5 minutes. Needs Auto-redeem expiring Codex resets.
-- **Hide account emails** `hideAccountEmails` (boolean, default false) [power user flag, not agent-writable]: Hide account email addresses in the Accounts page and account switchers.
-- **Screenshot mode** `screenshotMode` (boolean, default false) [power user flag]: Hide account names and emails, the sidebar's account tiles, the account on the model pill and your other workspaces, for screenshots and screen shares. A Screenshot mode chip shows while it is on. Stays on this computer; it never syncs.
+### What Ghostex reads
+
+- **Claude and Codex sign-ins** `agentSignIns` (structured value; change it in Settings, not with `ghostex settings set`): Allow Ghostex to read your Claude and Codex sign-ins to show your usage and limits, switch accounts at a limit, claim free limit resets, open Claude cloud sessions and use ChatGPT for voice. Don't allow turns those off; the rest of Ghostex keeps working.
+- **Read chats from outside Ghostex** `readChatsOutsideGhostex` (boolean, default true) [not agent-writable]: Search by Prompt, Import Chats, session search and the Last 30 days chart also use the chats you had outside Ghostex. Off: only chats started in Ghostex.
+### Screen sharing
+
+- **Hide emails** `hideAccountEmails` (boolean, default false) [not agent-writable]: Hide account email addresses in Accounts and account switchers. Find this in Accounts > Privacy.
+- **Screenshot mode** `screenshotMode` (boolean, default false): Hide account names and emails, the sidebar's account tiles, the account on the model pill and your other workspaces, for screenshots and screen shares. A Screenshot mode chip shows while it is on. This setting stays on this computer. Find it in Accounts > Privacy.
 ## Coordinators (tab `coordinators`)
 
 ### Thread models

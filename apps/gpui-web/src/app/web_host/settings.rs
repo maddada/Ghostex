@@ -88,6 +88,18 @@ impl GhostexGpuiApp {
             crate::app::helpers::theme_role_defaults::theme_role_default_rgba,
         );
         let mut request = SettingsOpenRequest::from_open_message(kind.modal_id(), open_message);
+        if !self.show_terminal
+            && let Some(key) = self.open_session.as_ref()
+            && let Some((_, view)) = self.native_chats.get(key)
+            && let Some(row) = self
+                .gx_store
+                .core
+                .presentation()
+                .loaded(&key.machine)
+                .and_then(|loaded| loaded.server_session(&key.project_id, &key.session_id))
+        {
+            request.bind_account_chat(view, row);
+        }
         request.gxserver_rpc_available = true;
         let config = SettingsModalConfig {
             palette: self.gpui_native_panel_palette(),

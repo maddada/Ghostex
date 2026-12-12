@@ -50,6 +50,10 @@ impl AccountsTab {
             eligible: account.eligible(),
             remove: false,
             advanced: false,
+            editing: false,
+            confirm_reset: None,
+            reset_busy: false,
+            reset_notice: None,
             swap_target: String::new(),
         };
         apply(&mut draft);

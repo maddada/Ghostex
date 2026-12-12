@@ -630,8 +630,12 @@ fn render_icon_rail_button(
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
-                .text_size(px(13.0))
-                .line_height(px(11.0))
+                .text_size(px(if tier == RailTier::Accounts {
+                    11.0
+                } else {
+                    13.0
+                }))
+                .line_height(px(13.0))
                 .when(selected, |this| this.font_weight(FontWeight::MEDIUM))
                 .child(ghostex_i18n::tr(tier.short_label())),
         )

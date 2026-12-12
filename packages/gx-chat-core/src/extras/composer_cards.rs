@@ -391,8 +391,8 @@ pub fn settle_rpc(state: &mut ChatState, request_id: u64, answer: Result<&Value,
         return false;
     };
     match answer {
-        Ok(_) => {
-            crate::menus::busy_switch::settled(state, &card);
+        Ok(result) => {
+            crate::menus::busy_switch::settled(state, &card, result);
             if card == BRANCH_CHANGED_CARD {
                 state.extras.panels.composer_cards.closed_branch_change =
                     state.session.branch_change.clone();

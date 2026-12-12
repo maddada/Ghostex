@@ -131,7 +131,15 @@ impl AccountsTab {
                 window,
                 cx,
             );
-            body.push(flow);
+            return super::overview::focused_stage(
+                p,
+                "accounts-browser",
+                account_logo(p, provider, 26.0),
+                format!("Sign in to {label}"),
+                None,
+                vec![flow],
+                vec![],
+            );
         }
         v_flex()
             .id(SharedString::from(format!("accounts-{provider}-add-pane")))
@@ -197,6 +205,11 @@ impl AccountsTab {
         super::data::USAGE_PROVIDERS
             .into_iter()
             .filter(|provider| {
+                if let Some(data) = &self.client.read(cx).data
+                    && let Some(list) = data.raw["usageProvidersOffered"].as_array()
+                {
+                    return list.iter().any(|key| key == *provider);
+                }
                 *provider != "antigravity"
                     || cfg!(any(
                         target_os = "linux",
@@ -272,7 +285,15 @@ impl AccountsTab {
                 provider_label(provider).to_string(),
                 Some(note),
                 cx.listener(move |page, _: &gpui::ClickEvent, _window, cx| {
-                    page.pick_provider(provider, &pick_data, cx)
+                    let key = format!("setup:{provider}:new");
+                    if page.flow_running(&key) {
+                        page.pane = Some(Pane::Add(provider));
+                        cx.notify();
+                    } else if pick_data.listed(provider).is_empty() {
+                        page.select_pane(Pane::Purpose(provider), cx);
+                    } else {
+                        page.pick_provider(provider, &pick_data, cx);
+                    }
                 }),
             ));
         }
@@ -293,7 +314,9 @@ impl AccountsTab {
             .accounts()
             .into_iter()
             .filter(|account| {
-                !account.usage_only() && !account.registered() && account.status() == "ready"
+                sign_in.contains(&account.provider().as_str())
+                    && !account.registered()
+                    && account.status() == "ready"
             })
             .collect();
         if !saved.is_empty() {
@@ -392,8 +415,9 @@ impl AccountsTab {
                 }),
             ));
         }
-        // CLIProxyAPI hubs, only while that extension is on (gxserver sends `cliproxyHubs` then).
-        if data.hubs().is_some() {
+        // A first hub can also be the first connection on this computer.
+        if !self.sign_ins_denied(cx) {
+            let enabled = data.hubs().is_some();
             body.push(super::overview::destination(
                 p,
                 SharedString::from("accounts-pick-hub"),
@@ -404,16 +428,27 @@ impl AccountsTab {
                 )
                 .into_any_element(),
                 "CLIProxyAPI hub".to_string(),
-                Some("Use a hub you run".to_string()),
-                cx.listener(|page, _: &gpui::ClickEvent, _window, cx| {
-                    page.select_pane(Pane::AddHub, cx)
+                Some(
+                    if enabled {
+                        "Use a hub you run"
+                    } else {
+                        "Set up a hub you run"
+                    }
+                    .to_string(),
+                ),
+                cx.listener(move |page, _: &gpui::ClickEvent, _window, cx| {
+                    if enabled {
+                        page.select_pane(Pane::AddHub, cx)
+                    } else {
+                        page.show_view(super::overview::AccountsView::Hubs, cx)
+                    }
                 }),
             ));
         }
         let (title, note) = if nothing_saved && !sign_in.is_empty() {
             (
                 "Choose your agent",
-                "Save an account to see its usage and switch accounts when one runs out.",
+                "Start a chat or save an account for usage and switching.",
             )
         } else {
             (

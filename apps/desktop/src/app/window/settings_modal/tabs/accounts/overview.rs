@@ -13,7 +13,7 @@ use super::super::super::fields::{
 };
 use super::super::super::palette::SettingsPalette;
 use super::data::{Account, AccountsState, UsageWindow, helper_label, provider_label};
-use super::widgets::{account_badge, account_logo, account_mark, account_text};
+use super::widgets::{account_badge, account_logo, account_text};
 use super::{AccountsTab, Pane};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -47,7 +47,7 @@ impl AccountsView {
 }
 
 /// The width of one usage gauge on an Overview row.
-const GAUGE_WIDTH: f32 = 116.0;
+const GAUGE_WIDTH: f32 = 155.0;
 
 impl AccountsTab {
     /// The tabs offered: Rules, Tools and Hubs only while Ghostex may read the Claude and Codex
@@ -66,10 +66,31 @@ impl AccountsTab {
         }
     }
 
-    /// The tab bar with Add account and the page's ⋯ menu on its right.
+    pub(super) fn reset_navigation(&mut self, cx: &mut Context<Self>) {
+        self.change_access = false;
+        self.sign_ins_details = false;
+        self.open_menu = None;
+        self.store.update(cx, |store, cx| {
+            if store.is_searching() {
+                store.set_search_query(String::new(), cx);
+            }
+            store
+                .scroll_handle(super::SettingsTabId::Accounts)
+                .set_offset(Default::default());
+        });
+    }
+
+    pub(super) fn show_view(&mut self, view: AccountsView, cx: &mut Context<Self>) {
+        self.reset_navigation(cx);
+        self.view = view;
+        self.pane = None;
+        cx.notify();
+    }
+
     pub(crate) fn render_toolbar(
         &mut self,
         p: &SettingsPalette,
+        fresh: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let views = self.offered_views(cx);
@@ -93,41 +114,86 @@ impl AccountsTab {
             selected,
             move |page: &mut Self, index, _window, cx| {
                 if let Some(next) = views.get(index) {
-                    page.view = *next;
-                    page.pane = None;
-                    page.open_menu = None;
-                    cx.notify();
+                    page.show_view(*next, cx);
                 }
             },
             cx,
         );
         let connected = self.client.read(cx).connected(cx);
-        let add = connected.then(|| {
+        let add =
+            (connected && !fresh && !self.sign_ins_denied(cx) && view == AccountsView::Overview)
+                .then(|| {
+                    settings_sized_button(
+                        p,
+                        "accounts-add-account",
+                        "Add account",
+                        Some("modals/settings/plus.svg"),
+                        None,
+                        SizedButtonVariant::Primary,
+                        SizedButtonSize::Sm,
+                        false,
+                        None,
+                        |page: &mut Self, _window, cx| page.select_pane(Pane::AddPick, cx),
+                        cx,
+                    )
+                });
+        let privacy = fresh.then(|| {
             settings_sized_button(
                 p,
-                "accounts-add-account",
-                "Add account",
-                Some("modals/settings/plus.svg"),
+                "accounts-privacy",
+                "Privacy",
+                Some("modals/settings/shield.svg"),
                 None,
-                SizedButtonVariant::Primary,
+                SizedButtonVariant::Ghost,
                 SizedButtonSize::Sm,
                 false,
                 None,
-                |page: &mut Self, _window, cx| page.select_pane(Pane::AddPick, cx),
+                |page: &mut Self, _, cx| page.show_view(AccountsView::Privacy, cx),
                 cx,
             )
         });
-        let menu = connected.then(|| self.render_page_menu(p, cx));
-        h_flex()
-            .id("accounts-toolbar")
+        let menu = (connected && !fresh && view == AccountsView::Overview)
+            .then(|| self.render_page_menu(p, cx));
+        let title = if view == AccountsView::Overview {
+            "Accounts"
+        } else {
+            view.label()
+        };
+        let title_row = h_flex()
             .w_full()
-            .gap(px(10.0))
             .items_center()
-            .child(div().flex_1().min_w_0().max_w(px(460.0)).child(tabs))
-            .child(div().flex_1())
+            .gap(px(8.0))
+            .child(
+                div()
+                    .flex_1()
+                    .text_size(px(if fresh { 15.0 } else { 22.0 }))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(hsla(p.foreground))
+                    .child(ghostex_i18n::tr(title)),
+            )
+            .children(privacy)
             .children(add)
-            .children(menu)
-            .into_any_element()
+            .children(menu);
+        let strip = h_flex()
+            .w_full()
+            .pb(px(10.0))
+            .border_b_1()
+            .border_color(hsla(p.hairline))
+            .child(div().w_full().max_w(px(460.0)).child(tabs));
+        let mut bar = v_flex().id("accounts-toolbar").w_full().gap(px(14.0));
+        if fresh {
+            bar = bar.child(title_row);
+        } else if view == AccountsView::Overview {
+            bar = bar.child(title_row).child(strip);
+        } else {
+            bar = bar.child(strip).child(title_row);
+            if view == AccountsView::Privacy {
+                bar = bar.child(div().text_size(px(13.0)).text_color(hsla(p.muted)).child(
+                    "Control account access and what people see when you share your screen.",
+                ));
+            }
+        }
+        bar.into_any_element()
     }
 
     /// The frame of a focused pane: Back to accounts over the pane's own card.
@@ -138,6 +204,10 @@ impl AccountsTab {
         body: AnyElement,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let card = matches!(
+            self.pane,
+            Some(Pane::Hub(_) | Pane::HubAccount(_) | Pane::AddHub | Pane::AddUsage(_))
+        );
         let (label, target) = match back {
             Some((label, pane)) => (label, Some(pane)),
             None => ("Back to accounts", None),
@@ -166,10 +236,13 @@ impl AccountsTab {
             .child(
                 div()
                     .w_full()
-                    .rounded(px(MODAL_RADIUS_SECTION))
-                    .border_1()
-                    .border_color(hsla(p.hairline))
-                    .bg(hsla(p.raised))
+                    .when(card, |outer| {
+                        outer
+                            .rounded(px(MODAL_RADIUS_SECTION))
+                            .border_1()
+                            .border_color(hsla(p.hairline))
+                            .bg(hsla(p.raised))
+                    })
                     .child(body),
             )
             .into_any_element()
@@ -182,7 +255,9 @@ impl AccountsTab {
             self.commit_editor(&id, cx);
             self.editors.remove(&id);
         }
+        self.reset_navigation(cx);
         self.install_then_sign_in.clear();
+        self.chat_login = None;
         self.pane = None;
         self.open_menu = None;
         cx.notify();
@@ -213,8 +288,19 @@ impl AccountsTab {
                 Some(account) => self.render_added(p, &account, data, window, cx),
                 None => div().into_any_element(),
             },
+            Pane::Purpose(provider) => {
+                if data.accounts().iter().any(|a| a.registered()) {
+                    back = Some(("Back", Pane::AddPick));
+                }
+                self.render_purpose(p, provider, data, cx)
+            }
+            Pane::ChatLogin(provider) => self.render_chat_login(p, provider, window, cx),
             Pane::Add(provider) => {
-                back = Some(("Back", Pane::AddPick));
+                if data.listed(provider).is_empty() {
+                    back = Some(("Back", Pane::Purpose(provider)));
+                } else {
+                    back = Some(("Back", Pane::AddPick));
+                }
                 let installed = data
                     .helper(provider)
                     .is_some_and(|helper| helper["installed"] == true);
@@ -280,17 +366,19 @@ impl AccountsTab {
         );
         settings_section(
             p,
-            "Saved accounts are off",
+            "",
             None,
             None,
             vec![super::super::super::fields::settings_list_item(
                 p,
                 None,
                 Some(settings_icon("modals/settings/shield.svg", 16.0, p.muted).into_any_element()),
-                "Claude and Codex sign-ins aren't read",
+                "Saved accounts are off",
                 Some(
                     div()
-                        .child("Usage, switching and resets for them are off. Other usage meters still work.")
+                        .child(
+                            "Claude and Codex sign-ins are hidden. Other usage meters still work.",
+                        )
                         .into_any_element(),
                 ),
                 Some(review),
@@ -344,14 +432,36 @@ impl AccountsTab {
                 cx,
             );
             let starts = self.new_chats_label(data, provider, hide);
-            if let Some(section) = settings_section(
-                p,
-                provider_label(provider),
-                Some(format!("New chats start on {starts}").into()),
-                Some(rules),
-                rows,
-            ) {
-                sections.push((format!("accounts-{provider}"), section.into_any_element()));
+            let heading = h_flex()
+                .w_full()
+                .items_center()
+                .gap(px(8.))
+                .child(account_logo(p, provider, 18.))
+                .child(
+                    div()
+                        .text_color(hsla(p.foreground))
+                        .text_size(px(16.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(provider_label(provider)),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .text_size(px(12.5))
+                        .text_color(hsla(p.muted))
+                        .child(format!("New chats · {starts}")),
+                )
+                .child(rules);
+            if let Some(section) = settings_section(p, "", None, None, rows) {
+                sections.push((
+                    format!("accounts-{provider}"),
+                    v_flex()
+                        .w_full()
+                        .gap(px(10.))
+                        .child(heading)
+                        .child(section)
+                        .into_any_element(),
+                ));
             }
         }
         let usage: Vec<Account> = super::data::USAGE_PROVIDERS
@@ -374,20 +484,27 @@ impl AccountsTab {
             }
         }
         // Nothing saved yet: the page lands on picking the agent (Q1 "Agent first").
-        if !any_saved && usage.is_empty() {
+        if !any_saved
+            && usage.is_empty()
+            && !self.sign_ins_denied(cx)
+            && data.hubs().is_none_or(|hubs| hubs.is_empty())
+        {
             let pick = self.render_add_pick(p, data, cx);
-            sections.push((
-                "accounts-choose-agent".into(),
-                div()
-                    .w_full()
-                    .rounded(px(MODAL_RADIUS_SECTION))
-                    .border_1()
-                    .border_color(hsla(p.hairline))
-                    .bg(hsla(p.raised))
-                    .child(pick)
-                    .into_any_element(),
-            ));
+            sections.push(("accounts-choose-agent".into(), pick));
         } else {
+            if let Some(chat) = self.chat_row(p, None, cx) {
+                sections.push((
+                    "accounts-current-chat".into(),
+                    div()
+                        .w_full()
+                        .rounded(px(MODAL_RADIUS_SECTION))
+                        .border_1()
+                        .border_color(hsla(p.hairline))
+                        .bg(hsla(p.raised))
+                        .child(chat)
+                        .into_any_element(),
+                ));
+            }
             sections.push((
                 "accounts-overview-foot".into(),
                 self.render_overview_foot(p, cx),
@@ -422,6 +539,9 @@ impl AccountsTab {
             }
         }
         let rule = choice["rule"].as_str().unwrap_or("auto");
+        if rule == "auto" {
+            return "Auto".into();
+        }
         super::data::new_session_rules()
             .into_iter()
             .find(|(value, _)| value == rule)
@@ -494,6 +614,26 @@ impl AccountsTab {
             let client = self.client.read(cx);
             (client.busy, client.refreshing)
         };
+        let updated = self
+            .client
+            .read(cx)
+            .data
+            .as_ref()
+            .into_iter()
+            .flat_map(AccountsState::accounts)
+            .filter_map(|a| {
+                chrono::DateTime::parse_from_rfc3339(a.raw["usageUpdatedAt"].as_str()?).ok()
+            })
+            .max()
+            .map(
+                |stamp| match (chrono::Utc::now() - stamp.to_utc()).num_minutes() {
+                    n if n <= 0 => "Updated just now".to_string(),
+                    n if n < 60 => format!("Updated {n} min ago"),
+                    n if n < 1440 => format!("Updated {}h ago", n / 60),
+                    n => format!("Updated {}d ago", n / 1440),
+                },
+            )
+            .unwrap_or_default();
         let refresh = settings_sized_button(
             p,
             "accounts-overview-refresh",
@@ -536,12 +676,10 @@ impl AccountsTab {
                 div()
                     .text_size(px(12.0))
                     .text_color(hsla(p.muted))
-                    .child(ghostex_i18n::tr(
-                        "Usage shows in the sidebar for accounts with Show usage in the sidebar on.",
-                    )),
+                    .child(updated),
             )
-            .child(div().flex_1())
             .child(refresh)
+            .child(div().flex_1())
             .children(usage)
             .into_any_element()
     }
@@ -573,7 +711,23 @@ impl AccountsTab {
                     .child(if account.usage_only() {
                         account_logo(p, &provider, 18.0)
                     } else {
-                        account_mark(p, &provider, &account_badge(account), 1.3)
+                        let badge = account_badge(account);
+                        if badge == "-" || badge.is_empty() {
+                            account_logo(p, &provider, 18.)
+                        } else {
+                            div()
+                                .size(px(28.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(8.))
+                                .bg(hsla(p.foreground_alpha(0.07)))
+                                .text_color(hsla(p.foreground))
+                                .text_size(px(13.5))
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(badge)
+                                .into_any_element()
+                        }
                     }),
             )
             // CDXC:AgentProviders 2026-11-21 DECISION in list.rs's history: an account that needs
@@ -606,10 +760,14 @@ impl AccountsTab {
             if !email.is_empty() && email != account.name() {
                 parts.push(account_text(&email, hide));
             }
-            match account.session_count() {
-                0 => {}
-                1 => parts.push("1 chat uses it".to_string()),
-                n => parts.push(format!("{n} chats use it")),
+            if let Some(caption) = self.chat_caption(account, cx) {
+                parts.push(caption);
+            } else {
+                match account.session_count() {
+                    0 => {}
+                    1 => parts.push("1 chat uses it".to_string()),
+                    n => parts.push(format!("{n} chats use it")),
+                }
             }
             parts.join(" · ")
         };
@@ -628,8 +786,9 @@ impl AccountsTab {
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_ellipsis()
-                            .text_size(px(13.0))
-                            .line_height(px(18.0))
+                            .text_size(px(14.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .line_height(px(19.0))
                             .text_color(hsla(p.foreground))
                             .child(account_text(&account.name(), hide)),
                     )
@@ -714,9 +873,9 @@ impl AccountsTab {
         h_flex()
             .id(SharedString::from(format!("account-{id}-overview")))
             .w_full()
-            .min_h(px(56.0))
-            .px(px(14.0))
-            .py(px(10.0))
+            .min_h(px(72.0))
+            .px(px(16.0))
+            .py(px(13.0))
             .gap(px(14.0))
             .items_center()
             .child(mark)
@@ -782,6 +941,9 @@ impl AccountsTab {
                 },
             };
         }
+        if account.status() == "loading" {
+            return note("Checking usage…".into(), None);
+        }
         let windows = overview_windows(account);
         if windows.is_empty() {
             return note(
@@ -789,10 +951,22 @@ impl AccountsTab {
                 account.usage_error().or_else(|| Some("Signed in".into())),
             );
         }
-        h_flex()
+        v_flex()
             .flex_shrink_0()
-            .gap(px(12.0))
-            .children(windows.iter().map(|window| gauge(p, window)))
+            .gap(px(3.))
+            .when(account.raw["usageStale"] == true, |this| {
+                this.child(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(hsla(p.muted))
+                        .child("Last known usage"),
+                )
+            })
+            .child(
+                h_flex()
+                    .gap(px(16.))
+                    .children(windows.iter().map(|window| gauge(p, window, false))),
+            )
             .into_any_element()
     }
 
@@ -810,7 +984,12 @@ impl AccountsTab {
         let provider = account.provider();
         let label = provider_label(&provider);
         let usage_only = account.usage_only();
-        let (title, note) = if usage_only {
+        let (title, note) = if self.duplicate.as_deref() == Some(&account.id()) {
+            (
+                "Already saved".into(),
+                "Kept one copy and your existing settings.".into(),
+            )
+        } else if usage_only {
             (
                 format!("{label} usage added"),
                 "Only usage shows. This login is never used to switch chats.".to_string(),
@@ -818,7 +997,18 @@ impl AccountsTab {
         } else {
             (
                 format!("{label} saved"),
-                "Available automatically and shown in the sidebar. Chats already open keep their accounts.".to_string(),
+                format!(
+                    "{} Chats already open keep their accounts.",
+                    if account.user_disabled() {
+                        "Paused."
+                    } else if !account.eligible() {
+                        "Only used when you pick it."
+                    } else if account.show_in_titlebar() {
+                        "Available automatically and shown in the sidebar."
+                    } else {
+                        "Available automatically."
+                    }
+                ),
             )
         };
         let email = account.email();
@@ -841,6 +1031,7 @@ impl AccountsTab {
         // a new chat would start on it anyway.
         let first = !usage_only
             && data.registered(&provider).len() == 1
+            && !account.user_disabled()
             && account.status() == "ready"
             && self.client.read(cx).machine().is_none();
         let mut buttons: Vec<AnyElement> = Vec::new();
@@ -858,7 +1049,7 @@ impl AccountsTab {
                 false,
                 None,
                 move |page: &mut Self, _window, cx| {
-                    page.start_chat_on(&agent, &account_id, cx);
+                    page.start_chat_on(&agent, &account_id, _window, cx);
                 },
                 cx,
             ));
@@ -870,11 +1061,7 @@ impl AccountsTab {
             "View account",
             None,
             None,
-            if first {
-                SizedButtonVariant::Outline
-            } else {
-                SizedButtonVariant::Primary
-            },
+            SizedButtonVariant::Outline,
             SizedButtonSize::Default,
             false,
             None,
@@ -889,7 +1076,11 @@ impl AccountsTab {
             "Done",
             None,
             None,
-            SizedButtonVariant::Outline,
+            if first {
+                SizedButtonVariant::Outline
+            } else {
+                SizedButtonVariant::Primary
+            },
             SizedButtonSize::Default,
             false,
             None,
@@ -925,13 +1116,29 @@ impl AccountsTab {
 
     /// Opens a new chat of `agent` on `account_id` in the main window (the sidebar's own agent
     /// launch, which takes the account).
-    pub(crate) fn start_chat_on(&mut self, agent: &str, account_id: &str, cx: &mut Context<Self>) {
-        super::super::super::store::post_store_message(
-            &self.store,
-            json!({ "type": "runSidebarAgent", "agentId": agent, "accountId": account_id }),
-            cx,
-        );
-        self.leave_focused(cx);
+    pub(crate) fn start_chat_on(
+        &mut self,
+        agent: &str,
+        account_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut command = json!({ "type": "runSidebarAgent", "agentId": agent });
+        if !account_id.is_empty() {
+            command["accountId"] = json!(account_id);
+        }
+        super::super::super::store::post_store_message(&self.store, command, cx);
+        self.return_to_work(window, cx);
+    }
+
+    // SettingsModalCommand::Close releases the host handle. Like shell.rs, the page
+    // must also remove its own window or it still covers the chat and its waiting card.
+    pub(super) fn return_to_work(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(Pane::Account(id)) = self.pane.clone() {
+            self.commit_editor(&id, cx);
+        }
+        window.remove_window();
+        self.store.update(cx, |store, cx| store.close(cx));
     }
 
     /// The account's Start work rows in its details: a chat on it once, and new chats here.
@@ -941,7 +1148,7 @@ impl AccountsTab {
         account: &Account,
         data: &AccountsState,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    ) -> Option<Vec<AnyElement>> {
         if account.usage_only() || !account.registered() || account.user_disabled() {
             return None;
         }
@@ -952,7 +1159,6 @@ impl AccountsTab {
             "codex"
         };
         let label = provider_label(provider);
-        let name = account_text(&account.name(), hide);
         let ready = account.status() == "ready";
         let choice = data.new_session_choice(provider);
         let pinned_here = choice["rule"] == "pinned" && choice["id"] == account.id().as_str();
@@ -981,6 +1187,23 @@ impl AccountsTab {
                 cx,
             )
         });
+        let edit = settings_sized_button(
+            p,
+            "accounts-edit-rules",
+            "Edit rules",
+            None,
+            None,
+            SizedButtonVariant::Outline,
+            SizedButtonSize::Sm,
+            false,
+            None,
+            move |page: &mut Self, _, cx| {
+                page.rules_provider = provider;
+                page.leave_focused(cx);
+                page.show_view(AccountsView::Rules, cx)
+            },
+            cx,
+        );
         rows.push(super::super::super::fields::settings_list_item(
             p,
             None,
@@ -996,9 +1219,37 @@ impl AccountsTab {
                     })
                     .into_any_element(),
             ),
-            pin,
+            Some(
+                h_flex()
+                    .gap(px(6.))
+                    .children(pin)
+                    .child(edit)
+                    .into_any_element(),
+            ),
         ));
-        if self.client.read(cx).machine().is_none() && ready {
+        rows.extend(self.chat_row(p, Some(account), cx));
+        Some(rows)
+    }
+    pub(super) fn chat_start_section(
+        &mut self,
+        p: &SettingsPalette,
+        account: &Account,
+        data: &AccountsState,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::Div> {
+        let mut rows = Vec::new();
+        if self.client.read(cx).machine().is_none()
+            && !account.user_disabled()
+            && account.status() == "ready"
+        {
+            let provider = if account.provider() == "claude" {
+                "claude"
+            } else {
+                "codex"
+            };
+            let label = provider_label(provider);
+            let name = account_text(&account.name(), self.hide_emails(cx));
+            let starts = self.new_chats_label(data, provider, self.hide_emails(cx));
             let id = account.id();
             rows.push(super::super::super::fields::settings_list_item(
                 p,
@@ -1022,23 +1273,20 @@ impl AccountsTab {
                     SizedButtonSize::Sm,
                     false,
                     None,
-                    move |page: &mut Self, _window, cx| page.start_chat_on(provider, &id, cx),
+                    move |page: &mut Self, _window, cx| {
+                        page.start_chat_on(provider, &id, _window, cx)
+                    },
                     cx,
                 )),
             ));
         }
-        settings_section(p, "Start work", None, None, rows).map(|section| {
-            div()
-                .px(px(super::editor::DETAIL_INSET))
-                .child(section)
-                .into_any_element()
-        })
+        settings_section(p, "Start work", None, None, rows)
     }
 }
 
 /// The five-hour and weekly windows of a saved account (Q7 "Both windows"), else its headline
 /// windows; a usage-only meter's first two.
-fn overview_windows(account: &Account) -> Vec<UsageWindow> {
+pub(super) fn overview_windows(account: &Account) -> Vec<UsageWindow> {
     if account.usage_only() {
         return account.usage_bars().into_iter().take(2).collect();
     }
@@ -1058,7 +1306,7 @@ fn overview_windows(account: &Account) -> Vec<UsageWindow> {
 }
 
 /// One usage window: its name and percent, the bar, and when it resets.
-fn gauge(p: &SettingsPalette, window: &UsageWindow) -> AnyElement {
+pub(super) fn gauge(p: &SettingsPalette, window: &UsageWindow, expand: bool) -> AnyElement {
     let used = window.used_percent.clamp(0.0, 100.0);
     let reset = window.reset_text().map(|text| {
         let mut chars = text.chars();
@@ -1068,7 +1316,8 @@ fn gauge(p: &SettingsPalette, window: &UsageWindow) -> AnyElement {
         }
     });
     v_flex()
-        .w(px(GAUGE_WIDTH))
+        .when(expand, |row| row.w_full())
+        .when(!expand, |row| row.w(px(GAUGE_WIDTH)))
         .flex_shrink_0()
         .gap(px(3.0))
         .child(
@@ -1084,12 +1333,16 @@ fn gauge(p: &SettingsPalette, window: &UsageWindow) -> AnyElement {
                 .child(div().flex_1())
                 .child(
                     div()
-                        .font_family(MODAL_MONO_FONT)
-                        .text_color(hsla(p.muted))
+                        .text_color(hsla(p.foreground))
                         .child(format!("{}% used", used.round() as i64)),
                 ),
         )
-        .child(super::widgets::usage_bar(p, used, 4.0))
+        .child(
+            h_flex()
+                .w_full()
+                .h(px(5.))
+                .child(super::widgets::usage_bar(p, used, 5.0)),
+        )
         .children(reset.map(|reset| {
             div()
                 .text_size(px(11.0))
@@ -1119,7 +1372,7 @@ pub(crate) fn focused_stage(
         .child(
             v_flex()
                 .w_full()
-                .max_w(px(520.0))
+                .max_w(px(548.0))
                 .gap(px(14.0))
                 .child(
                     v_flex()
@@ -1140,8 +1393,8 @@ pub(crate) fn focused_stage(
                         )
                         .child(
                             div()
-                                .text_size(px(17.0))
-                                .line_height(px(23.0))
+                                .text_size(px(22.0))
+                                .line_height(px(29.0))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(hsla(p.foreground))
                                 .child(title),
@@ -1191,13 +1444,17 @@ pub(crate) fn destination(
         .rounded(px(MODAL_RADIUS_CONTROL))
         .border_1()
         .border_color(hsla(p.hairline))
-        .bg(hsla(p.foreground_alpha(0.02)))
+        .bg(hsla(p.raised))
         .cursor_pointer()
         .hover(|this| this.bg(hsla(p.raised_hover)))
         .on_click(on_click)
         .child(
             div()
-                .size(px(32.0))
+                .size(px(40.0))
+                .rounded(px(10.))
+                .bg(hsla(p.foreground_alpha(0.04)))
+                .border_1()
+                .border_color(hsla(p.hairline))
                 .flex_shrink_0()
                 .flex()
                 .items_center()

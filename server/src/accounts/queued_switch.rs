@@ -226,9 +226,30 @@ pub(crate) fn spawn_waiter(state: &AppState, project_id: &str, session_id: &str)
     }
     let state = state.clone();
     runtime.spawn(async move {
-        switch_when_idle(&state, &key.0, &key.1).await;
-        if let Ok(mut running) = running_waiters().lock() {
-            running.remove(&key);
+        loop {
+            switch_when_idle(&state, &key.0, &key.1).await;
+            // A replacement could have arrived between our last read and retirement. Retire
+            // under the same lock as queue(), or keep watching the replacement.
+            let (owned, project, session) = (state.clone(), key.0.clone(), key.1.clone());
+            let done = tokio::task::spawn_blocking(move || {
+                let _gate = owned.accounts.mutation_gate();
+                let pending = open_gxserver_database(&owned.paths)
+                    .ok()
+                    .and_then(|db| read(&db, &project, &session))
+                    .is_some_and(|q| q.get("accountId").is_some() && q.get("failed").is_none());
+                if !pending {
+                    if let Ok(mut running) = running_waiters().lock() {
+                        running.remove(&(project, session));
+                    }
+                }
+                !pending
+            })
+            .await
+            .unwrap_or(true);
+            if done {
+                break;
+            }
+            tokio::time::sleep(POLL).await;
         }
     });
 }
@@ -267,7 +288,16 @@ fn next_step(state: &AppState, project_id: &str, session_id: &str) -> Step {
     let lifecycle = crate::presentation::effective_lifecycle_state(&session);
     if !matches!(lifecycle.as_str(), "running" | "sleeping") {
         let _gate = state.accounts.mutation_gate();
-        if clear(&repository, &session).unwrap_or(false) {
+        let Ok(Some(current)) = repository.get_session(project_id, session_id) else {
+            return Step::Done;
+        };
+        if !matches!(
+            crate::presentation::effective_lifecycle_state(&current).as_str(),
+            "running" | "sleeping"
+        ) && current.pointer("/runtimeSettings/accountSwitchQueued")
+            == session.pointer("/runtimeSettings/accountSwitchQueued")
+            && clear(&repository, &current).unwrap_or(false)
+        {
             let _ = endpoint::publish(state, &repository, &session);
         }
         return Step::Done;
@@ -308,13 +338,14 @@ async fn switch_when_idle(state: &AppState, project_id: &str, session_id: &str) 
             project_id.to_string(),
             session_id.to_string(),
         );
+        let expected = record.clone();
         let outcome = tokio::task::spawn_blocking(move || {
             let mut params = Map::new();
             params.insert("operation".into(), json!("select"));
             params.insert("projectId".into(), json!(project));
             params.insert("sessionId".into(), json!(session));
             params.insert("accountId".into(), json!(account_id));
-            endpoint::dispatch(&owned, &params).map(|_| ())
+            endpoint::dispatch_checked(&owned, &params, Some(&expected)).map(|_| ())
         })
         .await;
         match outcome {
@@ -341,7 +372,7 @@ async fn switch_when_idle(state: &AppState, project_id: &str, session_id: &str) 
 }
 
 /// The switch could not happen: the session keeps its account and the chat says why.
-fn fail(state: &AppState, project_id: &str, session_id: &str, mut record: Value, reason: &str) {
+fn fail(state: &AppState, project_id: &str, session_id: &str, record: Value, reason: &str) {
     let _gate = state.accounts.mutation_gate();
     let Ok(db) = open_gxserver_database(&state.paths) else {
         return;
@@ -350,27 +381,10 @@ fn fail(state: &AppState, project_id: &str, session_id: &str, mut record: Value,
     let Ok(Some(session)) = repository.get_session(project_id, session_id) else {
         return;
     };
-    // `select` cleared the wait before it refused: put it back with the reason, unless the user
-    // picked another switch meanwhile.
-    let mut runtime = runtime_of(&session);
-    if runtime.get(KEY).is_some_and(|stored| !stored.is_null()) {
+    if session.pointer("/runtimeSettings/accountSwitchQueued") != Some(&record) {
         return;
     }
-    // A switch that started and then failed already shows its own card with Retry (the
-    // `accountSwitch` failed phase); saying it twice would show the same thing twice.
-    let progress = runtime.get("accountSwitch");
-    if progress
-        .and_then(|p| p.get("phase"))
-        .and_then(Value::as_str)
-        == Some("failed")
-        && progress.and_then(|p| p.get("toAccountId")) == record.get("accountId")
-    {
-        return;
-    }
-    record["failed"] = json!(reason);
-    record["failedAt"] = json!(chrono::Utc::now().to_rfc3339());
-    runtime.insert(KEY.into(), record);
-    if endpoint::update_session_members(&repository, &session, &runtime, &[KEY]).is_ok() {
+    if mark_failed(&repository, &session, reason).unwrap_or(false) {
         let _ = endpoint::publish(state, &repository, &session);
     }
 }

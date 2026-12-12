@@ -149,7 +149,7 @@ impl AccountsTab {
     }
 
     /// Starts the one-second status poll of a flow whose job is running.
-    fn ensure_flow_poll(&mut self, key: &str, cx: &mut Context<Self>) {
+    pub(super) fn ensure_flow_poll(&mut self, key: &str, cx: &mut Context<Self>) {
         let Some(flow) = self.flows.get_mut(key) else {
             return;
         };
@@ -200,6 +200,9 @@ impl AccountsTab {
                     let Some(flow) = page.flows.get_mut(&key) else {
                         return;
                     };
+                    if flow.job.as_ref().is_none_or(|job| job["id"] != job_id) {
+                        return;
+                    }
                     let mut connected = None;
                     let mut open_url = None;
                     match result {
@@ -208,10 +211,7 @@ impl AccountsTab {
                                 jobs.iter().find(|job| job["id"] == job_id.as_str())
                             }) {
                                 if next["status"] == "complete" {
-                                    connected = next["accountId"]
-                                        .as_str()
-                                        .filter(|id| !id.is_empty())
-                                        .map(str::to_string);
+                                    connected = Some(next.clone());
                                 }
                                 // A sign-in on another computer opens nothing here by itself:
                                 // its page opens on this device once, as a local one opens in
@@ -236,15 +236,8 @@ impl AccountsTab {
                             cx,
                         );
                     }
-                    if let Some(account_id) = connected {
-                        // A new account, added from Add account, lands on the receipt (overview.rs).
-                        let next = if matches!(page.pane, Some(Pane::Add(_) | Pane::AddPick)) {
-                            Pane::Added(account_id.clone())
-                        } else {
-                            Pane::Account(account_id.clone())
-                        };
-                        page.select_pane(next, cx);
-                        page.mark_connected(account_id, cx);
+                    if let Some(job) = connected {
+                        page.finish_setup(&job, cx);
                     }
                     cx.notify();
                 });
@@ -269,6 +262,9 @@ impl AccountsTab {
         };
         flow.starting = true;
         flow.error.clear();
+        flow.job = None;
+        flow.code.clear();
+        flow.opened_url = false;
         flow.terminal = false;
         let mut params = json!({
             "operation": "setupStart",
@@ -335,6 +331,14 @@ impl AccountsTab {
                             }
                         }
                     }
+                    if let Some(job) = page
+                        .flows
+                        .get(&key)
+                        .and_then(|flow| flow.job.clone())
+                        .filter(|job| job["status"] == "complete")
+                    {
+                        page.finish_setup(&job, cx);
+                    }
                     page.ensure_flow_poll(&key, cx);
                     cx.notify();
                 });
@@ -383,6 +387,8 @@ impl AccountsTab {
         clear_code: bool,
         cx: &mut Context<Self>,
     ) {
+        let cancel = params["operation"] == "setupCancel";
+        let job_id = params["jobId"].clone();
         let this = cx.weak_entity();
         let key = key.to_string();
         super::client::AccountsClient::call(
@@ -392,6 +398,19 @@ impl AccountsTab {
                 let _ = this.update(cx, |page, cx| {
                     if let Some(flow) = page.flows.get_mut(&key) {
                         match result {
+                            Ok(_) if flow.job.as_ref().is_none_or(|job| job["id"] != job_id) => {
+                                return;
+                            }
+                            Ok(_) if cancel => {
+                                if let Some(id) = job_id.as_str() {
+                                    page.completed_jobs.insert(id.to_owned());
+                                }
+                                page.flows.remove(&key);
+                                page.pending_job = None;
+                                if matches!(page.pane, Some(Pane::Add(_))) {
+                                    page.leave_focused(cx);
+                                }
+                            }
                             Ok(_) if clear_code => flow.code.clear(),
                             Ok(_) => {}
                             Err(error) => flow.error = error,
@@ -548,13 +567,14 @@ impl AccountsTab {
                 .filter(|url| !url.is_empty())
             {
                 let url = url.to_string();
+                let link = url.clone();
                 actions.push(settings_sized_button(
                     p,
                     SharedString::from(format!("{key}-open-page")),
                     if machine_name.is_some() {
                         "Open the sign-in page"
                     } else {
-                        "Open the page again"
+                        "Open browser again"
                     },
                     None,
                     None,
@@ -568,6 +588,25 @@ impl AccountsTab {
                             json!({ "type": "openExternalUrl", "url": url }),
                             cx,
                         );
+                    },
+                    cx,
+                ));
+                actions.push(settings_sized_button(
+                    p,
+                    SharedString::from(format!("{key}-copy-link")),
+                    "Copy link",
+                    None,
+                    None,
+                    SizedButtonVariant::Outline,
+                    SizedButtonSize::Sm,
+                    false,
+                    None,
+                    move |page: &mut Self, _, cx| {
+                        super::super::super::store::store_copy_to_clipboard(
+                            &page.store,
+                            link.clone(),
+                            cx,
+                        )
                     },
                     cx,
                 ));
@@ -623,6 +662,21 @@ impl AccountsTab {
                             cx,
                         )
                     },
+                    cx,
+                ));
+            }
+            if !saving && job.is_some() {
+                actions.push(settings_sized_button(
+                    p,
+                    SharedString::from(format!("{key}-later")),
+                    "Finish later",
+                    None,
+                    None,
+                    SizedButtonVariant::Ghost,
+                    SizedButtonSize::Sm,
+                    false,
+                    None,
+                    |page: &mut Self, _, cx| page.leave_focused(cx),
                     cx,
                 ));
             }
