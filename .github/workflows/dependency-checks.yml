@@ -108,6 +108,7 @@ jobs:
         # The bridge ships in the iPhone and Android apps; each platform compiles different files.
         goos: [android, ios]
     env:
+      GOTOOLCHAIN: local
       GOVULNCHECK_VERSION: v1.10.0
     steps:
       - uses: actions/checkout@v6
@@ -115,7 +116,7 @@ jobs:
           submodules: false
       - uses: actions/setup-go@v6
         with:
-          go-version: '1.27.4'
+          go-version: '1.27.5'
           cache-dependency-path: apps/mobile/tailcat-bridge/go.sum
       - name: Install govulncheck
         run: tooling/release-gpui/retry.sh 3 5 -- go install "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}"

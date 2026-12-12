@@ -604,6 +604,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
+      GOTOOLCHAIN: local
       CARGO_INCREMENTAL: '0'
       KACHE_STORE_SET: gxserver-linux-x64-1
       ZIG_GLOBAL_CACHE_DIR: ${{ github.workspace }}/build/zig-global-cache
@@ -662,7 +663,7 @@ jobs:
       # Cloud Boxes: the Linux package's tailcat is cross-compiled with Go (package-remote-linux.mjs).
       - uses: actions/setup-go@v6
         with:
-          go-version: '1.27.4'
+          go-version: '1.27.5'
           cache: false
       - name: Install pinned Zig toolchain
         run: |
@@ -719,6 +720,7 @@ jobs:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 45
     env:
+      GOTOOLCHAIN: local
       CARGO_INCREMENTAL: '0'
       KACHE_STORE_SET: gxserver-linux-arm64-1
       ZIG_GLOBAL_CACHE_DIR: ${{ github.workspace }}/build/zig-global-cache
@@ -777,7 +779,7 @@ jobs:
       # Cloud Boxes: the Linux package's tailcat is cross-compiled with Go (package-remote-linux.mjs).
       - uses: actions/setup-go@v6
         with:
-          go-version: '1.27.4'
+          go-version: '1.27.5'
           cache: false
       - name: Install pinned Zig toolchain
         run: |
