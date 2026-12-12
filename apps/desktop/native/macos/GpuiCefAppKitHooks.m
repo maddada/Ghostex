@@ -2369,3 +2369,25 @@ bool GhostexGpuiMainMenuTakesCurrentFunctionKey(void) {
   }
   return [NSApp.mainMenu performKeyEquivalent:event];
 }
+
+/*
+ CDXC:Browser 2026-12-12 WHY:
+ GPUI's macOS ScrollEvent collapses NSEvent.momentumPhase into TouchPhase::Moved
+ and loses MayBegin/Stationary/Cancelled. Reading the live scrollWheel NSEvent
+ directly during synchronous scroll dispatch gives CEF 158's SendWheelEvent
+ exact phase and momentumPhase bits without modifying the zed submodule.
+ */
+bool GhostexGpuiCurrentScrollWheelPhases(uint32_t *phase_out,
+                                         uint32_t *momentum_phase_out) {
+  NSEvent *event = NSApp.currentEvent;
+  if (event == nil || event.type != NSEventTypeScrollWheel) {
+    return false;
+  }
+  if (phase_out != NULL) {
+    *phase_out = (uint32_t)event.phase;
+  }
+  if (momentum_phase_out != NULL) {
+    *momentum_phase_out = (uint32_t)event.momentumPhase;
+  }
+  return true;
+}

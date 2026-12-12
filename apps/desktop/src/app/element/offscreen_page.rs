@@ -194,7 +194,38 @@ impl OffscreenPageState {
             let _ = sender.unbounded_send(event);
         });
         let events = cx.spawn_in(window, async move |this, cx| {
-            while let Some(event) = receiver.next().await {
+            let external_bf = crate::cef::external_begin_frame();
+            loop {
+                let next_event = if external_bf {
+                    let recv = receiver.next();
+                    let idle_timer = cx
+                        .background_executor()
+                        .timer(crate::cef::EXTERNAL_BEGIN_FRAME_IDLE_PROBE);
+                    futures::pin_mut!(recv, idle_timer);
+                    match futures::future::select(recv, idle_timer).await {
+                        futures::future::Either::Left((Some(event), _)) => Some(event),
+                        futures::future::Either::Left((None, _)) => break,
+                        futures::future::Either::Right(((), _)) => {
+                            if this.upgrade().is_none() {
+                                break;
+                            }
+                            let _ = this.read_with(cx, |state, _| {
+                                if let Some(browser) = state.browser.as_ref() {
+                                    browser.idle_probe();
+                                }
+                            });
+                            None
+                        }
+                    }
+                } else {
+                    match receiver.next().await {
+                        Some(event) => Some(event),
+                        None => break,
+                    }
+                };
+                let Some(event) = next_event else {
+                    continue;
+                };
                 let mut event = Some(event);
                 let delivered = crate::app::element::page_frame::retry_while_app_borrowed(
                     cx.background_executor().clone(),

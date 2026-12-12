@@ -356,6 +356,9 @@ impl DockedDevTools {
         if self.windowless {
             register_native_view_browser(host_view_key(&host), browser, false, false);
             host.set_windowless_frame_rate(OFFSCREEN_FRAME_RATE);
+            if let Some(view) = self.view.borrow().as_ref() {
+                view.frame_rate().note_load_activity(browser);
+            }
             *self.browser.borrow_mut() = Some(browser.clone());
             crate::support_logs::append(
                 crate::support_logs::GpuiSupportLog::TerminalFocus,
@@ -452,6 +455,9 @@ impl DockedDevTools {
             host.was_hidden(c_int::from(!shown));
             if shown {
                 host.invalidate(cef::PaintElementType::VIEW);
+                if let (Some(browser), Some(view)) = (browser.as_ref(), self.view.borrow().as_ref()) {
+                    view.frame_rate().note_load_activity(browser);
+                }
             }
             return;
         }
@@ -461,6 +467,18 @@ impl DockedDevTools {
         self.shown.set(Some(shown));
         set_cef_native_view_hidden(view, !shown);
         platform::set_native_view_visible(view, shown);
+    }
+
+    /// Lightweight idle BeginFrame probe for visible windowless DevTools (`frame_rate.rs`).
+    pub(crate) fn idle_probe(&self) {
+        if !self.windowless || self.shown.get() != Some(true) {
+            return;
+        }
+        if let (Some(browser), Some(view)) =
+            (self.browser.borrow().as_ref(), self.view.borrow().as_ref())
+        {
+            view.frame_rate().idle_probe(browser);
+        }
     }
 
     /// See `CefBrowser::set_motion_hidden`.

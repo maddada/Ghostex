@@ -14,12 +14,13 @@
 
 use crate::cef::{
     self, CpuPageFrame, FrameRect, FrameUpdate, GpuPageFrame, OffscreenMouseButton,
-    OffscreenPageInput, OffscreenView,
+    OffscreenPageInput, OffscreenView, OffscreenWheelEvent, OffscreenWheelPhase,
 };
 use gpui::{
     App, Bounds, Corners, CursorStyle, DevicePixels, DispatchPhase, DynamicTexture, ExternalPaths,
     FocusHandle, Hitbox, KeyUpEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    Pixels, Point, RenderImage, ScrollDelta, ScrollEvent, UTF16Selection, Window, point, px, size,
+    Pixels, Point, RenderImage, ScrollDelta, ScrollEvent, TouchPhase, UTF16Selection, Window,
+    point, px, size,
 };
 use std::cell::RefCell;
 use std::ops::Range;
@@ -46,6 +47,14 @@ impl PageTarget {
 
     pub(crate) fn view(&self) -> &Arc<OffscreenView> {
         &self.view
+    }
+
+    pub(crate) fn note_interaction(&self) {
+        self.view.frame_rate().note_interaction(&self.browser);
+    }
+
+    pub(crate) fn note_hover(&self) {
+        self.view.frame_rate().note_hover(&self.browser);
     }
 }
 
@@ -114,6 +123,10 @@ pub(crate) struct PageFrame {
     /// A frame of the element's own size was drawn: until then frames of another size (the page
     /// was made at a size it no longer has) are not drawn at all.
     matched: bool,
+    /// Tracks whether a direct precise scroll gesture began via GPUI's `TouchPhase::Started` (on
+    /// platforms without native macOS `NSEvent.phase`/`momentumPhase`, so CEF only receives
+    /// coherent `Began -> Changed -> Ended` phase transitions).
+    scroll_gesture_active: bool,
 }
 
 pub(crate) type SharedPageFrame = Rc<RefCell<PageFrame>>;
@@ -141,6 +154,12 @@ impl PageFrame {
         self.composing = None;
         self.file_drag = None;
         self.matched = false;
+        self.scroll_gesture_active = false;
+    }
+
+    /// True while waiting for the first frame or a matching post-resize frame.
+    fn awaiting_frame(&self) -> bool {
+        !self.frozen && (self.picture.is_none() || self.held || !self.matched)
     }
 
     pub(crate) fn target(&self) -> Option<&PageTarget> {
@@ -362,7 +381,7 @@ pub(crate) fn paint_page_frame(
     sweep_retired(window, cx);
     super::page_keys::note_page_focus_handle(focus, frame);
     let focused = focus.is_focused(window);
-    let (target, cursor, needs_frame) = {
+    let (target, cursor, needs_frame, awaiting_frame) = {
         let mut state = frame.borrow_mut();
         state.bounds = bounds;
         state.sync_focus(focused);
@@ -387,26 +406,40 @@ pub(crate) fn paint_page_frame(
                 .as_ref()
                 .map_or(CursorStyle::Arrow, |target| target.view.cursor()),
             needs_frame,
+            state.awaiting_frame(),
         )
     };
-    if needs_frame {
-        window.request_animation_frame();
-    }
     paint_picture(frame, bounds, corner_radii, window);
     let Some(target) = target else {
+        if needs_frame {
+            window.request_animation_frame();
+        }
         return;
     };
     target
         .view
         .frame_rate()
         .note_gpui_paint(target.browser_id());
-    target.view.frame_rate().follow(
-        &target.browser,
-        cef::display_frame_rate(
+    let keep_pumping = if cef::external_begin_frame() {
+        target.view.frame_rate().tick_external_begin_frame(
+            &target.browser,
             page_refresh_interval(window, cx),
             target.view.frames().latest_is_gpu(),
-        ),
-    );
+            awaiting_frame,
+        )
+    } else {
+        target.view.frame_rate().follow(
+            &target.browser,
+            cef::display_frame_rate(
+                page_refresh_interval(window, cx),
+                target.view.frames().latest_is_gpu(),
+            ),
+        );
+        false
+    };
+    if needs_frame || keep_pumping {
+        window.request_animation_frame();
+    }
     window.set_cursor_style(cursor, hitbox);
     window.handle_input(
         focus,
@@ -494,6 +527,15 @@ fn page_point(bounds: Bounds<Pixels>, position: Point<Pixels>) -> (i32, i32) {
     )
 }
 
+/// Exact floating-point DIP coordinates relative to the page's top-left corner, for
+/// `SendWheelEvent`.
+fn page_point_f32(bounds: Bounds<Pixels>, position: Point<Pixels>) -> (f32, f32) {
+    (
+        (position.x - bounds.origin.x).as_f32(),
+        (position.y - bounds.origin.y).as_f32(),
+    )
+}
+
 fn offscreen_button(button: MouseButton) -> Option<OffscreenMouseButton> {
     match button {
         MouseButton::Left => Some(OffscreenMouseButton::Left),
@@ -528,6 +570,10 @@ fn register_pointer(
                 // A drag the page started: the page is its own drop target until the button
                 // comes up.
                 target.page_drag_move(&target.view, x, y, modifiers);
+                target.note_interaction();
+                if cef::external_begin_frame() {
+                    window.refresh();
+                }
                 return;
             }
             // Files from the system are being dragged (handled by `page_file_drops`).
@@ -536,8 +582,20 @@ fn register_pointer(
             }
             if hovered || state.pressed.is_some() {
                 target.mouse_move(x, y, modifiers, false);
+                if state.pressed.is_some() {
+                    target.note_interaction();
+                } else {
+                    target.note_hover();
+                }
+                if cef::external_begin_frame() {
+                    window.refresh();
+                }
             } else if state.hovered {
                 target.mouse_move(x, y, modifiers, true);
+                target.note_hover();
+                if cef::external_begin_frame() {
+                    window.refresh();
+                }
             }
             state.hovered = hovered;
         });
@@ -567,6 +625,10 @@ fn register_pointer(
                 let (x, y) = page_point(bounds, event.position);
                 let modifiers = cef::offscreen_modifiers(&event.modifiers, None);
                 target.mouse_click(x, y, button, false, event.click_count as i32, modifiers);
+                target.note_interaction();
+                if cef::external_begin_frame() {
+                    window.refresh();
+                }
                 state.pressed = Some(button);
                 state.click_count = event.click_count as i32;
             }
@@ -579,7 +641,7 @@ fn register_pointer(
     {
         let frame = frame.clone();
         let target = target.clone();
-        window.on_mouse_event(move |event: &MouseUpEvent, phase, _, _| {
+        window.on_mouse_event(move |event: &MouseUpEvent, phase, window, _| {
             if phase != DispatchPhase::Bubble {
                 return;
             }
@@ -595,33 +657,93 @@ fn register_pointer(
             let modifiers = cef::offscreen_modifiers(&event.modifiers, None);
             if target.view.with_drag(|drag| drag.is_some()) {
                 target.page_drag_end(&target.view, x, y, modifiers);
+                target.note_interaction();
+                if cef::external_begin_frame() {
+                    window.refresh();
+                }
                 return;
             }
             target.mouse_click(x, y, button, true, state.click_count, modifiers);
+            target.note_interaction();
+            if cef::external_begin_frame() {
+                window.refresh();
+            }
         });
     }
     {
+        let frame = frame.clone();
         let hitbox = hitbox.clone();
         window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
             if phase != DispatchPhase::Bubble || !hitbox.should_handle_scroll(window) {
                 return;
             }
-            let (x, y) = page_point(bounds, event.position);
+            let (x, y) = page_point_f32(bounds, event.position);
+            let (screen_origin_x, screen_origin_y) = target.view.screen_origin();
             let modifiers = cef::offscreen_modifiers(&event.modifiers, None);
-            // A trackpad's pixel deltas scroll by exactly that; a wheel's lines by 40 DIPs each,
-            // Chromium's own step.
-            let (delta, precise) = match event.delta {
-                ScrollDelta::Pixels(delta) => (delta, true),
-                ScrollDelta::Lines(_) => (event.delta.pixel_delta(px(40.0)), false),
+            // A trackpad's pixel deltas scroll by exact floating-point DIPs; a discrete wheel's
+            // lines scale by 40 DIPs per notch (Chromium's standard line height).
+            const PIXELS_PER_TICK: f32 = 40.0;
+            let (delta_x, delta_y, wheel_ticks_x, wheel_ticks_y, precise) = match event.delta {
+                ScrollDelta::Pixels(delta) => {
+                    let dx = delta.x.as_f32();
+                    let dy = delta.y.as_f32();
+                    (dx, dy, dx / PIXELS_PER_TICK, dy / PIXELS_PER_TICK, true)
+                }
+                ScrollDelta::Lines(lines) => (
+                    lines.x * PIXELS_PER_TICK,
+                    lines.y * PIXELS_PER_TICK,
+                    lines.x,
+                    lines.y,
+                    false,
+                ),
             };
-            target.mouse_wheel(
+            let (scroll_phase, momentum_phase) = if let Some((raw_phase, raw_momentum)) =
+                cef::current_scroll_wheel_phases()
+            {
+                (
+                    OffscreenWheelPhase::from_macos_nsevent_phase(raw_phase, false),
+                    OffscreenWheelPhase::from_macos_nsevent_phase(raw_momentum, true),
+                )
+            } else if precise {
+                // Only send coherent Began -> Changed -> Ended sequences: Wayland sends
+                // `TouchPhase::Moved` without a `Started`, which stays `None` per CEF's contract.
+                let mut state = frame.borrow_mut();
+                let phase = match event.touch_phase {
+                    TouchPhase::Started => {
+                        state.scroll_gesture_active = true;
+                        OffscreenWheelPhase::Began
+                    }
+                    TouchPhase::Moved if state.scroll_gesture_active => {
+                        OffscreenWheelPhase::Changed
+                    }
+                    TouchPhase::Ended if state.scroll_gesture_active => {
+                        state.scroll_gesture_active = false;
+                        OffscreenWheelPhase::Ended
+                    }
+                    _ => OffscreenWheelPhase::None,
+                };
+                (phase, OffscreenWheelPhase::None)
+            } else {
+                (OffscreenWheelPhase::None, OffscreenWheelPhase::None)
+            };
+            target.mouse_wheel(&OffscreenWheelEvent {
                 x,
                 y,
-                delta.x.as_f32().round() as i32,
-                delta.y.as_f32().round() as i32,
+                screen_x: screen_origin_x as f32 + x,
+                screen_y: screen_origin_y as f32 + y,
+                delta_x,
+                delta_y,
+                wheel_ticks_x,
+                wheel_ticks_y,
                 modifiers,
                 precise,
-            );
+                phase: scroll_phase,
+                momentum_phase,
+            });
+            target.note_interaction();
+            if cef::external_begin_frame() {
+                window.refresh();
+            }
             cx.stop_propagation();
         });
     }
@@ -643,23 +765,35 @@ where
     E: gpui::InteractiveElement,
 {
     let frame = frame.clone();
-    element.on_pinch(move |event, _, cx| {
+    element.on_pinch(move |event, window, cx| {
         let state = frame.borrow();
         let Some(target) = state.target.as_ref() else {
             return;
         };
-        let (x, y) = page_point(state.bounds, event.position);
+        let (x, y) = page_point_f32(state.bounds, event.position);
+        let (screen_origin_x, screen_origin_y) = target.view.screen_origin();
         let mut modifiers = event.modifiers;
         modifiers.control = true;
         let modifiers = cef::offscreen_modifiers(&modifiers, None);
-        target.mouse_wheel(
+        let delta_y = event.delta * 100.0;
+        target.mouse_wheel(&OffscreenWheelEvent {
             x,
             y,
-            0,
-            (event.delta * 100.0).round() as i32,
+            screen_x: screen_origin_x as f32 + x,
+            screen_y: screen_origin_y as f32 + y,
+            delta_x: 0.0,
+            delta_y,
+            wheel_ticks_x: 0.0,
+            wheel_ticks_y: delta_y / 40.0,
             modifiers,
-            true,
-        );
+            precise: true,
+            phase: OffscreenWheelPhase::None,
+            momentum_phase: OffscreenWheelPhase::None,
+        });
+        target.note_interaction();
+        if cef::external_begin_frame() {
+            window.refresh();
+        }
         cx.stop_propagation();
     })
 }

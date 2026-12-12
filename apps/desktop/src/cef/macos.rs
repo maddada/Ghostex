@@ -30,6 +30,10 @@ unsafe extern "C" {
     fn GhostexGpuiCEFPrepareApplication();
     fn GhostexGpuiCEFSystemUsesDarkPageAppearance() -> bool;
     fn GhostexGpuiMainMenuTakesCurrentFunctionKey() -> bool;
+    fn GhostexGpuiCurrentScrollWheelPhases(
+        phase_out: *mut u32,
+        momentum_phase_out: *mut u32,
+    ) -> bool;
     fn GhostexGpuiCEFInstallApplicationHooks();
     fn GhostexGpuiCEFStartMessageLoop();
     fn GhostexGpuiCEFCancelMessageLoopStart();
@@ -166,6 +170,16 @@ pub(super) fn system_uses_dark_page_appearance() -> bool {
 /// Fn+D); true when a menu item took it. See GpuiCefAppKitHooks.m for why.
 pub(crate) fn main_menu_takes_current_function_key() -> bool {
     unsafe { GhostexGpuiMainMenuTakesCurrentFunctionKey() }
+}
+
+/// Reads `(NSEvent.phase, NSEvent.momentumPhase)` from the live `scrollWheel:` event AppKit is
+/// dispatching right now, so CEF 158's `SendWheelEvent` receives exact trackpad gesture and
+/// momentum phases.
+pub(crate) fn current_scroll_wheel_phases() -> Option<(u32, u32)> {
+    let mut phase = 0u32;
+    let mut momentum_phase = 0u32;
+    let ok = unsafe { GhostexGpuiCurrentScrollWheelPhases(&mut phase, &mut momentum_phase) };
+    ok.then_some((phase, momentum_phase))
 }
 
 /// LaunchServices already activates the running app on a second launch.

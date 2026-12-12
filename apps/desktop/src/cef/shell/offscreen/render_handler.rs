@@ -92,6 +92,12 @@ impl OffscreenView {
         (geometry.width, geometry.height, geometry.scale)
     }
 
+    /// The page's top-left corner on screen, in DIPs (for `WheelInputEvent::screen_x/y`).
+    pub fn screen_origin(&self) -> (i32, i32) {
+        let geometry = self.geometry();
+        (geometry.screen_x, geometry.screen_y)
+    }
+
     /// Records a new size (DIPs), scale and screen position; returns whether the size and whether
     /// the scale changed (the caller tells Chromium: `was_resized`, `notify_screen_info_changed`).
     pub fn set_geometry(
@@ -173,6 +179,7 @@ impl OffscreenView {
 pub fn windowless_window_info(parent: cef::sys::cef_window_handle_t) -> WindowInfo {
     let mut window_info = WindowInfo::default().set_as_windowless(parent);
     window_info.shared_texture_enabled = c_int::from(OffscreenView::accelerated_paint());
+    window_info.external_begin_frame_enabled = c_int::from(external_begin_frame());
     window_info
 }
 

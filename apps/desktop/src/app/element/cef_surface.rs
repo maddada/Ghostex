@@ -201,12 +201,41 @@ impl CefSurface {
             )));
             cx.spawn(async move |surface, cx| {
                 use futures::StreamExt as _;
-                while woken.next().await.is_some() {
-                    if !crate::app::element::page_frame::retry_while_app_borrowed(
-                        cx.background_executor().clone(),
-                        || surface.update(cx, |_, cx| cx.notify()).is_ok(),
-                    )
-                    .await
+                let external_bf = crate::cef::external_begin_frame();
+                loop {
+                    let woke = if external_bf {
+                        let next_wake = woken.next();
+                        let idle_timer = cx
+                            .background_executor()
+                            .timer(crate::cef::EXTERNAL_BEGIN_FRAME_IDLE_PROBE);
+                        futures::pin_mut!(next_wake, idle_timer);
+                        match futures::future::select(next_wake, idle_timer).await {
+                            futures::future::Either::Left((Some(()), _)) => true,
+                            futures::future::Either::Left((None, _)) => break,
+                            futures::future::Either::Right(((), _)) => {
+                                if surface.upgrade().is_none() {
+                                    break;
+                                }
+                                let _ = surface.read_with(cx, |surface, _| {
+                                    if surface.visible {
+                                        surface.browser.idle_probe();
+                                    }
+                                });
+                                false
+                            }
+                        }
+                    } else {
+                        match woken.next().await {
+                            Some(()) => true,
+                            None => break,
+                        }
+                    };
+                    if woke
+                        && !crate::app::element::page_frame::retry_while_app_borrowed(
+                            cx.background_executor().clone(),
+                            || surface.update(cx, |_, cx| cx.notify()).is_ok(),
+                        )
+                        .await
                     {
                         break;
                     }

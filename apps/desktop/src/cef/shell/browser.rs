@@ -409,6 +409,7 @@ impl CefBrowser {
             let native_view = host_view_key(&host);
             if windowless {
                 host.set_windowless_frame_rate(OFFSCREEN_FRAME_RATE);
+                view.frame_rate().note_load_activity(&browser);
             } else {
                 #[cfg(target_os = "macos")]
                 {
@@ -553,6 +554,7 @@ impl CefBrowser {
             }
             if resized || rescaled {
                 host.was_resized();
+                self.view.frame_rate().note_load_activity(&browser);
             }
             return;
         }
@@ -815,6 +817,7 @@ impl CefBrowser {
             host.was_hidden(c_int::from(!visible));
             if visible {
                 host.invalidate(cef::PaintElementType::VIEW);
+                self.view.frame_rate().note_load_activity(&browser);
             }
             self.last_visible.set(Some(visible));
             note_page_view_on_screen(self.identifier(), visible);
@@ -977,10 +980,25 @@ impl CefBrowser {
         select_all_in_browser(&browser);
     }
 
+    /// Lightweight idle BeginFrame probe for visible windowless pages (`frame_rate.rs`).
+    pub fn idle_probe(&self) {
+        if !self.windowless {
+            return;
+        }
+        if self.last_visible.get() == Some(true) {
+            let browser = self.browser.borrow();
+            self.view.frame_rate().idle_probe(&browser);
+        }
+        self.docked_dev_tools.idle_probe();
+    }
+
     pub fn load_url(&self, url: &str) {
         let browser = self.browser.borrow();
         if let Some(frame) = browser.main_frame() {
             frame.load_url(Some(&cef::CefString::from(url)));
+        }
+        if self.windowless {
+            self.view.frame_rate().note_load_activity(&browser);
         }
     }
 
@@ -1035,7 +1053,11 @@ impl CefBrowser {
 
     pub fn reload(&self) {
         self.focus();
-        self.browser.borrow().reload();
+        let browser = self.browser.borrow();
+        browser.reload();
+        if self.windowless {
+            self.view.frame_rate().note_load_activity(&browser);
+        }
     }
 
     /// Switches the page's user agent and reloads it so the site serves the matching layout.

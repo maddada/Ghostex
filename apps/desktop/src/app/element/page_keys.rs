@@ -164,6 +164,10 @@ fn forward_key_down(frame: &SharedPageFrame, keystroke: &Keystroke, window: &Win
     // macOS: Blink reads no Command shortcuts from key events; edit commands run on the frame.
     if let Some(command) = cef::offscreen_edit_command(keystroke) {
         target.edit_command(command);
+        target.note_interaction();
+        if cef::external_begin_frame() {
+            target.view().frames().wake();
+        }
         return true;
     }
     let events = cef::offscreen_key_events(keystroke, true);
@@ -171,6 +175,10 @@ fn forward_key_down(frame: &SharedPageFrame, keystroke: &Keystroke, window: &Win
         && let Some(first) = events.first()
     {
         target.key_down_with_command(first, text);
+        target.note_interaction();
+        if cef::external_begin_frame() {
+            target.view().frames().wake();
+        }
         return true;
     }
     if could_be_shortcut(keystroke)
@@ -187,6 +195,10 @@ fn forward_key_down(frame: &SharedPageFrame, keystroke: &Keystroke, window: &Win
     }
     for key in events {
         target.key(&key);
+    }
+    target.note_interaction();
+    if cef::external_begin_frame() {
+        target.view().frames().wake();
     }
     true
 }

@@ -4,7 +4,8 @@
 //! `CefBrowser`), so the element forwards input the same way to both.
 use super::*;
 use cef::{
-    CompositionUnderline, DragOperationsMask, ImplDragData as _, MouseButtonType, MouseEvent,
+    CompositionUnderline, DragOperationsMask, GestureScrollUnits, ImplDragData as _,
+    MouseButtonType, MouseEvent, WheelEventPhase, WheelInputEvent,
 };
 
 /// CEF's `cef_event_flags_t` bits (stable across CEF versions).
@@ -15,8 +16,82 @@ const EVENTFLAG_LEFT_MOUSE_BUTTON: u32 = 1 << 4;
 const EVENTFLAG_MIDDLE_MOUSE_BUTTON: u32 = 1 << 5;
 const EVENTFLAG_RIGHT_MOUSE_BUTTON: u32 = 1 << 6;
 const EVENTFLAG_COMMAND_DOWN: u32 = 1 << 7;
-/// Marks a wheel event as a trackpad's precise scroll (`EVENTFLAG_PRECISION_SCROLLING_DELTA`).
-const EVENTFLAG_PRECISION_SCROLLING_DELTA: u32 = 1 << 14;
+
+/// Scroll gesture phase for CEF 158's `SendWheelEvent` (`cef_wheel_event_phase_t`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OffscreenWheelPhase {
+    #[default]
+    None,
+    Began,
+    Stationary,
+    Changed,
+    Ended,
+    Cancelled,
+    MayBegin,
+    Blocked,
+}
+
+impl OffscreenWheelPhase {
+    /// Maps an AppKit `NSEventPhase` bitmask (`0`, `Began=1`, `Stationary=2`, `Changed=4`,
+    /// `Ended=8`, `Cancelled=16`, `MayBegin=32`) to a CEF wheel phase. `allow_blocked` is false
+    /// for direct `phase` (CEF rejects `BLOCKED` on `phase`).
+    pub fn from_macos_nsevent_phase(bits: u32, allow_blocked: bool) -> Self {
+        if bits & 16 != 0 {
+            Self::Cancelled
+        } else if bits & 8 != 0 {
+            Self::Ended
+        } else if bits & 1 != 0 {
+            Self::Began
+        } else if bits & 4 != 0 {
+            Self::Changed
+        } else if bits & 2 != 0 {
+            Self::Stationary
+        } else if bits & 32 != 0 {
+            Self::MayBegin
+        } else if allow_blocked && bits & 64 != 0 {
+            Self::Blocked
+        } else {
+            Self::None
+        }
+    }
+
+    fn cef(self) -> WheelEventPhase {
+        use cef::sys::cef_wheel_event_phase_t as P;
+        WheelEventPhase::from(match self {
+            Self::None => P::CEF_WHEEL_PHASE_NONE,
+            Self::Began => P::CEF_WHEEL_PHASE_BEGAN,
+            Self::Stationary => P::CEF_WHEEL_PHASE_STATIONARY,
+            Self::Changed => P::CEF_WHEEL_PHASE_CHANGED,
+            Self::Ended => P::CEF_WHEEL_PHASE_ENDED,
+            Self::Cancelled => P::CEF_WHEEL_PHASE_CANCELLED,
+            Self::MayBegin => P::CEF_WHEEL_PHASE_MAY_BEGIN,
+            Self::Blocked => P::CEF_WHEEL_PHASE_BLOCKED,
+        })
+    }
+}
+
+/// One wheel or trackpad scroll event forwarded via CEF 158's `SendWheelEvent`.
+///
+/// CDXC:Browser 2026-12-12 DECISION:
+/// User (Q1455, "Smoother scrolling in windowless Live pages"): move windowless pages from CEF's
+/// legacy integer `SendMouseWheelEvent` to CEF 158's `SendWheelEvent` (`_cef_wheel_input_event_t`),
+/// preserving fractional pixel deltas (so slow trackpad glides under 0.5 px are not rounded to 0
+/// and dropped) and coherent scroll/momentum phases across macOS, Linux, and Windows.
+#[derive(Clone, Copy, Debug)]
+pub struct OffscreenWheelEvent {
+    pub x: f32,
+    pub y: f32,
+    pub screen_x: f32,
+    pub screen_y: f32,
+    pub delta_x: f32,
+    pub delta_y: f32,
+    pub wheel_ticks_x: f32,
+    pub wheel_ticks_y: f32,
+    pub modifiers: u32,
+    pub precise: bool,
+    pub phase: OffscreenWheelPhase,
+    pub momentum_phase: OffscreenWheelPhase,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OffscreenMouseButton {
@@ -215,28 +290,41 @@ pub trait OffscreenPageInput {
         }
     }
 
-    /// `delta_x`/`delta_y` in DIPs; positive `delta_y` scrolls the page up (towards its top).
-    /// `precise` marks a trackpad's pixel deltas, which Chromium scrolls by exactly, without
-    /// its wheel animation.
-    fn mouse_wheel(
-        &self,
-        x: i32,
-        y: i32,
-        delta_x: i32,
-        delta_y: i32,
-        modifiers: u32,
-        precise: bool,
-    ) {
-        if delta_x == 0 && delta_y == 0 {
+    /// Forwards a wheel or trackpad scroll event through CEF 158's `SendWheelEvent`, preserving
+    /// fractional pixel deltas and coherent gesture/momentum phases. Zero-delta phase transition
+    /// events (such as `Began`, `MayBegin`, `Ended`, `Cancelled`) are forwarded too so Chromium
+    /// sees complete gesture boundaries.
+    fn mouse_wheel(&self, event: &OffscreenWheelEvent) {
+        if event.delta_x == 0.0
+            && event.delta_y == 0.0
+            && event.phase == OffscreenWheelPhase::None
+            && event.momentum_phase == OffscreenWheelPhase::None
+        {
             return;
         }
         if let Some(host) = self.page_host() {
-            let modifiers = if precise {
-                modifiers | EVENTFLAG_PRECISION_SCROLLING_DELTA
+            let delta_units = if event.precise {
+                cef::sys::cef_gesture_scroll_units_t::CEF_GESTURE_SCROLL_PRECISE_PIXEL
             } else {
-                modifiers
+                cef::sys::cef_gesture_scroll_units_t::CEF_GESTURE_SCROLL_PIXEL
             };
-            host.send_mouse_wheel_event(Some(&MouseEvent { x, y, modifiers }), delta_x, delta_y);
+            let wheel = WheelInputEvent {
+                modifiers: event.modifiers,
+                timestamp: 0,
+                x: event.x,
+                y: event.y,
+                screen_x: event.screen_x,
+                screen_y: event.screen_y,
+                delta_x: event.delta_x,
+                delta_y: event.delta_y,
+                wheel_ticks_x: event.wheel_ticks_x,
+                wheel_ticks_y: event.wheel_ticks_y,
+                delta_units: GestureScrollUnits::from(delta_units),
+                phase: event.phase.cef(),
+                momentum_phase: event.momentum_phase.cef(),
+                ..Default::default()
+            };
+            host.send_wheel_event(Some(&wheel));
         }
     }
 
