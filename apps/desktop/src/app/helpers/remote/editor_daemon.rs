@@ -174,6 +174,7 @@ pub(crate) fn gpui_ghostex_editor_daemon_request(
     serde_json::from_str(response_line.trim()).ok()
 }
 
+#[cfg(not(unix))]
 pub(crate) fn gpui_ghostex_editor_daemon_open_count() -> u64 {
     #[cfg(any(unix, windows))]
     {
@@ -191,6 +192,82 @@ pub(crate) fn gpui_ghostex_editor_daemon_open_count() -> u64 {
     {
         0
     }
+}
+
+/// Process-wide push subscription to GhostexEditor's `watch` protocol (EditorDaemon.swift /
+/// apps/editor/desktop/src/requests.rs) so Ghostex learns about openCount changes immediately
+/// without polling `ping` every 2 seconds across both processes.
+#[cfg(unix)]
+pub(crate) fn gpui_ghostex_editor_daemon_subscribe_open_count()
+-> futures::channel::mpsc::UnboundedReceiver<bool> {
+    use std::io::{BufRead as _, BufReader, Write as _};
+    use std::sync::{LazyLock, Mutex};
+
+    struct WatchHub {
+        open: bool,
+        subscribers: Vec<futures::channel::mpsc::UnboundedSender<bool>>,
+    }
+
+    static HUB: LazyLock<Mutex<WatchHub>> = LazyLock::new(|| {
+        let hub = Mutex::new(WatchHub {
+            open: false,
+            subscribers: Vec::new(),
+        });
+        let _ = std::thread::Builder::new()
+            .name("ghostex-editor-watch".to_string())
+            .spawn(|| {
+                let publish = |open: bool| {
+                    let mut guard = HUB.lock().unwrap_or_else(|e| e.into_inner());
+                    if guard.open == open {
+                        return;
+                    }
+                    guard.open = open;
+                    guard
+                        .subscribers
+                        .retain(|tx| tx.unbounded_send(open).is_ok());
+                };
+                let watch_line =
+                    format!("{{\"v\":{GHOSTEX_EDITOR_PROTOCOL_VERSION},\"type\":\"watch\"}}\n");
+                loop {
+                    let socket_path = gpui_ghostex_editor_socket_path();
+                    if let Ok(mut stream) = std::os::unix::net::UnixStream::connect(&socket_path) {
+                        let _ = stream.set_write_timeout(Some(Duration::from_millis(750)));
+                        if stream.write_all(watch_line.as_bytes()).is_ok() {
+                            // Clear read timeout so the thread sleeps in the kernel with zero
+                            // wakeups until GhostexEditor pushes an openCountChanged line or exits.
+                            let _ = stream.set_read_timeout(None);
+                            let mut reader = BufReader::new(stream);
+                            let mut line = String::new();
+                            loop {
+                                line.clear();
+                                match reader.read_line(&mut line) {
+                                    Ok(0) | Err(_) => break,
+                                    Ok(_) => {
+                                        if let Ok(value) =
+                                            serde_json::from_str::<serde_json::Value>(line.trim())
+                                            && let Some(count) = value
+                                                .get("openCount")
+                                                .and_then(serde_json::Value::as_u64)
+                                        {
+                                            publish(count > 0);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    publish(false);
+                    std::thread::sleep(GHOSTEX_EDITOR_DAEMON_POLL_INTERVAL);
+                }
+            });
+        hub
+    });
+
+    let (tx, rx) = futures::channel::mpsc::unbounded();
+    let mut guard = HUB.lock().unwrap_or_else(|e| e.into_inner());
+    let _ = tx.unbounded_send(guard.open);
+    guard.subscribers.push(tx);
+    rx
 }
 
 pub(crate) fn gpui_ghostex_editor_daemon_bring_to_front() {

@@ -208,17 +208,47 @@ impl GhostexGpuiApp {
 
     /// Reads the list every few minutes, and every few seconds while an update runs.
     pub(crate) fn start_updates_watch(&mut self, cx: &mut gpui::Context<Self>) {
+        let waker: std::rc::Rc<std::cell::RefCell<Option<futures::channel::oneshot::Sender<()>>>> =
+            std::rc::Rc::default();
+        let wake_slot = std::rc::Rc::downgrade(&waker);
+        cx.observe_self(move |this, _cx| {
+            let needs_wake = with_snapshot(|snapshot| snapshot.running)
+                || this.desktop_updates_running()
+                || this
+                    .remote_updates_next_wait()
+                    .is_some_and(|wait| wait <= WATCH_TICK);
+            if needs_wake && let Some(sender) = waker.borrow_mut().take() {
+                let _ = sender.send(());
+            }
+        })
+        .detach();
         cx.spawn(async move |this, cx| {
+            let mut wait = WATCH_TICK;
             loop {
-                cx.background_executor().timer(WATCH_TICK).await;
-                let alive = this.update(cx, |this, cx| {
-                    let (running, stale) = with_snapshot(|snapshot| {
-                        (
-                            snapshot.running,
-                            snapshot
-                                .refreshed_at
-                                .is_none_or(|at| at.elapsed() > REFRESH_INTERVAL),
-                        )
+                let Some(slot) = wake_slot.upgrade() else {
+                    break;
+                };
+                let (sender, receiver) = futures::channel::oneshot::channel();
+                *slot.borrow_mut() = Some(sender);
+                drop(slot);
+                let timer = cx.background_executor().timer(wait);
+                futures::pin_mut!(timer, receiver);
+                let _ = futures::future::select(timer, receiver).await;
+                let next_wait = this.update(cx, |this, cx| {
+                    let (running, stale, local_wait) = with_snapshot(|snapshot| {
+                        let running = snapshot.running;
+                        let stale = snapshot
+                            .refreshed_at
+                            .is_none_or(|at| at.elapsed() > REFRESH_INTERVAL);
+                        let local_wait = if running || snapshot.in_flight {
+                            WATCH_TICK
+                        } else {
+                            match snapshot.refreshed_at {
+                                None => WATCH_TICK,
+                                Some(at) => REFRESH_INTERVAL.saturating_sub(at.elapsed()),
+                            }
+                        };
+                        (running, stale, local_wait)
                     });
                     let desktop_running = this.desktop_updates_running();
                     if running || stale || desktop_running {
@@ -228,9 +258,24 @@ impl GhostexGpuiApp {
                     if this.sync_remote_updates(cx) {
                         this.publish_updates(cx);
                     }
+                    let mut sleep_for = if running || desktop_running {
+                        WATCH_TICK
+                    } else {
+                        local_wait
+                    };
+                    if let Some(remote_wait) = this.remote_updates_next_wait() {
+                        sleep_for = sleep_for.min(remote_wait);
+                    }
+                    // Re-check `in_flight` after triggering refresh above so we wake promptly when
+                    // an initial or stale refresh starts.
+                    if with_snapshot(|snapshot| snapshot.running || snapshot.in_flight) {
+                        sleep_for = sleep_for.min(WATCH_TICK);
+                    }
+                    sleep_for.max(WATCH_TICK)
                 });
-                if alive.is_err() {
-                    break;
+                match next_wait {
+                    Ok(next) => wait = next,
+                    Err(_) => break,
                 }
             }
         })

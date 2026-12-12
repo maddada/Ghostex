@@ -229,15 +229,36 @@ impl GhostexGpuiApp {
     }
 
     pub(crate) fn start_prompt_editor_daemon_polling(&mut self, cx: &mut gpui::Context<Self>) {
-        // The standalone GhostexEditor daemon is opened by terminal-side
-        // Ctrl+G, so this shell only learns about open editor windows by
-        // asking the daemon socket. Only `openCount > 0` is stored; session
-        // titles, paths, and draft content never enter the shell.
-        //
+        // The standalone GhostexEditor daemon is opened by terminal-side Ctrl+G. Only
+        // `openCount > 0` is stored; session titles, paths, and draft content never enter the
+        // shell.
+        #[cfg(unix)]
+        {
+            use futures::StreamExt as _;
+            let mut updates = gpui_ghostex_editor_daemon_subscribe_open_count();
+            cx.spawn(async move |this, cx| {
+                while let Some(open) = updates.next().await {
+                    if this
+                        .update(cx, |this, cx| {
+                            if this.prompt_editor_daemon_open != open {
+                                this.prompt_editor_daemon_open = open;
+                                cx.notify();
+                            }
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            })
+            .detach();
+            return;
+        }
         // CDXC:PromptEditor 2026-10-23 WHY: the answer only decides whether the work area header
         // shows the Prompt Editor button, which nobody sees in a minimized or covered window, so
         // that window does not ask; the first poll after it is shown again brings the button up
         // to date.
+        #[cfg(not(unix))]
         cx.spawn(async move |this, cx| {
             loop {
                 let Ok(main_window) = this.read_with(cx, |this, _| this.main_window_handle) else {
