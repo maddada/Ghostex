@@ -30,6 +30,15 @@ pub(crate) struct GpuiSessionChatFileResolutionContext {
     project_id: String,
     project_path: PathBuf,
     working_directory: Option<PathBuf>,
+    /// Folders of files the chat's tool calls named, newest first (GitHub #1583).
+    near_folders: Vec<PathBuf>,
+}
+
+impl GpuiSessionChatFileResolutionContext {
+    pub(crate) fn with_near_folders(mut self, near_folders: Vec<PathBuf>) -> Self {
+        self.near_folders = near_folders;
+        self
+    }
 }
 
 fn local_session_chat_path(path: &Path) -> Option<PathBuf> {
@@ -80,6 +89,7 @@ impl GhostexGpuiApp {
             project_id: session_key.project_id,
             project_path,
             working_directory,
+            near_folders: Vec::new(),
         })
     }
 }
@@ -119,7 +129,9 @@ pub(crate) fn resolve_session_chat_file(
 
     // A relative link resolves against the project, then the session's working folder, wherever
     // that leads, and a shortened `.../x` link finds its one file there (CDXC:SessionChat
-    // 2026-12-11 in packages/paths/src/chat_link.rs, GitHub #1562).
+    // 2026-12-11 in packages/paths/src/chat_link.rs, GitHub #1562); then beside the files the
+    // chat's tool calls named, and last as the one file in the project ending with it
+    // (CDXC:SessionChat 2026-12-12 there, GitHub #1583).
     // What was tried, for the warning a link that does not open leaves in the log.
     let mut tried: Vec<PathBuf> = Vec::new();
     let candidate = match explicit_candidate {
@@ -147,7 +159,12 @@ pub(crate) fn resolve_session_chat_file(
                 bases.push(working_directory);
             }
             tried.extend(bases.iter().map(|base| base.join(trimmed)));
-            ghostex_paths::chat_link::resolve_relative_chat_link(trimmed, &bases)
+            let near: Vec<PathBuf> = context
+                .near_folders
+                .iter()
+                .filter_map(|folder| local_session_chat_path(folder))
+                .collect();
+            ghostex_paths::chat_link::resolve_relative_chat_link_near(trimmed, &bases, &near)
         }
     };
 

@@ -76,13 +76,21 @@ fn encode(effect: Effect) -> Value {
             }
             json!({ "type": "open", "target": target })
         }
-        Effect::Open(OpenTarget::File { path, line, column }) => {
+        Effect::Open(OpenTarget::File {
+            path,
+            line,
+            column,
+            near,
+        }) => {
             let mut target = json!({ "kind": "file", "path": path });
             if let Some(line) = line {
                 target["line"] = Value::from(line);
             }
             if let Some(column) = column {
                 target["column"] = Value::from(column);
+            }
+            if !near.is_empty() {
+                target["near"] = Value::from(near);
             }
             json!({ "type": "open", "target": target })
         }

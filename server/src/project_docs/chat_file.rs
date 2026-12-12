@@ -56,6 +56,10 @@ pub struct ChatFileRequest {
     /// Set for a path Files never opens (a network share or a device path): answered with this
     /// reason before the chat or the disk is asked.
     pub refused: Option<&'static str>,
+    /// The project's folder, filled in by the HTTP handler: a missing file inside it is looked
+    /// for as the one file in the project ending with the same names (GitHub #1583: the phone
+    /// joins a link relative to the agent's working subfolder to the project's folder).
+    pub project_root: Option<PathBuf>,
 }
 
 /// `Some` when `params` asks to `read`, `stat` or `readResource` a path outside the project for a session: an
@@ -90,6 +94,7 @@ pub fn chat_file_request(params: &Map<String, Value>) -> Option<ChatFileRequest>
         session_id,
         path,
         refused,
+        project_root: None,
     })
 }
 
@@ -176,6 +181,15 @@ pub fn run_chat_file_action(request: &ChatFileRequest, named: bool) -> Value {
     answer
 }
 
+/// A missing `file` inside `project_root`, found as the one file in the project whose path ends
+/// with the names after the project's folder (CDXC:SessionChat 2026-12-12 in
+/// packages/paths/src/chat_link.rs, GitHub #1583).
+fn unique_project_match(file: &Path, project_root: Option<&Path>) -> Option<PathBuf> {
+    let root = project_root?;
+    let relative = file.strip_prefix(root).ok()?.to_string_lossy();
+    ghostex_paths::chat_link::resolve_relative_chat_link(&relative, &[root.to_path_buf()])
+}
+
 enum Served {
     File(Value),
     Bytes(Vec<u8>),
@@ -189,6 +203,7 @@ fn serve(request: &ChatFileRequest) -> Result<Served, String> {
     // there (CDXC:SessionChat 2026-12-11 in packages/paths/src/chat_link.rs).
     let real = ghostex_paths::chat_link::real_path(&file)
         .or_else(|| ghostex_paths::chat_link::resolve_elided_absolute_path(&file.to_string_lossy()))
+        .or_else(|| unique_project_match(&file, request.project_root.as_deref()))
         .ok_or_else(|| CHAT_FILE_UNAVAILABLE.to_string())?;
     // The real file's own name decides what it is, not the link's.
     let picture = picture_extension(&real);
@@ -356,6 +371,7 @@ mod tests {
             session_id: "s1".to_string(),
             path: path.to_string(),
             refused: None,
+            project_root: None,
         }
     }
 

@@ -90,6 +90,7 @@ pub mod tool_fold;
 pub mod tool_label;
 pub mod tool_rows;
 pub mod tool_summary;
+pub mod touched_folders;
 #[allow(clippy::module_inception)]
 pub mod transcript;
 pub mod transcript_rows;

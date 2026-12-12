@@ -933,8 +933,21 @@ impl GhostexGpuiApp {
                 Some(_) => return,
                 None => None,
             };
-            self.open_session_chat_file_for_session(
-                session_id, path, line, column, view, window, cx,
+            // Folders of files the chat's tool calls named (GitHub #1583,
+            // `transcript::touched_folders` in gx-chat-core).
+            let near: Vec<std::path::PathBuf> = message
+                .get("near")
+                .and_then(serde_json::Value::as_array)
+                .map(|folders| {
+                    folders
+                        .iter()
+                        .filter_map(serde_json::Value::as_str)
+                        .map(std::path::PathBuf::from)
+                        .collect()
+                })
+                .unwrap_or_default();
+            self.open_session_chat_file_near(
+                session_id, path, line, column, view, near, window, cx,
             );
             return;
         }

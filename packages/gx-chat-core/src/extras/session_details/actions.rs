@@ -174,6 +174,7 @@ fn open(action: &UserAction) -> Vec<Effect> {
                 path: path.to_string(),
                 line: None,
                 column: None,
+                near: Vec::new(),
             })]
         }
         "url" => {

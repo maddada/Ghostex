@@ -38,11 +38,31 @@ pub(super) async fn handle(
     }
     // A text file or picture outside the project, opened read-only from a chat link (CDXC:Docs
     // 2026-12-10 in server/src/project_docs/chat_file.rs): any path, no "the chat names it" check.
-    if let Some(request) = read_domain_rpc_params(&body_json)
+    if let Some(mut request) = read_domain_rpc_params(&body_json)
         .ok()
         .and_then(|params| project_docs::chat_file_request(&params))
     {
+        let task_state = state.clone();
         let answer = tokio::task::spawn_blocking(move || {
+            // The project's folder, where a missing file is looked for by its names (GitHub #1583).
+            if request.refused.is_none() {
+                request.project_root = open_gxserver_database(&task_state.paths)
+                    .ok()
+                    .and_then(|db| {
+                        DomainRepository::new(&db, task_state.metadata.server_id.as_str())
+                            .get_project(&request.project_id)
+                            .ok()
+                            .flatten()
+                    })
+                    .and_then(|project| {
+                        project
+                            .get("path")
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .filter(|path| !path.is_empty())
+                            .map(std::path::PathBuf::from)
+                    });
+            }
             let allowed = request.refused.is_none();
             project_docs::run_chat_file_action(&request, allowed)
         })

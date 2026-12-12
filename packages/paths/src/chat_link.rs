@@ -83,6 +83,28 @@ pub fn elided_path_tail(path: &str) -> Option<String> {
 /// ([`elided_path_tail`]) the one file under those folders whose path ends with its tail. `None`
 /// when nothing there exists, or when a shortened link matches more than one file.
 pub fn resolve_relative_chat_link(link: &str, bases: &[PathBuf]) -> Option<PathBuf> {
+    resolve_relative_chat_link_near(link, bases, &[])
+}
+
+/// How many folders up from a file the chat touched a relative link is tried against.
+const NEAR_FOLDER_MAX_LEVELS: usize = 4;
+
+/// [`resolve_relative_chat_link`], then for a plain relative link that is not under `bases`: the
+/// link joined to each folder in `near` (the folders of files the session read or wrote, most
+/// recent first) and to up to [`NEAR_FOLDER_MAX_LEVELS`] of their parents, and last the one file
+/// under `bases` whose path ends with the link's names.
+///
+/// CDXC:SessionChat 2026-12-12 WHY:
+/// GitHub #1583: agents working in a subfolder of the project (`tasks/1210-outline/`) write links
+/// relative to it (`d/review.md`) while the session's folder is the project, so the link failed as
+/// a missing file. The user picked this order: the folders of files the session read or wrote
+/// first, then a unique match in the project. A link that climbs (`..`) or matches more than one
+/// file still fails, so a click never opens a guessed file among several.
+pub fn resolve_relative_chat_link_near(
+    link: &str,
+    bases: &[PathBuf],
+    near: &[PathBuf],
+) -> Option<PathBuf> {
     if let Some(tail) = elided_path_tail(link) {
         for base in bases {
             if let Some(found) = real_path(&base.join(&tail)) {
@@ -91,7 +113,35 @@ pub fn resolve_relative_chat_link(link: &str, bases: &[PathBuf]) -> Option<PathB
         }
         return find_unique_path_ending_with(&tail, bases);
     }
-    bases.iter().find_map(|base| real_path(&base.join(link)))
+    if let Some(found) = bases.iter().find_map(|base| real_path(&base.join(link))) {
+        return Some(found);
+    }
+    let tail = plain_relative_tail(link)?;
+    for folder in near.iter().filter(|folder| folder.is_absolute()) {
+        for candidate in folder.ancestors().take(NEAR_FOLDER_MAX_LEVELS + 1) {
+            if let Some(found) = real_path(&candidate.join(&tail)).filter(|found| found.is_file()) {
+                return Some(found);
+            }
+        }
+    }
+    find_unique_path_ending_with(&tail, bases)
+}
+
+/// A plain relative link's names joined with `/` (`./d/review.md` as `d/review.md`), or `None` for
+/// one that climbs (`..`), is absolute or names nothing: only a link that names a path below some
+/// folder can be looked for under another one.
+fn plain_relative_tail(link: &str) -> Option<String> {
+    if link.starts_with(['/', '\\', '~']) || Path::new(link).is_absolute() {
+        return None;
+    }
+    let names: Vec<&str> = link
+        .split(['/', '\\'])
+        .filter(|name| !name.is_empty() && *name != ".")
+        .collect();
+    if names.is_empty() || names.iter().any(|name| *name == "..") {
+        return None;
+    }
+    Some(names.join("/"))
 }
 
 /// The one file below `roots` whose path ends with the names of `tail`, skipping hidden folders,

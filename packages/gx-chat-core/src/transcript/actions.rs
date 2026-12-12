@@ -120,9 +120,10 @@ fn open_rows(action: &UserAction) -> Vec<OpenRow> {
         .collect()
 }
 
-fn position_effect(href: &str, path: String) -> Effect {
+fn position_effect(state: &ChatState, href: &str, path: String) -> Effect {
     let position: Option<FilePosition> = file_position_from_href(href);
     Effect::Open(OpenTarget::File {
+        near: crate::transcript::touched_folders::near_folders_for(state, &path),
         path,
         line: position.map(|position| position.line as u32),
         column: position
@@ -361,7 +362,7 @@ fn handle_action(state: &mut ChatState, action: &UserAction, context: &ChatConte
                 return show_message(state, context, &reference);
             }
             match classify_link_href(&href) {
-                LinkTarget::File(path) => vec![position_effect(&href, path)],
+                LinkTarget::File(path) => vec![position_effect(state, &href, path)],
                 // CDXC:SessionChat 2026-10-26 WHY: Shift+click on a chat link opens it in the system browser (the 2026-08-03 SessionChat comment in the desktop's session_chat/host_actions.rs). The TypeScript brain passed the click's `external` on to the host; the Rust port dropped it, so Shift+click opened the app's Browser like a plain click.
                 LinkTarget::Url(url) => {
                     // A link to a page that waits only to be looked at (its card's Open, a link in

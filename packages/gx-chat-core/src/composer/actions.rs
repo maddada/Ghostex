@@ -958,6 +958,7 @@ fn open_reference(state: &mut ChatState, action: &UserAction) -> Vec<Effect> {
         LinkTarget::File(path) => {
             let position = file_position_from_href(href);
             vec![Effect::Open(crate::effect::OpenTarget::File {
+                near: crate::transcript::touched_folders::near_folders_for(state, &path),
                 path,
                 line: position.map(|position| position.line),
                 column: position.and_then(|position| position.column),
