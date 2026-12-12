@@ -1269,7 +1269,7 @@ fn spawn_and_init_claude(
         argv.push(effort.to_string());
     }
     // A custom agent's wrapper (acp/custom_command.rs) prints its own `--help`, so the flags
-    // Claude accepts are read from the `claude` it runs.
+    // Claude accepts are read from `claude` on PATH, the one a wrapper is expected to run.
     let probe_prog = if parsed.profile.custom_agent.is_some() {
         "claude"
     } else {
