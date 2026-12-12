@@ -50,6 +50,7 @@ fn open_raw(file: &Path) -> rusqlite::Result<Connection> {
     db.execute_batch(
         "PRAGMA journal_mode = WAL;
          PRAGMA synchronous = NORMAL;
+         PRAGMA journal_size_limit = 524288;
          PRAGMA temp_store = MEMORY;",
     )?;
     Ok(db)
