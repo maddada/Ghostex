@@ -338,6 +338,7 @@ impl GhostexGpuiApp {
             &settings,
             cx,
         ) else {
+            self.disconnect_local_terminal_viewer(session_id, cx);
             return false;
         };
         self.agents_gpui_engine_terminals.insert(session_id, record);

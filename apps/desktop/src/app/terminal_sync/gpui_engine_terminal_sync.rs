@@ -85,8 +85,8 @@ impl GhostexGpuiApp {
             });
         }
 
-        // Consume exits like native process-exit polling: close the exact
-        // tab; `wait_after_command` keeps the exited contents readable.
+        // Only a process that owns its tab closes it on exit. A local
+        // daemon viewer can exit independently of the session it displays.
         let exited_session_ids = self
             .agents_gpui_engine_terminals
             .iter()
@@ -129,6 +129,9 @@ impl GhostexGpuiApp {
             if self.agents_session_switching_host_mode(session_id) {
                 self.agents_terminal_chat_claims.remove(&session_id);
                 cx.notify();
+                continue;
+            }
+            if self.disconnect_local_terminal_viewer(session_id, cx) {
                 continue;
             }
             let Some(pane_id) = self.agents_workspace.pane_id_for_session(session_id) else {
@@ -240,6 +243,8 @@ impl GhostexGpuiApp {
                     self.agents_gpui_engine_terminals
                         .insert(slot_id.session_id, record);
                     cx.notify();
+                } else if self.disconnect_local_terminal_viewer(slot_id.session_id, cx) {
+                    continue;
                 } else if matches!(
                     self.workspace_terminal_key_for_shell_session(slot_id.session_id),
                     Some(GpuiWorkspaceTerminalSessionKey::Remote(_))
@@ -276,6 +281,39 @@ impl GhostexGpuiApp {
         self.sync_gpui_engine_first_prompt_input_suppression(cx);
         self.sync_gpui_engine_search_totals(cx);
         self.sync_agents_gpui_engine_terminal_zmx_visibility(cx);
+    }
+
+    /// CDXC:FocusRouting 2026-12-12 WHY:
+    /// Even a successful zmx client exit can mean a detach while the shell is alive. Closing the tab moved the keyboard to a neighbouring chat while the sidebar still selected the shell. Keep its mapping until gxserver reports sleep or removal, and let Retry fetch a fresh attach for that exact session.
+    pub(super) fn disconnect_local_terminal_viewer(
+        &mut self,
+        session_id: TerminalSessionId,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        if !self
+            .local_workspace_session_mappings
+            .values()
+            .any(|id| *id == session_id)
+        {
+            return false;
+        }
+        let Some(session) = self
+            .agents_workspace
+            .terminal_sessions
+            .iter_mut()
+            .find(|session| session.id == session_id && session.zmx_session_name.is_some())
+        else {
+            return false;
+        };
+        if session.presentation_state.is_running() {
+            session.set_presentation_state(TerminalSessionPresentationState::StartupFailed);
+            session.local_viewer_disconnected = true;
+        }
+        self.agents_gpui_terminal_viewer_recipes.remove(&session_id);
+        self.agents_terminal_chat_claims.remove(&session_id);
+        self.drop_pending_keyboard_handoff_for_session(session_id);
+        cx.notify();
+        true
     }
 
     /*

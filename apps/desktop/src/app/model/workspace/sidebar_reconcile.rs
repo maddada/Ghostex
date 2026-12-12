@@ -115,7 +115,11 @@ impl WorkspaceModel {
                     session.zmx_session_name = None;
                     changed = true;
                 }
-                if session.presentation_state != tab_session.presentation_state {
+                // A Running daemon snapshot cannot repair a disconnected local viewer.
+                if session.presentation_state != tab_session.presentation_state
+                    && !(session.local_viewer_disconnected
+                        && tab_session.presentation_state.is_running())
+                {
                     session.set_presentation_state_with_startup_eligibility(
                         tab_session.presentation_state,
                         false,

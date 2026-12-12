@@ -198,6 +198,8 @@ pub(crate) struct TerminalSession {
     shell-state JSON and never derived from titles, paths, or renderer text.
     */
     pub(crate) zmx_session_name: Option<String>,
+    /// Runtime only. A local viewer dropped while the server still reported Running.
+    pub(crate) local_viewer_disconnected: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -239,6 +241,7 @@ impl TerminalSession {
             kind: AgentsWorkspaceSessionKind::Terminal,
             delayed_send_active: false,
             zmx_session_name: None,
+            local_viewer_disconnected: false,
         }
     }
 
@@ -286,6 +289,7 @@ impl TerminalSession {
         CDXC:Terminal 2026-06-23-18:00:
         `Mounting` can mean a true new/retry/materialize startup or a wake/reattach placeholder waiting for an exact parked owner move. Keep that startup eligibility runtime-only and out of shell-state JSON so restored shell-state `mounting` after restart, sleeping wake, and popped-out reattach cannot accidentally create a duplicate Ghostty process, while new terminals, explicit restored-unmounted activation, and in-process failed-startup retry remain eligible.
         */
+        self.local_viewer_disconnected = false;
         self.presentation_state = presentation_state;
         self.startup_eligible_when_mounting = presentation_state
             == TerminalSessionPresentationState::Mounting
