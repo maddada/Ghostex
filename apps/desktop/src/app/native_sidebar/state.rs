@@ -6,6 +6,7 @@ use crate::GhostexGpuiApp;
 
 #[derive(Default)]
 pub(crate) struct NativeSidebarState {
+    pub(crate) checks: super::device_checks::Checks,
     /// The Unified sidebar, installed only while Settings › Sidebar selects it
     /// (gx_store/unified_sidebar.rs); the classic snapshot below is still built and kept.
     pub(crate) unified: Option<Arc<super::unified::model::UnifiedSidebarSnapshot>>,

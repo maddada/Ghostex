@@ -510,7 +510,10 @@ impl Render for GhostexGpuiApp {
         // The rail, left of the sidebar; it stays when the sidebar hides (app/sidebar_rail/).
         let rail = self.render_sidebar_rail(window, cx);
         let status = self.gx_store.status.clone();
-        let open = self.open_session.clone();
+        let open = self
+            .open_session
+            .clone()
+            .filter(|_| !self.native_sidebar.checks.open);
         let shows_terminal = open
             .as_ref()
             .is_some_and(|session| self.web_shows_terminal(session));
@@ -624,32 +627,42 @@ impl Render for GhostexGpuiApp {
                 gpui::transparent_black()
             })
             .child(header)
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .child(match surface {
-                        Some(surface) => div()
-                            .flex_1()
-                            .min_w_0()
-                            .h_full()
-                            .overflow_hidden()
-                            .child(surface),
-                        None => div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_color(rgb(0x8a8a8a))
-                            .child(status.unwrap_or_else(|| "Select a session".to_string())),
-                    })
-                    .children(beads)
-                    .children(changes)
-                    .children(side_chat),
-            )
-            .children(terminal_bar);
+            .map(|column| {
+                if self.native_sidebar.checks.open {
+                    column.child(self.render_device_checks(window, cx))
+                } else {
+                    column
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_h_0()
+                                .flex()
+                                .child(match surface {
+                                    Some(surface) => div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .h_full()
+                                        .overflow_hidden()
+                                        .child(surface),
+                                    None => div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .text_color(rgb(0x8a8a8a))
+                                        .child(
+                                            status
+                                                .unwrap_or_else(|| "Select a session".to_string()),
+                                        ),
+                                })
+                                .children(beads)
+                                .children(changes)
+                                .children(side_chat),
+                        )
+                        .children(terminal_bar)
+                }
+            });
         // The gutter between the card and the page's edges.
         let margin = px(WORK_AREA_FRAME_MARGIN);
         let card = column

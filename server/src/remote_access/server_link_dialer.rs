@@ -56,6 +56,16 @@ fn live() -> &'static Mutex<HashMap<String, LiveLink>> {
     LIVE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+/// Only count an Easy Connect hit if the request used this dialer's current forward.
+/// A paired computer can also have a direct SSH route.
+pub(crate) fn uses_live_tunnel(server_id: &str, base_url: &str) -> bool {
+    live()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(server_id)
+        .is_some_and(|tunnel| base_url == format!("http://127.0.0.1:{}", tunnel.local_port))
+}
+
 fn polls() -> &'static Mutex<HashMap<String, Instant>> {
     static POLLS: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
     POLLS.get_or_init(|| Mutex::new(HashMap::new()))

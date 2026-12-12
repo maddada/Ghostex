@@ -708,6 +708,7 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/killSession"
         | "/api/readResourceSessionOwners"
         | "/api/listSessions"
+        | crate::connected_computers::probe::ENDPOINT
         // The few sessions a CLI selector names by an id, instead of listSessions' every row
         // (domain/repository/session_find.rs); ids and the rows listSessions would return.
         | "/api/findSessions"
@@ -1467,6 +1468,7 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         "/api/registerConnectedComputer"
         | "/api/unregisterConnectedComputer"
         | "/api/listConnectedComputers"
+        | crate::connected_computers::checks::ENDPOINT
         | "/api/issueComputerGrant"
         | "/api/revokeComputerGrant" => full_local(path),
         // CDXC:RemoteMachines 2026-11-08 WHY: a message held for a computer that is offline (connected_computers/held_sends.rs) is sent later with that computer's token, so only this computer's own clients (and a phone through its tunnel) may hold, list or cancel one.

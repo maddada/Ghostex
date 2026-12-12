@@ -281,10 +281,18 @@ impl GhostexGpuiApp {
             .font_family(crate::ui_fonts::UI_FONT)
             .font_weight(FontWeight::LIGHT)
             .child(self.render_native_sidebar_navigation(&appearance, cx))
-            .child(match unified_header {
-                Some(header) => header,
-                None => self.render_native_sidebar_selectors(&snapshot, &appearance, window, cx),
-            })
+            .child(
+                v_flex()
+                    .flex_none()
+                    .w_full()
+                    .child(match unified_header {
+                        Some(header) => header,
+                        None => {
+                            self.render_native_sidebar_selectors(&snapshot, &appearance, window, cx)
+                        }
+                    })
+                    .child(self.device_checks_entry(&appearance, cx)),
+            )
             /*
             The list and its bottom fade ramp are one child on purpose: the
             `on_children_prepainted` above measures the sidebar from its fourth

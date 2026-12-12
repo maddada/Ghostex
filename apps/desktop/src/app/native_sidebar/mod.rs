@@ -14,6 +14,7 @@ mod collections;
 mod computer_load_chip;
 pub(crate) mod computer_mark;
 mod decorations;
+mod device_checks;
 mod disclosure;
 pub(crate) mod drag;
 mod drag_source;

@@ -12,6 +12,7 @@
 pub(crate) const PEER_ALLOWED_ENDPOINTS: &[&str] = &[
     // Reads: the session list, projects, agent types, the presentation the report checker reads.
     "/api/health/server",
+    super::probe::ENDPOINT,
     "/api/listProjects",
     "/api/listRecentProjects",
     "/api/listSessions",

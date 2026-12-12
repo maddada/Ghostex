@@ -34,6 +34,7 @@ mod connectors_servers;
 mod connectors_setup;
 mod coordinator;
 mod debug;
+mod device_checks;
 pub mod diagnostics;
 pub mod editors;
 pub mod extension_panel;

@@ -572,8 +572,10 @@ impl GhostexGpuiApp {
     }
 
     pub(crate) fn browser_surfaces_may_be_visible(&self) -> bool {
-        self.browser_runtime_lifecycle_input()
-            .allows_cef_child_views()
+        !self.native_sidebar.checks.open
+            && self
+                .browser_runtime_lifecycle_input()
+                .allows_cef_child_views()
     }
 
     pub(crate) fn browser_surface_for_rendered_leaf(

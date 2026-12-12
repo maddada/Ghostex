@@ -111,6 +111,14 @@ impl GhostexGpuiApp {
         command: Value,
         cx: &mut gpui::Context<Self>,
     ) {
+        if command["type"] == "command"
+            && matches!(
+                command["message"]["type"].as_str(),
+                Some("selectSession" | "createSession" | "selectProject" | "selectMachine")
+            )
+        {
+            self.close_device_checks(cx);
+        }
         // CDXC:Sidebar 2026-09-21 WHY:
         // The list is not ready yet (the launch window: the sidebar's own state has not been read
         // back; until 2026-09-25 also while the runtime had not posted the HUD), so the renderer is drawing the loading

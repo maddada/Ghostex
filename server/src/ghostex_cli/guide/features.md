@@ -8166,6 +8166,19 @@ agents, a connection from either side is enough.
   in the Ghostex app (or on a paired phone) within a minute instead. In a
   terminal that can't answer (no keyboard input), it says to approve in the app
   or on a phone.
+  Open Device checks in the main sidebar and press Check all. Each computer
+  you can ask directly reports its own Tailscale address, Easy Connect and
+  SSH listener. Select a source to see its outgoing links. The browser shows
+  the server you opened with `ghostex web`. On a phone use Settings > Connection
+  > Device checks. On a server run `ghostex computers check` or
+  `ghostex computers check --json` from your own terminal.
+  Channel live means the peer allowed a session-list read and a temporary
+  diagnostic inbox accepted a message and returned it. No model starts and
+  no chat receives a message. List verified means only the read succeeded.
+  A saved switch or a listening port alone proves neither access nor login.
+  Unknown means there is no current measurement. A phone's last contact
+  goes stale after five minutes. Expand a failed row for the reason, fix
+  the connection on the named computer and run Check all again.
   Server links link two computers' Ghostex servers directly, with no app
   holding the link (two headless servers, say): run `ghostex computers add
   <code>` on one with the code `ghostex computer-code` prints on the other.

@@ -11,6 +11,14 @@ impl GhostexGpuiApp {
         command: Value,
         cx: &mut gpui::Context<Self>,
     ) {
+        if command["type"] == "command"
+            && matches!(
+                command["message"]["type"].as_str(),
+                Some("selectSession" | "createSession" | "selectProject" | "selectMachine")
+            )
+        {
+            self.close_device_checks(cx);
+        }
         // Move to project on a chat in No project, as on the desktop (move_to_project.rs).
         if command["type"] == "command" && command["message"]["type"] == "moveSessionToProject" {
             self.move_native_sidebar_session_to_project(&command["message"], cx);

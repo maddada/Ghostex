@@ -704,7 +704,15 @@ impl Render for GhostexGpuiApp {
                                     _ => this.bg(workspace_column_background()),
                                 }
                                 })
-                                .child(self.render_workspace_with_command_pane(window, cx))
+                                .child(if self.native_sidebar.checks.open {
+                                    div()
+                                        .size_full()
+                                        .pt(px(self.workarea_header_column_top_inset(false)))
+                                        .child(self.render_device_checks(window, cx))
+                                        .into_any_element()
+                                } else {
+                                    self.render_workspace_with_command_pane(window, cx)
+                                })
                                 .child(self.render_workarea_header(window, cx));
                         // The gutter between the card and the window: the body row holds the top one,
                         // this wrapper the others, the divider's 1pt counting toward it beside the
