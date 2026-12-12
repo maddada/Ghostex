@@ -732,6 +732,13 @@ impl GhostexGpuiApp {
                 .as_ref()
                 .is_none_or(|moved| moved.text.trim().is_empty());
         let (install_agent_id, install_group_id) = (agent.agent_id.clone(), group_id.clone());
+        let (refused_agent_name, refused_provider) = (
+            agent.name.clone(),
+            match agent.icon.as_deref().unwrap_or(agent.agent_id.as_str()) {
+                provider @ ("claude" | "codex") => Some(provider.to_string()),
+                _ => None,
+            },
+        );
         cx.spawn(async move |this, cx| {
             let result = gx_rpc(None, "/api/createAgentSession", params).await;
             let failure = result.as_ref().err().and_then(|error| {
@@ -785,6 +792,13 @@ impl GhostexGpuiApp {
                             &name,
                             &error.message,
                             Some((&install_agent_id, install_group_id.as_deref())),
+                            cx,
+                        );
+                    } else {
+                        this.show_agent_start_refused_notice(
+                            &refused_agent_name,
+                            refused_provider,
+                            &error.message,
                             cx,
                         );
                     }
@@ -1090,6 +1104,52 @@ impl GhostexGpuiApp {
                 description: Some(description),
                 copy_text: None,
                 action: Some(action),
+                loading: false,
+                persistent: false,
+                duration_ms: GPUI_APP_TOAST_DEFAULT_DURATION_MS * 2,
+                epoch: 0,
+            },
+            cx,
+        );
+    }
+
+    /// A New Session gxserver refused for any other reason (GitHub #1578: a Codex account that
+    /// needs Codex Swap, which isn't installed): a card with gxserver's own sentence and, when that
+    /// sentence points at Settings > Accounts or Settings > Agents, the button that opens it.
+    ///
+    /// CDXC:AgentLauncher 2026-12-12 WHY: the refusal used to reach only the background log, so the
+    /// user saw the placeholder row appear and vanish with no reason (#1578).
+    pub(crate) fn show_agent_start_refused_notice(
+        &mut self,
+        agent_name: &str,
+        provider: Option<String>,
+        message: &str,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        use crate::app::window::{
+            GPUI_APP_TOAST_DEFAULT_DURATION_MS, GpuiAppToast, GpuiAppToastAction, GpuiAppToastLevel,
+        };
+        let message = message.trim();
+        let description = if message.is_empty() {
+            "Ghostex couldn't start it. Try again, or pick another agent.".to_string()
+        } else {
+            message.to_string()
+        };
+        let action = if description.contains("Settings > Accounts") {
+            Some(GpuiAppToastAction::OpenAccounts { provider })
+        } else if description.contains("Settings > Agents") {
+            Some(GpuiAppToastAction::OpenAgentSettings)
+        } else {
+            None
+        };
+        self.upsert_gpui_app_toast(
+            GpuiAppToast {
+                id: format!("gpui-app-toast-agent-start-refused-{agent_name}"),
+                level: GpuiAppToastLevel::Warning,
+                title: format!("Couldn't start {agent_name}"),
+                description: Some(description),
+                copy_text: None,
+                action,
                 loading: false,
                 persistent: false,
                 duration_ms: GPUI_APP_TOAST_DEFAULT_DURATION_MS * 2,
