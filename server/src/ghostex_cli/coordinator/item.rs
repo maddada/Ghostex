@@ -491,6 +491,9 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
             } else if parsed.flags.truthy("later") {
                 params.insert("status".into(), json!("later"));
             }
+            if parsed.flags.truthy("reminder") {
+                params.insert("reminder".into(), json!(true));
+            }
         }
         "now" | "step" | "ask" | "wait" | "done" | "drop" | "restore" | "edit" | "link" => {
             let done = switch(parsed, "done", &mut words);
@@ -656,6 +659,10 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
                     if no_page {
                         params.insert("noPage".into(), json!(true));
                     }
+                    let checkpoint = switch(parsed, "checkpoint", &mut words);
+                    if checkpoint {
+                        params.insert("checkpoint".into(), json!(true));
+                    }
                     let line = words.get(rest_idx).cloned().or(line);
                     if let Some(line) = line {
                         params.insert("text".into(), json!(line));
@@ -664,6 +671,13 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
                 "edit" => {
                     if switch(parsed, "clearParent", &mut words) {
                         params.insert("clearParent".into(), json!(true));
+                    }
+                    if switch(parsed, "reminder", &mut words) {
+                        params.insert("reminder".into(), json!(true));
+                    }
+                    let unlink_req = repeated(args, "unlink-request");
+                    if !unlink_req.is_empty() {
+                        params.insert("unlinkRequest".into(), json!(unlink_req));
                     }
                     let detach = repeated(args, "detach");
                     if !detach.is_empty() {
@@ -785,6 +799,33 @@ pub(super) fn item(args: &[String], parsed: &ParsedArgs) -> CliResult<()> {
         }
         _ => {
             println!("{name} {}", one_line(&item));
+            if agents::text(&item, "statusDelivery") == "held-midstep" {
+                let held: Vec<&str> = item["heldFor"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .collect();
+                println!(
+                    "  Inbox Finished held while remaining step(s) finish: {} (pass --checkpoint only if the user explicitly asked for a mid-way check-in).",
+                    held.join(", ")
+                );
+            }
+            if let Some(closed) = item["autoClosedLater"].as_array().filter(|a| !a.is_empty()) {
+                let refs: Vec<String> = closed
+                    .iter()
+                    .filter_map(|r| {
+                        Some(format!(
+                            "{} ({})",
+                            r.get("ref")?.as_str()?,
+                            r.get("title")?.as_str()?
+                        ))
+                    })
+                    .collect();
+                if !refs.is_empty() {
+                    println!("  Auto-closed covered Later item(s): {}", refs.join("; "));
+                }
+            }
             let warning = agents::text(&item, "warning");
             if !warning.is_empty() {
                 eprintln!("Warning: {warning}");

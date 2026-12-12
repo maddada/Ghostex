@@ -1790,7 +1790,8 @@ fn auto_attach_thread_work_item(
     }) {
         return Some(found.reference());
     }
-    // Otherwise create a new `moving` work item titled after the thread.
+    // Otherwise create (or reuse a matching open Later item for) a `moving` work item titled
+    // after the thread.
     let title = {
         let t = thread_title.trim();
         if t.is_empty() {
@@ -1816,6 +1817,46 @@ fn auto_attach_thread_work_item(
                 }
             }
             _ => {}
+        }
+    }
+    // CDXC:Coordinators 2026-12-12 DECISION (Q1102 `smart-match-auto-close`, Q1104
+    // `reuse-later-on-start`):
+    // When `start-thread` has no explicit `--item W<n>`, check open threadless `Later` items for
+    // a high-confidence match (shared GitHub issue/PR or strong title match) and reuse it instead
+    // of minting a duplicate `W<n>` that leaves the older Later twin open forever.
+    if let Some(matched_later) =
+        super::later_hygiene::find_reusable_later_for_thread(&existing, &title, task, &links)
+    {
+        let matched_ref = matched_later.reference();
+        let mut p = Map::new();
+        p.insert("op".into(), json!("edit"));
+        p.insert("item".into(), json!(matched_ref.clone()));
+        p.insert("threadProjectId".into(), json!(thread_key.0));
+        p.insert("threadSessionId".into(), json!(thread_key.1));
+        if !links.is_empty() {
+            p.insert("links".into(), json!(links));
+        }
+        if let Ok((edited, _)) =
+            super::work::handle_work_request(db, coordinator, &threads, &p, 0, &Default::default())
+        {
+            if !from_refs.is_empty() {
+                let mut lp = Map::new();
+                lp.insert("op".into(), json!("link"));
+                lp.insert("item".into(), json!(matched_ref.clone()));
+                lp.insert("from".into(), json!(from_refs));
+                let _ = super::work::handle_work_request(
+                    db,
+                    coordinator,
+                    &threads,
+                    &lp,
+                    0,
+                    &Default::default(),
+                );
+            }
+            return edited["ref"]
+                .as_str()
+                .map(str::to_string)
+                .or(Some(matched_ref));
         }
     }
     if from_refs.is_empty() {

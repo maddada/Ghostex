@@ -3930,89 +3930,246 @@ pub(crate) fn handle_coordinator_http(
             summary,
             &output.result,
         );
-        if !skip_dup_page {
-            let headline = output.result["doneHeadline"]
-                .as_str()
-                .or_else(|| output.result["title"].as_str())
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .unwrap_or("Completed update");
-            let note = output.result["doneNote"]
-                .as_str()
-                .or_else(|| params.get("note").and_then(Value::as_str))
-                .map(str::trim)
-                .unwrap_or_default();
-            let release = output.result["release"]
-                .as_str()
-                .map(str::trim)
-                .unwrap_or_default();
-            let item_ref = output.result["ref"].as_str().unwrap_or_default();
-            let links = result_link_urls(&output.result);
-            let card = crate::coordinators::build_done_card(
-                headline, summary, note, landed, release, item_ref, &links,
-            );
-            let thread_label = output.result["threadTitle"].as_str().unwrap_or_default();
-            // CDXC:Coordinators 2026-12-10 DECISION:
-            // User, of a "Done: Triage GitHub issues and PRs" card sent right after they answered
-            // the Triage page themselves: "man this status you sent me is very bad because I 100%
-            // know that this happened man. I just did it I mean. so why are you telling me this?"
-            // On "When should a Done card show up?" (Q1091-Q1093) they picked:
-            // - Q1091 `landed-only-default`: auto-post an unread Finished card only for landed
-            //   code/builds (`main|app|release|phone`); `--landed none` skips the unread card by
-            //   default unless opted in with `--status`.
-            // - Q1092 `recent-dimmed`: skipped `--landed none` finishes go quietly straight into
-            //   Inbox > Recent as already-seen (zero unread badge, zero Seen click).
-            // - Q1093 `server-rule-default`, `skip-recent-user-answer`, `no-chat-echo`,
-            //   `keep-opt-in-flag`: enforced in gxserver; even `--status` stays quiet (Recent)
-            //   when `--landed none` closes an item whose Live page or ask the user just answered
-            //   (within 30 min).
-            let is_landed_none = landed.is_empty() || landed.eq_ignore_ascii_case("none");
-            let explicit_status = params.get("postStatus").and_then(Value::as_bool) == Some(true);
-            let recently_answered = is_landed_none
-                && item_recently_answered_by_user(
-                    state,
-                    db,
-                    worker_scoped,
-                    &caller_key,
-                    &coord_pid,
-                    &coord_sid,
-                    summary,
-                    &output.result,
-                );
-            let pre_seen = is_landed_none && (!explicit_status || recently_answered);
-            if !coord_pid.is_empty()
-                && !coord_sid.is_empty()
-                && crate::coordinators::is_coordinator_v2(
-                    db,
-                    &(coord_pid.clone(), coord_sid.clone()),
-                )
+        let coord_key = (coord_pid.clone(), coord_sid.clone());
+        let is_v2 = !coord_pid.is_empty()
+            && !coord_sid.is_empty()
+            && crate::coordinators::is_coordinator_v2(db, &coord_key);
+        // CDXC:Coordinators 2026-12-12 DECISION (Q1105-Q1107 `server-completion-gate`,
+        // `explicit-milestone-only`, `hold-subitem-done`):
+        // Hold mid-step Done cards out of Inbox > Finished while the item's parent, children,
+        // undone steps, or active shared-request (`R#`) siblings are still open (unless the caller
+        // explicitly passed `--checkpoint` because the user asked for a mid-way check-in). When
+        // the last piece finishes, post ONE consolidated Finished card covering all pieces.
+        let checkpoint = params.get("checkpoint").and_then(Value::as_bool) == Some(true);
+        let done_item_num = output.result["number"].as_i64().unwrap_or(0);
+        let gate_outcome = if is_v2 && done_item_num > 0 {
+            crate::coordinators::list_work_items(db, &coord_key)
+                .map(|all_items| {
+                    crate::coordinators::assess_item_done_gate(
+                        &all_items,
+                        done_item_num,
+                        checkpoint,
+                    )
+                })
+                .unwrap_or(crate::coordinators::CompletionGateOutcome::PostSingle)
+        } else {
+            crate::coordinators::CompletionGateOutcome::PostSingle
+        };
+        if !skip_dup_page && is_v2 {
+            match gate_outcome {
+                crate::coordinators::CompletionGateOutcome::HoldMidstep {
+                    held_for,
+                    parent_ready_to_close,
+                } => {
+                    if let Some(parent_ref) = parent_ready_to_close {
+                        crate::coordinators::record_coordinator_digest(
+                            db,
+                            &coord_key,
+                            &format!(
+                                "All sub-items of {parent_ref} are done; close {parent_ref} to post the final Finished card."
+                            ),
+                        );
+                    }
+                    if let Some(obj) = output.result.as_object_mut() {
+                        obj.insert("statusDelivery".to_string(), json!("held-midstep"));
+                        obj.insert("heldFor".to_string(), json!(held_for));
+                    }
+                }
+                gate @ (crate::coordinators::CompletionGateOutcome::PostSingle
+                | crate::coordinators::CompletionGateOutcome::PostConsolidated { .. }) => {
+                    let headline = output.result["doneHeadline"]
+                        .as_str()
+                        .or_else(|| output.result["title"].as_str())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or("Completed update");
+                    let note = output.result["doneNote"]
+                        .as_str()
+                        .or_else(|| params.get("note").and_then(Value::as_str))
+                        .map(str::trim)
+                        .unwrap_or_default();
+                    let release = output.result["release"]
+                        .as_str()
+                        .map(str::trim)
+                        .unwrap_or_default();
+                    let item_ref = output.result["ref"].as_str().unwrap_or_default();
+                    let mut links = result_link_urls(&output.result);
+                    let (effective_landed, effective_release, consolidated_note) = match gate {
+                        crate::coordinators::CompletionGateOutcome::PostConsolidated {
+                            pieces,
+                            best_landed,
+                            best_release,
+                            extra_links,
+                        } => {
+                            for url in extra_links {
+                                if !links.iter().any(|existing| existing == &url) {
+                                    links.push(url);
+                                }
+                            }
+                            let eff_landed =
+                                if landed.is_empty() || landed.eq_ignore_ascii_case("none") {
+                                    best_landed
+                                } else {
+                                    landed.to_string()
+                                };
+                            let eff_rel = if release.is_empty() {
+                                best_release
+                            } else {
+                                release.to_string()
+                            };
+                            let rollup_lines: Vec<String> = pieces
+                                .iter()
+                                .map(|p| {
+                                    if p.summary.trim().is_empty() {
+                                        format!("- {} {}", p.reference, p.title)
+                                    } else {
+                                        format!(
+                                            "- {} {}: {}",
+                                            p.reference,
+                                            p.title,
+                                            p.summary.trim()
+                                        )
+                                    }
+                                })
+                                .collect();
+                            let merged_note = if note.is_empty() {
+                                format!(
+                                    "All {} parts completed:\n{}",
+                                    pieces.len(),
+                                    rollup_lines.join("\n")
+                                )
+                            } else {
+                                format!(
+                                    "{note}\n\nAll {} parts completed:\n{}",
+                                    pieces.len(),
+                                    rollup_lines.join("\n")
+                                )
+                            };
+                            (eff_landed, eff_rel, merged_note)
+                        }
+                        _ => (landed.to_string(), release.to_string(), note.to_string()),
+                    };
+                    let card = crate::coordinators::build_done_card(
+                        headline,
+                        summary,
+                        &consolidated_note,
+                        &effective_landed,
+                        &effective_release,
+                        item_ref,
+                        &links,
+                    );
+                    let thread_label = output.result["threadTitle"].as_str().unwrap_or_default();
+                    // CDXC:Coordinators 2026-12-10 DECISION:
+                    // User, of a "Done: Triage GitHub issues and PRs" card sent right after they answered
+                    // the Triage page themselves: "man this status you sent me is very bad because I 100%
+                    // know that this happened man. I just did it I mean. so why are you telling me this?"
+                    // On "When should a Done card show up?" (Q1091-Q1093) they picked:
+                    // - Q1091 `landed-only-default`: auto-post an unread Finished card only for landed
+                    //   code/builds (`main|app|release|phone`); `--landed none` skips the unread card by
+                    //   default unless opted in with `--status`.
+                    // - Q1092 `recent-dimmed`: skipped `--landed none` finishes go quietly straight into
+                    //   Inbox > Recent as already-seen (zero unread badge, zero Seen click).
+                    // - Q1093 `server-rule-default`, `skip-recent-user-answer`, `no-chat-echo`,
+                    //   `keep-opt-in-flag`: enforced in gxserver; even `--status` stays quiet (Recent)
+                    //   when `--landed none` closes an item whose Live page or ask the user just answered
+                    //   (within 30 min).
+                    let is_landed_none = effective_landed.is_empty()
+                        || effective_landed.eq_ignore_ascii_case("none");
+                    let explicit_status =
+                        params.get("postStatus").and_then(Value::as_bool) == Some(true);
+                    let recently_answered = is_landed_none
+                        && item_recently_answered_by_user(
+                            state,
+                            db,
+                            worker_scoped,
+                            &caller_key,
+                            &coord_pid,
+                            &coord_sid,
+                            summary,
+                            &output.result,
+                        );
+                    let pre_seen =
+                        is_landed_none && !checkpoint && (!explicit_status || recently_answered);
+                    if let Some(status_id) =
+                        crate::session_needs_you::add_auto_status_note_with_extras(
+                            state,
+                            db,
+                            repository,
+                            &coord_pid,
+                            &coord_sid,
+                            &card.title,
+                            &card.body,
+                            thread_label,
+                            "done",
+                            item_ref,
+                            crate::session_needs_you::StatusNoteExtras {
+                                availability: card.availability,
+                                details: card.details,
+                                action: card.action,
+                                pre_seen,
+                            },
+                        )
+                    {
+                        if let Some(obj) = output.result.as_object_mut() {
+                            obj.insert("statusId".to_string(), json!(status_id));
+                            obj.insert(
+                                "statusDelivery".to_string(),
+                                json!(if pre_seen { "recent" } else { "status" }),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        // CDXC:Coordinators 2026-12-12 DECISION (Q1102 `smart-match-auto-close`):
+        // Log any auto-closed Later twins / superseded older Release items quietly straight into
+        // Inbox > Recent (pre_seen = true, zero unread badge, safe audit trail).
+        if is_v2 {
+            if let Some(closed_arr) = output
+                .result
+                .get("autoClosedLater")
+                .and_then(Value::as_array)
+                .filter(|arr| !arr.is_empty())
             {
-                if let Some(status_id) = crate::session_needs_you::add_auto_status_note_with_extras(
+                let count = closed_arr.len();
+                let title = if count == 1 {
+                    let item_title = closed_arr[0]
+                        .get("title")
+                        .and_then(Value::as_str)
+                        .unwrap_or("Later item");
+                    format!("Auto-closed from Later: {item_title}")
+                } else {
+                    format!("Auto-closed {count} covered Later items")
+                };
+                let body = closed_arr
+                    .iter()
+                    .filter_map(|row| {
+                        let r = row.get("ref")?.as_str()?;
+                        let t = row.get("title")?.as_str()?;
+                        let why = row.get("reason")?.as_str().unwrap_or_default();
+                        Some(format!("- {r} {t}: {why}"))
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                let item_ref = output.result["ref"].as_str().unwrap_or_default();
+                let _ = crate::session_needs_you::add_auto_status_note_with_extras(
                     state,
                     db,
                     repository,
                     &coord_pid,
                     &coord_sid,
-                    &card.title,
-                    &card.body,
-                    thread_label,
+                    &title,
+                    &body,
+                    "",
                     "done",
                     item_ref,
                     crate::session_needs_you::StatusNoteExtras {
-                        availability: card.availability,
-                        details: card.details,
-                        action: card.action,
-                        pre_seen,
+                        availability: String::new(),
+                        details: String::new(),
+                        action: None,
+                        pre_seen: true,
                     },
-                ) {
-                    if let Some(obj) = output.result.as_object_mut() {
-                        obj.insert("statusId".to_string(), json!(status_id));
-                        obj.insert(
-                            "statusDelivery".to_string(),
-                            json!(if pre_seen { "recent" } else { "status" }),
-                        );
-                    }
-                }
+                );
             }
         }
     }

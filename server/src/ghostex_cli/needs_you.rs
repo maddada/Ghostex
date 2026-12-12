@@ -84,6 +84,9 @@ pub fn needs_you_command(args: &[String]) -> CliResult<()> {
             if let Some(detail) = flag(&parsed, "detail") {
                 params.insert("detail".into(), json!(detail));
             }
+            if subcommand == "status" && parsed.flags.truthy("checkpoint") {
+                params.insert("checkpoint".into(), json!(true));
+            }
         }
         "list" => {
             params.insert("op".into(), json!("list"));
@@ -160,6 +163,11 @@ fn print_answer(subcommand: &str, answer: &Value) {
             "{} added under Statuses in the Inbox (\"{}\"). Silent; the user answers Do it, Reply or Not now, and Do it or a reply reaches you as a message.",
             text("id"),
             text("title"),
+        ),
+        "status" if answer["heldMidstep"] == true => println!(
+            "Updated In progress silently (\"{}\"): held out of Inbox > Finished while {}. Pass --checkpoint only if the user explicitly asked for a mid-task check-in.",
+            text("title"),
+            text("reason"),
         ),
         "status" if answer["coordinator"] == true => println!(
             "{} added under Statuses in your coordinator's Inbox (\"{}\"). Silent; the user marks it Seen.",

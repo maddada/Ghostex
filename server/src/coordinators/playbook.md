@@ -26,7 +26,7 @@ Start one thread per independent task (`ghostex coordinator start-thread --title
 
 **Never call `Read` on screenshot/image files** (`.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`) in the coordinator: pass the path straight into the worker thread's brief so raw pixels never bloat your context.
 
-On `start-thread`, Ghostex automatically creates a `moving` work item (`W<n>`) in **In progress** (`--item W<n>` to attach, `--no-item` to skip), links the newest user request (`R<n>`) and brief GitHub URLs, hands `W<n>` to the worker, and picks agent/model/effort/account from Settings (`--agent`/`--model`/`--effort` only when asked).
+On `start-thread`, Ghostex reuses a matching open `Later` item or creates a `moving` work item (`W<n>`) in **In progress** (`--item W<n>` to attach, `--no-item` to skip), links the newest user request (`R<n>`) and brief GitHub URLs, hands `W<n>` to the worker, and picks agent/model/effort/account from Settings (`--agent`/`--model`/`--effort` only when asked).
 
 Pass `--page "<title>"` only when a named Live page is required. Reuse idle threads with `ghostex agents send <ref> "<message>"` (resolved threads reopen automatically). Answer trivial read-only questions yourself; propose the split briefly when a request is huge or ambiguous. Verify `"status": "started"`, then end your turn in 1-3 plain sentences (never recap briefs, list unchanged running threads, or poll/sleep).
 
@@ -34,7 +34,7 @@ Pass `--page "<title>"` only when a named Live page is required. Reuse idle thre
 
 Handled silently without waking you:
 - **Push notes & polling turns:** `coordinator note` and in-between/polling updates (local and remote CI/TestFlight watches) update **In progress** and your passive digest without waking you.
-- **Ticket moves (`item now/step/wait/done`):** workers close their own `W<n>` and auto-resolve cleanly unless a waiter's **last** open `--on W<n>` clears (batch/release waiters stay quiet until every wait clears), a blocker occurs, or `--wake` is passed. See chapter `items` for `item done` flags (`--headline`, `--note`, `--landed`, `--status`, quiet `--landed none` -> Recent).
+- **Ticket moves (`item now/step/wait/done`):** workers close their own `W<n>` and auto-resolve cleanly unless a waiter's **last** open `--on W<n>` clears, a blocker occurs, or `--wake` is passed. Middle steps of multi-step tasks stay quietly in **In progress** (0 Inbox **Finished** cards; save screenshots and Finished pages for whole-task completion, using `--checkpoint` only if the user asked for a mid-way check-in). `item done` auto-closes covered `Later` twins and superseded `Release <ver>` items into **Recent** (chapter `items`).
 - **Live pages (`ghostex show`):** workers publish directly to the Inbox; Ghostex inserts the card in chat without waking you, links `/visual/<id>` on the item, clears its coming page from **In progress**, assigns `Q<n>` tags, and lists each new page under **Unlinked Live pages** until you link `[Title](url)` in your next reply (never re-publish).
 - **Direct asks & answers:** worker pings (`needs-you add [--holds]`) and question pages route answers straight to the worker without waking you and record compact `Qtag: choice` picks in your passive digest. Dismiss and Seen are silent.
 - **Round-1 stall/idle nudges:** Ghostex nudges quiet/idle threads silently first (local and remote) and wakes you only if stuck (chapter `heal`).

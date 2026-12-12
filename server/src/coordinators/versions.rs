@@ -179,6 +179,11 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         instructions: "8fe9e9f7b3dc83ce",
         changes: "- **Answer descriptions:** `item ask` and `needs-you add` take `--answer-detail \"<label>=<one or two sentences>\"` (repeatable, up to 200 characters each) to explain an answer whose short label needs it; the user reads it behind a small \"i\" on that answer's button (hover on the computer, tap on the phone). Keep labels short and use it only where a choice needs explaining.",
     },
+    CoordinatorRelease {
+        version: "2.24",
+        instructions: "2363faf21b9d2735",
+        changes: "- **Whole-task Inbox Finished gate:** `gxserver` now holds mid-step `item done` and worker `needs-you status` cards quietly in **In progress** while a parent item, undone steps, or active shared-request (`R<n>`) siblings are still open, then posts one consolidated **Finished** card when the last piece finishes. Fallback status pages never wrap mid-step replies, and status pages dropped the contradictory \"Nothing needs you\" pill and bare label stubs. Save screenshots and verification Live pages for final completion; pass `--checkpoint` only if the user explicitly asked for a mid-way check-in.\n- **Later-item hygiene:** `start-thread` now reuses matching open `Later` items instead of minting duplicate `W<n>` twins; `item done` auto-closes covered `Later` twins and superseded older `Release <ver>` items quietly into **Recent**; no-op `item edit --status later` no longer resets the 3-day stale timer (pass `--note` after a real recheck); and intentional user reminders (`--reminder`) stay separate from the 3-day backlog nag.",
+    },
 ];
 
 /// A `major.minor` coordinator version.

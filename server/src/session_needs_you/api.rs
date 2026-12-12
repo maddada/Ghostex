@@ -494,7 +494,55 @@ pub(crate) fn handle_needs_you_request(
             let session = session_of(repository, &owner.0, &owner.1)?;
             let mut record = NeedsYouRecord::of(&session);
             let kind = text(params, "kind");
+            let checkpoint = params.get("checkpoint").and_then(Value::as_bool) == Some(true);
             let mut title = text(params, "title");
+            // CDXC:Coordinators 2026-12-12 DECISION (Q1105-Q1107 `server-completion-gate`,
+            // `explicit-milestone-only`):
+            // While a worker thread's attached work item (or its multi-step parent / shared R#
+            // group) is still open, `needs-you status` (without `--checkpoint`) updates In
+            // progress silently instead of dropping a mid-step Seen card into Inbox > Finished.
+            if let Some(ref thread) = thread {
+                if !kind.eq_ignore_ascii_case("suggestion") && !checkpoint {
+                    if let Ok(all_items) = crate::coordinators::list_work_items(db, &owner) {
+                        if let Some(reason) = crate::coordinators::thread_midstep_hold_reason(
+                            &all_items,
+                            &project_id,
+                            &session_id,
+                        ) {
+                            let detail = text(params, "detail");
+                            let line = if title.trim().is_empty() {
+                                detail.trim().to_string()
+                            } else {
+                                title.trim().to_string()
+                            };
+                            if !line.is_empty() {
+                                let _ = crate::coordinators::set_thread_progress_line(
+                                    db, &owner, &key, &line,
+                                );
+                            }
+                            let label = if from_thread.is_empty() {
+                                thread.session_id.as_str()
+                            } else {
+                                from_thread.as_str()
+                            };
+                            crate::coordinators::record_coordinator_digest(
+                                db,
+                                &owner,
+                                &format!(
+                                    "Thread \"{label}\" mid-step update kept in In progress ({reason}): \"{title}\""
+                                ),
+                            );
+                            return Ok(json!({
+                                "heldMidstep": true,
+                                "reason": reason,
+                                "title": title,
+                                "status": false,
+                                "coordinator": true,
+                            }));
+                        }
+                    }
+                }
+            }
             if kind.eq_ignore_ascii_case("suggestion")
                 && !title.to_ascii_lowercase().starts_with("suggestion:")
             {

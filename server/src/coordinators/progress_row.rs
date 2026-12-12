@@ -28,6 +28,22 @@ pub(super) fn note_thread_progress(
     let Some(line) = super::report_page::progress_line(reply) else {
         return false;
     };
+    set_thread_progress_line(db, coordinator, worker, &line)
+}
+
+/// Updates the `In progress` (`now`) line of `worker`'s open work item on `coordinator` with a
+/// plain status line (used when a mid-step `needs-you status` or progress turn is held out of
+/// Inbox > Finished).
+pub(crate) fn set_thread_progress_line(
+    db: &Connection,
+    coordinator: &SessionKey,
+    worker: &SessionKey,
+    line: &str,
+) -> bool {
+    let line = line.trim();
+    if line.is_empty() {
+        return false;
+    }
     let Ok(items) = list_work_items(db, coordinator) else {
         return false;
     };
@@ -50,13 +66,13 @@ pub(super) fn note_thread_progress(
         return false;
     };
     if item.now == line
-        || super::user_handoff::now_refusal(&item.reference(), &line, false).is_some()
+        || super::user_handoff::now_refusal(&item.reference(), line, false).is_some()
     {
         return false;
     }
     let now = now_iso();
-    item.now = line.clone();
+    item.now = line.to_string();
     item.updated_at = now.clone();
-    item.record("now", line, &now);
+    item.record("now", line.to_string(), &now);
     write_work_item(db, coordinator, &item).is_ok()
 }
