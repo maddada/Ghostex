@@ -386,10 +386,18 @@ mod terminal_background_tests {
         // The grid colour the terminal engine paints, read from a settings file as the app reads it.
         let settings = |mode: Option<&str>, color: &str, light: bool| {
             let mut object = Map::new();
+            let (mode_key, color_key) = if light {
+                (
+                    "terminalBackgroundModeLight",
+                    "workspaceBackgroundColorLight",
+                )
+            } else {
+                ("terminalBackgroundMode", "workspaceBackgroundColor")
+            };
             if let Some(mode) = mode {
-                object.insert("terminalBackgroundMode".into(), json!(mode));
+                object.insert(mode_key.into(), json!(mode));
             }
-            object.insert("workspaceBackgroundColor".into(), json!(color));
+            object.insert(color_key.into(), json!(color));
             SharedSidebarSettingsSnapshot::from_object(object)
                 .gpui_terminal_engine_settings()
                 .grid_background_rgb(light, theme)
