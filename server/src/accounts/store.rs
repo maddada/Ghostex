@@ -106,6 +106,7 @@ pub(crate) fn read(db: &Connection) -> Result<Registry, DomainStateError> {
         .map(|s| serde_json::from_str(&s).map_err(error))
         .unwrap_or_else(|| Ok(Registry::default()))?;
     super::codex_identity_migration::apply(db, &mut registry);
+    super::moved_slots::apply(db, &mut registry);
     remember_user_disabled(&registry);
     Ok(registry)
 }

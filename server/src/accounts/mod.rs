@@ -46,6 +46,7 @@ pub(crate) mod live_usage;
 pub(crate) mod login_expired;
 pub(crate) mod model;
 pub(crate) mod model_fallback;
+mod moved_slots;
 mod process_login;
 mod usage_prices;
 mod usage_summary;
