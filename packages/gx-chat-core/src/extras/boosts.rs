@@ -65,6 +65,8 @@
 //! Q24 "Merge into one" supersedes the two separate Triage Boosts: one Triage on one Live page with Requests and Messages sections. Messages keep the time window, urgency and suggested replies.
 //! Q25 "Ask first time, then remember" saves the source choices on the computer. The user's message takes precedence: "tell the user they can say *Triage github or *Triage all except slack etc if they want to customize the triage sources later".
 //! Q26: "give the user pings for each missing triage source". Triage the sources that are reachable.
+//! CDXC:Boosts 2026-12-12 DECISION:
+//! User: "in the Triage boost we must show more details about the poster of the issue. right now we often dont even show who sent it!" Every Triage card opens with its poster: avatar, linked name and @login, relation to the project, prior issue count, opened and last-activity times, and the reported Ghostex version and OS.
 //! SEE-ALSO: server/src/boosts.rs (the prompts, the user's Boosts, `/api/boosts`, the block under
 //! the message), apps/desktop/src/app/native_chat/boosts.rs (pill, menu, preview, hint chip, Try a
 //! Boost), apps/desktop/src/app/window/settings_modal/tabs/boosts.rs (Settings > Boosts),
@@ -234,7 +236,7 @@ For each selected source that needs a connection, add one Ping with `ghostex nee
 
 Check open requests in scope. For messages, read since the last successful triage of that source. If there is no last-read time, start with recent open items and state the window used. Save the upper bound of each message search (Unix seconds) with `ghostex visual boosts triage-sources mark-read <app> <unix-seconds>` after successfully delivering the results for that source. Leave the time alone after a narrowed, partial, or failed read.
 
-Put everything on one Live page with Requests and Messages sections and one card per item. Give each card a link, short bullets on what it asks for, your recommendation and choices I can click to decide. Show a useful visual for a request where it helps. For messages, surface open mentions, DMs, promises and unanswered asks, drop settled items, group cards by urgency, and include a suggested reply and a note box. If you haven't in this conversation, run `ghostex visual guide pages` first and follow it."#,
+Put everything on one Live page with Requests and Messages sections and one card per item. Open every card with who posted it: avatar, name and @login linked to their profile, how they relate to the project (owner, member, contributor, first-time contributor, or bot), how many issues they opened here before, when it was opened and its last activity, and for issues the Ghostex version and OS they report (write "not given" when missing). For GitHub, `gh api repos/<owner>/<repo>/issues/<n>` gives `user`, `author_association`, `created_at` and `updated_at`, and `gh api "search/issues?q=repo:<owner>/<repo>+type:issue+author:<login>"` gives their issue count. For messages, show the sender's avatar, name and handle and when they sent it. Then give each card a link, short bullets on what it asks for, your recommendation and choices I can click to decide. Show a useful visual for a request where it helps. For messages, surface open mentions, DMs, promises and unanswered asks, drop settled items, group cards by urgency, and include a suggested reply and a note box. If you haven't in this conversation, run `ghostex visual guide pages` first and follow it."#,
     },
     Boost {
         id: "workers",

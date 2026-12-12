@@ -3270,6 +3270,8 @@ Triage asks which sources to use the first time you run it without naming any. I
 your picks on this computer across chats. Try `*Triage github` or `*Triage all except slack`
 to override them for one run. Say “from now on only GitHub” to replace the saved picks.
 Triage leaves one connection Ping per missing source and continues with what it can reach.
+Each Triage card starts with who posted it: their picture, name, how they relate to the project,
+how many issues they opened before, when it was opened, and the Ghostex version and OS they report.
 Old Triage messages pills open as Triage. Edited Triage messages instructions appear at
 the end of the Triage prompt, after your Triage requests edit or Ghostex's Triage prompt.
 You can edit the combined prompt or reset it from Settings > Boosts.
