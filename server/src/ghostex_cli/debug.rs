@@ -27,6 +27,7 @@ Tools for checking the Ghostex app by hand or from an agent.
                       --computer, another --server, and a terminal over SSH.
 
   ghostex debug show-modal native-mode-intro   The Native mode announcement
+  ghostex debug show-modal ghostex-way         How Ghostex works, as it opens after setup
 
 Other native-modal-demo previews act for real in the app (they pair devices, install
 updates or save settings), so they open only in the preview binary:

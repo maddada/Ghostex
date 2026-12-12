@@ -4,7 +4,7 @@ Standalone preview of the native GPUI app modals so their look can be checked
 against the React Storybook stories without launching Ghostex. Run with:
     cargo run --release --bin native-modal-demo
 Environment:
-    GHOSTEX_NATIVE_MODAL_DEMO=export-transcript|go-back|header-more|custom-links|custom-link-dialog|crash-report|updates-menu|start-menu|chief-row|notice-modal|gbot-team|new-gbot|new-bot|... (which modal; default export-transcript)
+    GHOSTEX_NATIVE_MODAL_DEMO=export-transcript|go-back|header-more|custom-links|custom-link-dialog|crash-report|ghostex-way|updates-menu|start-menu|chief-row|notice-modal|gbot-team|new-gbot|new-bot|... (which modal; default export-transcript)
     GHOSTEX_NATIVE_MODAL_DEMO_THEME=dark|light                (default dark)
     GHOSTEX_NATIVE_MODAL_DEMO_SIDEBAR_THEME=dark-green|...    (a dark theme's text colours)
     GHOSTEX_NATIVE_MODAL_DEMO_CHROME=<rrggbb>                 (tint the modal from a theme chrome)
@@ -113,6 +113,10 @@ mod gbot_settings_modal;
 mod gbot_team_demo;
 #[path = "../app/window/gbot_team_modal/mod.rs"]
 mod gbot_team_modal;
+#[path = "native_modal_demo/ghostex_way.rs"]
+mod ghostex_way_demo;
+#[path = "../app/window/ghostex_way_modal/mod.rs"]
+mod ghostex_way_modal;
 #[path = "native_modal_demo/header_more.rs"]
 mod header_more_demo;
 #[path = "native_modal_demo/missing_project_folder.rs"]
@@ -1017,6 +1021,7 @@ fn open_demo(demo: &DemoEnv, cx: &mut App) -> bool {
         "new-gbot" => new_gbot_demo::open(&demo, cx),
         "new-bot" => new_bot_demo::open(&demo, cx),
         "native-mode-intro" => native_mode_intro_demo::open(&demo, cx),
+        "ghostex-way" => ghostex_way_demo::open(&demo, cx),
         "close-buttons" => close_buttons_demo::open(&demo, cx),
         "browser-route-icon" => browser_route_icon_demo::open(&demo, cx),
         "page-window-band" => page_window_band_demo::open(&demo, cx),
