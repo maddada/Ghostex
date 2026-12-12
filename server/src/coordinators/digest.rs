@@ -317,13 +317,20 @@ fn unlinked_page_expired(recorded_at: &str, now: chrono::DateTime<chrono::Utc>) 
 }
 
 /// Returns active sticky unlinked worker Live pages for `coordinator`, pruning any that are
-/// retired, answered, dismissed/seen, non-waiting in `session_chat_resources`, older than 24h, or
-/// (when `session` is provided) already cited by page id in an assistant reply in the transcript.
+/// retired, answered, opened/dismissed/seen, superseded by a newer publish from the same source,
+/// non-waiting in `session_chat_resources`, cited by `incoming_text` (e.g. page answers being
+/// delivered right now), older than 24h, or (when `session` is provided) already cited by page id
+/// in an assistant reply in the transcript.
+///
+/// CDXC:Coordinators 2026-12-12 DECISION (Q1114 `honest-digest-no-wake`):
+/// Recheck settled/opened/superseded/already-cited page IDs right before appending the sticky
+/// `Unlinked Live pages` prompt so stale queued prompts never nag for pages already handled.
 fn prune_unlinked_pages_inner(
     gxserver_state_dir: &Path,
     db: &Connection,
     coordinator: &SessionKey,
     session: Option<&Value>,
+    incoming_text: Option<&str>,
 ) -> Vec<PendingPageLink> {
     let entries = {
         let _lock = UNLINKED_PAGES_LOCK
@@ -334,12 +341,26 @@ fn prune_unlinked_pages_inner(
     if entries.is_empty() {
         return Vec::new();
     }
-    let resource_status: HashMap<String, String> =
-        crate::session_chat_resources::read_entries(db, &coordinator.0, &coordinator.1)
-            .into_iter()
-            .filter(|entry| entry.kind == "page" && entry.thread.is_none())
-            .map(|entry| (entry.id.to_ascii_lowercase(), entry.status))
-            .collect();
+    let resource_entries =
+        crate::session_chat_resources::read_entries(db, &coordinator.0, &coordinator.1);
+    let mut resource_status: HashMap<String, String> = HashMap::new();
+    let mut newest_by_source: HashMap<String, (i64, String)> = HashMap::new();
+    for entry in resource_entries
+        .into_iter()
+        .filter(|entry| entry.kind == "page" && entry.thread.is_none())
+    {
+        let lower_id = entry.id.to_ascii_lowercase();
+        resource_status.insert(lower_id.clone(), entry.status);
+        if let Some(src) = entry.source.as_deref().filter(|s| !s.trim().is_empty()) {
+            let at = entry.at_ms.unwrap_or(0);
+            let slot = newest_by_source
+                .entry(src.to_string())
+                .or_insert_with(|| (at, lower_id.clone()));
+            if at > slot.0 || (at == slot.0 && lower_id != slot.1) {
+                *slot = (at, lower_id);
+            }
+        }
+    }
     let removed_ids: HashSet<String> = crate::session_chat_open_questions::read_removed_page_ids(
         db,
         &coordinator.0,
@@ -348,6 +369,17 @@ fn prune_unlinked_pages_inner(
     .into_iter()
     .map(|id| id.to_ascii_lowercase())
     .collect();
+    let opened_ids: HashSet<String> = crate::session_chat_open_questions::read_opened_page_ids(
+        db,
+        &coordinator.0,
+        &coordinator.1,
+    )
+    .into_iter()
+    .map(|id| id.to_ascii_lowercase())
+    .collect();
+    let incoming_lower = incoming_text
+        .map(|text| text.to_ascii_lowercase())
+        .unwrap_or_default();
     let assistant_texts: Vec<String> = session
         .and_then(super::drift::transcript_tail)
         .map(|messages| {
@@ -367,12 +399,20 @@ fn prune_unlinked_pages_inner(
     let mut kept: Vec<PendingPageLink> = Vec::with_capacity(entries.len());
     for entry in entries {
         let lower_id = entry.id.to_ascii_lowercase();
+        let superseded = entry.source.as_deref().is_some_and(|src| {
+            newest_by_source
+                .get(src)
+                .is_some_and(|(_, newest_id)| newest_id != &lower_id)
+        });
         let settled = crate::visual_pages::is_page_retired(gxserver_state_dir, &entry.id)
             || crate::visual_pages::page_answered(gxserver_state_dir, &entry.id)
             || removed_ids.contains(&lower_id)
+            || opened_ids.contains(&lower_id)
+            || superseded
             || resource_status
                 .get(&lower_id)
                 .is_some_and(|status| status != "waiting")
+            || (!incoming_lower.is_empty() && incoming_lower.contains(&lower_id))
             || assistant_texts
                 .iter()
                 .any(|reply| reply.contains(&lower_id))
@@ -396,7 +436,7 @@ pub fn list_unlinked_coordinator_pages(
     db: &Connection,
     coordinator: &SessionKey,
 ) -> Vec<PendingPageLink> {
-    prune_unlinked_pages_inner(gxserver_state_dir, db, coordinator, None)
+    prune_unlinked_pages_inner(gxserver_state_dir, db, coordinator, None, None)
 }
 
 /// Formats active sticky unlinked worker Live pages into a dedicated `<ghostex-system>` block.
@@ -450,8 +490,15 @@ pub(crate) fn pending_unlinked_pages_note(
     db: &Connection,
     coordinator: &SessionKey,
     session: Option<&Value>,
+    incoming_text: Option<&str>,
 ) -> Option<String> {
-    let entries = prune_unlinked_pages_inner(&state.paths.root_dir, db, coordinator, session);
+    let entries = prune_unlinked_pages_inner(
+        &state.paths.root_dir,
+        db,
+        coordinator,
+        session,
+        incoming_text,
+    );
     format_unlinked_pages_note(&entries)
 }
 
@@ -475,6 +522,12 @@ pub struct ThreadTurnSelfAction {
     pub item_done_title: Option<String>,
     pub item_done_summary: Option<String>,
     pub item_done_landed: Option<String>,
+    /// Actual Inbox placement recorded when `item done` completed (for example `"unread in
+    /// Finished (S9)"`, `"filed quietly in Recent (S11)"`, `"covered by open Live page in Pings"`,
+    /// or `"held mid-step in In progress"`), so the passive digest never lies with hardcoded
+    /// `"status posted"` (`Q1114` `honest-digest-no-wake`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item_done_delivery: Option<String>,
     pub status_pages: Vec<(String, String)>,
     pub question_pages: Vec<(String, String, Vec<String>)>,
     pub asks: Vec<(String, String, String, bool)>,
@@ -634,9 +687,22 @@ pub fn note_thread_item_done(
         entry.item_done_title = Some(title.to_string());
         entry.item_done_summary = Some(summary.to_string());
         entry.item_done_landed = Some(landed.to_string());
+        entry.item_done_delivery = None;
         if wake {
             entry.wake_requested = true;
         }
+    });
+}
+
+/// Records the true Inbox placement produced by a worker thread's `item done` so the supervisor's
+/// passive digest accurately reports where the result landed (`Q1114` `honest-digest-no-wake`).
+pub fn note_thread_item_done_delivery(thread: &SessionKey, delivery: &str) {
+    let trimmed = delivery.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    update_self_action(thread, |entry| {
+        entry.item_done_delivery = Some(trimmed.to_string());
     });
 }
 

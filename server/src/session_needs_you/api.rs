@@ -1051,6 +1051,59 @@ pub(crate) fn add_auto_status_note_with_extras(
     Some(note.id)
 }
 
+/// Marks any unseen non-suggestion `StatusNote` in `(project_id, session_id)` that references
+/// `page_id` (via its footer action URL, collapsed details, or body) as seen, moving stale
+/// duplicate Done cards quietly into Inbox > Recent without sending a message to the agent.
+///
+/// CDXC:Coordinators 2026-12-12 DECISION (Q1114 `cascade-settle`):
+/// After W22's S11 ("Six onboarding designs ready") lingered unread in Finished even after the
+/// user answered Q24 ("Choose a look for How Ghostex works"), answering, opening, or marking a
+/// Live page seen immediately settles any linked Done card into Recent.
+pub(crate) fn settle_done_statuses_for_page(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    repository: &DomainRepository<'_>,
+    project_id: &str,
+    session_id: &str,
+    page_id: &str,
+) -> usize {
+    let target = page_id.trim().to_ascii_lowercase();
+    if target.is_empty() {
+        return 0;
+    }
+    let _lock = store::write_lock();
+    let Ok(session) = session_of(repository, project_id, session_id) else {
+        return 0;
+    };
+    let mut record = NeedsYouRecord::of(&session);
+    let now = crate::coordinators::now_iso();
+    let mut settled = 0usize;
+    for note in &mut record.statuses {
+        if !note.seen_at.is_empty() || note.is_suggestion() {
+            continue;
+        }
+        let action_matches = note.action.as_ref().is_some_and(|action| {
+            crate::visual_pages::page_id_of(&action.url)
+                .is_some_and(|id| id.eq_ignore_ascii_case(&target))
+        });
+        let text_matches = action_matches
+            || crate::coordinators::extract_visual_page_ids(&note.details)
+                .iter()
+                .any(|id| id.eq_ignore_ascii_case(&target))
+            || crate::coordinators::extract_visual_page_ids(&note.detail)
+                .iter()
+                .any(|id| id.eq_ignore_ascii_case(&target));
+        if text_matches {
+            note.seen_at = now.clone();
+            settled += 1;
+        }
+    }
+    if settled > 0 && store::write(db, project_id, session_id, &record).is_ok() {
+        changed(state, db, repository, project_id, session_id, &record);
+    }
+    settled
+}
+
 /// Updates an open to-do [`add_ghostex_item`] made in place, keeping its tag, ask time,
 /// notification flag and snooze. Returns whether it was still open.
 pub(crate) fn update_ghostex_item(

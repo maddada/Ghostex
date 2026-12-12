@@ -625,6 +625,23 @@ pub(crate) fn set_removed(
         remove_without_refresh(state, &db, project_id, session_id, id)?
     };
     if changed {
+        if let Ok(db) = open_gxserver_database(&state.paths) {
+            let repository =
+                crate::domain::DomainRepository::new(&db, state.metadata.server_id.as_str());
+            let _ = crate::session_needs_you::settle_done_statuses_for_page(
+                state,
+                &db,
+                &repository,
+                project_id,
+                session_id,
+                id,
+            );
+            crate::coordinators::forget_unlinked_coordinator_pages(
+                &db,
+                &(project_id.to_string(), session_id.to_string()),
+                &[id.to_string()],
+            );
+        }
         refresh(state, project_id, session_id, None);
     }
     Ok(())
@@ -1332,6 +1349,20 @@ pub(crate) fn set_opened(
     );
     crate::session_chat_resources::invalidate_cache();
     write_id_list(state, &db, project_id, session_id, OPENED_KEY, &ids)?;
+    let repository = crate::domain::DomainRepository::new(&db, state.metadata.server_id.as_str());
+    let _ = crate::session_needs_you::settle_done_statuses_for_page(
+        state,
+        &db,
+        &repository,
+        project_id,
+        session_id,
+        page_id,
+    );
+    crate::coordinators::forget_unlinked_coordinator_pages(
+        &db,
+        &(project_id.to_string(), session_id.to_string()),
+        &[page_id.to_string()],
+    );
     refresh(state, project_id, session_id, None);
     Ok(())
 }
