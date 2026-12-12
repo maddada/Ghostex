@@ -34,16 +34,7 @@ impl NativeChatView {
         let card = self.snapshot["firstMessageCard"].clone();
         if !card.is_object() {
             if self.draft_coordinator_mode && !self.pending_send && self.worktree_tray_shown() {
-                return Some(self.render_draft_coordinator_card(p, cx));
-            }
-            if self.snapshot["coordinatorControl"] == true && !self.collab_guest() {
-                return Some(
-                    div()
-                        .flex()
-                        .justify_end()
-                        .child(self.control_button(false, p, cx))
-                        .into_any_element(),
-                );
+                return Some(self.render_draft_coordinator_card(p));
             }
             return None;
         }
@@ -105,7 +96,6 @@ impl NativeChatView {
                     .text_color(p.muted)
                     .child(format!("· {}", text(&card, "note"))),
             )
-            .child(self.control_button(false, p, cx))
             .child(edit)
             .child(start);
         let has_text = !message.trim().is_empty();
@@ -247,39 +237,60 @@ impl NativeChatView {
         )
     }
 
-    fn control_button(&self, draft: bool, p: &ChatAppearance, cx: &Context<Self>) -> AnyElement {
-        self.tone_button(
-            "coordinator-panel",
-            if draft && self.coordinator_control.is_some() {
-                "Control panel · Edited"
-            } else {
-                "Control panel"
-            },
-            Some("titlebar/coordinator-crown.svg"),
-            ToneButton::Secondary,
-            None,
-            false,
-            p,
-        )
-        .on_click(cx.listener(move |this, _, _, cx| {
-            let Some(app) = this.config.app.clone() else {
-                return;
-            };
-            let chat = cx.weak_entity();
-            let remote = this.config.remote.clone();
-            let target=this.pending_draft_target.clone().filter(|_|draft);
-            let project=target.as_ref().map(|t|t.project_id.clone()).unwrap_or_else(||this.config.project_id.clone());
-            let sid = if draft {
-                String::new()
-            } else {
-                this.config.session_id.clone()
-            };
-            let initial = if draft {
-                this.coordinator_control.clone()
-            } else {
-                None
-            };
-            cx.defer(move |cx| {
+    /// None for ordinary chats, otherwise whether to edit the unsent draft.
+    pub(super) fn control_panel_target(&self) -> Option<bool> {
+        if self.collab_guest() || self.composer_animation.shown_collapsed() {
+            return None;
+        }
+        if self.snapshot["firstMessageCard"].is_object() {
+            return Some(false);
+        }
+        if self.draft_coordinator_mode && !self.pending_send && self.worktree_tray_shown() {
+            return Some(true);
+        }
+        (self.snapshot["coordinatorControl"] == true).then_some(false)
+    }
+
+    pub(super) fn control_panel_pill(&self) -> Option<serde_json::Value> {
+        let draft = self.control_panel_target()?;
+        let label = if draft && self.coordinator_control.is_some() {
+            "Control panel · Edited"
+        } else {
+            "Control panel"
+        };
+        Some(json!({
+            "id": super::chat_pills::CONTROL_PANEL,
+            "label": label,
+            "ariaLabel": label,
+            "hint": "Edit thread rules, profiles, memory and instructions"
+        }))
+    }
+
+    pub(super) fn open_control_panel(&self, cx: &mut Context<Self>) {
+        let Some(draft) = self.control_panel_target() else {
+            return;
+        };
+        let Some(app) = self.config.app.clone() else {
+            return;
+        };
+        let chat = cx.weak_entity();
+        let remote = self.config.remote.clone();
+        let target = self.pending_draft_target.clone().filter(|_| draft);
+        let project = target
+            .as_ref()
+            .map(|t| t.project_id.clone())
+            .unwrap_or_else(|| self.config.project_id.clone());
+        let sid = if draft {
+            String::new()
+        } else {
+            self.config.session_id.clone()
+        };
+        let initial = if draft {
+            self.coordinator_control.clone()
+        } else {
+            None
+        };
+        cx.defer(move |cx| {
                 let _ = app.update(cx, |app, cx| {
                     let remote=match target {
                         None=>remote,
@@ -295,9 +306,8 @@ impl NativeChatView {
                     app.open_coordinator_control(chat, remote, project, sid, initial, cx)
                 });
             });
-        }))
-        .into_any_element()
     }
+
     /// The one line inside the chat box while the draft's "Coordinator" chip is on: the crown,
     /// "Coordinator", what it does, and an ⓘ whose tooltip holds the four "Recommended" points.
     /// The bootstrap line (gx-chat-core `COORDINATOR_GUIDE_LINE`) is still sent first (composer.rs)
@@ -306,7 +316,7 @@ impl NativeChatView {
     /// CDXC:Coordinators 2026-12-08 DECISION:
     /// User (Coordinator start card options, Q2 "A"): the new-chat card with the Coordinator chip on is one line, "Coordinator · you talk to it, it hands the work to threads", with an ⓘ that shows the four Recommended points on hover (tap on the phone). The hidden first line is no longer shown: "the user doesn't need to know about the 1st message we're attaching he can just start by sending his first message right away". Supersedes the card that showed the guide line and the bullets.
     /// SEE-ALSO: apps/mobile/app/src/chat/native/composer/NativeComposer.tsx (the phone's line), gx-core `NEW_ORCHESTRATOR_BENEFITS` (the points).
-    fn render_draft_coordinator_card(&self, p: &ChatAppearance, cx: &Context<Self>) -> AnyElement {
+    fn render_draft_coordinator_card(&self, p: &ChatAppearance) -> AnyElement {
         let s = p.scale;
         let benefits = ghostex_gx_core::NEW_ORCHESTRATOR_BENEFITS;
         div()
@@ -372,7 +382,6 @@ impl NativeChatView {
                         )
                     }),
             )
-            .child(self.control_button(true, p, cx))
             .into_any_element()
     }
 }

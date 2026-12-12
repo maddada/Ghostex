@@ -6281,8 +6281,9 @@ version of the Projects features in Cursor and Claude Code.
   work** (a short page about working with a coordinator, opened in your
   browser), every effort level in pickers, how the board opens and Quiet View
   for coordinators. Run `ghostex coordinator setup show` to see the defaults.
-- **Control panel** opens in a coordinator chat or after turning on **Coordinator**
-  before the first message. Write cases in priority order, such as “For design
+- Find **Control panel** beside **Boost** in a coordinator chat or after turning
+  on **Coordinator** before the first message. In a narrow chat, look for the
+  crown or open **+N**. Write cases in priority order, such as “For design
   work”, and choose an agent, model, effort and computer. The coordinator
   selects the first matching case for a new thread. An explicit pick for that
   thread takes priority. Keep an approved design with its original designer.
