@@ -8,15 +8,23 @@
 //! SEE-ALSO: apps/desktop/src/app/onboarding_wrap_up.rs (opens it), apps/desktop/src/bin/native_modal_demo/ghostex_way.rs (preview).
 use super::super::native_modal_kit::*;
 use gpui::{
-    App, Context, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent,
-    ParentElement as _, Render, ScrollHandle, StatefulInteractiveElement as _, Styled as _, Window,
-    div, px,
+    Animation, AnimationExt as _, AnyElement, App, Context, Div, FocusHandle,
+    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render, ScrollHandle,
+    StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use std::rc::Rc;
 use std::time::Duration;
 
 pub(crate) const GHOSTEX_WAY_MODAL_WIDTH: f32 = 1000.0;
 pub(crate) const GHOSTEX_WAY_MODAL_HEIGHT: f32 = 760.0;
+
+/// The entrance: each piece fades in and rises this far, one after another.
+///
+/// CDXC:Onboarding 2026-12-12 DECISION:
+/// User, on How Ghostex works: "i also want it to animate nicely please". It opens with a short staggered entrance: the hero's label, title, line, chat box and suggestions, then the rest, each fading in as it rises 12px (480ms, ease-out, 60ms apart, about 0.8s in all), and the corner X fades in and out (`ModalCornerCloseFade`). Every control works from the first frame. Reduce Motion, and Panel animations set to None, open it still: no entrance and no typing.
+const ENTRANCE_RISE: f32 = 12.0;
+const ENTRANCE_PIECE: Duration = Duration::from_millis(480);
+const ENTRANCE_STAGGER: Duration = Duration::from_millis(60);
 
 /// What the explainer asks the host to do.
 pub(crate) enum GhostexWayCommand {
@@ -44,19 +52,23 @@ pub(crate) struct GpuiGhostexWayModalWindow {
     phrase: usize,
     shown: usize,
     erasing: bool,
+    /// Opens with the entrance (`enter`).
+    entrance: bool,
 }
 
 impl GpuiGhostexWayModalWindow {
+    /// `motion`: the entrance and the typing chat box; false under Reduce Motion (and for the
+    /// preview's still states).
     pub(crate) fn new(
         palette: ModalPalette,
         host: GhostexWayHost,
-        animate: bool,
+        motion: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);
-        if animate {
+        if motion {
             Self::start_typing(cx);
         }
         Self {
@@ -67,7 +79,27 @@ impl GpuiGhostexWayModalWindow {
             phrase: 0,
             shown: TYPED_PHRASES[0].len(),
             erasing: true,
+            entrance: motion,
         }
+    }
+
+    /// `piece`, the `order`th of the entrance, fading in as it rises into place.
+    pub(super) fn enter(&self, id: &'static str, order: u32, piece: Div) -> AnyElement {
+        if !self.entrance {
+            return piece.into_any_element();
+        }
+        let delay = ENTRANCE_STAGGER * order;
+        let total = delay + ENTRANCE_PIECE;
+        let start = delay.as_secs_f32() / total.as_secs_f32();
+        let ease = gpui::ease_out_quint();
+        piece
+            .relative()
+            .with_animation(id, Animation::new(total), move |piece, delta| {
+                let t = ((delta - start) / (1.0 - start)).clamp(0.0, 1.0);
+                let shown = ease(t);
+                piece.top(px(ENTRANCE_RISE * (1.0 - shown))).opacity(shown)
+            })
+            .into_any_element()
     }
 
     /// Types and erases the hero's lines until the window closes (the entity is dropped).
@@ -146,9 +178,19 @@ impl Render for GpuiGhostexWayModalWindow {
             .pb(px(48.0))
             .px(px(56.0))
             .child(self.render_hero())
-            .child(self.render_first_chat())
-            .child(self.render_ways())
-            .child(self.render_finish(cx));
+            .child(
+                self.enter(
+                    "ghostex-way-enter-rest",
+                    5,
+                    div()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .child(self.render_first_chat())
+                        .child(self.render_ways())
+                        .child(self.render_finish(cx)),
+                ),
+            );
         div()
             .id("ghostex-gpui-ghostex-way")
             .relative()

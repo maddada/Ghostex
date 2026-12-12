@@ -2,8 +2,9 @@
 //! `GHOSTEX_NATIVE_MODAL_DEMO_THEME=dark|light`. The app draws the round X in a window of its own
 //! (window/modal_window_frame.rs); the preview draws the same button on the card's corner with the
 //! same rule: it shows while the pointer is in the card's top 80px or on the X (state `hover`
-//! shows it without the pointer, for a screenshot). The chat box types only with no state (or
-//! `animate`); `still` holds its first line, `scroll-<points>` also starts that far down.
+//! shows it without the pointer, for a screenshot), fading in and out as the app's does. With no
+//! state (or `animate`) it opens with its entrance and the chat box types; `still` holds its first
+//! line with no motion, `scroll-<points>` also starts that far down.
 use super::ghostex_way_modal::*;
 use super::native_modal_kit::*;
 use gpui::{
@@ -20,6 +21,7 @@ struct GhostexWayDemo {
     content: Entity<GpuiGhostexWayModalWindow>,
     force_shown: bool,
     pointer_near_top: bool,
+    fade: ModalCornerCloseFade,
 }
 
 impl GhostexWayDemo {
@@ -48,18 +50,18 @@ impl GhostexWayDemo {
 }
 
 impl Render for GhostexWayDemo {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.palette;
         let half = MODAL_CORNER_CLOSE_SIZE / 2.0;
         let shown = self.force_shown || self.pointer_near_top;
+        // The app's X window fades the same way (window/modal_window_frame.rs); `hover` shows it
+        // at once, for a screenshot.
+        self.fade.set(shown, cx.reduce_motion() || self.force_shown);
+        let opacity = self.fade.opacity(window);
         let close = modal_corner_close_button(
             &p,
             "ghostex-way-demo-close",
-            if shown {
-                ModalCornerCloseReveal::Shown
-            } else {
-                ModalCornerCloseReveal::Hidden
-            },
+            ModalCornerCloseFade::reveal(opacity),
             |_: &mut Self, _, cx| {
                 eprintln!("ghostex-way: close");
                 cx.quit();
@@ -68,7 +70,8 @@ impl Render for GhostexWayDemo {
         )
         .absolute()
         .top(px(MARGIN - half))
-        .size(px(MODAL_CORNER_CLOSE_SIZE));
+        .size(px(MODAL_CORNER_CLOSE_SIZE))
+        .opacity(opacity);
         let close = if Self::on_left() {
             close.left(px(MARGIN - half))
         } else {
@@ -110,7 +113,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
         .state
         .strip_prefix("scroll-")
         .and_then(|points| points.parse::<f32>().ok());
-    let animate = demo.state.is_empty() || demo.state == "animate";
+    let animate = (demo.state.is_empty() || demo.state == "animate") && !cx.reduce_motion();
     let _ = super::open_modal_window(
         GHOSTEX_WAY_MODAL_WIDTH + MARGIN * 2.0,
         GHOSTEX_WAY_MODAL_HEIGHT + MARGIN * 2.0,
@@ -127,6 +130,7 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                 content,
                 force_shown,
                 pointer_near_top: false,
+                fade: ModalCornerCloseFade::default(),
             })
         },
         cx,

@@ -192,29 +192,37 @@ impl GpuiGhostexWayModalWindow {
             .flex()
             .flex_col()
             .items_center()
-            .child(eyebrow)
+            .child(self.enter("ghostex-way-enter-eyebrow", 0, eyebrow))
             .child(
-                div()
-                    .mt(px(20.0))
-                    .text_size(px(44.0))
-                    .line_height(px(50.0))
-                    .font_weight(FontWeight::BOLD)
-                    .child(tr_text("Just say what you want.")),
+                self.enter(
+                    "ghostex-way-enter-title",
+                    1,
+                    div()
+                        .mt(px(20.0))
+                        .text_size(px(44.0))
+                        .line_height(px(50.0))
+                        .font_weight(FontWeight::BOLD)
+                        .child(tr_text("Just say what you want.")),
+                ),
             )
             .child(
-                div()
-                    .mt(px(14.0))
-                    .max_w(px(640.0))
-                    .text_center()
-                    .text_size(px(17.0))
-                    .line_height(px(26.0))
-                    .text_color(hsla(p.muted))
-                    .child(tr_text(
-                        "Every chat is an agent working in one of your projects. Ask in plain words, and Ghostex keeps the work, the questions and the results in one place.",
-                    )),
+                self.enter(
+                    "ghostex-way-enter-subtitle",
+                    2,
+                    div()
+                        .mt(px(14.0))
+                        .max_w(px(640.0))
+                        .text_center()
+                        .text_size(px(17.0))
+                        .line_height(px(26.0))
+                        .text_color(hsla(p.muted))
+                        .child(tr_text(
+                            "Every chat is an agent working in one of your projects. Ask in plain words, and Ghostex keeps the work, the questions and the results in one place.",
+                        )),
+                ),
             )
-            .child(composer)
-            .child(chips)
+            .child(self.enter("ghostex-way-enter-composer", 3, composer))
+            .child(self.enter("ghostex-way-enter-chips", 4, chips))
             .into_any_element()
     }
 

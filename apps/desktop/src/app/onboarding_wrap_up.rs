@@ -139,6 +139,9 @@ impl GhostexGpuiApp {
             ),
             cx,
         );
+        // Its entrance and typing follow Reduce Motion and Panel animations, as popups do.
+        let motion =
+            !cx.reduce_motion() && !crate::app::panel_motion::panel_motion_duration().is_zero();
         let app = cx.weak_entity();
         cx.defer(move |cx| {
             let _ = app.update(cx, |app, cx| {
@@ -147,7 +150,9 @@ impl GhostexGpuiApp {
                     width,
                     height,
                     move |window, cx| {
-                        cx.new(|cx| GpuiGhostexWayModalWindow::new(palette, host, true, window, cx))
+                        cx.new(|cx| {
+                            GpuiGhostexWayModalWindow::new(palette, host, motion, window, cx)
+                        })
                     },
                     cx,
                 );
