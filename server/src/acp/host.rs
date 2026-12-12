@@ -55,7 +55,21 @@ static SIGNAL_WAIT_LOCK: std::sync::LazyLock<(Mutex<u64>, std::sync::Condvar)> =
     std::sync::LazyLock::new(|| (Mutex::new(0), std::sync::Condvar::new()));
 
 #[cfg(unix)]
-static SIGNAL_WATCHER_STARTED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SignalWatcherMode {
+    Unstarted,
+    SelfPipe,
+    PollingFallback,
+}
+
+#[cfg(unix)]
+static SIGNAL_WATCHER_MODE: Mutex<SignalWatcherMode> = Mutex::new(SignalWatcherMode::Unstarted);
+
+/// True only while the self-pipe watchdog thread is live and reading `SIGNAL_WAKE_WRITE_FD`.
+/// When false, `wait_for_termination` falls back to bounded 40ms waits instead of an unbounded
+/// condvar wait so termination waiters can never sleep forever.
+#[cfg(unix)]
+static SIGNAL_SELF_PIPE_READY: AtomicBool = AtomicBool::new(false);
 
 #[cfg(unix)]
 pub(super) fn notify_termination_waiters() {
@@ -65,8 +79,9 @@ pub(super) fn notify_termination_waiters() {
     cv.notify_all();
 }
 
-/// Blocks with zero polling until either a termination signal arrives (`true`) or
-/// `shutting_down` becomes true (`false`).
+/// Blocks until either a termination signal arrives (`true`) or `shutting_down` becomes true
+/// (`false`). Uses zero-polling condvar waits while the self-pipe watchdog is live, and fails
+/// closed to a 40ms timed wait if the self-pipe is unavailable.
 #[cfg(unix)]
 pub(super) fn wait_for_termination(shutting_down: &AtomicBool) -> bool {
     let (lock, cv) = &*SIGNAL_WAIT_LOCK;
@@ -78,7 +93,14 @@ pub(super) fn wait_for_termination(shutting_down: &AtomicBool) -> bool {
         if shutting_down.load(Ordering::Acquire) {
             return false;
         }
-        guard = cv.wait(guard).unwrap_or_else(|p| p.into_inner());
+        if SIGNAL_SELF_PIPE_READY.load(Ordering::Acquire) {
+            guard = cv.wait(guard).unwrap_or_else(|p| p.into_inner());
+        } else {
+            let (next_guard, _) = cv
+                .wait_timeout(guard, Duration::from_millis(40))
+                .unwrap_or_else(|p| p.into_inner());
+            guard = next_guard;
+        }
     }
 }
 
@@ -102,13 +124,21 @@ static SIGNAL_GUARD_GENERATION: AtomicU64 = AtomicU64::new(0);
 #[cfg(unix)]
 const UNHANDLED_TERMINATION_EXIT_AFTER: Duration = Duration::from_secs(3);
 
-pub(super) struct TerminationSignalGuard;
+pub(super) struct TerminationSignalGuard {
+    #[cfg(unix)]
+    installed: bool,
+}
 
 impl TerminationSignalGuard {
     pub(super) fn install() -> Self {
         #[cfg(unix)]
         {
-            Self::ensure_signal_watcher();
+            if !Self::ensure_signal_watcher() {
+                eprintln!(
+                    "[Native] Could not start termination watchdog; leaving default signal handlers active."
+                );
+                return Self { installed: false };
+            }
             SIGNAL_GUARD_GENERATION.fetch_add(1, Ordering::AcqRel);
             unsafe {
                 SIGNAL_TERMINATE.store(false, Ordering::SeqCst);
@@ -117,8 +147,69 @@ impl TerminationSignalGuard {
                 libc::signal(libc::SIGHUP, handler as libc::sighandler_t);
                 libc::signal(libc::SIGINT, handler as libc::sighandler_t);
             }
+            Self { installed: true }
         }
-        Self
+        #[cfg(not(unix))]
+        {
+            Self {}
+        }
+    }
+
+    #[cfg(unix)]
+    fn wait_for_unhandled_termination_or_exit() {
+        notify_termination_waiters();
+        if !SIGNAL_TERMINATE.load(Ordering::Acquire) {
+            return;
+        }
+        let active_gen = SIGNAL_GUARD_GENERATION.load(Ordering::Acquire);
+        let deadline = std::time::Instant::now() + UNHANDLED_TERMINATION_EXIT_AFTER;
+        let (lock, cv) = &*SIGNAL_WAIT_LOCK;
+        let mut guard = lock.lock().unwrap_or_else(|p| p.into_inner());
+        loop {
+            if !SIGNAL_TERMINATE.load(Ordering::Acquire)
+                || SIGNAL_GUARD_GENERATION.load(Ordering::Acquire) != active_gen
+            {
+                break;
+            }
+            let now = std::time::Instant::now();
+            if now >= deadline {
+                drop(guard);
+                eprintln!(
+                    "[Native] Stopping: a termination signal arrived while the agent was still starting."
+                );
+                std::process::exit(143);
+            }
+            let (next_guard, _) = cv
+                .wait_timeout(guard, deadline.saturating_duration_since(now))
+                .unwrap_or_else(|p| p.into_inner());
+            guard = next_guard;
+        }
+    }
+
+    #[cfg(unix)]
+    fn open_signal_self_pipe() -> Option<(libc::c_int, libc::c_int)> {
+        let mut fds = [-1 as libc::c_int; 2];
+        if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
+            return None;
+        }
+        let read_fd = fds[0];
+        let write_fd = fds[1];
+        let configured = unsafe {
+            let cloexec_r = libc::fcntl(read_fd, libc::F_SETFD, libc::FD_CLOEXEC) != -1;
+            let cloexec_w = libc::fcntl(write_fd, libc::F_SETFD, libc::FD_CLOEXEC) != -1;
+            let flags = libc::fcntl(write_fd, libc::F_GETFL);
+            let nonblock_w =
+                flags >= 0 && libc::fcntl(write_fd, libc::F_SETFL, flags | libc::O_NONBLOCK) != -1;
+            cloexec_r && cloexec_w && nonblock_w
+        };
+        if !configured {
+            unsafe {
+                libc::close(read_fd);
+                libc::close(write_fd);
+            }
+            return None;
+        }
+        Some((read_fd, write_fd))
     }
 
     /// CDXC:AgentProviders 2026-11-27 WHY (GitHub #786 follow-up):
@@ -132,26 +223,26 @@ impl TerminationSignalGuard {
     /// that dies hard (child_lifetime.rs).
     ///
     /// Uses an async-signal-safe self-pipe instead of polling `thread::sleep` so idle hosts stay
-    /// at zero timer wakeups while still acting immediately when a signal arrives.
+    /// at zero timer wakeups while still acting immediately when a signal arrives. If creating or
+    /// configuring the self-pipe fails, falls back to the legacy 50ms polling watchdog and timed
+    /// `wait_for_termination` waits; if even thread spawning fails, returns `false` so `install()`
+    /// leaves `SIG_DFL` intact instead of installing handlers that could hang silently.
     #[cfg(unix)]
-    fn ensure_signal_watcher() {
-        SIGNAL_WATCHER_STARTED.get_or_init(|| {
-            let mut fds = [-1 as libc::c_int; 2];
-            if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
-                return;
+    fn ensure_signal_watcher() -> bool {
+        let mut mode = SIGNAL_WATCHER_MODE
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        match *mode {
+            SignalWatcherMode::SelfPipe if SIGNAL_SELF_PIPE_READY.load(Ordering::Acquire) => {
+                return true;
             }
-            let read_fd = fds[0];
-            let write_fd = fds[1];
-            unsafe {
-                let _ = libc::fcntl(read_fd, libc::F_SETFD, libc::FD_CLOEXEC);
-                let _ = libc::fcntl(write_fd, libc::F_SETFD, libc::FD_CLOEXEC);
-                let flags = libc::fcntl(write_fd, libc::F_GETFL);
-                if flags >= 0 {
-                    let _ = libc::fcntl(write_fd, libc::F_SETFL, flags | libc::O_NONBLOCK);
-                }
-            }
+            SignalWatcherMode::PollingFallback => return true,
+            _ => {}
+        }
+
+        if let Some((read_fd, write_fd)) = Self::open_signal_self_pipe() {
             SIGNAL_WAKE_WRITE_FD.store(write_fd, Ordering::Release);
-            let _ = thread::Builder::new()
+            let spawned = thread::Builder::new()
                 .name("acp-host-termination-watchdog".to_string())
                 .spawn(move || {
                     let mut buf = [0_u8; 64];
@@ -167,48 +258,62 @@ impl TerminationSignalGuard {
                         if n == 0 {
                             break;
                         }
-                        notify_termination_waiters();
-                        if !SIGNAL_TERMINATE.load(Ordering::Acquire) {
-                            continue;
-                        }
-                        let active_gen = SIGNAL_GUARD_GENERATION.load(Ordering::Acquire);
-                        let deadline = std::time::Instant::now() + UNHANDLED_TERMINATION_EXIT_AFTER;
-                        let (lock, cv) = &*SIGNAL_WAIT_LOCK;
-                        let mut guard = lock.lock().unwrap_or_else(|p| p.into_inner());
-                        loop {
-                            if !SIGNAL_TERMINATE.load(Ordering::Acquire)
-                                || SIGNAL_GUARD_GENERATION.load(Ordering::Acquire) != active_gen
-                            {
-                                break;
-                            }
-                            let now = std::time::Instant::now();
-                            if now >= deadline {
-                                drop(guard);
-                                eprintln!(
-                                    "[Native] Stopping: a termination signal arrived while the agent was still starting."
-                                );
-                                std::process::exit(143);
-                            }
-                            let (next_guard, _) = cv
-                                .wait_timeout(guard, deadline.saturating_duration_since(now))
-                                .unwrap_or_else(|p| p.into_inner());
-                            guard = next_guard;
-                        }
+                        Self::wait_for_unhandled_termination_or_exit();
+                    }
+                    // Self-pipe unexpectedly closed: switch waiters back to bounded waits so no
+                    // thread can ever sleep forever on the condvar.
+                    SIGNAL_SELF_PIPE_READY.store(false, Ordering::Release);
+                    SIGNAL_WAKE_WRITE_FD.store(-1, Ordering::Release);
+                    notify_termination_waiters();
+                    unsafe {
+                        libc::close(read_fd);
                     }
                 });
-        });
+            if spawned.is_ok() {
+                SIGNAL_SELF_PIPE_READY.store(true, Ordering::Release);
+                *mode = SignalWatcherMode::SelfPipe;
+                return true;
+            }
+            SIGNAL_WAKE_WRITE_FD.store(-1, Ordering::Release);
+            unsafe {
+                libc::close(read_fd);
+                libc::close(write_fd);
+            }
+            return false;
+        }
+
+        // Self-pipe could not be created (e.g. FD exhaustion); fall back to the legacy 50ms
+        // polling watchdog and bounded `wait_for_termination` waits.
+        SIGNAL_SELF_PIPE_READY.store(false, Ordering::Release);
+        let spawned = thread::Builder::new()
+            .name("acp-host-termination-watchdog-poll".to_string())
+            .spawn(|| loop {
+                if SIGNAL_TERMINATE.load(Ordering::Acquire) {
+                    Self::wait_for_unhandled_termination_or_exit();
+                }
+                thread::sleep(Duration::from_millis(50));
+            });
+        if spawned.is_ok() {
+            *mode = SignalWatcherMode::PollingFallback;
+            return true;
+        }
+        false
     }
 }
 
 impl Drop for TerminationSignalGuard {
     fn drop(&mut self) {
         #[cfg(unix)]
-        unsafe {
-            SIGNAL_GUARD_GENERATION.fetch_add(1, Ordering::AcqRel);
-            libc::signal(libc::SIGTERM, libc::SIG_DFL);
-            libc::signal(libc::SIGHUP, libc::SIG_DFL);
-            libc::signal(libc::SIGINT, libc::SIG_DFL);
-            SIGNAL_TERMINATE.store(false, Ordering::SeqCst);
+        {
+            if self.installed {
+                unsafe {
+                    SIGNAL_GUARD_GENERATION.fetch_add(1, Ordering::AcqRel);
+                    libc::signal(libc::SIGTERM, libc::SIG_DFL);
+                    libc::signal(libc::SIGHUP, libc::SIG_DFL);
+                    libc::signal(libc::SIGINT, libc::SIG_DFL);
+                    SIGNAL_TERMINATE.store(false, Ordering::SeqCst);
+                }
+            }
             notify_termination_waiters();
         }
     }
