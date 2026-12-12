@@ -611,12 +611,11 @@ pub fn summary_badge(store: &CustomizationStore, playbooks: &PlaybooksSnapshot) 
             }
         ));
     }
-    if playbooks.has_global_extra_rules
-        || store
-            .all_projects
-            .extra_rules
-            .as_deref()
-            .is_some_and(|s| !s.trim().is_empty())
+    if store
+        .all_projects
+        .extra_rules
+        .as_deref()
+        .is_some_and(|s| !s.trim().is_empty())
     {
         parts.push("extra rules".to_string());
     }
@@ -724,24 +723,12 @@ pub fn customize_view(
     }
     customized_projects.sort();
 
-    let global_extra_fallback = playbooks.global_extra_rules_text.as_str();
     let own_extra_rules = own_scope
         .extra_rules
         .as_deref()
         .filter(|s| !s.trim().is_empty())
-        .or_else(|| {
-            if owner_id.is_none() && !global_extra_fallback.is_empty() {
-                Some(global_extra_fallback)
-            } else {
-                None
-            }
-        })
         .unwrap_or_default();
-    let effective_extra_rules = if !resolved.extra_rules.is_empty() {
-        resolved.extra_rules.as_str()
-    } else {
-        global_extra_fallback
-    };
+    let effective_extra_rules = resolved.extra_rules.as_str();
 
     json!({
         "scope": scope_name,

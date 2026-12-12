@@ -408,8 +408,135 @@ fn section_end(lines: &[&str], start: usize) -> usize {
     lines.len()
 }
 
+/// Whether `ch` is a decorative pictographic emoji (not a keycap symbol like `⌘`, arrow, or ASCII).
+fn is_decorative_emoji_scalar(ch: char) -> bool {
+    matches!(
+        ch as u32,
+        0x1F300..=0x1FAFF | 0x2600..=0x27BF
+    )
+}
+
+/// Strips a stray leading decorative emoji cluster (not one of the 12 official `MARKERS`) from a
+/// standalone heading line (`🎨 **Your screenshots**`, `**🎨 Your screenshots**`, `## 🎨 Title`,
+/// or a short bare heading like `🔧 Fixing now` right above a bullet list).
+///
+/// CDXC:Coordinators 2026-12-12 DECISION (Q1 `retire-v1-override-no-emoji`):
+/// User: "also sometimes it sends me random emojis please let's stop this !!". Acts as a shared
+/// desktop/web/phone safety net if any model slips and emits an invented heading emoji.
+fn strip_leading_stray_emoji(text: &str) -> Option<&str> {
+    if leading_marker(text).is_some() {
+        return None;
+    }
+    let mut chars = text.char_indices();
+    let (_, first) = chars.next()?;
+    if !is_decorative_emoji_scalar(first) {
+        return None;
+    }
+    let mut end = first.len_utf8();
+    // Consume variation selectors, skin-tone modifiers, and ZWJ-joined emoji components.
+    while let Some((idx, ch)) = chars.next() {
+        let code = ch as u32;
+        if ch == '\u{fe0f}'
+            || ch == '\u{fe0e}'
+            || (0x1F3FB..=0x1F3FF).contains(&code)
+            || is_decorative_emoji_scalar(ch)
+        {
+            end = idx + ch.len_utf8();
+        } else if ch == '\u{200d}' {
+            end = idx + ch.len_utf8();
+            if let Some((jidx, jch)) = chars.next() {
+                end = jidx + jch.len_utf8();
+            }
+        } else {
+            break;
+        }
+    }
+    let rest = &text[end..];
+    if !rest.starts_with([' ', '\t']) {
+        return None;
+    }
+    let trimmed = js_trim_start(rest);
+    (!trimmed.is_empty()).then_some(trimmed)
+}
+
+fn next_non_empty_line<'a>(lines: &'a [&'a str], start: usize) -> Option<&'a str> {
+    lines[start..]
+        .iter()
+        .copied()
+        .find(|line| !js_trim(line).is_empty())
+}
+
+fn strip_stray_heading_emoji_line(line: &str, next_non_empty: Option<&str>) -> Option<String> {
+    let indent = line.bytes().take_while(|byte| *byte == b' ').count();
+    if indent > 3 {
+        return None;
+    }
+    let prefix = &line[..indent];
+    let trimmed = &line[indent..];
+    // 1. Markdown heading: `## 🎨 Your screenshots`
+    if let Some(heading) = heading_text(line) {
+        let cleaned = strip_leading_stray_emoji(heading)?;
+        let hashes = trimmed.bytes().take_while(|byte| *byte == b'#').count();
+        return Some(format!("{prefix}{} {cleaned}", &trimmed[..hashes]));
+    }
+    // 2. Bold inside emoji: `**🎨 Your screenshots**`
+    if let Some(inner) = trimmed.strip_prefix("**") {
+        if let Some(cleaned) = strip_leading_stray_emoji(inner) {
+            if cleaned.contains("**") {
+                return Some(format!("{prefix}**{cleaned}"));
+            }
+        }
+    }
+    // 3. Emoji before bold heading: `🎨 **Your screenshots**`
+    if let Some(cleaned) = strip_leading_stray_emoji(trimmed) {
+        if cleaned.starts_with("**") && cleaned[2..].contains("**") {
+            return Some(format!("{prefix}{cleaned}"));
+        }
+        // 4. Short plain heading immediately followed by a bullet list: `🔧 Fixing now\n\n- ...`
+        let word_count = cleaned.split_whitespace().count();
+        let looks_like_short_heading = (1..=6).contains(&word_count)
+            && !cleaned.ends_with(['.', '?', '!'])
+            && next_non_empty.is_some_and(|next| list_item_indent(next).is_some());
+        if looks_like_short_heading {
+            return Some(format!("{prefix}{cleaned}"));
+        }
+    }
+    None
+}
+
+fn strip_stray_heading_emojis(markdown: String) -> String {
+    if !markdown.chars().any(is_decorative_emoji_scalar) {
+        return markdown;
+    }
+    let lines = split_lf(&markdown);
+    let mut out: Vec<String> = Vec::with_capacity(lines.len());
+    let mut changed = false;
+    let mut index = 0;
+    while index < lines.len() {
+        if let Some(end) = skip_block(&lines, index) {
+            out.extend(lines[index..end].iter().map(|line| (*line).to_string()));
+            index = end;
+            continue;
+        }
+        let next = next_non_empty_line(&lines, index + 1);
+        if let Some(cleaned) = strip_stray_heading_emoji_line(lines[index], next) {
+            out.push(cleaned);
+            changed = true;
+        } else {
+            out.push(lines[index].to_string());
+        }
+        index += 1;
+    }
+    if changed {
+        out.join("\n")
+    } else {
+        markdown
+    }
+}
+
 /// The reply with its marked sections wrapped. A reply without a marker is returned as it is.
 pub fn mark_sections(markdown: String) -> String {
+    let markdown = strip_stray_heading_emojis(markdown);
     if !has_any_marker(&markdown) {
         return markdown;
     }

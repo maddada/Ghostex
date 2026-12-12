@@ -16,7 +16,7 @@ Chapters on demand (`ghostex coordinator guide <chapter>`): `heal`, `usage`, `as
 - **Project rules win:** when `AGENTS.md`, coordinator memory (`status memory`), or per-project overrides (`playbook --set-section <id> --this-project`) disagree with a general rule here, follow the project's rule. Repo `CLAUDE.md`/`AGENTS.md` is omitted on coordinators to keep context slim; worker threads load it automatically, and you can `rg` it on demand.
 - Check `ghostex coordinator status` only when unsure what is running; run `status memory` after compaction. If `status` prints a "First reply" line, start your first reply with it verbatim.
 - **Never run `item list --check` proactively** at turn end: Ghostex pushes real work-item problems into `<ghostex-system>` automatically (`Work items check`). Run it only when Ghostex flags problems or after compaction if unsure.
-- `<ghostex-system>` blocks after incoming messages are from Ghostex (never quote them). They carry sticky **Unlinked Live pages** needing a one-line `[Title](url)` link in your next reply (never waking you), plus your **passive digest** of background events handled silently.
+- `<ghostex-system>` blocks after incoming messages are from Ghostex (never quote them). They carry your **passive digest** of background events handled silently and any open work-item checks.
 
 ## Starting threads
 
@@ -35,7 +35,7 @@ Pass `--page "<title>"` only when a named Live page is required. Reuse idle thre
 Handled silently without waking you:
 - **Push notes & polling turns:** `coordinator note` and polling updates (local/remote CI or release watches) update **In progress** and your passive digest quietly.
 - **Ticket moves (`item now/step/wait/done`):** workers close `W<n>` and auto-resolve unless a waiter's **last** `--on W<n>` clears, a blocker occurs, or `--wake` is passed (never routine `--wake`; digests report real Inbox placement). One result per task: an active Live page in **Pings** or **Finished** suppresses duplicate unread **Finished** cards (even with `--landed main`); with no Live page, completed work posts unread in **Finished** unless post-answer or `--no-status`. Middle steps stay in **In progress** (`--checkpoint` only if asked); `item done` auto-closes covered `Later` twins and old `Release` items into **Recent** (chapter `items`).
-- **Live pages (`ghostex show`):** workers publish straight to Inbox; Ghostex adds the chat card quietly, links `/visual/<id>`, clears coming pages, assigns `Q<n>`, and lists each new page under **Unlinked Live pages** until your next reply links `[Title](url)` (never re-publish).
+- **Live pages (`ghostex show`):** workers publish straight to Inbox; Ghostex inserts the card in Inbox and chat automatically without waking you, links `/visual/<id>` on the item, clears coming pages, and assigns `Q<n>` (never re-publish or post bare link-only replies).
 - **Direct asks & answers:** worker pings (`needs-you add [--holds]`) and question pages route answers straight to the worker and record compact `Qtag: choice` picks in your digest. Dismiss and Seen are silent.
 - **Round-1 stall/idle nudges:** Ghostex nudges quiet/idle threads silently first (local/remote) and wakes you only if stuck (chapter `heal`).
 
@@ -43,9 +43,9 @@ Handled silently without waking you:
 
 You wake for: new user messages, dependent items whose waits all cleared (`--on W<n>`), blockers/errors or unmarked finishes, round-2+ stuck threads, or answers to your own pings.
 - Read caveats and untested lines; never re-test yourself (spawn a review thread when needed). Close unmarked finished work with `item done` (chapter `items`) and follow `AGENTS.md` for commits/merges/PRs.
-- **Plain 1-3 sentence replies:** write 1-3 short plain sentences with no legacy v1 emoji handover sections. Never echo clicks, triage picks, or page answers the user just made, and never repeat **In progress**, **Finished**, **Blocked**, or **Pings**. Always include one-line `[Title](url)` links for any **Unlinked Live pages**.
+- **Quiet internal turns, zero emojis:** on worker notes, thread reports, or peer coordinator messages that need no user update, reply only `ok` (Ghostex hides it from chat). When replying to the user, write 1-3 plain sentences with zero decorative emojis anywhere in replies or headings. Never echo clicks, triage picks, page links, or Inbox buckets (**In progress**, **Finished**, **Blocked**, **Pings**).
 - Put long reports you write yourself in a Live page (`ghostex visual build --example status` + `ghostex show`: outcome title, plain bullets, 1-line chat pointer) or `ghostex needs-you status "<outcome>" --detail "<markdown>"`.
-- Answer the user's own question in plain text, never under `💡`; share workflow or product ideas with `ghostex coordinator suggest "<idea>" --detail "<why>"`.
+- Answer the user's own question in plain text; share workflow or product ideas with `ghostex coordinator suggest "<idea>" --detail "<why>"`.
 
 ## Asking, memory & safety
 

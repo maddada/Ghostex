@@ -207,7 +207,14 @@ pub const COORDINATOR_REPLY_FORMAT: &str = "Reply format: keep chat replies to 1
 /// reply in 1-3 plain sentences instead of repeating Inbox buckets under v1 emoji handover
 /// sections (`✅ Done`, `🛫 Kicked off`, `🔄 In progress`, etc.). v1 coordinators keep `Marked
 /// handovers` unchanged.
-pub const COORDINATOR_V2_REPLY_FORMAT: &str = "Reply format (Coordinator v2): keep chat replies to 1-3 plain sentences; no legacy v1 emoji handover sections. Never repeat what the Inbox already shows (In progress, Finished, Blocked, Pings); include one-line `[Title](url)` links only for Unlinked Live pages. Name work in plain words (no bare W<n>). Put every user ask in a ping or page, never plain text only.";
+///
+/// CDXC:Coordinators 2026-12-12 DECISION (Q1 `retire-v1-override-no-emoji`, Q2 `full-quiet-coord`):
+/// User on Codex Coordinator v2: "i feel it's sending too much replies in chat" and "also sometimes
+/// it sends me random emojis please let's stop this !!". v2 replies never use decorative emojis
+/// anywhere in text or headings, reply only `ok` (hidden from chat) on internal worker notes,
+/// reports, or peer handoffs that need no user update, and stop echoing Live page links in chat
+/// since Ghostex inserts Live page cards automatically.
+pub const COORDINATOR_V2_REPLY_FORMAT: &str = "Reply format (Coordinator v2): keep chat replies to 1-3 plain sentences with zero decorative emojis anywhere in replies or headings. On worker notes, thread reports, or peer coordinator messages that need no user-facing update, reply only `ok` (Ghostex hides it from chat). Never repeat what the Inbox already shows (In progress, Finished, Blocked, Pings) or echo Live page links (Ghostex inserts Live page cards automatically). Name work in plain words (no bare W<n>). Put every user ask in a ping or page, never plain text only.";
 
 /// The reply format a coordinator's guide ends with while Marked handovers is Coordinators only or
 /// Every session, after the line that names the value ([`coordinator_marked_reply_format`]): what a

@@ -437,6 +437,26 @@ pub fn wakes_settled_agent(messages: &[ChatRow], index: usize) -> bool {
     {
         return false;
     }
+    // CDXC:SessionChat 2026-12-12 DECISION (Q2 `full-quiet-coord`):
+    // Codex stamps every item inside a running turn (its user prompt, mid-turn `commentary`,
+    // mid-turn thread notes/reports, and `final_answer`) with the same `turn_id`. A report or note
+    // carrying the same `turn_id` as an earlier row arrived inside that turn rather than waking a
+    // settled agent, so it must never promote mid-turn commentary into a second visible reply.
+    if let Some(tid) = message
+        .turn_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        if messages[..index]
+            .iter()
+            .rev()
+            .take(64)
+            .any(|row| row.turn_id.as_deref() == Some(tid))
+        {
+            return false;
+        }
+    }
     messages[..index]
         .iter()
         .rev()
@@ -581,6 +601,18 @@ pub fn mid_response_rows(raw: &[ChatRow]) -> HashSet<String> {
         } else {
             false
         };
+        let same_turn = row
+            .turn_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .is_some_and(|tid| {
+                raw[..at]
+                    .iter()
+                    .rev()
+                    .take(64)
+                    .any(|earlier| earlier.turn_id.as_deref() == Some(tid))
+            });
         let held_back = previous.role == ChatRole::User
             && !previous.queued
             && !is_command_turn(previous)
@@ -589,7 +621,7 @@ pub fn mid_response_rows(raw: &[ChatRow]) -> HashSet<String> {
                 .deferred_work
                 .as_ref()
                 .is_some_and(|work| work.completed_at == Some(time));
-        if continues || held_back {
+        if continues || same_turn || held_back {
             found.insert(row.id.clone());
         }
     }

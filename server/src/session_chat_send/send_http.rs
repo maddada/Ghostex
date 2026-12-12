@@ -571,6 +571,46 @@ pub(super) async fn send_session_chat_message_attempt(
                 Some("waitingForAnswer"),
             );
         }
+        // CDXC:AgentProviders 2026-12-12 DECISION (Q3 `hold-switch-replay`):
+        // Hold deliveries when a session is already signed out or in login/account recovery
+        // instead of firing into a dead auth token (which wiped the sign-in card and flashed
+        // "Thinking..." on every incoming message during the 66-minute Codex blackout).
+        // Wake account recovery immediately so it self-heals or shows the card, then replays.
+        let recovery_status = target
+            .session
+            .pointer("/runtimeSettings/accountRecovery/status")
+            .and_then(Value::as_str);
+        let recovery_trigger = target
+            .session
+            .pointer("/runtimeSettings/accountRecovery/trigger")
+            .and_then(Value::as_str);
+        let sign_in_blocked = crate::session_chat_options::cached_session_chat_terminal_notice(
+            state,
+            &target.project_id,
+            &target.session_id,
+        )
+        .is_some_and(|notice| notice.sign_in_error())
+            || recovery_status == Some("retrying")
+            || (recovery_trigger == Some("loginExpired")
+                && matches!(
+                    recovery_status,
+                    Some("waiting" | "retrying" | "needsAttention")
+                ));
+        if sign_in_blocked {
+            state
+                .accounts
+                .recovery
+                .wake(&target.project_id, &target.session_id);
+            return crate::session_chat_send_wake::queue_startup_send_with_reason(
+                state,
+                endpoint_path,
+                request_id,
+                &params,
+                &target,
+                &text,
+                Some("accountRecovery"),
+            );
+        }
     }
     match crate::session_chat_queue_runtime::send_session_chat_message_with_draft(
         state,

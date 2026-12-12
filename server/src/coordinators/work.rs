@@ -3565,24 +3565,37 @@ pub fn compaction_summary(db: &Connection, key: &SessionKey) -> Option<(String, 
         .ok()
         .flatten()
         .map_or(0, |record| record.memory.len());
-    let override_count = super::playbook::playbook_overrides(db)
-        .ok()
-        .map_or(0, |text| {
-            text.lines()
-                .map(str::trim)
-                .filter(|line| !line.is_empty())
-                .count()
-        });
+    let is_v2 = super::v2_rollout::is_coordinator_v2(db, key);
+    let override_count = if is_v2 {
+        0
+    } else {
+        super::playbook::playbook_overrides(db)
+            .ok()
+            .map_or(0, |text| {
+                text.lines()
+                    .map(str::trim)
+                    .filter(|line| !line.is_empty())
+                    .count()
+            })
+    };
+    let rules_line = if is_v2 {
+        format!(
+            "- Rules & memory: {memory_count} memory {} (`ghostex coordinator status memory`), Control Panel (`ghostex coordinator panel show`).",
+            if memory_count == 1 { "note" } else { "notes" },
+        )
+    } else {
+        format!(
+            "- Rules & memory: {memory_count} memory {} (`ghostex coordinator status memory`), {override_count} playbook {} (`ghostex coordinator guide`).",
+            if memory_count == 1 { "note" } else { "notes" },
+            if override_count == 1 { "override" } else { "overrides" },
+        )
+    };
     let mut lines = vec![
         "Context reset summary:".to_string(),
         format!(
             "- Work items: {open_line}. Next free question tag: Q{next_tag} (`ghostex coordinator next-tag` reserves it)."
         ),
-        format!(
-            "- Rules & memory: {memory_count} memory {} (`ghostex coordinator status memory`), {override_count} playbook {} (`ghostex coordinator guide`).",
-            if memory_count == 1 { "note" } else { "notes" },
-            if override_count == 1 { "override" } else { "overrides" },
-        ),
+        rules_line,
     ];
     let problems = turn_problems(&work);
     let digest = if problems.is_empty() {

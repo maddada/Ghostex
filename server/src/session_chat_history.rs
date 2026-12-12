@@ -100,6 +100,23 @@ pub(crate) fn read_history(
                 message.byte_offset.unwrap_or(0),
             ));
         }
+        let has_earlier_same_turn_user: Vec<bool> = messages
+            .iter()
+            .enumerate()
+            .map(|(idx, message)| {
+                message.role == SessionChatRole::User
+                    && message
+                        .turn_id
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .is_some_and(|tid| {
+                            messages[..idx].iter().rev().take(64).any(|earlier| {
+                                earlier.turn_id.as_deref() == Some(tid) && !hidden_in_chat(earlier)
+                            })
+                        })
+            })
+            .collect();
         for (row_index, (message, row_cursor)) in
             messages.into_iter().zip(cursors).enumerate().rev()
         {
@@ -113,6 +130,7 @@ pub(crate) fn read_history(
             if message.role == SessionChatRole::User
                 && message.byte_offset.is_some()
                 && !hidden_in_chat(&message)
+                && !has_earlier_same_turn_user[row_index]
             {
                 output.extend(turn.finish(Some(message), before));
                 turn = Turn::default();
@@ -143,12 +161,30 @@ pub(crate) fn collapse_snapshot_messages(
     before_offset: u64,
 ) -> Vec<Value> {
     // A row the chat never shows opens no turn there, so it owns no work here either.
+    // CDXC:SessionChat 2026-12-12 DECISION (Q2 `full-quiet-coord`):
+    // A mid-turn Codex user row (worker report, thread note, or steering message) carrying the
+    // same `turn_id` as an earlier row belongs to that turn rather than opening a new one, so
+    // collapsing never promotes mid-turn `commentary` before it into a duplicate reply bubble.
     let prompt: Vec<bool> = messages
         .iter()
-        .map(|message| {
+        .enumerate()
+        .map(|(idx, message)| {
+            let same_turn = message
+                .turn_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .is_some_and(|tid| {
+                    messages[..idx]
+                        .iter()
+                        .rev()
+                        .take(64)
+                        .any(|earlier| earlier.turn_id.as_deref() == Some(tid))
+                });
             message.role == SessionChatRole::User
                 && message.byte_offset.is_some()
                 && !hidden_in_chat(message)
+                && !same_turn
         })
         .collect();
     let Some(detail_start) = messages.iter().enumerate().rposition(|(index, message)| {
