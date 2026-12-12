@@ -393,16 +393,13 @@ pub(super) fn run(spec: &'static AcpAgentSpec, parsed: HostArgs) -> i32 {
         let target_sig = record_target.clone();
         let pid = child.id();
         thread::spawn(move || {
-            while !down.load(Ordering::Acquire) {
-                if super::host::termination_requested() {
-                    down.store(true, Ordering::Release);
-                    super::child_lifetime::terminate_child_on_host_signal(pid, target_sig.as_ref());
-                    if let Some(ep) = ep_sig.as_ref() {
-                        ep.close_channel();
-                    }
-                    std::process::exit(143);
+            if super::host::wait_for_termination(&down) {
+                down.store(true, Ordering::Release);
+                super::child_lifetime::terminate_child_on_host_signal(pid, target_sig.as_ref());
+                if let Some(ep) = ep_sig.as_ref() {
+                    ep.close_channel();
                 }
-                thread::sleep(Duration::from_millis(50));
+                std::process::exit(143);
             }
         });
     }

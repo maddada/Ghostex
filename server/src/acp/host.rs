@@ -44,14 +44,52 @@ const SPOOL_MAX_LINE_BYTES: usize = 16 * 1024;
 #[cfg(unix)]
 static SIGNAL_TERMINATE: AtomicBool = AtomicBool::new(false);
 
+/// Write end of the async-signal-safe self-pipe read by `acp-host-signal-watcher`.
 #[cfg(unix)]
-pub(super) fn termination_requested() -> bool {
-    SIGNAL_TERMINATE.load(Ordering::Acquire)
+static SIGNAL_WAKE_WRITE_FD: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+
+/// Broadcast channel woken by `acp-host-signal-watcher` on SIGTERM/SIGHUP/SIGINT and by
+/// `TerminationSignalGuard::drop` on clean exit.
+#[cfg(unix)]
+static SIGNAL_WAIT_LOCK: std::sync::LazyLock<(Mutex<u64>, std::sync::Condvar)> =
+    std::sync::LazyLock::new(|| (Mutex::new(0), std::sync::Condvar::new()));
+
+#[cfg(unix)]
+static SIGNAL_WATCHER_STARTED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+
+#[cfg(unix)]
+pub(super) fn notify_termination_waiters() {
+    let (lock, cv) = &*SIGNAL_WAIT_LOCK;
+    let mut seq = lock.lock().unwrap_or_else(|p| p.into_inner());
+    *seq = seq.wrapping_add(1);
+    cv.notify_all();
+}
+
+/// Blocks with zero polling until either a termination signal arrives (`true`) or
+/// `shutting_down` becomes true (`false`).
+#[cfg(unix)]
+pub(super) fn wait_for_termination(shutting_down: &AtomicBool) -> bool {
+    let (lock, cv) = &*SIGNAL_WAIT_LOCK;
+    let mut guard = lock.lock().unwrap_or_else(|p| p.into_inner());
+    loop {
+        if SIGNAL_TERMINATE.load(Ordering::Acquire) {
+            return true;
+        }
+        if shutting_down.load(Ordering::Acquire) {
+            return false;
+        }
+        guard = cv.wait(guard).unwrap_or_else(|p| p.into_inner());
+    }
 }
 
 #[cfg(unix)]
 extern "C" fn handle_termination_signal(_signal: libc::c_int) {
     SIGNAL_TERMINATE.store(true, Ordering::SeqCst);
+    let fd = SIGNAL_WAKE_WRITE_FD.load(Ordering::Relaxed);
+    if fd >= 0 {
+        let byte = 1_u8;
+        let _ = unsafe { libc::write(fd, (&byte as *const u8).cast(), 1) };
+    }
 }
 
 /// Which installed guard the unhandled-termination watchdog belongs to; a dropped guard bumps it.
@@ -59,7 +97,8 @@ extern "C" fn handle_termination_signal(_signal: libc::c_int) {
 static SIGNAL_GUARD_GENERATION: AtomicU64 = AtomicU64::new(0);
 
 /// How long a termination signal may go unanswered before the host exits on its own. A driver's
-/// signal thread acts within 50 ms and spends at most about a second stopping the agent.
+/// signal thread acts immediately on the signal wake and spends at most about a second stopping
+/// the agent.
 #[cfg(unix)]
 const UNHANDLED_TERMINATION_EXIT_AFTER: Duration = Duration::from_secs(3);
 
@@ -68,15 +107,17 @@ pub(super) struct TerminationSignalGuard;
 impl TerminationSignalGuard {
     pub(super) fn install() -> Self {
         #[cfg(unix)]
-        unsafe {
-            SIGNAL_TERMINATE.store(false, Ordering::SeqCst);
-            let handler = handle_termination_signal as extern "C" fn(libc::c_int);
-            libc::signal(libc::SIGTERM, handler as libc::sighandler_t);
-            libc::signal(libc::SIGHUP, handler as libc::sighandler_t);
-            libc::signal(libc::SIGINT, handler as libc::sighandler_t);
+        {
+            Self::ensure_signal_watcher();
+            SIGNAL_GUARD_GENERATION.fetch_add(1, Ordering::AcqRel);
+            unsafe {
+                SIGNAL_TERMINATE.store(false, Ordering::SeqCst);
+                let handler = handle_termination_signal as extern "C" fn(libc::c_int);
+                libc::signal(libc::SIGTERM, handler as libc::sighandler_t);
+                libc::signal(libc::SIGHUP, handler as libc::sighandler_t);
+                libc::signal(libc::SIGINT, handler as libc::sighandler_t);
+            }
         }
-        #[cfg(unix)]
-        Self::watch_for_unhandled_termination();
         Self
     }
 
@@ -89,31 +130,73 @@ impl TerminationSignalGuard {
     /// `UNHANDLED_TERMINATION_EXIT_AFTER`. The agent it may have started is stopped by the
     /// `acp-child-watch` process (and `PR_SET_PDEATHSIG` on Linux) that already covers a host
     /// that dies hard (child_lifetime.rs).
+    ///
+    /// Uses an async-signal-safe self-pipe instead of polling `thread::sleep` so idle hosts stay
+    /// at zero timer wakeups while still acting immediately when a signal arrives.
     #[cfg(unix)]
-    fn watch_for_unhandled_termination() {
-        let generation = SIGNAL_GUARD_GENERATION.fetch_add(1, Ordering::AcqRel) + 1;
-        let _ = thread::Builder::new()
-            .name("acp-host-termination-watchdog".to_string())
-            .spawn(move || {
-                let mut requested_at: Option<std::time::Instant> = None;
-                loop {
-                    thread::sleep(Duration::from_millis(100));
-                    if SIGNAL_GUARD_GENERATION.load(Ordering::Acquire) != generation {
-                        return;
-                    }
-                    if !termination_requested() {
-                        requested_at = None;
-                        continue;
-                    }
-                    let since = *requested_at.get_or_insert_with(std::time::Instant::now);
-                    if since.elapsed() >= UNHANDLED_TERMINATION_EXIT_AFTER {
-                        eprintln!(
-                            "[Native] Stopping: a termination signal arrived while the agent was still starting."
-                        );
-                        std::process::exit(143);
-                    }
+    fn ensure_signal_watcher() {
+        SIGNAL_WATCHER_STARTED.get_or_init(|| {
+            let mut fds = [-1 as libc::c_int; 2];
+            if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
+                return;
+            }
+            let read_fd = fds[0];
+            let write_fd = fds[1];
+            unsafe {
+                let _ = libc::fcntl(read_fd, libc::F_SETFD, libc::FD_CLOEXEC);
+                let _ = libc::fcntl(write_fd, libc::F_SETFD, libc::FD_CLOEXEC);
+                let flags = libc::fcntl(write_fd, libc::F_GETFL);
+                if flags >= 0 {
+                    let _ = libc::fcntl(write_fd, libc::F_SETFL, flags | libc::O_NONBLOCK);
                 }
-            });
+            }
+            SIGNAL_WAKE_WRITE_FD.store(write_fd, Ordering::Release);
+            let _ = thread::Builder::new()
+                .name("acp-host-termination-watchdog".to_string())
+                .spawn(move || {
+                    let mut buf = [0_u8; 64];
+                    loop {
+                        let n = unsafe { libc::read(read_fd, buf.as_mut_ptr().cast(), buf.len()) };
+                        if n < 0 {
+                            let err = std::io::Error::last_os_error();
+                            if err.kind() == std::io::ErrorKind::Interrupted {
+                                continue;
+                            }
+                            break;
+                        }
+                        if n == 0 {
+                            break;
+                        }
+                        notify_termination_waiters();
+                        if !SIGNAL_TERMINATE.load(Ordering::Acquire) {
+                            continue;
+                        }
+                        let active_gen = SIGNAL_GUARD_GENERATION.load(Ordering::Acquire);
+                        let deadline = std::time::Instant::now() + UNHANDLED_TERMINATION_EXIT_AFTER;
+                        let (lock, cv) = &*SIGNAL_WAIT_LOCK;
+                        let mut guard = lock.lock().unwrap_or_else(|p| p.into_inner());
+                        loop {
+                            if !SIGNAL_TERMINATE.load(Ordering::Acquire)
+                                || SIGNAL_GUARD_GENERATION.load(Ordering::Acquire) != active_gen
+                            {
+                                break;
+                            }
+                            let now = std::time::Instant::now();
+                            if now >= deadline {
+                                drop(guard);
+                                eprintln!(
+                                    "[Native] Stopping: a termination signal arrived while the agent was still starting."
+                                );
+                                std::process::exit(143);
+                            }
+                            let (next_guard, _) = cv
+                                .wait_timeout(guard, deadline.saturating_duration_since(now))
+                                .unwrap_or_else(|p| p.into_inner());
+                            guard = next_guard;
+                        }
+                    }
+                });
+        });
     }
 }
 
@@ -126,6 +209,7 @@ impl Drop for TerminationSignalGuard {
             libc::signal(libc::SIGHUP, libc::SIG_DFL);
             libc::signal(libc::SIGINT, libc::SIG_DFL);
             SIGNAL_TERMINATE.store(false, Ordering::SeqCst);
+            notify_termination_waiters();
         }
     }
 }
@@ -2571,18 +2655,15 @@ pub fn run(args: &[String]) -> i32 {
         let ep_sig = endpoint.clone();
         let target_sig = record_target.clone();
         thread::spawn(move || {
-            while !down_sig.load(Ordering::Acquire) {
-                if SIGNAL_TERMINATE.load(Ordering::Acquire) {
-                    down_sig.store(true, Ordering::Release);
-                    t_sig.close_stdin();
-                    let pid = pid_sig.swap(0, Ordering::AcqRel);
-                    super::child_lifetime::terminate_child_on_host_signal(pid, target_sig.as_ref());
-                    if let Some(ep) = ep_sig.as_ref() {
-                        ep.close_channel();
-                    }
-                    std::process::exit(143);
+            if wait_for_termination(&down_sig) {
+                down_sig.store(true, Ordering::Release);
+                t_sig.close_stdin();
+                let pid = pid_sig.swap(0, Ordering::AcqRel);
+                super::child_lifetime::terminate_child_on_host_signal(pid, target_sig.as_ref());
+                if let Some(ep) = ep_sig.as_ref() {
+                    ep.close_channel();
                 }
-                thread::sleep(Duration::from_millis(50));
+                std::process::exit(143);
             }
         });
     }

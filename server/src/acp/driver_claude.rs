@@ -2724,24 +2724,21 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
         let ep_sig = endpoint.clone();
         let target_sig = record_target.clone();
         thread::spawn(move || {
-            while !down_sig.load(Ordering::Acquire) {
-                if super::host::termination_requested() {
-                    down_sig.store(true, Ordering::Release);
-                    if let Some(t) = transport_sig
-                        .lock()
-                        .unwrap_or_else(|p| p.into_inner())
-                        .take()
-                    {
-                        t.close_stdin();
-                    }
-                    let pid = pid_sig.swap(0, Ordering::AcqRel);
-                    super::child_lifetime::terminate_child_on_host_signal(pid, target_sig.as_ref());
-                    if let Some(ep) = ep_sig.as_ref() {
-                        ep.close_channel();
-                    }
-                    std::process::exit(143);
+            if super::host::wait_for_termination(&down_sig) {
+                down_sig.store(true, Ordering::Release);
+                if let Some(t) = transport_sig
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .take()
+                {
+                    t.close_stdin();
                 }
-                thread::sleep(Duration::from_millis(50));
+                let pid = pid_sig.swap(0, Ordering::AcqRel);
+                super::child_lifetime::terminate_child_on_host_signal(pid, target_sig.as_ref());
+                if let Some(ep) = ep_sig.as_ref() {
+                    ep.close_channel();
+                }
+                std::process::exit(143);
             }
         });
     }
