@@ -261,6 +261,50 @@ impl GhostexGpuiApp {
         with_remote(|remote| remote.values().any(|entry| entry.running))
     }
 
+    /// Shortest wait until any configured remote computer needs an updates sync, or `None` when no
+    /// remote computer needs attention right now.
+    pub(super) fn remote_updates_next_wait(&self) -> Option<Duration> {
+        let mut min_wait: Option<Duration> = None;
+        let update_min = |min_wait: &mut Option<Duration>, candidate: Duration| {
+            *min_wait = Some(match *min_wait {
+                Some(current) => current.min(candidate),
+                None => candidate,
+            });
+        };
+        for (machine_id, _) in self.update_computers() {
+            if !self.update_computer_connected(&machine_id) {
+                let needs_clear = with_remote(|remote| {
+                    remote.get(&machine_id).is_some_and(|entry| {
+                        entry.reach != Reach::Offline || !entry.items.is_empty()
+                    })
+                });
+                if needs_clear {
+                    return Some(Duration::ZERO);
+                }
+                continue;
+            }
+            let wait = with_remote(|remote| {
+                let Some(entry) = remote.get(&machine_id) else {
+                    return Duration::ZERO;
+                };
+                if entry.running || entry.in_flight {
+                    return super::WATCH_TICK;
+                }
+                let max_age = if entry.reach == Reach::Offline {
+                    OFFLINE_RETRY
+                } else {
+                    super::REFRESH_INTERVAL
+                };
+                match entry.refreshed_at {
+                    None => Duration::ZERO,
+                    Some(at) => max_age.saturating_sub(at.elapsed()),
+                }
+            });
+            update_min(&mut min_wait, wait);
+        }
+        min_wait
+    }
+
     /// The watch's pass: a computer that went offline drops its items (and is read as soon as it
     /// is back); a connected one is read when it was never read, its list is old, or it updates.
     /// `true` when something the page shows changed without a read.
