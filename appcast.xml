@@ -8,6 +8,61 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
         <link>https://github.com/maddada/Ghostex/releases</link>
         <description>Sparkle appcast for Ghostex macOS releases.</description>
         <item>
+            <title>13.3.0</title>
+            <pubDate>Sat, 12 Dec 2026 14:47:39 +0000</pubDate>
+            <sparkle:fullReleaseNotesLink>https://github.com/maddada/Ghostex/releases/tag/v13.3.0</sparkle:fullReleaseNotesLink>
+            <sparkle:version>130300</sparkle:version>
+            <sparkle:shortVersionString>13.3.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <description sparkle:format="markdown"><![CDATA[# Ghostex 13.3.0
+
+## 13.3.0 - 2026-12-12
+
+**Ghostex 13.3.0 is out.** Manage accounts across computers, check why a computer is unreachable and change how a coordinator works from its chat.
+
+### 🔑 Accounts and connections
+
+- **Codex keeps messages queued when your sign-in expires.** The sign-in prompt stays visible while Ghostex tries to reconnect.
+- **Accounts has its own page in Settings.** Add a login, check usage and queue an account switch for when a busy chat is free. Cancel a queued switch from the chat. On your computer, Edit name & badge opens both fields directly below the account name.
+- **Finish sign-in from the device you’re using** when the agent runs on another computer. On your phone, open the sign-in page from the code card or choose Sign in another way.
+- **Device checks shows when Ghostex last reached each computer** and what to try next. Open it from the sidebar.
+- **Connectors groups apps by workspace or agent account.** Check which apps an account can reach and open Add app for setup instructions.
+- **Codex Web opens in the sidebar with an account switcher.** Turn it on in Settings > Extensions > Built-in, thanks to @konton-developers. ([#1568](https://github.com/maddada/Ghostex/pull/1568))
+
+### 🧭 Coordinators and Inbox
+
+- **Coordinator chats are quieter.** You see fewer routine acknowledgments and repeated links to Live pages. Use Control panel to customize your coordinator. Older global instructions no longer apply to v2 coordinators.
+- **Control panel sits beside Boost in coordinator chats.** Choose how a coordinator starts threads and review changes to its instructions while it works.
+- **Inbox keeps a task’s result together with its Live page.** Finished cards say whether a button opens a preview, report, approved design or original request.
+- **Mark all as read works by section, with Undo.** On your phone, touch and hold a Work or Inbox title for more actions. Expand the card for requests and child tasks.
+- **See what each answer means** by opening the info button beside it. A read-only page explains why you can’t submit answers.
+
+### 💬 Chats and Live pages
+
+- **Disconnecting from a terminal on Mac or Linux no longer runs a command you were still typing.** On desktop, a disconnected local terminal stays selected so you can choose Retry to reconnect.
+- **Codex progress updates no longer appear as duplicate replies** when a thread reports back mid-answer.
+- **Pause a queued message** to hold it while other messages go through. Resume it when you’re ready.
+- **Your saved Boosts follow you across computers.** Type `*` in the message box to use one.
+- **Claude Code question cards accept answers from chat again**, thanks to @roypadina. ([#1579](https://github.com/maddada/Ghostex/pull/1579))
+- **Answered Live pages collapse into compact previews.** Use Find to search a page, or open its link in your default browser. On a phone, touch and hold the link.
+- **Play videos inside Live pages** or choose Open in video player when a clip needs another player.
+- **Web terminals open as terminals, including from a link.** Opening one leaves your next agent’s chat view alone.
+
+### 🖥️ Setup and everyday use
+
+- **The Quick tasks model picker explains what to do when no agents are available.** Sign in from the terminal or turn on another agent in Settings > Agents.
+- **Setup resumes after a restart.** Your Quick tasks preferences stay intact. When Ghostex can’t check sign-in, setup explains when the agent may ask you to sign in. On Mac, a floating window guides you through permissions. Spaces starts off on fresh installs. Existing profiles keep their choices.
+- **Use Grok Build for new chats in place of Cursor CLI.** An open Cursor session keeps running until you close it. Its history stays searchable and exportable.
+- **Settings labels have more room.** Choose Customize from the Work header menu to change its buttons. Shortcuts stay visible in tooltips without repeating button text.
+- **Look for Update Ghostex in the header.** Agent updates that need a password open in a terminal on the computer running that agent.
+- **Find shows saved results while it refreshes.** Large chats and file changes scroll more smoothly. On phones, you can move between chats more quickly, and the message box opens more reliably.
+
+If anything goes wrong after updating, you can go back to the version you have now in Settings › Updates, or download any older version from [GitHub](https://github.com/maddada/Ghostex/releases).
+]]></description>
+            <enclosure url="https://github.com/maddada/Ghostex/releases/download/v13.3.0/ghostex-13.3.0-arm64.dmg" length="80734619" type="application/octet-stream" sparkle:edSignature="amJfvMoIGWHpmGCJdFqloxY36SPVvvxIRbOL4NvYpu5fb4vB0pS2x+Sb0E2CPgGn+uUgPlv5Hg0xZmUnRylcDg=="/>
+        </item>
+        <item>
             <title>13.2.0</title>
             <pubDate>Fri, 11 Dec 2026 06:38:58 +0000</pubDate>
             <sparkle:fullReleaseNotesLink>https://github.com/maddada/Ghostex/releases/tag/v13.2.0</sparkle:fullReleaseNotesLink>
@@ -399,96 +454,6 @@ If anything goes wrong after updating, you can go back to the version you have n
 If anything goes wrong after updating, you can go back to the version you have now in Settings › Updates, or download any older version from [GitHub](https://github.com/maddada/Ghostex/releases).
 ]]></description>
             <enclosure url="https://github.com/maddada/Ghostex/releases/download/v12.14.0/ghostex-12.14.0-arm64.dmg" length="75782576" type="application/octet-stream" sparkle:edSignature="1jioFxODhxAyTxVsP5GWYtxz57RBANwPhxAHGNDnAIqgSWkN9ux9AiuKWa1L+3wqlikqVHMSdOeZ4bHzSXGnBg=="/>
-        </item>
-        <item>
-            <title>12.13.0</title>
-            <pubDate>Tue, 08 Dec 2026 06:05:16 +0000</pubDate>
-            <sparkle:fullReleaseNotesLink>https://github.com/maddada/Ghostex/releases/tag/v12.13.0</sparkle:fullReleaseNotesLink>
-            <sparkle:version>121300</sparkle:version>
-            <sparkle:shortVersionString>12.13.0</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
-            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <description sparkle:format="markdown"><![CDATA[# Ghostex 12.13.0
-
-## 12.13.0 - 2026-12-08
-
-**Ghostex 12.13.0 is out.** Coordinators v2 arrives with work that tracks itself under In progress, the Inbox gets Snooze all, Mark all read and suggestion cards you can answer, the phone picks its own sound for approvals, questions and waits, the Mac's window buttons move back into the corner, Settings pages get clearer names, and you can now uninstall the built-in browser.
-
-### 🧭 Coordinators
-
-- **Coordinators v2:** threads a coordinator starts now track their own work: each gets a work item (with its GitHub issue or PR), shows under In progress, posts its own progress and a short Done status when it finishes, and asks you directly, with Blocked asks routed straight back to it. Their Live pages land in your Inbox at once after a dark and light check. Coordinators can also suggest ideas, and you can replace whole sections of their playbook in Settings > Coordinators, on the computer and the phone.
-- **Use Coordinator v2 and versions:** Settings > Coordinators has a **Use Coordinator v2** switch (off by default, on the computer and the phone) that picks whether new coordinators start on v1 or v2; coordinators you have keep theirs. Each coordinator shows its version in `ghostex coordinator status`, and gets a short "What changed" message once it is idle when an update brings a newer one. A one-time notice and a numbers page introduce v2.
-- **Upgrade to v2 starts blank:** a coordinator moved to v2 no longer asks what to import; its first message says you can ask it to bring back anything from the old coordinator, which stays open as a backup.
-- **Coordinator 2.6 keeps replies short:** coordinators answer in a few short lines and leave out what In progress, Statuses and Pings already show, and remember whether an instruction is for this project or all of them.
-- **Thread pages take answers everywhere:** Live pages a v2 thread sends (and section pages linked from them) take answers wherever you open them, and the answers go straight back to the thread.
-- **Answer a coordinator's suggestion from its card:** a suggestion in the Inbox now has **Not now**, **Reply** and **Do it**, one card per idea with its steps listed inside. Do it tells the coordinator to go ahead, Reply opens the usual reply box, and Not now clears it. On the computer, the web and the phone.
-- **Read message opens in a floating panel:** Read message on an In progress row opens the whole message you asked in, pictures included, in the Inbox's floating panel (a sheet on the phone), with **Mention**, **Jump to message** and the History card's ⋯ rows.
-- **A one-line Coordinator start card:** a new coordinator's start card takes one line with an info button, and the First message card no longer shows the setup line.
-- **A saved Topic shows at once** when you press Enter, instead of after a moment.
-- **Coordinators show pictures on a Live page:** coordinators and their threads no longer paste screenshot file paths you can't open; pictures go on a Live page, and `ghostex needs-you` warns when a to-do or status names a picture by its path.
-- **"Chrome on when idle" and "Full permissions when idle" finish on coordinators:** a coordinator restarts once it is idle instead of waiting for its threads. When background tasks hold the restart, the Mode pill says how many and the Mode menu offers Restart now. On the computer, the web and the phone.
-- **The Low effort warning shows only at Low effort,** whatever the model, and its X folds it to a small "i".
-- **Fewer coordinator settings:** "Finished since you looked", the Your coordinators list and the Answers as Live pages switch are gone; finished work already shows under Done in the Inbox, and long reports always go on a Live page.
-
-### 📥 Inbox and Live pages
-
-- **In progress, at a glance:** the Inbox's Being built fold is now called **In progress**. Each row starts with a dot (green while working, pink while it waits on you, grey once stopped), shows a short age and the thread's latest progress, and opens its message when clicked; a Live page on its way carries a Page tag. On the computer, the web and the phone.
-- **Snooze all and Mark all read for pings:** pings sit under a Pings header that folds away, with Snooze all (1 hour to 1 week, each with its own Unsnooze) and Mark all read, which also clears the pink ping number and the sidebar dot while the pings stay in the list, dimmed. On the computer, the web and the phone.
-- **Answered pings show a check:** an answer you picked shows as a small check (its words when you point at it), and pressing Done on work that needs you takes it out of the Inbox right away.
-- **The Inbox bar never runs off the edge:** its counts show only while the Inbox is folded, Catch up moves to the top of the open Inbox and its ⋯ menu, and a narrow chat drops the less important counts first.
-- **Reply on status cards:** every unread status has Reply beside Seen, sending your words to the coordinator about that status, and a Done status's ⋯ can copy or insert a reference to its work.
-- **Inbox reminders show a clock** instead of a page or question icon, on the computer and the phone.
-- **A thread's status stays read** once you open it, on every computer and the phone.
-- **At most two options side by side** on a Live page, so option cards stay readable.
-- **Old Live pages show the old-layout notice again** until you dismiss it.
-
-### 🍎 On the Mac
-
-- **Window buttons back in the corner:** the red, yellow and green buttons sit in the window's top-left corner on the rail's top row, with Toggle sidebar one row lower. With the sidebar hidden they sit on a small tab of the rail's colour with even room around them, and the sidebar or chat that slides out from the rail steps around it. Full screen, Windows and Linux are unchanged.
-- **Cleaner lines at the window's top:** the divider beside the view panel runs in one straight line, no outline is drawn around the window buttons, and the window's top edge line runs on over a floating panel.
-- **The pinned sidebar keeps the same room after the window buttons** as the header and the floating sidebar.
-- **Chat box keys work like other Mac text fields:** Cmd+Left/Right, Home/End, Shift-selection and Cmd+Backspace stop at the line you see in a wrapped message, and your text replacements from System Settings (such as -- to a dash) apply as you type.
-
-### 🎨 Settings and sidebar
-
-- **Clearer Settings page names:** Sidebar & Sessions is now **Sessions**, Collab is **Shared Chats**, Sharing is **Share Links** and OS Integration is **Default Apps**, on the computer and the phone. Session tooltips and the two dimming switches moved to **Sidebar**. Security is now part of **Permissions**, with the **Activity log** at its bottom, and alerts about sensitive actions say **Check this was you**. Old links to the pages keep working.
-- **Uninstall the built-in browser:** Settings > Browser > Web runtime has an Uninstall button that removes the browser and its cache. Links and pages then open in your default browser, and Ghostex stops downloading it until you press Install.
-- **Dialogs inside Settings look like Settings,** with its own surface and a plain dim behind them.
-- **An empty project's New Session row starts your last agent** instead of a terminal, on the computer and the phone.
-- **Design a theme** now says the artwork can be drawn with a Codex account, Gemini through Antigravity, or code.
-
-### 💬 Chat
-
-- **Pasted pictures appear at once:** pasting a picture puts its placeholder at the caret right away (grey while it uploads, red if it fails); keep typing around it, and you can send before it finishes. On the computer and the phone.
-- **The answer stays in view:** when a short closing line follows an agent's real answer, the answer is no longer folded into "Worked for".
-- **Folds behave better:** fold headers round every corner, the line beside an open fold closes it, and reopening a fold closes the ones inside it. On the computer and the phone.
-- **Chat times follow your region and 24-hour clock setting,** on the computer and the phone.
-- **Suggested messages skip one- and two-word guesses** such as "ok".
-- **A message that couldn't be sent shows its latest reason,** and the Mode menu greys out every mode the agent turned down.
-
-### 📱 On the phone
-
-- **Separate sounds for approvals, questions and waits:** Settings > Notifications picks Sound, Silent or Off for Approvals, Questions and Waiting on their own, with an optional switch for worker questions, and the test notification plays the chosen sound. On iPhone, the system's notification settings for Ghostex open its own Notifications page (needs the new iPhone app), thanks to @cagatay-io.
-- **Arrange your Limits cards:** in Usage > Limits, drag a card onto another to move it (hold, then drag on the phone); the order is kept on the computer, so every device shows the same order.
-
-### 📊 Usage
-
-- **Usage counts five more agents:** Cost and Tokens now read local usage from Amp, Cursor, GitHub Copilot in VS Code, Goose and Mux, on the computer and the phone.
-- **More accurate Antigravity usage:** its live limits skip turned-off buckets, keep used-up ones, read weekly windows and refresh when a window resets, and Cost and Tokens read the Antigravity IDE's conversations too.
-- **Limits opens without a jump,** with the right columns from the first frame.
-
-### 🩹 Fixes and polish
-
-- **Settings no longer crashes** when a settings change arrives from another device while it is open.
-- **Generated session titles no longer show terminal codes** from some shells' startup files.
-- **Chat no longer crashes on some links with non-English characters,** thanks to @birnayt.
-- **The `ghostex` command waits out a busy computer:** commands print "gxserver is busy, retrying" and keep trying for up to five minutes instead of failing after 15 seconds; a change is still applied only once.
-- **A to-do snoozed before its first alert never alerts** while snoozed.
-- **Inbox row icons line up** with the group chevrons.
-
-If anything goes wrong after updating, you can go back to the version you have now in Settings › Updates, or download any older version from [GitHub](https://github.com/maddada/Ghostex/releases).
-]]></description>
-            <enclosure url="https://github.com/maddada/Ghostex/releases/download/v12.13.0/ghostex-12.13.0-arm64.dmg" length="76262052" type="application/octet-stream" sparkle:edSignature="D51goen06mXoHP3CYAOWXFytxGwWx34sbCv68PGgLqrtxI1zxIphp2pg94DBqK+akscvqmGE2nFGIctre/xADw=="/>
         </item>
         <item>
             <title>12.4.0</title>
@@ -933,6 +898,6 @@ If anything goes wrong after updating, you can go back to the version you have n
     </channel>
 </rss>
 <!-- sparkle-signatures:
-edSignature: iETgreYoR/cDMCTqoSQO4OvoPTuBoj9i8iexoTL9+MstAv6l9uafG+P4wrpl8QieSXCeRn/cBQUCZBTxQRijCQ==
-length: 91773
+edSignature: dPVWNAQFeE20BOmVNoxeT1I1VK32UkHt4EymBwtgKbJAPrdaimNVFcDesLPTngY1TU4xFtPBZM5XMAS2gqBCDw==
+length: 86034
 -->
