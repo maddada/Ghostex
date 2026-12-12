@@ -233,8 +233,10 @@ fn screen_after_key(zmx_name: &str, before: &str, key: &str) -> Option<String> {
 
 /// The row of tabs of a question dialog on screen, which names its questions.
 fn question_tab_row(screen: &str) -> Option<String> {
+    // A side panel beside 2.1.346's rule would hide the `Ask` row under it.
+    let screen = crate::session_chat_resume_prompt::strip_claude_side_panel(screen);
     let lines: Vec<&str> = screen.lines().map(str::trim_end).collect();
-    let row = crate::session_chat_question_liveness::claude_question_tab_row(&lines)?;
+    let (row, _) = super::claude_question_screen::tab_row(&lines)?;
     Some(lines[row].trim().to_string())
 }
 
@@ -683,6 +685,30 @@ mod tests {
         assert_eq!(
             newest_user_prompt_in(&entries).as_deref(),
             Some("name the planets")
+        );
+    }
+
+    #[test]
+    fn the_question_tab_row_is_found_in_the_2_1_346_drawing() {
+        let single = include_str!("../../tests/fixtures/claude-2-1-346-question-single.txt");
+        let tabs = include_str!("../../tests/fixtures/claude-2-1-346-question-two-tabs-submit.txt");
+        assert_eq!(question_tab_row(single).as_deref(), Some("Ask · Color"));
+        assert_eq!(
+            question_tab_row(tabs).as_deref(),
+            Some("Ask  Size ✔   Toppings ✔   Submit")
+        );
+        // With a side panel drawn beside the dialog.
+        let panel = format!("{:<120}│ notes.txt\n", "");
+        let paneled: String = single
+            .lines()
+            .map(|line| {
+                let line: String = line.chars().take(120).collect();
+                format!("{line:<120}│ notes.txt\n")
+            })
+            .collect();
+        assert_eq!(
+            question_tab_row(&(panel + &paneled)).as_deref(),
+            Some("Ask · Color")
         );
     }
 }

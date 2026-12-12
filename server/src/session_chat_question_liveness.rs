@@ -98,7 +98,7 @@ pub(crate) fn claude_question_tab_row(lines: &[&str]) -> Option<usize> {
 
 /// CDXC:AgentScreenDetection 2026-12-12 WHY: Claude Code 2.1.346 redrew AskUserQuestion: the whole dialog is indented two columns, the tab row is "Ask · Color" (one question) or "Ask  Size ✔   Toppings   Submit" (several; ✔ marks an answered tab, the open one is shown by colour only) right under the dialog's rule, the free-text row reads "Type something else", "Chat about this" is gone, the Submit tab has no "Review your answers" heading (only "Size:  Large" lines over "1. Submit answers" / "2. Cancel"), and the key hints are lowercase ("↑/↓ to navigate · … · esc to cancel"; "space to toggle" on a multi-select tab, "enter to submit" on the free-text row). Every chat answer was refused with "where its highlight sits could not be read". The keys did not change (a digit picks or toggles, Up wraps, Right moves tabs), so only the reading learns the new drawing; the older one keeps working for older Claude Code.
 /// The 2.1.346 tab row: a line starting with "Ask" right under the dialog's rule.
-fn claude_ask_tab_row(lines: &[&str]) -> Option<usize> {
+pub(crate) fn claude_ask_tab_row(lines: &[&str]) -> Option<usize> {
     (1..lines.len()).rev().find(|index| {
         let line = lines[*index].trim();
         let rule = lines[index - 1].trim();
@@ -110,13 +110,13 @@ fn claude_ask_tab_row(lines: &[&str]) -> Option<usize> {
 
 /// Claude's question key hints: "Enter to select · … · Esc to cancel" before 2.1.346, then
 /// "↑/↓ to navigate · … · esc to cancel" (a boxed hint line, like Copilot's, is not Claude's).
-fn claude_question_hints(line: &str) -> bool {
+pub(crate) fn claude_question_hints(line: &str) -> bool {
     (line.contains("Enter to select") && line.contains("Esc to cancel"))
         || (line.trim_start().starts_with("↑/↓ to navigate") && line.contains("· esc to cancel"))
 }
 
 /// The 2.1.346 Submit tab: "1. Submit answers" with "2. Cancel" under it.
-fn claude_submit_tab_rows(lines: &[&str]) -> bool {
+pub(crate) fn claude_submit_tab_rows(lines: &[&str]) -> bool {
     let rows: Vec<(usize, &str)> = lines
         .iter()
         .filter_map(|line| claude_option_row(line))
