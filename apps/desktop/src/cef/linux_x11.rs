@@ -57,8 +57,10 @@ mod pointer_focus;
 
 /// Matches GhostexGpuiCEFMessagePumpPlaceholderDelayMs in the macOS shim.
 const PUMP_PLACEHOLDER_DELAY_MS: i64 = i32::MAX as i64;
-/// Matches GhostexGpuiCEFMessagePumpImmediateTimerDelayMs in the macOS shim.
-const PUMP_IMMEDIATE_TIMER_DELAY_MS: i64 = 1000 / 120;
+/// Short backoff when Chromium schedules consecutive immediate (`delay_ms <= 0`) pumps within 1ms,
+/// preventing tight spin loops from starving GPUI's X11 event loop while keeping BeginFrame ->
+/// OnPaint round-trips sub-millisecond.
+const PUMP_IMMEDIATE_BACKOFF_DELAY_MS: i64 = 1;
 /// Matches GhostexGpuiCEFMessagePumpMaxTimerDelayMs in the macOS shim.
 const PUMP_MAX_TIMER_DELAY_MS: i64 = 1000 / 30;
 
@@ -197,6 +199,8 @@ async fn drive_message_pump(
     // that any newly scheduled delay replaces (making the macOS shim's
     // generation counter unnecessary, same as Windows).
     let mut deadline: Option<Instant> = None;
+    let mut immediate_window_start = Instant::now();
+    let mut immediate_burst: u8 = 0;
     loop {
         let event = match deadline {
             Some(at) => {
@@ -225,10 +229,16 @@ async fn drive_message_pump(
                     PUMP_DISPATCH_PENDING.store(false, Ordering::SeqCst);
                     PUMP_PLACEHOLDER_DELAY_MS
                 };
-                on_schedule_message_pump_work(&mut deadline, delay_ms);
+                on_schedule_message_pump_work(
+                    &mut deadline,
+                    delay_ms,
+                    &mut immediate_window_start,
+                    &mut immediate_burst,
+                );
             }
             PumpEvent::DeadlineReached => {
                 deadline = None;
+                immediate_burst = 0;
                 if PUMP_INSTALLED.load(Ordering::SeqCst) && PUMP_WORK_PENDING.load(Ordering::SeqCst)
                 {
                     PUMP_WORK_PENDING.store(false, Ordering::SeqCst);
@@ -239,7 +249,12 @@ async fn drive_message_pump(
     }
 }
 
-fn on_schedule_message_pump_work(deadline: &mut Option<Instant>, delay_ms: i64) {
+fn on_schedule_message_pump_work(
+    deadline: &mut Option<Instant>,
+    delay_ms: i64,
+    immediate_window_start: &mut Instant,
+    immediate_burst: &mut u8,
+) {
     if !PUMP_INSTALLED.load(Ordering::SeqCst) {
         return;
     }
@@ -251,11 +266,24 @@ fn on_schedule_message_pump_work(deadline: &mut Option<Instant>, delay_ms: i64) 
     PUMP_WORK_PENDING.store(false, Ordering::SeqCst);
     *deadline = None;
 
-    let clamped_delay_ms = if delay_ms <= 0 {
-        PUMP_IMMEDIATE_TIMER_DELAY_MS
-    } else {
-        delay_ms.min(PUMP_MAX_TIMER_DELAY_MS)
-    };
+    if delay_ms <= 0 {
+        let now = Instant::now();
+        if now.saturating_duration_since(*immediate_window_start) >= Duration::from_millis(1) {
+            *immediate_window_start = now;
+            *immediate_burst = 0;
+        }
+        if *immediate_burst < 2 {
+            *immediate_burst += 1;
+            run_scheduled_message_pump_work();
+            return;
+        }
+        PUMP_WORK_PENDING.store(true, Ordering::SeqCst);
+        *deadline = Some(now + Duration::from_millis(PUMP_IMMEDIATE_BACKOFF_DELAY_MS as u64));
+        return;
+    }
+
+    *immediate_burst = 0;
+    let clamped_delay_ms = delay_ms.min(PUMP_MAX_TIMER_DELAY_MS);
     PUMP_WORK_PENDING.store(true, Ordering::SeqCst);
     *deadline = Some(Instant::now() + Duration::from_millis(clamped_delay_ms as u64));
 }

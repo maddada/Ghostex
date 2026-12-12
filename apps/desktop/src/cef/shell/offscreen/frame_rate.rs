@@ -25,11 +25,15 @@
 //! and lets GPUI's display link pause when the page is static (with a lightweight idle probe so
 //! blinking carets, delayed timers, or newly started animations wake immediately).
 //!
-//! CDXC:CefRuntime 2026-12-10 WHY:
-//! CPU frames stay capped at 60 fps: each is a full-page BGRA copy out of Chromium and another
-//! upload into GPUI, and on Xvfb asking 120 instead of 60 dropped the window's own redraws from
-//! about 16/s to about 7/s. Rates above the display's are never asked for, since GPUI presents at
-//! most once per refresh.
+//! CDXC:CefRuntime 2026-12-12 WHY:
+//! Software renderers (Xvfb/llvmpipe, detected via `WgpuContext::is_software_adapter`) keep CPU
+//! frames capped at 60 fps because asking 120 on Xvfb dropped the window's own redraws from ~16/s
+//! to ~7/s. On real hardware GPUs that still take CPU frames (Linux NVIDIA where dmabuf imports
+//! read back empty, and Windows before D3D11 shared textures land), frames now upload via dirty-rect
+//! `WgpuDynamicTexture::write_region` on Linux and target the display's refresh rate up to
+//! `MAX_CPU_DISPLAY_FRAME_RATE` (144 fps, or a clean integer divisor such as 120 fps on a 240Hz
+//! display; overrideable via `GHOSTEX_CEF_CPU_MAX_HZ`). Rates above the display's are never asked
+//! for, since GPUI presents at most once per refresh.
 
 use std::ffi::c_int;
 use std::sync::Mutex;
@@ -40,6 +44,10 @@ use std::time::{Duration, Instant};
 pub(crate) const OFFSCREEN_FRAME_RATE: c_int = 60;
 const MIN_DISPLAY_FRAME_RATE: c_int = 60;
 const MAX_DISPLAY_FRAME_RATE: c_int = 240;
+/// Upper bound for CPU-frame pages on a real hardware GPU (NVIDIA Linux, Windows D3D11): monitors
+/// at or below this rate (60, 120, 144Hz) run 1:1; higher monitors (240Hz, 360Hz) step down by an
+/// integer divisor (240 -> 120, 360 -> 120) so cadence stays exact without saturating CPU readback.
+const MAX_CPU_DISPLAY_FRAME_RATE: c_int = 144;
 
 /// How long user interaction (scroll, click, key) keeps full display-rate BeginFrames running,
 /// covering trackpad momentum tails and CSS transitions.
@@ -76,12 +84,21 @@ pub(crate) fn external_begin_frame() -> bool {
     })
 }
 
-/// The frame rate a windowless page targets on a display that refreshes every `refresh`; `gpu` is
-/// whether its frames arrive as shared textures.
-pub(crate) fn display_frame_rate(refresh: Option<Duration>, gpu: bool) -> c_int {
-    if !crate::cef::windowless_pages() || !gpu {
-        return OFFSCREEN_FRAME_RATE;
+/// True when GPUI draws on a software rasterizer (Xvfb / llvmpipe), where pushing CPU frames past
+/// 60 fps starves the compositor.
+fn is_software_renderer() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        gpui_wgpu::WgpuContext::current().is_some_and(|context| context.is_software_adapter())
     }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
+
+/// Raw display refresh rate in Hz (clamped to `60..=240`), or `60` if the platform reports none.
+fn raw_display_hz(refresh: Option<Duration>) -> c_int {
     let refresh = display_hz_override()
         .map(|hertz| Duration::from_secs_f64(1.0 / hertz))
         .or(refresh);
@@ -93,6 +110,31 @@ pub(crate) fn display_frame_rate(refresh: Option<Duration>, gpu: bool) -> c_int 
         return OFFSCREEN_FRAME_RATE;
     }
     (hertz as c_int).clamp(MIN_DISPLAY_FRAME_RATE, MAX_DISPLAY_FRAME_RATE)
+}
+
+/// The frame rate a windowless page targets on a display that refreshes every `refresh`; `gpu` is
+/// whether its frames arrive as shared textures.
+pub(crate) fn display_frame_rate(refresh: Option<Duration>, gpu: bool) -> c_int {
+    if !crate::cef::windowless_pages() {
+        return OFFSCREEN_FRAME_RATE;
+    }
+    let display_hz = raw_display_hz(refresh);
+    if gpu {
+        return display_hz;
+    }
+    if is_software_renderer() {
+        return OFFSCREEN_FRAME_RATE;
+    }
+    let cap = cpu_max_hz_override()
+        .unwrap_or(MAX_CPU_DISPLAY_FRAME_RATE)
+        .clamp(MIN_DISPLAY_FRAME_RATE, MAX_DISPLAY_FRAME_RATE);
+    if display_hz <= cap {
+        return display_hz;
+    }
+    // Step down by the smallest integer divisor `k >= 2` that fits within `cap` so BeginFrames
+    // stay in exact lockstep with the display (e.g. 240Hz -> 120 fps, 360Hz -> 120 fps).
+    let divisor = (display_hz + cap - 1) / cap;
+    ((display_hz as f64 / divisor as f64).round() as c_int).clamp(MIN_DISPLAY_FRAME_RATE, cap)
 }
 
 #[derive(Default)]
@@ -128,11 +170,17 @@ impl Default for PageFrameRate {
 }
 
 impl PageFrameRate {
-    fn min_interval_for_rate(rate: c_int) -> Duration {
+    fn min_interval_for_rate(rate: c_int, display_hz: c_int) -> Duration {
         let hz = (rate.max(1)) as f64;
-        // 0.6x the target frame period prevents double BeginFrames within one vsync while never
-        // skipping a real refresh tick due to ~1-2ms callback jitter.
-        Duration::from_secs_f64(0.6 / hz)
+        if rate < display_hz {
+            // Sub-divided pacing (e.g. 120 fps on a 240Hz or 360Hz monitor): 0.85x skips the
+            // intermediate ticks cleanly and fires on every k-th vsync with no beat judder.
+            Duration::from_secs_f64(0.85 / hz)
+        } else {
+            // 1:1 lockstep with the display: 0.6x prevents double BeginFrames within one vsync
+            // while never skipping a real refresh tick due to ~1-2ms callback jitter.
+            Duration::from_secs_f64(0.6 / hz)
+        }
     }
 
     fn send_begin_frame(&self, browser: &cef::Browser, now: Instant) {
@@ -191,6 +239,7 @@ impl PageFrameRate {
         gpu: bool,
         awaiting_frame: bool,
     ) -> bool {
+        let display_hz = raw_display_hz(refresh);
         let rate = display_frame_rate(refresh, gpu || awaiting_frame);
         let prev = self.asked.swap(rate, Ordering::Relaxed);
         if prev != rate {
@@ -202,13 +251,13 @@ impl PageFrameRate {
             }
             if trace() {
                 eprintln!(
-                    "ghostex-frame-rate: page {} external BeginFrame targets {rate} fps",
+                    "ghostex-frame-rate: page {} external BeginFrame targets {rate} fps (display {display_hz} Hz, gpu={gpu})",
                     cef::ImplBrowser::identifier(browser)
                 );
             }
         }
         let now = Instant::now();
-        let min_interval = Self::min_interval_for_rate(rate);
+        let min_interval = Self::min_interval_for_rate(rate, display_hz);
         let (active, should_send) = {
             let state = self
                 .external
@@ -345,5 +394,19 @@ fn display_hz_override() -> Option<f64> {
             .parse::<f64>()
             .ok()
             .filter(|hertz| hertz.is_finite() && *hertz > 0.0)
+    })
+}
+
+/// `GHOSTEX_CEF_CPU_MAX_HZ=<hertz>`: overrides the CPU-frame rate cap on hardware GPUs (diagnostics
+/// and benchmarking, e.g. `240` on a 240Hz monitor).
+fn cpu_max_hz_override() -> Option<c_int> {
+    static MAX_HZ: std::sync::OnceLock<Option<c_int>> = std::sync::OnceLock::new();
+    *MAX_HZ.get_or_init(|| {
+        std::env::var("GHOSTEX_CEF_CPU_MAX_HZ")
+            .ok()?
+            .trim()
+            .parse::<c_int>()
+            .ok()
+            .filter(|hertz| *hertz > 0)
     })
 }

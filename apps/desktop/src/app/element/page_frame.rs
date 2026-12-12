@@ -9,7 +9,7 @@
 //! the element's div.
 //!
 //! CDXC:Browser 2026-12-09 WHY:
-//! CPU frames go into a dynamic texture updated by dirty rect where the platform has one (Metal); elsewhere (Linux wgpu, Windows) each new frame is a `RenderImage` and the previous one leaves the sprite atlas. A texture updated while a frame is drawing shows on the next one, so the element asks for one more frame after an upload. GPU frames draw themselves (`GpuPageFrame::paint`). A frame whose size is not the element's yet (a resize in flight) draws at its own size from the top-left corner instead of stretching.
+//! CPU frames go into a dynamic texture updated by dirty rect where the platform has one (Metal via `DynamicTexture`, Linux wgpu via `WgpuDynamicTexture::write_region`); elsewhere (Windows, or when wgpu is unavailable) each new frame is a `RenderImage` and the previous one leaves the sprite atlas. A Metal dynamic texture updated while a frame is drawing shows on the next one, so the element asks for one more frame after an upload. GPU frames draw themselves (`GpuPageFrame::paint`). A frame whose size is not the element's yet (a resize in flight) draws at its own size from the top-left corner instead of stretching.
 //! SEE-ALSO: cef/shell/offscreen/ (the slot, render handler and input), docs/2026-12-09/chat-extensions/WINDOWLESS.md.
 
 use crate::cef::{
@@ -71,6 +71,13 @@ enum Picture {
         width: u32,
         height: u32,
     },
+    #[cfg(target_os = "linux")]
+    WgpuTexture {
+        texture: gpui_wgpu::WgpuDynamicTexture,
+        device: usize,
+        width: u32,
+        height: u32,
+    },
     Image {
         image: Arc<RenderImage>,
         width: u32,
@@ -85,6 +92,8 @@ impl Picture {
             Picture::Texture { width, height, .. } | Picture::Image { width, height, .. } => {
                 (*width, *height)
             }
+            #[cfg(target_os = "linux")]
+            Picture::WgpuTexture { width, height, .. } => (*width, *height),
             Picture::Gpu(frame) => frame.size(),
         }
     }
@@ -173,6 +182,8 @@ impl PageFrame {
                 RETIRED_TEXTURES.with(|retired| retired.borrow_mut().push(texture));
             }
             Some(Picture::Image { image, .. }) => retire_image(image),
+            #[cfg(target_os = "linux")]
+            Some(Picture::WgpuTexture { .. }) => {}
             Some(Picture::Gpu(_)) | None => {}
         }
     }
@@ -222,6 +233,12 @@ impl PageFrame {
         }
         let frames = target.view.frames().clone();
         frames.woken_seen();
+        #[cfg(target_os = "linux")]
+        let whole = !matches!(
+            self.picture,
+            Some(Picture::Texture { .. } | Picture::WgpuTexture { .. })
+        );
+        #[cfg(not(target_os = "linux"))]
         let whole = !matches!(self.picture, Some(Picture::Texture { .. }));
         match frames.take(whole) {
             None => false,
@@ -284,7 +301,15 @@ impl PageFrame {
             }
             return uploaded;
         }
+        #[cfg(target_os = "linux")]
+        if self.update_cpu_wgpu(&frame, dirty.as_deref(), window) {
+            return false;
+        }
         self.retire_picture();
+        #[cfg(target_os = "linux")]
+        if self.upload_cpu_wgpu(&frame, dirty.as_deref(), window) {
+            return false;
+        }
         if !NO_DYNAMIC_TEXTURES.load(Ordering::Relaxed) {
             let texture_size = size(
                 DevicePixels(frame.width as i32),
@@ -313,6 +338,109 @@ impl PageFrame {
             });
         }
         false
+    }
+
+    /// Uploads dirty rects into an existing Linux `WgpuDynamicTexture` via `queue.write_texture`.
+    /// Returns true if the frame was uploaded in place.
+    #[cfg(target_os = "linux")]
+    fn update_cpu_wgpu(
+        &mut self,
+        frame: &CpuPageFrame,
+        dirty: Option<&[FrameRect]>,
+        window: &mut Window,
+    ) -> bool {
+        let Some(context) = gpui_wgpu::WgpuContext::current() else {
+            return false;
+        };
+        let current_device = Arc::as_ptr(&context.device) as usize;
+        let Some(Picture::WgpuTexture {
+            texture,
+            device,
+            width,
+            height,
+        }) = self.picture.as_ref()
+        else {
+            return false;
+        };
+        if *device != current_device || (*width, *height) != (frame.width, frame.height) {
+            return false;
+        }
+        let stride = frame.width * 4;
+        let full = [FrameRect {
+            x: 0,
+            y: 0,
+            width: frame.width,
+            height: frame.height,
+        }];
+        let rects = dirty.unwrap_or(&full);
+        for rect in rects {
+            if rect.width == 0 || rect.height == 0 {
+                continue;
+            }
+            let start = (rect.y * stride + rect.x * 4) as usize;
+            let Some(slice) = frame.bgra.get(start..) else {
+                return false;
+            };
+            if texture
+                .write_region(
+                    point(DevicePixels(rect.x as i32), DevicePixels(rect.y as i32)),
+                    size(
+                        DevicePixels(rect.width as i32),
+                        DevicePixels(rect.height as i32),
+                    ),
+                    slice,
+                    stride,
+                )
+                .is_err()
+            {
+                return false;
+            }
+        }
+        texture.refresh(window).is_ok()
+    }
+
+    /// Allocates a Linux `WgpuDynamicTexture` and uploads the full CPU frame into it directly,
+    /// avoiding per-frame `RenderImage` allocations and sprite-atlas thrashing.
+    #[cfg(target_os = "linux")]
+    fn upload_cpu_wgpu(
+        &mut self,
+        frame: &CpuPageFrame,
+        _dirty: Option<&[FrameRect]>,
+        window: &mut Window,
+    ) -> bool {
+        let Some(context) = gpui_wgpu::WgpuContext::current() else {
+            return false;
+        };
+        if context.color_texture_format() != gpui_wgpu::wgpu::TextureFormat::Bgra8Unorm {
+            return false;
+        }
+        let texture_size = size(
+            DevicePixels(frame.width as i32),
+            DevicePixels(frame.height as i32),
+        );
+        let Ok(texture) = context.create_dynamic_texture(texture_size) else {
+            return false;
+        };
+        let stride = frame.width * 4;
+        if texture
+            .write_region(
+                point(DevicePixels(0), DevicePixels(0)),
+                texture_size,
+                &frame.bgra,
+                stride,
+            )
+            .is_err()
+            || texture.refresh(window).is_err()
+        {
+            return false;
+        }
+        self.picture = Some(Picture::WgpuTexture {
+            texture,
+            device: Arc::as_ptr(&context.device) as usize,
+            width: frame.width,
+            height: frame.height,
+        });
+        true
     }
 }
 
@@ -508,6 +636,10 @@ fn paint_picture(
             Picture::Texture { texture, .. } => {
                 window.paint_dynamic_texture_with_corners(draw_bounds, *texture, corners)
             }
+            #[cfg(target_os = "linux")]
+            Picture::WgpuTexture { texture, .. } => {
+                texture.paint_with_corners(window, draw_bounds, corners)
+            }
             Picture::Image { image, .. } => {
                 window.paint_image(draw_bounds, draw_bounds, corners, image.clone(), 0, false)
             }
@@ -697,35 +829,34 @@ fn register_pointer(
                     false,
                 ),
             };
-            let (scroll_phase, momentum_phase) = if let Some((raw_phase, raw_momentum)) =
-                cef::current_scroll_wheel_phases()
-            {
-                (
-                    OffscreenWheelPhase::from_macos_nsevent_phase(raw_phase, false),
-                    OffscreenWheelPhase::from_macos_nsevent_phase(raw_momentum, true),
-                )
-            } else if precise {
-                // Only send coherent Began -> Changed -> Ended sequences: Wayland sends
-                // `TouchPhase::Moved` without a `Started`, which stays `None` per CEF's contract.
-                let mut state = frame.borrow_mut();
-                let phase = match event.touch_phase {
-                    TouchPhase::Started => {
-                        state.scroll_gesture_active = true;
-                        OffscreenWheelPhase::Began
-                    }
-                    TouchPhase::Moved if state.scroll_gesture_active => {
-                        OffscreenWheelPhase::Changed
-                    }
-                    TouchPhase::Ended if state.scroll_gesture_active => {
-                        state.scroll_gesture_active = false;
-                        OffscreenWheelPhase::Ended
-                    }
-                    _ => OffscreenWheelPhase::None,
+            let (scroll_phase, momentum_phase) =
+                if let Some((raw_phase, raw_momentum)) = cef::current_scroll_wheel_phases() {
+                    (
+                        OffscreenWheelPhase::from_macos_nsevent_phase(raw_phase, false),
+                        OffscreenWheelPhase::from_macos_nsevent_phase(raw_momentum, true),
+                    )
+                } else if precise {
+                    // Only send coherent Began -> Changed -> Ended sequences: Wayland sends
+                    // `TouchPhase::Moved` without a `Started`, which stays `None` per CEF's contract.
+                    let mut state = frame.borrow_mut();
+                    let phase = match event.touch_phase {
+                        TouchPhase::Started => {
+                            state.scroll_gesture_active = true;
+                            OffscreenWheelPhase::Began
+                        }
+                        TouchPhase::Moved if state.scroll_gesture_active => {
+                            OffscreenWheelPhase::Changed
+                        }
+                        TouchPhase::Ended if state.scroll_gesture_active => {
+                            state.scroll_gesture_active = false;
+                            OffscreenWheelPhase::Ended
+                        }
+                        _ => OffscreenWheelPhase::None,
+                    };
+                    (phase, OffscreenWheelPhase::None)
+                } else {
+                    (OffscreenWheelPhase::None, OffscreenWheelPhase::None)
                 };
-                (phase, OffscreenWheelPhase::None)
-            } else {
-                (OffscreenWheelPhase::None, OffscreenWheelPhase::None)
-            };
             target.mouse_wheel(&OffscreenWheelEvent {
                 x,
                 y,

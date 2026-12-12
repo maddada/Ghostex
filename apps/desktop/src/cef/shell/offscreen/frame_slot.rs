@@ -312,6 +312,14 @@ impl SlotState {
             .cpu
             .as_ref()
             .is_some_and(|frame| frame.width == width && frame.height == height);
+        // Drop the previous `self.cpu` reference before `Arc::make_mut(view_only)` when no popup
+        // is open so `view_only` keeps `strong_count == 1` and updates in place with zero copy.
+        let prev_cpu = if self.popup.is_none() {
+            self.cpu = None;
+            None
+        } else {
+            self.cpu.take()
+        };
         let view_only = self.view_only.get_or_insert_with(Default::default);
         let rects: Vec<FrameRect> = dirty_rects
             .unwrap_or_default()
@@ -331,22 +339,29 @@ impl SlotState {
             self.dirty.clear();
         }
         let view_only = view_only.clone();
-        // The frame drawn is the view with the popup over it, when one is open.
-        let mut bgra = match self.cpu.take() {
-            Some(frame) if same_size => frame.bgra,
-            _ => Arc::new(Vec::new()),
-        };
-        {
-            let target = Arc::make_mut(&mut bgra);
-            if target.len() != len || self.whole {
-                target.clear();
-                target.extend_from_slice(&view_only);
-            } else {
-                for rect in &rects {
-                    copy_rect(target, width, &view_only, width, *rect, (rect.x, rect.y));
+        // When no `<select>` popup is open, share `view_only` directly (`Arc::clone`) instead of
+        // duplicating the entire BGRA buffer every paint; `composite_popup` uses `Arc::make_mut`
+        // to copy-on-write only while a popup is actually shown.
+        let bgra = if self.popup.is_none() {
+            view_only
+        } else {
+            let mut bgra = match prev_cpu {
+                Some(frame) if same_size => frame.bgra,
+                _ => Arc::new(Vec::new()),
+            };
+            {
+                let target = Arc::make_mut(&mut bgra);
+                if target.len() != len || self.whole {
+                    target.clear();
+                    target.extend_from_slice(&view_only);
+                } else {
+                    for rect in &rects {
+                        copy_rect(target, width, &view_only, width, *rect, (rect.x, rect.y));
+                    }
                 }
             }
-        }
+            bgra
+        };
         for rect in rects {
             self.note_dirty(rect);
         }
