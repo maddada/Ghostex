@@ -299,6 +299,27 @@ fn spawn_terminal(
         .master
         .try_clone_reader()
         .map_err(|error| format!("Unable to open terminal PTY reader: {error}"))?;
+    // CDXC:Terminal 2026-12-12 WHY: portable-pty 0.9's UnixMasterWriter sends
+    // newline and EOF on drop. Disconnecting a viewer could submit the user's
+    // unfinished command and exit the persistent shell before zmx detached.
+    // A plain duplicate closes silently on every return path.
+    #[cfg(unix)]
+    let writer: Box<dyn Write + Send> = {
+        use std::{fs::File, os::fd::BorrowedFd};
+
+        let fd = pair
+            .master
+            .as_raw_fd()
+            .ok_or("Missing terminal PTY descriptor")?;
+        // SAFETY: the native master owns this descriptor and stays alive
+        // throughout the borrow. Only the owned duplicate goes to the writer.
+        let borrowed = unsafe { BorrowedFd::borrow_raw(fd) };
+        let owned = borrowed
+            .try_clone_to_owned()
+            .map_err(|error| format!("Unable to open terminal PTY writer: {error}"))?;
+        Box::new(File::from(owned))
+    };
+    #[cfg(not(unix))]
     let writer = pair
         .master
         .take_writer()
