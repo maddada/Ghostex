@@ -10090,10 +10090,11 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   whether they are pinned. The icon is only there once you have starred an
   account and hidden the meters. Both the button and the icon can be reached
   with Tab.
-  Claude meters show the two tightest of the 7d, 5h, and Fable
-  limits, so the Fable limit is never hidden when it is running out; launcher
-  and picker rows and the Accounts figures use the same two numbers. Each
-  meter opens that login's live limits, reset times, and extra usage or rate
+  Codex and Claude meters show 5h usage above weekly usage when both apply.
+  Claude plans without a 5h limit show Fable usage above weekly usage.
+  A circular arrow at the bottom right of the logo means the account has
+  a limit reset available. The arrow appears even before you hit a limit.
+  Each meter opens that login's live limits, reset times, and extra usage or rate
   limit resets, with the Fable limit as a main bar for Claude. A Cursor
   or Copilot meter opens that provider's own popup: its name and logo, its
   limits and plan, and a cell that opens the account in Settings. Right-click a
@@ -10102,7 +10103,7 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   button to close the current dropdown and open that one in a single click.
   Clicking outside, including in
   Session Chat, closes usage dropdowns. More model
-  limits starts collapsed. Codex and Claude meters both show a Rate limit
+  limits starts collapsed. Codex and Claude popups both show a Rate limit
   resets row when the provider has granted the account free resets (for
   Claude, promotions such as a model-launch reset). Click the count to list
   each reset with its expiry date, click Use beside one, then Reset to confirm:
