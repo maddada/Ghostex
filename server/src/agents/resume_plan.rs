@@ -512,6 +512,11 @@ pub(crate) fn to_agent_resume_input(
                     read_text_from_map(&agent_config, "icon")
                         .or_else(|| read_text_from_map(&launch_settings, "icon"))
                         .as_deref(),
+                    crate::connectors::full_gbot_terminal(
+                        project,
+                        &runtime_settings,
+                        &launch_settings,
+                    ),
                     session_is_coordinator(&runtime_settings),
                     workspace_note.as_ref(),
                 )

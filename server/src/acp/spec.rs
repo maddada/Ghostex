@@ -1875,6 +1875,15 @@ pub fn build_cli_switch_argv_with_options(
         );
     }
 
+    let full_gbot_terminal = profile.gbot_chat
+        && !profile.gbot_api_chat
+        && accept_all
+        && !read_only
+        && codex_deny.is_some()
+        && !profile
+            .custom_agent
+            .as_deref()
+            .is_some_and(|cmd| cmd.contains(crate::connectors::CONNECTORS_MCP_SERVER_NAME));
     if let Some((is_api, deny_paths)) = codex_deny {
         // The same profiles a Terminal-based launch gets (server/src/agents/home_secret_folders.rs),
         // with the roots each one lists on Linux (server/src/agents/codex_profile_roots.rs).
@@ -1939,7 +1948,10 @@ pub fn build_cli_switch_argv_with_options(
         }
     }
     // Last, as on a Terminal-based launch: Claude's `--mcp-config` takes several values.
-    inner_args.extend(crate::connectors::native_connector_tool_args(spec.family));
+    inner_args.extend(crate::connectors::cli_connector_tool_args(
+        spec.family,
+        full_gbot_terminal,
+    ));
 
     // A custom agent's terminal runs its own Command, as its Terminal-based launch does.
     if let Some((custom_envs, program, mut args)) = profile

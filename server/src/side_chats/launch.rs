@@ -163,7 +163,13 @@ pub(crate) fn without_auto_approve(command: &str, agent_id: &str) -> String {
         };
         if single.contains(&word) || single.iter().chain(paired).any(inline_value) {
             dropped[index] = true;
-        } else if paired.contains(&word) {
+        } else if paired.contains(&word)
+            // A side fork starts from its parent's resolved terminal command.
+            || (agent_id == "codex" && word == "-c"
+                && words.get(index + 1).is_some_and(|&(start, end)| {
+                    command[start..end].trim_matches('\'') == crate::connectors::CODEX_GBOT_CONNECTOR_APPROVAL
+                }))
+        {
             dropped[index] = true;
             if index + 1 < words.len() {
                 dropped[index + 1] = true;

@@ -14,7 +14,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 use crate::agents::{
     default_agent_icon_to_id, default_agent_session_title_name,
@@ -24,6 +24,38 @@ use crate::paths::{get_gxserver_paths, GxserverPaths};
 
 /// The MCP server's name in Claude and Codex: its tools read `mcp__ghostex-connectors__<tool>`.
 pub(crate) const CONNECTORS_MCP_SERVER_NAME: &str = "ghostex-connectors";
+
+/// CDXC:Connectors 2026-12-12 FIX:
+/// GitHub #1597: Codex 0.177.3 refuses even tool discovery under `never` when the GBot's secret-folder profile limits disk writes. Only the bundled gateway in a Full GBot terminal gets this default. Its session token binds every call to the workspace and gxserver still enforces read-only GBots, Ask cards and Never. Native Codex already allows MCP prompts through its granular policy.
+pub(crate) const CODEX_GBOT_CONNECTOR_APPROVAL: &str =
+    r#"mcp_servers.ghostex-connectors.default_tools_approval_mode="approve""#;
+
+/// The GBot must itself be set to Full. Neither a computer's default nor a
+/// command containing a bypass flag can opt another chat in.
+pub(crate) fn full_gbot_terminal(
+    project: &Value,
+    runtime: &Map<String, Value>,
+    launch: &Map<String, Value>,
+) -> bool {
+    if cfg!(windows)
+        || launch.get("acceptAllMode").and_then(Value::as_str) != Some("enabled")
+        || crate::agents::is_gbot_api_chat(Some(runtime))
+        || runtime.contains_key(crate::side_chats::PARENT_KEY)
+        || crate::coordinators::is_read_only_thread(Some(runtime))
+    {
+        return false;
+    }
+    if let Some(bot) = runtime.get(crate::gbots::CHAT_KEY) {
+        return crate::gbots::gbots_project_bot_id(project)
+            .is_some_and(|id| bot.get("botId").and_then(Value::as_str) == Some(id));
+    }
+    // A paired computer receives the home computer's approval level with the chat.
+    runtime
+        .get("gbotHome")
+        .and_then(|home| home.get("approval"))
+        .and_then(Value::as_str)
+        == Some("full")
+}
 
 /// The variables the `ghostex connectors mcp` process reads to learn its session and reach
 /// gxserver.
@@ -73,7 +105,12 @@ fn family_of(agent_id: &str, icon: Option<&str>, command: &str) -> Option<String
 
 /// `command` with the connector tools' flags for Claude and Codex while Connectors is on; every
 /// other command unchanged.
-pub(crate) fn with_connector_tools(agent_id: &str, icon: Option<&str>, command: &str) -> String {
+pub(crate) fn with_connector_tools(
+    agent_id: &str,
+    icon: Option<&str>,
+    command: &str,
+    full_gbot: bool,
+) -> String {
     // Unit tests assert exact commands, which must not depend on the user's settings.
     if cfg!(test) || command.trim().is_empty() || command.contains(CONNECTORS_MCP_SERVER_NAME) {
         return command.to_string();
@@ -84,7 +121,7 @@ pub(crate) fn with_connector_tools(agent_id: &str, icon: Option<&str>, command: 
     if !matches!(family.as_str(), "claude" | "codex") {
         return command.to_string();
     }
-    match connector_tool_args(&family) {
+    match connector_tool_args(&family, full_gbot) {
         Some(args) => format!(
             "{} {}",
             command.trim_end(),
@@ -106,24 +143,27 @@ pub(crate) fn with_connector_tools(agent_id: &str, icon: Option<&str>, command: 
     }
 }
 
-/// The connector tools' arguments for the `claude` or `codex` (`family`) a Native host starts, or
-/// the CLI it runs on a switch to Terminal-based; empty for any other family or while Connectors
-/// is off. The caller puts them last, after every other flag.
+/// The connector tools' arguments for the `claude` or `codex` (`family`) a Native host starts,
+/// empty for any other family or while Connectors is off. The caller puts them last, after every other flag.
 ///
 /// CDXC:Connectors 2026-11-26 FIX:
 /// Native chats (coordinators and their threads among them) lost the connector tools on 2026-11-23, when the Native host stopped forwarding flags from the session's terminal command (where [`with_connector_tools`] puts them) and built its agent's argv from Ghostex's own structured profile only; on 2026-11-24 it stopped receiving that command at all. The host adds the same server-generated flags itself, read when the agent starts, so start, resume, rewind, fork and account switch all get them and turning Connectors on or off reaches a Native session at its next start, as it does a Terminal-based one. Lean workers keep them: Lean Codex workers only turns off Codex's own features (agents/codex_lean.rs), and a coordinator's thread is meant to post when its brief asks.
 pub(crate) fn native_connector_tool_args(family: &str) -> Vec<String> {
+    cli_connector_tool_args(family, false)
+}
+
+pub(crate) fn cli_connector_tool_args(family: &str, full_gbot_terminal: bool) -> Vec<String> {
     // Unit tests assert exact argv, which must not depend on the user's settings.
     if cfg!(test) {
         return Vec::new();
     }
-    connector_tool_args(family).unwrap_or_default()
+    connector_tool_args(family, full_gbot_terminal).unwrap_or_default()
 }
 
 /// The arguments that give a `claude` or `codex` (`family`) the connector tools while Connectors
 /// is on, one argument per item; `None` for any other family, while Connectors is off, or when
 /// Claude's config file can't be written; sessions get them through [`with_connector_tools`].
-fn connector_tool_args(family: &str) -> Option<Vec<String>> {
+fn connector_tool_args(family: &str, full_gbot_terminal: bool) -> Option<Vec<String>> {
     if !matches!(family, "claude" | "codex") {
         return None;
     }
@@ -144,9 +184,10 @@ fn connector_tool_args(family: &str) -> Option<Vec<String>> {
         }
         _ => {
             let json_text = |value: Value| serde_json::to_string(&value).unwrap_or_default();
+            let cli = cli_executable();
             let mut args = Vec::new();
             for (key, value) in [
-                ("command", json_text(json!(cli_executable()))),
+                ("command", json_text(json!(cli))),
                 ("args", json_text(json!(MCP_ARGS))),
                 ("env_vars", json_text(json!(MCP_SESSION_ENV))),
                 ("tool_timeout_sec", "1900".to_string()),
@@ -155,6 +196,10 @@ fn connector_tool_args(family: &str) -> Option<Vec<String>> {
                 args.push(format!(
                     "mcp_servers.{CONNECTORS_MCP_SERVER_NAME}.{key}={value}"
                 ));
+            }
+            // Never pre-authorize a command resolved from the agent's PATH.
+            if full_gbot_terminal && Path::new(&cli).is_absolute() {
+                args.extend(["-c".to_string(), CODEX_GBOT_CONNECTOR_APPROVAL.to_string()]);
             }
             Some(args)
         }
