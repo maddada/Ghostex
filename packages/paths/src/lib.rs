@@ -21,6 +21,8 @@ pub mod powershell;
 pub mod same_folder;
 pub mod settings_file;
 pub mod shell_path_line;
+#[cfg(unix)]
+pub mod socket_waker;
 pub mod tailcat;
 pub mod tailcat_forward;
 pub mod tool_path;
