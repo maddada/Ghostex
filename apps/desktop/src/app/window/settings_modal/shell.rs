@@ -585,7 +585,6 @@ impl Render for GpuiSettingsModalWindow {
                             // `modal_edge_scrollbar`); the search row and the page column pad it back.
                             .pl(px(BODY_PADDING))
                             .pb(px(BODY_PADDING))
-                            .gap(px(BODY_PADDING))
                             .child(rail)
                             .child(
                                 v_flex()

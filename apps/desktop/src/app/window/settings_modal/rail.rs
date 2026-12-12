@@ -13,7 +13,7 @@ use super::fields::settings_icon;
 use super::model::{RailTier, SettingsTabId};
 use super::palette::SettingsPalette;
 use super::search::{SectionSearch, should_show_section, title_matches};
-use super::shell::GpuiSettingsModalWindow;
+use super::shell::{BODY_PADDING, GpuiSettingsModalWindow};
 use super::store::SettingsStore;
 use crate::fold_motion::{FoldMotion, fold_duration, render_fold};
 use gpui::prelude::FluentBuilder as _;
@@ -25,16 +25,17 @@ use gpui_component::{h_flex, v_flex};
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-/// Width of the left icon rail column (the group and page icons + short labels).
-pub(crate) const ICON_RAIL_WIDTH: f32 = 64.0;
+/// Keep the combined sidebar budget fixed so the content column and Extensions cards agree.
+pub(crate) const RAIL_WIDTH: f32 = 246.0;
+/// Leave 66 logical pixels for "Extensions" and "Experience" after borders and both insets.
+const ICON_RAIL_WIDTH: f32 = 76.0;
+/// Space before a standalone page, including its gap. Borrow from the gap so widening
+/// the icons leaves the page and search field in place even in a narrow window.
+const SINGLE_NAV_WIDTH: f32 = 80.0;
 /// Gap between the icon rail and the sub-page list.
-pub(crate) const DUAL_NAV_GAP: f32 = 6.0;
-/// Width of the selected group's page list column (sized so full labels such as
-/// "Browser Profiles" and "Window & Layout" fit without truncation).
-pub(crate) const SUB_RAIL_WIDTH: f32 = 176.0;
-/// Total horizontal width of the dual Settings sidebar (`tabs/extensions/cards.rs` uses this to
-/// size the content column).
-pub(crate) const RAIL_WIDTH: f32 = ICON_RAIL_WIDTH + DUAL_NAV_GAP + SUB_RAIL_WIDTH;
+const DUAL_NAV_GAP: f32 = 6.0;
+/// The tighter panel and row insets preserve the page labels' text width.
+const SUB_RAIL_WIDTH: f32 = RAIL_WIDTH - ICON_RAIL_WIDTH - DUAL_NAV_GAP;
 
 /// A rail section (a Hotkeys section) with its third-level rows.
 pub(crate) struct RailSection {
@@ -372,9 +373,7 @@ fn render_page(
                 .child(
                     div()
                         .min_w_0()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
+                        .whitespace_normal()
                         .child(ghostex_i18n::tr(tab.title())),
                 ),
         )
@@ -440,8 +439,9 @@ fn render_page(
                 .accessibility_id(format!("rail-section-{section_key}"))
                 .flex_1()
                 .min_w_0()
-                .h(px(32.0))
-                .pl(px(24.0))
+                .min_h(px(32.0))
+                .py(px(6.0))
+                .pl(px(SUB_RAIL_ROW_PADDING_X + 16.0))
                 .pr(px(SUB_RAIL_ROW_PADDING_X))
                 .flex()
                 .items_center()
@@ -460,9 +460,7 @@ fn render_page(
                 .child(
                     div()
                         .min_w_0()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
+                        .whitespace_normal()
                         .child(tr_text(section.title.clone())),
                 );
             let key_for_toggle = section_key.clone();
@@ -534,8 +532,9 @@ fn render_page(
                             .aria_selected(sub_active)
                             .w_full()
                             .min_w_0()
-                            .h(px(32.0))
-                            .pl(px(34.0))
+                            .min_h(px(32.0))
+                            .py(px(6.0))
+                            .pl(px(SUB_RAIL_ROW_PADDING_X + 26.0))
                             .pr(px(SUB_RAIL_ROW_PADDING_X))
                             .flex()
                             .items_center()
@@ -556,9 +555,7 @@ fn render_page(
                             .child(
                                 div()
                                     .min_w_0()
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .text_ellipsis()
+                                    .whitespace_normal()
                                     .child(tr_text(sub_title)),
                             ),
                     );
@@ -607,8 +604,9 @@ fn render_icon_rail_button(
         .accessibility_id(format!("rail-group-{}", tier.id()))
         .relative()
         .w_full()
+        .flex_shrink_0()
         .min_h(px(50.0))
-        .px(px(2.0))
+        .px(px(1.0))
         .py(px(6.0))
         .gap(px(4.0))
         .items_center()
@@ -626,10 +624,9 @@ fn render_icon_rail_button(
         .child(settings_icon(tier.icon(), 17.0, icon_color).flex_shrink_0())
         .child(
             div()
-                .max_w(px(ICON_RAIL_WIDTH - ICON_RAIL_PADDING_X * 2.0 - 2.0))
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .text_ellipsis()
+                .w_full()
+                .text_center()
+                .whitespace_normal()
                 .text_size(px(UI_TEXT_MIN))
                 .line_height(px(14.0))
                 .when(selected, |this| this.font_weight(FontWeight::MEDIUM))
@@ -814,6 +811,11 @@ pub(crate) fn render_rail(
     h_flex()
         .flex_shrink_0()
         .h_full()
+        .mr(px(if shows_sub_rail {
+            BODY_PADDING
+        } else {
+            SINGLE_NAV_WIDTH - ICON_RAIL_WIDTH
+        }))
         .gap(px(DUAL_NAV_GAP))
         .child(icon_rail)
         .when(shows_sub_rail, |this| this.child(sub_rail))
@@ -825,11 +827,11 @@ const ICON_RAIL_PADDING_X: f32 = 3.0;
 /// Vertical padding inside the narrow icon rail.
 const ICON_RAIL_PADDING_Y: f32 = 8.0;
 /// Horizontal padding inside the sub-page list panel.
-const SUB_RAIL_PADDING_X: f32 = 7.0;
+const SUB_RAIL_PADDING_X: f32 = 4.0;
 /// Vertical padding inside the sub-page list panel.
 const SUB_RAIL_PADDING_Y: f32 = 10.0;
 /// Horizontal padding inside each sub-page row.
-const SUB_RAIL_ROW_PADDING_X: f32 = 8.0;
+const SUB_RAIL_ROW_PADDING_X: f32 = 5.0;
 
 /// `SettingsSearchNoMatchesNotice`: what a page shows when the search leaves nothing on it, with
 /// buttons to the pages that do match.
