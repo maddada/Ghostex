@@ -1234,8 +1234,18 @@ pub fn build_acp_server_argv(
     let (default_prog, acp_args) = spec.acp_argv.split_first()?;
     // A custom agent's own Command, then the agent's Native arguments (acp/custom_command.rs).
     if let Some(id) = profile.custom_agent.as_deref() {
-        let (envs, program, mut args) = super::custom_command::command_argv(id)?;
+        let (mut envs, program, mut args) = super::custom_command::command_argv(id)?;
         args.extend(acp_args.iter().map(|s| (*s).to_string()));
+        // A wrapper's Claude is still a Native Claude (agent_hooks/nested_agent.rs).
+        if spec.family == "claude" {
+            envs.insert(
+                0,
+                (
+                    "CLAUDE_CODE_ENTRYPOINT".to_string(),
+                    GHOSTEX_CLAUDE_ENTRYPOINT.to_string(),
+                ),
+            );
+        }
         return Some((envs, program, args));
     }
 

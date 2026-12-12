@@ -5056,12 +5056,18 @@ agent, at the end of the list, adds your own command or a variant of a built-in
 agent: Works like gives it that agent's logo, chat view, resume hook and
 permission handling. A custom agent that works like OMP runs its own Command in
 Native mode too (`omp --profile work` starts `omp --profile work acp`), and it starts
-on the model its command picks, not the last one picked for OMP; other agents use
-their own Native start, so keep a custom agent with a wrapper or extra flags on
-Terminal-based. A custom Claude agent keeps the `CLAUDE_CONFIG_DIR` its command
+on the model its command picks, not the last one picked for OMP. A custom agent
+that works like Claude and whose command starts your own wrapper or a path (for
+example an account switcher, `~/bin/claude-work`) runs that whole command in
+Native mode too, with its variables and flags, followed by Claude's Native
+flags, so the wrapper must pass its arguments on to `claude` and print nothing
+of its own. A shell alias or function can't run there, so make it a script and
+give its full path. Other agents use their own Native start, so keep a custom agent with
+a wrapper or extra flags on Terminal-based. A custom Claude agent keeps the `CLAUDE_CONFIG_DIR` its command
 sets in Native mode too (`CLAUDE_CONFIG_DIR=~/.claude-profiles/work claude`), so a
 separate Claude profile, with its own login, rules, hooks, skills and memory, runs
-Native; other variables in front of the command are still skipped there. In a remote computer's project, a custom agent starts as
+Native; when the command starts plain `claude`, other variables in front of it
+are still skipped there. In a remote computer's project, a custom agent starts as
 the built-in agent it works like (or whose command it runs), with that
 computer's own command; a custom command that is no built-in agent runs only on
 this computer. Custom agents can be turned off, or deleted from their
