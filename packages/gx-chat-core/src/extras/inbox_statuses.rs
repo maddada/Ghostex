@@ -235,6 +235,39 @@ fn notes(state: &ChatState) -> Vec<Value> {
         .unwrap_or_default()
 }
 
+/// A status card's one footer link (`statusAction`): a pull request, issue, commit or other web
+/// link opens in the default browser; a Live page (`…/visual/<id>`) opens where Settings > Chat >
+/// Open Live pages in says (the popup by default; the phone's own page viewer), with
+/// `page: true` and a `menu` the renderers show on right-click (desktop, which adds its own Open
+/// in Side Panel first) or long press (phone).
+///
+/// CDXC:Coordinators 2026-12-12 DECISION:
+/// User, of a Done card's "Open Live page": "clicking this should please open is as pop up and i should be able to right click on this button to open it in the sidepanel and the default browser". Supersedes the card always sending its link to the default browser.
+fn status_action(label: &str, url: &str) -> Value {
+    let page = url
+        .split(['?', '#'])
+        .next()
+        .is_some_and(|path| path.contains("/visual/"));
+    if !page {
+        return json!({
+            "label": label,
+            "url": url,
+            "command": { "type": "openMarkdownLink", "href": url, "external": true },
+        });
+    }
+    json!({
+        "label": label,
+        "url": url,
+        "page": true,
+        "command": { "type": "openMarkdownLink", "href": url, "external": false },
+        "menu": [{
+            "label": "Open in Default Browser",
+            "iconPath": "titlebar/external-link.svg",
+            "command": { "type": "openMarkdownLink", "href": url, "external": true },
+        }],
+    })
+}
+
 /// The to-do style statuses: the unread ones as Statuses rows, in a to-do's shape (its row and
 /// floating card: title, Markdown details, Seen in place of Done, and its Reply), and the ones seen
 /// within Recent's day as Recent rows with their read-only view.
@@ -262,17 +295,7 @@ pub fn note_rows(
             .and_then(|action| {
                 let label = action.get("label").and_then(Value::as_str)?.trim();
                 let url = action.get("url").and_then(Value::as_str)?.trim();
-                (!label.is_empty() && !url.is_empty()).then(|| {
-                    json!({
-                        "label": label,
-                        "url": url,
-                        "command": {
-                            "type": "openMarkdownLink",
-                            "href": url,
-                            "external": true,
-                        },
-                    })
-                })
+                (!label.is_empty() && !url.is_empty()).then(|| status_action(label, url))
             })
             .unwrap_or(Value::Null);
         let key = note_key(id);

@@ -1148,6 +1148,29 @@ fn other_browser_row(_page_url: &str) -> Option<Value> {
     None
 }
 
+/// Open in Side Panel: the page in the project's Ghostex Browser for this open only (the host's
+/// `openVisualPageInOtherBrowser`, as a page card's Open in Internal Browser). The desktop only.
+#[cfg(not(ghostex_web))]
+pub(super) fn side_panel_row(page_url: &str) -> Option<Value> {
+    if page_url.trim().is_empty() {
+        return None;
+    }
+    Some(json!({
+        "label": "Open in Side Panel",
+        "iconPath": "titlebar/browser.svg",
+        "command": {"type": PAGE_CARD_HOST_COMMAND, "event": {
+            "type": "openVisualPageInOtherBrowser",
+            "url": page_url,
+            "external": false,
+        }},
+    }))
+}
+
+#[cfg(ghostex_web)]
+pub(super) fn side_panel_row(_page_url: &str) -> Option<Value> {
+    None
+}
+
 /// The yellow star beside the ⋯ of a starred page: shows the state; Unstar is in the menu.
 fn starred_mark(p: &ChatAppearance) -> AnyElement {
     let s = p.scale;
@@ -1203,7 +1226,7 @@ fn page_menu_button(
 
 impl NativeChatView {
     /// Shows a page card's menu at `at`, from its ⋯ or a right-click on the card.
-    fn show_page_card_menu(
+    pub(super) fn show_page_card_menu(
         &mut self,
         rows: Vec<Value>,
         at: gpui::Point<gpui::Pixels>,

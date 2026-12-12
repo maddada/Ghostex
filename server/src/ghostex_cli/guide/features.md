@@ -5817,7 +5817,9 @@ version of the Projects features in Cursor and Claude Code.
   availability badge (such as "Ready after next rebuild" or "Live in your app
   now"), an optional **Details** fold holding PR links, commit hashes, work IDs
   and internal notes, and one footer action link (such as **Open PR #1532**)
-  when relevant. Its **⋯** menu (a long press on the phone) has **Copy as
+  when relevant. **Open Live page** opens the page where Open Live pages in
+  says (the popup by default); right-click it (long press on the phone) for
+  **Open in Side Panel** (computer only) or **Open in Default Browser**. Its **⋯** menu (a long press on the phone) has **Copy as
   Markdown**, and on a finished-work status **Copy reference** and **Reference in
   chat**, which point at the work item it reports. Point at a status on the
   computer and its time turns into a check: click it to mark it **Seen**; the

@@ -1476,7 +1476,10 @@ impl NativeChatView {
         wrap.into_any_element()
     }
 
-    /// Quiet single primary action link at the left of a Done status card's footer (Q1089).
+    /// Quiet single primary action link at the left of a Done status card's footer (Q1089). A
+    /// Live page's (`page`, gx-chat-core `inbox_statuses::status_action`) opens where Settings >
+    /// Chat > Open Live pages in says, and a right-click offers Open in Side Panel and the core's
+    /// `menu` (Open in Default Browser) in the chat's context menu.
     pub(super) fn status_action_button(
         &self,
         id: &str,
@@ -1490,6 +1493,14 @@ impl NativeChatView {
             return None;
         }
         let s = p.scale;
+        let menu_rows: Vec<Value> = if action["page"] == true {
+            super::page_card::side_panel_row(&text(action, "url"))
+                .into_iter()
+                .chain(action["menu"].as_array().into_iter().flatten().cloned())
+                .collect()
+        } else {
+            Vec::new()
+        };
         Some(
             div()
                 .id(gpui::SharedString::from(id.to_string()))
@@ -1510,6 +1521,15 @@ impl NativeChatView {
                     cx.stop_propagation();
                     this.invoke(command.clone(), cx);
                 }))
+                .when(!menu_rows.is_empty(), |this| {
+                    this.on_mouse_down(
+                        gpui::MouseButton::Right,
+                        cx.listener(move |chat, event: &gpui::MouseDownEvent, window, cx| {
+                            cx.stop_propagation();
+                            chat.show_page_card_menu(menu_rows.clone(), event.position, window, cx);
+                        }),
+                    )
+                })
                 .into_any_element(),
         )
     }
