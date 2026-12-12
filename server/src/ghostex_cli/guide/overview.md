@@ -48,7 +48,7 @@ hotkeys Every shortcut and its default binding
   (every connected computer's projects in one list, a project on several
   computers as one entry, unless Computers is set to A tab each), and the More Options menu under the three-lines button (☰) at
   the top right (Sort & Filter, Collapse All, then under a New heading Terminal, Coordinator and Browser, then
-  Connect a Phone, Connect a Computer, Keep Awake, then Join Discord and Send Bug / Feedback, then the Tools and Ghostex submenus and
+  Connect a Phone, Connect a Computer, Keep Awake, then Join Discord and Send Bug / Feedback with AI, then the Tools and Ghostex submenus and
   Settings; Commands, Agents Hub, All Automations and Ask Ghostex AI are the
   rail's (pinned or under its ⋯); Ghostex holds New Window, Check for Updates, Restart Ghostex, Quit
   Ghostex, and Quit Ghostex & BG Service, which also stops the background

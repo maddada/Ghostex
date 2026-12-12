@@ -494,7 +494,7 @@ pub fn more_menu(input: &MoreMenuInput<'_>) -> Vec<MenuItem> {
         MenuCommand::command(message::open_external_url(DISCORD_URL)),
     ));
     // Opens the Send Bug / Feedback pop-up (apps/desktop/src/app/window/feedback_modal/).
-    more.push(intent("Send Bug / Feedback", "message-circle", "feedback"));
+    more.push(intent("Send Bug / Feedback with AI", "message-circle", "feedback"));
     more.push(MenuItem::separator());
 
     // Search by Prompt left Tools on 2026-11-27 (CDXC:Sessions in gx-core sidebar_rail.rs), and

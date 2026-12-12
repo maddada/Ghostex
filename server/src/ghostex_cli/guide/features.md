@@ -1308,7 +1308,7 @@ Top chrome holds tag filters, Spaces, and the sidebar's menu (More Options, the
 three-lines button at the top of the sidebar): Sort & Filter and Collapse All;
 then, under a New heading, Terminal, Coordinator and Browser; then Connect a Phone,
 Connect a Computer, Import Chats... (in the desktop app) and Keep Awake (on macOS, unless
-hidden in Power settings); then, between lines, Join Discord and Send Bug / Feedback; then two
+hidden in Power settings); then, between lines, Join Discord and Send Bug / Feedback with AI; then two
 submenus: Tools (Extensions, Dev servers, Resources) and, in the desktop app, Ghostex (New Window, Check
 for Updates, Restart Ghostex and the Quit rows); and Settings as the last row
 (there is no Settings gear at the bottom of the sidebar). Add Project is
@@ -11589,10 +11589,10 @@ then stays off until it stops. A `gxserver` you run yourself
 
 ## Sending feedback
 
-Send Bug / Feedback, in the sidebar's menu right under Join Discord, or the
+Send Bug / Feedback with AI, in the sidebar's menu right under Join Discord, or the
 "Report a bug or feedback" bar at the bottom of the sidebar (above the
 account usage), opens the feedback pop-up. The bar's × hides it for good on that
-computer and opens the sidebar's menu once with its Send Bug / Feedback row
+computer and opens the sidebar's menu once with its Send Bug / Feedback with AI row
 pointed out. Enter your GitHub username first ("name" or "@name");
 it is required, the issue starts with "Reported by @name" so GitHub tells you
 when it is fixed, and Ghostex remembers it for next time. Then write what is
