@@ -115,6 +115,7 @@ mod visual_page_build;
 pub(crate) mod visual_page_check;
 mod visual_page_fill;
 mod visual_page_media;
+pub(crate) use visual_page_media::mp4_needs_conversion;
 mod voice;
 pub mod wait;
 pub mod web;

@@ -1,27 +1,21 @@
-//! The video and audio check `ghostex show` and `ghostex visual check` run on a page's source:
-//! a `<video>`, `<audio>` or `<source>` that holds an H.264 or HEVC MP4 or MOV (or AAC sound)
-//! plays as a blank box in Ghostex's page viewer, so the agent is told to convert it to WebM.
+//! The video and audio check `ghostex show` and `ghostex visual check` run on a prepared page: a
+//! `<video>`, `<audio>` or `<source>` that still holds an H.264 or HEVC MP4 or MOV (or AAC sound)
+//! after the publish step's conversion (visual_pages/videos/) plays as a blank box in Ghostex's
+//! page viewer, so the agent is told to convert it to WebM.
 //!
-//! CDXC:SessionChat 2026-12-03 DECISION:
-//! User, choosing "Guide + warning" for MP4 videos on Live pages: Ghostex's built-in viewer (CEF, standard build, no proprietary codecs; apps/desktop/src/app/native_docs/state.rs says the same for the Files view) can't play H.264 or HEVC, so a Live page with such an MP4 shows a blank video, while WebM (VP9 or AV1, Opus sound) plays. The page guide says to use WebM, and this check warns, naming the element and the ffmpeg command, without refusing the page. A data URI is decoded to read its codec (the MP4 sample entries `avc1`/`avc3`/`hvc1`/`hev1`, and `mp4a` for AAC sound), so an MP4 that already holds AV1 or VP9 with Opus is not flagged; a web address is flagged by its type or file extension alone, and a local video file never reaches this check because `ghostex show` refuses local files that are not images.
+//! CDXC:SessionChat 2026-12-12 WHY:
+//! Since the user's Live pages Q1409-Q1413 decisions (visual_pages/videos/embed.rs), MP4s up to 2 minutes are converted when the page is published and the rest become thumbnails with a Play link, which supersedes the 2026-12-03 "Guide + warning" decision for those. This warning now names only what that step left behind: an inline MP4 it could not convert, AAC sound, or anything on a computer without a converter. A data URI is decoded to read its codec (the MP4 sample entries `avc1`/`avc3`/`hvc1`/`hev1`, and `mp4a` for AAC sound), so an MP4 that already holds AV1 or VP9 with Opus is not flagged; a web address is flagged by its type or file extension alone.
 
 use base64::{engine::general_purpose::STANDARD, Engine};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
-/// The command the warnings suggest, with `{in}` and `{out}` for the file names.
-const CONVERT: &str = "ffmpeg -i {in} -c:v libvpx-vp9 -crf 34 -b:v 0 -c:a libopus {out}";
+/// The command the warnings and `ghostex show` suggest, with `{in}` and `{out}` for the file
+/// names: the fast VP9 setting, about 25 times quicker than the default for a file about the same
+/// size (visual_pages/videos/ffmpeg.rs `convert`).
+pub(crate) const FAST_CONVERT: &str = "ffmpeg -i {in} -c:v libvpx-vp9 -deadline realtime -cpu-used 8 -row-mt 1 -crf 34 -b:v 0 -c:a libopus {out}";
 /// The most of a `moov` box read to find the codecs.
 const MAX_MOOV_BYTES: u64 = 64 * 1024 * 1024;
-
-/// The warnings for a page file's video and audio, or none when the file can't be read (the check
-/// itself says so).
-pub(crate) fn page_warnings(path: &Path) -> Vec<String> {
-    let Ok(html) = std::fs::read_to_string(path) else {
-        return Vec::new();
-    };
-    media_warnings(&html)
-}
 
 /// One warning per media element whose file Ghostex's viewer can't play.
 pub(crate) fn media_warnings(html: &str) -> Vec<String> {
@@ -47,7 +41,9 @@ pub(crate) fn media_warnings(html: &str) -> Vec<String> {
             .with_extension("webm")
             .to_string_lossy()
             .into_owned();
-        let command = CONVERT.replace("{in}", &input).replace("{out}", &output);
+        let command = FAST_CONVERT
+            .replace("{in}", &input)
+            .replace("{out}", &output);
         warnings.push(format!(
             "{name} {verdict}, which Ghostex's page viewer can't play (the reader sees a blank video). Convert it to WebM and use that: `{command}`."
         ));
@@ -80,6 +76,13 @@ fn verdict(src: &str, declared: &str) -> Option<String> {
     let path_part = src.split(['?', '#']).next().unwrap_or_default();
     (is_mp4_type(declared) || has_mp4_extension(path_part))
         .then(|| "is an MP4 or MOV file, most likely H.264 or HEVC".to_string())
+}
+
+/// Whether an MP4 or MOV file holds H.264, HEVC or AAC (or codecs that can't be read), which
+/// Ghostex's page viewer can't play. Used by the publish step's video conversion when no converter
+/// can probe the file (visual_pages/videos/embed.rs).
+pub(crate) fn mp4_needs_conversion<R: Read + Seek>(file: R) -> bool {
+    codec_verdict(Some(file)).is_some()
 }
 
 /// What the file's codecs say, or a plain "MP4" when they can't be read.

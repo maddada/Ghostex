@@ -324,6 +324,11 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
         } else {
             format!(",\"fill\":{}", json!(fill))
         };
+        let videos = if page.videos.is_empty() {
+            String::new()
+        } else {
+            format!(",\"videos\":{}", json!(page.videos))
+        };
         let forwarded_json = if forwarded_to_coordinator {
             match result.get("coordinatorRef").and_then(Value::as_str) {
                 Some(cref) if !cref.is_empty() => format!(
@@ -358,7 +363,7 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
             .map(|arr| format!(",\"retireForbidden\":{}", Value::Array(arr.clone())))
             .unwrap_or_default();
         println!(
-            "{{\"ok\":true,\"id\":{},\"title\":{},\"url\":{},\"block\":{}{forwarded_json}{assigned_json}{retired_json}{retire_not_found_json}{retire_forbidden_json}{hint}{repairs}{skipped}{phone}{picks}{media}{fill}}}",
+            "{{\"ok\":true,\"id\":{},\"title\":{},\"url\":{},\"block\":{}{forwarded_json}{assigned_json}{retired_json}{retire_not_found_json}{retire_forbidden_json}{hint}{repairs}{skipped}{phone}{picks}{media}{videos}{fill}}}",
             json_string(id),
             json_string(title),
             json_string(&url),
@@ -442,6 +447,9 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
         if !picks.is_empty() {
             eprintln!("\n{}", picks_note(&picks, file));
         }
+        if !page.videos.is_empty() {
+            eprintln!("\n{}", page.videos.join("\n"));
+        }
         if !media.is_empty() {
             eprintln!("\n{}", media_note(&media));
         }
@@ -518,6 +526,8 @@ struct ShowPage {
     questions: Option<Vec<String>>,
     current_layout: bool,
     repairs: Vec<String>,
+    /// What the video step did (visual_pages/videos/embed.rs), one line each.
+    videos: Vec<String>,
 }
 
 fn local_page(file: &str) -> CliResult<ShowPage> {
@@ -529,11 +539,43 @@ fn local_page(file: &str) -> CliResult<ShowPage> {
     Ok(ShowPage {
         questions: crate::visual_pages::page_question_tags(&fixed.html),
         current_layout: is_modern_page(&fixed.html),
+        videos: video_lines(&prepared.media),
         html: prepared.html,
         title: prepared.title,
         path,
         repairs: fixed.repairs,
     })
+}
+
+/// The agent's lines about its page's videos: how many were converted (so it uses WebM next time)
+/// and which show as a thumbnail with a Play link.
+///
+/// CDXC:SessionChat 2026-12-12 DECISION:
+/// User (Live pages Q1412 "A + C"): `ghostex show` says "Converted N videos to WebM in Xs; use WebM next time", with the fast command, so the agent's next page carries WebM and publishes without the wait.
+pub(crate) fn video_lines(report: &crate::visual_pages::MediaReport) -> Vec<String> {
+    let mut lines = Vec::new();
+    if report.converted > 0 {
+        let videos = if report.converted == 1 {
+            "1 video".to_string()
+        } else {
+            format!("{} videos", report.converted)
+        };
+        let took = if report.seconds > 0.0 {
+            format!(" in {:.1}s", report.seconds)
+        } else {
+            " (converted on an earlier publish)".to_string()
+        };
+        lines.push(format!(
+            "Converted {videos} to WebM{took}; use WebM next time: `{}`.",
+            visual_page_media::FAST_CONVERT
+                .replace("{in}", "in.mp4")
+                .replace("{out}", "out.webm")
+        ));
+    }
+    for note in &report.notes {
+        lines.push(format!("Video: {note}"));
+    }
+    lines
 }
 
 /// `--computer <name>`: the file is on that computer, which prepares it (with the images it embeds
@@ -598,6 +640,7 @@ fn remote_page(
                     .collect()
             })
             .unwrap_or_default(),
+        videos: Vec::new(),
     })
 }
 

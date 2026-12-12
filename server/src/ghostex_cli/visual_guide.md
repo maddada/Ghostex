@@ -713,9 +713,14 @@ works.
    https. Video and audio never play on their own (on Ghostex newer than
    12.8.0 `autoplay` and a `play()` the reader didn't start are refused), so
    give every `<video>` and `<audio>` `controls`. Put videos in as WebM
-   (VP9 or AV1, Opus sound), never H.264 or HEVC MP4 or MOV: Ghostex's
-   viewer can't play those and shows a blank video (`ghostex show` warns).
-   Convert with `ffmpeg -i in.mp4 -c:v libvpx-vp9 -crf 34 -b:v 0 -c:a libopus out.webm`.
+   (VP9 or AV1, Opus sound; Playwright recordings already are): Ghostex's
+   viewer can't play H.264 or HEVC MP4 or MOV. A local video file is
+   embedded like a local image (`<video src="demo.webm" controls>`). On
+   Ghostex newer than 13.2.0 `ghostex show` converts an MP4 of up to
+   2 minutes to WebM for you (a linked https MP4 too, up to 50 MB) and says
+   how long it took; a longer or larger video shows as a thumbnail with a
+   Play link that opens the reader's video player. Converting first is
+   quicker: `ffmpeg -i in.mp4 -c:v libvpx-vp9 -deadline realtime -cpu-used 8 -row-mt 1 -crf 34 -b:v 0 -c:a libopus out.webm`.
 2. The page runs in a sandbox with no origin of its own: `localStorage`,
    cookies and requests to `http://` or `localhost` don't work. Keep state in
    memory. The one way back to you is the reader's answers (below).

@@ -26,6 +26,7 @@ use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
 use serde_json::{json, Value};
 
 use crate::ghostex_cli::rpc::{CliError, CliResult};
+#[cfg(test)]
 use crate::visual_pages::prepare_page;
 
 /// The narrowest phone width pages are checked at: small Android phones, the bottom of the 360–430px
@@ -153,13 +154,16 @@ pub(crate) fn check_page_command(
         .collect::<Vec<_>>();
     let source = std::fs::read_to_string(&path)
         .map_err(|error| CliError::Other(format!("Could not read {}: {error}", path.display())))?;
-    let title_refusal =
+    // Prepared once (its videos are converted and downloaded here), then opened once per width.
+    let prepared =
         crate::visual_pages::prepare_page(&source, path.parent().unwrap_or(Path::new("/")))
-            .ok()
-            .and_then(|prepared| prepared.title)
-            .and_then(|title| crate::visual_pages::generic_title_refusal(&title));
+            .map_err(CliError::Other)?;
+    let title_refusal = prepared
+        .title
+        .as_deref()
+        .and_then(crate::visual_pages::generic_title_refusal);
     let placement_refusal = crate::visual_pages::question_placement_refusal(&source);
-    let results = check_page(&path, &checks)?;
+    let results = check_prepared_html(&prepared.html, &checks)?;
     let mut broken = 0;
     for result in &results {
         let shot = if result.screenshots.is_empty() {
@@ -230,11 +234,12 @@ pub(crate) fn check_page_command(
             println!("  - {warning}");
         }
     }
-    let media = super::visual_page_media::page_warnings(&path);
-    if !media.is_empty() {
+    let videos = super::show::video_lines(&prepared.media);
+    let media = super::visual_page_media::media_warnings(&prepared.html);
+    if !videos.is_empty() || !media.is_empty() {
         println!("Video and audio:");
-        for warning in media {
-            println!("  - {warning}");
+        for line in videos.iter().chain(&media) {
+            println!("  - {line}");
         }
     }
     let fill = super::visual_page_fill::findings_across(&results);
@@ -369,6 +374,7 @@ pub(crate) fn check_for_show(prepared_html: &str) -> CliResult<PublishGateReport
 }
 
 /// Prepares the page as `ghostex show` would and opens it once per width.
+#[cfg(test)]
 pub(crate) fn check_page(path: &Path, checks: &[PageCheck]) -> CliResult<Vec<PageCheckResult>> {
     let source = std::fs::read_to_string(path)
         .map_err(|error| CliError::Other(format!("Could not read {}: {error}", path.display())))?;

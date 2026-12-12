@@ -203,7 +203,9 @@ fn content_type(file: &Path) -> &'static str {
     }
 }
 
-fn read(file: &Path, headers: &HeaderMap) -> RoutedResponse {
+/// One file's bytes (a single `Range` honoured), typed by its extension. Also answers a Live
+/// page's video files (visual_pages/videos/files.rs).
+pub(crate) fn read(file: &Path, headers: &HeaderMap) -> RoutedResponse {
     let Ok(mut handle) = fs::File::open(file) else {
         return status(StatusCode::NOT_FOUND);
     };

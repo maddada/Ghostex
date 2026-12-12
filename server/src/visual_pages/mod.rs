@@ -40,6 +40,7 @@ mod theme;
 mod thread_answers;
 mod thumbnail;
 mod version;
+mod videos;
 
 pub(crate) use answers::{
     deliver_message as deliver_chat_message, is_answers_route, mark_flow_page_seen,
@@ -115,3 +116,4 @@ pub(crate) use thumbnail::{
     READ_VISUAL_PAGE_THUMBNAIL_ENDPOINT, STORE_VISUAL_PAGE_THUMBNAIL_ENDPOINT,
 };
 pub(crate) use version::{is_modern_page, PAGE_VERSION_META_TAG};
+pub(crate) use videos::{is_video_route, serve_video as serve_page_video, MediaReport};

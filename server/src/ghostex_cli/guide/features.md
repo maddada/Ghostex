@@ -3297,6 +3297,12 @@ any project and on your other computers. Cmd+F (Ctrl+F on Windows and Linux) fin
 text in the page, as in the Browser: Enter and Shift+Enter go to the next and previous
 match, and Escape closes the find bar. Your answers reach the agent the same way
 from all three, and the picture viewer and the remembered scroll position below work in all three.
+Videos on a Live page play right in it. When the agent publishes the page,
+Ghostex converts an MP4 of up to 2 minutes to WebM (with the computer's ffmpeg)
+and embeds it, a linked web MP4 too when it is 50 MB or less and fits in the
+page; a longer, larger or signed-in video shows as a picture of it with a
+**Play · 3:12 ↗** button that opens it in your video player (or, for a video
+behind a sign-in, in your web browser).
 In the popup, Send and Archive close the page at once: Ghostex sends your answers in the
 background and shows a small row at the bottom of the sidebar until they arrive, even after a
 restart. If they can't be sent, the row says so (point at it for the reason) with Retry and
