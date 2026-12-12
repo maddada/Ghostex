@@ -1,10 +1,10 @@
 //! The Welcome screen: the Ghostex icon, "Get started with Ghostex", the intro video as a card,
-//! the anonymous usage switch, Continue and Skip for now.
+//! Continue and Skip for now. The anonymous usage switch is on You're all set (finish_step.rs).
 //!
 //! CDXC:Onboarding 2026-12-10 DECISION:
-//! User, on the Welcome options page: "we can still show the video there as call to action to click on to show it in a pop up". Q1183 picked the video card (the video's still with a play button between the line and Continue) and Q1184 the popup: pressing it plays the video in the system's own web view inside the setup window (WKWebView on macOS, WebView2 on Windows, intro_web_view.rs), with a Close button and Escape; Linux has no system web view, so the card opens the video in the browser. The anonymous usage switch moved here from You're all set, as the reference asks it on its first screen.
+//! User, on the Welcome options page: "we can still show the video there as call to action to click on to show it in a pop up". Q1183 picked the video card (the video's still with a play button between the line and Continue) and Q1184 the popup: pressing it plays the video in the system's own web view inside the setup window (WKWebView on macOS, WebView2 on Windows, intro_web_view.rs), with a Close button and Escape; Linux has no system web view, so the card opens the video in the browser.
 use super::super::native_modal_kit::words::tr_text;
-use super::super::native_modal_kit::{bind_press, hsla, modal_icon, modal_panel, rgba_of};
+use super::super::native_modal_kit::{bind_press, hsla, modal_icon, rgba_of};
 use super::intro_web_view::IntroWebView;
 use super::{GpuiOnboardingWindow, OnboardingCommand, Screen, footer_row, ui};
 use gpui::{
@@ -161,15 +161,6 @@ impl GpuiOnboardingWindow {
                     .text_color(hsla(gpui::rgb(0xffffff)))
                     .child(tr_text("Watch the 3-minute tour")),
             );
-        let usage = modal_panel(&p).w(px(CARD_WIDTH)).child(self.switch_row(
-            "onboarding-analytics",
-            "Share anonymous usage data",
-            "Counts of which features get used and what breaks. Never your prompts, code, files or anything personal. Ghostex is open source, so you can check.",
-            self.settings.analytics_enabled,
-            false,
-            |this, cx| this.toggle_analytics(cx),
-            cx,
-        ));
         let body = div()
             .size_full()
             .flex()
@@ -184,7 +175,6 @@ impl GpuiOnboardingWindow {
                 .mt(px(6.0)),
             )
             .child(div().mt(px(24.0)).child(card))
-            .child(div().mt(px(16.0)).child(usage))
             .child(div().flex_1())
             .into_any_element();
         let next = ui::continue_button(

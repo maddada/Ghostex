@@ -59,6 +59,8 @@ pub(crate) enum GpuiAppModalKind {
     NewBot,
     /// The one-time Native mode announcement modal (app/native_mode_intro.rs).
     NativeModeIntro,
+    /// "How Ghostex works", once onboarding closes (app/onboarding_wrap_up.rs).
+    GhostexWay,
     /// The one-time Coordinators v2 announcement modal (app/coordinators_v2_intro.rs).
     CoordinatorsV2Intro,
     /// A GBot's Profile, Instructions and Memory, from its row (gbot_settings_modal_lifecycle.rs).
@@ -148,6 +150,7 @@ impl GpuiAppModalKind {
             "newGbot" => Some(Self::NewGbot),
             "newBot" => Some(Self::NewBot),
             "nativeModeIntro" => Some(Self::NativeModeIntro),
+            "ghostexWay" => Some(Self::GhostexWay),
             "coordinatorsV2Intro" => Some(Self::CoordinatorsV2Intro),
             "gbotSettings" => Some(Self::GbotSettings),
             "gbotTeam" => Some(Self::GbotTeam),
@@ -210,6 +213,7 @@ impl GpuiAppModalKind {
             Self::NewGbot => "newGbot",
             Self::NewBot => "newBot",
             Self::NativeModeIntro => "nativeModeIntro",
+            Self::GhostexWay => "ghostexWay",
             Self::CoordinatorsV2Intro => "coordinatorsV2Intro",
             Self::GbotSettings => "gbotSettings",
             Self::GbotTeam => "gbotTeam",
@@ -269,6 +273,7 @@ impl GpuiAppModalKind {
             Self::NewGbot => "Ghostex New GBot",
             Self::NewBot => "Ghostex New Bot",
             Self::NativeModeIntro => "Ghostex Native Mode",
+            Self::GhostexWay => "How Ghostex works",
             Self::CoordinatorsV2Intro => "Meet Coordinators v2",
             Self::GbotSettings => "Ghostex GBot Settings",
             Self::GbotTeam => "Ghostex GBots Team",
@@ -465,6 +470,9 @@ impl GpuiAppModalKind {
                 px(crate::app::window::NEW_BOT_MODAL_WIDTH),
                 px(crate::app::window::NEW_BOT_MODAL_INITIAL_HEIGHT),
             ),
+            // `GHOSTEX_WAY_MODAL_WIDTH` / `_HEIGHT` in window/ghostex_way_modal/window.rs (the web
+            // build has no such window).
+            Self::GhostexWay => size(px(1000.0), px(760.0)),
             Self::NativeModeIntro => size(
                 px(crate::app::window::NATIVE_MODE_INTRO_MODAL_WIDTH),
                 px(crate::app::window::NATIVE_MODE_INTRO_MODAL_INITIAL_HEIGHT),
@@ -638,6 +646,7 @@ impl GpuiAppModalKind {
             | Self::NewGbot
             | Self::NewBot
             | Self::NativeModeIntro
+            | Self::GhostexWay
             | Self::CoordinatorsV2Intro
             | Self::TerminalPasteConfirm
             | Self::CloseSessionsConfirm
