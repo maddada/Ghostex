@@ -261,7 +261,21 @@ pub(crate) async fn rpc_envelope_with_timeout(
         Either::Left((result, _)) => result,
         Either::Right(_) => {
             controller.abort();
-            Err(json!({"code":"requestTimeout","message":"The request timed out. Try again."}))
+            // Cancelling fetch cannot undo an operation the server already
+            // accepted. Only known read-only requests can be retried blindly.
+            let message = match path {
+                "/api/deviceChecks"
+                | "/api/readProjectGitState"
+                | "/api/readSidebarHud"
+                | "/api/readWorkspaces"
+                | "/api/remoteAccessStatus"
+                | "/api/remoteScreenStatus"
+                | "/api/tailcatStatus" => "The request timed out. Try again.",
+                _ => {
+                    "The request timed out and may have completed. Check the result before trying again."
+                }
+            };
+            Err(json!({"code":"requestTimeout","message":message}))
         }
     }
 }

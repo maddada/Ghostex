@@ -110,7 +110,7 @@ impl GhostexGpuiApp {
     ) -> bool {
         let mode = slot_key.titlebar_mode();
         // Claude's page shows in the sessions column's place (app/claude_web/takeover.rs).
-        (!self.native_sidebar.checks.open || self.side_panel_popped_out()) && self.view_page_on_screen(mode)
+        !self.device_checks_cover_workarea() && self.view_page_on_screen(mode)
             // The Work page never sleeps as a view, like the GPUI pages beside it.
             && (self.project_editor_shell.is_mode_awake(mode)
                 || slot_key == ProjectWorkareaCefSurfaceSlotKey::Work)

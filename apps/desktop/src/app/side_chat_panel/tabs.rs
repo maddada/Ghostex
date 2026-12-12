@@ -22,10 +22,9 @@ impl GhostexGpuiApp {
 
     /// The side chat on screen: `current_side_chat_tab` while the panel shows side chats.
     pub(crate) fn side_chat_tab_on_screen(&self) -> Option<SideChatTabId> {
-        (self.active_mode == TitlebarMode::SideChat
-            && (!self.native_sidebar.checks.open || self.side_panel_popped_out()))
-        .then(|| self.current_side_chat_tab())
-        .flatten()
+        (self.active_mode == TitlebarMode::SideChat && !self.device_checks_cover_workarea())
+            .then(|| self.current_side_chat_tab())
+            .flatten()
     }
 
     /// The tab's label: the side chat session's title as the store has it now. Titles are never

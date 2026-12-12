@@ -136,6 +136,13 @@ impl GhostexGpuiApp {
             .into_any_element()
     }
 
+    // A detached panel has its own app instance. Its owner can still have
+    // a web page taking over the main window's sessions column.
+    #[cfg(not(ghostex_web))]
+    pub(crate) fn device_checks_cover_workarea(&self) -> bool {
+        self.native_sidebar.checks.open && !self.is_side_panel_instance()
+    }
+
     fn sync_device_checks_visibility(&mut self, cx: &mut Context<Self>) {
         #[cfg(ghostex_web)]
         {

@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex, OnceLock},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 pub(crate) const ENDPOINT: &str = "/api/deviceChecks";
@@ -285,16 +285,22 @@ fn inventory(state: &AppState) -> (Vec<Value>, Vec<String>) {
 struct Contact {
     machine: Option<String>,
     at: chrono::DateTime<Utc>,
+    recorded: Instant,
 }
 
-fn remember_contact(origin: &str, devices: &mut [Value]) {
+fn remember_contact(origin: &str, snapshot_started: Instant, devices: &mut [Value]) {
     static CONTACT: OnceLock<Mutex<BTreeMap<(String, String), Contact>>> = OnceLock::new();
     let mut seen = CONTACT
         .get_or_init(Default::default)
         .lock()
         .unwrap_or_else(|e| e.into_inner());
+    // An older report can finish after another one verified a new computer.
+    // Only prune records this inventory could have observed. The timestamp
+    // shown to users is wall time rounded to seconds, so use monotonic time.
+    let recorded = Instant::now();
     seen.retain(|(source, id), observation| {
         source != origin
+            || observation.recorded >= snapshot_started
             || devices.iter().any(|d| {
                 d["id"] == *id
                     || (d["serverId"].is_null()
@@ -309,11 +315,16 @@ fn remember_contact(origin: &str, devices: &mut [Value]) {
         let key = (origin.to_owned(), text(row, "id").to_owned());
         let reported = text(row, "lastSeen").parse::<chrono::DateTime<Utc>>().ok();
         if let (true, Some(at)) = (row["sessionList"] == true, reported) {
-            let contact = seen
-                .entry(key.clone())
-                .or_insert(Contact { machine: None, at });
+            let contact = seen.entry(key.clone()).or_insert(Contact {
+                machine: None,
+                at,
+                recorded,
+            });
+            if contact.recorded <= snapshot_started || contact.machine.is_none() {
+                contact.machine = machine.map(str::to_owned);
+            }
             contact.at = at.max(contact.at);
-            contact.machine = machine.map(str::to_owned);
+            contact.recorded = recorded;
         }
         let known = seen.get(&key).or_else(|| {
             if row["serverId"].is_string() {
@@ -339,6 +350,7 @@ pub(crate) async fn report(state: Arc<AppState>, run: bool) -> Result<Value, Str
             .map_err(|_| "Checks already running. Try again shortly.")?,
     );
     let source = state.clone();
+    let snapshot_started = Instant::now();
     let (mut devices, mut warnings) = tokio::task::spawn_blocking(move || inventory(&source))
         .await
         .map_err(|_| "Could not list devices.")?;
@@ -411,7 +423,7 @@ pub(crate) async fn report(state: Arc<AppState>, run: bool) -> Result<Value, Str
             }
         }
     }
-    remember_contact(&state.metadata.server_id, &mut devices);
+    remember_contact(&state.metadata.server_id, snapshot_started, &mut devices);
     Ok(
         json!({"schemaVersion":1,"origin":state.metadata.server_id,"checkedAt":now(),"checked":run,"devices":devices,"warnings":warnings}),
     )

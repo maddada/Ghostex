@@ -361,7 +361,9 @@ impl GhostexGpuiApp {
         {
             stops.pending.borrow_mut().take();
         }
-        if let Some(focus) = &self.native_sidebar.checks.run_focus {
+        if let Some(focus) = &self.native_sidebar.checks.run_focus
+            && focus_handle_drawn(focus, window, cx)
+        {
             self.native_sidebar.keyboard.forget_return();
             window.focus(focus, cx);
             return;

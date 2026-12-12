@@ -116,13 +116,17 @@ impl GhostexGpuiApp {
             Some("focusSession") => {
                 if let Some(session_id) = message.get("sessionId").and_then(Value::as_str) {
                     let options = RowFocusOptions::from_focus_message(message);
-                    self.gx_store_focus_session_row(session_id, options, cx);
+                    if self.gx_store_focus_session_row(session_id, options, cx) {
+                        self.close_device_checks(cx);
+                    }
                 }
                 true
             }
             Some("focusGroup") => {
                 if let Some(group_id) = message.get("groupId").and_then(Value::as_str) {
-                    self.gx_store_focus_group_row(group_id, cx);
+                    if self.gx_store_focus_group_row(group_id, cx) {
+                        self.close_device_checks(cx);
+                    }
                 }
                 true
             }

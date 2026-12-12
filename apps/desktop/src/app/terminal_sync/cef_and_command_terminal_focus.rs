@@ -147,7 +147,7 @@ impl GhostexGpuiApp {
             self.browser_surfaces.keys().copied().collect::<Vec<_>>(),
         );
         // The work area is replaced, but a popped-out page still owns its window.
-        if self.native_sidebar.checks.open && !self.side_panel_popped_out() {
+        if self.device_checks_cover_workarea() {
             visible_tab_ids.clear();
         }
         // A tab popped out on its own shows in its window whatever the panel shows, and never in
