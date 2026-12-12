@@ -53,6 +53,8 @@ pub struct ComposerCardsState {
     pub closed_branch_change: Option<Value>,
     /// The calls in flight, by RPC id, and the card each one is for.
     pub calls: BTreeMap<u64, String>,
+    /// A switch reply may arrive after a different device has replaced the queue.
+    pub switch_before: BTreeMap<u64, ghostex_gx_protocol::Tri<Value>>,
     /// The last refusal of each card, by card id.
     pub errors: BTreeMap<String, String>,
 }
@@ -390,9 +392,24 @@ pub fn settle_rpc(state: &mut ChatState, request_id: u64, answer: Result<&Value,
     let Some(card) = state.extras.panels.composer_cards.calls.remove(&request_id) else {
         return false;
     };
+    let before = state
+        .extras
+        .panels
+        .composer_cards
+        .switch_before
+        .remove(&request_id);
+    let unchanged = before
+        .as_ref()
+        .is_some_and(|last| last == &state.session.account_switch_queued);
+    if card == crate::menus::busy_switch::QUEUED_CARD && !unchanged {
+        // A frame already cleared or replaced the card. Neither success nor failure belongs
+        // to its replacement.
+        state.core.request_publish();
+        return true;
+    }
     match answer {
         Ok(result) => {
-            crate::menus::busy_switch::settled(state, &card, result);
+            crate::menus::busy_switch::settled(state, &card, result, unchanged);
             if card == BRANCH_CHANGED_CARD {
                 state.extras.panels.composer_cards.closed_branch_change =
                     state.session.branch_change.clone();

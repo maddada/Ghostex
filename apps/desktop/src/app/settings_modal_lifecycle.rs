@@ -124,6 +124,7 @@ impl GhostexGpuiApp {
             .cloned()
             .unwrap_or_else(|| self.gpui_app_modal_sidebar_state_message_for_open(kind, cx));
         let mut request = SettingsOpenRequest::from_open_message(kind.modal_id(), open_message);
+        request.account_launch_group = self.local_account_launch_group();
         if let Some(id) = self.focused_agents_or_companion_shell_session_id()
             && self.agents_chat_mode_sessions.contains(&id)
             && let Some(view) = self.native_chat_views.get(&id)

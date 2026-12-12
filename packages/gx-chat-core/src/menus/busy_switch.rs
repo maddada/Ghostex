@@ -77,6 +77,12 @@ pub fn apply(state: &mut ChatState, incoming: &Tri<Value>) {
     if matches!(incoming, Tri::Absent) || &state.session.account_switch_queued == incoming {
         return;
     }
+    state
+        .extras
+        .panels
+        .composer_cards
+        .errors
+        .remove(QUEUED_CARD);
     state.session.account_switch_queued = incoming.clone();
     state.core.request_publish();
 }
@@ -210,12 +216,24 @@ pub fn card_action(
             request[flag] = json!(true);
             request
         }
-        (QUEUED_CARD, "cancelSwitch" | "close") => json!({ "operation": "cancelQueuedSwitch" }),
+        (QUEUED_CARD, "cancelSwitch" | "close") => {
+            let Tri::Value(queued) = &state.session.account_switch_queued else {
+                return Some(None);
+            };
+            let mut cancel = json!({ "operation": "cancelQueuedSwitch" });
+            if let Some(at) = queued.get("requestedAt").and_then(Value::as_str) {
+                cancel["expectedQueuedAt"] = json!(at);
+            }
+            cancel
+        }
         (CONFIRM_CARD | QUEUED_CARD, _) => return Some(None),
         _ => return None,
     };
     let cards = &mut state.extras.panels.composer_cards;
     cards.errors.remove(card);
+    cards
+        .switch_before
+        .insert(request_id, state.session.account_switch_queued.clone());
     cards.calls.insert(request_id, card.to_string());
     state.core.request_publish();
     Some(Some(Effect::SendRpc {
@@ -227,18 +245,19 @@ pub fn card_action(
 
 /// gxserver took the card's call: the question is answered, and a queued switch now shows from
 /// gxserver's own state.
-pub fn settled(state: &mut ChatState, card: &str, result: &Value) {
+pub fn settled(state: &mut ChatState, card: &str, result: &Value, unchanged: bool) {
     if !matches!(card, CONFIRM_CARD | QUEUED_CARD) {
         return;
     }
-    // Older computers omit this field. A null from a newer one explicitly clears the wait.
-    if let Some(queued) = result.pointer("/session/accountSwitchQueued") {
-        let next = if queued.is_null() {
-            Tri::Null
-        } else {
-            Tri::Value(queued.clone())
-        };
-        apply(state, &next);
+    // A sleeping chat may never send another frame. Close and Cancel settle the exact
+    // record they started with even when an older computer omits the reply field.
+    if unchanged {
+        match result.pointer("/session/accountSwitchQueued") {
+            Some(queued) if !queued.is_null() => apply(state, &Tri::Value(queued.clone())),
+            Some(_) => apply(state, &Tri::Null),
+            None if card == QUEUED_CARD => apply(state, &Tri::Null),
+            None => {}
+        }
     }
     if card == CONFIRM_CARD {
         state.menus.busy_switch = None;

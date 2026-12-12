@@ -88,6 +88,7 @@ impl GhostexGpuiApp {
             crate::app::helpers::theme_role_defaults::theme_role_default_rgba,
         );
         let mut request = SettingsOpenRequest::from_open_message(kind.modal_id(), open_message);
+        request.account_launch_group = self.local_account_launch_group();
         if !self.show_terminal
             && let Some(key) = self.open_session.as_ref()
             && let Some((_, view)) = self.native_chats.get(key)

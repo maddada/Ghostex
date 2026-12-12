@@ -263,11 +263,13 @@ impl GhostexGpuiApp {
                 agent_id,
                 name,
                 group_id,
+                account_id,
             } => {
                 self.install_missing_agent_from_notice(
                     agent_id.clone(),
                     name.clone(),
                     group_id.clone(),
+                    account_id.clone(),
                     cx,
                 );
             }

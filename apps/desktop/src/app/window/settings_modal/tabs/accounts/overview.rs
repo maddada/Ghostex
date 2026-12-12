@@ -1046,8 +1046,8 @@ impl AccountsTab {
                 None,
                 SizedButtonVariant::Primary,
                 SizedButtonSize::Default,
-                false,
-                None,
+                self.chat_launch_block(cx).is_some(),
+                self.chat_launch_block(cx),
                 move |page: &mut Self, _window, cx| {
                     page.start_chat_on(&agent, &account_id, _window, cx);
                 },
@@ -1114,8 +1114,13 @@ impl AccountsTab {
         )
     }
 
-    /// Opens a new chat of `agent` on `account_id` in the main window (the sidebar's own agent
-    /// launch, which takes the account).
+    pub(super) fn chat_launch_block(&self, cx: &gpui::App) -> Option<SharedString> {
+        (self.client.read(cx).machine().is_some()
+            || self.store.read(cx).request().account_launch_group.is_none())
+        .then(|| "Open a project on this computer to start a chat here.".into())
+    }
+
+    /// Always name the local destination. The sidebar's implicit target may be remote.
     pub(crate) fn start_chat_on(
         &mut self,
         agent: &str,
@@ -1123,7 +1128,13 @@ impl AccountsTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let mut command = json!({ "type": "runSidebarAgent", "agentId": agent });
+        if self.client.read(cx).machine().is_some() || self.sign_ins_denied(cx) {
+            return;
+        }
+        let Some(group) = self.store.read(cx).request().account_launch_group.clone() else {
+            return;
+        };
+        let mut command = json!({ "type": "runSidebarAgent", "agentId": agent, "groupId": group });
         if !account_id.is_empty() {
             command["accountId"] = json!(account_id);
         }
@@ -1271,8 +1282,8 @@ impl AccountsTab {
                     None,
                     SizedButtonVariant::Outline,
                     SizedButtonSize::Sm,
-                    false,
-                    None,
+                    self.chat_launch_block(cx).is_some(),
+                    self.chat_launch_block(cx),
                     move |page: &mut Self, _window, cx| {
                         page.start_chat_on(provider, &id, _window, cx)
                     },

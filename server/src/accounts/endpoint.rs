@@ -673,7 +673,11 @@ pub(super) fn dispatch_checked(
         // that could not happen (queued_switch.rs).
         "cancelQueuedSwitch" => {
             let session = get_session(&repository, params)?;
-            if super::queued_switch::clear(&repository, &session)? {
+            // A stale Close must not cancel a newer selection made on another device.
+            let matches = params.get("expectedQueuedAt").is_none_or(|at| {
+                session.pointer("/runtimeSettings/accountSwitchQueued/requestedAt") == Some(at)
+            });
+            if matches && super::queued_switch::clear(&repository, &session)? {
                 changed_sessions.push(session);
             }
         }

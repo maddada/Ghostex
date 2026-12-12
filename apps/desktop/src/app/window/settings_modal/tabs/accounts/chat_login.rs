@@ -204,8 +204,8 @@ impl AccountsTab {
                     None,
                     SizedButtonVariant::Primary,
                     SizedButtonSize::Default,
-                    false,
-                    None,
+                    self.chat_launch_block(cx).is_some(),
+                    self.chat_launch_block(cx),
                     move |page: &mut Self, window, cx| page.start_chat_on(agent, "", window, cx),
                     cx,
                 ));
