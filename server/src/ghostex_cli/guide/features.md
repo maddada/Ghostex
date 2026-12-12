@@ -3318,8 +3318,8 @@ Press **Play** on a Live page to watch in place. Ghostex keeps recordings
 separate from the page. You can jump ahead when the source supports seeking.
 A shared link gives visitors the same access to the recording as to the page.
 A video from another website loads from that site when you press Play.
-If the popup can’t play it, choose **Open Live page in web browser** or
-**Open in video player** on the video. If the player needs a download,
+If the popup can’t play it, **Open in browser** opens the full Live page.
+**Open in video player** opens just the video. If the player needs a download,
 Ghostex asks first and shows the size when available.
 In the popup, Send and Archive close the page at once: Ghostex sends your answers in the
 background and shows a small row at the bottom of the sidebar until they arrive, even after a

@@ -73,6 +73,9 @@
   background: #fff;
   color: #141416;
 }
+[data-gx-player] button[data-gx-watch='browser'] {
+  padding-inline: 12px;
+}
 [data-gx-player] button:hover {
   filter: brightness(0.9);
 }

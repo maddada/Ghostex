@@ -131,7 +131,9 @@
         if (shared()) overlay.append(tag('span', 'Try another browser or ask the owner for a compatible copy.'));
         return;
       }
-      const browser = button('Open Live page in web browser ↗', () => send('browser'), '', 'browser');
+      const browser = button('Open in browser ↗', () => send('browser'), '', 'browser');
+      browser.setAttribute('aria-label', 'Open in browser (full Live page)');
+      browser.title = 'Open the full Live page in your browser';
       const player = button(
         'Open in video player ↗',
         () => {
@@ -254,9 +256,9 @@
     // Upgrade existing long-video posters without fetching them, including pages already sent.
     for (const a of document.querySelectorAll('a[data-gx-video-tile]')) {
       if (a.hash === '#gx-browser') {
-        a.setAttribute('aria-label', 'Open in web browser');
+        a.setAttribute('aria-label', 'Open in browser');
         a.removeAttribute('title');
-        a.replaceChildren(tag('span', 'Open in web browser ↗'));
+        a.replaceChildren(tag('span', 'Open in browser ↗'));
         continue;
       }
       const v = tag('video');
