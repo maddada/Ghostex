@@ -12,6 +12,14 @@ An agent can set a connection up for you, but the sign-in itself is always
 yours: it happens on the service's own page in your browser. No agent ever
 asks for your password or types it.
 
+## Where to start
+
+Under **By app**, expand an app to see which accounts can use it. **By account**
+filters the same information without changing access. **Compare all** shows the
+full map. **Add app** recommends a connection for each app. Gmail is an app,
+while Composio is the service that connects it to Ghostex. Manage the Composio
+account under **Sign-ins** and individual app connections under **Manage connections**.
+
 ## The ways to connect
 
 - **The service's own server** (Linear, Notion, Atlassian, Sentry, Supabase,
@@ -75,12 +83,12 @@ A Claude login keeps its own claude.ai connectors, and they win: when a login
 already has a service on claude.ai, Ghostex leaves the hub's copy out for that
 login's chats, and every other agent still gets the hub's. So nothing breaks
 when a service is connected both ways. To add a service to your other Claude
-logins, use Settings › Connectors › Map (Add on claude.ai).
+logins, use Settings › Connectors › By app, open the app and choose Add on claude.ai.
 
 ## Several computers
 
 With more than one computer, one of them holds every connector sign-in (the
-main computer for connectors, under Sources › Main computer); the others send
+main computer for connectors, under Sign-ins › Main computer); the others send
 their agents' calls there. Sign in once, on any computer.
 
 ## What agents do, and what stays yours
@@ -94,7 +102,7 @@ own page.
 These stay yours, in Settings › Connectors (an agent opens it for you with
 `ghostex connectors open <section>` and says what to click):
 
-- Adding a server by its address (Services › Connect a service… › Custom).
+- Adding a server by its address (By app › Add app › Custom MCP server).
 - The Ask / Allow / Never rules for what agents may change (Rules).
 - Removing a connection, disconnecting an app or signing out.
 - Adding a service to a Claude login (Map), and claude.ai's own pages.

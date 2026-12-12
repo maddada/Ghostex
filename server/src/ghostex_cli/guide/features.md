@@ -10578,8 +10578,8 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   `ghostex connectors how <service>` says where a service stands and the best
   way in this workspace, `ghostex connectors setup <service>` does it,
   `ghostex connectors check` says what works and how to fix the rest, and
-  `ghostex connectors open <section>` opens Settings › Connectors at Map,
-  Services, Composio, Executor, cli or Rules. The sign-in itself is always
+  `ghostex connectors open <section>` opens the matching section in Settings › Connectors
+  (map, services, composio, executor, cli or rules). The sign-in itself is always
   yours, on the service's own page: inside a chat the agent puts it above
   the chat box as a to-do with the link (`--wait` waits for it and clears
   the to-do), and no agent ever asks for or types a password. Agents may add
@@ -10587,27 +10587,27 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   connection in again, pick the main computer and check; adding a server by
   its address, the rules, removing a connection or app, signing out, a
   Claude login's own connectors and Executor's install, self-hosted address
-  and This computer stay yours in Settings › Connectors. Settings › Connectors (shown while
-  Connectors is on) is the Connectors Hub and does the same with buttons, in
-  four tabs. Map shows, per workspace, which services each agent account
-  reaches and how: through the hub, as a Claude login's own claude.ai
-  connector, or from the agent's own MCP settings, with a service that
-  reaches an agent two ways marked "2 ways". Under it, Found in your agents
-  lists the MCP servers in Claude's, Codex's, OpenCode's, Antigravity's and
-  Grok Build's own settings (Ghostex only reads them); Move to hub connects
-  that service in the workspace's Composio and copies the command that
-  removes the agent's own copy. When a Claude login already has a claude.ai
-  connector for a service the hub also has, the login's own one wins: Ghostex
-  leaves that service out of the hub's tools for that login, and other
-  agents still get the hub's. Services lists each workspace's connections to
-  services' own servers (with Connect a service…), its Composio apps
-  (Connect, Disconnect) and the Executor's apps; Sources holds the Executor
-  CLI for the computer and each workspace's Composio sign-in and `gh` and
-  `gws` sign-ins; Rules holds each workspace's Ask/Allow/Never rules.
+  and This computer stay yours in Settings › Connectors. Settings › Connectors
+  opens **By app**. Open an app to see who can use it, which connections
+  are shared and which belong to one account. Switch to **By account** to
+  check one agent account without changing access. **Compare all** shows
+  the full map. **Add app** recommends a setup for each app.
+  **Manage connections** lets you reconnect or remove a shared connection
+  and see Composio and Executor apps. **Sign-ins** holds the accounts and
+  tools behind those connections, including Composio, Executor, GitHub CLI
+  and Google Workspace CLI. **Rules** holds each workspace's Ask, Allow and
+  Never choices. For servers found in an agent's settings, **Move to hub**
+  starts a shared connection and copies the command to remove the original.
+  Ghostex does not edit the agent's settings. Check the shared connection
+  before removing a copy marked **Loads twice**.
+  On the phone, choose a computer and workspace, then switch between **By app**
+  and **By account**. **Add app** shows the recommended setup. Supported
+  Composio apps can open in the phone's browser. Rules and computer sign-ins
+  stay on the computer.
   `ghostex connectors map` prints the map.
-  Each Claude login keeps its own claude.ai connectors. Where one of your
-  saved Claude logins lacks a service, the Map and Services show it under
-  Claude logins with Add on claude.ai: Ghostex opens claude.ai's connector
+  When a Claude login already has the app, Ghostex skips the shared copy
+  for that login. To set up a separate connection for another login, open
+  the app and choose **Add on claude.ai**. Ghostex opens claude.ai's connector
   page in each login's own browser, one login after another; connect the
   service there, come back to Settings, and Check confirms it landed before
   the next login's page opens (Skip and Stop are there too). For a service
@@ -10670,8 +10670,7 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   part of Connectors and also experimental.
 - Services' own MCP servers are a third way: Linear, Notion, Atlassian (Jira
   and Confluence), Sentry, Supabase and Stripe, or any other remote MCP
-  server by its https:// address. Settings › Connectors › Services › Connect
-  a service… lists the services Ghostex knows, each with the way that works
+  server by its https:// address. Settings › Connectors › By app › Add app lists the services Ghostex knows, each with the way that works
   best for it: a browser sign-in to the service's own server, signed in once
   for every agent in the workspace; GitHub through the GitHub CLI sign-in
   above; Figma, Vercel, Gmail, Google Calendar, Google Drive, Discord and
@@ -10726,7 +10725,7 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   and a Composio sign-in started there opens in that computer's browser and
   finishes on the main computer. While the main computer is off or can't be
   reached, connector tools pause: an agent's call says so and to try again,
-  and Settings › Connectors says it too. Pick it under Sources › Main computer
+  and Settings › Connectors says it too. Pick it under Sign-ins › Main computer
   in Settings › Connectors, or with `ghostex connectors main auto|this|<computer>`;
   Auto, the default, uses the main computer
   picked in Settings > Sync, else this computer. `ghostex connectors main`

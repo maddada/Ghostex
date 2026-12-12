@@ -1090,18 +1090,18 @@ How to use this file:
 - **Team-flow steps** `teamFlowSteps` (Settings UI row without a settings key; use `ghostex settings open`): The steps each ticket shows in the Issues view, shared by the whole team: reorder, rename, remove or add them, or reset to the default. Only the team's owners can change them.
 ## Connectors (tab `connectors`)
 
-### Map
+### By app
 
-- **Connectors map** `connectorsMap` (Settings UI row without a settings key; use `ghostex settings open`): Which services each agent account reaches in each workspace, and how: through the hub, as a Claude login's own claude.ai connector, or from the agent's own MCP settings. Services that reach an agent two ways are marked 2 ways.
-- **Found in your agents** `connectorsFoundInAgents` (Settings UI row without a settings key; use `ghostex settings open`): The MCP servers in Claude's, Codex's, OpenCode's, Antigravity's and Grok Build's own settings, with Move to hub to connect the service once for every agent.
-### Services
+- **By app and By account** `connectorsMap` (Settings UI row without a settings key; use `ghostex settings open`): Open an app to see who can use it. Switch to By account for one agent or Compare all for the full connectors map. A Claude login with its own claude.ai connection skips the shared copy.
+- **Agent settings** `connectorsFoundInAgents` (Settings UI row without a settings key; use `ghostex settings open`): The MCP servers in Claude's, Codex's, OpenCode's, Antigravity's and Grok Build's own settings, with Move to hub to connect the service once for every agent.
+### Manage connections
 
-- **Connect a service** `connectorsConnectService` (Settings UI row without a settings key; use `ghostex settings open`): Connect Linear, Notion, Atlassian, Sentry or any MCP server once for every agent in a workspace, each by its own sign-in and a name of your choosing, so two connections to one service stay apart. Slack, GitHub and apps without a server of their own show the way that works for them.
+- **Add app** `connectorsConnectService` (Settings UI row without a settings key; use `ghostex settings open`): Connect a service like Linear, Notion, Slack or GitHub. Each app shows the recommended setup. Manage connections lists shared services, including custom MCP servers.
 - **Composio apps** `composioApps` (Settings UI row without a settings key; use `ghostex settings open`): Connect Discord, Gmail, Google Calendar, Slack, Notion, GitHub, Linear and more apps for a workspace's agents.
 - **Executor apps** `executorApps` (Settings UI row without a settings key; use `ghostex settings open`): The apps the Executor CLI reaches; add apps and their accounts in Executor itself.
 ### Composio
 
-- **Composio sign-in** `composioSignIn` (Settings UI row without a settings key; use `ghostex settings open`): Lets agents use apps like Discord, Gmail and Slack for you. Sign in once in your browser, then pick the apps on Services.
+- **Composio sign-in** `composioSignIn` (Settings UI row without a settings key; use `ghostex settings open`): Lets agents use apps like Discord, Gmail and Slack for you. Sign in once in your browser, then choose Add app under By app.
 ### Executor
 
 - **Executor CLI** `executorCli` (Settings UI row without a settings key; use `ghostex settings open`): Set up your tools once and every agent can use them, so switching between Claude, Codex and others keeps your tools. Install the CLI, sign in to executor.sh or a self-hosted Executor, pick This computer for a Local Executor without a sign-in, or sign out.

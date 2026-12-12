@@ -21,7 +21,7 @@ const LIST_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_INPUT_CANCELS: usize = 20;
 const APPROVAL_NOTE: &str = "Ghostex asks the user itself before a step that needs approval, so a call returns only once it finished or the user declined it.";
 const PROGRAM_NOTE: &str = "Ghostex runs a program only when it names each app where it uses it, as tools.<app>.<tool>(…) or tools[\"<app>\"]…, and follows the workspace's rules for each.";
-const NOT_READY: &str = "Executor isn't ready: sign the Executor CLI in, or pick This computer, on Settings > Connectors > Sources.";
+const NOT_READY: &str = "Executor isn't ready: sign the Executor CLI in, or pick This computer, on Settings > Connectors > Sign-ins.";
 
 /// Executor's MCP tools as agents get them, for the CLI version they were read from.
 static TOOLS: Mutex<Option<(String, Vec<Value>)>> = Mutex::new(None);
