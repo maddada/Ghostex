@@ -301,17 +301,22 @@ fn coordinator_playbook_note(
         .as_ref()
         .filter(|_| reminders)
         .and_then(|session| open_questions_note(state, &db, &key, session, text));
-    let unlinked_pages = (reminders && crate::coordinators::is_coordinator_v2(&db, &key))
-        .then(|| {
-            crate::coordinators::pending_unlinked_pages_note(
-                state,
-                &db,
-                &key,
-                session.as_ref(),
-                Some(text),
-            )
-        })
-        .flatten();
+    // CDXC:Coordinators 2026-12-12 DECISION (Q2 `full-quiet-coord`):
+    // Ghostex already inserts worker Live page cards straight into both Inbox and the coordinator
+    // chat and attaches `/visual/<id>` to the work item, so stop injecting the sticky
+    // `Unlinked Live pages` chat-echo nudge on v2 coordinators (eliminates bare link-only replies
+    // and 3-second double-posts; `status` and compaction summaries still carry active page URLs).
+    let unlinked_pages = if crate::coordinators::is_coordinator_v2(&db, &key) {
+        None
+    } else {
+        crate::coordinators::pending_unlinked_pages_note(
+            state,
+            &db,
+            &key,
+            session.as_ref(),
+            Some(text),
+        )
+    };
     let digest = {
         let lines = crate::coordinators::untold_coordinator_digest(&db, &key);
         crate::coordinators::format_coordinator_digest(&lines).map(|note| (lines, note))

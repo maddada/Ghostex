@@ -41,7 +41,8 @@ impl RecoverySignals {
     ) {
         let key = (project.to_string(), session.to_string());
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(notice) = notice.filter(|notice| retryable(notice)) else {
+        let Some(notice) = notice.filter(|notice| retryable(notice) || notice.sign_in_error())
+        else {
             state.observed.remove(&key);
             return;
         };
@@ -316,6 +317,9 @@ pub(crate) fn holds_queue(
     session: &Value,
     notice: &SessionChatTerminalNotice,
 ) -> bool {
+    if notice.sign_in_error() {
+        return true;
+    }
     retryable(notice)
         && recovery_retries(
             repository,

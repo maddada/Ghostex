@@ -752,9 +752,11 @@ impl CodexState {
             })
         });
         let auth_error = self.last_error.as_ref().and_then(|(code, msg)| {
-            code.as_deref()
+            (code
+                .as_deref()
                 .is_some_and(|c| c.eq_ignore_ascii_case("unauthorized"))
-                .then_some(msg.as_str())
+                || super::startup_error::looks_like_auth_error(msg))
+            .then_some(msg.as_str())
         });
         json!({
             "family": "codex",

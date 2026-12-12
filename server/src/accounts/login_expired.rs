@@ -27,10 +27,20 @@ use serde_json::{json, Value};
 pub(crate) const NOTICE: &str =
     "A session on this account reported that its login expired. Reconnect it to use it again.";
 
-/// Whether a Claude transcript record is the API refusing the session's login as expired or
-/// revoked ("Login expired · Please run /login", `authentication_failed`).
+/// Whether a Claude or Codex transcript record reports that the login expired or its refresh
+/// token failed (Claude's "Login expired · Please run /login", `authentication_failed`; Codex's
+/// `event_msg` `task_complete.error` / `error` / `stream_error` with `unauthorized` or
+/// `"Your access token could not be refreshed"`).
+///
+/// CDXC:AgentProviders 2026-12-12 DECISION (Q3 `hold-switch-replay`):
+/// User after a 66-minute Codex ACP blackout (17 consecutive 1-second refresh-token crashes):
+/// "issue was i didn't see anything happen it was just showing thinking.. please fix this show me
+/// someting or automatically try to self heal then show me some card explaiing what's going on
+/// please". Codex rollouts record timestamped `task_complete.error` auth failures directly, so
+/// Codex now uses the same automatic account mark, self-heal switch, and needs-attention card as
+/// Claude.
 pub(crate) fn transcript_record_login_expired(record: &Value) -> bool {
-    record["isApiErrorMessage"] == true
+    if record["isApiErrorMessage"] == true
         && (record["error"] == "authentication_failed"
             || record["message"]["content"]
                 .as_array()
@@ -41,9 +51,46 @@ pub(crate) fn transcript_record_login_expired(record: &Value) -> bool {
                             .is_some_and(|text| text.contains("Please run /login"))
                     })
                 }))
+    {
+        return true;
+    }
+    if record["type"] == "event_msg" {
+        let payload = &record["payload"];
+        let kind = payload["type"].as_str();
+        let (code, message) = match kind {
+            Some("task_complete") => (
+                payload["error"]["codex_error_info"]
+                    .as_str()
+                    .or_else(|| payload["error"]["codexErrorInfo"].as_str()),
+                payload["error"]["message"].as_str(),
+            ),
+            Some("error" | "stream_error") => (
+                payload["codex_error_info"]
+                    .as_str()
+                    .or_else(|| payload["codexErrorInfo"].as_str()),
+                payload["message"].as_str(),
+            ),
+            _ => (None, None),
+        };
+        if code.is_some_and(|c| c.eq_ignore_ascii_case("unauthorized")) {
+            return true;
+        }
+        if let Some(msg) = message {
+            let lower = msg.to_ascii_lowercase();
+            if lower.contains("access token could not be refreshed")
+                || lower.contains("token could not be refreshed")
+                || lower.contains("refresh_token_reused")
+                || (lower.contains("login expired") && lower.contains("/login"))
+            {
+                return true;
+            }
+        }
+    }
+    false
 }
 
-/// The newest login error and the newest real reply in a Claude transcript tail, in milliseconds.
+/// The newest login error and the newest real reply in a Claude or Codex transcript tail, in
+/// milliseconds.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct TranscriptLogin {
     expired_at: Option<i64>,
@@ -64,13 +111,23 @@ fn read_transcript(text: &str) -> TranscriptLogin {
         };
         if transcript_record_login_expired(&record) {
             found.expired_at = Some(timestamp);
-        } else if record["type"] == "assistant"
-            && record["isApiErrorMessage"] != true
-            && record["message"]["model"]
-                .as_str()
-                .is_some_and(|model| model != "<synthetic>")
-        {
-            found.replied_at = Some(timestamp);
+        } else {
+            let payload = &record["payload"];
+            let claude_reply = record["type"] == "assistant"
+                && record["isApiErrorMessage"] != true
+                && record["message"]["model"]
+                    .as_str()
+                    .is_some_and(|model| model != "<synthetic>");
+            let codex_reply = (record["type"] == "response_item"
+                && payload["type"] == "message"
+                && payload["role"] == "assistant")
+                || (record["type"] == "event_msg" && payload["type"] == "agent_message")
+                || (record["type"] == "event_msg"
+                    && payload["type"] == "item_completed"
+                    && payload["item"]["type"] == "AgentMessage");
+            if claude_reply || codex_reply {
+                found.replied_at = Some(timestamp);
+            }
         }
     }
     found
@@ -154,8 +211,23 @@ fn millis(value: Option<&str>) -> Option<i64> {
         .map(|time| time.timestamp_millis())
 }
 
-fn transcript_tail(session: &Value) -> Option<String> {
-    let agent = crate::session_chat::resolve_session_chat_transcript_agent(Some("claude"))?;
+fn provider_name(provider: Provider) -> &'static str {
+    match provider {
+        Provider::Claude => "Claude",
+        Provider::Codex => "Codex",
+    }
+}
+
+fn supports_login_expired(provider: Provider) -> bool {
+    matches!(provider, Provider::Claude | Provider::Codex)
+}
+
+fn transcript_tail(session: &Value, provider: Provider) -> Option<String> {
+    let agent_id = match provider {
+        Provider::Claude => "claude",
+        Provider::Codex => "codex",
+    };
+    let agent = crate::session_chat::resolve_session_chat_transcript_agent(Some(agent_id))?;
     let path = crate::session_chat::resolve_session_chat_transcript_path(
         agent,
         session
@@ -180,7 +252,7 @@ fn observe(
     let (Some(pid), Some(sid)) = (old["projectId"].as_str(), old["sessionId"].as_str()) else {
         return Ok(());
     };
-    if provider != Provider::Claude
+    if !supports_login_expired(provider)
         || super::launch::session_uses_own_login(provider, old)
         || old["lifecycleState"].as_str() != Some("running")
         || disabled::switch_in_progress(old)
@@ -202,7 +274,7 @@ fn observe(
     {
         return Ok(());
     }
-    let Some(text) = transcript_tail(old) else {
+    let Some(text) = transcript_tail(old, provider) else {
         return Ok(());
     };
     let since = millis(
@@ -270,7 +342,8 @@ fn mark(
         .map(|found| found.email.clone())
         .unwrap_or_default();
     let name = account.name.clone();
-    let provider_id = account.provider.id();
+    let provider = account.provider;
+    let provider_id = provider.id();
     store::write(db, &registry)?;
     state.accounts.invalidate();
     crate::telemetry::reliability_error("provider_auth_failed", Some(provider_id));
@@ -282,7 +355,7 @@ fn mark(
             "projectId": session["projectId"], "sessionId": session["sessionId"],
         }),
     );
-    announce(state, db, session, &label, &email);
+    announce(state, db, session, provider, &label, &email);
     Ok(true)
 }
 
@@ -291,6 +364,7 @@ fn announce(
     state: &AppState,
     db: &rusqlite::Connection,
     session: &Value,
+    provider: Provider,
     label: &str,
     email: &str,
 ) {
@@ -304,14 +378,15 @@ fn announce(
     } else {
         format!("{label} ({email})")
     };
+    let pname = provider_name(provider);
     let row = NewNotificationFeedRow {
         project_id: pid.to_string(),
         session_id: sid.to_string(),
         kind: NOTIFICATION_FEED_KIND_CUSTOM,
-        title: format!("Claude {label} needs to sign in again"),
+        title: format!("{pname} {label} is signed out"),
         subtitle: session["title"].as_str().unwrap_or_default().to_string(),
         body: format!(
-            "The login of Claude {who} expired. New sessions no longer start on it, and sessions that hit this move to another ready account. Reconnect it in Settings > Accounts, or run /login in a session on it."
+            "The login for {pname} {who} expired, so active chats switch to another ready account when one is available. Sign in again in Settings > Accounts to use it again."
         ),
         agent_name: notification_agent_icon(session),
         attention_event_id: None,
@@ -333,7 +408,7 @@ fn unanswered_error(
     if disabled::written_by_other_login(state, registry, session, &account.id) {
         return None;
     }
-    let found = read_transcript(&transcript_tail(session)?);
+    let found = read_transcript(&transcript_tail(session, account.provider)?);
     let since = millis(
         session
             .pointer("/runtimeSettings/accountSuppressedUsageNoticeAt")
@@ -361,12 +436,12 @@ pub(crate) fn mark_left_account(
     let Some(account) = registry
         .accounts
         .iter()
-        .find(|a| a.id == from && a.provider == Provider::Claude)
+        .find(|a| a.id == from && supports_login_expired(a.provider))
     else {
         return;
     };
     if account.login_expired_at.is_some()
-        || launch::session_uses_own_login(Provider::Claude, session)
+        || launch::session_uses_own_login(account.provider, session)
     {
         return;
     }
@@ -381,15 +456,16 @@ pub(crate) fn mark_left_account(
 fn replacement(
     registry: &Registry,
     snapshot: &Snapshot,
+    provider: Provider,
     session: &Value,
     current: &str,
     allowed_ids: Option<&[String]>,
 ) -> Option<String> {
-    let policy = launch::effective_policy(registry, Provider::Claude, session);
+    let policy = launch::effective_policy(registry, provider, session);
     if let Some(best) = super::recovery::ranked_in_pool(
         registry,
         snapshot,
-        Provider::Claude,
+        provider,
         Some(current),
         "",
         policy.priority,
@@ -403,7 +479,7 @@ fn replacement(
         .accounts
         .iter()
         .filter(|a| {
-            a.provider == Provider::Claude
+            a.provider == provider
                 && a.auto_switchable()
                 && a.id != current
                 && super::workspace_pool::in_pool(&a.id, allowed_ids)
@@ -419,10 +495,10 @@ fn replacement(
         .map(|a| a.id.clone())
 }
 
-/// Recovery-pass step for one running Claude session: when it shows the sign-in error card for an
-/// expired login on its account, the account is marked and the session moves to another ready
-/// account, which continues the task the way a usage-limit switch does. True when it owned the
-/// session this pass.
+/// Recovery-pass step for one running Claude or Codex session: when it shows the sign-in error
+/// card for an expired login on its account, the account is marked and the session moves to
+/// another ready account, which continues the task the way a usage-limit switch does. True when it
+/// owned the session this pass.
 pub(crate) fn recover(
     state: &AppState,
     db: &rusqlite::Connection,
@@ -436,7 +512,7 @@ pub(crate) fn recover(
     let (Some(pid), Some(sid)) = (old["projectId"].as_str(), old["sessionId"].as_str()) else {
         return Ok(false);
     };
-    if provider != Provider::Claude
+    if !supports_login_expired(provider)
         || launch::session_uses_own_login(provider, old)
         || old["lifecycleState"].as_str() != Some("running")
         || disabled::switch_in_progress(old)
@@ -489,11 +565,20 @@ pub(crate) fn recover(
     let Some(target) = replacement(
         &registry,
         snapshot,
+        provider,
         &session,
         &current,
         workspace_pool.as_deref(),
     ) else {
-        super::recovery::save(state, repo, &session, attention("This account's login expired, and no other Claude account set to Automatic is ready. Run /login, reconnect the account in Settings > Accounts, or switch this session to another account."))?;
+        let pname = provider_name(provider);
+        super::recovery::save(
+            state,
+            repo,
+            &session,
+            attention(&format!(
+                "{pname} is signed out, and no other automatic {pname} account is ready. Sign in again on the card or switch this chat to another account."
+            )),
+        )?;
         return Ok(true);
     };
     match endpoint::select(

@@ -199,6 +199,11 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         instructions: "d77248a4569889d1",
         changes: "- **One result per task in Inbox:** if an active Live page in **Pings** or **Finished** already covers an item, `item done` never posts a second unread **Finished** card for it (even with `--landed main`; any bundled side fix records quietly in **Recent** without repeating the page link). When no Live page covers the task, completed work (both landed code and non-code findings) posts unread in **Finished** by default, staying quiet in **Recent** only for post-answer wrap-ups or `--no-status`.\n- **No stale cards or fake digests:** answering, opening, or marking a Live page seen now auto-settles any linked Done card into **Recent**, already-answered or open-ping Live pages stay inside collapsed Details instead of on the primary footer button, the shared chat core deduplicates same-page rows across Pings and Finished, passive digests report exact Inbox placement (never pass routine `--wake`), and sticky **Unlinked Live pages** prompts prune opened, superseded, or answered pages.",
     },
+    CoordinatorRelease {
+        version: "2.28",
+        instructions: "35a495cbf3017448",
+        changes: "- **Zero decorative emojis & no legacy v1 global overrides on v2:** v2 coordinators no longer append legacy global `coordinatorPlaybooks.overrides` (use Control Panel, per-section overrides, and memory instead), and neither v2 coordinators nor their worker threads use decorative emojis anywhere in replies, reports, or headings.\n- **Quieter chat:** on internal worker notes, thread reports, or peer coordinator messages that need no user update, reply only `ok` (Ghostex hides it from chat). Ghostex no longer sends sticky `Unlinked Live pages` chat-echo nudges on v2 (Live page cards already insert automatically into Inbox and chat), and workers reserve `--wake` for genuine blockers or user decisions.",
+    },
 ];
 
 /// A `major.minor` coordinator version.

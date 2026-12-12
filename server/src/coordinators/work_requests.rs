@@ -1377,6 +1377,7 @@ pub fn transfer_items_with_exclusions(
     }
 
     let mut request_map: HashMap<i64, i64> = HashMap::new();
+    let mut unmatched_request_map: HashMap<String, i64> = HashMap::new();
     let mut attached_threads: HashSet<(String, String, String)> = HashSet::new();
     let mut transferred = Vec::new();
     let mut to_write: Vec<(WorkItem, WorkItem)> = Vec::with_capacity(selected.len());
@@ -1396,14 +1397,40 @@ pub fn transfer_items_with_exclusions(
             .filter(|&parent_new| parent_new != new_num);
 
         // Copy & remap linked user request ids (`R<old>` -> `R<new>`) so destination's own `R<n>`
-        // requests are never falsely marked as linked, and drop orphaned cross-wired links whose
-        // source request does not exist and shares zero topical tokens with the item.
+        // requests are never falsely marked as linked. On a double transfer (`A -> B -> C`), an
+        // item's stale `R<n>` number can collide with an unrelated `R<n>` row on `B`: verify that
+        // `source_req` actually matches `linked_req.text` before adopting it, drop unrelated
+        // cross-wired orphan links, and key unmatched request allocations by normalized text so
+        // distinct texts never overwrite each other.
+        //
+        // CDXC:Coordinators 2026-12-12 DECISION (Q4 `fix-r41-transfer-bug`):
+        // Moving W56 twice (G5a3u -> G6vgz -> G4xh5) matched G6vgz's unrelated R99 ("pinch to zoom
+        // on macOS") by raw number alone and copied it into G4xh5 as R41 while keeping G5a3u's old
+        // text on W56. Require text/token agreement with `source_req` before inheriting it.
         let item_tokens =
             super::later_hygiene::content_tokens(&format!("{} {}", dest.title, dest.now));
         let mut kept_requests = Vec::with_capacity(dest.requests.len());
         for mut linked_req in dest.requests {
             if let Some(old_r) = request_number_of(&linked_req.id) {
-                let source_req = source_requests.get(&old_r);
+                let raw_source_req = source_requests.get(&old_r);
+                let source_req = raw_source_req.filter(|src_row| {
+                    let linked_trimmed = linked_req.text.trim();
+                    if linked_trimmed.is_empty() {
+                        return true;
+                    }
+                    let src_trimmed = src_row.text.trim();
+                    if src_trimmed.eq_ignore_ascii_case(linked_trimmed) {
+                        return true;
+                    }
+                    let linked_prefix: String = linked_trimmed.chars().take(48).collect();
+                    let src_prefix: String = src_trimmed.chars().take(48).collect();
+                    if linked_prefix.eq_ignore_ascii_case(&src_prefix) {
+                        return true;
+                    }
+                    let linked_toks = super::later_hygiene::content_tokens(linked_trimmed);
+                    let src_toks = super::later_hygiene::content_tokens(src_trimmed);
+                    !linked_toks.is_empty() && linked_toks.intersection(&src_toks).next().is_some()
+                });
                 if source_req.is_none()
                     && !linked_req.text.trim().is_empty()
                     && !item_tokens.is_empty()
@@ -1415,15 +1442,37 @@ pub fn transfer_items_with_exclusions(
                         continue;
                     }
                 }
-                let new_r = *request_map.entry(old_r).or_insert_with(|| {
-                    let assigned = next_req_num;
-                    next_req_num += 1;
-                    let (text, created_at) = source_req
-                        .map(|r| (r.text.clone(), r.created_at.clone()))
-                        .unwrap_or_else(|| (linked_req.text.clone(), now.to_string()));
-                    new_requests.push((assigned, text, created_at));
-                    assigned
-                });
+                let new_r = if let Some(src_row) = source_req {
+                    *request_map.entry(old_r).or_insert_with(|| {
+                        let assigned = next_req_num;
+                        next_req_num += 1;
+                        new_requests.push((
+                            assigned,
+                            src_row.text.clone(),
+                            src_row.created_at.clone(),
+                        ));
+                        assigned
+                    })
+                } else {
+                    let norm_key = linked_req
+                        .text
+                        .trim()
+                        .to_ascii_lowercase()
+                        .chars()
+                        .take(120)
+                        .collect::<String>();
+                    let created_at = if linked_req.at.trim().is_empty() {
+                        now.to_string()
+                    } else {
+                        linked_req.at.clone()
+                    };
+                    *unmatched_request_map.entry(norm_key).or_insert_with(|| {
+                        let assigned = next_req_num;
+                        next_req_num += 1;
+                        new_requests.push((assigned, linked_req.text.clone(), created_at));
+                        assigned
+                    })
+                };
                 linked_req.id = format!("R{new_r}");
             }
             kept_requests.push(linked_req);
