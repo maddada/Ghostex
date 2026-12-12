@@ -192,11 +192,11 @@ pub(crate) struct RunWorkareaHeaderSlot {
 #[action(namespace = ghostex_gpui, no_json)]
 pub(crate) struct CustomizeWorkareaHeaderButtons;
 
-/// The Customize header buttons row's icon and label.
+/// The Customize row's icon and label.
 pub(crate) const HEADER_MORE_CUSTOMIZE_ICON: &str = "titlebar/adjustments-horizontal.svg";
-pub(crate) const HEADER_MORE_CUSTOMIZE_LABEL: &str = "Customize header buttons";
+pub(crate) const HEADER_MORE_CUSTOMIZE_LABEL: &str = "Customize";
 
-/// The Customize header buttons row, laid out as `header_more_row` lays out a control's row.
+/// The Customize row, laid out as `header_more_row` lays out a control's row.
 pub(crate) fn header_more_customize_row() -> impl IntoElement {
     let foreground = titlebar_popup_menu_foreground();
     h_flex()

@@ -26,7 +26,7 @@ hotkeys Every shortcut and its default binding
   panel toggles. The ⋯ menu holds the header's other controls, in groups split by a
   line (this chat's Share, Popout, and Work or Session Details once unpinned; the project's;
   Claude, Grok Bot and Voice Call; the panels), each row saying what it is doing now
-  (On, Live, In a call), and ends with **Customize header buttons**, which opens
+  (On, Live, In a call), and ends with **Customize**, which opens
   Settings > Extensions on Panels & menus, where Header buttons such as Git actions are
   turned on or off (Claude, Grok Bot Embed and Voice agent are under Built-in). Point at a row and click
   its pin to put that control back in the header. Right-click a control in the header
