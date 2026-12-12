@@ -5,6 +5,38 @@
 #[path = "../../app/element/count_badge.rs"]
 pub(crate) mod element;
 
+/// The Settings preview never opens from a live chat or hosts Codex Web.
+/// Its Accounts rows must not start a session or open a real sign-in page.
+pub(crate) mod claude_web {
+    pub(crate) enum WebPlace {
+        Codex,
+    }
+
+    impl WebPlace {
+        pub(crate) fn enabled(self) -> bool {
+            false
+        }
+    }
+}
+
+pub(crate) mod native_chat {
+    pub(crate) mod state {
+        pub(crate) struct NativeChatConfig {
+            pub(crate) machine_id: String,
+            pub(crate) session_id: String,
+        }
+
+        pub(crate) struct NativeChatView {
+            pub(crate) config: NativeChatConfig,
+            pub(crate) snapshot: std::sync::Arc<serde_json::Value>,
+        }
+
+        impl NativeChatView {
+            pub(crate) fn invoke(&mut self, _: serde_json::Value, _: &mut gpui::Context<Self>) {}
+        }
+    }
+}
+
 /// The chat host's computer icons (`app/gx_chat/session_directory.rs`): the preview has no
 /// computers, so every one wears the plain computer.
 pub(crate) mod gx_chat {
