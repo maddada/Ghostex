@@ -20,3 +20,6 @@ objc2-av-foundation = { version = "0.3", default-features = false, features = ["
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFCGTypes"] }
 objc2-core-media = { version = "0.3", default-features = false, features = ["std", "CMBase", "CMTime", "CMTimeRange", "CMSampleBuffer", "CMBlockBuffer", "CMFormatDescription", "objc2-core-video"] }
 objc2-core-video = { version = "0.3", default-features = false, features = ["std", "CVBase", "CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVReturn"] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant"] }
