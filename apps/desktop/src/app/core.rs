@@ -1089,6 +1089,17 @@ pub struct GhostexGpuiApp {
     pub(crate) browser_find_input_subscriptions: HashMap<BrowserTabId, gpui::Subscription>,
     pub(crate) pending_browser_find_focus: Option<BrowserTabId>,
     pub(crate) pending_browser_address_focus: Option<BrowserPaneId>,
+    pub(crate) last_render_sync_key: Option<crate::app::render::root::AppRenderSyncKey>,
+    pub(crate) last_render_was_dirty: bool,
+    pub(crate) browser_toolbar_hosts: std::cell::RefCell<
+        HashMap<
+            BrowserPaneId,
+            (
+                Entity<crate::app::render::browser_workspace_layout::BrowserToolbarHost>,
+                crate::app::render::browser_workspace_layout::BrowserToolbarKey,
+            ),
+        >,
+    >,
 }
 
 impl Drop for GhostexGpuiApp {

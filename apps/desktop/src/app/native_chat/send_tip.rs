@@ -134,6 +134,7 @@ impl NativeChatView {
                     },
                 )
                 .keep_phase()
+                .pause_after(0.8)
                 .into_any_element()
         };
         let build_solid_dot = move || {

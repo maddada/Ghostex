@@ -531,12 +531,7 @@ impl Render for GhostexGpuiApp {
             open.as_ref()
                 .filter(|_| !shows_terminal)
                 .and_then(|session| self.native_chats.get(session))
-                .and_then(|(_, view)| {
-                    view.read(cx)
-                        .runtime
-                        .as_ref()
-                        .map(|runtime| runtime.key().to_string())
-                }),
+                .and_then(|(_, view)| view.read(cx).runtime.as_ref().map(|runtime| runtime.key())),
         );
         let surface: Option<AnyElement> = open.as_ref().and_then(|session| {
             if shows_terminal {

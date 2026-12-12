@@ -16,12 +16,7 @@ impl GhostexGpuiApp {
             .focused_agents_or_companion_shell_session_id()
             .filter(|session| self.agents_chat_mode_sessions.contains(session))
             .and_then(|session| self.native_chat_views.get(&session))
-            .and_then(|view| {
-                view.read(cx)
-                    .runtime
-                    .as_ref()
-                    .map(|runtime| runtime.key().to_string())
-            });
+            .and_then(|view| view.read(cx).runtime.as_ref().map(|runtime| runtime.key()));
         crate::app::gx_chat::read_aloud_on_screen(key);
     }
 }

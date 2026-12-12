@@ -587,6 +587,9 @@ impl GhostexGpuiApp {
                 browser_find_input_subscriptions: HashMap::new(),
                 pending_browser_find_focus: None,
                 pending_browser_address_focus: None,
+                last_render_sync_key: None,
+                last_render_was_dirty: true,
+                browser_toolbar_hosts: std::cell::RefCell::new(HashMap::new()),
             };
             this.scroll_all_active_tab_strips();
 

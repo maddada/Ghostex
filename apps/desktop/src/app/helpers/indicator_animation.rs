@@ -63,11 +63,27 @@ pub(crate) fn take_animation_only_render(view: EntityId) -> bool {
 
 /// Schedules the next indicator frame for the view being rendered, `interval` after its last one.
 pub(crate) fn request_indicator_frame(interval: Duration, window: &mut Window, cx: &mut App) {
+    request_indicator_frame_mode(FrameSchedule::Grid(interval), window, cx);
+}
+
+/// Schedules the next indicator frame for the view being rendered at `now + delay`, used when an
+/// animation pauses on a still tail until the cycle wraps around.
+pub(crate) fn request_indicator_frame_after(delay: Duration, window: &mut Window, cx: &mut App) {
+    request_indicator_frame_mode(FrameSchedule::After(delay), window, cx);
+}
+
+#[derive(Clone, Copy)]
+enum FrameSchedule {
+    Grid(Duration),
+    After(Duration),
+}
+
+fn request_indicator_frame_mode(schedule: FrameSchedule, window: &mut Window, cx: &mut App) {
     let view = window.current_view();
     if ANIMATION_ONLY_VIEWS.with_borrow(|views| views.contains(&view)) {
-        request_animation_only_frame(view, interval, window, cx);
+        request_animation_only_frame(view, schedule, window, cx);
     } else {
-        request_timer_frame(view, interval, window, cx);
+        request_timer_frame(view, schedule, window, cx);
     }
 }
 
@@ -92,12 +108,18 @@ fn next_frame_due<K: Eq + Hash>(
 
 fn request_animation_only_frame(
     view: EntityId,
-    interval: Duration,
+    schedule: FrameSchedule,
     window: &mut Window,
     cx: &mut App,
 ) {
     let now = Instant::now();
-    let due = LAST_VIEW_FRAMES.with_borrow_mut(|last| next_frame_due(last, &view, interval, now));
+    let (due, immediate) = match schedule {
+        FrameSchedule::Grid(interval) => (
+            LAST_VIEW_FRAMES.with_borrow_mut(|last| next_frame_due(last, &view, interval, now)),
+            interval.is_zero(),
+        ),
+        FrameSchedule::After(delay) => (now + delay, delay.is_zero()),
+    };
     // One frame per view: a later request only replaces a pending one that is due later.
     let replaced = FRAME_TICKS_PENDING.with_borrow_mut(|pending| {
         if pending.get(&view).is_some_and(|at| *at <= due) {
@@ -109,7 +131,7 @@ fn request_animation_only_frame(
     if !replaced {
         return;
     }
-    if interval.is_zero() {
+    if immediate {
         draw_view_next_frame(view, due, window);
         return;
     }
@@ -154,12 +176,15 @@ fn draw_view_next_frame(view: EntityId, due: Instant, window: &mut Window) {
     });
 }
 
-fn request_timer_frame(view: EntityId, interval: Duration, window: &mut Window, cx: &mut App) {
+fn request_timer_frame(view: EntityId, schedule: FrameSchedule, window: &mut Window, cx: &mut App) {
     let handle = window.window_handle();
     let window_id = handle.window_id();
     let now = Instant::now();
-    let due =
-        LAST_WINDOW_FRAMES.with_borrow_mut(|last| next_frame_due(last, &window_id, interval, now));
+    let due = match schedule {
+        FrameSchedule::Grid(interval) => LAST_WINDOW_FRAMES
+            .with_borrow_mut(|last| next_frame_due(last, &window_id, interval, now)),
+        FrameSchedule::After(delay) => now + delay,
+    };
     // One frame per window for all its views: a later request joins it, and moves it sooner when
     // it asks for a sooner frame.
     let replaced = TIMER_FRAMES_PENDING.with_borrow_mut(|pending| {
@@ -209,6 +234,8 @@ pub(crate) struct ThrottledAnimation<E> {
     period: Duration,
     frame_interval: Duration,
     keep_phase: bool,
+    pause_after: Option<f32>,
+    last_progress: f32,
     element: Option<E>,
     animator: Box<dyn Fn(E, f32) -> E + 'static>,
 }
@@ -230,6 +257,8 @@ pub(crate) trait ThrottledAnimationExt: Sized {
             period,
             frame_interval: INDICATOR_FRAME_INTERVAL,
             keep_phase: false,
+            pause_after: None,
+            last_progress: 0.0,
             element: Some(self),
             animator: Box::new(animator),
         }
@@ -252,6 +281,14 @@ impl<E> ThrottledAnimation<E> {
     /// the chat and back (native_chat/indicator_overlay.rs), and each move is a new element.
     pub(crate) fn keep_phase(mut self) -> Self {
         self.keep_phase = true;
+        self
+    }
+
+    /// Progress threshold in `0.0..1.0` after which the animation holds a still frame until the
+    /// cycle wraps back to `0.0`, so `prepaint` schedules the next frame at wrap-around instead of
+    /// ticking through identical frames.
+    pub(crate) fn pause_after(mut self, threshold: f32) -> Self {
+        self.pause_after = Some(threshold);
         self
     }
 }
@@ -322,6 +359,7 @@ impl<E: IntoElement + 'static> Element for ThrottledAnimation<E> {
                 } else {
                     (state.start.elapsed().as_secs_f32() / self.period.as_secs_f32()).fract()
                 };
+                self.last_progress = progress;
                 let element = self
                     .element
                     .take()
@@ -351,6 +389,18 @@ impl<E: IntoElement + 'static> Element for ThrottledAnimation<E> {
     ) -> Self::PrepaintState {
         element.prepaint(window, cx);
         if !cx.reduce_motion() && bounds.intersects(&window.content_mask().bounds) {
+            if let Some(threshold) = self.pause_after
+                && self.last_progress >= threshold
+            {
+                let remaining = (1.0 - self.last_progress).max(0.0) * self.period.as_secs_f32();
+                // Add 2ms so timer jitter lands cleanly after wrap-around instead of re-entering
+                // the paused tail for one extra frame.
+                let wait = Duration::from_secs_f32(remaining) + Duration::from_millis(2);
+                if wait > self.frame_interval {
+                    request_indicator_frame_after(wait, window, cx);
+                    return;
+                }
+            }
             request_indicator_frame(self.frame_interval, window, cx);
         }
     }
