@@ -39,7 +39,8 @@ pub(crate) const UI_TEXT_SMALL: f32 = UI_TEXT_MIN;
 /// any other size; nothing goes under it.
 ///
 /// CDXC:DesignSystem 2026-12-12 DECISION:
-/// User: "font is super tiny please make it bigger! ... we should have minimum size for font in this app which is the font of text in the pills of the chat box pills bar. any smaller is too tiny man". No text in the desktop app or the GPUI web build is smaller than the chat box pills' 13px (times the area's zoom): tooltips, badges, the sidebar, Inbox, menus, Settings, the Board, chat metadata and every other surface.
+/// User: "font is super tiny please make it bigger! ... we should have minimum size for font in this app which is the font of text in the pills of the chat box pills bar. any smaller is too tiny man". No text in the desktop app or the GPUI web build is smaller than the chat box pills' 13px (times the area's zoom): tooltips, badges, the sidebar, Inbox, menus, Settings, the Board, chat metadata and every other surface. A badge grows to hold its number instead. `cargo xtask typecheck` fails on a literal text size under it (tooling/xtask/src/min_text_size.rs).
+/// SEE-ALSO: apps/mobile/app/src/theme/palette.ts (`GhostexUiScale.textMin`, the phone's floor, its chat box pills' size).
 pub(crate) const UI_TEXT_MIN: f32 = 13.0;
 /// How wide the focus ring is, outside the element's border.
 pub(crate) const UI_FOCUS_RING_WIDTH: f32 = 3.0;

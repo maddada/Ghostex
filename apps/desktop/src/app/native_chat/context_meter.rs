@@ -318,6 +318,7 @@ impl NativeChatView {
                         .w(px(18.0 * scale))
                         .flex_shrink_0()
                         .text_center()
+                        // text-floor: ornament (the ◆ between starred items is a mark, not text)
                         .text_size(px(7.0 * scale))
                         .text_color(appearance.muted.opacity(0.4))
                         .child("◆"),

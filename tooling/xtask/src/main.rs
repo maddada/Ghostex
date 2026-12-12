@@ -10,6 +10,7 @@ mod help;
 mod http;
 mod isolated;
 mod linux_desktop;
+mod min_text_size;
 mod mobile_chat_wasm;
 mod rebuild;
 mod remote_build;
