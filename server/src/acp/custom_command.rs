@@ -71,10 +71,10 @@ fn starts_other_program(family: &str, command: &str) -> bool {
     // Ghostex's own account wrapper (`cswap run <slot> --`) keeps the built-in start, which resolves it.
     super::spec::account_wrapper_width(family, &words) == 0
         && words.first().is_some_and(|program| {
-            let name = program
-                .rsplit(['/', '\\'])
-                .next()
-                .unwrap_or(program)
+            // The host's own separators: a `\` is part of a Unix file name.
+            let name = std::path::Path::new(program)
+                .file_name()
+                .map_or(program.as_str(), |name| name.to_str().unwrap_or(program))
                 .to_ascii_lowercase();
             name != family && name != format!("{family}.exe")
         })
@@ -219,6 +219,9 @@ mod tests {
 
     #[test]
     fn claude_runs_own_command_only_for_another_program() {
+        // On Unix a `\` is part of the file name, so this is a wrapper, not `claude`.
+        #[cfg(unix)]
+        assert!(runs_own_command("claude", "'/opt/wrappers/team\\claude'"));
         for command in [
             "claude-wrapper",
             "/opt/bin/claude-wrapper --model opus",

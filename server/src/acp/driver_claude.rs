@@ -1268,22 +1268,15 @@ fn spawn_and_init_claude(
         argv.push("--effort".to_string());
         argv.push(effort.to_string());
     }
-    // A custom agent's wrapper (acp/custom_command.rs) prints its own `--help`, so the flags
-    // Claude accepts are read from `claude` on PATH, the one a wrapper is expected to run.
-    let probe_prog = if parsed.profile.custom_agent.is_some() {
-        "claude"
-    } else {
-        prog.as_str()
-    };
     let v2_coordinator = crate::coordinators::launched_as_v2_coordinator();
     if (!v2_coordinator || parsed.profile.claude_chrome)
-        && super::claude_chrome::should_pass_chrome_flag(&parsed.profile, &acp_envs, probe_prog)
+        && super::claude_chrome::should_pass_chrome_flag(&parsed.profile, &acp_envs, &prog)
     {
         argv.push("--chrome".to_string());
     }
     let suggestions_on = crate::agents::claude_prompt_suggestions::enabled();
-    let prompt_suggestions = suggestions_on
-        && super::claude_chrome::claude_cli_supports_prompt_suggestions(Some(probe_prog));
+    let prompt_suggestions =
+        suggestions_on && super::claude_chrome::claude_cli_supports_prompt_suggestions(Some(&prog));
     if prompt_suggestions {
         // The value is required: a bare flag takes the next argument as its value.
         argv.push("--prompt-suggestions".to_string());
@@ -1295,14 +1288,14 @@ fn spawn_and_init_claude(
     // also trims the post-compaction floor via `--setting-sources user`, `--strict-mcp-config`,
     // and the slim `--tools` whitelist while preserving Ghostex connectors and `/compact` (Q1094).
     if v2_coordinator {
-        if super::claude_chrome::claude_cli_supports_setting_sources(Some(probe_prog)) {
+        if super::claude_chrome::claude_cli_supports_setting_sources(Some(&prog)) {
             argv.push("--setting-sources".to_string());
             argv.push("user".to_string());
         }
-        if super::claude_chrome::claude_cli_supports_strict_mcp_config(Some(probe_prog)) {
+        if super::claude_chrome::claude_cli_supports_strict_mcp_config(Some(&prog)) {
             argv.push("--strict-mcp-config".to_string());
         }
-        if super::claude_chrome::claude_cli_supports_tools(Some(probe_prog)) {
+        if super::claude_chrome::claude_cli_supports_tools(Some(&prog)) {
             argv.push("--tools".to_string());
             argv.push(crate::coordinators::CLAUDE_V2_COORDINATOR_TOOLS.to_string());
         }
