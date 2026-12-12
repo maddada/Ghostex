@@ -176,6 +176,7 @@ mod request_handling;
 mod sign_in_popup;
 mod site_permissions;
 mod site_requests;
+mod stuck_video;
 mod v8_bridges;
 mod workspace_browser;
 

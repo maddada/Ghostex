@@ -46,12 +46,19 @@ impl Drop for BrowserSystemPlayerRequest {
 /// CDXC:Browser 2026-12-11 DECISION:
 /// User picked on issue #1563: clicking an MP4 in the Browser opens it in the system's default video player instead of a player stuck at 0:00. Ghostex's CEF is the standard build without licensed codecs, so H.264 and AAC never play in it (WebM, VP9, AV1 and Opus do). Any page navigation to a file Files also hands to the system app (`.mp4`, `.mov`, `.m4v`, `.m4a`, `.aac` and the like) is cancelled and given to the app, on macOS, Windows and Linux; a `<video>` inside a page is not a navigation and stays as it is.
 /// SEE-ALSO: `DocsFileKind::SystemApp` in app/native_docs/state.rs (the same formats), app/browser_system_player.rs (the opening).
+/// CDXC:Browser 2026-12-12 WHY:
+/// Two marks in the link's fragment override the file name: `#gx-browser` (a Live page's thumbnail for a video behind a sign-in, server/src/visual_pages/videos/tile.rs) keeps the link out of the player so it opens in the reader's browser, where they are signed in, and `#gx-player` (a stuck video's tile on a website, stuck_video.rs) sends an address without a video file name to the player.
 pub(crate) fn system_player_media_url(url: &str) -> bool {
     let Ok(parsed) = url::Url::parse(url.trim()) else {
         return false;
     };
     if !matches!(parsed.scheme(), "http" | "https" | "file") {
         return false;
+    }
+    match parsed.fragment() {
+        Some("gx-browser") => return false,
+        Some("gx-player") => return true,
+        _ => {}
     }
     let name = parsed
         .path_segments()

@@ -258,6 +258,11 @@ wrap_load_handler! {
             let Some(frame) = frame else {
                 return;
             };
+            // Browser tabs only (they alone carry page metadata), every frame: a stuck video
+            // becomes a tile that opens the system player (stuck_video.rs).
+            if self.page_metadata_handler.is_some() && !self.app_initiated_close.get() {
+                stuck_video::watch_frame(frame);
+            }
             if frame.is_main() == 0 {
                 return;
             }
