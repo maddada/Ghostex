@@ -28,6 +28,26 @@ pub struct SettingsRead {
     pub problems: Vec<String>,
 }
 
+/// Written into the existing fresh-install marker by whichever process starts first.
+/// Sync needs to distinguish this install's starting value from a user edit on an older one.
+pub const SPACES_OPT_IN_INSTALL: &str = "fresh install, native defaults applied, Spaces off";
+
+impl SettingsRead {
+    /// Only the first launch can seed opt-in defaults. A repaired file or an interrupted
+    /// onboarding still belongs to an existing profile, even if there is no saved value.
+    pub fn is_first_setup(&self, state_dir: &Path, new_database: bool) -> bool {
+        new_database
+            && self.object.is_none()
+            && self.problems.is_empty()
+            && matches!(
+                state_dir
+                    .join("gpui-first-run-onboarding-state.json")
+                    .try_exists(),
+                Ok(false)
+            )
+    }
+}
+
 /// Reads the settings file, repairing it first when it exists but is not a JSON object.
 ///
 /// An error means the system refused the read, so the settings are unknown: the caller must not

@@ -375,7 +375,28 @@ impl Engine<'_> {
             if !self.category_ready(prefix)? {
                 continue;
             }
-            let (current, defaults) = self.category_values(prefix)?;
+            let (current, mut defaults) = self.category_values(prefix)?;
+            // CDXC:Spaces 2026-12-12 WHY: the catalog keeps true for older profiles. A new
+            // computer's initial false must not turn Spaces off on those computers when it
+            // joins sync. Once a baseline exists, changes in either direction are real edits.
+            if prefix == SIDEBAR_ORGANIZATION
+                && !self.store.value_baselines.contains_key(prefix)
+                && crate::native_mode_default::spaces_started_off(&self.state.paths)
+            {
+                let key = ghostex_gx_core::settings_sync::setting_sync_key(
+                    prefix,
+                    ghostex_settings_catalog::spaces::SWITCH_KEY,
+                );
+                if current.get(&key) == Some(&Value::Bool(false)) {
+                    defaults.insert(key);
+                } else if self
+                    .settings()
+                    .and_then(|s| s.get(ghostex_settings_catalog::spaces::SWITCH_KEY))
+                    == Some(&Value::Bool(true))
+                {
+                    defaults.remove(&key);
+                }
+            }
             // The Session Tags list an older app saved without the status entries went in with
             // them put back; the baseline still takes the list as saved here (sidebar_tags.rs).
             let repaired_key = (prefix == SIDEBAR_ORGANIZATION

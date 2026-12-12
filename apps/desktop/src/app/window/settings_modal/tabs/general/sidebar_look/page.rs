@@ -658,7 +658,7 @@ fn layout_rows(
         s,
         ghostex_settings_catalog::spaces::SWITCH_KEY,
         "Spaces",
-        "Group projects into Spaces and switch between them from a row of icons at the top of the sidebar, or by swiping. On by default; your saved Spaces are kept while it is off.",
+        "Group projects into Spaces and switch between them from a row of icons at the top of the sidebar, or by swiping. Spaces starts off on new installs. Turning it off keeps your saved Spaces.",
         false,
         cx,
     ) {

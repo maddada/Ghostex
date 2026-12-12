@@ -102,11 +102,19 @@ pub fn seed_fresh_install_native_mode_once() {
             if existing_install {
                 "existing install, session mode unchanged"
             } else {
+                let first_setup = read
+                    .is_first_setup(&paths.state_dir, matches!(db_path.try_exists(), Ok(false)));
                 let mut object = read.object.unwrap_or_default();
                 if !ghostex_settings_catalog::preferred_interface_is_chat(&object) {
                     "fresh install, preferred view terminal, session mode unchanged"
                 } else if ghostex_settings_catalog::apply_fresh_install_native_defaults(&mut object)
                 {
+                    if first_setup {
+                        object.insert(
+                            ghostex_settings_catalog::spaces::SWITCH_KEY.into(),
+                            Value::Bool(false),
+                        );
+                    }
                     let saved = serde_json::to_vec_pretty(&Value::Object(object))
                         .map_err(std::io::Error::other)
                         .and_then(|bytes| {
@@ -117,7 +125,11 @@ pub fn seed_fresh_install_native_mode_once() {
                             for problem in problems {
                                 log::error!("Settings file: {problem}");
                             }
-                            "fresh install, preferred view chat, native defaults applied"
+                            if first_setup {
+                                ghostex_paths::settings_file::SPACES_OPT_IN_INSTALL
+                            } else {
+                                "fresh install, preferred view chat, native defaults applied"
+                            }
                         }
                         Err(error) => {
                             eprintln!("Ghostex could not save fresh Native defaults: {error}");
