@@ -3313,10 +3313,11 @@ marks the page read and clears it from the dock without sending a message to the
 agent; typing a reply sends your reply and archives it, and the page's card then
 says Seen. Pages an agent showed before this came in don't wait. In that list,
 a page's row has **Seen** in its ⋯ menu (on the phone, swipe the row), which does
-the same without opening it, and **Clear Inbox** in the Inbox header's ⋯ marks
-every such page seen at once; either way the agent hears it with your next
-message and the page stays in the chat box's Resources pill. Clear Inbox shows a
-small toast at the bottom of the window with **Undo** for a few seconds; a row
+the same without opening it, and **Mark everything as read** in the Inbox
+header's ⋯ marks every such page seen at once; either way the agent hears it with
+your next message and the page stays in the chat box's Resources pill. Mark
+everything as read shows a small toast at the bottom of the window with **Undo**
+for 8 seconds; a row
 marked Seen moves to Recent, where **Mark as unread** brings it back. When
 an agent shows a newer version of the same file, the older cards say Replaced
 and stop counting in every chat that shows them: the newest card is the page.
@@ -5769,10 +5770,12 @@ version of the Projects features in Cursor and Claude Code.
   its page or question icon: an ask back from a snooze, a question its
   coordinator has waited on for over 24 hours, or an older coordinator's open
   ask moved to its successor. The asks sit under a **Pings** header: click it
-  (tap it on the phone) to fold them away. While they show, the header has
-  **Snooze all**, which offers the same times as a single Snooze (1 hour, 6
+  (tap it on the phone) to fold them away. The header's double-check button
+  (**Mark all as read** when you point at it; a long press shows the name on the
+  phone) is there while a ping is unread, folded or not. While the pings show,
+  the header's **⋯** has **Snooze all**, which offers the same times as a single Snooze (1 hour, 6
   hours, 24 hours, 1 week) and moves every ping that can be snoozed to Snoozed,
-  each coming back with its own Unsnooze, and **Mark all read**, which dims
+  each coming back with its own Unsnooze. **Mark all as read** dims
   every ping's title and clears the pink number and the sidebar's pink dot, as
   in email: nothing is answered or dismissed, the pings stay in the list, a
   ping that arrives later counts again, and the computer and the phone agree on
@@ -5798,8 +5801,8 @@ version of the Projects features in Cursor and Claude Code.
   **Suggestions** (the coordinator's ideas, which want an answer) and
   **Finished** (one row per finished piece of work, which opens its report page
   when it has one, plus other short statuses). Progress on work still running
-  shows on its row in **In progress**, never as a status. Each shows its three newest, then **N more**, and its **⋯**
-  has **Mark all read**, which marks that section's statuses seen. Click a
+  shows on its row in **In progress**, never as a status. Each shows its three newest, then **N more**, and its
+  header's double-check button, **Mark all as read**, marks that section's statuses seen. Click a
   section's header (tap it on the phone) to fold it away; it stays folded while
   the app runs. When a finished piece of work already has a report page, only
   the page shows: no separate Done card. Only landed code or builds (`--landed
@@ -5809,7 +5812,7 @@ version of the Projects features in Cursor and Claude Code.
   for an unseen background finding (and even `--status` stays quiet in Recent
   when you just answered that item's Live page or ask). Opening a status page counts as
   reading it, so it moves to Recent, as one marked Seen or read with Read, Catch
-  up or Mark all read does. Agents send a to-do style status with `ghostex
+  up or Mark all as read does. Agents send a to-do style status with `ghostex
   needs-you status "<outcome>" --detail "<markdown>"`. A coordinator's
   suggestion (bulb icon, `ghostex coordinator suggest`) opens with **Not now**,
   **Reply** and **Do it** instead of Seen: **Do it** tells the coordinator to go
@@ -5887,13 +5890,15 @@ version of the Projects features in Cursor and Claude Code.
   the pointer is over the row. A page that only waits to be seen has **Seen** in
   that menu and a to-do with only Done has **Not needed** (on the phone, swipe
   the row); a group of pages from one turn has **All seen**. The Inbox header's
-  ⋯ has **Clear Inbox**, which marks every page that only waits to be seen as
-  seen and every such to-do as not needed at once: questions stay, nothing is
-  deleted, and seen pages stay in the chat box's Resources pill. After Clear
-  Inbox or Mark all read, a small toast at the bottom of the window says what was
-  marked ("Marked 2 pages seen") with **Undo** for a few seconds, which brings
-  back exactly those rows and takes back what the agent would have been told; a
-  single row's Seen or Not needed shows no toast. Anything in **Recent** that was
+  ⋯ has **Mark everything as read**, which marks every page that only waits to
+  be seen as seen, every such to-do as not needed and every ping read at once:
+  questions stay, nothing is deleted, and seen pages stay in the chat box's
+  Resources pill. After Mark everything as read or a section's Mark all as read,
+  a small toast at the bottom of the window says what was marked ("Marked 3
+  pings read") with **Undo** for 8 seconds (it waits while the pointer is on
+  it), which brings back exactly those rows, unread again on every device, and
+  takes back what the agent would have been told; a single row's Seen or Not
+  needed shows no toast. Anything in **Recent** that was
   marked seen, read, done or not needed has **Mark as unread** in its ⋯ menu (or
   right-click it; a long press on the phone), which puts it back where it came
   from (Statuses, Pings or Blocked), unread again, on every device. A dismissed

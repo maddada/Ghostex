@@ -1952,21 +1952,33 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
         .map(|row| text(row, "statusId").to_string())
         .filter(|id| !id.is_empty())
         .collect();
+    // And every unread ping is marked read, as Pings' own Mark all as read does.
+    //
+    // CDXC:Coordinators 2026-12-12 DECISION:
+    // User (Q1367, "Rename Clear Inbox and include pings"): Clear Inbox becomes Mark everything as
+    // read, stays in the Inbox header's ⋯, and dims the pings too, with one toast and one Undo.
+    let clear_ping_keys = super::inbox_pings::unread_keys(&rows);
     let clear_inbox = if clear_page_ids.is_empty()
         && clear_todo_tags.is_empty()
         && clear_status_ids.is_empty()
+        && clear_ping_keys.is_empty()
     {
         Value::Null
     } else {
         json!({
-            "label": "Clear Inbox",
-            "hint": clear_inbox_hint(clear_page_ids.len() + clear_status_ids.len(), clear_todo_tags.len()),
-            "count": clear_page_ids.len() + clear_status_ids.len() + clear_todo_tags.len(),
+            "label": "Mark everything as read",
+            "hint": clear_inbox_hint(
+                clear_page_ids.len() + clear_status_ids.len(),
+                clear_todo_tags.len(),
+                clear_ping_keys.len(),
+            ),
+            "count": clear_page_ids.len() + clear_status_ids.len() + clear_todo_tags.len() + clear_ping_keys.len(),
             "command": {
                 "type": "markAllInboxRead",
                 "pageIds": clear_page_ids,
                 "todoTags": clear_todo_tags,
                 "statusIds": clear_status_ids,
+                "pingKeys": clear_ping_keys,
                 // A bulk press keeps its Undo toast (extras/actions.rs, Q4931).
                 "undo": true,
             },
@@ -2025,8 +2037,8 @@ pub fn dock_with(state: &ChatState, context: &ChatContext, turns: &[Turn]) -> Va
     })
 }
 
-/// The line under Clear Inbox: what it does to which rows, and that nothing is deleted.
-fn clear_inbox_hint(pages: usize, todos: usize) -> String {
+/// The line under Mark everything as read: what it does to which rows, and that nothing is deleted.
+fn clear_inbox_hint(pages: usize, todos: usize, pings: usize) -> String {
     let count = |n: usize, one: &str, many: &str| {
         if n == 1 {
             format!("1 {one}")
@@ -2034,14 +2046,19 @@ fn clear_inbox_hint(pages: usize, todos: usize) -> String {
             format!("{n} {many}")
         }
     };
-    let what = match (pages, todos) {
-        (0, todos) => format!("Marks {} not needed.", count(todos, "to-do", "to-dos")),
-        (pages, 0) => format!("Marks {} seen.", count(pages, "status", "statuses")),
-        (pages, todos) => format!(
-            "Marks {} seen and {} not needed.",
-            count(pages, "status", "statuses"),
-            count(todos, "to-do", "to-dos")
-        ),
+    let parts: Vec<String> = [
+        (pings > 0).then(|| format!("{} read", count(pings, "ping", "pings"))),
+        (pages > 0).then(|| format!("{} seen", count(pages, "status", "statuses"))),
+        (todos > 0).then(|| format!("{} not needed", count(todos, "to-do", "to-dos"))),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let what = match parts.as_slice() {
+        [] => String::new(),
+        [one] => format!("Marks {one}."),
+        [first, second] => format!("Marks {first} and {second}."),
+        [first, rest @ .., last] => format!("Marks {first}, {} and {last}.", rest.join(", ")),
     };
     let kept = if pages > 0 {
         " Questions stay. Nothing is deleted: seen pages stay in Resources."
@@ -3767,7 +3784,10 @@ pub struct DockInputs {
     page_question_counts: BTreeMap<String, (u64, u64)>,
     answered_page_ids: std::collections::BTreeSet<String>,
     command_runs: BTreeMap<String, Value>,
-    inbox_pings_read: std::collections::BTreeSet<String>,
+    inbox_pings_read: (
+        std::collections::BTreeSet<String>,
+        std::collections::BTreeSet<String>,
+    ),
     inbox_statuses_all: bool,
     inbox_statuses_section_all: std::collections::BTreeMap<String, bool>,
     being_built_reading: Option<String>,
@@ -3829,7 +3849,7 @@ impl DockInputs {
             page_question_counts: p.page_question_counts.clone(),
             answered_page_ids: p.answered_page_ids.clone(),
             command_runs: p.command_runs.clone(),
-            inbox_pings_read: p.inbox_pings.read.clone(),
+            inbox_pings_read: (p.inbox_pings.read.clone(), p.inbox_pings.unread.clone()),
             inbox_statuses_all: p.inbox_statuses.all,
             inbox_statuses_section_all: p.inbox_statuses.all_map(),
             being_built_reading: p.being_built.reading.clone(),
@@ -3949,7 +3969,8 @@ impl DockInputs {
             || *page_question_counts != p.page_question_counts
             || *answered_page_ids != p.answered_page_ids
             || *command_runs != p.command_runs
-            || *inbox_pings_read != p.inbox_pings.read
+            || inbox_pings_read.0 != p.inbox_pings.read
+            || inbox_pings_read.1 != p.inbox_pings.unread
             || *inbox_statuses_all != p.inbox_statuses.all
             || *inbox_statuses_section_all != p.inbox_statuses.all_map()
             || *being_built_reading != p.being_built.reading

@@ -604,8 +604,9 @@ async fn answer_session_chat_prompt(
     }
     // The Inbox's Mark all read on its Pings is the chat's own bookkeeping too: the pings keep their
     // rows but leave the count, nothing reaches the agent (session_chat_open_questions.rs
-    // `set_pings_read`).
-    if kind == "pingsRead" {
+    // `set_pings_read`). `pingsUnread` is its Undo.
+    if kind == "pingsRead" || kind == "pingsUnread" {
+        let unread = kind == "pingsUnread";
         let keys: Vec<String> = params
             .get("keys")
             .and_then(Value::as_array)
@@ -635,6 +636,7 @@ async fn answer_session_chat_prompt(
                 &project_id,
                 &session_id,
                 &keys,
+                unread,
             )
         })
         .await;
@@ -642,7 +644,7 @@ async fn answer_session_chat_prompt(
             Ok(Ok(())) => routed_json(
                 Some(endpoint_path),
                 StatusCode::OK,
-                rpc_success(request_id, json!({ "read": true })),
+                rpc_success(request_id, json!({ "read": !unread })),
             ),
             Ok(Err(error)) => domain_error_response(
                 endpoint_path,

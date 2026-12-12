@@ -1570,7 +1570,10 @@ pub struct BoardInputs {
     answered_page_ids: std::collections::BTreeSet<String>,
     board_focus: Option<(String, u64)>,
     board_focus_group: Option<String>,
-    inbox_pings_read: std::collections::BTreeSet<String>,
+    inbox_pings_read: (
+        std::collections::BTreeSet<String>,
+        std::collections::BTreeSet<String>,
+    ),
     command_runs: std::collections::BTreeMap<String, Value>,
     askers: Stamped<Vec<crate::transcript::open_questions::Asker>>,
     questions: crate::questions::forms::QuestionsInputs,
@@ -1636,7 +1639,7 @@ impl BoardInputs {
             answered_page_ids: p.answered_page_ids.clone(),
             board_focus: p.board_focus.clone(),
             board_focus_group: p.board_focus_group.clone(),
-            inbox_pings_read: p.inbox_pings.read.clone(),
+            inbox_pings_read: (p.inbox_pings.read.clone(), p.inbox_pings.unread.clone()),
             command_runs: p.command_runs.clone(),
             askers: state.transcript_view.askers.clone(),
             questions: crate::questions::forms::QuestionsInputs::of(&state.questions),
@@ -1722,7 +1725,8 @@ impl BoardInputs {
             || *answered_page_ids != p.answered_page_ids
             || *board_focus != p.board_focus
             || *board_focus_group != p.board_focus_group
-            || *inbox_pings_read != p.inbox_pings.read
+            || inbox_pings_read.0 != p.inbox_pings.read
+            || inbox_pings_read.1 != p.inbox_pings.unread
             || *command_runs != p.command_runs
         {
             return BoardMatch::Changed;

@@ -940,6 +940,9 @@ pub struct GhostexGpuiApp {
     /// (`app_toasts_draw_in_window`).
     pub(crate) app_toast_view: Option<gpui::Entity<GpuiAppToastWindow>>,
     pub(crate) app_toast_window_height: Pixels,
+    /// The toast under the pointer (`GpuiAppToastWindow::set_hovered_toast`): its auto-dismiss
+    /// waits while it stays there, so an Undo is never pulled away mid-reach.
+    pub(crate) hovered_app_toast_id: Option<String>,
     pub(crate) app_toast_anchor: Option<Point<Pixels>>,
     pub(crate) app_toasts: Vec<GpuiAppToast>,
     pub(crate) app_toast_epoch: u64,

@@ -47,13 +47,21 @@ impl GhostexGpuiApp {
             let _ = this.update(cx, |this, cx| {
                 // The epoch guard keeps an update-in-place (same toastId) from
                 // being dismissed by the superseded toast's timer.
-                if this
+                if !this
                     .app_toasts
                     .iter()
                     .any(|toast| toast.id == toast_id && toast.epoch == epoch)
                 {
-                    this.remove_gpui_app_toast(&toast_id, cx);
+                    return;
                 }
+                // A toast under the pointer waits (the Inbox's Undo toast, CDXC:Coordinators
+                // 2026-12-12 in gx-chat-core extras/inbox_pings.rs), then gets a little longer
+                // once the pointer leaves.
+                if this.hovered_app_toast_id.as_deref() == Some(toast_id.as_str()) {
+                    this.schedule_gpui_app_toast_auto_dismiss(toast_id.clone(), epoch, 1_500, cx);
+                    return;
+                }
+                this.remove_gpui_app_toast(&toast_id, cx);
             });
         })
         .detach();

@@ -1142,9 +1142,9 @@ pub(crate) fn page_starred_for_source(
         None => crate::visual_pages::page_source_path(root, page_id)?,
     };
     Some(
-        starred
-            .iter()
-            .any(|known| crate::visual_pages::page_source_path(root, known).as_deref() == Some(&file)),
+        starred.iter().any(|known| {
+            crate::visual_pages::page_source_path(root, known).as_deref() == Some(&file)
+        }),
     )
 }
 
@@ -1249,22 +1249,28 @@ fn read_ping_question_ids(session: &Value) -> Vec<String> {
 /// `answerSessionChatPrompt` with `kind: "pingsRead"`: the Inbox's Mark all read on its Pings.
 /// The pings stay listed but leave the count (the pink dot and the Inbox's pink number), as an
 /// opened page does; nothing reaches the agent (gx-chat-core extras/inbox_pings.rs, where the
-/// decision lives). Blocking.
+/// decision lives). With `unread`, `kind: "pingsUnread"`: the Undo of that Mark all read takes the
+/// keys off the list again, so they count and stand out once more. Blocking.
 pub(crate) fn set_pings_read(
     state: &AppState,
     project_id: &str,
     session_id: &str,
     keys: &[String],
+    unread: bool,
 ) -> anyhow::Result<()> {
     let db = open_gxserver_database(&state.paths)?;
     let mut read = read_read_ping_keys(&db, project_id, session_id);
-    let before = read.len();
-    for key in keys {
-        if !read.iter().any(|known| known == key) {
-            read.push(key.clone());
+    let before = read.clone();
+    if unread {
+        read.retain(|known| !keys.contains(known));
+    } else {
+        for key in keys {
+            if !read.iter().any(|known| known == key) {
+                read.push(key.clone());
+            }
         }
     }
-    if read.len() == before {
+    if read == before {
         return Ok(());
     }
     if read.len() > READ_PINGS_LIMIT {

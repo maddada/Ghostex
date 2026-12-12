@@ -513,6 +513,7 @@ impl GhostexGpuiApp {
                 app_toast_window: None,
                 app_toast_view: None,
                 app_toast_window_height: px(0.0),
+                hovered_app_toast_id: None,
                 app_toast_anchor: None,
                 app_toasts: Vec::new(),
                 app_toast_epoch: 0,

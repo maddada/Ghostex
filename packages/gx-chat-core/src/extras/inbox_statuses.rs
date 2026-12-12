@@ -810,8 +810,10 @@ fn kind_sections(state: &ChatState, statuses: &[Value]) -> Vec<Value> {
                         "command": { "type": "inboxStatuses", "op": if all { "fewer" } else { "all" }, "section": id },
                     })
                 },
+                // The header's double-check button (extras/inbox_pings.rs, CDXC:Coordinators
+                // 2026-12-12): a section only lists unread statuses, so it always has one.
                 "markAllRead": {
-                    "label": "Mark all read",
+                    "label": "Mark all as read",
                     "command": { "type": "markAllInboxRead", "pageIds": page_ids, "todoTags": [], "statusIds": status_ids, "undo": true },
                 },
             }))

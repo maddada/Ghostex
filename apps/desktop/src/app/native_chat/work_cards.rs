@@ -2022,7 +2022,8 @@ impl NativeChatView {
     }
 
     /// The Inbox header's ⋯: the round control the Work item pop-up and the page window wear
-    /// (page_controls.rs `control_button`), with Clear Inbox and the line under it saying what it
+    /// (page_controls.rs `control_button`), with Mark everything as read (Clear Inbox until
+    /// 2026-12-12, CDXC:Coordinators in gx-chat-core extras/work_cards.rs) and the line under it saying what it
     /// marks and that nothing is deleted (gx-chat-core `clear_inbox_hint`). It shows only while
     /// Clear Inbox does. Clear Inbox's Undo is the toast (`sync_inbox_undo_toast`).
     ///
@@ -2047,7 +2048,7 @@ impl NativeChatView {
                 "label": text(&clear, "label"),
                 "description": text(&clear, "hint"),
                 "wrap": true,
-                "iconPath": "titlebar/check.svg",
+                "iconPath": "titlebar/checks.svg",
                 "command": clear["command"],
             }));
         }
@@ -2062,7 +2063,7 @@ impl NativeChatView {
     }
 
     /// Raises the app's toast with Undo (window/toast.rs `GpuiAppToastAction::ChatUndo`) once for
-    /// each new press of Clear Inbox or the Statuses' Mark all read (gx-chat-core
+    /// each new press of Mark everything as read or a section's Mark all as read (gx-chat-core
     /// `workDock.undoToast`; one row's Seen or Not needed has none since 2026-12-08), for
     /// as long as the core keeps the undo. The host finds this view by its session and makes the
     /// toast's Undo run the core's command here, so it restores exactly what that press hid and

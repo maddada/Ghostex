@@ -790,6 +790,22 @@ impl GpuiAppToastWindow {
     }
 
     fn set_hovered_toast(&mut self, toast_id: &str, hovered: bool, cx: &mut gpui::Context<Self>) {
+        // The app's auto-dismiss reads this to hold a hovered toast (toast_and_status_dispatch.rs);
+        // the web build dismisses its toasts its own way.
+        #[cfg(not(ghostex_web))]
+        {
+            let app = self.app.clone();
+            let toast_id = toast_id.to_string();
+            cx.defer(move |cx| {
+                let _ = app.update(cx, |app, _| {
+                    if hovered {
+                        app.hovered_app_toast_id = Some(toast_id);
+                    } else if app.hovered_app_toast_id.as_deref() == Some(toast_id.as_str()) {
+                        app.hovered_app_toast_id = None;
+                    }
+                });
+            });
+        }
         if hovered {
             if self.hovered_toast_id.as_deref() != Some(toast_id) {
                 self.hovered_toast_id = Some(toast_id.to_string());

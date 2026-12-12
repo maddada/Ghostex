@@ -1,9 +1,10 @@
 //! The Inbox's Pings header (gx-chat-core `extras::inbox_pings`, the dock's `pings`): "Pings" over
 //! the asks at the top of the open Inbox, drawn as the Statuses header is. It folds the pings and,
-//! while they show, carries a ⋯ left of the chevron with Snooze all (the dock row's snooze lengths
-//! as a submenu, led by "Snooze all N for") and Mark all read. The GPUI web build compiles this file too.
+//! carries the double-check Mark all as read button (folded or not, while a ping is unread) and,
+//! while they show, a ⋯ left of the chevron with Snooze all (the dock row's snooze lengths as a
+//! submenu, led by "Snooze all N for"). The GPUI web build compiles this file too.
 //!
-//! CDXC:Coordinators 2026-12-07 SEE-ALSO: the user's decision lives in
+//! CDXC:Coordinators 2026-12-12 SEE-ALSO: the user's decisions live in
 //! packages/gx-chat-core/src/extras/inbox_pings.rs; the phone draws the same header
 //! (apps/mobile/app/src/chat/native/cards/InboxPings.tsx).
 
@@ -24,8 +25,8 @@ pub(super) const PINGS_MOTION: &str = "work-dock:pings";
 const PINGS_ICON: &str = "titlebar/circle-dot.svg";
 
 impl NativeChatView {
-    /// The Pings header: its label, then (unfolded) a ⋯ with Snooze all and Mark all read, and its
-    /// chevron. A click on the header folds or unfolds the pings; the ⋯ stops the click.
+    /// The Pings header: its label, Mark all as read, then (unfolded) a ⋯ with Snooze all, and its
+    /// chevron. A click on the header folds or unfolds the pings; the buttons stop the click.
     pub(super) fn work_dock_pings_header(
         &self,
         value: &Value,
@@ -39,7 +40,6 @@ impl NativeChatView {
         let label = text(value, "label").to_string();
         let snooze_all = value["snoozeAll"].clone();
         let mark_all = value["markAllRead"]["command"].clone();
-        let mark_all_label = text(&value["markAllRead"], "label").to_string();
         div()
             .id("work-dock-pings")
             .role(gpui::Role::Button)
@@ -84,11 +84,19 @@ impl NativeChatView {
                         ))
                     }),
             )
-            .when(open && (snooze_all.is_object() || mark_all.is_object()), |header| {
-                // The header's actions sit under a ⋯ left of the chevron (Snooze all as a
-                // submenu of the dock row's snooze lengths, then Mark all read).
+            .when(mark_all.is_object(), |header| {
+                header.child(dock_header_mark_read_button(
+                    "work-dock-pings-mark-read",
+                    mark_all,
+                    p,
+                    cx,
+                ))
+            })
+            .when(open && snooze_all.is_object(), |header| {
+                // Snooze all sits under a ⋯ left of the chevron, as a submenu of the dock row's
+                // snooze lengths.
                 let mut rows = Vec::new();
-                if snooze_all.is_object() {
+                {
                     let mut choices = vec![json!({
                         "label": text(&snooze_all, "heading"),
                         "heading": true,
@@ -106,13 +114,6 @@ impl NativeChatView {
                         "label": text(&snooze_all, "label"),
                         "iconPath": "modals/settings/moon.svg",
                         "children": choices,
-                    }));
-                }
-                if mark_all.is_object() {
-                    rows.push(json!({
-                        "label": mark_all_label,
-                        "iconPath": "titlebar/check.svg",
-                        "command": mark_all,
                     }));
                 }
                 header.child(dock_header_more_button(
@@ -139,6 +140,44 @@ impl NativeChatView {
             }))
             .into_any_element()
     }
+}
+
+/// A dock header's Mark all as read: a quiet double-check button like the ⋯ beside it, with the
+/// tooltip "Mark all as read", running `command` (`markAllInboxRead`, which keeps an Undo toast);
+/// it stops the header's own click.
+pub(super) fn dock_header_mark_read_button(
+    id: &'static str,
+    command: Value,
+    p: &ChatAppearance,
+    cx: &mut Context<NativeChatView>,
+) -> AnyElement {
+    const LABEL: &str = "Mark all as read";
+    let s = p.scale;
+    div()
+        .id(id)
+        .role(gpui::Role::Button)
+        .aria_label(LABEL)
+        .flex_shrink_0()
+        .w(px(22.0 * s))
+        .h(px(22.0 * s))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(6.0 * s))
+        .chat_cursor_pointer()
+        .hover(|style| style.bg(p.foreground.opacity(0.08)))
+        .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new(LABEL).build(window, cx))
+        .child(
+            svg()
+                .path("titlebar/checks.svg")
+                .size(px(14.0 * s))
+                .text_color(p.card_muted),
+        )
+        .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
+            cx.stop_propagation();
+            this.invoke(command.clone(), cx);
+        }))
+        .into_any_element()
 }
 
 /// A quiet ⋯ for a dock header (the Inbox title, the Pings and Statuses headers): no fill, a hover

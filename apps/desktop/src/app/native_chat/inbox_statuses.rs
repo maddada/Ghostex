@@ -42,6 +42,7 @@ struct StatusesKind {
     section: &'static str,
     element: &'static str,
     more: &'static str,
+    mark: &'static str,
     icon: &'static str,
 }
 
@@ -53,6 +54,7 @@ fn statuses_kind(id: &str) -> StatusesKind {
             section: "statuses:suggestions",
             element: "work-dock-statuses-suggestions",
             more: "work-dock-statuses-suggestions-more",
+            mark: "work-dock-statuses-suggestions-mark-read",
             icon: SUGGESTION_ICON,
         },
         "finished" => StatusesKind {
@@ -61,6 +63,7 @@ fn statuses_kind(id: &str) -> StatusesKind {
             section: "statuses:finished",
             element: "work-dock-statuses-finished",
             more: "work-dock-statuses-finished-more",
+            mark: "work-dock-statuses-finished-mark-read",
             icon: STATUS_ICON,
         },
         _ => StatusesKind {
@@ -69,6 +72,7 @@ fn statuses_kind(id: &str) -> StatusesKind {
             section: "statuses",
             element: "work-dock-statuses",
             more: "work-dock-statuses-more",
+            mark: "work-dock-statuses-mark-read",
             icon: STATUS_ICON,
         },
     }
@@ -125,7 +129,6 @@ impl NativeChatView {
         let open = self.effective_dock_section_open(kind.section, core_open);
         let (motion, turn) = self.dock_fold(kind.motion, open, cx);
         let mark_all = value["markAllRead"]["command"].clone();
-        let mark_all_label = text(&value["markAllRead"], "label");
         let header = div()
             .id(kind.element)
             .role(gpui::Role::Button)
@@ -172,18 +175,12 @@ impl NativeChatView {
                         s,
                     )),
             )
-            .when(open && mark_all.is_object(), |header| {
-                header.child(super::inbox_pings::dock_header_more_button(
-                    kind.more,
-                    "More status actions",
-                    vec![serde_json::json!({
-                        "label": mark_all_label,
-                        "iconPath": "titlebar/check.svg",
-                        "command": mark_all,
-                    })],
-                    200.0,
-                    p,
-                    cx,
+            // Mark all as read is the header's own double-check button, folded or not; the
+            // section has no other action, so no ⋯ (CDXC:Coordinators 2026-12-12 in
+            // gx-chat-core extras/inbox_pings.rs).
+            .when(mark_all.is_object(), |header| {
+                header.child(super::inbox_pings::dock_header_mark_read_button(
+                    kind.mark, mark_all, p, cx,
                 ))
             })
             .child(

@@ -273,7 +273,13 @@ pub fn handle_with_ids(
             let todo_tags = list("todoTags");
             // To-do style statuses (`S3`, extras/inbox_statuses.rs); an older renderer sends none.
             let status_ids = list("statusIds");
-            if page_ids.is_empty() && todo_tags.is_empty() && status_ids.is_empty() {
+            // Pings' Mark all as read and Mark everything as read (extras/inbox_pings.rs).
+            let ping_keys = list("pingKeys");
+            if page_ids.is_empty()
+                && todo_tags.is_empty()
+                && status_ids.is_empty()
+                && ping_keys.is_empty()
+            {
                 return Vec::new();
             }
             let refs: Vec<&str> = page_ids.iter().map(String::as_str).collect();
@@ -304,17 +310,31 @@ pub fn handle_with_ids(
                     seen_statuses.push(id.clone());
                 }
             }
-            if (pages.is_empty() && cleared_tags.is_empty() && seen_statuses.is_empty())
+            let (ping_effects, read_pings) = if ping_keys.is_empty() {
+                (Vec::new(), Vec::new())
+            } else {
+                crate::extras::inbox_pings::mark_keys_read(state, ping_keys, next_request_id())
+            };
+            effects.extend(ping_effects);
+            if (pages.is_empty()
+                && cleared_tags.is_empty()
+                && seen_statuses.is_empty()
+                && read_pings.is_empty())
                 || !flag(action, "undo")
             {
                 return effects;
             }
-            let label = undo_label(pages.len() + seen_statuses.len(), cleared_tags.len());
+            let label = undo_label(
+                pages.len() + seen_statuses.len(),
+                cleared_tags.len(),
+                read_pings.len(),
+            );
             state.extras.panels.last_mark_all_read = Some(crate::state::MarkAllReadUndo {
                 id: next_request_id(),
                 pages,
                 todo_tags: cleared_tags,
                 status_ids: seen_statuses,
+                ping_keys: read_pings,
                 label,
                 expires_at_ms: context.now_millis() + UNDO_TOAST_MS,
             });
@@ -369,6 +389,11 @@ pub fn handle_with_ids(
                 return Vec::new();
             };
             let mut effects = Vec::new();
+            effects.extend(crate::extras::inbox_pings::mark_keys_unread(
+                state,
+                &undo.ping_keys,
+                next_request_id(),
+            ));
             for (id, name) in &undo.pages {
                 effects.extend(crate::questions::later::restore(state, id, Some(name)));
             }
@@ -649,12 +674,12 @@ fn label(action: &UserAction, name: &str) -> Option<String> {
 
 /// How long a Seen, Not needed or Clear Inbox press can be undone: the renderers show its toast
 /// for the time that is left (work_cards.rs `undoToast`).
-pub(crate) const UNDO_TOAST_MS: i64 = 6_000;
+pub(crate) const UNDO_TOAST_MS: i64 = 8_000;
 
 /// What the Undo toast says for a press that cleared `pages` statuses (pages that ask nothing and
-/// to-do style statuses) and `todos` to-dos: "Marked 1 status seen", "Marked 2 to-dos not needed",
-/// "Marked 2 statuses seen and 1 to-do not needed".
-fn undo_label(pages: usize, todos: usize) -> String {
+/// to-do style statuses), `todos` to-dos and marked `pings` pings read: "Marked 1 status seen",
+/// "Marked 3 pings read", "Marked 2 statuses seen and 1 to-do not needed".
+fn undo_label(pages: usize, todos: usize, pings: usize) -> String {
     let count = |n: usize, one: &str, many: &str| {
         if n == 1 {
             format!("1 {one}")
@@ -664,9 +689,12 @@ fn undo_label(pages: usize, todos: usize) -> String {
     };
     let pages = (pages > 0).then(|| format!("{} seen", count(pages, "status", "statuses")));
     let todos = (todos > 0).then(|| format!("{} not needed", count(todos, "to-do", "to-dos")));
-    match (pages, todos) {
-        (Some(pages), Some(todos)) => format!("Marked {pages} and {todos}"),
-        (Some(one), None) | (None, Some(one)) => format!("Marked {one}"),
-        (None, None) => String::new(),
+    let pings = (pings > 0).then(|| format!("{} read", count(pings, "ping", "pings")));
+    let parts: Vec<String> = [pings, pages, todos].into_iter().flatten().collect();
+    match parts.as_slice() {
+        [] => String::new(),
+        [one] => format!("Marked {one}"),
+        [first, second] => format!("Marked {first} and {second}"),
+        [first, rest @ .., last] => format!("Marked {first}, {} and {last}", rest.join(", ")),
     }
 }

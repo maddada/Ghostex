@@ -257,6 +257,8 @@ pub struct MarkAllReadUndo {
     pub todo_tags: Vec<String>,
     /// To-do style statuses (`S3`) marked seen (extras/inbox_statuses.rs).
     pub status_ids: Vec<String>,
+    /// Pings marked read (extras/inbox_pings.rs), made unread again by Undo.
+    pub ping_keys: Vec<String>,
     /// What the toast says ("Marked 2 pages seen").
     pub label: String,
     pub expires_at_ms: i64,

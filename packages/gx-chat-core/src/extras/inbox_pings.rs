@@ -7,7 +7,7 @@
 //! waits on, a sign-in or other wait of a thread, a line of work's Done, a blocked line of work)
 //! stays where it is.
 //!
-//! Mark all read marks every ping read: it stays in Pings with its answers and reminders, loses
+//! Mark all as read (the double-check button on the header) marks every ping read: it stays in Pings with its answers and reminders, loses
 //! its unread look (the bright title) and leaves the count, so the Inbox's pink number
 //! (`pingCount`, and the Board pill's on a coordinator) and the sidebar's pink dot
 //! (gxserver's `pendingQuestionCount`) go to zero; a ping that arrives later counts and stands
@@ -16,7 +16,20 @@
 //! server/src/session_chat_open_questions.rs `set_pings_read`, which also counts the dot again)
 //! and sends them in the chat's frames (`readPingKeys`), so the computer, the web build and the
 //! phone agree; against an older gxserver the mark holds on this client for as long as the app
-//! runs, and that gxserver's dot keeps counting.
+//! runs, and that gxserver's dot keeps counting. It keeps an Undo toast like the statuses' Mark all
+//! as read (extras/actions.rs `MarkAllInboxRead` with `pingKeys`): Undo takes the keys off this
+//! client's marks at once, hides gxserver's copy of them here (`unread`) and sends `pingsUnread`.
+//!
+//! CDXC:Coordinators 2026-12-12 DECISION:
+//! User (Mark all as read in the Inbox page, Q1364 to Q1367): "we need to always have a button to
+//! mark all as read for each of the sections, with an undo button, on the phone and on the PC";
+//! "I want to be able to mark all as read without having to click the three dots". A double-check
+//! icon button with the tooltip "Mark all as read" sits left of the ⋯ on Pings, Suggestions and
+//! Finished while something there is unread, folded or not; Mark all read leaves the ⋯. Every bulk
+//! mark keeps an 8 second Undo toast, Pings included: "make sure we have undo for all of these
+//! please and make sure doing undo is fast". Supersedes, for Mark all read only, the 2026-12-10
+//! rule that put it under the ⋯ and the 2026-12-07 rule that showed it only while Pings is open;
+//! Snooze all stays in the ⋯.
 //!
 //! CDXC:Coordinators 2026-12-07 DECISION:
 //! User (Q779, "Clear the count"): Mark all read in the Pings header also clears the pink ping
@@ -30,6 +43,7 @@
 //! Their note: "there's no mark all read for pings but lets add it, show it when it's expanded only
 //! same with snooze all". Both buttons show only while Pings is unfolded. The header has no count
 //! of its own: the Inbox bar already says how many pings there are (show each thing once).
+//! Where Mark all read sits and when it shows is superseded by the 2026-12-12 decision below.
 //! SEE-ALSO: apps/desktop/src/app/native_chat/inbox_pings.rs (desktop and web),
 //! apps/mobile/app/src/chat/native/cards/InboxPings.tsx (the phone).
 
@@ -47,6 +61,8 @@ use crate::state::{ChatContext, ChatState};
 pub struct PingsState {
     pub folded: bool,
     pub read: BTreeSet<String>,
+    /// Pings an Undo made unread again here before gxserver's frame drops them from its list.
+    pub unread: BTreeSet<String>,
     pub read_requests: BTreeSet<u64>,
 }
 
@@ -54,14 +70,31 @@ fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or_default()
 }
 
-/// The pings marked read: gxserver's list with this client's marks on top.
+/// The pings marked read: gxserver's list with this client's marks on top, less the ones an Undo
+/// made unread again.
 pub(crate) fn read_keys(state: &ChatState) -> BTreeSet<String> {
+    let panel = &state.extras.panels.inbox_pings;
     state
         .session
         .read_ping_keys
         .iter()
-        .chain(state.extras.panels.inbox_pings.read.iter())
+        .chain(panel.read.iter())
+        .filter(|key| !panel.unread.contains(*key))
         .cloned()
+        .collect()
+}
+
+/// Every unread ping's key, the copies grouped under them included: what Mark all as read and
+/// Mark everything as read mark (`mark_read` already applied to `rows`).
+pub(crate) fn unread_keys(rows: &[Value]) -> Vec<String> {
+    let unread_rows: Vec<Value> = rows
+        .iter()
+        .filter(|row| row["unread"] == true)
+        .cloned()
+        .collect();
+    with_duplicates(&unread_rows)
+        .map(|row| text(row, "key").to_string())
+        .filter(|key| !key.is_empty())
         .collect()
 }
 
@@ -98,7 +131,8 @@ pub fn unread_count(state: &ChatState, rows: &[Value]) -> usize {
 
 /// The Pings header: `{label, folded, toggle, snoozeAll, markAllRead}`, `null` with no ping.
 /// `snoozeAll` is `{label, heading, choices: [{label, command}]}`, `null` when no ping can be
-/// snoozed; `markAllRead` is `{label, command}`, `null` when every ping is already read.
+/// snoozed; `markAllRead` is `{label, command}`, `null` when every ping is already read, drawn as
+/// the header's double-check button whether the section is folded or not.
 pub fn section(state: &ChatState, rows: &[Value]) -> Value {
     if rows.is_empty() {
         return Value::Null;
@@ -126,22 +160,13 @@ pub fn section(state: &ChatState, rows: &[Value]) -> Value {
             ),
         })
     };
-    // The unread pings (`mark_read` already applied) and the copies grouped under them.
-    let unread_rows: Vec<Value> = rows
-        .iter()
-        .filter(|row| row["unread"] == true)
-        .cloned()
-        .collect();
-    let unread: Vec<&str> = with_duplicates(&unread_rows)
-        .map(|row| text(row, "key"))
-        .filter(|key| !key.is_empty())
-        .collect();
+    let unread = unread_keys(rows);
     let mark_all_read = if unread.is_empty() {
         Value::Null
     } else {
         json!({
-            "label": "Mark all read",
-            "command": { "type": "inboxPings", "op": "read", "keys": unread },
+            "label": "Mark all as read",
+            "command": { "type": "markAllInboxRead", "pingKeys": unread, "undo": true },
         })
     };
     json!({
@@ -184,7 +209,7 @@ pub fn handle(
                 .filter(|key| !key.is_empty())
                 .map(str::to_string)
                 .collect();
-            mark_keys_read(state, keys, next_request_id())
+            mark_keys_read(state, keys, next_request_id()).0
         }
         "snooze" => {
             let hours = params.get("hours").and_then(Value::as_u64).unwrap_or(1);
@@ -194,30 +219,70 @@ pub fn handle(
     }
 }
 
-/// Marks `keys` read here at once and tells gxserver, which keeps them for every client.
-fn mark_keys_read(state: &mut ChatState, keys: Vec<String>, request_id: u64) -> Vec<Effect> {
-    let known: BTreeSet<String> = state.session.read_ping_keys.iter().cloned().collect();
-    let fresh: Vec<String> = keys
+/// Marks `keys` read here at once and tells gxserver, which keeps them for every client. Returns
+/// the call and the keys that were not read before, which an Undo makes unread again.
+pub(crate) fn mark_keys_read(
+    state: &mut ChatState,
+    keys: Vec<String>,
+    request_id: u64,
+) -> (Vec<Effect>, Vec<String>) {
+    let known = read_keys(state);
+    let mut fresh: Vec<String> = keys
         .into_iter()
         .filter(|key| !known.contains(key))
         .collect();
+    fresh.dedup();
     if fresh.is_empty() {
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     }
     let panel = &mut state.extras.panels.inbox_pings;
+    for key in &fresh {
+        panel.unread.remove(key);
+    }
     panel.read.extend(fresh.iter().cloned());
-    panel.read_requests.insert(request_id);
+    (
+        vec![send_pings(state, "pingsRead", &fresh, request_id)],
+        fresh,
+    )
+}
+
+/// The Undo of a Mark all as read on pings: `keys` are unread again here at once (gxserver's copy
+/// is hidden until its frame drops them) and gxserver takes them off its list (`pingsUnread`; an
+/// older gxserver refuses it quietly and the undo holds on this client while the app runs).
+pub(crate) fn mark_keys_unread(
+    state: &mut ChatState,
+    keys: &[String],
+    request_id: u64,
+) -> Option<Effect> {
+    if keys.is_empty() {
+        return None;
+    }
+    let panel = &mut state.extras.panels.inbox_pings;
+    for key in keys {
+        panel.read.remove(key);
+        panel.unread.insert(key.clone());
+    }
+    Some(send_pings(state, "pingsUnread", keys, request_id))
+}
+
+fn send_pings(state: &mut ChatState, kind: &str, keys: &[String], request_id: u64) -> Effect {
+    state
+        .extras
+        .panels
+        .inbox_pings
+        .read_requests
+        .insert(request_id);
     state.core.request_publish();
-    vec![Effect::SendRpc {
+    Effect::SendRpc {
         request_id,
         method: crate::wire::ChatRpcMethod::AnswerSessionChatPrompt,
         params: Box::new(json!({
-            "kind": "pingsRead",
-            "keys": fresh,
+            "kind": kind,
+            "keys": keys,
             "projectId": state.identity.project_id,
             "sessionId": state.identity.session_id,
         })),
-    }]
+    }
 }
 
 /// Runs every ping's own Snooze for `hours`: the same call a single Snooze sends (a work ask or
@@ -264,7 +329,7 @@ fn snooze_all(
     effects
 }
 
-/// The answer to a `pingsRead` call. Silent either way: a refusal (an older gxserver does not know
+/// The answer to a `pingsRead` or `pingsUnread` call. Silent either way: a refusal (an older gxserver does not know
 /// the kind) keeps the mark on this client for as long as the app runs. `None` when `request_id`
 /// is not one of these.
 pub fn settle(
