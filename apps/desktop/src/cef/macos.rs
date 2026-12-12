@@ -29,6 +29,7 @@ unsafe extern "C" {
     fn GhostexGpuiSidebarRevealDispose(sidebar: *mut c_void);
     fn GhostexGpuiCEFPrepareApplication();
     fn GhostexGpuiCEFSystemUsesDarkPageAppearance() -> bool;
+    fn GhostexGpuiMainMenuTakesCurrentFunctionKey() -> bool;
     fn GhostexGpuiCEFInstallApplicationHooks();
     fn GhostexGpuiCEFStartMessageLoop();
     fn GhostexGpuiCEFCancelMessageLoopStart();
@@ -159,6 +160,12 @@ pub(super) fn prepare_application() {
 
 pub(super) fn system_uses_dark_page_appearance() -> bool {
     unsafe { GhostexGpuiCEFSystemUsesDarkPageAppearance() }
+}
+
+/// Offers the key down AppKit is handling, when Fn is held, to the main menu (Start Dictation is
+/// Fn+D); true when a menu item took it. See GpuiCefAppKitHooks.m for why.
+pub(crate) fn main_menu_takes_current_function_key() -> bool {
+    unsafe { GhostexGpuiMainMenuTakesCurrentFunctionKey() }
 }
 
 /// LaunchServices already activates the running app on a second launch.

@@ -125,11 +125,33 @@ pub(crate) fn install(cx: &mut App) {
         let Some(frame) = focused_page_frame(window, cx) else {
             return;
         };
+        if main_menu_takes_function_chord(&event.keystroke) {
+            cx.stop_propagation();
+            return;
+        }
         if forward_key_down(&frame, &event.keystroke, window) {
             cx.stop_propagation();
         }
     })
     .detach();
+}
+
+/// macOS: a Fn chord (Fn+D starts dictation, Fn+E opens Emoji & Symbols) goes to the main menu
+/// before the page, as in any Mac app (CDXC:Hotkeys 2026-12-12 in GpuiCefAppKitHooks.m). GPUI sets
+/// `function` only for Fn with a letter or symbol, not for the arrows and F keys macOS also flags.
+#[cfg(target_os = "macos")]
+fn main_menu_takes_function_chord(keystroke: &Keystroke) -> bool {
+    let modifiers = &keystroke.modifiers;
+    modifiers.function
+        && !modifiers.control
+        && !modifiers.alt
+        && !modifiers.platform
+        && cef::main_menu_takes_current_function_key()
+}
+
+#[cfg(not(target_os = "macos"))]
+fn main_menu_takes_function_chord(_keystroke: &Keystroke) -> bool {
+    false
 }
 
 /// Sends a key down to the page. Returns whether the page took it in hand (it always does while

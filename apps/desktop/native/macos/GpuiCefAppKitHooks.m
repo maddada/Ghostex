@@ -2350,3 +2350,22 @@ void GhostexGpuiCEFFocusGpuiRootView(void *nativeView) {
   GhostexGpuiCEFClearActiveNativeView();
   [view.window makeFirstResponder:view];
 }
+
+/*
+ CDXC:Hotkeys 2026-12-12 WHY:
+ User, on a windowless Live page: "when i do fn + d i see 'keys seen: d', and
+ if i do just d then dictation start"; Fn+D must start dictation and a plain D
+ must type. The page's key interceptor (app/element/page_keys.rs) takes every
+ key before AppKit's menu pass, so a Fn+letter chord is offered to the main
+ menu first, with the real event that still carries the Fn flag: Edit > Start
+ Dictation (Fn+D) and Emoji & Symbols (Fn+E) run as in any Mac app, and a Fn
+ chord no menu item has goes on to the page.
+ */
+bool GhostexGpuiMainMenuTakesCurrentFunctionKey(void) {
+  NSEvent *event = NSApp.currentEvent;
+  if (event.type != NSEventTypeKeyDown ||
+      (event.modifierFlags & NSEventModifierFlagFunction) == 0) {
+    return false;
+  }
+  return [NSApp.mainMenu performKeyEquivalent:event];
+}

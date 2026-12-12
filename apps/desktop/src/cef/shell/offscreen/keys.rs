@@ -72,6 +72,39 @@ fn named_key(key: &str) -> Option<(i32, i32, Option<u16>)> {
     })
 }
 
+/// macOS: the character AppKit gives a named key that types nothing (`NSDeleteCharacter`, the
+/// `NS*FunctionKey` private-use codes), put on its key down and key up.
+///
+/// CDXC:Hotkeys 2026-12-12 WHY: User, on a windowless Live page: "when i do backspace or left or
+/// right arrows it's doing it twice not once". CEF's macOS key translation reads a key event with
+/// no character as a modifier key (an `NSEventTypeFlagsChanged`), and Chromium reads that event for
+/// a key that is not a modifier as a key press, so the key up of Backspace or an arrow arrived as a
+/// second key down: two characters deleted, the caret moved twice. With its AppKit character the
+/// key up stays a key up.
+fn mac_named_key_character(key: &str) -> Option<u16> {
+    Some(match key {
+        "backspace" => 0x7F,
+        "tab" => 0x09,
+        "escape" => 0x1B,
+        "up" => 0xF700,
+        "down" => 0xF701,
+        "left" => 0xF702,
+        "right" => 0xF703,
+        "delete" => 0xF728,
+        "home" => 0xF729,
+        "end" => 0xF72B,
+        "pageup" => 0xF72C,
+        "pagedown" => 0xF72D,
+        _ => {
+            let number: u16 = key.strip_prefix('f')?.parse().ok()?;
+            if !(1..=12).contains(&number) {
+                return None;
+            }
+            0xF704 + number - 1
+        }
+    })
+}
+
 /// The US-layout VKEY of a character, or 0 (`VKEY_UNKNOWN`), so a code point never collides with a
 /// navigation key (`(` is 0x28, `VK_DOWN`).
 fn ascii_vk(ch: char) -> i32 {
@@ -271,6 +304,11 @@ pub fn offscreen_key_events(keystroke: &gpui::Keystroke, down: bool) -> Vec<Offs
     let first = text
         .as_ref()
         .and_then(|units| units.first().copied())
+        .or_else(|| {
+            cfg!(target_os = "macos")
+                .then(|| mac_named_key_character(key))
+                .flatten()
+        })
         .unwrap_or(0);
     let unmodified = key
         .chars()
@@ -283,6 +321,13 @@ pub fn offscreen_key_events(keystroke: &gpui::Keystroke, down: bool) -> Vec<Offs
                 .copied()
         })
         .unwrap_or(first);
+    // macOS: a chord that types nothing (Command or Control held) carries its key's character too,
+    // as AppKit's own event does, so its key up stays a key up (see `mac_named_key_character`).
+    let first = if first == 0 && cfg!(target_os = "macos") {
+        unmodified
+    } else {
+        first
+    };
     let event = |kind, windows_key_code, character, unmodified_character| OffscreenKey {
         kind,
         windows_key_code,
@@ -307,4 +352,29 @@ pub fn offscreen_key_events(keystroke: &gpui::Keystroke, down: bool) -> Vec<Offs
         }));
     }
     events
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+
+    fn events(key: &'static str, down: bool) -> Vec<OffscreenKey> {
+        let keystroke = gpui::Keystroke::parse(key).expect("valid keystroke");
+        offscreen_key_events(&keystroke, down)
+    }
+
+    // A key event with no character reads as a modifier key in CEF on macOS, and its key up then
+    // lands in the page as a second key down (Backspace deleted two characters).
+    #[test]
+    fn every_mac_key_event_carries_a_character() {
+        for key in ["backspace", "left", "right", "up", "down", "delete", "cmd-a", "ctrl-e"] {
+            for down in [true, false] {
+                for event in events(key, down) {
+                    assert_ne!(event.character, 0, "{key} down={down}");
+                }
+            }
+        }
+        assert_eq!(events("backspace", false)[0].character, 0x7F);
+        assert_eq!(events("left", true)[0].character, 0xF702);
+    }
 }

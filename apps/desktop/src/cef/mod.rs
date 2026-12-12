@@ -50,6 +50,8 @@ pub use shell::*;
 
 #[cfg(target_os = "linux")]
 pub(crate) use platform::x11_input_focus_belongs_to_ghostex;
+#[cfg(target_os = "macos")]
+pub(crate) use platform::main_menu_takes_current_function_key;
 
 #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
 mod unsupported;
