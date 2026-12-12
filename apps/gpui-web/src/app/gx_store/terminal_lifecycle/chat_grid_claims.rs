@@ -89,8 +89,10 @@ impl GhostexGpuiApp {
             .clone();
         for call in calls {
             let holder_id = holder_id.clone();
-            cx.spawn(async move |_, _| send_chat_grid_call(None, holder_id, call).await)
-                .detach();
+            cx.spawn(async move |_, _| {
+                let _ = send_chat_grid_call(None, holder_id, call).await;
+            })
+            .detach();
         }
     }
 }

@@ -90,6 +90,31 @@ impl ShownSessionsReport {
             })
             .collect()
     }
+
+    /// Drops the remembered set for `machine` so the next `changes()` call re-sends every active
+    /// session for it (e.g. after a local daemon disconnect or restart).
+    #[allow(dead_code)]
+    pub(crate) fn forget_machine(&mut self, machine: &Option<String>) {
+        self.reported.remove(machine);
+    }
+
+    /// Drops specific sessions from `machine`'s remembered set so the next retry re-sends them.
+    #[allow(dead_code)]
+    pub(crate) fn forget_sessions(
+        &mut self,
+        machine: &Option<String>,
+        sessions: &[(String, String)],
+    ) {
+        let Some(existing) = self.reported.get_mut(machine) else {
+            return;
+        };
+        for session in sessions {
+            existing.remove(session);
+        }
+        if existing.is_empty() {
+            self.reported.remove(machine);
+        }
+    }
 }
 
 /// Sends one call. A daemon that is not reachable just misses a renewal; the next one repeats it.
@@ -120,12 +145,13 @@ pub(crate) const CHAT_GRID_TTL_MS: i64 = 45_000;
 /// Renewed well inside the lease.
 pub(crate) const CHAT_GRID_RENEW_MS: u64 = 15_000;
 
-/// Sends one call. A gxserver without the endpoint (an older remote) just declines it.
+/// Sends one call. Returns `Ok(claimed_sessions)` listing the sessions whose server-side chat grid
+/// claim connection is confirmed open, or `Err(())` if the RPC failed or the daemon was unreachable.
 pub(crate) async fn send_chat_grid_call(
     remote: Option<GpuiRemoteGxserverRequestTarget>,
     holder_id: String,
     call: HoldCall,
-) {
+) -> Result<Vec<(String, String)>, ()> {
     let sessions: Vec<Value> = call
         .sessions
         .into_iter()
@@ -139,5 +165,23 @@ pub(crate) async fn send_chat_grid_call(
     if call.release {
         params["release"] = Value::Bool(true);
     }
-    let _ = gx_rpc(remote, "/api/holdSessionChatGrid", params).await;
+    let response = gx_rpc(remote, "/api/holdSessionChatGrid", params)
+        .await
+        .map_err(|_| ())?;
+    let claimed = response
+        .get("claimedSessions")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    Some((
+                        item.get("projectId")?.as_str()?.to_string(),
+                        item.get("sessionId")?.as_str()?.to_string(),
+                    ))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(claimed)
 }

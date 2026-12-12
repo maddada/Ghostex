@@ -91,7 +91,10 @@ pub(crate) fn parse_zmx_ipc_header(header: &[u8; ZMX_IPC_HEADER_BYTES]) -> io::R
 
 /// Connects to a Unix domain stream socket without blocking past `deadline` (even if a Linux
 /// listener's listen backlog is full and `connect()` returns `EINPROGRESS`/`EAGAIN`).
-fn connect_unix_with_deadline(socket_path: &Path, deadline: Instant) -> io::Result<UnixStream> {
+pub(crate) fn connect_unix_with_deadline(
+    socket_path: &Path,
+    deadline: Instant,
+) -> io::Result<UnixStream> {
     let path_bytes = socket_path.as_os_str().as_bytes();
     let mut addr: libc::sockaddr_un = unsafe { std::mem::zeroed() };
     if path_bytes.is_empty() || path_bytes.len() >= addr.sun_path.len() {

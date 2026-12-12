@@ -75,6 +75,8 @@ pub(super) struct PumpOutcome {
     /// a reconnect to a restarted daemon does while the machine stays loaded, so
     /// `local_reloaded` alone never reports it.
     pub(super) local_snapshot: bool,
+    /// This computer's socket reported a connection loss during this pump.
+    pub(super) local_connection_lost: bool,
 }
 
 /// A snapshot frame from this computer's own socket.
@@ -253,11 +255,15 @@ impl GxStoreHost {
         }
         let mut events = Vec::with_capacity(outputs.len());
         let mut local_snapshot = false;
+        let mut local_connection_lost = false;
         for output in outputs {
             match output {
                 ClientOutput::Event(event) => {
-                    if let Event::Connection { update, .. } = &event {
+                    if let Event::Connection { machine, update } = &event {
                         self.note_connection(update);
+                        if machine.is_local() && matches!(update, ConnectionUpdate::Lost { .. }) {
+                            local_connection_lost = true;
+                        }
                     }
                     local_snapshot |= is_local_snapshot(&event);
                     events.push(event);
@@ -318,6 +324,7 @@ impl GxStoreHost {
                 .iter()
                 .any(MachineId::is_local),
             local_snapshot,
+            local_connection_lost,
         };
         self.run_effects(output.effects);
         outcome
@@ -537,6 +544,9 @@ impl GhostexGpuiApp {
         let outcome = self.gx_store.pump();
         if outcome.local_reloaded || outcome.local_snapshot {
             self.gx_store_presentation_ready(cx);
+            self.gx_store_invalidate_local_chat_grid_claims(true, cx);
+        } else if outcome.local_connection_lost || outcome.thread_ended {
+            self.gx_store_invalidate_local_chat_grid_claims(false, cx);
         }
         // This computer's rows are also the copy the next launch draws its first frame from
         // (local_last_seen.rs, which debounces the rebuild).

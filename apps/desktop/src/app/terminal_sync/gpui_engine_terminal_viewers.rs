@@ -57,17 +57,39 @@ impl GhostexGpuiApp {
                 })
     }
 
-    /// Local sessions on every OS use gxserver's lightweight `ChatClaim` (zmx tag 210 / wmx
-    /// `chat-claim`, `server/src/session_chat_grid_claim.rs`) reported via `chat_grid_claims.rs`,
-    /// avoiding a duplicate PTY, `zmx attach` child process, and three OS threads per shown chat.
-    /// Remote sessions keep `TerminalChatClaim` on Unix in case the remote gxserver predates
-    /// `/api/holdSessionChatGrid`.
-    fn agents_terminal_chat_claim_owned_by_gxserver(&self, session_id: TerminalSessionId) -> bool {
-        cfg!(windows)
-            || matches!(
-                self.workspace_terminal_key_for_shell_session(session_id),
-                Some(GpuiWorkspaceTerminalSessionKey::Local(_))
-            )
+    /// True once gxserver has confirmed an open `ChatClaim` (zmx tag 210 / wmx `chat-claim`,
+    /// `server/src/session_chat_grid_claim.rs`) for this session, so an existing local PTY viewer
+    /// or fallback `TerminalChatClaim` may safely detach with zero handoff gap.
+    fn agents_terminal_chat_claim_confirmed_by_gxserver(
+        &self,
+        session_id: TerminalSessionId,
+    ) -> bool {
+        if cfg!(windows) {
+            return true;
+        }
+        matches!(
+            self.workspace_terminal_key_for_shell_session(session_id),
+            Some(GpuiWorkspaceTerminalSessionKey::Local(key))
+                if self.gx_store_local_chat_grid_claim_confirmed(&key.project_id, &key.session_id)
+        )
+    }
+
+    /// True when spawning a new fallback `TerminalChatClaim` subprocess is unnecessary: either
+    /// gxserver already confirmed the claim, its loopback hold RPC is currently in flight, or a
+    /// live local PTY viewer is still attached and holding the grid until gxserver confirms.
+    fn agents_terminal_chat_claim_handled_by_gxserver(
+        &self,
+        session_id: TerminalSessionId,
+    ) -> bool {
+        if self.agents_terminal_chat_claim_confirmed_by_gxserver(session_id) {
+            return true;
+        }
+        matches!(
+            self.workspace_terminal_key_for_shell_session(session_id),
+            Some(GpuiWorkspaceTerminalSessionKey::Local(key))
+                if self.gx_store_local_chat_grid_claim_in_flight(&key.project_id, &key.session_id)
+                    || self.agents_gpui_engine_terminals.contains_key(&session_id)
+        )
     }
 
     pub(crate) fn sync_agents_terminal_chat_claims(&mut self, cx: &mut gpui::Context<Self>) {
@@ -94,7 +116,7 @@ impl GhostexGpuiApp {
                 .keys()
                 .copied()
                 .filter(|id| {
-                    !self.agents_terminal_chat_claim_owned_by_gxserver(*id)
+                    !self.agents_terminal_chat_claim_confirmed_by_gxserver(*id)
                         && self.agents_terminal_has_detachable_viewer(*id)
                         && (self.agents_terminal_chat_is_visible(*id)
                             || (self.agents_terminal_viewer_is_visible(*id)
@@ -115,7 +137,7 @@ impl GhostexGpuiApp {
             .keys()
             .copied()
             .filter(|id| {
-                !self.agents_terminal_chat_claim_owned_by_gxserver(*id)
+                !self.agents_terminal_chat_claim_handled_by_gxserver(*id)
                     && self.agents_terminal_chat_is_visible(*id)
             })
             .collect::<Vec<_>>();
@@ -536,7 +558,7 @@ impl GhostexGpuiApp {
                             && !self.agents_terminal_warm_viewers.contains(id)))
                     && (parking
                         || !self.agents_terminal_chat_is_visible(*id)
-                        || self.agents_terminal_chat_claim_owned_by_gxserver(*id)
+                        || self.agents_terminal_chat_claim_confirmed_by_gxserver(*id)
                         || self
                             .agents_terminal_chat_claims
                             .get(id)
