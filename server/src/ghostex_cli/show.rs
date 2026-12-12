@@ -87,6 +87,22 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
             )));
         }
     }
+    // `--purpose <word>`: what the page is for, so a Finished card linking it names it
+    // (server/src/coordinators/link_purpose.rs). Never guessed: only what the agent declares.
+    let purpose = match collect_single_value_flag(args, "--purpose")?.as_slice() {
+        [] => None,
+        [word] => Some(crate::coordinators::LinkPurpose::parse(word).ok_or_else(|| {
+            CliError::Other(format!(
+                "--purpose \"{word}\" is not one of: {}. Pass it only when the page truly is that; leave it out otherwise.",
+                crate::coordinators::LINK_PURPOSE_WORDS
+            ))
+        })?),
+        _ => {
+            return Err(CliError::Other(
+                "Pass --purpose once.".to_string(),
+            ))
+        }
+    };
     // `parse_args` converts kebab-case flags to camelCase (`--no-check` -> `noCheck`,
     // `--allow-broken` -> `allowBroken`).
     if !shipped_page && (parsed.flags.contains("noCheck") || parsed.flags.contains("no-check")) {
@@ -239,6 +255,9 @@ fn show_command_inner(args: &[String], shipped_page: bool) -> CliResult<()> {
     }
     if !replaces.is_empty() {
         params["replaces"] = json!(replaces);
+    }
+    if let Some(purpose) = purpose {
+        params["purpose"] = json!(purpose.as_str());
     }
     // A file on another computer is published here, in the chat of the session that runs this.
     let target = match &computer {

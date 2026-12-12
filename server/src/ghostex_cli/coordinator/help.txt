@@ -66,6 +66,7 @@ USAGE
   ghostex coordinator item done [<W7>] "<what changed for the user>" [--headline "<2-6 word outcome>"]
                               [--note "<internal bookkeeping>"] [--landed main|app|release|phone|none]
                               [--release <name>] [--link <url|path>] [--final] [--force] [--wake]
+                              [--link-purpose request|approved-design|preview|report=<Live page url>]...
                               [--status | --no-status] [--no-page] [--json]
   ghostex coordinator item drop <W7> [--json]
   ghostex coordinator item restore <W7> [--json]
