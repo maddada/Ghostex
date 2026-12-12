@@ -376,8 +376,7 @@ fn format_untracked_file_diff(root: &Path, path: &str) -> UntrackedDiff {
     }
     let text = String::from_utf8_lossy(&bytes);
     let ends_with_newline = text.ends_with('\n');
-    let line_count =
-        text.bytes().filter(|&b| b == b'\n').count() + usize::from(!ends_with_newline);
+    let line_count = text.bytes().filter(|&b| b == b'\n').count() + usize::from(!ends_with_newline);
     let mut out = String::with_capacity(bytes.len() + line_count + path.len() * 3 + 128);
     use std::fmt::Write;
     let _ = writeln!(out, "diff --git a/{path} b/{path}");
@@ -442,7 +441,9 @@ pub(crate) fn fingerprint_changes_answer(answer: &Value) -> String {
             repo.get("name").and_then(Value::as_str).hash(&mut hasher);
             repo.get("rel").and_then(Value::as_str).hash(&mut hasher);
             repo.get("branch").and_then(Value::as_str).hash(&mut hasher);
-            repo.get("baseLabel").and_then(Value::as_str).hash(&mut hasher);
+            repo.get("baseLabel")
+                .and_then(Value::as_str)
+                .hash(&mut hasher);
             repo.get("defaultBranch")
                 .and_then(Value::as_str)
                 .hash(&mut hasher);
@@ -450,7 +451,9 @@ pub(crate) fn fingerprint_changes_answer(answer: &Value) -> String {
                 .and_then(Value::as_bool)
                 .hash(&mut hasher);
             repo.get("files").and_then(Value::as_u64).hash(&mut hasher);
-            repo.get("toMerge").and_then(Value::as_u64).hash(&mut hasher);
+            repo.get("toMerge")
+                .and_then(Value::as_u64)
+                .hash(&mut hasher);
         }
     }
     format!("{:016x}", hasher.finish())
@@ -643,11 +646,7 @@ where
     Ok(answer)
 }
 
-fn changes_cache_variant(
-    scope: &ChangesScope,
-    ignore_whitespace: bool,
-    extra: &str,
-) -> String {
+fn changes_cache_variant(scope: &ChangesScope, ignore_whitespace: bool, extra: &str) -> String {
     let scope_key = match scope {
         ChangesScope::AgainstMain => "main".to_string(),
         ChangesScope::Uncommitted => "uncommitted".to_string(),
@@ -742,7 +741,11 @@ async fn changes_diff_single_uncached(
     if !untracked.is_empty() {
         let cwd = PathBuf::from(&context.cwd);
         let initial_patch_len = patch.len();
-        let candidates: Vec<String> = untracked.iter().take(MAX_UNTRACKED_FILES).cloned().collect();
+        let candidates: Vec<String> = untracked
+            .iter()
+            .take(MAX_UNTRACKED_FILES)
+            .cloned()
+            .collect();
         let (untracked_patch, batch_too_large, batch_truncated) =
             tokio::task::spawn_blocking(move || {
                 let mut added = String::new();
@@ -976,9 +979,11 @@ pub(crate) async fn changes_revert(
         if let Some(hunk) = hunk {
             let root = PathBuf::from(&context.cwd);
             let rel = path.clone();
-            let diff_text = tokio::task::spawn_blocking(move || match format_untracked_file_diff(&root, &rel) {
-                UntrackedDiff::Patch(text) => text,
-                _ => String::new(),
+            let diff_text = tokio::task::spawn_blocking(move || {
+                match format_untracked_file_diff(&root, &rel) {
+                    UntrackedDiff::Patch(text) => text,
+                    _ => String::new(),
+                }
             })
             .await
             .unwrap_or_default();

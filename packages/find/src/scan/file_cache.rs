@@ -62,7 +62,13 @@ impl AgentFileCache {
         Some(&entry.payload)
     }
 
-    pub(super) fn put_records(&mut self, path: &Path, size: u64, mtime_ns: i64, records: &[Record]) {
+    pub(super) fn put_records(
+        &mut self,
+        path: &Path,
+        size: u64,
+        mtime_ns: i64,
+        records: &[Record],
+    ) {
         if let Ok(payload) = serde_json::to_string(records) {
             self.updates
                 .push((path.to_string_lossy().into_owned(), size, mtime_ns, payload));
@@ -120,7 +126,8 @@ impl ScanCacheDb {
 
     fn init(conn: &mut Connection) -> rusqlite::Result<()> {
         conn.busy_timeout(Duration::from_secs(5))?;
-        let journal_mode: String = conn.pragma_query_value(None, "journal_mode", |row| row.get(0))?;
+        let journal_mode: String =
+            conn.pragma_query_value(None, "journal_mode", |row| row.get(0))?;
         if !journal_mode.eq_ignore_ascii_case("wal") {
             conn.pragma_update(None, "journal_mode", "WAL")?;
         }

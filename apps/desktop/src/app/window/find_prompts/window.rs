@@ -461,9 +461,7 @@ impl GpuiFindPromptsModalWindow {
                         (Some(detail), None) => {
                             Some(("opencode history could not be read.", detail))
                         }
-                        (None, Some(detail)) => {
-                            Some(("Empryo history could not be read.", detail))
-                        }
+                        (None, Some(detail)) => Some(("Empryo history could not be read.", detail)),
                         (Some(opencode), Some(empryo)) => Some((
                             "opencode and Empryo history could not be read.",
                             format!("{opencode}\n{empryo}"),

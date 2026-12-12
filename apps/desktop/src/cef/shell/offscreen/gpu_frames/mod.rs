@@ -202,9 +202,9 @@ fn accelerated_paint(
     let page = page_textures(slot);
     // The first non-placeholder frame is read back once: a frame that arrives empty is as broken
     // as none. Ignore transient 1x1 frames emitted before the page takes its real viewport size.
-    let placeholder =
-        info.extra.coded_size.width <= 1 && info.extra.coded_size.height <= 1;
-    let check_visible = !popup && !placeholder && !PROVEN.load(std::sync::atomic::Ordering::Acquire);
+    let placeholder = info.extra.coded_size.width <= 1 && info.extra.coded_size.height <= 1;
+    let check_visible =
+        !popup && !placeholder && !PROVEN.load(std::sync::atomic::Ordering::Acquire);
     let accepted = page.frames().accept(popup, info, check_visible);
     match accepted {
         Ok(size) => {

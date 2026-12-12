@@ -320,9 +320,10 @@ fn insert_coordinator_threads_inner(
         with_current_autopilot_lines(&mut value);
         // Chief of Staff's chat says what it is for (gx-chat-core extras/document.rs).
         let paths = crate::paths::get_gxserver_paths(None);
-        let chief = crate::chief::chief_key(&paths).is_some_and(|(chief_project, chief_session)| {
-            chief_project == project_id && chief_session == session_id
-        });
+        let chief =
+            crate::chief::chief_key(&paths).is_some_and(|(chief_project, chief_session)| {
+                chief_project == project_id && chief_session == session_id
+            });
         if chief {
             value["chief"] = Value::Bool(true);
             // What its welcome card shows (chief/welcome.rs).

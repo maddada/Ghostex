@@ -576,7 +576,16 @@ pub(crate) fn paint_page_frame(
         },
         cx,
     );
-    register_pointer(frame, target, bounds, hitbox, focus, hooks, window.current_view(), window);
+    register_pointer(
+        frame,
+        target,
+        bounds,
+        hitbox,
+        focus,
+        hooks,
+        window.current_view(),
+        window,
+    );
 }
 
 /// The time between refreshes of the display `window` is on. GPUI knows it on macOS, Windows and

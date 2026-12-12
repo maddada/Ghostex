@@ -86,13 +86,13 @@ impl NativeChatView {
                 }
                 self.composer_code.decorations_empty = true;
             }
-            let needs_panel_clear = self
-                .composer_code
-                .applied_panels
-                .as_ref()
-                .is_none_or(|(owner, panels, style)| {
-                    *owner != input_id || !panels.is_empty() || style.is_some()
-                });
+            let needs_panel_clear =
+                self.composer_code
+                    .applied_panels
+                    .as_ref()
+                    .is_none_or(|(owner, panels, style)| {
+                        *owner != input_id || !panels.is_empty() || style.is_some()
+                    });
             if needs_panel_clear {
                 input.update(cx, |input, cx| input.set_code_panels(Vec::new(), None, cx));
                 self.composer_code.applied_panels = Some((input_id, Vec::new(), None));
@@ -200,15 +200,15 @@ impl NativeChatView {
             corner_radius: px(8.0 * p.scale),
             inset_x: composer_code_inset(p.scale),
         });
-        let needs_panel_update = self
-            .composer_code
-            .applied_panels
-            .as_ref()
-            .is_none_or(|(owner, panels, prev_style)| {
-                *owner != input_id
-                    || *panels != self.composer_code.panels
-                    || *prev_style != style
-            });
+        let needs_panel_update =
+            self.composer_code
+                .applied_panels
+                .as_ref()
+                .is_none_or(|(owner, panels, prev_style)| {
+                    *owner != input_id
+                        || *panels != self.composer_code.panels
+                        || *prev_style != style
+                });
         if needs_panel_update {
             let panels = self.composer_code.panels.clone();
             self.composer_code.applied_panels = Some((input_id, panels.clone(), style.clone()));

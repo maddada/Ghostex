@@ -455,7 +455,8 @@ impl DockedDevTools {
             host.was_hidden(c_int::from(!shown));
             if shown {
                 host.invalidate(cef::PaintElementType::VIEW);
-                if let (Some(browser), Some(view)) = (browser.as_ref(), self.view.borrow().as_ref()) {
+                if let (Some(browser), Some(view)) = (browser.as_ref(), self.view.borrow().as_ref())
+                {
                     view.frame_rate().note_load_activity(browser);
                 }
             }

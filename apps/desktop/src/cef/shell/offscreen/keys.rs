@@ -367,7 +367,16 @@ mod tests {
     // lands in the page as a second key down (Backspace deleted two characters).
     #[test]
     fn every_mac_key_event_carries_a_character() {
-        for key in ["backspace", "left", "right", "up", "down", "delete", "cmd-a", "ctrl-e"] {
+        for key in [
+            "backspace",
+            "left",
+            "right",
+            "up",
+            "down",
+            "delete",
+            "cmd-a",
+            "ctrl-e",
+        ] {
             for down in [true, false] {
                 for event in events(key, down) {
                     assert_ne!(event.character, 0, "{key} down={down}");
