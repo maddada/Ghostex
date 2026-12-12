@@ -2,6 +2,7 @@
 //! first user input draft, the first-prompt auto title job, and manual title generation,
 //! split by concern from the former `server/title_generation.rs`. Every submodule is glob
 //! re-exported here, so callers keep using `title_generation::…` unchanged.
+mod coordinator_title;
 mod first_input_draft;
 mod first_prompt_decision;
 mod first_prompt_job;
@@ -13,6 +14,7 @@ mod title_command;
 mod title_fallback;
 mod title_preview;
 
+pub(crate) use coordinator_title::*;
 pub(crate) use first_input_draft::*;
 pub(crate) use first_prompt_decision::*;
 pub(crate) use first_prompt_job::*;

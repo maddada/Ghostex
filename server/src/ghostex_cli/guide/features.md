@@ -5551,9 +5551,11 @@ version of the Projects features in Cursor and Claude Code.
   coordinator guide` and follow what it prints for the whole session.", the
   same for every agent: that guide is the
   coordinator's playbook, built into the `ghostex` command. A Claude or Codex coordinator keeps its role after `/clear` or a
-  compaction: Ghostex hands it that line again before its next message. A new
-  coordinator draft is named once from its first conversation (Rename in the
-  sidebar still changes it).
+  compaction: Ghostex hands it that line again before its next message. A
+  coordinator started without a name is named "<Topic> Coordinator" (for example
+  "Inbox Redesign Coordinator") as soon as its first request is sent, by the
+  Quick tasks model; a name you gave it is kept, and Rename in the sidebar still
+  changes it.
   A project can have several coordinators, one per stream of work. In a
   coordinator's chat the effort picker offers the same Low, Medium, High and XHigh only.
   To pick from every level the agent has (Max, Ultra and the like), turn on

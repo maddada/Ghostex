@@ -13,7 +13,7 @@ use super::role::{coordinator_role_is_skill, COORDINATOR_SKILL_ONLY_START_SETTIN
 /// anything the agent names it from that first message is the skill line.
 ///
 /// CDXC:Coordinators 2026-11-02 DECISION:
-/// User: "the skill line must never become a title". A handed-off orchestrator was named "Ghostex orchestrator skill" by its agent, which had only `/ghostex-orchestrator` to go on, instead of keeping the "Coordinator" every orchestrator starts with. It keeps "Coordinator" (like an unnamed `create`, which the agent's first real request names) until the user renames it; this supersedes, for a start without a task, the 2026-10-03 rule that the agent's first name replaces the placeholder.
+/// User: "the skill line must never become a title". A handed-off orchestrator was named "Ghostex orchestrator skill" by its agent, which had only `/ghostex-orchestrator` to go on, instead of keeping the "Coordinator" every orchestrator starts with. It keeps "Coordinator" (like an unnamed `create`, which the agent's first real request names) until the user renames it; this supersedes, for a start without a task, the 2026-10-03 rule that the agent's first name replaces the placeholder. Since 2026-12-12 gxserver names it "<Topic> Coordinator" from the user's first real request (`coordinator_auto_title_eligible` below); the agent's own naming still stays out.
 fn is_skill_only_start(session: &Value) -> bool {
     coordinator_role_is_skill(session)
         && session
@@ -52,6 +52,101 @@ pub fn keeps_its_given_title(db: &Connection, session: &Value) -> bool {
             .ok()
             .flatten()
             .is_some()
+}
+
+/// The runtime setting a coordinator's "<Topic> Coordinator" name is recorded under, so it is
+/// named once.
+pub const COORDINATOR_AUTO_TITLE_APPLIED_KEY: &str = "coordinatorAutoTitleAppliedAt";
+
+/// The word every name [`coordinator_title_from_topic`] makes ends in.
+const COORDINATOR_TITLE_SUFFIX: &str = "Coordinator";
+
+/// True when `session` is a coordinator Ghostex still names from its first request: one with no
+/// name from the user, nor one it already named.
+///
+/// CDXC:Coordinators 2026-12-12 DECISION:
+/// User: "we need to auto rename ghostex coordinator threads as soon as we post first message in them ... and i dont mean the auto rename that just says something generic. I think we need to call them 'Xyz Coordinator'". A coordinator started without a name stayed "Coordinator" or "Codex Session", because the agent's own naming is kept away from coordinators (2026-10-03) and the quiet fallback skips them. As soon as its first real request arrives, gxserver names it "<Topic> Coordinator" from that request with the Quick tasks model (`schedule_coordinator_auto_title` in server/src/server/title_generation/coordinator_title.rs), never from the skill line. Supersedes, for that first request, the 2026-11-02 rule above that a coordinator started on the skill line alone keeps "Coordinator" until the user renames it. A name the user gave (the New Coordinator dialog, `create --title`, Rename, Generate Name, `rename-session`) is never replaced, and a coordinator is named this way only once; after that `keeps_its_given_title` keeps the name.
+pub fn coordinator_auto_title_eligible(db: &Connection, session: &Value) -> bool {
+    let runtime = |key: &str| {
+        session
+            .pointer(&format!("/runtimeSettings/{key}"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+    };
+    if session
+        .pointer(&format!(
+            "/runtimeSettings/{COORDINATOR_AUTO_TITLE_APPLIED_KEY}"
+        ))
+        .is_some_and(|value| !value.is_null())
+        || runtime("pendingAgentTitleRequestTitle").is_some()
+        || runtime("pendingAgentTitleRequestTitleSource") == Some("user")
+        || runtime("gxserverManualTitleGenerationRequestedAt").is_some()
+        || runtime("gxserverFirstPromptAutoTitleReason") == Some("manual-generate-name")
+    {
+        return false;
+    }
+    // "user" is a typed name; "orchestrator" and "thread" are names coordinators give threads.
+    if matches!(
+        runtime("titleSource"),
+        Some("user" | "orchestrator" | "thread")
+    ) {
+        return false;
+    }
+    let text = |key: &str| session.get(key).and_then(Value::as_str).unwrap_or_default();
+    read_coordinator(db, text("projectId"), text("sessionId"))
+        .ok()
+        .flatten()
+        .is_some()
+}
+
+/// The request a coordinator is named from: the first prompt with something left once the
+/// coordinator's skill line is taken out. Messages from other agents (thread reports) never name
+/// it.
+pub fn coordinator_title_source<'a>(prompts: impl IntoIterator<Item = &'a str>) -> Option<String> {
+    prompts.into_iter().find_map(|prompt| {
+        if super::brief::split_agent_message(prompt).is_some() {
+            return None;
+        }
+        let request = prompt
+            .lines()
+            .filter(|line| !is_coordinator_skill_line(line))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let request = request.trim();
+        (!request.is_empty()).then(|| request.to_string())
+    })
+}
+
+/// A skill line a coordinator's first message starts with, in any agent's spelling and from
+/// before the 2026-11-20 guide line.
+fn is_coordinator_skill_line(line: &str) -> bool {
+    let line = line.trim();
+    line.starts_with("Read and adhere to this skill:")
+        || matches!(
+            line,
+            "/ghostex-orchestrator"
+                | "$ghostex-orchestrator"
+                | "/ghostex-coordinator"
+                | "$ghostex-coordinator"
+        )
+}
+
+/// "<Topic> Coordinator" from the topic the title model answered. A topic that already ends in
+/// "Coordinator" (or "Orchestrator") is not given a second one; an empty topic names nothing.
+pub fn coordinator_title_from_topic(topic: &str) -> Option<String> {
+    let mut words: Vec<&str> = topic.split_whitespace().collect();
+    while words.last().is_some_and(|word| {
+        let word = word.trim_matches(|c: char| !c.is_alphanumeric());
+        word.eq_ignore_ascii_case("coordinator") || word.eq_ignore_ascii_case("orchestrator")
+    }) {
+        words.pop();
+    }
+    // Three words keep it scannable in the sidebar; the model is asked for one to three.
+    words.truncate(3);
+    let topic = words.join(" ");
+    let topic = topic.trim_matches(|c: char| !c.is_alphanumeric());
+    (!topic.is_empty()).then(|| format!("{topic} {COORDINATOR_TITLE_SUFFIX}"))
 }
 
 #[cfg(test)]

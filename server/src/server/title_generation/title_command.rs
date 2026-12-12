@@ -94,7 +94,7 @@ pub(crate) fn quick_tasks_off_here(paths: &GxserverPaths) -> bool {
     quick_tasks_off(&crate::session_chat_catch_up::read_settings(paths))
 }
 
-async fn run_title_generation(
+pub(crate) async fn run_title_generation(
     state: &AppState,
     cwd: Option<&str>,
     generation_prompt: String,
