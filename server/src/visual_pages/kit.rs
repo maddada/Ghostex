@@ -398,7 +398,8 @@ html[data-gx-theme=light] .gx-ref.gx-ref-skill{color:var(--gx-ref-skill)}
 .gx-send-button:hover:not(:disabled){opacity:.9}
 .gx-send-button:disabled{opacity:.5;cursor:default}
 .gx-skip-all{display:inline-flex;align-items:center;gap:6px;margin-left:auto;height:28px;box-sizing:border-box;padding:0 11px;font:inherit;font-size:13px;font-weight:500;border-radius:8px;border:1px solid transparent;background:color-mix(in srgb,var(--gx-fg) 9%,transparent);color:var(--gx-text);cursor:pointer}
-.gx-skip-all:hover{background:color-mix(in srgb,var(--gx-fg) 14%,transparent)}
+.gx-skip-all:disabled,.gx-box[aria-readonly=true].gx-empty{opacity:.5;cursor:default}
+.gx-skip-all:hover:not(:disabled){background:color-mix(in srgb,var(--gx-fg) 14%,transparent)}
 .gx-send-button,.gx-skip-all{position:relative}
 .gx-skip-all+.gx-send-button{margin-left:0}
 .gx-skip-confirm,.gx-send-confirm{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:4px;padding:10px 14px;border:1px solid color-mix(in srgb,var(--gx-warn) 52%,transparent);border-radius:14px;background:color-mix(in srgb,var(--gx-warn) 14%,var(--gx-footer));box-shadow:var(--gx-glass-shadow);-webkit-backdrop-filter:blur(22px) saturate(1.15);backdrop-filter:blur(22px) saturate(1.15);font-size:13px;color:var(--gx-fg)}
@@ -416,6 +417,10 @@ html[data-gx-theme=light] .gx-ref.gx-ref-skill{color:var(--gx-ref-skill)}
 .gx-confirm-go:hover{opacity:.9}
 .gx-send-status{flex:1;min-width:0;font-size:12.5px;color:var(--gx-muted)}
 .gx-send-status.gx-error{color:var(--destructive)}
+button.gx-review-info{position:absolute;top:max(6px,env(safe-area-inset-top));right:max(8px,env(safe-area-inset-right));z-index:10;width:36px;height:36px;display:grid;place-items:center;padding:0;border:0;border-radius:50%;background:transparent;color:var(--gx-muted);cursor:help}
+button.gx-review-info:hover,button.gx-review-info:focus-visible{background:var(--gx-option);color:var(--gx-fg)}
+button.gx-review-info:focus-visible{outline:2px solid currentColor}
+@media(pointer:coarse){button.gx-review-info{width:44px;height:44px}}
 .gx-send-info{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;padding:0;border:0;background:none;color:var(--gx-muted);font:inherit;cursor:default}
 #gx-tip{position:fixed;left:0;top:0;z-index:2147483647;margin:0;inset:auto;display:flex;align-items:center;gap:16px;box-sizing:border-box;max-width:min(360px,calc(100vw - 16px));padding:8px 11px;border-radius:10px;border:1px solid var(--gx-tip-border);background:var(--gx-tip-bg);color:var(--gx-tip-fg);-webkit-backdrop-filter:blur(20px) saturate(1.15);backdrop-filter:blur(20px) saturate(1.15);font:500 12.5px/1.4 Inter,var(--font-sans);letter-spacing:0;text-align:left;white-space:normal;box-shadow:var(--gx-tip-shadow);pointer-events:none;opacity:0;visibility:hidden;transition:opacity .12s ease,visibility 0s linear .12s}
 #gx-tip.gx-tip-on{opacity:1;visibility:visible;transition:opacity .12s ease}
@@ -778,6 +783,11 @@ document.addEventListener("click",function(e){var pill=e.target&&e.target.closes
 document.addEventListener("pointerdown",function(e){if(!peekFor)return;var t=e.target;if(t&&t.closest&&(t.closest(".gx-ref")||(peek&&peek.contains(t))))return;hidePeek();},true);
 document.addEventListener("keydown",function(e){if(e.key==="Escape"&&peekFor)hidePeek();},true);
 ["scroll","wheel","resize"].forEach(function(name){addEventListener(name,function(e){if(peekFor&&!(peek&&e.target&&e.target.nodeType===1&&peek.contains(e.target)))hidePeek();},true);});
+/* Capture a second tap before the shared tooltip dismisses on pointerdown. */
+var dismissReviewTip=false;
+if(window.__gxReadOnly)addEventListener("pointerdown",function(e){
+  dismissReviewTip=e.pointerType==="touch"&&tipFor&&tipFor.classList.contains("gx-review-info")&&tipFor.contains(e.target);
+},true);
 /* Tooltips: any element with `data-gx-tip` (and optional `data-gx-tip-keys`, key caps split by spaces; `data-gx-tip-more` and `data-gx-tip-more-keys` add a second action on a row of its own) gets the app's tooltip bubble on hover or keyboard focus, never the browser's own `title` box. One bubble in the top layer, placed above its control (below when there is no room) and kept inside the window; found through shadow roots too, so the floating window's picture viewer uses it. */
 var tip=null,tipFor=null,tipNext=null,tipTimer=0;
 function tipTarget(e){var path=e.composedPath?e.composedPath():[e.target];for(var i=0;i<path.length;i++){var n=path[i];if(n&&n.nodeType===1&&n.hasAttribute("data-gx-tip"))return n;}return null;}
@@ -884,7 +894,7 @@ function question(qe,index,used,changed){
       collect:function(out){var v={};sels.forEach(function(s){v[s.name]=s.value;});out[key]=sels.length?v:SKIPPED;var w=mnote.value.trim();if(w)out[key+" (note)"]=w;},
       restore:function(answers){var v=answers[key];if(v&&typeof v==="object"&&!Array.isArray(v))sels.forEach(function(s){if(typeof v[s.name]==="string"){setv(s,v[s.name]);fit();}});mnote.value=typeof answers[key+" (note)"]==="string"?answers[key+" (note)"]:"";live();},
       prefill:function(){sels.forEach(function(s){var d=Array.prototype.filter.call(s.options,function(o){return o.defaultSelected;})[0];if(d)d.selected=true;});fit();live();},
-      lock:function(){answered(has());press(true);sels.forEach(function(s){s.disabled=true;});mnote.readOnly=true;if(!mnote.value)mnote.hidden=true;},
+      lock:function(keepEmpty){if(!keepEmpty)answered(has());press(true);sels.forEach(function(s){s.disabled=true;});mnote.readOnly=true;if(!keepEmpty&&!mnote.value)mnote.hidden=true;},
       lockPreview:function(){qe.classList.remove("gx-answered","gx-unanswered");answered(has());qe.classList.add("gx-outside-preview");press(true);sels.forEach(function(s){s.disabled=true;});mnote.readOnly=true;mnote.hidden=!mnote.value.trim();},
       unlock:function(){qe.classList.remove("gx-answered","gx-unanswered","gx-outside-preview");press(false);sels.forEach(function(s){s.disabled=false;});mnote.readOnly=false;mnote.hidden=false;live();}};
     live();return menusQ;
@@ -895,7 +905,7 @@ function question(qe,index,used,changed){
     return{el:qe,title:title,key:key,tag:(tag||"").trim(),choices:[],collect:function(out){out[key]=area.value.trim()||SKIPPED;},
       restore:function(answers){area.value=(typeof answers[key]==="string"&&answers[key]!==SKIPPED)?answers[key]:"";live();},
       prefill:function(){},
-      lock:function(){answered(!!area.value.trim());area.readOnly=true;if(!area.value)area.hidden=true;},
+      lock:function(keepEmpty){if(!keepEmpty)answered(!!area.value.trim());area.readOnly=true;if(!keepEmpty&&!area.value)area.hidden=true;},
       lockPreview:function(){qe.classList.remove("gx-answered","gx-unanswered");answered(!!area.value.trim());qe.classList.add("gx-outside-preview");area.readOnly=true;area.hidden=!area.value.trim();},
       unlock:function(){qe.classList.remove("gx-answered","gx-unanswered","gx-outside-preview");area.readOnly=false;area.hidden=false;live();}};
   }
@@ -929,7 +939,7 @@ function question(qe,index,used,changed){
       if(note.__gxBox)boxState(note);live();},
     prefill:function(){legacyOther=false;var marked=choices.some(function(c){return c.picked;}),blank=(qe.getAttribute("preselect")||"").trim().toLowerCase()==="false",first=true;
       choices.forEach(function(c){var on=(marked?c.picked:c.recommended&&!blank)&&(multiple||first);if(on)first=false;c.set(on);});live();},
-    lock:function(){answered(has());choices.forEach(function(c){c.button.disabled=true;});note.readOnly=true;if(!note.value)note.hidden=true;},
+    lock:function(keepEmpty){if(!keepEmpty)answered(has());choices.forEach(function(c){c.button.disabled=true;});note.readOnly=true;if(!keepEmpty&&!note.value)note.hidden=true;},
     lockPreview:function(){qe.classList.remove("gx-answered","gx-unanswered");answered(has());qe.classList.add("gx-outside-preview");choices.forEach(function(c){c.button.disabled=true;});note.readOnly=true;note.hidden=!note.value.trim();},
     unlock:function(){qe.classList.remove("gx-answered","gx-unanswered","gx-outside-preview");choices.forEach(function(c){c.button.disabled=false;});note.readOnly=false;note.hidden=false;live();}};
 }
@@ -1254,7 +1264,7 @@ function setup(root){
   allRows.forEach(function(o){var q=o.q,k=q.key+" \u00b7 "+o.value+" (note)",c0=q.collect,r0=q.restore,l0=q.lock,lp0=q.lockPreview,u0=q.unlock;
     q.collect=function(out){c0(out);var t=o.note.value.trim();if(t)out[k]=t;};
     q.restore=function(a){r0(a);o.note.value=typeof a[k]==="string"?a[k]:"";};
-    q.lock=function(){l0();o.note.readOnly=true;};
+    q.lock=function(keepEmpty){l0(keepEmpty);o.note.readOnly=true;};
     q.lockPreview=function(){lp0();o.note.readOnly=true;};
     q.unlock=function(){u0();o.note.readOnly=false;};});
   var cards=tidyCards(questions,explicit.concat(auto.options,rowTies));
@@ -1350,6 +1360,15 @@ function setup(root){
   },true);
   var dictStop=null;
   function lock(){if(dictStop)dictStop();hideSkipConfirm();hideSendConfirm();questions.forEach(function(q){q.lock();});var replied=hasReply();if(notes){notes.readOnly=true;notesCard.hidden=!notes.value.trim();}syncOptions();allPills();button.disabled=true;skipAll.remove();skipConfirm.remove();sendConfirm.remove();if(seen&&archiveState&&sendState){button.setAttribute("data-gx-mode",replied?"send":"archive");archiveState.setAttribute("aria-hidden",replied?"true":"false");sendState.setAttribute("aria-hidden",replied?"false":"true");archiveLabel.textContent="Seen";sendLabel.textContent="Sent";button.setAttribute("aria-label",replied?"Sent":"Seen");}else{label.textContent=seen?"Seen":"Sent";}button.removeAttribute("data-gx-tip");button.removeAttribute("data-gx-tip-keys");status.classList.remove("gx-error");status.textContent=seen?(replied?"Sent to the agent and marked seen.":"Marked seen."):"Sent to the agent.";}
+  function reviewOnly(){
+    questions.forEach(function(q){q.lock(true);});
+    if(notes)notes.readOnly=true;
+    syncOptions();allPills();
+    button.disabled=skipAll.disabled=true;
+    info.remove();
+    root.querySelectorAll(".gx-send-button,.gx-skip-all").forEach(function(b){b.removeAttribute("data-gx-tip");});
+    document.querySelectorAll(".gx-rowbar .gx-send-button").forEach(function(b){b.disabled=true;});
+  }
   function showDelivery(){
     var failure=ghostex.deliveryFailure&&ghostex.deliveryFailure("owner");
     if(!failure){if(ghostex.deliveryPending)status.textContent="Your answers are saved and on their way.";return;}
@@ -1544,9 +1563,8 @@ function setup(root){
         questions.forEach(function(q){q.unlock();});
         if(notes){notes.readOnly=false;if(notesCard)notesCard.hidden=false;}
         restore(snap.ownerAnswers||{});
-        syncOptions();
-        allPills();
-        syncSeenButton();
+        if(window.__gxReadOnly)reviewOnly();
+        else{syncOptions();allPills();syncSeenButton();}
       }
       if(ghostex.__setPreview)ghostex.__setPreview(false);
       renderBar();
@@ -1572,6 +1590,7 @@ function setup(root){
   var pendingImages=0,kept={},keptSize=0,savedThumbs=ghostex.__draft&&ghostex.__draft("thumbs");
   function keepSmall(k,d){if(typeof d==="string"&&/^data:image\//.test(d)&&!kept[k]){small[k]=kept[k]=d;keptSize+=d.length;}}
   if(savedThumbs&&typeof savedThumbs==="object")Object.keys(savedThumbs).forEach(function(k){keepSmall(k,savedThumbs[k]);});
+  if(window.__gxReadOnly){reviewOnly();setupOutsideAnswers();return;}
   /* A small JPEG of the pasted image for the draft, so a reopened page still shows its thumbnail. */
   function shrink(file){return new Promise(function(resolve){var url=URL.createObjectURL(file),img=new Image();
     img.onload=function(){var k=Math.min(1,112/Math.max(img.naturalWidth,img.naturalHeight,1)),c=document.createElement("canvas");c.width=Math.max(1,Math.round(img.naturalWidth*k));c.height=Math.max(1,Math.round(img.naturalHeight*k));var g=c.getContext("2d");g.fillStyle="rgb(128,128,128)";g.fillRect(0,0,c.width,c.height);g.drawImage(img,0,0,c.width,c.height);URL.revokeObjectURL(url);try{resolve(c.toDataURL("image/jpeg",0.7));}catch(x){resolve(null);}};
@@ -2031,7 +2050,17 @@ function setupMentions(){
 }
 /* SEEN_FOOTER: a page that asks nothing, published to wait until the reader has looked at it (`awaitsSeen`, server/src/visual_pages/publish.rs), ends with a reply box and Archive (which switches live to Send to agent when the reader types a reply), sending `{"seen": true, "reply": …}` as its answers. It goes at the very end of the page, so the reader reaches the end to press it. */
 function seenFooter(){var r=document.createElement("gx-questions");r.setAttribute("data-gx-seen","");r.setAttribute("submit","Seen");(document.querySelector("gx-page")||document.body).append(r);setup(r);}
-function init(){followPaint();addThemeSwitch();setupTabs();var root=document.querySelector("gx-questions");if(root)setup(root);else if(window.ghostex&&ghostex.awaitsSeen)seenFooter();setupMentions();}
+/* CDXC:SessionChat 2026-12-12 DECISION:
+   User: disable unavailable inputs and explain why from an info icon at the top right instead of a permanent read-only message. */
+function readOnlyInfo(){
+  var b=el("button","gx-review-info");b.type="button";
+  b.setAttribute("aria-label","Why answers are disabled");
+  b.setAttribute("data-gx-tip",window.__gxReadOnlyWhy);
+  b.innerHTML='<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8h.01M11 12h1v4h1"/></svg>';
+  b.addEventListener("click",function(){if(dismissReviewTip)hideTip();else showTip(b);dismissReviewTip=false;});
+  document.body.prepend(b);
+}
+function init(){followPaint();addThemeSwitch();setupTabs();if(window.__gxReadOnly)readOnlyInfo();var root=document.querySelector("gx-questions");if(root)setup(root);else if(window.ghostex&&ghostex.awaitsSeen)seenFooter();setupMentions();}
 if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",init);else init();
 addEventListener("load",followPaint);
 })();</script>"#;

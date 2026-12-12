@@ -20,7 +20,7 @@ use super::{
 
 /// The note on a page a guest may read but not answer.
 const NOT_THIS_CHAT_NOTE: &str =
-    "Read-only: this page doesn't answer to the shared chat, so answers sent from here go nowhere.";
+    "You can read this page, but it belongs to another chat. Send your reply in the shared chat.";
 
 /// A page for the guest's viewer.
 pub(crate) struct GuestPage {

@@ -9090,7 +9090,10 @@ opens it. The pill says just Resources and stays while the chat has anything to
 list, with a number only while a question is unanswered (none: just its word).
 The count and the list cover the whole conversation, including what the chat hasn't
 loaded. A coordinator's list also has Worker pages: the pages its Workers posted,
-closed Workers included, each with the Worker's name. They open read-only there.
+closed Workers included, each with the Worker's name. In Coordinator v2, replies
+go directly to the thread that asked. In older coordinators, you can review the
+page here and reply in the coordinator's chat. When answers are disabled, hover
+over, focus or tap the info icon at the top right to see why and where to reply.
 Each group (Unanswered, Earlier, Worker pages) shows its newest 30 rows at first
 (Unanswered always in full) with its own "Show all N" under them, which loads the
 rest; a folded group shows none.
