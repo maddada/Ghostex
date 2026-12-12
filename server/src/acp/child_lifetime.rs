@@ -150,16 +150,15 @@ impl ChildLifetime {
             };
 
             #[cfg(target_os = "macos")]
-            let watcher = match (host_start, child_start) {
-                (Some(hs), Some(cs)) => macos_watcher::attach_shared(
+            let watcher = child_start.and_then(|cs| {
+                macos_watcher::attach(
                     host_pid,
-                    hs,
+                    host_start,
                     child_pid,
                     cs,
                     target.map(|t| t.session_ref.as_str()),
-                ),
-                _ => None,
-            };
+                )
+            });
 
             Self {
                 #[cfg(target_os = "macos")]
@@ -761,16 +760,22 @@ mod macos_watcher {
     use super::*;
     use std::collections::HashMap;
     use std::io::{BufRead as _, BufReader, Read as _, Write as _};
+    use std::net::Shutdown;
     use std::os::fd::{AsRawFd as _, RawFd};
     use std::os::unix::fs::PermissionsExt as _;
     use std::os::unix::net::{UnixListener, UnixStream};
     use std::os::unix::process::CommandExt;
     use std::process::Stdio;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
 
     const WATCHER_SIGTERM_GRACE: Duration = Duration::from_millis(1500);
     const WATCHER_SIGKILL_WAIT: Duration = Duration::from_millis(1500);
     const DAEMON_IDLE_EXIT_SECS: libc::time_t = 5;
     const DAEMON_CONNECT_TIMEOUT: Duration = Duration::from_millis(1500);
+    const DAEMON_FLAP_FALLBACK_WINDOW: Duration = Duration::from_secs(2);
+
+    static DAEMON_SPAWN_LOCK: Mutex<()> = Mutex::new(());
 
     #[derive(Clone, Debug, Serialize, Deserialize)]
     struct WatchRegistration {
@@ -781,33 +786,75 @@ mod macos_watcher {
         session_ref: Option<String>,
     }
 
-    /// Client handle held by `ChildLifetime` on macOS. Dropping or disarming sends `disarm\n` to
-    /// the shared per-profile `acp-child-watch --daemon` so normal teardown never signals the
-    /// child; hard crashes (`SIGKILL` / abort) never disarm, so the daemon's `kqueue` terminates
-    /// the verified child process group on host exit.
-    pub(super) struct WatcherHandle {
-        stream: UnixStream,
+    enum WatchBacking {
+        Shared(UnixStream),
+        Standalone(Child),
     }
 
-    impl WatcherHandle {
-        pub(super) fn disarm(mut self) {
-            let _ = self
-                .stream
-                .set_write_timeout(Some(Duration::from_millis(250)));
-            let _ = self.stream.write_all(b"disarm\n");
-            let _ = self.stream.flush();
+    impl WatchBacking {
+        fn disarm(self) {
+            match self {
+                Self::Shared(mut stream) => {
+                    let _ = stream.set_write_timeout(Some(Duration::from_millis(250)));
+                    let _ = stream.write_all(b"disarm\n");
+                    let _ = stream.flush();
+                    let _ = stream.shutdown(Shutdown::Both);
+                }
+                Self::Standalone(mut child) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                }
+            }
         }
     }
 
-    fn daemon_paths() -> (PathBuf, PathBuf) {
+    struct WatcherHandleState {
+        disarmed: AtomicBool,
+        backing: Mutex<Option<WatchBacking>>,
+    }
+
+    /// Client handle held by `ChildLifetime` on macOS. Uses the shared per-profile
+    /// `acp-child-watch --daemon` when available and falls back to a standalone per-child
+    /// `acp-child-watch` process if registration fails or the shared daemon disconnects
+    /// unexpectedly. Normal teardown disarms cleanly; hard crashes (`SIGKILL` / abort) leave
+    /// the watch armed so `kqueue` terminates the verified child process group on host exit.
+    pub(super) struct WatcherHandle {
+        state: Arc<WatcherHandleState>,
+    }
+
+    impl WatcherHandle {
+        fn disarm_inner(&self) {
+            let backing = {
+                let mut guard = self.state.backing.lock().unwrap_or_else(|p| p.into_inner());
+                self.state.disarmed.store(true, Ordering::Release);
+                guard.take()
+            };
+            if let Some(backing) = backing {
+                backing.disarm();
+            }
+        }
+
+        pub(super) fn disarm(self) {
+            self.disarm_inner();
+        }
+    }
+
+    impl Drop for WatcherHandle {
+        fn drop(&mut self) {
+            self.disarm_inner();
+        }
+    }
+
+    fn daemon_paths() -> (PathBuf, PathBuf, PathBuf) {
         let paths = crate::paths::get_gxserver_paths(None);
         (
             paths.runtime_dir.join("acp-cw.sock"),
             paths.runtime_dir.join("acp-cw.lock"),
+            paths.runtime_dir.join("acp-cw-start.lock"),
         )
     }
 
-    fn try_register(socket_path: &Path, reg: &WatchRegistration) -> Option<WatcherHandle> {
+    fn try_register_stream(socket_path: &Path, reg: &WatchRegistration) -> Option<UnixStream> {
         let mut stream = UnixStream::connect(socket_path).ok()?;
         let timeout = Some(Duration::from_millis(500));
         stream.set_read_timeout(timeout).ok()?;
@@ -824,13 +871,46 @@ mod macos_watcher {
         }
         let _ = stream.set_read_timeout(None);
         let _ = stream.set_write_timeout(None);
-        Some(WatcherHandle { stream })
+        Some(stream)
     }
 
-    fn spawn_daemon(socket_path: &Path, lock_path: &Path) {
-        let Ok(exe) = std::env::current_exe() else {
-            return;
+    fn acquire_startup_lock(lock_path: &Path, deadline: Instant) -> Option<fs::File> {
+        let file = fs::OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .open(lock_path)
+            .ok()?;
+        loop {
+            if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+                return Some(file);
+            }
+            let err = std::io::Error::last_os_error();
+            if err.raw_os_error() == Some(libc::EINTR) {
+                continue;
+            }
+            if Instant::now() >= deadline {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn is_lock_held(lock_path: &Path) -> bool {
+        let Ok(file) = fs::OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .open(lock_path)
+        else {
+            return false;
         };
+        let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+        rc != 0
+    }
+
+    fn spawn_daemon(socket_path: &Path, lock_path: &Path) -> Option<Child> {
+        let exe = std::env::current_exe().ok()?;
         let mut cmd = Command::new(exe);
         // `ghostex` is a symlink to `gxserver` in installed builds, and `main.rs::invoked_as_cli`
         // dispatches on argv[0]'s basename (`ghostex`). Setting `arg0("ghostex")` guarantees the
@@ -847,42 +927,282 @@ mod macos_watcher {
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .process_group(0);
-        let _ = cmd.spawn();
+        cmd.spawn().ok()
+    }
+
+    fn spawn_standalone(
+        host_pid: u32,
+        child_pid: u32,
+        child_start: ProcessStartId,
+        session_ref: Option<&str>,
+    ) -> Option<Child> {
+        let exe = std::env::current_exe().ok()?;
+        let mut cmd = Command::new(exe);
+        cmd.arg0("ghostex")
+            .arg("acp-child-watch")
+            .arg("--host-pid")
+            .arg(host_pid.to_string())
+            .arg("--child-pid")
+            .arg(child_pid.to_string())
+            .arg("--child-start")
+            .arg(format!("{}.{}", child_start.0, child_start.1))
+            .env_remove(super::super::channel::ACP_CHANNEL_SECRET_ENV)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .process_group(0);
+        if let Some(session_ref) = session_ref.filter(|s| !s.is_empty()) {
+            cmd.arg("--session-ref").arg(session_ref);
+        }
+        cmd.spawn().ok()
+    }
+
+    fn attach_shared_stream(reg: &WatchRegistration) -> Option<UnixStream> {
+        if !child_is_alive(reg.child_pid, reg.child_start) {
+            return None;
+        }
+        let (socket_path, lock_path, startup_lock_path) = daemon_paths();
+        if let Some(parent) = socket_path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        if let Some(stream) = try_register_stream(&socket_path, reg) {
+            return Some(stream);
+        }
+
+        // Single-flight daemon startup across threads in this process and across concurrent
+        // `acp-host` processes sharing the same runtime directory.
+        let _in_proc_guard = DAEMON_SPAWN_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let deadline = Instant::now() + DAEMON_CONNECT_TIMEOUT;
+        let _startup_lock = acquire_startup_lock(&startup_lock_path, deadline);
+
+        if let Some(stream) = try_register_stream(&socket_path, reg) {
+            return Some(stream);
+        }
+        if !child_is_alive(reg.child_pid, reg.child_start) {
+            return None;
+        }
+
+        let mut spawned_child = if is_lock_held(&lock_path) {
+            None
+        } else {
+            spawn_daemon(&socket_path, &lock_path)
+        };
+
+        let mut connected: Option<UnixStream> = None;
+        while Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(15));
+            if !child_is_alive(reg.child_pid, reg.child_start) {
+                break;
+            }
+            if let Some(stream) = try_register_stream(&socket_path, reg) {
+                connected = Some(stream);
+                break;
+            }
+            if let Some(child) = spawned_child.as_mut() {
+                match child.try_wait() {
+                    Ok(Some(_)) => {
+                        // Spawned daemon exited early and has now been reaped.
+                        spawned_child = None;
+                        if let Some(stream) = try_register_stream(&socket_path, reg) {
+                            connected = Some(stream);
+                        }
+                        break;
+                    }
+                    Ok(None) => {}
+                    Err(_) => {
+                        spawned_child = None;
+                        break;
+                    }
+                }
+            }
+        }
+        if connected.is_none() && child_is_alive(reg.child_pid, reg.child_start) {
+            connected = try_register_stream(&socket_path, reg);
+        }
+
+        match (connected, spawned_child) {
+            (Some(stream), Some(mut child)) => {
+                if child.try_wait().ok().flatten().is_some() {
+                    return Some(stream);
+                }
+                let child_slot = Arc::new(Mutex::new(Some(child)));
+                let reaper_slot = Arc::clone(&child_slot);
+                if std::thread::Builder::new()
+                    .name("acp-cw-reap".to_string())
+                    .stack_size(128 * 1024)
+                    .spawn(move || {
+                        let maybe_child =
+                            reaper_slot.lock().unwrap_or_else(|p| p.into_inner()).take();
+                        if let Some(mut child) = maybe_child {
+                            let _ = child.wait();
+                        }
+                    })
+                    .is_ok()
+                {
+                    return Some(stream);
+                }
+                // Thread spawn failed under severe resource pressure: disarm, reap our child, and
+                // let the caller fall back.
+                WatchBacking::Shared(stream).disarm();
+                let maybe_child = child_slot.lock().unwrap_or_else(|p| p.into_inner()).take();
+                if let Some(mut child) = maybe_child {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                }
+                None
+            }
+            (Some(stream), None) => Some(stream),
+            (None, Some(mut child)) => {
+                // We could not register with the daemon we spawned within the startup deadline;
+                // terminate and reap it so it never lingers as an orphan or zombie.
+                if child.try_wait().ok().flatten().is_none() {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                }
+                None
+            }
+            (None, None) => None,
+        }
+    }
+
+    /// Monitor a shared daemon connection with zero idle CPU/wakeups (`read` blocks in kernel).
+    /// If the daemon crashes or disconnects unexpectedly while the host and child are still alive,
+    /// immediately re-register with a fresh shared daemon (or fall back to a standalone
+    /// `acp-child-watch` process if the shared daemon fails or flaps) so crash-kill coverage is
+    /// never silently lost.
+    fn spawn_shared_monitor(
+        state: Arc<WatcherHandleState>,
+        mut monitor_stream: UnixStream,
+        reg: WatchRegistration,
+    ) {
+        let _ = std::thread::Builder::new()
+            .name("acp-cw-monitor".to_string())
+            .stack_size(256 * 1024)
+            .spawn(move || {
+                let mut attached_at = Instant::now();
+                let mut buf = [0_u8; 16];
+                loop {
+                    match monitor_stream.read(&mut buf) {
+                        Ok(n) if n > 0 => continue,
+                        Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+                        Ok(_) | Err(_) => {}
+                    }
+                    if state.disarmed.load(Ordering::Acquire) {
+                        break;
+                    }
+                    if !child_is_alive(reg.child_pid, reg.child_start) {
+                        break;
+                    }
+
+                    // If the shared daemon flapped rapidly, skip straight to a standalone watcher
+                    // so we never spin restarting a failing daemon.
+                    let flapping = attached_at.elapsed() < DAEMON_FLAP_FALLBACK_WINDOW;
+                    let replacement = if !flapping {
+                        if let Some(stream) = attach_shared_stream(&reg) {
+                            match stream.try_clone() {
+                                Ok(cloned) => Some((WatchBacking::Shared(stream), Some(cloned))),
+                                Err(_) => {
+                                    WatchBacking::Shared(stream).disarm();
+                                    spawn_standalone(
+                                        reg.host_pid,
+                                        reg.child_pid,
+                                        reg.child_start,
+                                        reg.session_ref.as_deref(),
+                                    )
+                                    .map(|child| (WatchBacking::Standalone(child), None))
+                                }
+                            }
+                        } else {
+                            spawn_standalone(
+                                reg.host_pid,
+                                reg.child_pid,
+                                reg.child_start,
+                                reg.session_ref.as_deref(),
+                            )
+                            .map(|child| (WatchBacking::Standalone(child), None))
+                        }
+                    } else {
+                        spawn_standalone(
+                            reg.host_pid,
+                            reg.child_pid,
+                            reg.child_start,
+                            reg.session_ref.as_deref(),
+                        )
+                        .map(|child| (WatchBacking::Standalone(child), None))
+                    };
+
+                    let Some((new_backing, next_monitor)) = replacement else {
+                        break;
+                    };
+
+                    let old_backing = {
+                        let mut guard = state.backing.lock().unwrap_or_else(|p| p.into_inner());
+                        if state.disarmed.load(Ordering::Acquire) {
+                            drop(guard);
+                            new_backing.disarm();
+                            break;
+                        }
+                        guard.replace(new_backing)
+                    };
+                    drop(old_backing);
+
+                    match next_monitor {
+                        Some(next_stream) => {
+                            monitor_stream = next_stream;
+                            attached_at = Instant::now();
+                        }
+                        None => break,
+                    }
+                }
+            });
     }
 
     /// Registers `(host_pid, child_pid)` with the shared per-profile `acp-child-watch --daemon`,
     /// starting the daemon on demand if it is not yet running. Consolidates N per-session watcher
-    /// processes (~1.8 MB each) into one kernel-idle `kqueue` process per profile.
-    pub(super) fn attach_shared(
+    /// processes (~1.8 MB each) into one kernel-idle `kqueue` process per profile, with automatic
+    /// fallback to a standalone per-child `acp-child-watch` process if shared registration fails
+    /// or the daemon exits unexpectedly.
+    pub(super) fn attach(
         host_pid: u32,
-        host_start: ProcessStartId,
+        host_start: Option<ProcessStartId>,
         child_pid: u32,
         child_start: ProcessStartId,
         session_ref: Option<&str>,
     ) -> Option<WatcherHandle> {
-        let (socket_path, lock_path) = daemon_paths();
-        if let Some(parent) = socket_path.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
-        let reg = WatchRegistration {
-            host_pid,
-            host_start,
-            child_pid,
-            child_start,
-            session_ref: session_ref.filter(|s| !s.is_empty()).map(str::to_string),
-        };
-        if let Some(handle) = try_register(&socket_path, &reg) {
-            return Some(handle);
-        }
-        spawn_daemon(&socket_path, &lock_path);
-        let deadline = Instant::now() + DAEMON_CONNECT_TIMEOUT;
-        while Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(20));
-            if let Some(handle) = try_register(&socket_path, &reg) {
-                return Some(handle);
+        let session_ref_owned = session_ref.filter(|s| !s.is_empty()).map(str::to_string);
+        if let Some(host_start) = host_start {
+            let reg = WatchRegistration {
+                host_pid,
+                host_start,
+                child_pid,
+                child_start,
+                session_ref: session_ref_owned.clone(),
+            };
+            if let Some(stream) = attach_shared_stream(&reg) {
+                let monitor_stream = stream.try_clone().ok();
+                let state = Arc::new(WatcherHandleState {
+                    disarmed: AtomicBool::new(false),
+                    backing: Mutex::new(Some(WatchBacking::Shared(stream))),
+                });
+                if let Some(monitor_stream) = monitor_stream {
+                    spawn_shared_monitor(Arc::clone(&state), monitor_stream, reg);
+                }
+                return Some(WatcherHandle { state });
             }
         }
-        None
+
+        let standalone = spawn_standalone(
+            host_pid,
+            child_pid,
+            child_start,
+            session_ref_owned.as_deref(),
+        )?;
+        Some(WatcherHandle {
+            state: Arc::new(WatcherHandleState {
+                disarmed: AtomicBool::new(false),
+                backing: Mutex::new(Some(WatchBacking::Standalone(standalone))),
+            }),
+        })
     }
 
     fn parse_start(raw: &str) -> Option<ProcessStartId> {
@@ -1184,6 +1504,16 @@ mod macos_watcher {
                             close_client = true;
                             break;
                         }
+                        if let Some(existing_id) = by_child.get(&reg.child_pid).copied() {
+                            remove_watch(
+                                kq,
+                                existing_id,
+                                &mut active,
+                                &mut by_host,
+                                &mut by_child,
+                                &mut clients,
+                            );
+                        }
                         if !by_host.contains_key(&reg.host_pid) {
                             if let Err(err) = register_exit_event(kq, reg.host_pid) {
                                 if err == Some(libc::ESRCH)
@@ -1332,7 +1662,7 @@ mod macos_watcher {
                 }
                 i += 1;
             }
-            let (default_socket, default_lock) = daemon_paths();
+            let (default_socket, default_lock, _) = daemon_paths();
             return run_daemon(
                 socket_path.as_deref().unwrap_or(&default_socket),
                 lock_path.as_deref().unwrap_or(&default_lock),
