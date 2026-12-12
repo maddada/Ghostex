@@ -29,9 +29,8 @@ const WIDTH: f32 = 400.0;
 const PADDING: f32 = 8.0;
 const ICON_BUTTON: f32 = 26.0;
 const ROW_GAP: f32 = 2.0;
-/// An action button's padding either side and the gap between its label and its key.
+/// An action button's padding either side.
 const ACTION_PADDING: f32 = 8.0;
-const ACTION_GAP: f32 = 8.0;
 const HEIGHT: f32 = 132.0;
 /// The line that says why the last send failed (`reopen_failed_reply`).
 const ERROR_LINE: f32 = 22.0;
@@ -1059,7 +1058,7 @@ pub(super) fn answer_pill(question: &QuestionReply) -> Option<String> {
 }
 
 /// The card's width before the chat's zoom: `WIDTH`, or what its button row takes when that is
-/// more. The key hint is the same narrow ⌥⏎ glyphs on every platform.
+/// more.
 fn card_width(question: bool, appearance: &ChatAppearance, window: &Window) -> f32 {
     let scale = appearance.scale;
     let mut style = window.text_style();
@@ -1079,14 +1078,7 @@ fn card_width(question: bool, appearance: &ChatAppearance, window: &Window) -> f
             / scale
     };
     let (add, send) = action_labels(question);
-    let actions: f32 = [(add, ReplyAction::AddToPrompt), (send, ReplyAction::Send)]
-        .into_iter()
-        .map(|(label, action)| {
-            text_width(label)
-                + shortcut_label(action).map_or(0.0, |key| text_width(key) + ACTION_GAP)
-                + ACTION_PADDING * 2.0
-        })
-        .sum();
+    let actions = text_width(add) + text_width(send) + ACTION_PADDING * 4.0;
     // Both icons, the status line's own padding, the four gaps and a little air.
     let row = ICON_BUTTON * 2.0 + 8.0 + ROW_GAP * 4.0 + actions + 8.0;
     WIDTH.max((row + PADDING * 2.0).ceil())
@@ -1990,6 +1982,8 @@ impl ReplyPopover {
             .into_any_element()
     }
 
+    /// CDXC:SessionChat 2026-12-12 DECISION:
+    /// User: show the Reply in chat box shortcut only in its tooltip.
     fn action_button(
         &self,
         id: &'static str,
@@ -2000,7 +1994,6 @@ impl ReplyPopover {
         let p = &self.appearance;
         let s = p.scale;
         let (hover, _) = menu_ink_washes(p.light);
-        let shortcut = shortcut_label(action);
         div()
             .id(id)
             .role(gpui::Role::Button)
@@ -2013,21 +2006,17 @@ impl ReplyPopover {
             .min_w_0()
             .overflow_hidden()
             .items_center()
-            .gap(px(ACTION_GAP * s))
             .h(px(26.0 * s))
             .px(px(ACTION_PADDING * s))
             .rounded(px(6.0 * s))
             .hover(move |row| row.bg(hover))
             .child(div().flex_shrink_0().text_color(p.foreground).child(label))
-            // In a chat too narrow for the whole row the key gives way first.
-            .when_some(shortcut, |button, shortcut| {
-                button.child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .text_color(p.muted)
-                        .child(shortcut),
-                )
+            .when(action == ReplyAction::AddToPrompt, |button| {
+                button.tooltip(move |window, cx| {
+                    gpui_component::tooltip::Tooltip::new(label)
+                        .keys(super::keyboard::chat_chord_label("alt+enter"))
+                        .build(window, cx)
+                })
             })
             .on_click(cx.listener(move |popover, _, _, cx| popover.close(Some(action), true, cx)))
             .into_any_element()
@@ -2203,15 +2192,6 @@ fn action_labels(question: bool) -> (&'static str, &'static str) {
         ("Reply in chat box", "Send answer")
     } else {
         ("Add to prompt", "Send reply")
-    }
-}
-
-/// The action's key hint, drawn as glyphs on every platform (never "Alt+Enter") so it stays
-/// narrow: Add to prompt shows ⌥⏎; Send shows none, Enter being the chat box's own send key.
-fn shortcut_label(action: ReplyAction) -> Option<&'static str> {
-    match action {
-        ReplyAction::AddToPrompt => Some("⌥⏎"),
-        ReplyAction::Send => None,
     }
 }
 
