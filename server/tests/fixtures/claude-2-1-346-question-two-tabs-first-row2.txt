@@ -1,0 +1,13 @@
+⏺ Asking you now.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  Size   Toppings   Submit
+
+  Test 2a: pick a size?
+    1. Small
+       small size
+  ❯ 2. Large
+       large size
+    3. Type something else
+
+  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel

@@ -1,0 +1,16 @@
+⏺ Asking you now.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  Size ✔   Toppings ✔   Submit
+
+  Test 2b: which toppings?
+    1. [✔] Cheese
+           melted cheese
+    2. [ ] Olives
+           black olives
+    3. [ ] Onion
+           sliced onion
+    4. [ ] Type something else
+  ❯    Next
+
+  ↑/↓ to navigate · enter to confirm · esc to cancel

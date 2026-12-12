@@ -341,3 +341,156 @@ fn an_open_question_is_told_from_an_input_box_under_it() {
     let other_picker = "  Select model\n\n❯ 1. Opus\n  2. Sonnet\n\nEnter to select · ↑/↓ to navigate · Esc to cancel\n";
     assert!(!claude_question_picker_on_screen(other_picker));
 }
+
+/// Claude Code 2.1.346's redrawn AskUserQuestion (see CDXC:AgentScreenDetection on
+/// `claude_ask_tab_row`), captured live from a session's terminal.
+const NEW_SINGLE: &str = include_str!("../tests/fixtures/claude-2-1-346-question-single.txt");
+const NEW_TAB1: &str =
+    include_str!("../tests/fixtures/claude-2-1-346-question-two-tabs-first-row2.txt");
+const NEW_MULTI: &str =
+    include_str!("../tests/fixtures/claude-2-1-346-question-two-tabs-multi-select.txt");
+const NEW_SUBMIT: &str =
+    include_str!("../tests/fixtures/claude-2-1-346-question-two-tabs-submit.txt");
+const NEW_FIELD: &str = include_str!("../tests/fixtures/claude-2-1-346-question-field-text.txt");
+
+fn size_and_toppings() -> Vec<SessionChatQuestion> {
+    let mut toppings = question("Test 2b: which toppings?", &["Cheese", "Olives", "Onion"]);
+    toppings.multi_select = true;
+    vec![
+        question("Test 2a: pick a size?", &["Small", "Large"]),
+        toppings,
+    ]
+}
+
+fn new_placed(
+    tab: usize,
+    rows_below_first: usize,
+    text_row: Option<usize>,
+) -> ClaudeQuestionScreen {
+    ClaudeQuestionScreen::Placed(ClaudeQuestionSelectorPosition {
+        tab,
+        rows_below_first,
+        text_row,
+    })
+}
+
+#[test]
+fn claude_2_1_346_questions_are_placed() {
+    let color = vec![question("Test 1: pick a color?", &["Red", "Blue"])];
+    assert_eq!(
+        classify_claude_question_screen(&color, NEW_SINGLE),
+        new_placed(0, 0, Some(2))
+    );
+    let questions = size_and_toppings();
+    assert_eq!(
+        classify_claude_question_screen(&questions, NEW_TAB1),
+        new_placed(0, 1, Some(2))
+    );
+    assert_eq!(
+        classify_claude_question_screen(&questions, NEW_MULTI),
+        new_placed(1, 0, Some(3))
+    );
+    assert_eq!(
+        classify_claude_question_screen(&questions, NEW_SUBMIT),
+        new_placed(2, 0, None)
+    );
+    let fruit = vec![question("Test 4a: which fruit?", &["Apple", "Pear"]), {
+        let mut extras = question("Test 4b: which extras?", &["Xray", "Yak", "Zebra"]);
+        extras.multi_select = true;
+        extras
+    }];
+    assert_eq!(
+        classify_claude_question_screen(&fruit, NEW_FIELD),
+        new_placed(0, 1, Some(2))
+    );
+}
+
+#[test]
+fn claude_2_1_346_ticks_and_field_text_are_read() {
+    use crate::session_chat_claude_question_prep::read_claude_question_tab;
+    let tab = read_claude_question_tab(&size_and_toppings(), NEW_MULTI).unwrap();
+    assert_eq!(
+        tab.ticked,
+        vec![Some(true), Some(false), Some(false), Some(false)]
+    );
+    assert!(!tab.field_text, "the placeholder is not typed text");
+    let color = vec![question("Test 1: pick a color?", &["Red", "Blue"])];
+    assert!(
+        !read_claude_question_tab(&color, NEW_SINGLE)
+            .unwrap()
+            .field_text
+    );
+    let fruit = vec![
+        question("Test 4a: which fruit?", &["Apple", "Pear"]),
+        question("Test 4b: which extras?", &["Xray", "Yak", "Zebra"]),
+    ];
+    assert!(
+        read_claude_question_tab(&fruit, NEW_FIELD)
+            .unwrap()
+            .field_text
+    );
+}
+
+#[test]
+fn claude_2_1_346_question_is_open_at_the_bottom() {
+    use crate::session_chat_question_liveness::claude_question_picker_on_screen;
+    let color = vec![question("Test 1: pick a color?", &["Red", "Blue"])];
+    assert!(claude_question_dialog_at_bottom(&color, NEW_SINGLE));
+    assert!(claude_question_dialog_at_bottom(
+        &size_and_toppings(),
+        NEW_MULTI
+    ));
+    for screen in [NEW_SINGLE, NEW_TAB1, NEW_MULTI, NEW_SUBMIT, NEW_FIELD] {
+        assert!(claude_question_picker_on_screen(screen), "{screen}");
+    }
+    // Answered: the input box is back.
+    let rule = "─".repeat(120);
+    let answered = format!(
+        "⏺ Answered Claude's questions:\n  ⎿  · Test 1: pick a color? → Red\n\n{rule}\n❯ \n{rule}\n"
+    );
+    assert!(!claude_question_picker_on_screen(&answered));
+    assert_eq!(
+        classify_claude_question_screen(&color, &answered),
+        ClaudeQuestionScreen::Gone
+    );
+    // Another dialog with the same hints but no "Ask" row is not a question.
+    let other = format!("{rule}\n  Select model\n\n  ❯ 1. Opus\n    2. Sonnet\n\n  ↑/↓ to navigate · enter to select · esc to cancel\n");
+    assert!(!claude_question_picker_on_screen(&other));
+}
+
+#[test]
+fn claude_2_1_346_other_hint_lines_are_placed() {
+    // On the free-text row the hints read "enter to submit · ctrl+g …", on a multi-select's
+    // Next row "enter to confirm".
+    const FIELD: &str =
+        include_str!("../tests/fixtures/claude-2-1-346-question-field-highlighted.txt");
+    const FIELD_TYPED: &str =
+        include_str!("../tests/fixtures/claude-2-1-346-question-field-typed-highlighted.txt");
+    const NEXT_ROW: &str =
+        include_str!("../tests/fixtures/claude-2-1-346-question-two-tabs-next-row.txt");
+    let fruit = vec![
+        question("Test 4a: which fruit?", &["Apple", "Pear"]),
+        question("Test 4b: which extras?", &["Xray", "Yak", "Zebra"]),
+    ];
+    for screen in [FIELD, FIELD_TYPED] {
+        assert_eq!(
+            classify_claude_question_screen(&fruit, screen),
+            new_placed(0, 2, Some(2)),
+            "{screen}"
+        );
+        assert!(claude_question_dialog_at_bottom(&fruit, screen), "{screen}");
+    }
+    use crate::session_chat_claude_question_prep::read_claude_question_tab;
+    assert!(!read_claude_question_tab(&fruit, FIELD).unwrap().field_text);
+    assert!(
+        read_claude_question_tab(&fruit, FIELD_TYPED)
+            .unwrap()
+            .field_text
+    );
+    let questions = size_and_toppings();
+    assert_eq!(
+        classify_claude_question_screen(&questions, NEXT_ROW),
+        new_placed(1, 4, Some(3))
+    );
+    assert!(claude_question_dialog_at_bottom(&questions, NEXT_ROW));
+}

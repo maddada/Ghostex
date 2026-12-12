@@ -96,6 +96,35 @@ pub(crate) fn claude_question_tab_row(lines: &[&str]) -> Option<usize> {
     })
 }
 
+/// CDXC:AgentScreenDetection 2026-12-12 WHY: Claude Code 2.1.346 redrew AskUserQuestion: the whole dialog is indented two columns, the tab row is "Ask · Color" (one question) or "Ask  Size ✔   Toppings   Submit" (several; ✔ marks an answered tab, the open one is shown by colour only) right under the dialog's rule, the free-text row reads "Type something else", "Chat about this" is gone, the Submit tab has no "Review your answers" heading (only "Size:  Large" lines over "1. Submit answers" / "2. Cancel"), and the key hints are lowercase ("↑/↓ to navigate · … · esc to cancel"; "space to toggle" on a multi-select tab, "enter to submit" on the free-text row). Every chat answer was refused with "where its highlight sits could not be read". The keys did not change (a digit picks or toggles, Up wraps, Right moves tabs), so only the reading learns the new drawing; the older one keeps working for older Claude Code.
+/// The 2.1.346 tab row: a line starting with "Ask" right under the dialog's rule.
+fn claude_ask_tab_row(lines: &[&str]) -> Option<usize> {
+    (1..lines.len()).rev().find(|index| {
+        let line = lines[*index].trim();
+        let rule = lines[index - 1].trim();
+        (line == "Ask" || line.starts_with("Ask ·") || line.starts_with("Ask  "))
+            && !rule.is_empty()
+            && rule.chars().all(|c| c == '─')
+    })
+}
+
+/// Claude's question key hints: "Enter to select · … · Esc to cancel" before 2.1.346, then
+/// "↑/↓ to navigate · … · esc to cancel" (a boxed hint line, like Copilot's, is not Claude's).
+fn claude_question_hints(line: &str) -> bool {
+    (line.contains("Enter to select") && line.contains("Esc to cancel"))
+        || (line.trim_start().starts_with("↑/↓ to navigate") && line.contains("· esc to cancel"))
+}
+
+/// The 2.1.346 Submit tab: "1. Submit answers" with "2. Cancel" under it.
+fn claude_submit_tab_rows(lines: &[&str]) -> bool {
+    let rows: Vec<(usize, &str)> = lines
+        .iter()
+        .filter_map(|line| claude_option_row(line))
+        .collect();
+    rows.windows(2)
+        .any(|pair| pair[0] == (1, "Submit answers") && pair[1] == (2, "Cancel"))
+}
+
 /// CDXC:AgentScreenDetection 2026-10-29 WHY: GitHub #350 (Windows 11): a step-4-of-4 question card refused its answer with "where its highlight sits could not be read" now and then. The question on screen is read back through the terminal's own grid, and a character that grid draws differently from the text Claude was given (a curly quote, a dash, a symbol the Windows console maps to another glyph) broke the exact 40-character match, so the answer was refused although the question was right there. Questions are compared on their letters and digits only, and a heading that still matches no question is placed by the option rows under it.
 fn comparable(text: &str) -> String {
     text.chars().filter(|c| c.is_alphanumeric()).collect()
@@ -158,21 +187,29 @@ pub(crate) fn claude_question_tab_and_rows(
     questions: &[SessionChatQuestion],
     lines: &[&str],
 ) -> Option<(usize, usize)> {
-    let Some(tab_row) = claude_question_tab_row(lines) else {
+    let ask_row = claude_ask_tab_row(lines);
+    let Some(tab_row) = claude_question_tab_row(lines).max(ask_row) else {
         return claude_question_tab_scrolled_off(questions, lines);
     };
     let below = &lines[tab_row + 1..];
+    let new_submit_tab = ask_row == Some(tab_row) && claude_submit_tab_rows(below);
     let heading_start = below.iter().position(|line| !line.trim().is_empty())?;
+    // 2.1.346 draws the option rows right under the question, with no blank line between.
     let heading_len = below[heading_start..]
         .iter()
-        .position(|line| line.trim().is_empty())
+        .position(|line| {
+            line.trim().is_empty()
+                || (ask_row == Some(tab_row) && claude_option_row(line).is_some())
+        })
         .unwrap_or(below.len() - heading_start);
     let heading_lines = &below[heading_start..heading_start + heading_len];
     let heading: String = heading_lines
         .iter()
         .map(|line| comparable(without_question_gutter(line)))
         .collect();
-    let tab = if heading_lines.first().map(|line| line.trim()) == Some(CLAUDE_REVIEW_TAB_HEADING) {
+    let tab = if new_submit_tab
+        || heading_lines.first().map(|line| line.trim()) == Some(CLAUDE_REVIEW_TAB_HEADING)
+    {
         questions.len()
     } else if !lines[tab_row].trim_start().starts_with('←') && questions.len() == 1 {
         // A lone chip: the dialog asks one question.
@@ -212,7 +249,7 @@ pub fn claude_question_selector_position(
     let (tab, rows_from) = claude_question_tab_and_rows(questions, &lines)?;
     let highlight = lines[rows_from..]
         .iter()
-        .find_map(|line| line.strip_prefix('❯'))?
+        .find_map(|line| line.trim_start().strip_prefix('❯'))?
         .trim();
     let number = highlight
         .split_once(". ")
@@ -262,7 +299,7 @@ pub fn claude_question_dialog_at_bottom(
     // Claude's task list can sit under the dialog, after a blank line.
     let footer = lines[..=footer]
         .iter()
-        .rposition(|line| line.contains("Enter to select") && line.contains("Esc to cancel"))
+        .rposition(|line| claude_question_hints(line))
         .filter(|index| {
             lines[*index + 1..=footer]
                 .iter()
@@ -303,10 +340,7 @@ pub fn claude_question_dialog_at_bottom(
 pub fn claude_question_picker_on_screen(screen_text: &str) -> bool {
     let screen_text = crate::session_chat_resume_prompt::strip_claude_side_panel(screen_text);
     let lines: Vec<&str> = screen_text.lines().map(str::trim_end).collect();
-    let Some(footer) = lines
-        .iter()
-        .rposition(|line| line.contains("Enter to select") && line.contains("Esc to cancel"))
-    else {
+    let Some(footer) = lines.iter().rposition(|line| claude_question_hints(line)) else {
         return false;
     };
     let under_is_clear = lines[footer + 1..]
@@ -328,7 +362,13 @@ pub fn claude_question_picker_on_screen(screen_text: &str) -> bool {
     let review_tab = lines[..footer]
         .iter()
         .any(|line| line.trim() == CLAUDE_REVIEW_TAB_HEADING);
-    under_is_clear && (chat_row || review_tab)
+    // 2.1.346: its "Ask" tab row with no other dialog's rule between it and the hints.
+    let ask_dialog = claude_ask_tab_row(&lines[..footer]).is_some_and(|row| {
+        lines[row + 1..footer]
+            .iter()
+            .all(|line| line.trim().is_empty() || !line.trim().chars().all(|c| c == '─'))
+    });
+    under_is_clear && (chat_row || review_tab || ask_dialog)
 }
 
 /// CDXC:SessionChat 2026-09-25 DECISION:
