@@ -151,7 +151,22 @@ impl GhostexGpuiApp {
                     height,
                     move |window, cx| {
                         cx.new(|cx| {
-                            GpuiGhostexWayModalWindow::new(palette, host, motion, window, cx)
+                            let background = cx.background_executor().clone();
+                            GpuiGhostexWayModalWindow::new(
+                                palette,
+                                host,
+                                motion,
+                                move |id| async move {
+                                    crate::app::helpers::window_art::fetch_artwork_with(
+                                        id,
+                                        palette.light,
+                                        Some(&background),
+                                    )
+                                    .await
+                                },
+                                window,
+                                cx,
+                            )
                         })
                     },
                     cx,

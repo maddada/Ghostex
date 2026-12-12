@@ -427,7 +427,7 @@ async fn fetch_artwork(id: &'static str, light: bool) -> Option<Vec<u8>> {
     fetch_artwork_with(id, light, None).await
 }
 
-async fn fetch_artwork_with(
+pub(crate) async fn fetch_artwork_with(
     id: &'static str,
     light: bool,
     background: Option<&gpui::BackgroundExecutor>,

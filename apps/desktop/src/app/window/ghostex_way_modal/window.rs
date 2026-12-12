@@ -1,19 +1,26 @@
 //! "How Ghostex works": the explainer that opens once onboarding closes (app/onboarding_wrap_up.rs),
-//! drawn in GPUI. A hero with a chat box that types the lines people say, the first chat step by
-//! step, five ways people use Ghostex (each with what you'd type and the README picture of what
-//! comes back) and one button to start. The sections are `sections.rs`.
+//! drawn in GPUI. The examples in hero.rs and sections.rs never submit real prompts.
 //!
+//! CDXC:Onboarding 2026-12-12 DECISION:
+//! Q24: the user picked Moonwater, with a short chat bubble for each screenshot and a guided
+//! explanation of regular threads and the recommended one coordinator per project. Each part
+//! fades in as it comes into view, including the steps, pictures and last button.
 //! CDXC:Onboarding 2026-12-12 DECISION:
 //! User, on the HTML Live page that opened after setup: "please make the pop up you show to explain how ghostex works not have all the buttons at the top there just should have an x button when i hover near the top of it please", and "please build this page using gpui not using html and make it really nice looking and explains ghostex well". So it is a native app modal, not a Live page: no ⋯, pin or minimize; the app modal frame's round X shows only while the pointer is in its top 80px or on the X (window/modal_window_frame.rs), and Escape closes it. Supersedes the 2026-12-09 Live page (server/src/ghostex_way_page.rs), which gxserver still serves to older apps.
 //! SEE-ALSO: apps/desktop/src/app/onboarding_wrap_up.rs (opens it), apps/desktop/src/bin/native_modal_demo/ghostex_way.rs (preview).
+use super::super::native_modal_kit::words::tr_text;
 use super::super::native_modal_kit::*;
+use super::super::settings_modal::tabs::theme::prompt_gallery::artwork_thumbnail_bytes;
+use super::hero::{Colors, EXAMPLES};
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, App, Context, Div, FocusHandle,
-    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render, ScrollHandle,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    Animation, AnimationExt as _, AnyElement, App, Context, FocusHandle, Image, ImageFormat,
+    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement, Render, ScrollHandle,
+    SharedString, StatefulInteractiveElement as _, Styled, Task, Window, div, px,
 };
+use gpui_component::ElementExt as _;
 use std::rc::Rc;
 use std::time::Duration;
+use std::{cell::RefCell, collections::HashSet, sync::Arc};
 
 pub(crate) const GHOSTEX_WAY_MODAL_WIDTH: f32 = 1000.0;
 pub(crate) const GHOSTEX_WAY_MODAL_HEIGHT: f32 = 760.0;
@@ -34,59 +41,95 @@ pub(crate) enum GhostexWayCommand {
 
 pub(crate) type GhostexWayHost = Rc<dyn Fn(GhostexWayCommand, &mut App)>;
 
-/// The lines the hero's chat box types, one after another.
-const TYPED_PHRASES: [&str; 5] = [
-    "live page: where is everything?",
-    "show me options for the invite screen",
-    "split this into threads and report back",
-    "make a plan for the rest of offline mode",
-    "tell me when it's done",
-];
+type Piece = (&'static str, usize);
 
 pub(crate) struct GpuiGhostexWayModalWindow {
     host: GhostexWayHost,
-    pub(super) palette: ModalPalette,
+    pub(super) colors: Colors,
+    // Leave the thumbnail underneath until GPUI has decoded the full image.
+    pub(super) artwork: Vec<Arc<Image>>,
     focus_handle: FocusHandle,
     scroll: ScrollHandle,
-    /// The hero's typing: which line, how much of it shows, and whether it is being erased.
-    phrase: usize,
-    shown: usize,
-    erasing: bool,
-    /// Opens with the entrance (`enter`).
-    entrance: bool,
+    pub(super) example: usize,
+    pub(super) prompt: SharedString,
+    pub(super) shown: usize,
+    typing: Option<Task<()>>,
+    pub(super) motion: bool,
+    revealed: Rc<RefCell<HashSet<Piece>>>,
 }
 
 impl GpuiGhostexWayModalWindow {
-    /// `motion`: the entrance and the typing chat box; false under Reduce Motion (and for the
-    /// preview's still states).
-    pub(crate) fn new(
+    pub(crate) fn new<F: Future<Output = Option<Vec<u8>>> + 'static>(
         palette: ModalPalette,
         host: GhostexWayHost,
         motion: bool,
+        load: impl FnOnce(&'static str) -> F,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);
-        if motion {
-            Self::start_typing(cx);
-        }
-        Self {
+        // Show the gallery thumbnail immediately, including offline. Only gxserver downloads
+        // full theme artwork. Opening the guide never changes the user's selected theme.
+        let id = if palette.light {
+            "morning-tide"
+        } else {
+            "moonwater"
+        };
+        let artwork = artwork_thumbnail_bytes(id)
+            .into_iter()
+            .map(|bytes| Arc::new(Image::from_bytes(ImageFormat::Webp, bytes.to_vec())))
+            .collect();
+        let full = load(id);
+        cx.spawn(async move |this, cx| {
+            if let Some(bytes) = full.await {
+                let image = Arc::new(Image::from_bytes(ImageFormat::Webp, bytes));
+                let _ = this.update(cx, |this, cx| {
+                    this.artwork.push(image);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        let mut view = Self {
             host,
-            palette,
+            colors: Colors::new(palette.light),
+            artwork,
             focus_handle,
             scroll: ScrollHandle::new(),
-            phrase: 0,
-            shown: TYPED_PHRASES[0].len(),
-            erasing: true,
-            entrance: motion,
-        }
+            example: 0,
+            prompt: SharedString::default(),
+            shown: 0,
+            typing: None,
+            motion,
+            revealed: Default::default(),
+        };
+        view.play(0, Duration::from_millis(320), cx);
+        view
     }
 
-    /// `piece`, the `order`th of the entrance, fading in as it rises into place.
-    pub(super) fn enter(&self, id: &'static str, order: u32, piece: Div) -> AnyElement {
-        if !self.entrance {
+    // A GPUI animation starts at layout even for children far below the scroll viewport.
+    // Mount it only after the first visible prepaint. Keep the real child laid out throughout
+    // so fast scrolling, keyboard input and the scrollbar don't depend on a timer.
+    pub(super) fn enter<E>(&self, id: Piece, order: u32, piece: E) -> AnyElement
+    where
+        E: IntoElement + Styled + ParentElement + 'static,
+    {
+        if !self.motion {
             return piece.into_any_element();
+        }
+        if !self.revealed.borrow().contains(&id) {
+            let revealed = self.revealed.clone();
+            return piece
+                .relative()
+                .opacity(0.)
+                .on_prepaint(move |bounds, window, _| {
+                    if bounds.top() < window.viewport_size().height && bounds.bottom() > px(0.) {
+                        revealed.borrow_mut().insert(id);
+                        window.request_animation_frame();
+                    }
+                })
+                .into_any_element();
         }
         let delay = ENTRANCE_STAGGER * order;
         let total = delay + ENTRANCE_PIECE;
@@ -102,41 +145,38 @@ impl GpuiGhostexWayModalWindow {
             .into_any_element()
     }
 
-    /// Types and erases the hero's lines until the window closes (the entity is dropped).
-    fn start_typing(cx: &mut Context<Self>) {
-        cx.spawn(async move |this, cx| {
-            let mut wait = Duration::from_millis(2600);
-            loop {
-                cx.background_executor().timer(wait).await;
-                match this.update(cx, |this, cx| this.tick_typing(cx)) {
-                    Ok(next) => wait = next,
-                    Err(_) => break,
+    // Dropping the previous task cancels it, even when a chip is pressed during the entrance.
+    pub(super) fn play(&mut self, index: usize, delay: Duration, cx: &mut Context<Self>) {
+        self.example = index;
+        self.prompt = tr_text(EXAMPLES[index].prompt);
+        let prompt = self.prompt.clone();
+        self.shown = if self.motion { 0 } else { prompt.len() };
+        self.typing = self.motion.then(|| {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(delay).await;
+                for (offset, ch) in prompt.char_indices() {
+                    if this
+                        .update(cx, |this, cx| {
+                            this.shown = offset + ch.len_utf8();
+                            cx.notify();
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
+                    cx.background_executor()
+                        .timer(Duration::from_millis(26))
+                        .await;
                 }
-            }
-        })
-        .detach();
+            })
+        });
+        cx.notify();
     }
 
-    fn tick_typing(&mut self, cx: &mut Context<Self>) -> Duration {
-        let text = TYPED_PHRASES[self.phrase];
-        let wait = if self.erasing {
-            self.shown = self.shown.saturating_sub(1);
-            if self.shown == 0 {
-                self.erasing = false;
-                self.phrase = (self.phrase + 1) % TYPED_PHRASES.len();
-            }
-            Duration::from_millis(22)
-        } else {
-            self.shown = (self.shown + 1).min(text.len());
-            if self.shown >= text.len() {
-                self.erasing = true;
-                Duration::from_millis(1900)
-            } else {
-                Duration::from_millis(46)
-            }
-        };
+    pub(super) fn complete(&mut self, cx: &mut Context<Self>) {
+        self.typing = None;
+        self.shown = self.prompt.len();
         cx.notify();
-        wait
     }
 
     /// The preview's `scroll-<points>` state: starts scrolled down that far.
@@ -144,12 +184,6 @@ impl GpuiGhostexWayModalWindow {
     pub(crate) fn preview_scroll_to(&mut self, y: f32, cx: &mut Context<Self>) {
         self.scroll.set_offset(gpui::point(px(0.0), px(-y)));
         cx.notify();
-    }
-
-    pub(super) fn typed_text(&self) -> &'static str {
-        let text = TYPED_PHRASES[self.phrase];
-        // Every line is ASCII, so any length is a character boundary.
-        &text[..self.shown.min(text.len())]
     }
 
     pub(super) fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -167,40 +201,26 @@ impl GpuiGhostexWayModalWindow {
 }
 
 impl Render for GpuiGhostexWayModalWindow {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = self.palette;
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let width = f32::from(window.viewport_size().width);
         let column = div()
             .w_full()
             .flex()
             .flex_col()
             .items_center()
-            .pt(px(64.0))
-            .pb(px(48.0))
-            .px(px(56.0))
-            .child(self.render_hero())
-            .child(
-                self.enter(
-                    "ghostex-way-enter-rest",
-                    5,
-                    div()
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .child(self.render_first_chat())
-                        .child(self.render_ways())
-                        .child(self.render_finish(cx)),
-                ),
-            );
+            .child(self.render_hero(width, cx))
+            .child(self.render_walkthrough(width))
+            .child(self.render_finish(cx));
         div()
             .id("ghostex-gpui-ghostex-way")
             .relative()
             .size_full()
             .overflow_hidden()
-            .bg(hsla(p.surface))
+            .bg(hsla(self.colors.base))
             .font_family(MODAL_UI_FONT)
             .text_size(px(14.0))
             .line_height(px(20.0))
-            .text_color(hsla(p.foreground))
+            .text_color(hsla(self.colors.text))
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key_down))
             .child(
