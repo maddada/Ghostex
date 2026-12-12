@@ -567,6 +567,9 @@ impl ChatOptionMenuPanel {
                                 div()
                                     .relative()
                                     .flex_shrink_0()
+                                    // Room for the hotkey letter's circle beside the icon, so it
+                                    // covers neither the icon nor the label.
+                                    .when(letter.is_some(), |icon| icon.mr(px(18.0 * scale)))
                                     .child(
                                         svg()
                                             .path(path)
@@ -574,13 +577,14 @@ impl ChatOptionMenuPanel {
                                             .text_color(if on { palette.on } else { palette.muted })
                                             .when(fast && !on, |icon| icon.opacity(0.6)),
                                     )
-                                    // The hotkey floats off the icon's bottom-right corner as a letter in a filled circle.
+                                    // The hotkey sits right of the icon as a letter in a filled circle (it used to
+                                    // float on the icon's corner, which a 13px letter would cover).
                                     .when_some(letter, |icon, letter| {
                                         icon.child(
                                             div()
                                                 .absolute()
-                                                .right(px(-8.0 * scale))
-                                                .bottom(px(-7.0 * scale))
+                                                .right(px(-18.0 * scale))
+                                                .bottom(px(-1.0 * scale))
                                                 .size(px(16.0 * scale))
                                                 .rounded_full()
                                                 .bg(palette.muted)
@@ -1169,8 +1173,12 @@ fn render_key_hints(
         .border_t_1()
         .border_color(palette.ink(0.08))
         .flex()
+        .flex_wrap()
         .items_center()
-        .justify_between()
+        .content_center()
+        .justify_center()
+        .gap_x(px(12.0 * scale))
+        .gap_y(px(2.0 * scale))
         .text_size(px(13.0 * scale))
         .text_color(palette.muted)
         .children(
