@@ -166,9 +166,12 @@ fn settings_sized_button_bound(
         .text_color(hsla(text))
         .whitespace_nowrap()
         .when(disabled, |this| this.opacity(0.5))
-        .when_some(disabled_reason.filter(|_| disabled), |this, reason| {
-            this.tooltip(tooltip_text(reason))
-        })
+        .when_some(
+            disabled_reason
+                .filter(|_| disabled)
+                .and_then(|reason| button_tooltip(&label, &tr_text(reason), "")),
+            |this, tip| this.tooltip(tip),
+        )
         .when(!disabled, |this| {
             this.cursor_pointer()
                 .hover(move |this| this.bg(hsla(fills.hover)))

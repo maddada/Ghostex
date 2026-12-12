@@ -2,11 +2,28 @@ use super::{appearance::ChatAppearance, state::NativeChatView};
 use crate::app::native_chat::cursor::ChatCursor as _;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _,
+    AnyElement, AppContext as _, Context, InteractiveElement as _, IntoElement, ParentElement as _,
     StatefulInteractiveElement as _, Styled as _, canvas, div, px, svg,
 };
 use serde_json::Value;
 use std::{cell::Cell, rc::Rc};
+
+// The model and its suffix shrink separately. Measure their own text boxes after layout so
+// a narrow composer still reveals the full name, even when the pill is below its width cap.
+fn measure_pill_text(text: String, scale: f32, fits: Rc<Cell<bool>>) -> impl IntoElement {
+    canvas(
+        move |bounds, window, _| {
+            let run = window.text_style().to_run(text.len());
+            let line = window
+                .text_system()
+                .shape_line(text.into(), px(13.0 * scale), &[run], None);
+            fits.set(line.width <= bounds.size.width);
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .inset(px(0.0))
+}
 
 fn pill(
     kind: &'static str,
@@ -84,6 +101,12 @@ fn pill(
         .filter(|_| kind == "model" && !loading)
         .map(str::to_owned);
     let signed_out = sign_in_note.is_some();
+    let name_fits = Rc::new(Cell::new(false));
+    let suffix_fits = Rc::new(Cell::new(false));
+    let name_box = name_fits.clone();
+    let suffix_box = suffix_fits.clone();
+    let shown = display.to_owned();
+    let extra = suffix.clone().unwrap_or_default();
     let mut item = div()
         .id(format!("chat-{kind}-picker"))
         .group(format!("chat-{kind}-picker"))
@@ -107,16 +130,29 @@ fn pill(
         // React's ghost Button carried `aria-expanded:bg-muted`, so an open menu keeps its pill lit.
         .when(open, |item| item.bg(appearance.border))
         .hover(|style| style.bg(appearance.border))
-        .tooltip(move |window, cx| match &sign_in_note {
-            // The account is signed out on the session's computer (Q4198 A): the pill's own
-            // line, then why sending won't work, on the sidebar's small card.
-            Some(note) => crate::app::native_sidebar::tooltips::compact_card_tooltip(
-                format!("{tooltip}\n{note}"),
-                260.0,
-                window,
-                cx,
-            ),
-            None => gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx),
+        .tooltip(move |window, cx| {
+            use crate::app::window::native_modal_kit::{button_detail, button_tooltip};
+            let visible = if name_fits.get() { shown.as_str() } else { "" };
+            let visible = if suffix_fits.get() && !visible.is_empty() {
+                format!("{visible} · {extra}")
+            } else {
+                visible.to_owned()
+            };
+            if let Some(note) = &sign_in_note {
+                let detail = button_detail(&visible, &tooltip);
+                let message = if detail.is_empty() {
+                    note.clone()
+                } else {
+                    format!("{detail}\n{note}")
+                };
+                return crate::app::native_sidebar::tooltips::compact_card_tooltip(
+                    message, 260.0, window, cx,
+                );
+            }
+            match button_tooltip(&visible, &tooltip, "") {
+                Some(tip) => tip(window, cx),
+                None => cx.new(|_| gpui::Empty).into(),
+            }
         });
     if kind == "model"
         && let Some(icon) = values["agentIcon"].as_str()
@@ -235,7 +271,14 @@ fn pill(
     } else {
         item = item
             .when(!loading, |item| {
-                item.child(div().min_w_0().text_ellipsis().child(display.to_owned()))
+                item.child(
+                    div()
+                        .relative()
+                        .min_w_0()
+                        .text_ellipsis()
+                        .child(display.to_owned())
+                        .child(measure_pill_text(display.to_owned(), scale, name_box)),
+                )
             })
             .when_some(suffix, |item, suffix| {
                 item.child(
@@ -244,6 +287,8 @@ fn pill(
                         .flex_shrink(1000.0)
                         .text_ellipsis()
                         .text_color(appearance.muted.opacity(0.8))
+                        .relative()
+                        .child(measure_pill_text(suffix.clone(), scale, suffix_box))
                         .child(suffix),
                 )
             })

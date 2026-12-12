@@ -2012,11 +2012,14 @@ impl ReplyPopover {
             .hover(move |row| row.bg(hover))
             .child(div().flex_shrink_0().text_color(p.foreground).child(label))
             .when(action == ReplyAction::AddToPrompt, |button| {
-                button.tooltip(move |window, cx| {
-                    gpui_component::tooltip::Tooltip::new(label)
-                        .keys(super::keyboard::chat_chord_label("alt+enter"))
-                        .build(window, cx)
-                })
+                button.when_some(
+                    crate::app::window::native_modal_kit::button_tooltip(
+                        label,
+                        label,
+                        &super::keyboard::chat_chord_label("alt+enter"),
+                    ),
+                    |button, tip| button.tooltip(tip),
+                )
             })
             .on_click(cx.listener(move |popover, _, _, cx| popover.close(Some(action), true, cx)))
             .into_any_element()

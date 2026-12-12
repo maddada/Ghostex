@@ -4566,12 +4566,10 @@ impl NativeChatView {
             .text_size(px(PROSE_SIZE * s))
             .line_height(px(PROSE_LINE_HEIGHT * s))
             .text_color(label_color)
-            .when(!tip.is_empty(), |part| {
-                let tip = tip.clone();
-                part.tooltip(move |window, cx| {
-                    gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
-                })
-            })
+            .when_some(
+                crate::app::window::native_modal_kit::button_tooltip(&label, &tip, ""),
+                |button, tip| button.tooltip(tip),
+            )
             .aria_label(if state.is_empty() {
                 label.clone()
             } else {

@@ -79,22 +79,34 @@ impl GhostexGpuiApp {
             width => width,
         };
         let insets = self.native_sidebar_side_insets(scale);
+        let label = ghostex_i18n::tr(LABEL);
+        let width = button_width(sidebar_width, insets, scale);
         let configured_key = start_shortcut();
         let shortcut = configured_key
-            .clone()
-            .filter(|_| button_width(sidebar_width, insets, scale) >= LABEL_WITH_KEY_MIN_WIDTH);
-        let start_tooltip = match configured_key {
-            Some(key) => format!("{} ({key})", ghostex_i18n::tr(LABEL)),
-            None => ghostex_i18n::tr(LABEL).to_string(),
+            .as_deref()
+            .filter(|_| width >= LABEL_WITH_KEY_MIN_WIDTH);
+        let aria = match &configured_key {
+            Some(key) => format!("{label} ({key})"),
+            None => label.to_string(),
         };
+        // At hover the wide button already shows its shortcut. Only supply what didn't fit.
+        let key_width = shortcut.map_or(0.0, |key| {
+            super::tooltips::text_width(window, key, 11.5 * scale) / scale + 8.0
+        });
+        let room = width - 2.0 * LABEL_PADDING - 15.0 - 8.0 - key_width;
+        let cut = super::tooltips::text_width(window, label, 13.0 * scale) > room * scale;
+        let tip = crate::app::window::native_modal_kit::button_tooltip(
+            if cut { "" } else { label },
+            label,
+            if shortcut.is_some() {
+                ""
+            } else {
+                configured_key.as_deref().unwrap_or_default()
+            },
+        );
         // The usage section's own card fills (usage.rs), so the button is the same neutral surface
         // as those cards in light and dark, with glass on or off.
         let fills = super::usage::usage_card_fills(appearance.light);
-        let tooltip = |text: String| {
-            move |window: &mut gpui::Window, cx: &mut gpui::App| {
-                super::tooltips::sidebar_style_tooltip(text.clone(), window, cx)
-            }
-        };
         // The shortcut shows only while the pointer is over the button or it has the keyboard; at
         // rest it keeps its room, drawn clear, so the label never moves.
         let stops = &self.native_sidebar.focus_stops;
@@ -106,7 +118,7 @@ impl GhostexGpuiApp {
             .id("native-sidebar-new-session")
             .group(START_GROUP)
             .role(gpui::Role::Button)
-            .aria_label(start_tooltip.clone())
+            .aria_label(aria)
             .flex_1()
             .min_w_0()
             .h_full()
@@ -128,7 +140,7 @@ impl GhostexGpuiApp {
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_color(titlebar_project_text_color())
-                    .child(ghostex_i18n::tr(LABEL)),
+                    .child(label),
             )
             .children(shortcut.map(|key| {
                 /*
@@ -141,13 +153,13 @@ impl GhostexGpuiApp {
                     .text_color(appearance.muted)
                     .opacity(if focused { 1.0 } else { 0.0 })
                     .group_hover(START_GROUP, |key| key.opacity(1.0))
-                    .child(key)
+                    .child(key.to_owned())
             }))
-            .when(tooltips, |button| {
+            .when_some(tip.filter(|_| tooltips), |button, tip| {
                 button.managed_discrete_tooltip_with_placement(
                     ManagedTooltipPlacement::BelowLeft,
                     tooltip_delay,
-                    tooltip(start_tooltip),
+                    tip,
                 )
             })
             .on_click(cx.listener(|app, _, _, cx| {

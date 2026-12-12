@@ -120,10 +120,11 @@ impl NativeChatView {
                         .flex_shrink_0()
                         .text_color(p.card_muted),
                 )
+                .when_some(
+                    crate::app::window::native_modal_kit::button_tooltip(&label, &tooltip, ""),
+                    |button, tip| button.tooltip(tip),
+                )
                 .child(label)
-                .tooltip(move |window, cx| {
-                    gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
-                })
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     if enabled {

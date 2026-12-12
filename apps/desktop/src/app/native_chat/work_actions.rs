@@ -343,12 +343,10 @@ impl NativeChatView {
                     answer["tooltip"]
                         .as_str()
                         .filter(|tip| !tip.is_empty() && answer["recommended"] != true)
-                        .map(str::to_string),
-                    |button, tip| {
-                        button.tooltip(move |window, cx| {
-                            gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
-                        })
-                    },
+                        .and_then(|title| {
+                            crate::app::window::native_modal_kit::button_tooltip(&label, title, "")
+                        }),
+                    |button, tip| button.tooltip(tip),
                 )
                 .when(answer["recommended"] == true, |button| {
                     button

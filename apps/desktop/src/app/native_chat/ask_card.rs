@@ -707,6 +707,9 @@ impl NativeChatView {
         cx: &Context<Self>,
     ) -> AnyElement {
         let s = p.scale;
+        let tooltip = tooltip.filter(|_| !disabled).and_then(|(title, chord)| {
+            crate::app::window::native_modal_kit::button_tooltip(&label, &title, &chord)
+        });
         let fill = p.control_primary;
         div()
             .id(id)
@@ -731,15 +734,11 @@ impl NativeChatView {
             .when_some(keys, |button, keys| {
                 button.child(keycap(keys, false, true, p))
             })
-            .when_some(tooltip.filter(|_| !disabled), |button, (title, chord)| {
+            .when_some(tooltip, |button, tip| {
                 button.managed_tooltip_with(
                     Some(gpui_component::Placement::Top),
                     Some(QUICK_TOOLTIP_DELAY),
-                    move |window, cx| {
-                        gpui_component::tooltip::Tooltip::new(title.clone())
-                            .keys(chord.clone())
-                            .build(window, cx)
-                    },
+                    tip,
                 )
             })
             .when(!disabled, |button| {
@@ -767,6 +766,9 @@ impl NativeChatView {
     ) -> AnyElement {
         let s = p.scale;
         let (rest, hover) = if p.light { (0.07, 0.11) } else { (0.10, 0.15) };
+        let tooltip = tooltip.and_then(|(title, chord)| {
+            crate::app::window::native_modal_kit::button_tooltip(&label, &title, &chord)
+        });
         let hover_fill = p.foreground.opacity(hover);
         div()
             .id(id)
@@ -784,15 +786,11 @@ impl NativeChatView {
             .text_size(px(13.0 * s))
             .font_weight(FontWeight::MEDIUM)
             .child(label)
-            .when_some(tooltip, |button, (title, chord)| {
+            .when_some(tooltip, |button, tip| {
                 button.managed_tooltip_with(
                     Some(gpui_component::Placement::Top),
                     Some(QUICK_TOOLTIP_DELAY),
-                    move |window, cx| {
-                        gpui_component::tooltip::Tooltip::new(title.clone())
-                            .keys(chord.clone())
-                            .build(window, cx)
-                    },
+                    tip,
                 )
             })
             .chat_cursor_pointer()
