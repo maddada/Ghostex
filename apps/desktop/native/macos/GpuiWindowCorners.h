@@ -6,6 +6,16 @@
 
 /// The mask the work area card's clip below keeps on a view.
 static char GhostexGpuiNativeCornerMaskKey;
+/// Cached clip geometry stored on `mask` so steady-state repaints validate live AppKit state
+/// (`superview`, `window`, `frame`, `bounds`, `backingScaleFactor`, `view.layer.mask`,
+/// `mask.frame`, `mask.path`) without allocating and comparing a `CGPath` on every frame.
+static char GhostexGpuiNativeCornerClipStateKey;
+
+typedef struct {
+  NSRect clip;
+  CGFloat radius;
+  CGFloat scale;
+} GhostexGpuiNativeCornerClipState;
 
 /*
  CDXC:Workarea 2026-11-05 WHY:
@@ -37,22 +47,39 @@ static inline void GhostexGpuiClipNativeViewToWorkAreaCard(NSView *view, CGFloat
     return;
   }
   NSRect clip = [view convertRect:card fromView:parent];
+  NSRect bounds = view.bounds;
+  CGFloat scale = view.window.backingScaleFactor;
+  if (mask && view.layer.mask == mask && mask.path && NSEqualRects(mask.frame, bounds)) {
+    NSValue *cachedValue = objc_getAssociatedObject(mask, &GhostexGpuiNativeCornerClipStateKey);
+    if (cachedValue) {
+      GhostexGpuiNativeCornerClipState cached;
+      [cachedValue getValue:&cached size:sizeof(cached)];
+      if (NSEqualRects(cached.clip, clip) && cached.radius == radius && cached.scale == scale) {
+        return;
+      }
+    }
+  }
   CGMutablePathRef path = CGPathCreateMutable();
   CGPathAddRoundedRect(path, NULL, NSRectToCGRect(clip), radius, radius);
-  if (mask && view.layer.mask == mask && NSEqualRects(mask.frame, view.bounds) && mask.path &&
-      CGPathEqualToPath(mask.path, path)) {
-    CGPathRelease(path);
-    return;
-  }
   if (!mask) {
     mask = [CAShapeLayer layer];
     objc_setAssociatedObject(view, &GhostexGpuiNativeCornerMaskKey, mask,
                              OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   }
+  GhostexGpuiNativeCornerClipState nextState = {clip, radius, scale};
+  objc_setAssociatedObject(
+      mask, &GhostexGpuiNativeCornerClipStateKey,
+      [NSValue valueWithBytes:&nextState objCType:@encode(GhostexGpuiNativeCornerClipState)],
+      OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  if (view.layer.mask == mask && NSEqualRects(mask.frame, bounds) && mask.path &&
+      CGPathEqualToPath(mask.path, path)) {
+    CGPathRelease(path);
+    return;
+  }
   view.wantsLayer = YES;
   [CATransaction begin];
   [CATransaction setDisableActions:YES];
-  mask.frame = view.bounds;
+  mask.frame = bounds;
   mask.path = path;
   view.layer.mask = mask;
   [CATransaction commit];
