@@ -1325,15 +1325,32 @@ fn zmx_session_confirmed_missing(session: &Value) -> bool {
     let Ok(zmx) = crate::zmx::require_zmx() else {
         return false;
     };
-    crate::zmx::run_zmx_probe_script(
-        crate::zmx::build_zmx_exists_command(&zmx_name, &zmx.executable_path),
-        crate::zmx::ZmxCommandOptions {
-            timeout_ms: Some(1_500),
-            ..crate::zmx::ZmxCommandOptions::default()
-        },
-    )
-    .map(|result| result.exit_code == 1)
-    .unwrap_or(false)
+    #[cfg(unix)]
+    {
+        let _ = zmx;
+        match crate::zmx::ipc_frame::probe_zmx_socket_info_pid(
+            &crate::zmx::zmx_session_socket_path(&zmx_name),
+            std::time::Duration::from_millis(1_500),
+        ) {
+            Ok(_) => false,
+            Err(err) => matches!(
+                err.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
+            ),
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        crate::zmx::run_zmx_probe_script(
+            crate::zmx::build_zmx_exists_command(&zmx_name, &zmx.executable_path),
+            crate::zmx::ZmxCommandOptions {
+                timeout_ms: Some(1_500),
+                ..crate::zmx::ZmxCommandOptions::default()
+            },
+        )
+        .map(|result| result.exit_code == 1)
+        .unwrap_or(false)
+    }
 }
 
 /// Switch a running ACP session in-place into its interactive CLI terminal inside the same `zmx` PTY.

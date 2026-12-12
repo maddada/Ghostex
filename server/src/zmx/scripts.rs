@@ -535,6 +535,7 @@ exec "$zmx_bin" {ZMX_DETACHED_RUN_ARGUMENTS} {} {} "{}"
 }
 
 #[cfg(not(windows))]
+#[cfg_attr(unix, allow(dead_code))]
 pub(crate) fn build_zmx_exists_command(session_name: &str, zmx_executable_path: &str) -> String {
     format!(
         r#"

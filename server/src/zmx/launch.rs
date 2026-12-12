@@ -237,16 +237,12 @@ const ZMX_START_POLL_BACKOFF_STEP_MS: u64 = 10;
 const ZMX_START_POLL_BACKOFF_MAX_MS: u64 = 100;
 
 #[cfg(target_os = "macos")]
-fn macos_zmx_session_exists(session_name: &str, zmx_executable_path: &str) -> bool {
-    run_zmx_probe_script(
-        build_zmx_exists_command(session_name, zmx_executable_path),
-        ZmxCommandOptions {
-            timeout_ms: Some(1_000),
-            ..ZmxCommandOptions::default()
-        },
+fn macos_zmx_session_exists(session_name: &str, _zmx_executable_path: &str) -> bool {
+    super::ipc_frame::probe_zmx_socket_info_pid(
+        &zmx_session_socket_path(session_name),
+        super::ipc_frame::ZMX_IPC_PROBE_TIMEOUT,
     )
-    .map(|result| result.exit_code == 0)
-    .unwrap_or(false)
+    .is_ok()
 }
 
 /// A successful start whose session this call SAW in `zmx list` or in the process list/lock,

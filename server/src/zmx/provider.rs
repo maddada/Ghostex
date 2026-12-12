@@ -998,6 +998,41 @@ pub(crate) fn session_daemon_alive_fallback(zmx_name: &str) -> Result<Option<&'s
     Ok(None)
 }
 
+#[cfg(unix)]
+fn probe_zmx_session(session_name: &str, _zmx_executable_path: &str) -> ProviderProbe {
+    let probed_at = now_iso();
+    let socket_path = zmx_session_socket_path(session_name);
+    if super::ipc_frame::probe_zmx_socket_info_pid(
+        &socket_path,
+        super::ipc_frame::ZMX_IPC_PROBE_TIMEOUT,
+    )
+    .is_ok()
+    {
+        return ProviderProbe {
+            error: None,
+            lifecycle_state: "exists".to_string(),
+            probed_at,
+            zmx_name: session_name.to_string(),
+        };
+    }
+    let mut fallback_error: Option<String> = None;
+    let lifecycle_state = match session_daemon_alive_fallback(session_name) {
+        Ok(Some(_)) => "exists",
+        Ok(None) => "missing",
+        Err(()) => {
+            fallback_error = Some("Could not inspect session daemon process list.".to_string());
+            "unknown"
+        }
+    };
+    ProviderProbe {
+        error: fallback_error,
+        lifecycle_state: lifecycle_state.to_string(),
+        probed_at,
+        zmx_name: session_name.to_string(),
+    }
+}
+
+#[cfg(not(unix))]
 fn probe_zmx_session(session_name: &str, zmx_executable_path: &str) -> ProviderProbe {
     let probed_at = now_iso();
     let result = run_zmx_probe_script(
@@ -1106,19 +1141,40 @@ pub(super) fn process_snapshot_unreadable() -> ZmxEndpointError {
 /// `false` when it was cut at the stdout cap, where only its head can be read.
 pub(super) fn run_zmx_process_snapshot_probe() -> ZmxEndpointResult<(String, bool)> {
     let zmx = require_zmx()?;
-    let result = run_zmx_probe_script(
-        build_zmx_process_snapshot_command(&zmx.executable_path),
-        ZmxCommandOptions {
-            stdout_limit_bytes: Some(GXSERVER_ZMX_PROCESS_SNAPSHOT_STDOUT_LIMIT_BYTES),
-            ..ZmxCommandOptions::default()
-        },
-    )
-    .map_err(ZmxEndpointError::DependencyUnavailable)?;
-    match result.exit_code {
-        0 => Ok((result.stdout, true)),
-        // `run_zmx_probe_script`'s code for output cut at the cap (a timeout is 124).
-        125 if result.stdout_truncated => Ok((result.stdout, false)),
-        _ => Err(process_snapshot_unreadable()),
+    #[cfg(unix)]
+    {
+        let _ = zmx;
+        let sessions = super::ipc_frame::list_zmx_sessions_unix()
+            .map_err(|_| process_snapshot_unreadable())?;
+        let mut stdout = String::new();
+        for (name, pid) in sessions {
+            if pid > 0 {
+                let _ = std::fmt::Write::write_fmt(
+                    &mut stdout,
+                    format_args!("name={name}\tpid={pid}\n"),
+                );
+            } else {
+                let _ = std::fmt::Write::write_fmt(&mut stdout, format_args!("name={name}\n"));
+            }
+        }
+        return Ok((stdout, true));
+    }
+    #[cfg(not(unix))]
+    {
+        let result = run_zmx_probe_script(
+            build_zmx_process_snapshot_command(&zmx.executable_path),
+            ZmxCommandOptions {
+                stdout_limit_bytes: Some(GXSERVER_ZMX_PROCESS_SNAPSHOT_STDOUT_LIMIT_BYTES),
+                ..ZmxCommandOptions::default()
+            },
+        )
+        .map_err(ZmxEndpointError::DependencyUnavailable)?;
+        match result.exit_code {
+            0 => Ok((result.stdout, true)),
+            // `run_zmx_probe_script`'s code for output cut at the cap (a timeout is 124).
+            125 if result.stdout_truncated => Ok((result.stdout, false)),
+            _ => Err(process_snapshot_unreadable()),
+        }
     }
 }
 
@@ -1228,33 +1284,44 @@ pub(super) fn process_snapshot_live_names(stdout: &str) -> Option<HashSet<String
 
 pub fn read_zmx_existing_session_names() -> Result<HashSet<String>, ZmxEndpointError> {
     let zmx = require_zmx()?;
-    let result = run_zmx_profileless_command(
-        {
-            #[cfg(windows)]
+    #[cfg(unix)]
+    {
+        let _ = zmx;
+        let sessions = super::ipc_frame::list_zmx_sessions_unix().map_err(|error| {
+            ZmxEndpointError::DependencyUnavailable(format!("Could not list zmx sessions: {error}"))
+        })?;
+        return Ok(sessions.into_iter().map(|(name, _)| name).collect());
+    }
+    #[cfg(not(unix))]
+    {
+        let result = run_zmx_profileless_command(
             {
-                super::scripts_windows::list_command(&zmx.executable_path, true)
-            }
-            #[cfg(not(windows))]
-            {
-                format!(
-                    "unset ZMX_SESSION ZMX_SESSION_PREFIX\nexec {} list --short",
-                    shell_quote(&zmx.executable_path)
-                )
-            }
-        },
-        ZmxCommandOptions {
-            stdout_limit_bytes: Some(GXSERVER_ZMX_PROCESS_SNAPSHOT_STDOUT_LIMIT_BYTES),
-            timeout_ms: Some(ZMX_LIFECYCLE_COMMAND_TIMEOUT_MS),
-            ..ZmxCommandOptions::default()
-        },
-    )?;
-    Ok(result
-        .stdout
-        .lines()
-        .map(str::trim)
-        .filter(|name| !name.is_empty())
-        .map(str::to_string)
-        .collect())
+                #[cfg(windows)]
+                {
+                    super::scripts_windows::list_command(&zmx.executable_path, true)
+                }
+                #[cfg(not(windows))]
+                {
+                    format!(
+                        "unset ZMX_SESSION ZMX_SESSION_PREFIX\nexec {} list --short",
+                        shell_quote(&zmx.executable_path)
+                    )
+                }
+            },
+            ZmxCommandOptions {
+                stdout_limit_bytes: Some(GXSERVER_ZMX_PROCESS_SNAPSHOT_STDOUT_LIMIT_BYTES),
+                timeout_ms: Some(ZMX_LIFECYCLE_COMMAND_TIMEOUT_MS),
+                ..ZmxCommandOptions::default()
+            },
+        )?;
+        Ok(result
+            .stdout
+            .lines()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_string)
+            .collect())
+    }
 }
 
 pub fn parse_zmx_session_process_identities(
@@ -1293,6 +1360,7 @@ fn resolve_zmx_session_process_identities(
     identities
 }
 
+#[cfg_attr(unix, allow(dead_code))]
 pub(super) fn build_zmx_process_snapshot_command(zmx_executable_path: &str) -> String {
     #[cfg(windows)]
     return super::scripts_windows::process_snapshot_command(zmx_executable_path);

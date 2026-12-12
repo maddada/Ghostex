@@ -241,20 +241,13 @@ fn process_age(pid: i64) -> Option<std::time::Duration> {
 /// an empty list is "only the session's shell is in front".
 #[cfg(unix)]
 fn foreground_commands(zmx_name: &str) -> Option<Vec<(i64, String)>> {
-    let zmx = require_zmx().ok()?;
-    let result = run_zmx_probe_script(
-        super::provider::build_zmx_process_snapshot_command(&zmx.executable_path),
-        ZmxCommandOptions {
-            stdout_limit_bytes: Some(GXSERVER_ZMX_PROCESS_SNAPSHOT_STDOUT_LIMIT_BYTES),
-            ..ZmxCommandOptions::default()
-        },
+    let _zmx = require_zmx().ok()?;
+    let shell = super::ipc_frame::probe_zmx_socket_info_pid(
+        &super::zmx_session_socket_path(zmx_name),
+        super::ipc_frame::ZMX_IPC_PROBE_TIMEOUT,
     )
-    .ok()?;
-    if result.exit_code != 0 {
-        return None;
-    }
-    let names = [zmx_name.to_string()];
-    let shell = *super::provider::parse_zmx_root_pids(&result.stdout, &names).get(zmx_name)?;
+    .ok()
+    .filter(|pid| *pid > 0)?;
     #[cfg(target_os = "macos")]
     {
         let rows = super::process_table_macos::process_tree_rows(&[shell]);

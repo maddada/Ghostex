@@ -489,6 +489,7 @@ pub(crate) fn read_interaction_text(
     Ok(text.to_string())
 }
 
+#[cfg_attr(unix, allow(dead_code))]
 pub(crate) fn zmx_probe_exit_error_message(result: &ZmxCommandResult) -> String {
     if !result.stderr.trim().is_empty() {
         return result.stderr.trim().to_string();
