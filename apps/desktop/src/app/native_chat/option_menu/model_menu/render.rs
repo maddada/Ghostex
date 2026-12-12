@@ -503,9 +503,11 @@ impl ChatOptionMenuPanel {
                     setting["icon"].as_str(),
                     Some("reasoning" | "context" | "fast")
                 );
+                let group = gpui::SharedString::from(format!("model-menu-setting-{index}"));
                 buttons = buttons.child(
                     div()
                         .id(("model-menu-setting", index))
+                        .group(group.clone())
                         .role(gpui::Role::MenuItem)
                         .aria_label(tooltip.clone())
                         .aria_expanded(open == Some(index))
@@ -579,9 +581,12 @@ impl ChatOptionMenuPanel {
                                     )
                                     // The hotkey sits right of the icon as a letter in a filled circle (it used to
                                     // float on the icon's corner, which a 13px letter would cover).
+                                    // CDXC:SessionChat 2026-12-12 DECISION: User (W406, on the R / C / F circles): "please make the hotkeys for these only appear when i hover on them dont show them without htat". Each letter shows only while the pointer is on its own button; its room stays so the label never jumps. The letter still works as a key and is in the button's tooltip.
                                     .when_some(letter, |icon, letter| {
                                         icon.child(
                                             div()
+                                                .opacity(0.0)
+                                                .group_hover(group.clone(), |circle| circle.opacity(1.0))
                                                 .absolute()
                                                 .right(px(-16.0 * scale))
                                                 .bottom(px(0.0))
