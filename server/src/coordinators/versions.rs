@@ -11,6 +11,7 @@
 
 use std::fmt;
 
+use ghostex_gx_chat_core::session::appended_notes::{with_system_notes, SYSTEM_CLOSE, SYSTEM_OPEN};
 use serde_json::Value;
 
 use super::v2_rollout::CoordinatorVersion;
@@ -297,21 +298,38 @@ pub fn changes_between(from: Release, to: Release) -> Vec<(&'static str, &'stati
         .collect()
 }
 
-/// Prefix shared by every automatic minor-upgrade message sent to a running coordinator.
-pub const VERSION_UPGRADE_MESSAGE_PREFIX: &str =
-    "Ghostex: your instructions were updated from Coordinator ";
+const VERSION_MARK: &str = "<ghostex-coordinator-update/>";
 
-/// The message a coordinator on `from` gets once it is idle, to bring it to `to`.
+/// CDXC:Coordinators 2026-12-12 DECISION:
+/// User (R54): wrap coordinator version updates in a tag and hide them in chat. Keep the whole delta in one system block, without the passive reply instructions of `system_message`. A user can paste the same release notes, so the words alone never identify an update.
 pub fn upgrade_message(from: Release, to: Release) -> String {
     let mut message = format!(
-        "{VERSION_UPGRADE_MESSAGE_PREFIX}{from} to {to}. Only the changes are below; follow them from now on. You don't need to re-read your whole guide."
+        "Ghostex: your instructions were updated from Coordinator {from} to {to}. Only the changes are below; follow them from now on. You don't need to re-read your whole guide."
     );
     for (version, changes) in changes_between(from, to) {
         message.push_str(&format!(
             "\n\nWhat changed in Coordinator {version}:\n{changes}"
         ));
     }
-    message
+    with_system_notes("", &[&message, VERSION_MARK])
+        .trim_start()
+        .to_owned()
+}
+
+/// Return any words following the generated block, including a real prompt joined by the agent.
+pub(crate) fn after_version_update(text: &str) -> Option<&str> {
+    let (block, rest) = text
+        .trim_start()
+        .strip_prefix(SYSTEM_OPEN)?
+        .split_once(SYSTEM_CLOSE)?;
+    block
+        .trim_end()
+        .ends_with(VERSION_MARK)
+        .then_some(rest.trim_start())
+}
+
+pub(crate) fn is_version_update(text: &str) -> bool {
+    after_version_update(text) == Some("")
 }
 
 /// The settings-file key of "Use Coordinator v2" (Settings > Coordinators).

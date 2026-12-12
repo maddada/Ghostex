@@ -259,19 +259,9 @@ fn coordinator_playbook_note(
         ghostex_gx_chat_core::session::appended_notes::dismissed_note(&names)
             .map(|note| (names, note))
     };
-    // Do not append the generic "playbook changed, run guide" footer onto Ghostex's own
-    // Coordinator minor-upgrade message (`version_upgrades.rs`), which already lists only the
-    // changes and tells the coordinator it does not need to re-read its whole guide (W187).
-    let is_version_upgrade_note = text
-        .trim_start()
-        .starts_with(crate::coordinators::VERSION_UPGRADE_MESSAGE_PREFIX);
-    let playbook = if is_version_upgrade_note {
-        None
-    } else {
-        crate::coordinators::playbook_update_note(&db, &repository, &key)
-            .ok()
-            .flatten()
-    };
+    let playbook = crate::coordinators::playbook_update_note(&db, &repository, &key)
+        .ok()
+        .flatten();
     let session = repository
         .get_session(project_id, session_id)
         .ok()
@@ -591,10 +581,18 @@ pub(crate) async fn send_session_chat_message_with_draft(
     let lock = session_send_lock(project_id, session_id);
     let _owned = lock.lock().await;
     // Read before the message goes, so the open questions it answers by tag are left out.
-    let notes = coordinator_playbook_note(state, project_id, session_id, text, source);
+    // Like other internal notes, an upgrade carries neither the generic guide reminder
+    // nor a held message intended for the next real prompt. Keep the original send source
+    // for startup and queue ordering.
+    let version_update = crate::coordinators::is_version_update(text);
+    let notes = if version_update {
+        None
+    } else {
+        coordinator_playbook_note(state, project_id, session_id, text, source)
+    };
     // What `agents send --with-next` held for this session goes with this message: inside it for
     // Claude Code, as messages of their own right after it for other agents (`send_held_with_next`).
-    let held = if carries_held_notes(text, source) {
+    let held = if !version_update && carries_held_notes(text, source) {
         crate::session_chat_send::take_held_with_next(state, project_id, session_id)
     } else {
         Vec::new()
@@ -1643,7 +1641,8 @@ async fn send_session_chat_message_locked(
     }
     // Ghostex's own note (`send_ghostex_notes`) is never watched: a note that did not land must not
     // come back as the user's message or raise a delivery card; it goes again with the next one.
-    let ghostex_note = source == SessionChatMessageSource::GhostexNote;
+    let ghostex_note = source == SessionChatMessageSource::GhostexNote
+        || crate::coordinators::is_version_update(text);
     let send_probe = if ghostex_note {
         None
     } else {

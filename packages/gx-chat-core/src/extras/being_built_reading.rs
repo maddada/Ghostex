@@ -134,6 +134,9 @@ pub fn reading_value(
 ) -> Option<Value> {
     let id = text(page, "id");
     let mut message = request_message(state, page)?;
+    if crate::session::appended_notes::is_system_only(&message) {
+        return None;
+    }
     if let Some(shown) = crate::session::appended_notes::shown_message(&message) {
         message = shown;
     }

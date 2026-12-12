@@ -530,6 +530,8 @@ pub async fn run_session_chat_follower(
                     &mut appended,
                     &mut appended_lifecycle,
                 );
+                crate::session_chat_history::hide_version_updates(&mut tail.messages);
+                crate::session_chat_history::hide_version_updates(&mut appended);
                 let frame_type = if want_snapshot {
                     "sessionChatSnapshot"
                 } else {
@@ -666,8 +668,9 @@ pub async fn run_session_chat_follower(
                         activity_command_probe_ticks = crate::session_chat_terminal_activity::SESSION_CHAT_ACTIVITY_COMMAND_PROBE_TICKS;
                     }
                     let last_index = batches.len() - 1;
-                    for (index, batch) in batches.iter().enumerate() {
-                        transcript_prompt.advance(batch);
+                    for (index, mut batch) in batches.into_iter().enumerate() {
+                        crate::session_chat_history::hide_version_updates(&mut batch);
+                        transcript_prompt.advance(&batch);
                         let batch_lifecycle = if index == last_index {
                             lifecycle.as_ref()
                         } else {
@@ -682,7 +685,7 @@ pub async fn run_session_chat_follower(
                             &config,
                             &stream,
                             epoch,
-                            batch,
+                            &batch,
                             batch_lifecycle,
                             batch_superseded,
                         );

@@ -9,6 +9,7 @@
 //! The LRU cache is load bearing and is ported with it: reopening a section the user already
 //! expanded must not walk history again, which on a long conversation is several round trips.
 
+use crate::session::appended_notes::is_system_only;
 use crate::state::ChatRow;
 use std::collections::BTreeMap;
 
@@ -138,6 +139,9 @@ impl DeferredWalk {
             }
             if self.found_end {
                 if let Ok(message) = serde_json::from_value::<ChatMessage>(row.clone()) {
+                    if is_system_only(&message) {
+                        continue;
+                    }
                     // A message sent mid-turn is shown here as the main list shows it.
                     let message =
                         crate::session::appended_notes::shown_message(&message).unwrap_or(message);
@@ -192,7 +196,14 @@ pub fn keep_held_work(
             continue;
         };
         if end > start {
-            loaded.insert(folded.id.clone(), held.list[start + 1..=end].to_vec());
+            loaded.insert(
+                folded.id.clone(),
+                held.list[start + 1..=end]
+                    .iter()
+                    .filter(|row| !is_system_only(row))
+                    .cloned()
+                    .collect(),
+            );
         }
     }
 }
