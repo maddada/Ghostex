@@ -7,28 +7,33 @@
 //!   (linux.rs).
 //! - macOS: an IOSurface, wrapped as a BGRA `CVPixelBuffer` and drawn with `paint_surface`, which
 //!   samples it through Metal's texture cache with no copy at all (macos.rs).
-//! - Windows: CPU frames (`on_paint`) only; GPUI's D3D11 renderer has no external-texture
-//!   primitive yet.
+//! - Windows: a Direct3D 11 texture shared by NT handle, opened on GPUI's own Direct3D 11 device
+//!   and copied on the GPU into a `DirectXDynamicTexture` before the callback returns
+//!   (d3d11.rs).
 //!
 //! Only while Windowless web views is on (cef/windowless_pages.rs); off, nothing here runs and the
 //! chat extension slots take CPU frames.
 //!
 //! CDXC:Browser 2026-12-09 WHY:
-//! A CPU frame costs a BGRA copy out of Chromium's GPU process and an upload into GPUI every paint (about 8 MB per 1080p frame, 0.5 GB/s at 60 fps), so pages take Chromium's GPU buffer instead, as opencode-rune does (docs/2026-12-09/chat-extensions/rune-cef-gpui.txt): zero-copy on macOS, one GPU-to-GPU copy on Linux (CEF takes the dmabuf back when the callback returns). CEF calls either `OnPaint` or `OnAcceleratedPaint` for a page's whole life, chosen by `shared_texture_enabled` when it is made, so the choice is made before a page exists. On Linux a 16x16 linear ARGB buffer is allocated with GBM before CEF starts (only then does Chromium get its Vulkan switches), then imported into GPUI's device and read back before the first windowless page is made; an import that fails or reads back all zeros (drivers without dmabuf import, such as some NVIDIA ones, no X server, software Vulkan) keeps every page on CPU frames. A frame that fails later turns GPU frames off for pages made after it and is dropped. `GHOSTEX_CEF_GPU_FRAMES=0` forces CPU frames on every OS.
+//! A CPU frame costs a BGRA copy out of Chromium's GPU process and an upload into GPUI every paint (about 8 MB per 1080p frame, 0.5 GB/s at 60 fps), so pages take Chromium's GPU buffer instead, as opencode-rune does (docs/2026-12-09/chat-extensions/rune-cef-gpui.txt): zero-copy on macOS, one GPU-to-GPU copy on Linux and Windows (CEF takes the dmabuf or shared texture back when the callback returns). CEF calls either `OnPaint` or `OnAcceleratedPaint` for a page's whole life, chosen by `shared_texture_enabled` when it is made, so the choice is made before a page exists. On Linux a 16x16 linear ARGB buffer is allocated with GBM before CEF starts (only then does Chromium get its Vulkan switches), then imported into GPUI's device and read back before the first windowless page is made; an import that fails or reads back all zeros (drivers without dmabuf import, such as some NVIDIA ones, no X server, software Vulkan) keeps every page on CPU frames. A frame that fails later turns GPU frames off for pages made after it and is dropped. `GHOSTEX_CEF_GPU_FRAMES=0` forces CPU frames on every OS.
 //! SEE-ALSO: .dependencies/zed crates/gpui_wgpu/src/fast/external_texture.rs (the dmabuf import), crates/gpui_apple/src/metal_renderer.rs `draw_surfaces` (the BGRA surface), docs/2026-12-09/chat-extensions/WINDOWLESS.md (the seam).
 
+#[cfg(target_os = "windows")]
+mod d3d11;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 use super::{FrameSlot, GpuPageFrame, set_accelerated_paint_hook};
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 use cef::{AcceleratedPaintInfo, PaintElementType, Rect};
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 use std::sync::{Arc, Mutex, Weak};
 
+#[cfg(target_os = "windows")]
+use d3d11 as platform;
 #[cfg(target_os = "linux")]
 use linux as platform;
 #[cfg(target_os = "macos")]
@@ -77,7 +82,7 @@ pub(crate) fn install() -> bool {
     if !crate::cef::windowless_pages() {
         return false;
     }
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     {
         let turned_off = turned_off_by_environment();
         // Linux names its choice while probing (linux.rs); macOS has no probe, so it is named
@@ -99,7 +104,7 @@ pub(crate) fn install() -> bool {
         set_accelerated_paint_hook(accelerated_paint);
         true
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {
         false
     }
@@ -107,11 +112,11 @@ pub(crate) fn install() -> bool {
 
 /// No GPU frame this long after the first page was shown on screen means Chromium is not sending
 /// them (its GPU process could not share buffers): pages made after that take CPU frames.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 const FIRST_FRAME_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(6);
 
 /// A GPU frame arrived and showed something: the path works on this computer.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 static PROVEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// A page was drawn on screen for the first time (`FrameSlot::note_shown`): arms the first-frame
@@ -120,7 +125,7 @@ static PROVEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::ne
 /// CDXC:Browser 2026-12-09 WHY:
 /// The watchdog used to start with the first GPU page made. A page made while its project is off screen paints at 1 fps or not at all, so the watchdog fired and every later page in the session took CPU frames. Only a page on screen at a non-zero size is owed a frame.
 pub(crate) fn page_shown() {
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     if super::accelerated_paint_hook().is_some()
         && !PROVEN.load(std::sync::atomic::Ordering::Acquire)
     {
@@ -128,7 +133,7 @@ pub(crate) fn page_shown() {
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 fn start_first_frame_watchdog() {
     static STARTED: std::sync::Once = std::sync::Once::new();
     STARTED.call_once(|| {
@@ -150,13 +155,13 @@ fn start_first_frame_watchdog() {
 
 /// The page's textures, kept from frame to frame (a new frame is copied into the same texture on
 /// Linux) and shared by the frames pushed into its slot.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 struct PageTextures {
     slot: Weak<FrameSlot>,
     frames: Mutex<platform::Frames>,
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 impl PageTextures {
     fn frames(&self) -> std::sync::MutexGuard<'_, platform::Frames> {
         self.frames
@@ -166,10 +171,10 @@ impl PageTextures {
 }
 
 /// Every live page's textures, found by its slot. Pages are few; dead ones are pruned on each look.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 static PAGES: Mutex<Vec<Arc<PageTextures>>> = Mutex::new(Vec::new());
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 fn page_textures(slot: &Arc<FrameSlot>) -> Arc<PageTextures> {
     let mut pages = PAGES.lock().unwrap_or_else(|poison| poison.into_inner());
     pages.retain(|page| page.slot.strong_count() > 0);
@@ -189,7 +194,7 @@ fn page_textures(slot: &Arc<FrameSlot>) -> Arc<PageTextures> {
 
 /// The frame slot's hook: keeps the frame (CEF's buffer is valid only during the call) and pushes
 /// a `GpuPageFrame` into the slot.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 fn accelerated_paint(
     slot: &Arc<FrameSlot>,
     type_: PaintElementType,
@@ -226,7 +231,7 @@ fn accelerated_paint(
 }
 
 /// What the slot hands the element: the page's current textures.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 struct PageFrame {
     page: Arc<PageTextures>,
     /// The view's size in pixels when this frame came.
@@ -235,7 +240,7 @@ struct PageFrame {
     arrived: std::time::Instant,
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 impl GpuPageFrame for PageFrame {
     fn size(&self) -> (u32, u32) {
         self.size

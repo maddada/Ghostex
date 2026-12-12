@@ -29,7 +29,7 @@
 //! Software renderers (Xvfb/llvmpipe, detected via `WgpuContext::is_software_adapter`) keep CPU
 //! frames capped at 60 fps because asking 120 on Xvfb dropped the window's own redraws from ~16/s
 //! to ~7/s. On real hardware GPUs that still take CPU frames (Linux NVIDIA where dmabuf imports
-//! read back empty, and Windows before D3D11 shared textures land), frames now upload via dirty-rect
+//! read back empty, and Windows when GPUI draws on another adapter than Chromium, see `gpu_frames/d3d11.rs`), frames now upload via dirty-rect
 //! `WgpuDynamicTexture::write_region` on Linux and target the display's refresh rate up to
 //! `MAX_CPU_DISPLAY_FRAME_RATE` (144 fps, or a clean integer divisor such as 120 fps on a 240Hz
 //! display; overrideable via `GHOSTEX_CEF_CPU_MAX_HZ`). Rates above the display's are never asked
