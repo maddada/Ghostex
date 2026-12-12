@@ -284,6 +284,7 @@ async fn submit_inner(
     tokio::task::spawn_blocking(move || {
         let started = Instant::now();
         note_flow_page_seen(&state, &record, &answers);
+        settle_linked_done_statuses(&state, &record, &id);
         delivery::refresh(&state, &record);
         delivery::log_timing(
             &state,
@@ -341,6 +342,7 @@ pub(super) fn mark_seen_locally(state: &AppState, record: &Value, id: &str) {
         return;
     };
     let _ = crate::session_chat_open_questions::set_removed(state, &project, &session, id);
+    settle_linked_done_statuses(state, record, id);
     if let Ok(db) = crate::storage::open_gxserver_database(&state.paths) {
         let title: String = record
             .get("title")
@@ -359,6 +361,38 @@ pub(super) fn mark_seen_locally(state: &AppState, record: &Value, id: &str) {
     }
     crate::session_chat_resources::invalidate_cache();
     crate::session_chat_open_questions::refresh(state, &project, &session, None);
+}
+
+/// Immediately settles any unseen Done status cards linked to `id` (moving stale duplicate
+/// cards quietly into Inbox > Recent) and clears any sticky `Unlinked Live pages` prompt for `id`
+/// on the page's local publishing session (`Q1114` `cascade-settle` + `honest-digest-no-wake`).
+pub(super) fn settle_linked_done_statuses(state: &AppState, record: &Value, id: &str) {
+    let reference = record["sessionRef"].as_str().unwrap_or_default();
+    if !reference.starts_with(&format!("{}:", state.metadata.server_id.as_str())) {
+        return;
+    }
+    let (Some(project), Some(session)) =
+        crate::agent_hooks::probing::parse_global_session_ref(reference)
+    else {
+        return;
+    };
+    let Ok(db) = crate::storage::open_gxserver_database(&state.paths) else {
+        return;
+    };
+    let repository = crate::domain::DomainRepository::new(&db, state.metadata.server_id.as_str());
+    let _ = crate::session_needs_you::settle_done_statuses_for_page(
+        state,
+        &db,
+        &repository,
+        &project,
+        &session,
+        id,
+    );
+    crate::coordinators::forget_unlinked_coordinator_pages(
+        &db,
+        &(project, session),
+        &[id.to_string()],
+    );
 }
 
 /// Whether a page's record was published from the coordinator flow page's file (`ghostex

@@ -194,6 +194,11 @@ pub const V2_RELEASES: &[CoordinatorRelease] = &[
         instructions: "cabb09a52c10b70c",
         changes: "Continue designs with their author. Read `ghostex coordinator panel show` before every launch, then pass --revision and --rule <number|default> to start-thread. Propose panel edits for user review.",
     },
+    CoordinatorRelease {
+        version: "2.27",
+        instructions: "d77248a4569889d1",
+        changes: "- **One result per task in Inbox:** if an active Live page in **Pings** or **Finished** already covers an item, `item done` never posts a second unread **Finished** card for it (even with `--landed main`; any bundled side fix records quietly in **Recent** without repeating the page link). When no Live page covers the task, completed work (both landed code and non-code findings) posts unread in **Finished** by default, staying quiet in **Recent** only for post-answer wrap-ups or `--no-status`.\n- **No stale cards or fake digests:** answering, opening, or marking a Live page seen now auto-settles any linked Done card into **Recent**, already-answered or open-ping Live pages stay inside collapsed Details instead of on the primary footer button, the shared chat core deduplicates same-page rows across Pings and Finished, passive digests report exact Inbox placement (never pass routine `--wake`), and sticky **Unlinked Live pages** prompts prune opened, superseded, or answered pages.",
+    },
 ];
 
 /// A `major.minor` coordinator version.

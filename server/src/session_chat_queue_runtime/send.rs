@@ -303,7 +303,13 @@ fn coordinator_playbook_note(
         .and_then(|session| open_questions_note(state, &db, &key, session, text));
     let unlinked_pages = (reminders && crate::coordinators::is_coordinator_v2(&db, &key))
         .then(|| {
-            crate::coordinators::pending_unlinked_pages_note(state, &db, &key, session.as_ref())
+            crate::coordinators::pending_unlinked_pages_note(
+                state,
+                &db,
+                &key,
+                session.as_ref(),
+                Some(text),
+            )
         })
         .flatten();
     let digest = {

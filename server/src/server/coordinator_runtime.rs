@@ -2803,11 +2803,16 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                                 let auto_resolve = open_ask_tags.is_empty();
                                 let summary =
                                     action.item_done_summary.as_deref().unwrap_or_default();
+                                let delivery_note = action
+                                    .item_done_delivery
+                                    .as_deref()
+                                    .filter(|s| !s.trim().is_empty())
+                                    .unwrap_or("status posted");
                                 let mut state_note = if auto_resolve {
-                                    "status posted, auto-resolved".to_string()
+                                    format!("{delivery_note}, auto-resolved")
                                 } else {
                                     format!(
-                                        "status posted, kept open for {}",
+                                        "{delivery_note}, kept open for {}",
                                         open_ask_tags.join(", ")
                                     )
                                 };
@@ -3941,6 +3946,26 @@ pub(crate) fn handle_coordinator_http(
     if endpoint_path == "/api/coordinatorWork"
         && params.get("op").and_then(Value::as_str) == Some("done")
         && output.result.get("alreadyDone") != Some(&Value::Bool(true))
+        && params.get("noStatus").and_then(Value::as_bool) == Some(true)
+        && output.result.get("workerScoped") == Some(&Value::Bool(true))
+    {
+        let caller_key = (
+            params
+                .get("projectId")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            params
+                .get("sessionId")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+        );
+        coordinators::note_thread_item_done_delivery(&caller_key, "no status card (--no-status)");
+    }
+    if endpoint_path == "/api/coordinatorWork"
+        && params.get("op").and_then(Value::as_str) == Some("done")
+        && output.result.get("alreadyDone") != Some(&Value::Bool(true))
         && params.get("noStatus").and_then(Value::as_bool) != Some(true)
         && params.get("byUser").and_then(Value::as_bool) != Some(true)
     {
@@ -3977,14 +4002,13 @@ pub(crate) fn handle_coordinator_http(
             .or_else(|| params.get("text").and_then(Value::as_str))
             .map(str::trim)
             .unwrap_or_default();
-        let skip_dup_page = should_skip_done_status_for_live_page(
+        let page_coverage = classify_done_page_coverage(
             state,
             db,
             worker_scoped,
             &caller_key,
             &coord_pid,
             &coord_sid,
-            landed,
             summary,
             &output.result,
         );
@@ -4021,169 +4045,246 @@ pub(crate) fn handle_coordinator_http(
                 crate::visual_pages::note_page_purpose(&state.paths.root_dir, &page_id, *purpose);
             }
         }
-        if !skip_dup_page && is_v2 {
-            match gate_outcome {
-                crate::coordinators::CompletionGateOutcome::HoldMidstep {
-                    held_for,
-                    parent_ready_to_close,
-                } => {
-                    if let Some(parent_ref) = parent_ready_to_close {
-                        crate::coordinators::record_coordinator_digest(
-                            db,
-                            &coord_key,
-                            &format!(
-                                "All sub-items of {parent_ref} are done; close {parent_ref} to post the final Finished card."
-                            ),
-                        );
-                    }
+        if is_v2 {
+            // CDXC:Coordinators 2026-12-12 DECISION (Q1112-Q1114 "One result per task in Inbox"):
+            // User, after W22 posted both Q24 ("Choose a look for How Ghostex works") in Pings
+            // and unread S11 ("Six onboarding designs ready") in Finished because `--landed main`
+            // bypassed W186, while W24's AWS finding (`--landed none`) was buried in Recent:
+            // "please just to keep it simple. if there's no live page, and some work was completed
+            // i dont mind getting status about it. but if work is finished and i already got live
+            // page about it then no need for status telling me to look at the fucking live page.
+            // the live page is already in my inbox maan. it's sooo simple"
+            // - Q1112 `fold-into-ping`: when an open question Live page already sits in Pings,
+            //   NEVER post an unread Finished card (even if `--landed main` also landed a small
+            //   fix; log any bundled side fix quietly into Recent with the open page demoted out
+            //   of the footer action button).
+            // - Q1113 (user note): when no Live page covers this task, completed work posts unread
+            //   in Finished by default (both landed code and non-code findings like W24), staying
+            //   quiet in Recent only when closing a `--landed none` item right after the user
+            //   answered its ask/page (`recently_answered`, Q1093) or when `--no-status` is passed.
+            // - Q1114 `demote-old-page-cta` + `honest-digest-no-wake`: demote already-answered,
+            //   opened/seen, retired, or open-ping Live pages out of the footer action button into
+            //   collapsed Details, and record exact Inbox placement on `ThreadTurnSelfAction`.
+            match page_coverage {
+                DonePageCoverage::StatusPage => {
                     if let Some(obj) = output.result.as_object_mut() {
-                        obj.insert("statusDelivery".to_string(), json!("held-midstep"));
-                        obj.insert("heldFor".to_string(), json!(held_for));
+                        obj.insert("statusDelivery".to_string(), json!("covered-by-page"));
+                    }
+                    if worker_scoped {
+                        coordinators::note_thread_item_done_delivery(
+                            &caller_key,
+                            "covered by status Live page in Finished",
+                        );
                     }
                 }
-                gate @ (crate::coordinators::CompletionGateOutcome::PostSingle
-                | crate::coordinators::CompletionGateOutcome::PostConsolidated { .. }) => {
-                    let headline = output.result["doneHeadline"]
-                        .as_str()
-                        .or_else(|| output.result["title"].as_str())
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .unwrap_or("Completed update");
-                    let note = output.result["doneNote"]
-                        .as_str()
-                        .or_else(|| params.get("note").and_then(Value::as_str))
-                        .map(str::trim)
-                        .unwrap_or_default();
-                    let release = output.result["release"]
-                        .as_str()
-                        .map(str::trim)
-                        .unwrap_or_default();
-                    let item_ref = output.result["ref"].as_str().unwrap_or_default();
-                    let mut links = result_link_urls(&output.result);
-                    let (effective_landed, effective_release, consolidated_note) = match gate {
-                        crate::coordinators::CompletionGateOutcome::PostConsolidated {
-                            pieces,
-                            best_landed,
-                            best_release,
-                            extra_links,
+                DonePageCoverage::OpenQuestionPage { page_ids }
+                    if landed.is_empty() || landed.eq_ignore_ascii_case("none") =>
+                {
+                    let _ = page_ids;
+                    if let Some(obj) = output.result.as_object_mut() {
+                        obj.insert("statusDelivery".to_string(), json!("covered-by-page"));
+                    }
+                    if worker_scoped {
+                        coordinators::note_thread_item_done_delivery(
+                            &caller_key,
+                            "covered by open Live page in Pings",
+                        );
+                    }
+                }
+                other_coverage => {
+                    let open_question_pages: Vec<String> = match other_coverage {
+                        DonePageCoverage::OpenQuestionPage { page_ids } => page_ids,
+                        _ => Vec::new(),
+                    };
+                    let has_open_question_page = !open_question_pages.is_empty();
+                    match gate_outcome {
+                        crate::coordinators::CompletionGateOutcome::HoldMidstep {
+                            held_for,
+                            parent_ready_to_close,
                         } => {
-                            for url in extra_links {
-                                if !links.iter().any(|existing| existing == &url) {
-                                    links.push(url);
-                                }
+                            if let Some(parent_ref) = parent_ready_to_close {
+                                crate::coordinators::record_coordinator_digest(
+                                    db,
+                                    &coord_key,
+                                    &format!(
+                                        "All sub-items of {parent_ref} are done; close {parent_ref} to post the final Finished card."
+                                    ),
+                                );
                             }
-                            let eff_landed =
-                                if landed.is_empty() || landed.eq_ignore_ascii_case("none") {
-                                    best_landed
-                                } else {
-                                    landed.to_string()
-                                };
-                            let eff_rel = if release.is_empty() {
-                                best_release
-                            } else {
-                                release.to_string()
-                            };
-                            let rollup_lines: Vec<String> = pieces
-                                .iter()
-                                .map(|p| {
-                                    if p.summary.trim().is_empty() {
-                                        format!("- {} {}", p.reference, p.title)
+                            if let Some(obj) = output.result.as_object_mut() {
+                                obj.insert("statusDelivery".to_string(), json!("held-midstep"));
+                                obj.insert("heldFor".to_string(), json!(held_for));
+                            }
+                            if worker_scoped {
+                                coordinators::note_thread_item_done_delivery(
+                                    &caller_key,
+                                    "held mid-step in In progress",
+                                );
+                            }
+                        }
+                        gate @ (crate::coordinators::CompletionGateOutcome::PostSingle
+                        | crate::coordinators::CompletionGateOutcome::PostConsolidated {
+                            ..
+                        }) => {
+                            let headline = output.result["doneHeadline"]
+                                .as_str()
+                                .or_else(|| output.result["title"].as_str())
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .unwrap_or("Completed update");
+                            let note = output.result["doneNote"]
+                                .as_str()
+                                .or_else(|| params.get("note").and_then(Value::as_str))
+                                .map(str::trim)
+                                .unwrap_or_default();
+                            let release = output.result["release"]
+                                .as_str()
+                                .map(str::trim)
+                                .unwrap_or_default();
+                            let item_ref = output.result["ref"].as_str().unwrap_or_default();
+                            let mut links = result_link_urls(&output.result);
+                            let (effective_landed, effective_release, consolidated_note) = match gate
+                            {
+                                crate::coordinators::CompletionGateOutcome::PostConsolidated {
+                                    pieces,
+                                    best_landed,
+                                    best_release,
+                                    extra_links,
+                                } => {
+                                    for url in extra_links {
+                                        if !links.iter().any(|existing| existing == &url) {
+                                            links.push(url);
+                                        }
+                                    }
+                                    let eff_landed = if landed.is_empty()
+                                        || landed.eq_ignore_ascii_case("none")
+                                    {
+                                        best_landed
+                                    } else {
+                                        landed.to_string()
+                                    };
+                                    let eff_rel = if release.is_empty() {
+                                        best_release
+                                    } else {
+                                        release.to_string()
+                                    };
+                                    let rollup_lines: Vec<String> = pieces
+                                        .iter()
+                                        .map(|p| {
+                                            if p.summary.trim().is_empty() {
+                                                format!("- {} {}", p.reference, p.title)
+                                            } else {
+                                                format!(
+                                                    "- {} {}: {}",
+                                                    p.reference,
+                                                    p.title,
+                                                    p.summary.trim()
+                                                )
+                                            }
+                                        })
+                                        .collect();
+                                    let merged_note = if note.is_empty() {
+                                        format!(
+                                            "All {} parts completed:\n{}",
+                                            pieces.len(),
+                                            rollup_lines.join("\n")
+                                        )
                                     } else {
                                         format!(
-                                            "- {} {}: {}",
-                                            p.reference,
-                                            p.title,
-                                            p.summary.trim()
+                                            "{note}\n\nAll {} parts completed:\n{}",
+                                            pieces.len(),
+                                            rollup_lines.join("\n")
                                         )
-                                    }
-                                })
-                                .collect();
-                            let merged_note = if note.is_empty() {
-                                format!(
-                                    "All {} parts completed:\n{}",
-                                    pieces.len(),
-                                    rollup_lines.join("\n")
-                                )
-                            } else {
-                                format!(
-                                    "{note}\n\nAll {} parts completed:\n{}",
-                                    pieces.len(),
-                                    rollup_lines.join("\n")
-                                )
+                                    };
+                                    (eff_landed, eff_rel, merged_note)
+                                }
+                                _ => (landed.to_string(), release.to_string(), note.to_string()),
                             };
-                            (eff_landed, eff_rel, merged_note)
-                        }
-                        _ => (landed.to_string(), release.to_string(), note.to_string()),
-                    };
-                    let link_purposes = finished_link_purposes(state, &links, &declared_purposes);
-                    let card = crate::coordinators::build_done_card(
-                        headline,
-                        summary,
-                        &consolidated_note,
-                        &effective_landed,
-                        &effective_release,
-                        item_ref,
-                        &links,
-                        &link_purposes,
-                    );
-                    let thread_label = output.result["threadTitle"].as_str().unwrap_or_default();
-                    // CDXC:Coordinators 2026-12-10 DECISION:
-                    // User, of a "Done: Triage GitHub issues and PRs" card sent right after they answered
-                    // the Triage page themselves: "man this status you sent me is very bad because I 100%
-                    // know that this happened man. I just did it I mean. so why are you telling me this?"
-                    // On "When should a Done card show up?" (Q1091-Q1093) they picked:
-                    // - Q1091 `landed-only-default`: auto-post an unread Finished card only for landed
-                    //   code/builds (`main|app|release|phone`); `--landed none` skips the unread card by
-                    //   default unless opted in with `--status`.
-                    // - Q1092 `recent-dimmed`: skipped `--landed none` finishes go quietly straight into
-                    //   Inbox > Recent as already-seen (zero unread badge, zero Seen click).
-                    // - Q1093 `server-rule-default`, `skip-recent-user-answer`, `no-chat-echo`,
-                    //   `keep-opt-in-flag`: enforced in gxserver; even `--status` stays quiet (Recent)
-                    //   when `--landed none` closes an item whose Live page or ask the user just answered
-                    //   (within 30 min).
-                    let is_landed_none = effective_landed.is_empty()
-                        || effective_landed.eq_ignore_ascii_case("none");
-                    let explicit_status =
-                        params.get("postStatus").and_then(Value::as_bool) == Some(true);
-                    let recently_answered = is_landed_none
-                        && item_recently_answered_by_user(
-                            state,
-                            db,
-                            worker_scoped,
-                            &caller_key,
-                            &coord_pid,
-                            &coord_sid,
-                            summary,
-                            &output.result,
-                        );
-                    let pre_seen =
-                        is_landed_none && !checkpoint && (!explicit_status || recently_answered);
-                    if let Some(status_id) =
-                        crate::session_needs_you::add_auto_status_note_with_extras(
-                            state,
-                            db,
-                            repository,
-                            &coord_pid,
-                            &coord_sid,
-                            &card.title,
-                            &card.body,
-                            thread_label,
-                            "done",
-                            item_ref,
-                            crate::session_needs_you::StatusNoteExtras {
-                                availability: card.availability,
-                                details: card.details,
-                                action: card.action,
-                                pre_seen,
-                            },
-                        )
-                    {
-                        if let Some(obj) = output.result.as_object_mut() {
-                            obj.insert("statusId".to_string(), json!(status_id));
-                            obj.insert(
-                                "statusDelivery".to_string(),
-                                json!(if pre_seen { "recent" } else { "status" }),
+                            let link_purposes =
+                                finished_link_purposes(state, &links, &declared_purposes);
+                            let mut demoted_pages =
+                                demoted_done_page_ids(state, db, &coord_pid, &coord_sid, &links);
+                            for id in &open_question_pages {
+                                demoted_pages.insert(id.to_ascii_lowercase());
+                            }
+                            let card = crate::coordinators::build_done_card(
+                                headline,
+                                summary,
+                                &consolidated_note,
+                                &effective_landed,
+                                &effective_release,
+                                item_ref,
+                                &links,
+                                &link_purposes,
+                                &demoted_pages,
                             );
+                            let thread_label =
+                                output.result["threadTitle"].as_str().unwrap_or_default();
+                            let is_landed_none = effective_landed.is_empty()
+                                || effective_landed.eq_ignore_ascii_case("none");
+                            let recently_answered = is_landed_none
+                                && item_recently_answered_by_user(
+                                    state,
+                                    db,
+                                    worker_scoped,
+                                    &caller_key,
+                                    &coord_pid,
+                                    &coord_sid,
+                                    summary,
+                                    &output.result,
+                                );
+                            // Open question page in Pings -> side fix logs quietly in Recent
+                            // (`Q1112`). No Live page -> unread in Finished by default, except
+                            // post-answer wrap-ups (`recently_answered`, `Q1093`/`Q1113`).
+                            let pre_seen =
+                                has_open_question_page || (recently_answered && !checkpoint);
+                            if let Some(status_id) =
+                                crate::session_needs_you::add_auto_status_note_with_extras(
+                                    state,
+                                    db,
+                                    repository,
+                                    &coord_pid,
+                                    &coord_sid,
+                                    &card.title,
+                                    &card.body,
+                                    thread_label,
+                                    "done",
+                                    item_ref,
+                                    crate::session_needs_you::StatusNoteExtras {
+                                        availability: card.availability,
+                                        details: card.details,
+                                        action: card.action,
+                                        pre_seen,
+                                    },
+                                )
+                            {
+                                let delivery_tag = if has_open_question_page {
+                                    "recent-side-fix"
+                                } else if pre_seen {
+                                    "recent"
+                                } else {
+                                    "status"
+                                };
+                                if let Some(obj) = output.result.as_object_mut() {
+                                    obj.insert("statusId".to_string(), json!(status_id));
+                                    obj.insert("statusDelivery".to_string(), json!(delivery_tag));
+                                }
+                                if worker_scoped {
+                                    let digest_label = if has_open_question_page {
+                                        format!(
+                                            "covered by open Live page in Pings; side fix logged quietly in Recent ({status_id})"
+                                        )
+                                    } else if pre_seen {
+                                        format!("filed quietly in Recent ({status_id})")
+                                    } else {
+                                        format!("unread in Finished ({status_id})")
+                                    };
+                                    coordinators::note_thread_item_done_delivery(
+                                        &caller_key,
+                                        &digest_label,
+                                    );
+                                }
+                            }
                         }
                     }
                 }
@@ -4290,24 +4391,34 @@ pub(crate) fn handle_coordinator_http(
     Ok(output.result)
 }
 
-/// True when an `item done` call should skip posting a separate `Done:` status note because the
-/// user already has the task's Live page in their Inbox: either a status Live page the worker
-/// published this turn, or (when nothing landed to `main`/`app`/`release`/`phone`) an active,
-/// unanswered question Live page sitting in Pings / Needs you for this task (W186).
+/// How a work item finishing via `item done` is already represented by a Live page in the
+/// coordinator's Inbox (`Q1112`-`Q1114`).
+enum DonePageCoverage {
+    /// No active Live page covers this task in the coordinator's Inbox.
+    None,
+    /// A status/report Live page already represents this task in Inbox > Finished.
+    StatusPage,
+    /// One or more active, unanswered question Live pages for this task already sit in Pings.
+    OpenQuestionPage { page_ids: Vec<String> },
+}
+
+/// Classifies whether an `item done` call is already covered by a Live page in the user's Inbox:
+/// either a status Live page in Finished (whatever landed), or an active unanswered question Live
+/// page in Pings (whatever landed, removing the former `--landed main` bypass that caused W22's
+/// S11 + Q24 and W8's S3 + Q14 duplicates).
 #[allow(clippy::too_many_arguments)]
-fn should_skip_done_status_for_live_page(
+fn classify_done_page_coverage(
     state: &AppState,
     db: &rusqlite::Connection,
     worker_scoped: bool,
     caller_key: &(String, String),
     coord_pid: &str,
     coord_sid: &str,
-    landed: &str,
     summary: &str,
     result: &Value,
-) -> bool {
+) -> DonePageCoverage {
     if worker_scoped && coordinators::peek_thread_published_status_page(caller_key) {
-        return true;
+        return DonePageCoverage::StatusPage;
     }
     if !coord_pid.is_empty()
         && !coord_sid.is_empty()
@@ -4321,17 +4432,17 @@ fn should_skip_done_status_for_live_page(
             result,
         )
     {
-        return true;
-    }
-    if !landed.is_empty() && !landed.eq_ignore_ascii_case("none") {
-        return false;
+        return DonePageCoverage::StatusPage;
     }
     if coord_pid.is_empty() || coord_sid.is_empty() {
-        return false;
+        return DonePageCoverage::None;
     }
     let mut candidate_ids: Vec<String> = Vec::new();
     let mut push_unique = |id: String| {
-        if !candidate_ids.iter().any(|existing| existing == &id) {
+        if !candidate_ids
+            .iter()
+            .any(|existing| existing.eq_ignore_ascii_case(&id))
+        {
             candidate_ids.push(id);
         }
     };
@@ -4348,7 +4459,24 @@ fn should_skip_done_status_for_live_page(
     for id in coordinators::extract_visual_page_ids(summary) {
         push_unique(id);
     }
+    let mut threads: Vec<(String, String)> = Vec::new();
     if worker_scoped {
+        threads.push(caller_key.clone());
+    }
+    for thread in result
+        .get("threads")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let pid = thread["projectId"].as_str().unwrap_or_default();
+        let sid = thread["sessionId"].as_str().unwrap_or_default();
+        if !pid.is_empty() && !sid.is_empty() && !threads.iter().any(|(p, s)| p == pid && s == sid)
+        {
+            threads.push((pid.to_string(), sid.to_string()));
+        }
+    }
+    if !threads.is_empty() {
         let floor_ms = result
             .get("createdAt")
             .and_then(Value::as_str)
@@ -4361,7 +4489,7 @@ fn should_skip_done_status_for_live_page(
             });
         let published =
             crate::session_chat_open_questions::read_published_page_ids(db, coord_pid, coord_sid);
-        for id in published.into_iter().rev().take(20) {
+        for id in published.into_iter().rev().take(30) {
             let Some(page) = crate::visual_pages::published_page_summary(
                 &state.paths.root_dir,
                 &id,
@@ -4370,25 +4498,85 @@ fn should_skip_done_status_for_live_page(
             ) else {
                 continue;
             };
-            if coordinators::from_thread_matches(
-                page.from_thread.as_ref(),
-                &caller_key.0,
-                &caller_key.1,
-            ) && page.created_ms.is_some_and(|created| created >= floor_ms)
+            if page.created_ms.is_some_and(|created| created >= floor_ms)
+                && threads.iter().any(|(pid, sid)| {
+                    coordinators::from_thread_matches(page.from_thread.as_ref(), pid, sid)
+                })
             {
                 push_unique(id);
             }
         }
     }
-    candidate_ids.iter().any(|id| {
-        coordinators::is_open_question_page_ping(
-            &state.paths.root_dir,
-            db,
-            coord_pid,
-            coord_sid,
-            id,
-        )
-    })
+    let open_question_ids: Vec<String> = candidate_ids
+        .into_iter()
+        .filter(|id| {
+            coordinators::is_open_question_page_ping(
+                &state.paths.root_dir,
+                db,
+                coord_pid,
+                coord_sid,
+                id,
+            )
+        })
+        .collect();
+    if open_question_ids.is_empty() {
+        DonePageCoverage::None
+    } else {
+        DonePageCoverage::OpenQuestionPage {
+            page_ids: open_question_ids,
+        }
+    }
+}
+
+/// Lowercase `/visual/<id>` page ids among `links` that must NOT become a Done card's primary
+/// footer action button (`Q1114` `demote-old-page-cta`): any Live page that is already answered,
+/// retired, opened, dismissed/removed, or currently open as a Ping in the coordinator's Inbox.
+fn demoted_done_page_ids(
+    state: &AppState,
+    db: &rusqlite::Connection,
+    coord_pid: &str,
+    coord_sid: &str,
+    links: &[String],
+) -> std::collections::HashSet<String> {
+    let mut demoted = std::collections::HashSet::new();
+    if coord_pid.is_empty() || coord_sid.is_empty() || links.is_empty() {
+        return demoted;
+    }
+    let page_ids: Vec<String> = links
+        .iter()
+        .filter_map(|url| crate::visual_pages::page_id_of(url))
+        .collect();
+    if page_ids.is_empty() {
+        return demoted;
+    }
+    let removed: std::collections::HashSet<String> =
+        crate::session_chat_open_questions::read_removed_page_ids(db, coord_pid, coord_sid)
+            .into_iter()
+            .map(|id| id.to_ascii_lowercase())
+            .collect();
+    let opened: std::collections::HashSet<String> =
+        crate::session_chat_open_questions::read_opened_page_ids(db, coord_pid, coord_sid)
+            .into_iter()
+            .map(|id| id.to_ascii_lowercase())
+            .collect();
+    for id in page_ids {
+        let lower = id.to_ascii_lowercase();
+        let is_handled_or_open_ping = removed.contains(&lower)
+            || opened.contains(&lower)
+            || crate::visual_pages::is_page_retired(&state.paths.root_dir, &id)
+            || crate::visual_pages::page_answered(&state.paths.root_dir, &id)
+            || coordinators::is_open_question_page_ping(
+                &state.paths.root_dir,
+                db,
+                coord_pid,
+                coord_sid,
+                &id,
+            );
+        if is_handled_or_open_ping {
+            demoted.insert(lower);
+        }
+    }
+    demoted
 }
 
 /// Whether a report page (a Live page that asks nothing) already tells the user about this work

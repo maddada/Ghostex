@@ -685,8 +685,68 @@ pub fn read_rows(
     out
 }
 
+/// Extracts the lowercase Live page id from a `/visual/<id>` URL, if any.
+fn visual_page_id_from_url(url: &str) -> Option<String> {
+    let path = url.split(['?', '#']).next().unwrap_or(url);
+    let mut segments = path.split('/').filter(|seg| !seg.is_empty());
+    while let Some(seg) = segments.next() {
+        if seg == "visual" {
+            let id = segments.next()?.trim();
+            if !id.is_empty() {
+                return Some(id.to_ascii_lowercase());
+            }
+        }
+    }
+    None
+}
+
+/// Lowercase `/visual/<id>` page id referenced by a status note row's primary footer action link.
+fn note_action_page_id(row: &Value) -> Option<String> {
+    let url = row
+        .get("statusAction")
+        .and_then(|action| action.get("url"))
+        .and_then(Value::as_str)?;
+    visual_page_id_from_url(url)
+}
+
+/// Demotes a superseded/duplicate unread Done status note row into a read-only Recent row so the
+/// user can still inspect its Details without seeing a second unread Finished card.
+fn settled_note_recent_row(at: i64, row: &Value, now_ms: i64) -> Value {
+    let key = text(row, "key");
+    let status_id = text(row, "statusId");
+    json!({
+        "key": format!("answered:{key}"),
+        "kind": "answered",
+        "askKind": "todo",
+        "settledWord": "Seen",
+        "title": row["title"],
+        "titleRuns": row["titleRuns"],
+        "outcome": "",
+        "age": crate::transcript::message_time::age_label(now_ms, at),
+        "at": at,
+        "body": row["body"],
+        "availability": row["availability"],
+        "detailsBody": row["detailsBody"],
+        "statusAction": row["statusAction"],
+        "readOnly": super::recent_answers::read_only(&[], ""),
+        "showInChat": Value::Null,
+        "markUnread": if status_id.is_empty() {
+            Value::Null
+        } else {
+            json!({ "type": "markInboxUnread", "statusId": status_id })
+        },
+    })
+}
+
 /// Takes the statuses out of the dock's rows: what is left (the asks), the unread statuses as the
 /// section's rows (newest first), and the opened ones as Recent rows within Recent's day.
+///
+/// CDXC:Coordinators 2026-12-12 DECISION (Q1114 `chat-core-dedup`):
+/// Shared across desktop, web, and phone: never show an unread Finished `Done:` note row whose
+/// primary Live page is already sitting unread in Pings or Finished, or whose Live page was
+/// answered/opened/dismissed/retired after the note was sent (within a 60s skew grace). Those
+/// duplicates stay out of unread Finished (and recently settled ones fold into Recent) so a Live
+/// page already in Inbox never produces a second unread card.
 #[allow(clippy::type_complexity)]
 pub fn split(
     state: &ChatState,
@@ -701,22 +761,101 @@ pub fn split(
     let mut asks = Vec::new();
     let mut unread = Vec::new();
     let mut opened = Vec::new();
+    let mut active_page_ids = std::collections::BTreeSet::new();
+    let mut settled_page_at: std::collections::BTreeMap<String, Option<i64>> =
+        std::collections::BTreeMap::new();
+    let mut record_settled = |id: &str, at: Option<i64>| {
+        let lower = id.trim().to_ascii_lowercase();
+        if lower.is_empty() {
+            return;
+        }
+        settled_page_at
+            .entry(lower)
+            .and_modify(|existing| {
+                if let (Some(prev), Some(next)) = (*existing, at) {
+                    if next > prev {
+                        *existing = Some(next);
+                    }
+                } else if existing.is_none() {
+                    *existing = at;
+                }
+            })
+            .or_insert(at);
+    };
     for (sinks, at, row) in rows {
+        let row_page_id = text(&row, "pageId").trim().to_ascii_lowercase();
         if !is_status(&row) {
+            if !row_page_id.is_empty() {
+                active_page_ids.insert(row_page_id);
+            }
             asks.push((sinks, at, row));
         } else if row["opened"] == true {
             let seen_at =
                 crate::questions::later::page_settled_at(state, text(&row, "pageId"), now_ms)
                     .unwrap_or(at);
+            if !row_page_id.is_empty() {
+                record_settled(&row_page_id, Some(seen_at));
+            }
             if now_ms - seen_at <= super::recent_answers::RECENT_KEPT_MS {
                 opened.push((seen_at, recent_row(seen_at, &row, now_ms, true)));
             }
         } else {
+            if !row_page_id.is_empty() {
+                active_page_ids.insert(row_page_id);
+            }
             unread.push((at, status_row(state, context, at, row)));
         }
     }
+    for id in crate::questions::later::removed_ids(state) {
+        let at = crate::questions::later::page_settled_at(state, &id, now_ms);
+        record_settled(&id, at);
+    }
+    for id in &state.session.retired_page_ids {
+        record_settled(id, None);
+    }
+    for entry in state.session.resource_index.view().records().iter() {
+        if entry.kind == "page" && matches!(entry.status.as_str(), "answered" | "withdrawn") {
+            let at = entry
+                .settled_at_ms
+                .or_else(|| crate::questions::later::page_settled_at(state, &entry.id, now_ms));
+            record_settled(&entry.id, at);
+        }
+    }
+    for asker in &state.transcript_view.askers {
+        if matches!(
+            asker.kind,
+            crate::transcript::open_questions::AskerKind::Page
+        ) && (asker.answered || asker.obsolete)
+        {
+            let at = crate::questions::later::page_settled_at(state, &asker.id, now_ms);
+            record_settled(&asker.id, at);
+        }
+    }
+    const SETTLE_SKEW_GRACE_MS: i64 = 60_000;
     let (notes_unread, notes_seen) = note_rows(state, context);
-    unread.extend(notes_unread);
+    for (at, row) in notes_unread {
+        if kind_of(&row) != "suggestions" {
+            if let Some(page_id) = note_action_page_id(&row) {
+                if active_page_ids.contains(&page_id) {
+                    continue;
+                }
+                if let Some(settled_at) = settled_page_at.get(&page_id) {
+                    let supersedes = settled_at.is_none_or(|s| s + SETTLE_SKEW_GRACE_MS >= at);
+                    if supersedes {
+                        let recent_at = settled_at.unwrap_or(at);
+                        if now_ms - recent_at <= super::recent_answers::RECENT_KEPT_MS {
+                            opened.push((
+                                recent_at,
+                                settled_note_recent_row(recent_at, &row, now_ms),
+                            ));
+                        }
+                        continue;
+                    }
+                }
+            }
+        }
+        unread.push((at, row));
+    }
     for (_, row) in unread.iter_mut() {
         row["section"] = json!(kind_of(row));
     }

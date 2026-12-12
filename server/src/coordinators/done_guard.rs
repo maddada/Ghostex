@@ -398,6 +398,14 @@ fn classify_link(url: &str, purpose: Option<LinkPurpose>) -> Option<(u8, String,
 
 /// Builds the complete user-facing Done status card (Q1086-Q1090). `link_purposes` names what
 /// declared Live pages among `links` are for (`(url, purpose)`); other links keep generic words.
+/// `demoted_page_ids` (lowercase `/visual/<id>` ids of Live pages that are already answered,
+/// seen/opened, retired, or currently open in Inbox Pings) stay inside collapsed Details and are
+/// never promoted to the primary footer action button.
+///
+/// CDXC:Coordinators 2026-12-12 DECISION (Q1114 `demote-old-page-cta`):
+/// User: keep already-answered or already-open Live pages out of a Done card's primary footer
+/// button (`Open Live page`), reserving the button for fresh previews, PRs, issues, or commits
+/// while keeping prior decision pages inside collapsed Details.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn build_done_card(
     headline: &str,
@@ -408,12 +416,18 @@ pub(crate) fn build_done_card(
     item_ref: &str,
     links: &[String],
     link_purposes: &[(String, LinkPurpose)],
+    demoted_page_ids: &std::collections::HashSet<String>,
 ) -> DoneCard {
     let purpose_of = |url: &str| {
         link_purposes
             .iter()
             .find(|(declared, _)| declared.trim() == url)
             .map(|(_, purpose)| *purpose)
+    };
+    let is_demoted_page = |url: &str| {
+        !demoted_page_ids.is_empty()
+            && crate::visual_pages::page_id_of(url)
+                .is_some_and(|id| demoted_page_ids.contains(&id.to_ascii_lowercase()))
     };
     let title = clean_done_headline(headline);
     let title = if title.is_empty() {
@@ -432,9 +446,11 @@ pub(crate) fn build_done_card(
         }
     }
 
-    // Single highest-priority footer action link (Q1089 `action-plus-details`).
+    // Single highest-priority footer action link (Q1089 `action-plus-details`), excluding any
+    // demoted (already answered, seen, retired, or open-ping) Live page (Q1114).
     let action = unique_links
         .iter()
+        .filter(|url| !is_demoted_page(url))
         .filter_map(|url| {
             let (priority, label, _) = classify_link(url, purpose_of(url))?;
             Some((

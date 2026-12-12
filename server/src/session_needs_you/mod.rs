@@ -33,8 +33,9 @@ pub(crate) use api::{
     add_auto_status_note, add_auto_status_note_with_extras, add_ghostex_item, add_question_item,
     changed as notify_changed, drop_ghostex_item, ghostex_item_open, handle_needs_you_request,
     highest_tag, hold_tags, insert_needs_you, needs_you_identity, reserve_tag, route_board_answer,
-    settle_chat_answers, todo_pill_answers, todo_question, todo_tag_state, todo_tags, turn_ended,
-    update_ghostex_item, withdraw_todos_with, StatusNoteExtras, SESSION_NEEDS_YOU_ENDPOINT,
+    settle_chat_answers, settle_done_statuses_for_page, todo_pill_answers, todo_question,
+    todo_tag_state, todo_tags, turn_ended, update_ghostex_item, withdraw_todos_with,
+    StatusNoteExtras, SESSION_NEEDS_YOU_ENDPOINT,
 };
 pub(crate) use runner::handle_board_command_op;
 pub(crate) use store::{
