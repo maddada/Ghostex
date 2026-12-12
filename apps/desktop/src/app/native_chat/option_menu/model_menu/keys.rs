@@ -63,7 +63,7 @@ pub(super) fn register(cx: &mut gpui::App) {
 }
 
 /// CDXC:SessionChat 2026-09-24 DECISION:
-/// User: each footer button's hotkey is "just the letter in a filled circle floating to the bottom right of the icon": R Reasoning, C Context, F Fast mode, A Account ("i want a as hotkey for accounts"). The picker had no search field ("just remove the search it's useless"), so the plain letter is the key; on a list long enough for the 2026-11-02 search field (`MODEL_MENU_SEARCH_THRESHOLD` in gx-chat-core), letters type into the field instead.
+/// User: each footer button has a letter hotkey: R Reasoning, C Context, F Fast mode, A Account ("i want a as hotkey for accounts"). Since 2026-12-12 the letter is named only in the button's tooltip, not drawn on the button (CDXC:SessionChat 2026-12-12 in render.rs). The picker had no search field ("just remove the search it's useless"), so the plain letter is the key; on a list long enough for the 2026-11-02 search field (`MODEL_MENU_SEARCH_THRESHOLD` in gx-chat-core), letters type into the field instead.
 const BUTTON_LETTERS: [(&str, &str); 4] = [
     ("reasoning", "R"),
     ("context", "C"),
