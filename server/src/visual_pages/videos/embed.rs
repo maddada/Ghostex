@@ -1,3 +1,6 @@
+//! Live pages only embed audio. Ghostex Apps still use the previous media path:
+//! an exported app has no Live page grant or player bridge (Q11–13, Q15).
+//! This keeps Q1410–13 for Apps and supersedes the Live page rules below.
 //! The publish step for a page's video and audio: local files are embedded like local images,
 //! MP4s (H.264, HEVC, AAC) are converted to WebM so Ghostex's page viewer can play them, web
 //! links to MP4s are downloaded and embedded when they fit, and a video that can't play inside
@@ -27,7 +30,7 @@ use crate::visual_pages::prepare::{is_absolute_path_start, relative_file_path};
 
 /// CDXC:SessionChat 2026-12-12 DECISION:
 /// User (Live pages Q1410 "limit-2min"): videos up to 2 minutes are converted; a longer one is not, and shows its thumbnail with a Play link.
-const MAX_CONVERT_SECONDS: f64 = 120.0;
+pub(super) const MAX_CONVERT_SECONDS: f64 = 120.0;
 /// The height a video too large for the page is converted down to before it gives up.
 const SMALLER_HEIGHT: u32 = 720;
 /// Conversions run side by side, each on several cores.
@@ -115,6 +118,7 @@ pub(crate) fn embed_media(
     html: &str,
     base_dir: &Path,
     max_total: usize,
+    live: bool,
 ) -> Result<(String, MediaReport), String> {
     let elements = media_elements(html);
     let mut report = MediaReport::default();
@@ -133,11 +137,17 @@ pub(crate) fn embed_media(
         conversion_seconds: 0.0,
         embedded_conversions: 0,
     };
-    step.warm(&elements);
+    step.warm(&elements, live);
     let mut total = html.len();
     let mut edits: Vec<(std::ops::Range<usize>, String)> = Vec::new();
     let mut unreadable = Vec::new();
     for element in &elements {
+        if live && element.is_video {
+            let markup = super::separate::video(html, element, base_dir, &mut report)?;
+            total = total + markup.len() - element.range.len();
+            edits.push((element.range.clone(), markup));
+            continue;
+        }
         let mut plays = false;
         let mut first_tile: Option<(Box<Tile>, Reason)> = None;
         let mut replacements = Vec::new();
@@ -193,8 +203,8 @@ pub(crate) fn embed_media(
             unreadable.join(", ")
         ));
     }
-    report.seconds = step.conversion_seconds;
-    report.converted = step.embedded_conversions;
+    report.seconds += step.conversion_seconds;
+    report.converted += step.embedded_conversions;
     edits.sort_by_key(|(range, _)| range.start);
     let mut out = String::with_capacity(total);
     let mut cursor = 0;
@@ -269,9 +279,9 @@ impl Step<'_> {
 
     /// Reads, downloads and probes every source, then converts the ones that need it, side by
     /// side, so the page's conversions take about as long as its longest.
-    fn warm(&mut self, elements: &[MediaElement]) {
+    fn warm(&mut self, elements: &[MediaElement], live: bool) {
         let mut jobs = Vec::new();
-        for element in elements {
+        for element in elements.iter().filter(|e| !live || !e.is_video) {
             for source in &element.sources {
                 let key = source.src.clone();
                 if self.inputs.contains_key(&key) {
@@ -381,9 +391,11 @@ impl Step<'_> {
     }
 
     fn download(&mut self, url: &str) -> WebInput {
-        let path = self
-            .temp
-            .join(format!("web-{}.{}", self.downloads, download_extension(url)));
+        let path = self.temp.join(format!(
+            "web-{}.{}",
+            self.downloads,
+            download_extension(url)
+        ));
         self.downloads += 1;
         match download(url, &path) {
             Fetched::Saved => WebInput::Saved(path.to_string_lossy().into_owned()),
@@ -750,7 +762,9 @@ fn download_extension(url: &str) -> String {
         .map(|(_, extension)| extension.to_ascii_lowercase())
         .filter(|extension| {
             (1..=5).contains(&extension.len())
-                && extension.chars().all(|character| character.is_ascii_alphanumeric())
+                && extension
+                    .chars()
+                    .all(|character| character.is_ascii_alphanumeric())
         })
         .unwrap_or_else(|| "mp4".to_string())
 }

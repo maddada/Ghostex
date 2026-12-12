@@ -82,7 +82,7 @@ pub(crate) use markup::has_element;
 pub(crate) use mentions::{is_mentions_route, read as read_page_mentions};
 pub(crate) use notice::{dismiss as dismiss_page_notice, is_notice_route};
 pub(crate) use prepare::PAGE_CONTENT_SECURITY_POLICY;
-pub(crate) use prepare::{page_too_large, prepare_page};
+pub(crate) use prepare::{page_too_large, prepare_app, prepare_page};
 pub(crate) use publish::{
     handle_publish_visual_page_http, publish_page, publish_system_page, published_page_summary,
     rewrite_stored_page_tags, visual_block_for_published_page,

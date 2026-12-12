@@ -102,10 +102,17 @@ async fn route_http_unboxed(
         return crate::visual_pages::read_page_image(state.clone(), path, query).await;
     }
 
-    // `GET /visual/video/<token>/<name>` is a video file on this computer a page links instead of
-    // embedding (visual_pages/videos/files.rs).
-    if method == Method::GET && crate::visual_pages::is_video_route(&path) {
-        return crate::visual_pages::serve_page_video(path, parts.headers).await;
+    // Capability-scoped media, including HEAD and ranges for playback and seeking.
+    if (method == Method::GET || method == Method::HEAD)
+        && crate::visual_pages::is_video_route(&path)
+    {
+        return crate::visual_pages::serve_page_video(
+            path,
+            parts.headers,
+            method == Method::HEAD,
+            std::sync::Arc::new(|| true),
+        )
+        .await;
     }
 
     // `GET /visual/<id>/asset/<hash>` is a picture split out of the page as it is served

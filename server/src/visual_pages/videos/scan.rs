@@ -6,17 +6,17 @@ use std::ops::Range;
 use super::super::prepare::{find_ignore_case, parse_start_tag, OPAQUE_ELEMENTS};
 
 /// A `<video>` or `<audio>` element, from its start tag to the end of its `</video>`.
-pub(super) struct MediaElement {
-    pub(super) is_video: bool,
+pub(in crate::visual_pages) struct MediaElement {
+    pub(in crate::visual_pages) is_video: bool,
     /// The whole element, start tag to end tag (the start tag alone when it has no end tag).
-    pub(super) range: Range<usize>,
-    pub(super) attributes: Vec<(String, String)>,
+    pub(in crate::visual_pages) range: Range<usize>,
+    pub(in crate::visual_pages) attributes: Vec<(String, String)>,
     /// Every file it names, in the order the browser tries them.
-    pub(super) sources: Vec<SourceRef>,
+    pub(in crate::visual_pages) sources: Vec<SourceRef>,
 }
 
 impl MediaElement {
-    pub(super) fn attribute(&self, name: &str) -> Option<&str> {
+    pub(in crate::visual_pages) fn attribute(&self, name: &str) -> Option<&str> {
         self.attributes
             .iter()
             .find(|(attribute, _)| attribute == name)
@@ -25,15 +25,15 @@ impl MediaElement {
 }
 
 /// One `src` value and where it sits in the page.
-pub(super) struct SourceRef {
-    pub(super) span: Range<usize>,
-    pub(super) src: String,
+pub(in crate::visual_pages) struct SourceRef {
+    pub(in crate::visual_pages) span: Range<usize>,
+    pub(in crate::visual_pages) src: String,
     /// The `type` written on a `<source>`, lowercased.
-    pub(super) declared: String,
+    pub(in crate::visual_pages) declared: String,
 }
 
 /// The page's video and audio elements in document order.
-pub(super) fn media_elements(html: &str) -> Vec<MediaElement> {
+pub(in crate::visual_pages) fn media_elements(html: &str) -> Vec<MediaElement> {
     let mut elements = Vec::new();
     let mut index = 0;
     while let Some(offset) = html[index..].find('<') {

@@ -38,6 +38,8 @@ impl GpuiVisualPageModalWindow {
         } else {
             PAGE_SUBMIT_SCRIPT.to_string()
         };
+        let (permit, video) = CefSurface::video_bridge();
+        let script = format!("{script}\n{video}");
         let Some(mut bridge) = CefSurface::install_page_bridge(surface, &script, cx) else {
             return;
         };
@@ -48,6 +50,17 @@ impl GpuiVisualPageModalWindow {
                     continue;
                 };
                 let alive = this.update_in(cx, |this, window, cx| match message["type"].as_str() {
+                    None if message["permit"].as_str() == Some(&permit)
+                        && message["payload"]["type"] == "liveVideo" =>
+                    {
+                        if !this.hidden
+                            && let Some(surface) = &this.surface
+                        {
+                            surface.update(cx, |view, cx| {
+                                view.video_message(&this.url, &message["payload"], window, cx)
+                            });
+                        }
+                    }
                     Some("submit") => this.hand_off_answers(&message, window, cx),
                     Some("htmlReady") => this.html_arrived(message["path"].as_str(), cx),
                     Some("dictate") => {

@@ -5,7 +5,7 @@
 //! browser, not the video player.
 
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Duration;
 
 use crate::GhostexGpuiApp;
@@ -45,9 +45,7 @@ impl GhostexGpuiApp {
                 id: toast_id.clone(),
                 level: GpuiAppToastLevel::Info,
                 title: format!("Opening in your {player}"),
-                description: Some(format!(
-                    "Ghostex's browser can't play {name}, so it's getting a copy for your {player}."
-                )),
+                description: Some(format!("Preparing the {player}…")),
                 copy_text: None,
                 action: None,
                 loading: true,
@@ -76,12 +74,12 @@ impl GhostexGpuiApp {
         .detach();
     }
 
-    fn toast_system_player_failed(&mut self, error: &str, cx: &mut gpui::Context<Self>) {
+    fn toast_system_player_failed(&mut self, _error: &str, cx: &mut gpui::Context<Self>) {
         self.dispatch_gpui_workspace_action_toast_with_details(
             "error",
             "Couldn't open the file",
             "Ghostex couldn't hand it to your player. Try again, or open the link in your web browser.",
-            error,
+            "",
             cx,
         );
     }
@@ -141,21 +139,69 @@ fn url_key(url: &str) -> String {
 /// Downloads `url` into its own folder under the temporary folder and returns the file. Blocking:
 /// call it off the main thread.
 fn download_media(url: &str, name: &str) -> Result<PathBuf, String> {
-    let folder = std::env::temp_dir()
-        .join(DOWNLOAD_FOLDER)
-        .join(url_key(url));
-    std::fs::create_dir_all(&folder).map_err(|error| format!("{}: {error}", folder.display()))?;
-    let path = folder.join(name);
-    let partial = folder.join(format!("{name}.part"));
+    transfer(
+        url,
+        Some(name),
+        &std::sync::atomic::AtomicBool::new(false),
+        None,
+    )
+}
+
+fn media_agent() -> ureq::Agent {
     let tls_config = ureq::tls::TlsConfig::builder()
         .root_certs(ureq::tls::RootCerts::PlatformVerifier)
         .build();
     let config = ureq::Agent::config_builder()
         .timeout_connect(Some(Duration::from_secs(15)))
+        .timeout_recv_response(Some(Duration::from_secs(20)))
+        .timeout_recv_body(Some(Duration::from_secs(45)))
         .http_status_as_error(false)
         .tls_config(tls_config)
         .build();
-    let mut response = ureq::Agent::new_with_config(config)
+    ureq::Agent::new_with_config(config)
+}
+
+/// Use the server’s size, never a label supplied by a page. Some CDNs only
+/// supply it on a range response. In either case no response body is copied.
+pub(crate) fn video_size(url: &str) -> Result<Option<u64>, ()> {
+    let agent = media_agent();
+    let length = |headers: &ureq::http::HeaderMap| {
+        headers
+            .get("content-length")
+            .and_then(|h| h.to_str().ok()?.parse::<u64>().ok())
+            .filter(|n| *n > 0)
+    };
+    if let Ok(response) = agent.head(url).call()
+        && response.status().as_u16() == 200
+        && let Some(size) = length(response.headers())
+    {
+        return Ok(Some(size));
+    }
+    let response = agent
+        .get(url)
+        .header("Range", "bytes=0-0")
+        .call()
+        .map_err(|_| ())?;
+    match response.status().as_u16() {
+        206 => Ok(response
+            .headers()
+            .get("content-range")
+            .and_then(|h| h.to_str().ok()?.rsplit_once('/')?.1.parse().ok())),
+        200 => Ok(length(response.headers())),
+        _ => Err(()),
+    }
+}
+
+/// CDXC:SessionChat 2026-12-12 WHY: two clicks previously wrote the same .part
+/// and one rename could remove the other's input. Give each attempt a private
+/// directory and clean up incomplete transfers, including a cancelled copy.
+pub(crate) fn transfer(
+    url: &str,
+    name: Option<&str>,
+    cancel: &std::sync::atomic::AtomicBool,
+    expected: Option<u64>,
+) -> Result<PathBuf, String> {
+    let mut response = media_agent()
         .get(url)
         .call()
         .map_err(|error| format!("{url}: {error}"))?;
@@ -163,15 +209,51 @@ fn download_media(url: &str, name: &str) -> Result<PathBuf, String> {
     if !status.is_success() {
         return Err(format!("{url}: HTTP {}", status.as_u16()));
     }
-    write_body(response.body_mut().as_reader(), &partial)?;
-    std::fs::rename(&partial, &path).map_err(|error| format!("{}: {error}", path.display()))?;
-    Ok(path)
-}
-
-fn write_body(mut reader: impl Read, path: &Path) -> Result<(), String> {
-    let mut file =
-        std::fs::File::create(path).map_err(|error| format!("{}: {error}", path.display()))?;
-    std::io::copy(&mut reader, &mut file)
-        .map_err(|error| format!("{}: {error}", path.display()))?;
-    Ok(())
+    let folder = std::env::temp_dir()
+        .join(DOWNLOAD_FOLDER)
+        .join(uuid::Uuid::new_v4().to_string());
+    std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+    let partial = folder.join("pending.part");
+    let result = (|| {
+        let mut reader = response.body_mut().as_reader();
+        let mut file = std::fs::File::create_new(&partial).map_err(|e| e.to_string())?;
+        let mut buffer = vec![0; 128 * 1024];
+        let mut header = Vec::new();
+        let mut written = 0u64;
+        loop {
+            if cancel.load(std::sync::atomic::Ordering::Acquire) {
+                return Err("Cancelled".into());
+            }
+            let n = reader.read(&mut buffer).map_err(|e| e.to_string())?;
+            if n == 0 {
+                break;
+            }
+            written += n as u64;
+            if expected.is_some_and(|n| written > n) {
+                return Err("Video changed".into());
+            }
+            if header.len() < 16 {
+                header.extend_from_slice(&buffer[..n.min(16 - header.len())]);
+            }
+            std::io::Write::write_all(&mut file, &buffer[..n]).map_err(|e| e.to_string())?;
+        }
+        if expected.is_some_and(|n| written != n) {
+            return Err("Incomplete video".into());
+        }
+        drop(file);
+        let path = folder.join(match name {
+            Some(name) => name,
+            None if header.get(4..8) == Some(b"ftyp") => "Video.mp4",
+            None if header.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) => "Video.webm",
+            None if header.starts_with(b"OggS") => "Video.ogv",
+            None => return Err("Not a video".into()),
+        });
+        std::fs::rename(&partial, &path).map_err(|e| e.to_string())?;
+        Ok(path)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&partial);
+        let _ = std::fs::remove_dir(&folder);
+    }
+    result
 }
