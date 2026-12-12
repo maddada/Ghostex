@@ -74,6 +74,15 @@ impl GhostexGpuiApp {
     /// Hub), else this computer's No project ([`no_project_row`]), else the active project or the
     /// first non-hidden local project.
     pub(crate) fn gx_store_new_session_default_group_id(&self) -> Option<String> {
+        self.new_session_group(false)
+    }
+
+    /// A saved login belongs to this computer even when Settings opened over a remote chat.
+    pub(crate) fn local_account_launch_group(&self) -> Option<String> {
+        self.new_session_group(true)
+    }
+
+    fn new_session_group(&self, local_only: bool) -> Option<String> {
         let presentation = self.gx_store.core.presentation();
         let is_hidden_system_project = |project: &ProjectKey| {
             project.project_id == ghostex_gx_core::QUICK_AUTOMATIONS_PROJECT_ID
@@ -89,7 +98,7 @@ impl GhostexGpuiApp {
         };
         if let Some(session) = self.gx_store.core.focus().focused_session.as_ref() {
             let project = session.project_key();
-            if !is_hidden_system_project(&project) {
+            if (!local_only || project.machine.is_local()) && !is_hidden_system_project(&project) {
                 return Some(project.to_sidebar_group_id());
             }
         }
@@ -99,6 +108,7 @@ impl GhostexGpuiApp {
             }
         }
         if let Some(project) = self.gx_store.core.focus().active_project.as_ref()
+            && (!local_only || project.machine.is_local())
             && !is_hidden_system_project(project)
         {
             return Some(project.to_sidebar_group_id());

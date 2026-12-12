@@ -1,3 +1,4 @@
+use super::endpoint_state::state_value;
 use super::{continuation::SwitchSource, helpers, launch, model::*, store};
 use crate::{
     domain::{DomainRepository, DomainStateError},
@@ -5,8 +6,10 @@ use crate::{
 };
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
-fn required<'a>(params: &'a Map<String, Value>, key: &str) -> Result<&'a str, DomainStateError> {
+pub(super) fn required<'a>(
+    params: &'a Map<String, Value>,
+    key: &str,
+) -> Result<&'a str, DomainStateError> {
     params
         .get(key)
         .and_then(Value::as_str)
@@ -18,7 +21,6 @@ fn provider_param(params: &Map<String, Value>) -> Result<Provider, DomainStateEr
         .map_err(|_| DomainStateError::bad_request("Choose Claude or Codex."))
 }
 /// A saved account no login on this computer answers to any more.
-const SAVED_LOGIN_MISSING: &str = "This account isn't signed in on this computer. Reconnect it.";
 
 pub(crate) fn account_id(account: &DiscoveredAccount) -> String {
     format!(
@@ -57,6 +59,16 @@ pub(crate) fn new_saved_account(found: &DiscoveredAccount) -> SavedAccount {
 pub(crate) fn dispatch(
     state: &AppState,
     params: &Map<String, Value>,
+) -> Result<Value, DomainStateError> {
+    dispatch_checked(state, params, None)
+}
+
+/// A waiter must still own the same request once it has the mutation lock. This is internal
+/// state, never a field accepted from the wire.
+pub(super) fn dispatch_checked(
+    state: &AppState,
+    params: &Map<String, Value>,
+    expected_wait: Option<&Value>,
 ) -> Result<Value, DomainStateError> {
     let operation = required(params, "operation")?;
     if operation.starts_with("setup") {
@@ -205,7 +217,12 @@ pub(crate) fn dispatch(
     }
     let mut snapshot = if matches!(
         operation,
-        "select" | "setTitlebar" | "dismissSwitch" | "retryNow" | "continueWithModel"
+        "select"
+            | "setTitlebar"
+            | "dismissSwitch"
+            | "retryNow"
+            | "continueWithModel"
+            | "cancelQueuedSwitch"
     ) || !titlebar_has_accounts
         || cached_titlebar
         || cached_list
@@ -269,6 +286,13 @@ pub(crate) fn dispatch(
                 .ok_or_else(|| DomainStateError::not_found("Account not found."))?;
             account.user_disabled = !enabled;
             store::write(&db, &registry)?;
+            if !enabled {
+                changed_sessions.extend(super::queued_switch::drop_for_account(
+                    &repository,
+                    id,
+                    super::queued_switch::TURNED_OFF,
+                )?);
+            }
             state.accounts.invalidate();
             snapshot = state.accounts.refresh(&state.paths.home_dir, true);
             // Turn on from a session's every-account-full card (limit_wait.rs `describe`): the
@@ -563,6 +587,11 @@ pub(crate) fn dispatch(
         }
         "remove" => {
             let id = required(params, "id")?;
+            changed_sessions.extend(super::queued_switch::drop_for_account(
+                &repository,
+                id,
+                super::queued_switch::REMOVED,
+            )?);
             registry.accounts.retain(|a| a.id != id);
             if !registry
                 .removed_accounts
@@ -640,6 +669,18 @@ pub(crate) fn dispatch(
             super::recovery::retry_now(state, &repository, &db, &session)?;
             changed_sessions.push(session);
         }
+        // The chat's Cancel switch on a switch waiting for the task to finish, and Close on one
+        // that could not happen (queued_switch.rs).
+        "cancelQueuedSwitch" => {
+            let session = get_session(&repository, params)?;
+            // A stale Close must not cancel a newer selection made on another device.
+            let matches = params.get("expectedQueuedAt").is_none_or(|at| {
+                session.pointer("/runtimeSettings/accountSwitchQueued/requestedAt") == Some(at)
+            });
+            if matches && super::queued_switch::clear(&repository, &session)? {
+                changed_sessions.push(session);
+            }
+        }
         // A Claude cloud session keeps its account in its cloud record and runs no local agent
         // (claude_cloud/account_pick.rs).
         "select"
@@ -683,6 +724,14 @@ pub(crate) fn dispatch(
         | "compactFirst"
         | "acknowledgeLimitWait" => {
             let session = get_session(&repository, params)?;
+            if let Some(expected) = expected_wait {
+                let queued = session.pointer("/runtimeSettings/accountSwitchQueued");
+                let lifecycle = crate::presentation::effective_lifecycle_state(&session);
+                if queued != Some(expected) || !matches!(lifecycle.as_str(), "running" | "sleeping")
+                {
+                    return Ok(Value::Null);
+                }
+            }
             let project = repository
                 .get_project(required(params, "projectId")?)?
                 .ok_or_else(|| DomainStateError::not_found("Project not found."))?;
@@ -780,47 +829,69 @@ pub(crate) fn dispatch(
                 // gets going again (its card's or its coordinator's "Use <account>").
                 let force = params.get("force").and_then(Value::as_bool) == Some(true)
                     || working && super::reset_used::waits_at_usage_limit(state, &session);
-                if !force && working {
-                    return Err(DomainStateError::bad_request(
-                        "Stop the current turn before switching accounts.",
-                    ));
-                }
-                select(
-                    state,
-                    &repository,
-                    &registry,
-                    &snapshot,
-                    &project,
-                    &session,
-                    Some(required(params, "accountId")?),
-                    if force && session["lifecycleState"].as_str() == Some("running") {
-                        SwitchSource::Forced
-                    } else {
-                        SwitchSource::Manual
-                    },
-                )?;
-                // The switch may have marked the account it left as needing sign-in (login_expired.rs), so the writes below start from the stored list.
-                registry = store::read(&db)?;
-                // Choosing a disabled account by hand is the user saying it works again (disabled.rs); otherwise the next send would move the session straight off it.
-                let chosen = required(params, "accountId")?;
-                if let Some(account) = registry
-                    .accounts
-                    .iter_mut()
-                    .find(|a| a.id == chosen && a.disabled.is_some())
-                {
-                    account.disabled = None;
-                    account.eligible = true;
-                    store::write(&db, &registry)?;
-                }
-                let selected = get_session(&repository, params)?;
-                if selected
-                    .pointer("/runtimeSettings/accountSwitchAttempt")
-                    .is_none()
-                {
-                    registry
-                        .last_used_accounts
-                        .insert(provider, required(params, "accountId")?.to_string());
-                    store::write(&db, &registry)?;
+                // `whenIdle` (the chat's "Switch when finished", queued_switch.rs): a busy session
+                // keeps working and switches once its task ends. Without it nothing changes for
+                // older clients and the CLI.
+                let when_idle = params.get("whenIdle").and_then(Value::as_bool) == Some(true);
+                if !force && working && when_idle {
+                    super::queued_switch::queue(
+                        &repository,
+                        &registry,
+                        &snapshot,
+                        provider,
+                        &session,
+                        required(params, "accountId")?,
+                    )?;
+                    super::queued_switch::spawn_waiter(
+                        state,
+                        required(params, "projectId")?,
+                        required(params, "sessionId")?,
+                    );
+                } else {
+                    if !force && working {
+                        return Err(DomainStateError::bad_request(
+                            "Stop the current turn before switching accounts.",
+                        ));
+                    }
+                    select(
+                        state,
+                        &repository,
+                        &registry,
+                        &snapshot,
+                        &project,
+                        &session,
+                        Some(required(params, "accountId")?),
+                        if force && session["lifecycleState"].as_str() == Some("running") {
+                            SwitchSource::Forced
+                        } else {
+                            SwitchSource::Manual
+                        },
+                    )?;
+                    // Also handles picking the current account, which changes no launch settings.
+                    super::queued_switch::clear(&repository, &session)?;
+                    // The switch may have marked the account it left as needing sign-in (login_expired.rs), so the writes below start from the stored list.
+                    registry = store::read(&db)?;
+                    // Choosing a disabled account by hand is the user saying it works again (disabled.rs); otherwise the next send would move the session straight off it.
+                    let chosen = required(params, "accountId")?;
+                    if let Some(account) = registry
+                        .accounts
+                        .iter_mut()
+                        .find(|a| a.id == chosen && a.disabled.is_some())
+                    {
+                        account.disabled = None;
+                        account.eligible = true;
+                        store::write(&db, &registry)?;
+                    }
+                    let selected = get_session(&repository, params)?;
+                    if selected
+                        .pointer("/runtimeSettings/accountSwitchAttempt")
+                        .is_none()
+                    {
+                        registry
+                            .last_used_accounts
+                            .insert(provider, required(params, "accountId")?.to_string());
+                        store::write(&db, &registry)?;
+                    }
                 }
             }
             // `limit_wait::acknowledge` already published every mutated session; avoid re-publishing
@@ -1090,6 +1161,38 @@ pub(crate) fn publish(
 /// Why a session on its own login cannot be switched (see `launch::session_uses_own_login`).
 pub(crate) const OWN_LOGIN_SWITCH_REFUSED: &str =
     "This agent uses its own login, set in its command, so Ghostex doesn't switch its account.";
+/// The saved account a session of `provider` may switch to now, or why not: a manual pick and a
+/// switch queued for the end of the task (queued_switch.rs) refuse the same accounts.
+pub(crate) fn switch_target<'a>(
+    registry: &'a Registry,
+    snapshot: &Snapshot,
+    provider: Provider,
+    id: &str,
+) -> Result<&'a SavedAccount, DomainStateError> {
+    let account = registry
+        .accounts
+        .iter()
+        .find(|a| a.id == id && a.provider == provider)
+        .ok_or_else(|| {
+            DomainStateError::bad_request("Choose a registered account for this provider.")
+        })?;
+    if account.user_disabled {
+        return Err(DomainStateError::bad_request(
+            "This account is turned off in Settings > Accounts. Turn it on there to switch to it.",
+        ));
+    }
+    if !snapshot.accounts.iter().any(|a| {
+        a.provider == provider
+            && a.selector == account.selector
+            && a.identity == account.identity
+            && a.status == "ready"
+    }) {
+        return Err(DomainStateError::bad_request(
+            "This account needs to be reconnected first.",
+        ));
+    }
+    Ok(account)
+}
 pub(crate) fn select(
     state: &AppState,
     repository: &DomainRepository<'_>,
@@ -1140,28 +1243,7 @@ pub(crate) fn select(
         .cloned()
         .unwrap_or_default();
     if let Some(id) = id {
-        let account = registry
-            .accounts
-            .iter()
-            .find(|a| a.id == id && a.provider == provider)
-            .ok_or_else(|| {
-                DomainStateError::bad_request("Choose a registered account for this provider.")
-            })?;
-        if account.user_disabled {
-            return Err(DomainStateError::bad_request(
-                "This account is turned off in Settings > Accounts. Turn it on there to switch to it.",
-            ));
-        }
-        if !snapshot.accounts.iter().any(|a| {
-            a.provider == provider
-                && a.selector == account.selector
-                && a.identity == account.identity
-                && a.status == "ready"
-        }) {
-            return Err(DomainStateError::bad_request(
-                "This account needs to be reconnected first.",
-            ));
-        }
+        let account = switch_target(registry, snapshot, provider, id)?;
         // The resumed conversation has to be where the new account's Claude reads it; see conversation_link.rs.
         if provider == Provider::Claude {
             super::conversation_link::bring_claude_conversation(
@@ -1190,6 +1272,11 @@ pub(crate) fn select(
             .unwrap_or(provider.id());
         let command = launch::with_account_command(base, provider, provider.id())?;
         runtime.insert("accountCommand".into(), json!(command));
+    }
+    // Consume the queue with the account change, after validation. A refused switch can
+    // still be cancelled, and a cancelled wait cannot be resurrected as an error card.
+    if source != SwitchSource::Automatic {
+        runtime.remove(super::queued_switch::KEY);
     }
     // An automatic switch keeps the error episode; one the user picks ends it (api_errors.rs).
     super::api_errors::switch_recovery(&mut runtime, None, source == SwitchSource::Automatic);
@@ -1357,189 +1444,6 @@ pub(crate) fn cycle(
     })?;
     Ok(())
 }
-/// CDXC:AgentProviders 2026-09-11 WHY:
-/// Account refreshes need binding counts, not hydrated session payloads. Count every lifecycle and project exactly as the full session list did, and exclude non-string account IDs.
-fn session_account_counts(
-    repository: &DomainRepository<'_>,
-) -> Result<HashMap<String, u64>, DomainStateError> {
-    let mut statement = repository
-        .db
-        .prepare_cached(
-            "SELECT json_extract(runtimeSettingsJson, '$.accountId'), COUNT(*)
-         FROM sessions
-         WHERE json_type(runtimeSettingsJson, '$.accountId') = 'text'
-         GROUP BY json_extract(runtimeSettingsJson, '$.accountId')",
-        )
-        .map_err(store::error)?;
-    let counts = statement
-        .query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, u64>(1)?))
-        })
-        .map_err(store::error)?
-        .collect::<Result<HashMap<_, _>, _>>()
-        .map_err(store::error)?;
-    Ok(counts)
-}
-fn state_value(
-    repository: &DomainRepository<'_>,
-    registry: &Registry,
-    snapshot: &Snapshot,
-    home: &std::path::Path,
-    params: &Map<String, Value>,
-) -> Result<Value, DomainStateError> {
-    let operation = params.get("operation").and_then(Value::as_str);
-    let titlebar = operation == Some("titlebar");
-    // CDXC:AgentProviders 2026-10-23 WHY:
-    // `sessionCount` is drawn only by Settings > Accounts (`list` and the mutations it sends) and `ghostex accounts` (`roster`). The `session` answer feeds the chat's and the sidebar's account menus, which never read it, and every open chat asks for it every 30 seconds; counting walks every session row's JSON, so `session` skips it as `titlebar` already did.
-    let session_counts = if titlebar || operation == Some("session") {
-        HashMap::new()
-    } else {
-        session_account_counts(repository)?
-    };
-    // Don't allow: no account is read, so `.claude.json` isn't either (the rows are cleared below).
-    let sign_ins_allowed = crate::agent_data_access::sign_ins_allowed();
-    let include_claude_connectors = sign_ins_allowed && !titlebar && operation != Some("session");
-    let mut rows = Vec::new();
-    for found in &snapshot.accounts {
-        let id = account_id(found);
-        let saved = registry.accounts.iter().find(|a| a.id == id);
-        let mut row = json!({"id":id,"provider":found.provider,"selector":found.selector,"name":saved.map(|a|a.name.as_str()).unwrap_or(&found.name),"email":found.email,"indicator":saved.map(|a|a.indicator.as_str()).unwrap_or(""),"color":saved.map(|a|a.color.as_str()).unwrap_or("neutral"),"eligible":saved.is_some_and(|a|a.eligible),"registered":saved.is_some(),"showInTitlebar":saved.is_some_and(|a|a.show_in_titlebar&&!a.user_disabled),"userDisabled":saved.is_some_and(|a|a.user_disabled),"signInIgnored":saved.is_some_and(|a|a.sign_in_ignored),"sharedHistory":saved.is_some_and(|a|a.shared_history)||found.shared_history,"disabledReason":saved.and_then(|a|a.disabled.as_ref()).map(|d|d.reason.as_str()),"status":found.status,"usage":found.usage,"resetCredits":found.reset_credits,"resetCreditDetails":found.reset_credit_details,"resetCreditsError":found.reset_credits_error,"usageUpdatedAt":found.usage_updated_at,"usageError":found.usage_error,"usageStale":found.usage_stale,"sessionCount":session_counts.get(&id).copied().unwrap_or(0)});
-        // A Codex login's ChatGPT account (workspace), which a hub account's twin check compares.
-        if found.provider == Provider::Codex {
-            row["workspace"] = json!(super::codex_identity::codex_account_part(&found.identity));
-        }
-        if include_claude_connectors && found.provider == Provider::Claude {
-            row["claudeAiConnectors"] =
-                json!(super::claude_connectors::read_account_claude_ai_connectors(
-                    home,
-                    &found.selector,
-                    &found.identity,
-                ));
-        }
-        rows.push(row);
-    }
-    let loading = titlebar && snapshot.fetched_at.is_none();
-    for saved in &registry.accounts {
-        if !rows.iter().any(|r| r["id"].as_str() == Some(&saved.id)) {
-            let mut row = json!({"id":saved.id,"provider":saved.provider,"selector":saved.selector,"name":saved.name,"email":"","indicator":saved.indicator,"color":saved.color,"eligible":saved.eligible,"registered":true,"showInTitlebar":saved.show_in_titlebar&&!saved.user_disabled,"userDisabled":saved.user_disabled,"signInIgnored":saved.sign_in_ignored,"sharedHistory":saved.shared_history,"status":if saved.user_disabled {"disabled"} else if loading {"loading"} else {"unavailable"},"usage":[],"usageError":if loading || saved.user_disabled {None} else {Some(SAVED_LOGIN_MISSING)},"sessionCount":session_counts.get(&saved.id).copied().unwrap_or(0)});
-            // CDXC:SettingsSync 2026-11-07 WHY: an account synced from another computer has no
-            // login here; it asks to be signed in on this computer, with the email it came with.
-            if let Some(synced) = saved.synced.as_ref().filter(|_| saved.selector.is_empty()) {
-                row["email"] = json!(synced.email);
-                row["syncedFrom"] = json!(synced.from);
-                row["syncedNumber"] = json!(synced.number);
-                if !loading && !saved.user_disabled {
-                    row["usageError"] = json!(format!("Added from {}. Logins stay on each computer, so sign in here once to use it.", synced.from));
-                }
-            }
-            if include_claude_connectors && saved.provider == Provider::Claude {
-                row["claudeAiConnectors"] =
-                    json!(super::claude_connectors::read_account_claude_ai_connectors(
-                        home,
-                        &saved.selector,
-                        &saved.identity,
-                    ));
-            }
-            rows.push(row);
-        }
-    }
-    // Don't allow on Settings › Accounts: no account or meter shows anywhere (the sidebar, the chat's
-    // Accounts & limits, the phone), since none could be read (CDXC:AgentDataAccess 2026-11-29 in
-    // agent_data_access.rs).
-    if !sign_ins_allowed {
-        rows.clear();
-    }
-    // The saved logins the user hasn't turned off and that are signed in, shown in the sidebar or
-    // not: a CLIProxyAPI hub account that is one of them gets no meter of its own (hub/sidebar.rs).
-    let swap_logins: Vec<Value> = rows
-        .iter()
-        // Signed in: a signed-out Swap login leaves its hub twin's meter showing.
-        .filter(|row| {
-            row["registered"] == true && row["userDisabled"] != true && row["status"] == "ready"
-        })
-        .filter(|row| row["email"].as_str().is_some_and(|email| !email.is_empty()))
-        .map(|row| json!({"provider": row["provider"], "email": row["email"], "workspace": row["workspace"]}))
-        .collect();
-    if titlebar {
-        rows.retain(|row| row["registered"] == true && row["showInTitlebar"] == true);
-    }
-    // CDXC:AgentProviders 2026-09-18 DECISION:
-    // User: Claude Swap and Codex Swap must work on Windows, under PowerShell and WSL.
-    // Supersedes the 2026-09-06 note that Codex Swap installs through Homebrew on macOS and Linux without requiring Cargo: Homebrew stays the macOS and Linux route, but a computer without brew (the usual case inside WSL) was being handed a command it cannot run, so it now gets the source build. Windows uses codex-swap's own installer and needs neither. See Provider::install_command.
-    let helper_rows:Vec<_>=[Provider::Claude,Provider::Codex].into_iter().map(|p|json!({"provider":p,"installed":helpers::executable(home,p.helper()).is_some(),"cliInstalled":helpers::executable(home,p.id()).is_some(),"error":snapshot.errors.get(&p),"installCommand":p.install_command(home),"installRunInTerminal":match p{Provider::Claude=>crate::shown_commands::CLAUDE_SWAP_INSTALL,Provider::Codex=>crate::shown_commands::CODEX_SWAP_INSTALL},"loginCommand":p.login_command(),"codexSwapNeedsUpdate":p==Provider::Codex&&super::helper_tools::codex_swap_needs_update_to_add(home)})).collect();
-    let mut value = json!({"accounts":rows,"helpers":helper_rows,"defaults":{"claude":registry.defaults.get(&Provider::Claude).cloned().unwrap_or_default(),"codex":registry.defaults.get(&Provider::Codex).cloned().unwrap_or_default()},"defaultAccounts":super::default_account::quick_launch_accounts(registry,snapshot),"newSessionAccounts":registry.new_session_accounts});
-    value["swapLogins"] = json!(swap_logins);
-    // The names of the hubs New sessions start on is pinned to, also while the CLIProxyAPI
-    // extension is off (Settings shows the name, not the pin).
-    let paths = crate::paths::get_gxserver_paths(None);
-    value["newSessionHubLabels"] = json!(registry
-        .new_session_accounts
-        .iter()
-        .filter_map(|(provider, choice)| match choice {
-            NewSessionAccount::Pinned { id } => {
-                super::hub::launch::pinned_label(&paths, id).map(|label| (*provider, label))
-            }
-            _ => None,
-        })
-        .collect::<std::collections::BTreeMap<_, _>>());
-    value["hubFallbackAccounts"] = json!(super::default_account::hub_fallback_accounts(
-        registry, snapshot
-    ));
-    // CDXC:Workspaces 2026-10-09 DECISION:
-    // User: the sidebar launcher's highlighted default account shows the workspace's Claude
-    // account when the workspace sets one, so what it shows is what launches. A launcher list for a
-    // project (`projectId`, no `sessionId`) reports the account `launch::apply_new_session` would
-    // pick for a new session there: the workspace's account while it is still registered, else
-    // the provider's rule.
-    if !params.contains_key("sessionId") {
-        if let Some(project) = params
-            .get("projectId")
-            .and_then(Value::as_str)
-            .map(|project_id| repository.get_project(project_id))
-            .transpose()?
-            .flatten()
-        {
-            let workspace_accounts = if crate::workspaces::is_config_folder_project(&project) {
-                Vec::new()
-            } else {
-                crate::workspaces::project_claude_account_ids(repository.db, &project)?
-            };
-            if !workspace_accounts.is_empty() {
-                // The pool itself, so `coordinator start-thread` picks a thread's account only
-                // from it (ghostex_cli/coordinator/thread_account.rs).
-                value["workspaceAccounts"] = json!({ "claude": workspace_accounts });
-                let model = super::default_account::launch_model(Provider::Claude, None);
-                if let Some(account) = super::default_account::quick_launch_account_from_pool(
-                    registry,
-                    snapshot,
-                    Provider::Claude,
-                    &model,
-                    &workspace_accounts,
-                ) {
-                    value["defaultAccounts"]["claude"] = json!(account.id);
-                }
-            }
-        }
-    }
-    if params.contains_key("sessionId") {
-        let session = get_session(repository, params)?;
-        let project = repository
-            .get_project(required(params, "projectId")?)?
-            .ok_or_else(|| DomainStateError::not_found("Project not found."))?;
-        if let Some(cloud) = crate::claude_cloud::cloud_session_accounts(&session) {
-            value["session"] = cloud;
-        } else if let Some(p) = launch::provider(&project, &session) {
-            let account_id =
-                super::session_identity::display_account_id(registry, p, &session, home);
-            value["session"] = json!({"provider":p,"accountId":account_id,"override":session.pointer("/runtimeSettings/accountPolicyOverride"),"policy":launch::effective_policy(registry,p,&session),"recovery":super::api_errors::shown_recovery(&session),"accountSwitch":session.pointer("/runtimeSettings/accountSwitch")});
-            if launch::session_uses_own_login(p, &session) {
-                value["session"]["usesOwnLogin"] = json!(true);
-            }
-        }
-    }
-    Ok(value)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

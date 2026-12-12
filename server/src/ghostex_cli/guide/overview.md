@@ -83,10 +83,10 @@ hotkeys Every shortcut and its default binding
   shortcut, and recent session. Cmd+P opens it on Recent Sessions.
 - **Settings** (Cmd+,): a narrow icon rail on the left with a page list beside it for the
   selected group. **Updates** (with how many updates count) and **Experience** sit on the rail by
-  themselves at the top, and **About** by itself at the bottom; each opens its page with no list
-  beside it. The groups are **Interface** (Themes, Text & Fonts, Size & Zoom, Window & Layout,
-  Sidebar, Sessions), **Working** (Chat, Boosts, Terminal, Files & Links, Browser, Projects),
-  **Input** (Hotkeys, Dictation, Voice Agent), **Agents** / **Agents & accounts** (Agents, Accounts,
+  themselves at the top, **Accounts** by itself right below Agents, and **About** by itself at the
+  bottom; each opens its page with no list beside it. The groups are **Interface** (Themes, Text &
+  Fonts, Size & Zoom, Window & Layout, Sidebar, Sessions), **Working** (Chat, Boosts, Terminal,
+  Files & Links, Browser, Projects), **Input** (Hotkeys, Dictation, Voice Agent), **Agents** (Agents,
   Coordinators, Permissions, Autopilot, Secrets, Integrations, Browser Use, Computer Use, Grok Bot), **Connect** / **Connections** (Remote, Sync,
   Shared Chats, Share Links), **System** (Notifications, Power & Sleep) and **Extensions** (the
   Extensions catalog first, followed by each enabled extension's page: Workspaces, Cloud Boxes,

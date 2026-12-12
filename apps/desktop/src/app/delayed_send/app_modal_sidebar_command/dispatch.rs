@@ -276,6 +276,22 @@ impl GhostexGpuiApp {
                 }
             }
             // Settings > Accounts' "claude.ai in Ghostex" (app/claude_cloud_page.rs).
+            "openCodexAccountWebsite" => {
+                let place = crate::app::claude_web::WebPlace::Codex;
+                if place.enabled()
+                    && let Some(id) = command.get("accountId").and_then(serde_json::Value::as_str)
+                {
+                    self.select_codex_web_account(id, cx);
+                    if !self.show_web_place(place, cx) {
+                        self.dispatch_gpui_workspace_action_toast(
+                            "warning",
+                            "Could not open ChatGPT",
+                            "Open a project first.",
+                            cx,
+                        );
+                    }
+                }
+            }
             "signInClaudeAccountToClaudeAi" => {
                 let text = |key: &str| command.get(key).and_then(serde_json::Value::as_str);
                 if let Some(account_id) = text("accountId") {
@@ -447,6 +463,13 @@ impl GhostexGpuiApp {
                         .detach();
                     }
                 }
+            }
+            // Settings › Accounts' Start chatting: a new chat of that agent on that account.
+            "runSidebarAgent" => {
+                self.gx_store_run_sidebar_agent_message(
+                    &serde_json::Value::Object(command.clone()),
+                    cx,
+                );
             }
             command_type if gpui_app_modal_unsupported_settings_command_noop(command_type) => {}
             command_type if self.gx_store_run_app_modal_create_command(command_type, cx) => {}

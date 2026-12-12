@@ -634,6 +634,8 @@ pub async fn run_gxserver_foreground(
     close_after_done_runtime::start_close_after_done_runtime(state.clone());
     // Queued Terminal -> Native switches waiting for an active reply to finish (Q4771).
     crate::acp::pending_switch::start_pending_switch_runtime(state.clone());
+    // Account switches waiting for a busy chat's task to finish (accounts/queued_switch.rs).
+    crate::accounts::queued_switch::resume_waiting(&state);
     // The Mode menu's "Restart in Bypass when idle" switches that were on when gxserver stopped.
     crate::session_chat_mode_restart::resume_waiting_restarts(&state);
     // The Mode menu's "Claude in Chrome" switches that were waiting when gxserver stopped.

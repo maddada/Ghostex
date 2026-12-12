@@ -33,7 +33,6 @@ const OPEN_TARGETS: Tab = ("openTargets", "Open In");
 const HOTKEYS: Tab = ("hotkeys", "Hotkeys");
 const INTEGRATIONS: Tab = ("integrations", "Integrations");
 pub(crate) const ABOUT: Tab = ("about", "About");
-const ACCOUNTS: Tab = ("accounts", "Accounts");
 const REMOTE: Tab = ("remote", "Remote");
 
 pub(crate) struct Supplemental {
@@ -742,28 +741,6 @@ pub(crate) const SUPPLEMENTAL_ROWS: &[Supplemental] = &[
         section_title: "Files",
         title: "Additional docs folders",
         subtitle: "Extra folders (one per line) the Files view lists in every project.",
-        options: &[],
-        user_only: false,
-    },
-    Supplemental {
-        key: "hideAccountEmails",
-        tab: ACCOUNTS,
-        group: None,
-        section: "accounts",
-        section_title: "Configuration",
-        title: "Hide account emails",
-        subtitle: "Hide account email addresses in the Accounts page and account switchers.",
-        options: &[],
-        user_only: false,
-    },
-    Supplemental {
-        key: "screenshotMode",
-        tab: ACCOUNTS,
-        group: None,
-        section: "accounts",
-        section_title: "Configuration",
-        title: "Screenshot mode",
-        subtitle: "Hide account names and emails, the sidebar's account tiles, the account on the model pill and your other workspaces, for screenshots and screen shares. A Screenshot mode chip shows while it is on. Stays on this computer; it never syncs.",
         options: &[],
         user_only: false,
     },

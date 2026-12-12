@@ -201,6 +201,9 @@ pub struct SessionState {
     pub account_switch: Tri<Value>,
     /// Ghostex's automatic retry after an API connection or server error. Three-state on the wire.
     pub api_retry: Tri<Value>,
+    /// A switch to another account waiting for the task to finish (`menus/busy_switch.rs`).
+    /// Three-state on the wire.
+    pub account_switch_queued: Tri<Value>,
     /// A model selection waiting on the agent. Three-state on the wire.
     pub pending_model_selection: Tri<Value>,
     /// A new coordinator's first message waiting for Start (`composer/first_message.rs`).
@@ -303,6 +306,7 @@ impl Default for SessionState {
             working_started_at_ms: None,
             account_switch: Tri::Absent,
             api_retry: Tri::Absent,
+            account_switch_queued: Tri::Absent,
             pending_model_selection: Tri::Absent,
             first_message: Tri::Absent,
             queue_prompts: Default::default(),

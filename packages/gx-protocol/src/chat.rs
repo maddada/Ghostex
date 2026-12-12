@@ -487,6 +487,12 @@ pub struct ChatSideState {
     /// error (server/src/accounts/api_errors.rs), or `null` when none is running.
     #[serde(default, skip_serializing_if = "Tri::is_absent")]
     pub api_retry: Tri<Value>,
+    /// A switch to another account waiting for the agent's task to finish (`{ accountId,
+    /// accountName, provider, requestedAt, failed?, failedAt? }`, `failed` once it could not
+    /// happen; server/src/accounts/queued_switch.rs), or `null` when none waits. Absent means
+    /// unchanged (a gxserver before 2026-12-12 never sends it).
+    #[serde(default, skip_serializing_if = "Tri::is_absent")]
+    pub account_switch_queued: Tri<Value>,
     #[serde(default, skip_serializing_if = "Tri::is_absent")]
     pub pending_model_selection: Tri<Value>,
     /// A new coordinator's first message, typed into its agent's input box and waiting for Start

@@ -222,7 +222,7 @@ impl Account {
     /// The saved login stopped working (or is missing): the account needs Reconnect. An account
     /// the user turned off never does.
     pub(crate) fn needs_sign_in(&self) -> bool {
-        self.status() != "ready" && !self.user_disabled()
+        !matches!(self.status().as_str(), "ready" | "loading") && !self.user_disabled()
     }
     /// The user turned the account off (the Enabled switch; gxserver's `CDXC:AgentProviders
     /// 2026-10-14` on `SavedAccount::user_disabled`).

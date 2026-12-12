@@ -124,6 +124,20 @@ impl GhostexGpuiApp {
             .cloned()
             .unwrap_or_else(|| self.gpui_app_modal_sidebar_state_message_for_open(kind, cx));
         let mut request = SettingsOpenRequest::from_open_message(kind.modal_id(), open_message);
+        request.account_launch_group = self.local_account_launch_group();
+        if let Some(id) = self.focused_agents_or_companion_shell_session_id()
+            && self.agents_chat_mode_sessions.contains(&id)
+            && let Some(view) = self.native_chat_views.get(&id)
+            && let Some(key) = self.gx_store_focused_session()
+            && let Some(row) = self
+                .gx_store
+                .core
+                .presentation()
+                .loaded(&key.machine)
+                .and_then(|loaded| loaded.server_session(&key.project_id, &key.session_id))
+        {
+            request.bind_account_chat(view, row);
+        }
         // Settings > Projects opens on this window's project unless the opener named one.
         if request.initial_project_id.is_none() {
             request.initial_project_id = self.active_project_id_for_view_scope();

@@ -116,6 +116,9 @@ pub(super) fn tone_look(tone: &str, p: &ChatAppearance) -> ToneLook {
 pub(super) enum ToneButton {
     Primary,
     Secondary,
+    /// A destructive action: the neutral fill with its label in the Danger colour
+    /// (CDXC:AppModal 2026-12-06 on `destructive_button_fills`).
+    Danger,
 }
 
 /// The card's parts, laid out by [`NativeChatView::tone_card`].
@@ -426,6 +429,7 @@ impl NativeChatView {
                 p.background,
             ),
             ToneButton::Secondary => (p.neutral_button_fills(), p.foreground),
+            ToneButton::Danger => (p.neutral_button_fills(), p.error()),
         };
         div()
             .id(id)

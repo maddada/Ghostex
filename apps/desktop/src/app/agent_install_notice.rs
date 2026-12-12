@@ -24,6 +24,7 @@ impl GhostexGpuiApp {
         agent_id: String,
         name: String,
         group_id: Option<String>,
+        account_id: Option<String>,
         cx: &mut gpui::Context<Self>,
     ) {
         let toast_id = format!("gpui-app-toast-agent-installing-{agent_id}");
@@ -52,9 +53,12 @@ impl GhostexGpuiApp {
             let _ = this.update(cx, |app, cx| {
                 app.remove_gpui_app_toast(&toast_id, cx);
                 match result {
-                    Ok(()) => {
-                        app.gx_store_request_agent_launch(&agent_id, group_id.as_deref(), None, cx)
-                    }
+                    Ok(()) => app.gx_store_request_agent_launch(
+                        &agent_id,
+                        group_id.as_deref(),
+                        account_id.as_deref(),
+                        cx,
+                    ),
                     Err(reason) => app.upsert_gpui_app_toast(
                         GpuiAppToast {
                             id: format!("gpui-app-toast-agent-install-failed-{agent_id}"),

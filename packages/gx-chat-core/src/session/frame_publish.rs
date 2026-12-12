@@ -166,6 +166,7 @@ pub fn side_state_moves(
             .is_some_and(|index| *session.resource_index != *index)
         || nullable(&side.account_switch, &session.account_switch)
         || nullable(&side.api_retry, &session.api_retry)
+        || nullable(&side.account_switch_queued, &session.account_switch_queued)
         || nullable(
             &side.pending_model_selection,
             &session.pending_model_selection,

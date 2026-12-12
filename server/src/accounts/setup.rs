@@ -226,7 +226,7 @@ pub(crate) fn dispatch(
         let mut child = pair.slave.spawn_command(command).map_err(store::error)?;
         drop(pair.slave);
         let job = Arc::new(Mutex::new(SetupJob {
-            view: json!({"id":id,"owner":owner,"provider":provider,"email":email,"status":"signingIn","output":"","accountId":reconnect,"acknowledged":false,"fromAnotherDevice":from_another_device,"codexBrowser":codex_browser,"createdAt":chrono::Utc::now().timestamp_millis()}),
+            view: json!({"id":id,"owner":owner,"provider":provider,"email":email,"status":"signingIn","output":"","accountId":reconnect,"reconnect":reconnect.is_some(),"acknowledged":false,"fromAnotherDevice":from_another_device,"codexBrowser":codex_browser,"createdAt":chrono::Utc::now().timestamp_millis()}),
             process_id: child.process_id(),
             writer: Some(writer),
             killer: Some(child.clone_killer()),
@@ -251,6 +251,12 @@ pub(crate) fn dispatch(
         }
         let state = state.clone();
         let selector = selector.map(str::to_string);
+        // Registration repairs a saved identity in place. Clients must leave its preferences alone.
+        let saved_ids: Vec<_> = registry
+            .accounts
+            .iter()
+            .map(|account| account.id.clone())
+            .collect();
         // GitHub #410: `register` updates sessions, and a session update starts the chat follower with `tokio::spawn`, which panics on a plain thread (poisoning `accounts.mutations`), so the login thread runs inside the caller's runtime.
         let runtime = tokio::runtime::Handle::try_current().ok();
         std::thread::spawn(move || {
@@ -313,6 +319,7 @@ pub(crate) fn dispatch(
                 match result {
                     Ok(id) => {
                         job.view["status"] = json!("complete");
+                        job.view["alreadySaved"] = json!(saved_ids.contains(&id));
                         job.view["accountId"] = json!(id);
                         job.view["output"] = json!("");
                         job.view["url"] = Value::Null;

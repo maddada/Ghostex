@@ -107,6 +107,9 @@ pub struct MenusState {
     pub accounts_key: Option<String>,
     /// The account-switch card's own machine.
     pub account_switch: AccountSwitchState,
+    /// The account the user picked for a busy chat, while its "A task is running" card asks how to
+    /// switch (`menus/busy_switch.rs`).
+    pub busy_switch: Option<crate::menus::busy_switch::BusySwitchPick>,
 
     /// The descriptor id of the option dispatch in flight, or `None`.
     pub option_dispatch_id: Option<String>,
@@ -157,6 +160,7 @@ impl Default for MenusState {
             accounts_poll_due_ms: None,
             accounts_key: None,
             account_switch: AccountSwitchState::default(),
+            busy_switch: None,
             option_dispatch_id: None,
             option_switching: false,
             dispatch_run: None,

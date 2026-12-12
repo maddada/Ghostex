@@ -93,6 +93,9 @@ pub(crate) enum SettingsTabId {
 ///
 /// CDXC:Settings 2026-12-05 DECISION:
 /// User: "please make these 3 appear without being under a tag in the sidebar. make about appear bottom of the main settings sidebar rail ... i just dont want general to have these 3 basically, they should be outside on the main rail directly instead", and "doesn't make sense we have the voice agent and dictation under 'keys' call them input instead please". The General group is gone: Updates (with its count) and Experience stand on the icon rail by themselves at the top, where General was, and About stands alone at the rail's bottom; picking one opens its page with no page list beside it. The Keys group (Hotkeys, Dictation, Voice Agent) is called Input, on the rail and as its heading. Page ids are unchanged, so saved navigation and deep links keep working. Supersedes the General group and the Keys / Keyboard & voice labels of 2026-12-02.
+///
+/// CDXC:Settings 2026-12-12 DECISION:
+/// User, on the Accounts design review: "i want to move accounts to be a main sidebar page in the settings not sub thing under agents basically", then "implement pls" on the final walkthrough. Accounts stands on the icon rail by itself directly below Agents (no page list beside it); the Agents group (its heading now just "Agents") keeps Agents, Coordinators, Permissions, Autopilot, Secrets, Integrations, Browser Use, Computer Use and Grok Bot. The `accounts` page id is unchanged, so deep links and saved navigation keep working.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum RailTier {
     /// Updates on its own, first on the rail.
@@ -107,8 +110,11 @@ pub(crate) enum RailTier {
     Working,
     /// Input: Hotkeys, Dictation, Voice Agent.
     Input,
-    /// Agents, Accounts, Coordinators, Autopilot, Secrets, Integrations, Grok Bot.
+    /// Agents, Coordinators, Permissions, Autopilot, Secrets, Integrations, Browser Use, Computer
+    /// Use, Grok Bot.
     AgentsAccounts,
+    /// Accounts on its own, right under Agents (CDXC:Settings 2026-12-12 at `RailTier`).
+    Accounts,
     /// Remote, Sync, Collab, Sharing.
     Connections,
     /// Notifications, Power & Sleep.
@@ -121,13 +127,14 @@ pub(crate) enum RailTier {
 
 impl RailTier {
     /// The rail's entries in order.
-    pub(crate) const ALL: [RailTier; 10] = [
+    pub(crate) const ALL: [RailTier; 11] = [
         RailTier::Updates,
         RailTier::Experience,
         RailTier::Interface,
         RailTier::Working,
         RailTier::Input,
         RailTier::AgentsAccounts,
+        RailTier::Accounts,
         RailTier::Connections,
         RailTier::System,
         RailTier::Extensions,
@@ -139,6 +146,7 @@ impl RailTier {
         match self {
             RailTier::Updates => Some(SettingsTabId::Updates),
             RailTier::Experience => Some(SettingsTabId::Experience),
+            RailTier::Accounts => Some(SettingsTabId::Accounts),
             RailTier::About => Some(SettingsTabId::About),
             _ => None,
         }
@@ -154,6 +162,7 @@ impl RailTier {
             RailTier::Working => "working",
             RailTier::Input => "input",
             RailTier::AgentsAccounts => "agents",
+            RailTier::Accounts => "accounts",
             RailTier::Connections => "connect",
             RailTier::System => "system",
             RailTier::Extensions => "extensions",
@@ -163,7 +172,7 @@ impl RailTier {
     /// The short label shown under the icon in the narrow icon rail.
     pub(crate) fn short_label(self) -> &'static str {
         match self {
-            RailTier::Updates | RailTier::Experience | RailTier::About => {
+            RailTier::Updates | RailTier::Experience | RailTier::Accounts | RailTier::About => {
                 self.single_page().map_or("", SettingsTabId::title)
             }
             RailTier::Interface => "Interface",
@@ -179,11 +188,13 @@ impl RailTier {
     /// The full heading shown at the top of the group's sub-page list.
     pub(crate) fn title(self) -> &'static str {
         match self {
-            RailTier::Updates | RailTier::Experience | RailTier::About => self.short_label(),
+            RailTier::Updates | RailTier::Experience | RailTier::Accounts | RailTier::About => {
+                self.short_label()
+            }
             RailTier::Interface => "Interface",
             RailTier::Working => "Working",
             RailTier::Input => "Input",
-            RailTier::AgentsAccounts => "Agents & accounts",
+            RailTier::AgentsAccounts => "Agents",
             RailTier::Connections => "Connections",
             RailTier::System => "System",
             RailTier::Extensions => "Extensions",
@@ -193,7 +204,7 @@ impl RailTier {
     /// The icon shown for this group in the icon rail.
     pub(crate) fn icon(self) -> &'static str {
         match self {
-            RailTier::Updates | RailTier::Experience | RailTier::About => {
+            RailTier::Updates | RailTier::Experience | RailTier::Accounts | RailTier::About => {
                 self.single_page().map_or("", SettingsTabId::icon)
             }
             RailTier::Interface => "modals/settings/palette.svg",
@@ -239,8 +250,7 @@ impl SettingsTabId {
         SettingsTabId::Dictation,
         SettingsTabId::VoiceAgent,
         SettingsTabId::Agents,
-        SettingsTabId::Accounts,
-        // CDXC:Coordinators 2026-12-04 DECISION: User (Q401): "A Coordinators page in Settings, under Agents and accounts", after Accounts.
+        // CDXC:Coordinators 2026-12-04 DECISION: User (Q401): "A Coordinators page in Settings, under Agents and accounts", after Accounts (since 2026-12-12 Accounts stands on the rail by itself below the Agents group, CDXC:Settings at `RailTier`, so Coordinators follows Agents).
         SettingsTabId::Coordinators,
         // CDXC:Permissions 2026-12-06 DECISION: the design page puts Permissions under Agents & accounts, between Agents and Autopilot (Coordinators keeps its place after Accounts). User: "I wanna move most stuff to a new permissions page and keep autopilot just for few things that it makes sense to keep it for".
         SettingsTabId::Permissions,
@@ -253,6 +263,7 @@ impl SettingsTabId {
         SettingsTabId::ComputerUse,
         // CDXC:GrokBot 2026-11-19 DECISION: User (Q4206): Grok Bot is "a new page in settings below integrations", the Grok Bot Integration built-in extension's own page; it stays listed while the extension is off, to show the switch that turns it back on (official_extensions.rs).
         SettingsTabId::GrokBot,
+        SettingsTabId::Accounts,
         SettingsTabId::Remote,
         SettingsTabId::Sync,
         SettingsTabId::Collab,
@@ -324,8 +335,8 @@ impl SettingsTabId {
             SettingsTabId::Hotkeys | SettingsTabId::Dictation | SettingsTabId::VoiceAgent => {
                 RailTier::Input
             }
+            SettingsTabId::Accounts => RailTier::Accounts,
             SettingsTabId::Agents
-            | SettingsTabId::Accounts
             | SettingsTabId::Coordinators
             | SettingsTabId::Permissions
             | SettingsTabId::Autopilot
@@ -604,6 +615,9 @@ pub(crate) struct SettingsOpenRequest {
     /// The agent (`claude`, `codex`) whose accounts the Accounts page opens on: an account
     /// toast's Open Accounts button (`GpuiAppToastAction::OpenAccounts`).
     pub(crate) initial_accounts_provider: Option<String>,
+    /// The chat which opened Settings, and a local destination for Start chatting.
+    pub(crate) account_chat: Option<super::tabs::accounts::current_chat::CurrentChat>,
+    pub(crate) account_launch_group: Option<String>,
     /// The saved account whose sign-in starts as the Accounts page opens.
     pub(crate) initial_accounts_reconnect: Option<String>,
     /// The voice agent key field (`xai`, `openai`) Voice agent focuses on arrival: Dictate's Add
@@ -688,6 +702,8 @@ impl SettingsOpenRequest {
                 .filter(|id| !id.trim().is_empty()),
             initial_accounts_provider: optional_text(message, "initialAccountsProvider")
                 .filter(|provider| provider == "claude" || provider == "codex"),
+            account_chat: None,
+            account_launch_group: None,
             initial_accounts_reconnect: optional_text(message, "initialAccountsReconnect")
                 .filter(|id| !id.trim().is_empty()),
             initial_voice_agent_key: optional_text(message, "initialVoiceAgentKey")
@@ -831,8 +847,8 @@ mod tests {
         }
     }
 
-    /// CDXC:Settings 2026-12-05: the icon rail's entries in order, each one unbroken run in
-    /// `RAIL_ORDER`: Updates and Experience alone on top, About alone at the bottom, and Extensions
+    /// CDXC:Settings 2026-12-05 and 2026-12-12: the icon rail's entries in order, each one unbroken run in
+    /// `RAIL_ORDER`: Updates and Experience alone on top, Accounts alone below Agents, About alone at the bottom, and Extensions
     /// holding the catalog page first followed by the eight extension-owned pages.
     #[test]
     fn rail_lists_the_top_pages_then_five_groups_then_extensions() {
@@ -890,10 +906,9 @@ mod tests {
                 ),
                 (
                     "Agents",
-                    "Agents & accounts",
+                    "Agents",
                     vec![
                         "Agents",
-                        "Accounts",
                         "Coordinators",
                         "Permissions",
                         "Autopilot",
@@ -904,6 +919,7 @@ mod tests {
                         "Grok Bot"
                     ]
                 ),
+                ("Accounts", "Accounts", vec!["Accounts"]),
                 (
                     "Connect",
                     "Connections",

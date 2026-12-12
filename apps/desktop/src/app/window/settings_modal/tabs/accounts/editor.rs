@@ -17,12 +17,12 @@ use super::super::super::super::native_modal_kit::*;
 use super::super::super::catalog::SettingOption;
 use super::super::super::fields::{
     ButtonVariant, FieldStates, RowSpec, SizedButtonSize, SizedButtonVariant, setting_row,
-    settings_button, settings_icon, settings_select, settings_sized_button, settings_text_input,
-    switch_control, tooltip_text,
+    settings_button, settings_icon, settings_list_item, settings_section, settings_select,
+    settings_sized_button, settings_text_input, switch_control, tooltip_text,
 };
 use super::super::super::palette::SettingsPalette;
 use super::data::{Account, helper_label, normalize_account_indicator_input};
-use super::widgets::{TagTone, account_badge, account_mark, account_text, status_tag, usage_lines};
+use super::widgets::{TagTone, account_badge, account_mark, account_text, status_tag};
 use super::{AccountsTab, Pane};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -50,6 +50,10 @@ pub(crate) struct EditorDraft {
     pub(crate) eligible: bool,
     pub(crate) remove: bool,
     pub(crate) advanced: bool,
+    pub(super) editing: bool,
+    pub(super) confirm_reset: Option<String>,
+    pub(super) reset_busy: bool,
+    pub(super) reset_notice: Option<String>,
     pub(crate) swap_target: String,
 }
 
@@ -66,6 +70,10 @@ impl AccountsTab {
                 eligible: account.eligible(),
                 remove: false,
                 advanced: false,
+                editing: false,
+                confirm_reset: None,
+                reset_busy: false,
+                reset_notice: None,
                 swap_target: String::new(),
             });
         if draft.saved_name != current {
@@ -210,7 +218,29 @@ impl AccountsTab {
             .connected
             .as_ref()
             .is_some_and(|(shown, _)| *shown == id);
-        let more = self.render_account_menu(p, account, cx);
+        let edit_id = id.clone();
+        let more = settings_sized_button(
+            p,
+            "account-profile-edit",
+            if draft.editing {
+                "Done"
+            } else {
+                "Edit name & badge"
+            },
+            Some("modals/settings/pencil.svg"),
+            None,
+            SizedButtonVariant::Outline,
+            SizedButtonSize::Sm,
+            busy,
+            None,
+            move |page: &mut Self, _, cx| {
+                if draft.editing {
+                    page.commit_editor(&edit_id, cx);
+                }
+                page.update_editor(&edit_id, cx, |d| d.editing = !d.editing);
+            },
+            cx,
+        );
         let mut blocks: Vec<AnyElement> =
             vec![self.render_detail_header(p, account, &draft, connected, hide, more)];
         if account.user_disabled() {
@@ -247,7 +277,17 @@ impl AccountsTab {
                 window,
                 cx,
             );
-            blocks.push(div().px(px(DETAIL_INSET)).child(flow).into_any_element());
+            if !connected {
+                return super::overview::focused_stage(
+                    p,
+                    "accounts-reconnect",
+                    super::widgets::account_logo(p, provider, 26.),
+                    format!("Reconnect {}", account_text(&account.name(), hide)),
+                    Some("Your chat history and preferences stay in place.".into()),
+                    vec![flow],
+                    vec![],
+                );
+            }
         } else if account.needs_sign_in() {
             let reconnect_account = account.clone();
             // While its helper is missing the setup row at the top owns Install, so this box says
@@ -328,38 +368,7 @@ impl AccountsTab {
                     .into_any_element(),
             );
         }
-        let bars = account.usage_bars();
-        if !account.needs_sign_in() && !bars.is_empty() {
-            blocks.push(
-                v_flex()
-                    .mx(px(DETAIL_INSET))
-                    .gap(px(8.0))
-                    .p(px(12.0))
-                    .rounded(px(MODAL_RADIUS_CONTROL))
-                    .border_1()
-                    .border_color(hsla(p.hairline))
-                    .bg(hsla(p.foreground_alpha(0.025)))
-                    .children(usage_lines(p, &bars, window))
-                    .children(
-                        account
-                            .reset_credits()
-                            .filter(|credits| *credits > 0 && provider == "codex")
-                            .map(|credits| {
-                                h_flex()
-                                    .child(status_tag(
-                                        p,
-                                        format!(
-                                            "{credits} saved reset{}",
-                                            if credits == 1 { "" } else { "s" }
-                                        ),
-                                        TagTone::Plain,
-                                    ))
-                                    .into_any_element()
-                            }),
-                    )
-                    .into_any_element(),
-            );
-        }
+        blocks.extend(self.detail_usage(p, account, window, cx));
         blocks.push(self.render_detail_rows(p, account, accounts, &draft, busy, hide, window, cx));
         if draft.remove {
             blocks.push(self.render_remove_confirmation(p, account, busy, hide, cx));
@@ -391,16 +400,11 @@ impl AccountsTab {
         };
         let subtitle = {
             let email = account.email();
-            let sessions = account.session_count();
-            let sessions = format!(
-                "{sessions} session{} use{} it",
-                if sessions == 1 { "" } else { "s" },
-                if sessions == 1 { "s" } else { "" }
-            );
+            let label = super::data::provider_label(&account.provider());
             if email.is_empty() || email == account.name() {
-                sessions
+                label.to_string()
             } else {
-                format!("{} · {sessions}", account_text(&email, hide))
+                format!("{label} · {}", account_text(&email, hide))
             }
         };
         // CDXC:AgentProviders 2026-10-14 DECISION: User picked an "Auto-switch on/off" tag instead of the Automatic or Manual label with its info icon (supersedes the 2026-09-09 label). The tag's tooltip explains it.
@@ -466,8 +470,8 @@ impl AccountsTab {
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_ellipsis()
-                            .text_size(px(16.0))
-                            .line_height(px(22.0))
+                            .text_size(px(21.0))
+                            .line_height(px(26.0))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(hsla(p.foreground))
                             .child(account_text(&account.name(), hide)),
@@ -500,46 +504,8 @@ impl AccountsTab {
             .into_any_element()
     }
 
-    /// The account's ⋯ menu: Sign in again and Remove…, which used to be buttons under the pane.
-    fn render_account_menu(
-        &mut self,
-        p: &SettingsPalette,
-        account: &Account,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let id = account.id();
-        let mut rows = Vec::new();
-        if !account.user_disabled() {
-            let sign_in_account = account.clone();
-            rows.push(
-                super::menus::MenuRow::action("Sign in again", move |page, cx| {
-                    page.start_reconnect(&sign_in_account, cx)
-                })
-                .enabled(!self.flow_running(&format!("reconnect:{id}"))),
-            );
-        }
-        let remove_id = id.clone();
-        rows.push(
-            super::menus::MenuRow::action("Remove…", move |page, cx| {
-                page.update_editor(&remove_id, cx, |draft| draft.remove = true)
-            })
-            .destructive()
-            .group(),
-        );
-        self.render_more_menu(
-            p,
-            &format!("account-{id}"),
-            "More account actions",
-            rows,
-            cx,
-        )
-    }
-
-    /// Use this account: Automatically, Only when I pick it, or Paused.
-    ///
-    /// CDXC:AgentProviders 2026-11-05 DECISION:
-    /// User picked "One menu" for an account's switches (Q1335) and said "'Use this account: Off' sounds wrong man, find better word". The Enabled and Auto-switch switches are one Use this account menu: Automatically (auto-switch on), Only when I pick it (auto-switch off) and Paused (the account turned off, CDXC:AgentProviders 2026-10-14 on `SavedAccount::user_disabled`), still saved as `eligible` and `userDisabled`. Show usage in the sidebar stays its own switch. Supersedes the 2026-10-14 Auto-switch switch and Enabled row.
-    fn render_use_row(
+    /// Automatic, manual or paused. Pausing never interrupts existing work.
+    pub(super) fn render_use_row(
         &mut self,
         p: &SettingsPalette,
         account: &Account,
@@ -566,15 +532,9 @@ impl AccountsTab {
             value: value.into(),
         });
         let description = match value {
-            "auto" => {
-                "Ghostex can start sessions here and move a session here when another account hits its limit."
-            }
-            "manual" => {
-                "Ghostex uses it only when you pick it for a session. Automatic switching skips it."
-            }
-            _ => {
-                "Kept saved but out of use: no new sessions, no switching, no usage reads. Sessions already on it keep running."
-            }
+            "auto" => "New chats and automatic switches can use it.",
+            "manual" => "Only used when you choose it. Automatic switching skips it.",
+            _ => "Usage checks and switching stop. Open chats keep running.",
         };
         let disabled_now = account.user_disabled();
         let select = settings_select(
@@ -592,11 +552,24 @@ impl AccountsTab {
                     let pause = next == "paused";
                     if pause != disabled_now {
                         page.flows.remove(&format!("reconnect:{id}"));
+                        let this = cx.weak_entity();
+                        let saved_id = id.clone();
+                        let auto = next == "auto";
                         page.account_request(
                             json!({ "operation": "setEnabled", "id": id, "enabled": !pause }),
-                            None,
+                            Some(Box::new(move |ok, cx| {
+                                if ok && !pause {
+                                    let _ = this.update(cx, |page, cx| {
+                                        page.update_editor(&saved_id, cx, |draft| {
+                                            draft.eligible = auto
+                                        });
+                                        page.commit_editor(&saved_id, cx);
+                                    });
+                                }
+                            })),
                             cx,
                         );
+                        return;
                     }
                     if !pause {
                         page.update_editor(&id, cx, |draft| draft.eligible = next == "auto");
@@ -610,9 +583,7 @@ impl AccountsTab {
         setting_row(
             p,
             SharedString::from(format!("account-editor-{id}-use-row")),
-            RowSpec::new("Use this account")
-                .description(description)
-                .inset_x(0.0),
+            RowSpec::new("Use this account").hint(description),
             None,
             select,
             cx,
@@ -699,10 +670,7 @@ impl AccountsTab {
         setting_row(
             p,
             SharedString::from(format!("account-editor-{}-claude-ai", account.id())),
-            RowSpec::new("claude.ai in Ghostex")
-                .description(description)
-                .dependent()
-                .inset_x(0.0),
+            RowSpec::new("claude.ai in Ghostex").description(description),
             None,
             h_flex()
                 .gap(px(8.0))
@@ -744,56 +712,58 @@ impl AccountsTab {
         let id = account.id();
         let mut rows: Vec<AnyElement> = Vec::new();
         let enabled = !account.user_disabled();
-        // Name.
-        let name_id = SharedString::from(format!("account-editor-{id}-name"));
-        let name_input = FieldStates::text_state(
-            self,
-            &name_id,
-            &draft.name,
-            None,
-            {
-                let id = id.clone();
-                move |page: &mut Self, text, _window, cx| {
-                    let text: String = text.chars().take(80).collect();
-                    page.update_editor(&id, cx, |draft| draft.name = text)
-                }
-            },
-            window,
-            cx,
-        );
-        self.commit_on_blur(&name_id, &name_input, &id, window, cx);
-        super::widgets::sync_masked(
-            &mut self.masked_inputs,
-            &name_id,
-            &name_input,
-            hide && draft.name.contains('@'),
-            window,
-            cx,
-        );
-        rows.push(setting_row(
-            p,
-            SharedString::from(format!("account-editor-{id}-name-row")),
-            RowSpec::new("Name")
-                .description("Saves when you press Enter or click away.")
-                .inset_x(0.0),
-            None,
-            settings_text_input(
-                p,
-                &name_input,
-                Some(DETAIL_CONTROL_WIDTH),
-                false,
+        let mut groups = Vec::new();
+        if draft.editing {
+            let name_id = SharedString::from(format!("account-editor-{id}-name"));
+            let name_input = FieldStates::text_state(
+                self,
+                &name_id,
+                &draft.name,
+                None,
+                {
+                    let id = id.clone();
+                    move |page: &mut Self, text, _window, cx| {
+                        let text: String = text.chars().take(80).collect();
+                        page.update_editor(&id, cx, |draft| draft.name = text)
+                    }
+                },
                 window,
                 cx,
-            ),
-            cx,
-        ));
-        rows.push(self.render_use_row(p, account, draft, busy, window, cx));
-        // claude.ai in Ghostex: the sign-in this Claude account's cloud pages use, a ↳ row of Use
-        // this account. It is this computer's Browser profile, so another computer's account has
-        // none here.
-        if enabled && account.provider() == "claude" && self.client.read(cx).machine().is_none() {
-            rows.push(self.render_claude_ai_row(p, account, cx));
+            );
+            self.commit_on_blur(&name_id, &name_input, &id, window, cx);
+            super::widgets::sync_masked(
+                &mut self.masked_inputs,
+                &name_id,
+                &name_input,
+                hide && draft.name.contains('@'),
+                window,
+                cx,
+            );
+            rows.push(setting_row(
+                p,
+                SharedString::from(format!("account-editor-{id}-name-row")),
+                RowSpec::new("Name").description("Saves when you press Enter or click away."),
+                None,
+                settings_text_input(
+                    p,
+                    &name_input,
+                    Some(DETAIL_CONTROL_WIDTH),
+                    false,
+                    window,
+                    cx,
+                ),
+                cx,
+            ));
+            rows.push(self.render_badge_row(p, account, draft, window, cx));
+            groups.extend(settings_section(
+                p,
+                "Name & badge",
+                None,
+                None,
+                std::mem::take(&mut rows),
+            ));
         }
+        rows.push(self.render_use_row(p, account, draft, busy, window, cx));
         // Show usage in the sidebar means nothing while the account is paused.
         if enabled {
             // Show usage in the sidebar.
@@ -803,9 +773,7 @@ impl AccountsTab {
                 p,
                 SharedString::from(format!("account-editor-{id}-sidebar")),
                 RowSpec::new("Show usage in the sidebar")
-                    .description("Keeps this account's usage bars at the bottom of the sidebar.")
-                    .dependent()
-                    .inset_x(0.0),
+                    .hint("Hiding the meter keeps the account saved."),
                 None,
                 switch_control(
                     p,
@@ -820,6 +788,87 @@ impl AccountsTab {
                     cx,
                 ),
                 cx,
+            ));
+        }
+        let data = self.client.read(cx).data.clone();
+        if let Some(data) = &data
+            && let Some(starts) = self.render_start_rows(p, account, data, cx)
+        {
+            rows.extend(starts);
+        }
+        groups.extend(settings_section(
+            p,
+            "Preferences",
+            None,
+            None,
+            std::mem::take(&mut rows),
+        ));
+        if enabled && self.client.read(cx).machine().is_none() {
+            if account.provider() == "claude" && !cfg!(target_arch = "wasm32") {
+                rows.push(self.render_claude_ai_row(p, account, cx));
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            if account.provider() == "codex" && crate::app::claude_web::WebPlace::Codex.enabled() {
+                let web_id = account.id();
+                let open = settings_sized_button(
+                    p,
+                    "account-open-chatgpt",
+                    "Open ChatGPT",
+                    None,
+                    None,
+                    SizedButtonVariant::Outline,
+                    SizedButtonSize::Sm,
+                    false,
+                    None,
+                    move |page: &mut Self, window, cx| {
+                        super::super::super::store::post_store_message(
+                            &page.store,
+                            json!({"type":"openCodexAccountWebsite","accountId":web_id}),
+                            cx,
+                        );
+                        page.return_to_work(window, cx);
+                    },
+                    cx,
+                );
+                rows.push(settings_list_item(p,None,None,"ChatGPT",Some(div().child("Sign in or sign out in Codex Web. This login is separate from the agent.").into_any_element()),Some(open)));
+            }
+            groups.extend(settings_section(
+                p,
+                "Website",
+                None,
+                None,
+                std::mem::take(&mut rows),
+            ));
+        }
+        if let Some(data) = &data {
+            groups.extend(self.chat_start_section(p, account, data, cx));
+        }
+        if enabled && !account.needs_sign_in() {
+            let login = account.clone();
+            let button = settings_sized_button(
+                p,
+                "account-reauth",
+                "Sign in again",
+                None,
+                None,
+                SizedButtonVariant::Outline,
+                SizedButtonSize::Sm,
+                busy,
+                None,
+                move |page: &mut Self, _, cx| page.start_reconnect(&login, cx),
+                cx,
+            );
+            rows.push(settings_list_item(
+                p,
+                None,
+                None,
+                "Refresh this login",
+                Some(
+                    div()
+                        .child("Keep the same identity and preferences.")
+                        .into_any_element(),
+                ),
+                Some(button),
             ));
         }
         // Advanced.
@@ -859,31 +908,58 @@ impl AccountsTab {
                         .text_ellipsis()
                         .text_size(px(12.5))
                         .text_color(hsla(p.muted))
-                        .child(ghostex_i18n::tr("Session badge, account number")),
+                        .child(format!(
+                            "Account number {} · Badge {}",
+                            account.selector(),
+                            account_badge(account)
+                        )),
                 )
                 .into_any_element(),
         );
         if open {
-            rows.push(self.render_badge_row(p, account, draft, window, cx));
             if accounts.len() > 1 {
                 rows.push(
                     self.render_number_row(p, account, accounts, draft, busy, hide, window, cx),
                 );
             }
         }
-        let hairline = hsla(p.hairline);
-        v_flex()
-            .mx(px(DETAIL_INSET))
-            .children(rows.into_iter().enumerate().map(|(index, row)| {
+        let remove_id = account.id();
+        let remove = settings_sized_button(
+            p,
+            "account-ask-remove",
+            "Remove…",
+            None,
+            None,
+            SizedButtonVariant::Outline,
+            SizedButtonSize::Sm,
+            busy,
+            None,
+            move |page: &mut Self, _, cx| page.update_editor(&remove_id, cx, |d| d.remove = true),
+            cx,
+        );
+        rows.push(settings_list_item(
+            p,
+            None,
+            None,
+            "Remove from Ghostex",
+            Some(
                 div()
-                    .w_full()
-                    .when(index > 0, |this| this.border_t_1().border_color(hairline))
-                    .child(row)
-            }))
+                    .child(format!(
+                        "The saved login stays in {}.",
+                        helper_label(&account.provider())
+                    ))
+                    .into_any_element(),
+            ),
+            Some(remove),
+        ));
+        groups.extend(settings_section(p, "Manage", None, None, rows));
+        v_flex()
+            .w_full()
+            .gap(px(16.))
+            .children(groups)
             .into_any_element()
     }
 
-    /// Session badge: its field with the session icon it gives, side by side.
     fn render_badge_row(
         &mut self,
         p: &SettingsPalette,
@@ -930,7 +1006,7 @@ impl AccountsTab {
                     "Up to two letters or numbers on this account's session icons, such as cw for Claude work. Enter - to show none, or leave it empty to show its number, {}.",
                     account.selector()
                 ))
-                .inset_x(0.0),
+,
             None,
             h_flex()
                 .w(px(DETAIL_CONTROL_WIDTH))
