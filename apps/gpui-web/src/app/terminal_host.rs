@@ -99,7 +99,7 @@ impl GhostexGpuiApp {
     /// the rest. Cheap when nothing changed; called every render, before the shown terminal's
     /// prepaint.
     pub(crate) fn web_sync_terminal_zmx_visibility(&mut self, cx: &mut gpui::Context<Self>) {
-        let open = self.open_session.clone();
+        let open = self.web_visible_session().cloned();
         let shows_terminal = open
             .as_ref()
             .is_some_and(|session| self.web_shows_terminal(session));

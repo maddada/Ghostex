@@ -14,7 +14,7 @@ impl GhostexGpuiApp {
         if command["type"] == "command"
             && matches!(
                 command["message"]["type"].as_str(),
-                Some("selectSession" | "createSession" | "selectProject" | "selectMachine")
+                Some("createSession" | "selectProject" | "selectMachine")
             )
         {
             self.close_device_checks(cx);

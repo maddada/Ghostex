@@ -446,7 +446,7 @@ impl GhostexGpuiApp {
         self.web_sync_git_active_project(cx);
         // A draft whose first message started its agentbox box leaves Chat View (gx-core's
         // `session_chat_view_unavailable`), so its terminal is attached as the rule flips.
-        if let Some(session) = self.open_session.clone()
+        if let Some(session) = self.web_visible_session().cloned()
             && self.web_shows_terminal(&session)
             && !self.terminals.contains_key(&session)
         {

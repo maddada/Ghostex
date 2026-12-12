@@ -8172,9 +8172,10 @@ agents, a connection from either side is enough.
   the server you opened with `ghostex web`. On a phone use Settings > Connection
   > Device checks. On a server run `ghostex computers check` or
   `ghostex computers check --json` from your own terminal.
-  Channel live means the peer allowed a session-list read and a temporary
+  Channel live means Ghostex verified session-list read access and a temporary
   diagnostic inbox accepted a message and returned it. No model starts and
   no chat receives a message. List verified means only the read succeeded.
+  Check unavailable means the peer needs an update for the read-only check.
   A saved switch or a listening port alone proves neither access nor login.
   Unknown means there is no current measurement. A phone's last contact
   goes stale after five minutes. Expand a failed row for the reason, fix

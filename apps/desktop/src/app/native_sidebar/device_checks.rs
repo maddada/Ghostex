@@ -10,6 +10,8 @@ use serde_json::{Value, json};
 pub(crate) struct Checks {
     pub(crate) open: bool,
     generation: u64,
+    displayed_generation: u64,
+    pub(super) run_focus: Option<gpui::FocusHandle>,
     busy: bool,
     stale: bool,
     reports: Vec<(String, Result<Value, String>)>,
@@ -113,13 +115,45 @@ impl GhostexGpuiApp {
                 if app.native_sidebar.checks.open {
                     app.close_device_checks(cx);
                 } else {
-                    window.focus(&app.root_action_focus_handle, cx);
+                    let run = cx.focus_handle().tab_stop(true).tab_index(0);
+                    window.focus(&run, cx);
+                    app.native_sidebar.checks.run_focus = Some(run);
                     app.native_sidebar.checks.open = true;
+                    app.sync_device_checks_visibility(cx);
                     app.request_device_checks(false, cx);
                     app.notify_native_sidebar(cx);
                 }
             }))
+            .map(|entry| {
+                self.sidebar_focus_stop(
+                    entry,
+                    "device-checks",
+                    super::focus_order::SidebarStopPlace::Fixed,
+                    a,
+                    cx,
+                )
+            })
             .into_any_element()
+    }
+
+    fn sync_device_checks_visibility(&mut self, cx: &mut Context<Self>) {
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.web_report_shown_sessions(cx);
+            // A draft can switch to a terminal while covered. Defer the
+            // initial attachment until the session is visible again.
+            if let Some(session) = self.web_visible_session().cloned()
+                && self.web_shows_terminal(&session)
+            {
+                self.ensure_terminal(&session, cx);
+            }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.update_active_mode_cef_child_visibility(cx);
+            self.sync_agents_gpui_engine_terminal_zmx_visibility(cx);
+            self.sync_agents_terminal_chat_claims(cx);
+        }
     }
 
     pub(crate) fn close_device_checks(&mut self, cx: &mut Context<Self>) {
@@ -131,6 +165,7 @@ impl GhostexGpuiApp {
             generation,
             ..Default::default()
         };
+        self.sync_device_checks_visibility(cx);
         self.notify_native_sidebar(cx);
         cx.notify();
     }
@@ -164,9 +199,17 @@ impl GhostexGpuiApp {
                         std::time::Duration::from_secs(18),
                     )
                     .await;
-                    let error =
-                        "No report. Check the connection and Ghostex version on this computer.";
-                    (name, result.map_err(|_| error.to_owned()))
+                    let result = result.map_err(|e| {
+                        if e.message == "Checks already running. Try again shortly." {
+                            e.message
+                        } else if e.code.as_deref() == Some("requestTimeout") {
+                            "The check timed out. Try again.".to_string()
+                        } else {
+                            "No report. Check the connection and Ghostex version on this computer."
+                                .to_string()
+                        }
+                    });
+                    (name, result)
                 })
                 .buffered(5)
                 .collect::<Vec<_>>()
@@ -187,6 +230,9 @@ impl GhostexGpuiApp {
                     .iter()
                     .position(|(_, r)| r.as_ref().is_ok_and(|v| Some(&v["origin"]) == current))
                     .unwrap_or(0);
+                // A recheck keeps the previous report on screen. Its expiry
+                // still applies until the replacement actually arrives.
+                checks.displayed_generation = generation;
                 checks.reports = reports;
                 cx.notify();
             });
@@ -196,7 +242,7 @@ impl GhostexGpuiApp {
                     .await;
                 let _ = this.update(cx, |app, cx| {
                     let checks = &mut app.native_sidebar.checks;
-                    if checks.generation == generation {
+                    if checks.displayed_generation == generation {
                         checks.stale = true;
                         cx.notify();
                     }
@@ -226,6 +272,12 @@ impl GhostexGpuiApp {
             .child(
                 h_flex()
                     .id("checks-close")
+                    .focusable()
+                    .tab_stop(true)
+                    .focus_visible(move |v| {
+                        v.bg(hover)
+                            .shadow(super::focus_order::sidebar_focus_ring(ink, 1., true))
+                    })
                     .aria_label("Back")
                     .role(gpui::Role::Button)
                     .cursor_pointer()
@@ -245,6 +297,8 @@ impl GhostexGpuiApp {
             .child(
                 h_flex()
                     .id("check-all")
+                    .when_some(checks.run_focus.as_ref(), |v, focus| v.track_focus(focus))
+                    .focus_visible(move |v| v.border_color(ink))
                     .role(gpui::Role::Button)
                     .aria_label("Check all")
                     .gap(px(7.))
@@ -289,6 +343,14 @@ impl GhostexGpuiApp {
                 origins = origins.child(
                     div()
                         .id(("check-origin", idx))
+                        .role(gpui::Role::Button)
+                        .aria_label(format!("Check from {label}"))
+                        .focusable()
+                        .tab_stop(true)
+                        .focus_visible(move |v| {
+                            v.bg(hover)
+                                .shadow(super::focus_order::sidebar_focus_ring(ink, 1., true))
+                        })
                         .px(px(10.))
                         .py(px(6.))
                         .rounded(px(6.))
@@ -465,6 +527,14 @@ impl GhostexGpuiApp {
                 };
                 let mut row = v_flex()
                     .id(("check-device", idx))
+                    .role(gpui::Role::Button)
+                    .aria_label(format!("{} details, {state}", display(r)))
+                    .focusable()
+                    .tab_stop(true)
+                    .focus_visible(move |v| {
+                        v.bg(hover)
+                            .shadow(super::focus_order::sidebar_focus_ring(ink, 1., true))
+                    })
                     .w_full()
                     .gap(px(8.))
                     .px(px(16.))
@@ -529,6 +599,15 @@ impl GhostexGpuiApp {
                 .child(muted("Channel live confirms a session-list read and a diagnostic message exchange. No model starts and no chat is changed."));
         }
         v_flex()
+            .id("device-checks-page")
+            .on_key_down(cx.listener(|app, event: &gpui::KeyDownEvent, window, cx| {
+                if event.keystroke.key == "escape" && !event.keystroke.modifiers.modified() {
+                    app.close_device_checks(cx);
+                    window.focus(&app.root_action_focus_handle, cx);
+                    cx.stop_propagation();
+                    window.prevent_default();
+                }
+            }))
             .size_full()
             .min_h_0()
             .gap(px(20.))

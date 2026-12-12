@@ -39,20 +39,35 @@ fn row(id: &str, name: &str, kind: &str, route: &str) -> Value {
         "probe":{"start":null,"message":null,"read":null},"fix":null,"detail":null})
 }
 
+pub(super) fn open_read_only(path: &std::path::Path) -> rusqlite::Result<rusqlite::Connection> {
+    let db =
+        rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    db.busy_timeout(Duration::from_millis(350))?;
+    Ok(db)
+}
+
 fn local_services(state: &AppState) -> Value {
-    let easy =
-        crate::tailcat::read_tailcat_status_payload_for_paths(&state.paths, &state.tailcat_runtime);
-    let port = remote::ssh_port_for_pairing(&easy.ports);
+    use crate::tailcat;
+    // Read just the stored switch and the running helper. The Settings status
+    // payload also runs a version command and substitutes defaults on read errors.
+    let easy = open_read_only(&state.paths.state_db_file)
+        .ok()
+        .and_then(|db| {
+            tailcat::read_tailcat_state_or_default(&tailcat::TailcatRepository::new(&db)).ok()
+        });
+    let ports = easy
+        .as_ref()
+        .map(|e| e.ports.as_slice())
+        .unwrap_or_default();
+    let port = remote::ssh_port_for_pairing(ports);
     let listening = remote::ssh_port_accepts_connections(port);
     let ts = remote::read_tailscale_status();
-    let easy_state = if !easy.enabled {
-        "Off"
-    } else if easy.running {
-        "Running"
-    } else if easy.installing {
-        "Installing"
-    } else {
-        "Stopped"
+    let easy_state = match easy {
+        None => None,
+        Some(e) if !e.enabled => Some("Off"),
+        Some(_) if state.tailcat_runtime.snapshot().running => Some("Running"),
+        Some(_) if tailcat::install::installation_status().running => Some("Installing"),
+        Some(_) => Some("Stopped"),
     };
     let ts_state = if ts.probe_error.is_some() {
         "Unknown"
@@ -75,7 +90,10 @@ fn inventory(state: &AppState) -> (Vec<Value>, Vec<String>) {
     local["agents"] = json!("Self");
     local["detail"]=json!("Local services only. A listening SSH port does not prove login. Easy Connect running does not prove reachability from another device.");
     let mut warnings = Vec::new();
-    let links = server_links::read(&state.paths);
+    let links = server_links::read_checked(&state.paths).unwrap_or_else(|_| {
+        warnings.push("Could not read saved server links. Some computers may be missing.".into());
+        Default::default()
+    });
     let mut peers = BTreeMap::new();
     for pin in links.door.values() {
         peers.insert(
@@ -136,11 +154,32 @@ fn inventory(state: &AppState) -> (Vec<Value>, Vec<String>) {
                 .map(|t| t.to_rfc3339_opts(SecondsFormat::Secs, true)));
         }
     }
-    let settings = crate::shared_settings_file::read_shared_settings_checked(&state.paths)
-        .unwrap_or_else(|_| {
-            warnings.push("Could not read saved computers.".into());
-            None
-        });
+    // The normal settings reader repairs a corrupt file. A diagnostic must
+    // leave the file alone and tell the owner if the list is incomplete.
+    let settings = match std::fs::read(crate::shared_settings_file::shared_settings_path(
+        &state.paths,
+    )) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        result => {
+            let parsed = result
+                .ok()
+                .and_then(|bytes| {
+                    serde_json::from_slice::<Value>(
+                        bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes),
+                    )
+                    .ok()
+                })
+                .filter(|s| {
+                    s.is_object()
+                        && (s["remoteMachines"].is_null() || s["remoteMachines"].is_array())
+                });
+            if parsed.is_none() {
+                warnings
+                    .push("Could not read saved computers. Some computers may be missing.".into());
+            }
+            parsed
+        }
+    };
     for m in settings
         .as_ref()
         .and_then(|s| s["remoteMachines"].as_array())
@@ -188,7 +227,8 @@ fn inventory(state: &AppState) -> (Vec<Value>, Vec<String>) {
         }
         devices.push(r);
     }
-    match crate::storage::open_gxserver_database(&state.paths)
+    match open_read_only(&state.paths.state_db_file)
+        .map_err(anyhow::Error::from)
         .and_then(|db| remote::RemotePairingRepository::new(&db).list_devices())
     {
         Ok(paired) => {
@@ -239,22 +279,54 @@ fn inventory(state: &AppState) -> (Vec<Value>, Vec<String>) {
     (devices, warnings)
 }
 
-// Registration renewals are not proof of contact. Remember only actual replies for
-// still-configured computers, for this process lifetime. Never cache credentials or addresses.
+// Only a verified reply counts. Remember the saved machine id alongside the
+// server, so expiry of a short-lived registration doesn't lose the observation.
+// A different server registering for the same machine must not inherit it.
+struct Contact {
+    machine: Option<String>,
+    at: chrono::DateTime<Utc>,
+}
+
 fn remember_contact(origin: &str, devices: &mut [Value]) {
-    static CONTACT: OnceLock<Mutex<BTreeMap<(String, String), String>>> = OnceLock::new();
+    static CONTACT: OnceLock<Mutex<BTreeMap<(String, String), Contact>>> = OnceLock::new();
     let mut seen = CONTACT
         .get_or_init(Default::default)
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    seen.retain(|(source, id), _| source != origin || devices.iter().any(|d| d["id"] == *id));
+    seen.retain(|(source, id), observation| {
+        source != origin
+            || devices.iter().any(|d| {
+                d["id"] == *id
+                    || (d["serverId"].is_null()
+                        && observation
+                            .machine
+                            .as_deref()
+                            .is_some_and(|mid| d["machineId"] == mid))
+            })
+    });
     for row in devices.iter_mut().filter(|r| r["kind"] == "computer") {
+        let machine = row["machineId"].as_str();
         let key = (origin.to_owned(), text(row, "id").to_owned());
-        if row["sessionList"] == true {
-            seen.insert(key, text(row, "lastSeen").to_owned());
-        } else if let Some(last) = seen.get(&key) {
-            if text(row, "lastSeen") < last.as_str() {
-                row["lastSeen"] = json!(last);
+        let reported = text(row, "lastSeen").parse::<chrono::DateTime<Utc>>().ok();
+        if let (true, Some(at)) = (row["sessionList"] == true, reported) {
+            let contact = seen
+                .entry(key.clone())
+                .or_insert(Contact { machine: None, at });
+            contact.at = at.max(contact.at);
+            contact.machine = machine.map(str::to_owned);
+        }
+        let known = seen.get(&key).or_else(|| {
+            if row["serverId"].is_string() {
+                return None;
+            }
+            let mid = machine?;
+            seen.iter()
+                .find(|((source, _), c)| source == origin && c.machine.as_deref() == Some(mid))
+                .map(|(_, c)| c)
+        });
+        if let Some(contact) = known {
+            if reported.is_none_or(|at| at < contact.at) {
+                row["lastSeen"] = json!(contact.at.to_rfc3339_opts(SecondsFormat::Secs, true));
             }
         }
     }
@@ -262,9 +334,10 @@ fn remember_contact(origin: &str, devices: &mut [Value]) {
 
 pub(crate) async fn report(state: Arc<AppState>, run: bool) -> Result<Value, String> {
     static CAP: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
-    let _permit = CAP
-        .try_acquire()
-        .map_err(|_| "Checks already running. Try again shortly.")?;
+    let permit = Arc::new(
+        CAP.try_acquire()
+            .map_err(|_| "Checks already running. Try again shortly.")?,
+    );
     let source = state.clone();
     let (mut devices, mut warnings) = tokio::task::spawn_blocking(move || inventory(&source))
         .await
@@ -272,7 +345,13 @@ pub(crate) async fn report(state: Arc<AppState>, run: bool) -> Result<Value, Str
     if run {
         let mut jobs = tokio::task::JoinSet::new();
         let source = state.clone();
-        jobs.spawn_blocking(move || (0, local_services(&source)));
+        // Dropping a JoinSet cannot cancel a running blocking task. Keep its
+        // slot until the bounded process helper has killed and reaped the child.
+        let slot = permit.clone();
+        jobs.spawn_blocking(move || {
+            let _slot = slot;
+            (0, local_services(&source))
+        });
         let mut todo = devices
             .iter()
             .enumerate()
@@ -283,7 +362,9 @@ pub(crate) async fn report(state: Arc<AppState>, run: bool) -> Result<Value, Str
         loop {
             while jobs.len() < 7 {
                 let Some((i, mut r)) = todo.pop() else { break };
+                let slot = permit.clone();
                 jobs.spawn_blocking(move || {
+                    let _slot = slot;
                     if let Some(c) = registry::find(text(&r, "serverId"))
                         .filter(|c| c.agent_access && c.waiting.is_none())
                     {
@@ -311,6 +392,9 @@ pub(crate) async fn report(state: Arc<AppState>, run: bool) -> Result<Value, Str
                     let local = &mut devices[0];
                     for (key, v) in services.as_object().unwrap() {
                         local[key] = v.clone()
+                    }
+                    if local["easyConnect"].is_null() {
+                        warnings.push("Could not read the Easy Connect settings.".into());
                     }
                     if local["easyConnect"] == "Stopped" {
                         local["state"] = json!("failed");

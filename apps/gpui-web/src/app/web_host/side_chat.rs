@@ -41,7 +41,9 @@ impl GhostexGpuiApp {
 
     /// The side chat the panel shows, for the shown-sessions and chat grid reports.
     pub(crate) fn web_side_chat_shown(&self) -> Option<&SessionKey> {
-        self.side_chat_open.as_ref()
+        self.side_chat_open
+            .as_ref()
+            .filter(|_| !self.native_sidebar.checks.open)
     }
 
     /// The side chat's title as the store has it now, or "Side chat".
@@ -67,7 +69,7 @@ impl GhostexGpuiApp {
         &mut self,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let session = self.side_chat_open.clone()?;
+        let session = self.web_side_chat_shown().cloned()?;
         let view = self.ensure_native_chat(&session, cx);
         let title = self.web_side_chat_title(&session);
         let text = titlebar_active_text_color();

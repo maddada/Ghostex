@@ -24,9 +24,9 @@ struct Mailbox {
 
 /// CDXC:RemoteMachines 2026-12-12 WHY:
 /// The probe goes through the existing peer grant on every step. It can exchange one random UUID only with its creator. It proves the agent channel, never permission to write to any particular chat or availability of a model.
-pub(crate) fn answer(
+pub(crate) async fn answer(
     caller: &Principal,
-    local: &str,
+    state: &crate::server::AppState,
     request: String,
     body: &Value,
 ) -> RoutedResponse {
@@ -47,8 +47,30 @@ pub(crate) fn answer(
     let p = &body["params"];
     // Never report a successful exchange if the corresponding actual operations
     // are outside either end's peer policy, even if this diagnostic is available.
-    if p["target"] != local || !allowed() {
+    if p["target"] != state.metadata.server_id || !allowed() {
         return refuse();
+    }
+    // CDXC:RemoteMachines 2026-12-12 WHY: /api/listSessions runs due session
+    // repairs even for slim reads. Check actual list access through a read-only
+    // connection. Never return session data or fall back to a repairing endpoint.
+    if p["op"] == "list" {
+        let path = state.paths.state_db_file.clone();
+        let readable = tokio::task::spawn_blocking(move || -> rusqlite::Result<()> {
+            let db = super::checks::open_read_only(&path)?;
+            db.query_row("SELECT EXISTS(SELECT 1 FROM sessions LIMIT 1)", [], |r| {
+                r.get::<_, bool>(0)
+            })?;
+            Ok(())
+        })
+        .await;
+        return routed_json(
+            Some(ENDPOINT.into()),
+            StatusCode::OK,
+            rpc_success(
+                request,
+                json!({"listReadable":matches!(readable,Ok(Ok(())))}),
+            ),
+        );
     }
     static BOXES: OnceLock<Mutex<HashMap<(String, Uuid), Mailbox>>> = OnceLock::new();
     let mut boxes = BOXES
@@ -105,6 +127,7 @@ pub(crate) fn answer(
 
 fn allowed() -> bool {
     [
+        "/api/listSessions",
         "/api/createAgentSession",
         "/api/sendSessionChatMessage",
         "/api/readSessionChat",
@@ -113,7 +136,7 @@ fn allowed() -> bool {
     .all(super::relay::relay_forwards)
 }
 
-fn call(c: &ConnectedComputer, path: &str, params: Value) -> Result<Value, &'static str> {
+fn call(c: &ConnectedComputer, params: Value) -> Result<Value, &'static str> {
     let current = super::find(&c.server_id)
         .filter(|x| {
             x.agent_access
@@ -126,7 +149,7 @@ fn call(c: &ConnectedComputer, path: &str, params: Value) -> Result<Value, &'sta
         .check_listener(&c.base_url)
         .map_err(|_| "listener")?;
     let mut res = crate::http_agent::answering_agent()
-        .post(format!("{}{path}", c.base_url))
+        .post(format!("{}{ENDPOINT}", c.base_url))
         .header("authorization", format!("Bearer {}", c.token()))
         .header("content-type", "application/json")
         .header(
@@ -148,7 +171,7 @@ fn call(c: &ConnectedComputer, path: &str, params: Value) -> Result<Value, &'sta
     let response: Value = res
         .body_mut()
         .with_config()
-        .limit(8 * 1024 * 1024)
+        .limit(4096)
         .read_json()
         .map_err(|_| "noResult")?;
     if response["result"].is_object() {
@@ -159,15 +182,18 @@ fn call(c: &ConnectedComputer, path: &str, params: Value) -> Result<Value, &'sta
 }
 
 pub(super) fn run(c: &ConnectedComputer, row: &mut Value) {
-    // A read through the real peer session-list operation works with older servers too.
-    // Discard the entire list. Neither project nor session data belong in this report.
-    let result = call(
-        c,
-        "/api/listSessions",
-        json!({"includeStopped":false,"slim":true}),
-    );
-    if !matches!(&result,Ok(v) if v["sessions"].is_array()) {
+    if !allowed() {
+        row["detail"] = json!("This computer does not allow all three agent operations.");
+        return;
+    }
+    let result = call(c, json!({"target":c.server_id,"op":"list"}));
+    if !matches!(&result, Ok(v) if v["listReadable"] == true) {
         let (state, reason, fix) = match result.err() {
+            Some("unsupported") => (
+                "unknown",
+                "Check unavailable",
+                "Update Ghostex on this computer to enable read-only checks.",
+            ),
             Some("refused") => (
                 "failed",
                 "Access refused",
@@ -198,14 +224,19 @@ pub(super) fn run(c: &ConnectedComputer, row: &mut Value) {
     row["sessionList"] = json!(true);
     row["agents"] = json!("List verified");
     row["state"] = json!("partial");
-    row["detail"]=json!("The session list responded. This peer did not confirm support for the diagnostic exchange.");
-    if !allowed() {
-        row["detail"] = json!("This computer does not allow all three agent operations.");
-        return;
-    }
-    let Ok(start) = call(c, ENDPOINT, json!({"target":c.server_id,"op":"start"})) else {
-        return;
+    let start = match call(c, json!({"target":c.server_id,"op":"start"})) {
+        Ok(start) => start,
+        Err(reason) => {
+            row["detail"] = json!(match reason {
+                "refused" => "The list was readable, but the peer refused the diagnostic inbox. Check Agent access on both computers.",
+                "unsupported" => "The list was readable. This version does not support the diagnostic inbox.",
+                _ => "The list was readable. The diagnostic inbox did not respond. Recheck the link.",
+            });
+            return;
+        }
     };
+    row["detail"] =
+        json!("The list was readable. The peer returned an invalid diagnostic response.");
     let Some(id) = start["id"].as_str().filter(|id| id.parse::<Uuid>().is_ok()) else {
         return;
     };
@@ -219,7 +250,6 @@ pub(super) fn run(c: &ConnectedComputer, row: &mut Value) {
     let value = Uuid::new_v4().to_string();
     let sent = call(
         c,
-        ENDPOINT,
         json!({"target":c.server_id,"op":"message","id":id,"value":value}),
     );
     if !matches!(sent,Ok(ref v) if v["accepted"]==true) {
@@ -227,16 +257,12 @@ pub(super) fn run(c: &ConnectedComputer, row: &mut Value) {
         row["detail"]=json!("The diagnostic inbox opened but did not acknowledge the message. It expires in 20 seconds.");
     } else {
         row["probe"]["message"] = json!(true);
-        let read = call(
-            c,
-            ENDPOINT,
-            json!({"target":c.server_id,"op":"read","id":id}),
-        );
+        let read = call(c, json!({"target":c.server_id,"op":"read","id":id}));
         if matches!(read,Ok(ref v) if v["value"]==value) {
             row["probe"]["read"] = json!(true);
             row["state"] = json!("live");
             row["agents"] = json!("Channel live");
-            row["detail"]=json!("The peer allows starting, messaging and reading. Ghostex read the session list and verified a message in a temporary diagnostic inbox.");
+            row["detail"]=json!("The peer allows starting, messaging and reading. Ghostex verified read access to the session list and exchanged a temporary diagnostic message.");
             return;
         }
         row["agents"] = json!("Read unconfirmed");

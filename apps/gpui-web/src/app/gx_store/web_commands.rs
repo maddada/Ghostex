@@ -243,6 +243,7 @@ impl GhostexGpuiApp {
         // A running Claude cloud session opens its claude.ai page (a new browser tab here).
         if let Some(url) = ghostex_gx_core::session_claude_cloud_page(&self.gx_store.core, &session)
         {
+            self.close_device_checks(cx);
             self.open_claude_cloud_page(&session, url, cx);
             return;
         }
@@ -279,7 +280,12 @@ impl GhostexGpuiApp {
             }
         }
         self.open_session = Some(session.clone());
-        self.web_report_shown_sessions(cx);
+        // Avoid renewing the previously hidden session's lease between selections.
+        if self.native_sidebar.checks.open {
+            self.close_device_checks(cx);
+        } else {
+            self.web_report_shown_sessions(cx);
+        }
         let chat_view_unavailable =
             ghostex_gx_core::session_chat_view_unavailable(&self.gx_store.core, &session);
         if !chat_view_unavailable {

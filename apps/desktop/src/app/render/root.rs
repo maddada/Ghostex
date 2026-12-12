@@ -338,9 +338,10 @@ impl Render for GhostexGpuiApp {
                         }))
                 },
             )
-            .when(self.active_mode == TitlebarMode::Browser, |this| {
-                this.key_context(BROWSER_KEY_CONTEXT)
-            })
+            .when(
+                !self.native_sidebar.checks.open && self.active_mode == TitlebarMode::Browser,
+                |this| this.key_context(BROWSER_KEY_CONTEXT),
+            )
             .when(titlebar_popup_dismissal_active, |this| {
                 /*
                 Native titlebar dropdowns live in non-activating panels, while
@@ -408,7 +409,9 @@ impl Render for GhostexGpuiApp {
             // up ends it (voice_agent/hold_to_talk.rs); both run before any field or terminal sees the key.
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 this.sidebar_undo_note_key(event);
-                if this.voice_agent_space_down(event, window, cx) {
+                if !this.native_sidebar.checks.open
+                    && this.voice_agent_space_down(event, window, cx)
+                {
                     window.prevent_default();
                     cx.stop_propagation();
                 }
@@ -441,6 +444,11 @@ impl Render for GhostexGpuiApp {
                     || this.terminal_search_input_owns_keyboard_focus(window, cx)
                     || this.browser_find_input_owns_keyboard_focus(window, cx)
                 {
+                    return;
+                }
+                // Device checks replaces the work area. Never wake, buffer text
+                // or forward Enter into a hidden composer or terminal.
+                if this.native_sidebar.checks.open {
                     return;
                 }
                 if this

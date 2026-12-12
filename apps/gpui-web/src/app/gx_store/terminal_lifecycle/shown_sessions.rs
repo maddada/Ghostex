@@ -28,8 +28,7 @@ impl GhostexGpuiApp {
     pub(crate) fn web_report_shown_sessions(&mut self, cx: &mut gpui::Context<Self>) {
         let mut shown = ShownSessions::new();
         if let Some(session) = self
-            .open_session
-            .as_ref()
+            .web_visible_session()
             .filter(|session| session.machine == MachineId::Local)
         {
             shown

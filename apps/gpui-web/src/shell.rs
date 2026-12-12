@@ -19,7 +19,7 @@ const WEB_DISABLED_REASON: &str = "Not available in the browser yet";
 
 impl GhostexGpuiApp {
     fn open_session_titles(&self) -> Option<(String, String)> {
-        let key = self.open_session.as_ref()?;
+        let key = self.web_visible_session()?;
         self.gx_store
             .sidebar_view()
             .groups
@@ -165,8 +165,7 @@ impl GhostexGpuiApp {
             return gpui::transparent_black();
         }
         let chat_shown = self
-            .open_session
-            .as_ref()
+            .web_visible_session()
             .is_some_and(|session| !self.web_shows_terminal(session));
         if chat_shown {
             rgb(gpui_session_chat_background_rgb(
@@ -182,7 +181,7 @@ impl GhostexGpuiApp {
     /// the open chat's Work panel, no count badge; Session details makes way while
     /// it opens.
     fn render_web_work_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let session = self.open_session.as_ref()?;
+        let session = self.web_visible_session()?;
         if self.web_shows_terminal(session) {
             return None;
         }
@@ -231,7 +230,7 @@ impl GhostexGpuiApp {
                     .build(window, cx)
                 })
                 .on_click(cx.listener(move |app, _, window, cx| {
-                    let Some(session) = app.open_session.clone() else {
+                    let Some(session) = app.web_visible_session().cloned() else {
                         return;
                     };
                     let Some((_, view)) = app.native_chats.get(&session).cloned() else {
@@ -257,7 +256,7 @@ impl GhostexGpuiApp {
     /// (`render/workarea_header/session_details_button.rs`): the open chat's context ring, which
     /// shows and hides that chat's Session details panel.
     fn render_web_session_details_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let session = self.open_session.as_ref()?;
+        let session = self.web_visible_session()?;
         if self.web_shows_terminal(session) {
             return None;
         }
@@ -326,7 +325,7 @@ impl GhostexGpuiApp {
                         app.session_details_choices.set(&key, !open);
                         // One panel at a time beside the chat: the Work panel makes way.
                         if !open {
-                            if let Some(session) = app.open_session.as_ref() {
+                            if let Some(session) = app.web_visible_session() {
                                 if let Some((_, view)) = app.native_chats.get(session) {
                                     view.update(cx, |view, cx| view.close_work_panel(cx));
                                 }
@@ -448,7 +447,7 @@ impl GhostexGpuiApp {
 
     pub(crate) fn web_show_terminal(&mut self, terminal: bool, cx: &mut Context<Self>) {
         self.show_terminal = terminal;
-        if let Some(session) = self.open_session.clone() {
+        if let Some(session) = self.web_visible_session().cloned() {
             if let Some((_, view)) = self.native_chats.get(&session).cloned() {
                 view.update(cx, |view, cx| {
                     if terminal {
@@ -467,6 +466,14 @@ impl GhostexGpuiApp {
 }
 
 impl GhostexGpuiApp {
+    /// Selection survives a trip to Device checks. Only the visible session
+    /// can claim a grid, keep a terminal displayed or suppress a notification.
+    pub(crate) fn web_visible_session(&self) -> Option<&ghostex_gx_core::SessionKey> {
+        self.open_session
+            .as_ref()
+            .filter(|_| !self.native_sidebar.checks.open)
+    }
+
     /// Reports whether this GPUI web window is focused and which sessions it currently shows so
     /// gxserver stays quiet for finished replies in the open chat (GitHub #1312).
     pub(crate) fn web_sync_client_viewed_sessions(&self, window: &Window, cx: &gpui::App) {
@@ -476,8 +483,8 @@ impl GhostexGpuiApp {
             return;
         }
         let mut visible = std::collections::BTreeSet::new();
-        if let Some(session) = self.open_session.clone() {
-            visible.insert(session);
+        if let Some(session) = self.web_visible_session() {
+            visible.insert(session.clone());
         }
         if let Some(session) = self.web_side_chat_shown() {
             visible.insert(session.clone());
@@ -510,10 +517,7 @@ impl Render for GhostexGpuiApp {
         // The rail, left of the sidebar; it stays when the sidebar hides (app/sidebar_rail/).
         let rail = self.render_sidebar_rail(window, cx);
         let status = self.gx_store.status.clone();
-        let open = self
-            .open_session
-            .clone()
-            .filter(|_| !self.native_sidebar.checks.open);
+        let open = self.web_visible_session().cloned();
         let shows_terminal = open
             .as_ref()
             .is_some_and(|session| self.web_shows_terminal(session));

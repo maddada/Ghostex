@@ -314,12 +314,7 @@ impl GhostexGpuiApp {
                     return;
                 };
                 let _ = this.update(cx, |this, cx| {
-                    this.apply_connected_computer_outcome(
-                        outcome,
-                        unlock_offer,
-                        waiting_there,
-                        cx,
-                    );
+                    this.apply_connected_computer_outcome(outcome, unlock_offer, waiting_there, cx);
                     if let Some(targets) = first_pass_targets {
                         for (offer_machine_id, offer_target) in targets.iter() {
                             let offer_machine_id = offer_machine_id.clone();
@@ -633,7 +628,7 @@ fn register_machine(job: RegistrationJob) -> RegistrationOutcome {
         );
         let _ = post_local(
             "/api/registerConnectedComputer",
-            json!({ "serverId": remote_server_id, "name": job.name, "agentAccess": false, "owner": true, "ttlMs": REGISTRATION_TTL_MS }),
+            json!({ "serverId": remote_server_id, "name": job.name, "machineId": job.machine_id, "agentAccess": false, "owner": true, "ttlMs": REGISTRATION_TTL_MS }),
         );
         if let Some(local) = post_local("/api/listConnectedComputers", json!({})) {
             let local_server_id = local
@@ -668,7 +663,7 @@ fn register_machine(job: RegistrationJob) -> RegistrationOutcome {
             }
             Grants::Declined => return outcome,
             Grants::DeniedThere => {
-                off_on_other_computer(&remote_server_id, &job.name);
+                off_on_other_computer(&remote_server_id, &job.name, &job.machine_id);
                 outcome.close_reverse = true;
                 return outcome;
             }
@@ -704,7 +699,7 @@ fn register_machine(job: RegistrationJob) -> RegistrationOutcome {
                 }
                 Grants::Declined => return outcome,
                 Grants::DeniedThere => {
-                    off_on_other_computer(&remote_server_id, &job.name);
+                    off_on_other_computer(&remote_server_id, &job.name, &job.machine_id);
                     outcome.close_reverse = true;
                     return outcome;
                 }
@@ -788,7 +783,7 @@ fn register_waiting(job: &RegistrationJob, remote_server_id: &str, side: Side) {
 /// The machine turned Agent access off for this computer, so the pair is off here too: drop the
 /// token this computer gave it (with no deny of this computer's own) and register it off, naming
 /// the machine's switch.
-fn off_on_other_computer(remote_server_id: &str, name: &str) {
+fn off_on_other_computer(remote_server_id: &str, name: &str, machine_id: &str) {
     let _ = post_local(
         "/api/revokeComputerGrant",
         json!({ "serverId": remote_server_id }),
@@ -801,6 +796,7 @@ fn off_on_other_computer(remote_server_id: &str, name: &str) {
             "agentAccess": false,
             "owner": true,
             "offOnOtherComputer": true,
+            "machineId": machine_id,
             "ttlMs": REGISTRATION_TTL_MS,
         }),
     );
