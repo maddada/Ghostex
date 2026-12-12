@@ -1,0 +1,22 @@
+[package]
+name = "ghostex-video-convert"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Ghostex's own MP4 to WebM converter for Mac and Windows computers without ffmpeg: the system decodes, libvpx (VP9) and libopus encode."
+
+[dependencies]
+audiopus_sys = { version = "0.2.2", features = ["static"] }
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
+
+[build-dependencies]
+cc = "1"
+vp9-src = "=0.1.2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSURL", "NSArray", "NSDictionary", "NSValue", "NSObject"] }
+objc2-av-foundation = { version = "0.3", default-features = false, features = ["std", "AVAsset", "AVAssetReader", "AVAssetReaderOutput", "AVAssetTrack", "AVMediaFormat", "objc2-core-media", "objc2-core-foundation"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFCGTypes"] }
+objc2-core-media = { version = "0.3", default-features = false, features = ["std", "CMBase", "CMTime", "CMTimeRange", "CMSampleBuffer", "CMBlockBuffer", "CMFormatDescription", "objc2-core-video"] }
+objc2-core-video = { version = "0.3", default-features = false, features = ["std", "CVBase", "CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVReturn"] }

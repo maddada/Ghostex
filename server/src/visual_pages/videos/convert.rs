@@ -33,10 +33,10 @@ pub(crate) struct Target {
 const CACHE_MAX_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
 /// CDXC:SessionChat 2026-12-12 DECISION:
-/// User (Live pages Q1409 "native-converter"): MP4s in Live pages are converted to WebM when the page is published, on the computer where the agent runs, with the computer's ffmpeg when it has one; otherwise on Mac and Windows with Ghostex's own converter, which decodes with the system's decoder (AVFoundation, Media Foundation) and encodes VP9 and Opus, so Ghostex never ships ffmpeg's H.264 or AAC decoders. Linux uses the system ffmpeg, which its packages depend on.
+/// User (Live pages Q1409 "native-converter"): MP4s in Live pages are converted to WebM when the page is published, on the computer where the agent runs, with the computer's ffmpeg when it has one; otherwise on Mac (and Windows, once its decoder is tested there) with Ghostex's own converter, which decodes with the system's decoder (AVFoundation, Media Foundation) and encodes VP9 and Opus, so Ghostex never ships ffmpeg's H.264 or AAC decoders. Linux uses the system ffmpeg, which its packages depend on.
 pub(crate) enum Converter {
     Ffmpeg(&'static Path),
-    #[cfg(any(target_os = "macos", windows))]
+    #[cfg(target_os = "macos")]
     Native,
 }
 
@@ -45,7 +45,7 @@ impl Converter {
         if let Some(path) = super::ffmpeg::ffmpeg() {
             return Some(Self::Ffmpeg(path));
         }
-        #[cfg(any(target_os = "macos", windows))]
+        #[cfg(target_os = "macos")]
         if super::native::available() {
             return Some(Self::Native);
         }
@@ -60,7 +60,7 @@ impl Converter {
     pub(crate) fn probe(&self, input: &str) -> Option<Probe> {
         match self {
             Self::Ffmpeg(ffmpeg) => super::ffmpeg::probe(ffmpeg, input),
-            #[cfg(any(target_os = "macos", windows))]
+            #[cfg(target_os = "macos")]
             Self::Native => super::native::probe(Path::new(input)),
         }
     }
@@ -68,7 +68,7 @@ impl Converter {
     pub(crate) fn thumbnail(&self, input: &str, at: f64, output: &Path) -> bool {
         match self {
             Self::Ffmpeg(ffmpeg) => super::ffmpeg::thumbnail(ffmpeg, input, at, output),
-            #[cfg(any(target_os = "macos", windows))]
+            #[cfg(target_os = "macos")]
             Self::Native => super::native::thumbnail(Path::new(input), at, output),
         }
     }
@@ -90,7 +90,7 @@ impl Converter {
         let partial = dir.join(format!("{key}.{}.part", std::process::id()));
         let done = match self {
             Self::Ffmpeg(ffmpeg) => super::ffmpeg::convert(ffmpeg, input, &partial, target),
-            #[cfg(any(target_os = "macos", windows))]
+            #[cfg(target_os = "macos")]
             Self::Native => super::native::convert(input, &partial, target),
         };
         if !done || fs::rename(&partial, &output).is_err() {
