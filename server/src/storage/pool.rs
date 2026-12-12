@@ -6,7 +6,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use anyhow::{Context, Result};
@@ -25,6 +25,11 @@ pub(super) const DEFAULT_BUSY_TIMEOUT: Duration = Duration::from_millis(5_000);
 /// connection, ran its PRAGMAs and reparsed the whole schema, then closed it: 8.5% of gxserver's
 /// CPU in one sample on the profiled Mac. 16 keeps those warm for a few MB of page cache.
 const POOLED_CONNECTIONS_MAX_IDLE: usize = 40;
+/// Connections kept warm indefinitely when the server is quiet; burst connections above this count
+/// are trimmed once they sit idle for `POOLED_CONNECTION_IDLE_TTL` so post-burst SQLite page
+/// caches do not linger forever while burst capacity stays at `POOLED_CONNECTIONS_MAX_IDLE`.
+const POOLED_CONNECTIONS_WARM_IDLE: usize = 6;
+const POOLED_CONNECTION_IDLE_TTL: Duration = Duration::from_secs(60);
 
 /// Room for every hot statement the repositories prepare with `prepare_cached`.
 const POOLED_STATEMENT_CACHE_CAPACITY: usize = 64;
@@ -32,6 +37,7 @@ const POOLED_STATEMENT_CACHE_CAPACITY: usize = 64;
 struct PooledConnection {
     connection: Connection,
     work_items_dirty: Arc<AtomicBool>,
+    last_used: Instant,
 }
 
 struct ConnectionPool {
@@ -94,25 +100,46 @@ impl Drop for GxserverDatabase {
         if self.work_items_dirty.swap(false, Ordering::AcqRel) {
             crate::coordinators::note_work_items_write_finished();
         }
+        let now = Instant::now();
         let pooled = PooledConnection {
             connection,
             work_items_dirty: Arc::clone(&self.work_items_dirty),
+            last_used: now,
         };
         let path = std::mem::take(&mut self.path);
-        let mut pool = POOL.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some(current) = pool.as_mut().filter(|current| current.path == path) {
-            if current.idle.len() < POOLED_CONNECTIONS_MAX_IDLE {
-                current.idle.push(pooled);
+        let mut evicted = Vec::new();
+        {
+            let mut pool = POOL.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            if let Some(current) = pool.as_mut().filter(|current| current.path == path) {
+                if current.idle.len() < POOLED_CONNECTIONS_MAX_IDLE {
+                    current.idle.push(pooled);
+                } else {
+                    evicted.push(pooled);
+                }
+                // `idle` is LIFO (hot connections are pushed/popped at the back), so the stalest
+                // burst connections sit at index 0. Evict stale entries above the warm baseline
+                // and close them outside the pool lock.
+                let mut trim_count = 0usize;
+                while current.idle.len().saturating_sub(trim_count) > POOLED_CONNECTIONS_WARM_IDLE
+                    && now.saturating_duration_since(current.idle[trim_count].last_used)
+                        >= POOLED_CONNECTION_IDLE_TTL
+                {
+                    trim_count += 1;
+                }
+                if trim_count > 0 {
+                    evicted.extend(current.idle.drain(..trim_count));
+                }
+            } else {
+                // Closing the previous database's connections can wait for the lock to be released.
+                if let Some(replaced) = pool.replace(ConnectionPool {
+                    path,
+                    idle: vec![pooled],
+                }) {
+                    evicted.extend(replaced.idle);
+                }
             }
-            return;
         }
-        // Closing the previous database's connections can wait for the lock to be released.
-        let replaced = pool.replace(ConnectionPool {
-            path,
-            idle: vec![pooled],
-        });
-        drop(pool);
-        drop(replaced);
+        drop(evicted);
     }
 }
 
