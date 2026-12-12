@@ -337,10 +337,9 @@ pub fn exit_plan_delivery(descriptor: &OptionDescriptor) -> OptionDescriptor {
 
 /// `modelPickScope(provider, secondary)`.
 ///
-/// CDXC:SessionChat 2026-09-21 DECISION:
-/// User: "left-clicking on a model selected, as always, the default. Right-clicking should just
-/// apply that for that session." The Session-only model picks setting and the Also set as default
-/// switch are removed.
+/// CDXC:SessionChat 2026-12-12 SEE-ALSO: the user's words on the Picking a model setting are on
+/// `model_pick_scope` in menus/picker/model_picker.rs; callers pass `secondary` already flipped by
+/// `pick_is_secondary`.
 pub fn model_pick_scope(provider: Option<&str>, secondary: bool) -> &'static str {
     match provider {
         Some(provider)

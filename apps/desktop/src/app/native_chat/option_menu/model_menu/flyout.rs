@@ -336,7 +336,7 @@ impl ChatOptionMenuPanel {
                     .on_click(cx.listener(move |panel, _, _, cx| {
                         panel.choose_model_flyout(index, false, cx)
                     }))
-                    // Right-click applies the choice to this session only, where the agent can.
+                    // Right-click takes the other scope from a click's, where the agent can.
                     .on_mouse_down(
                         gpui::MouseButton::Right,
                         cx.listener(move |panel, _, _, cx| {

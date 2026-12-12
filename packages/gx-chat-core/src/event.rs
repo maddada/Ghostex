@@ -368,6 +368,11 @@ pub struct ChatSettings {
     /// reply arrow puts the row in the chat box instead of opening the small reply form.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inbox_reply_in_chat: Option<bool>,
+    /// The Picking a model setting (`chatModelPickScope` set to `session`), the same way: on, a
+    /// plain pick in the model picker applies to this chat only and the other gesture saves the
+    /// default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_picks_session_only: Option<bool>,
     /// The Handover heading color strength setting (`markedHandoversHeadingStrength`, 0 to 100),
     /// the same way.
     #[serde(default, skip_serializing_if = "Option::is_none")]

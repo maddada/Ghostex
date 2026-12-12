@@ -546,6 +546,10 @@ pub fn exports(module: &str, platform: Platform) -> Vec<(&'static str, Json)> {
                 CHAT_PAGE_OPEN_TARGET_OPTIONS.to_json(),
             ),
             (
+                "CHAT_MODEL_PICK_SCOPE_OPTIONS",
+                CHAT_MODEL_PICK_SCOPE_OPTIONS.to_json(),
+            ),
+            (
                 "CHAT_INBOX_REPLY_ARROW_OPTIONS",
                 CHAT_INBOX_REPLY_ARROW_OPTIONS.to_json(),
             ),

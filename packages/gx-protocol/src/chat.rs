@@ -816,6 +816,10 @@ pub struct ReadSessionChatResult {
     /// the same way as `catch_up`; off, it opens the small reply form.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inbox_reply_in_chat: Option<bool>,
+    /// Whether a plain model or effort pick applies to this chat only (`chatModelPickScope` set to
+    /// `session`), the same way as `catch_up`; off or absent, a pick saves the agent's default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_picks_session_only: Option<bool>,
     /// The icons of the agents turned on in Settings › Agents (an agent with no icon gives its
     /// id), the same way as `catch_up`; the model menu shows only their providers' tabs.
     #[serde(default, skip_serializing_if = "Option::is_none")]

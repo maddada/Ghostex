@@ -711,6 +711,12 @@ pub(crate) async fn handle_read_session_chat_http(
         "inboxReplyInChat".to_string(),
         json!(settings.get("chatInboxReplyArrow").and_then(Value::as_str) == Some("chat")),
     );
+    // Picking a model rides every read too, so the phone's model picker makes a pick the default
+    // or keeps it to this chat as the computer's does. Older phones ignore the field.
+    result.insert(
+        "modelPicksSessionOnly".to_string(),
+        json!(settings.get("chatModelPickScope").and_then(Value::as_str) == Some("session")),
+    );
     // The phone reads the computer's answer delivery choice from this optional field; older
     // clients ignore it, and an older daemon leaves the core's default (normal send) in place.
     result.insert(

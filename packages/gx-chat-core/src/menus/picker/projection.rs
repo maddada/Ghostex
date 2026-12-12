@@ -56,6 +56,9 @@ pub struct ModelMenuContext {
     pub orchestrator: bool,
     /// A coordinator's chat, whose picker notes a pick that may give a degraded experience.
     pub coordinator: bool,
+    /// The Picking a model setting (`chatModelPickScope` set to `session`): a plain pick applies
+    /// to this chat only (`pick_is_secondary` in model_picker.rs).
+    pub picks_session_only: bool,
     /// A new chat's agent list, one tab each (`picker::agent_tabs`); empty in a started chat.
     pub agent_tabs: Vec<ModelMenuAgentTab>,
     /// The agent a new chat runs now.
@@ -492,10 +495,15 @@ pub fn model_menu_projection(
         // Right-click applies to this session only where the agent can; elsewhere the hint says
         // why not.
         "sessionScope": session_scope,
-        // The renderers' default and session key hints, left out where a pick starts an agent.
+        // Settings > Chat > Picking a model: where the agent tells the scopes apart, a plain pick
+        // applies to this chat only and right-click (the phone's other button) saves the default.
+        "pickSessionOnly": session_scope && context.picks_session_only,
+        // A pick here keeps or saves a model for this chat's agent; false where it starts another.
         "scopeKeys": !starts_agent,
         "scopeHint": if starts_agent {
             ""
+        } else if session_scope && context.picks_session_only {
+            "Click applies to this session only · Right-click saves as default"
         } else if session_scope {
             "Click saves as default · Right-click applies to this session only"
         } else if context.provider.is_none() && context.draft {

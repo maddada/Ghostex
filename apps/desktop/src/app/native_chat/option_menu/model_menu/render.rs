@@ -345,7 +345,7 @@ impl ChatOptionMenuPanel {
                     panel.menu.update(cx, |menu, cx| menu.close(None, cx));
                 }
             }))
-            // Right-click applies the model to this session only, where the agent can.
+            // Right-click takes the other scope from a click's (Settings > Chat > Picking a model), where the agent can.
             .on_mouse_down(
                 gpui::MouseButton::Right,
                 cx.listener(move |panel, _, _, cx| {
@@ -555,7 +555,7 @@ impl ChatOptionMenuPanel {
                         .on_click(cx.listener(move |panel, _, window, cx| {
                             panel.activate_model_button(index, false, window, cx)
                         }))
-                        // Right-click applies the change to this session only, where the agent can.
+                        // Right-click takes the other scope from a click's, where the agent can.
                         .on_mouse_down(
                             gpui::MouseButton::Right,
                             cx.listener(move |panel, _, window, cx| {
@@ -1096,13 +1096,7 @@ impl ChatOptionMenuPanel {
             ))
             .child(match degraded_note {
                 Some(note) => render_degraded_note(note, &appearance, &palette),
-                None => render_key_hints(
-                    view["sessionScope"] == true,
-                    view["scopeKeys"] != false,
-                    effort_keys,
-                    &appearance,
-                    &palette,
-                ),
+                None => render_key_hints(effort_keys, &appearance, &palette),
             })
             .into_any_element()
     }
@@ -1141,31 +1135,20 @@ fn render_degraded_note(
         .into_any_element()
 }
 
-/// The compact key reminder along the card's bottom edge. Option+Enter is listed only where the
-/// agent can apply a pick to this session alone (elsewhere it saves the default like Enter), and
-/// takes the place of Escape, since six hints do not fit the card's width. Left and Right are
-/// listed only while the highlighted model has levels to move (CDXC:SessionChat 2026-11-25 in
-/// `reasoning_for`, state.rs). Enter and Option+Enter are left out where a pick starts another
-/// agent for this chat only and saves no default (`scopeKeys` false).
+/// The compact key reminder along the card's bottom edge. Left and Right are listed only while
+/// the highlighted model has levels to move (CDXC:SessionChat 2026-11-25 in `reasoning_for`,
+/// state.rs).
+///
+/// CDXC:SessionChat 2026-12-12 DECISION: User (W406): "remove \"default and session\" hotkeys from being mentioned here in the model picker please". Enter and Option+Enter are not listed; they still work (Enter picks the way Settings > Chat > Picking a model says, Option+Enter does the other), as do click and right-click.
 fn render_key_hints(
-    session_scope: bool,
-    scope_keys: bool,
     effort_keys: bool,
     appearance: &ChatAppearance,
     palette: &Palette,
 ) -> AnyElement {
-    // The Option glyph means nothing on a Windows or Linux keyboard, where the key is Alt.
-    let session_keys = if crate::app::native_chat::keyboard::chat_mac_keys() {
-        "⌥⏎"
-    } else {
-        "Alt+⏎"
-    };
-    let hints: [(&str, &str); 6] = [
+    let hints: [(&str, &str); 4] = [
         ("↑↓", "model"),
         ("←→", "effort"),
         ("⇥", "agent"),
-        ("⏎", "default"),
-        (session_keys, "session"),
         ("esc", "close"),
     ];
     let scale = appearance.scale;
@@ -1187,9 +1170,7 @@ fn render_key_hints(
         .children(
             hints
                 .into_iter()
-                .filter(|(keys, _)| *keys != if session_scope { "esc" } else { session_keys })
                 .filter(|(keys, _)| effort_keys || *keys != "←→")
-                .filter(|(keys, _)| scope_keys || (*keys != "⏎" && *keys != session_keys))
                 .map(|(keys, label)| {
                     div()
                         .flex()

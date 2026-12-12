@@ -186,6 +186,9 @@ fn route(state: &mut ChatState, event: &Event, context: &ChatContext) -> Vec<Eff
             if let Some(in_chat) = settings.inbox_reply_in_chat {
                 state.core.inbox_reply_in_chat = in_chat;
             }
+            if let Some(session_only) = settings.model_picks_session_only {
+                state.core.model_picks_session_only = session_only;
+            }
             if let Some(strength) = settings.marked_heading_strength {
                 state.core.marked_heading_strength =
                     crate::transcript::marked_sections::heading_strength(strength);
@@ -346,6 +349,9 @@ pub fn boot_read(
         }
         if let Some(in_chat) = settings.inbox_reply_in_chat {
             state.core.inbox_reply_in_chat = in_chat;
+        }
+        if let Some(session_only) = settings.model_picks_session_only {
+            state.core.model_picks_session_only = session_only;
         }
         if let Some(strength) = settings.marked_heading_strength {
             state.core.marked_heading_strength =
@@ -1175,7 +1181,11 @@ mod restart_switch_tests {
             on: true,
             ..Default::default()
         };
-        light_seed_settled(&mut state, &read_with(settled.clone()), &ChatContext::default());
+        light_seed_settled(
+            &mut state,
+            &read_with(settled.clone()),
+            &ChatContext::default(),
+        );
         assert_eq!(state.session.claude_chrome, settled);
     }
 

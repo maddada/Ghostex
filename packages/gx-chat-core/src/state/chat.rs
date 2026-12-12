@@ -85,6 +85,10 @@ pub struct CoreState {
     /// The Inbox reply arrow setting (`chatInboxReplyArrow` set to `chat`), from the chat settings or the latest
     /// read; off by default, which keeps the small reply form.
     pub inbox_reply_in_chat: bool,
+    /// The Picking a model setting (`chatModelPickScope` set to `session`), from the chat settings
+    /// or the latest read; off by default, which makes a pick the agent's default for new chats
+    /// (`model_pick_scope` in menus/picker/model_picker.rs).
+    pub model_picks_session_only: bool,
     /// The Handover heading color strength setting (`markedHandoversHeadingStrength`), from the
     /// chat settings or the latest read; `None` is the default, 60%.
     pub marked_heading_strength: Option<u8>,

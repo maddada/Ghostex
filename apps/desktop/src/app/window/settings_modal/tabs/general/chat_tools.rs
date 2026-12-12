@@ -38,6 +38,24 @@ fn chat_section(
             cx,
         ));
     }
+    // CDXC:SessionChat 2026-12-12 SEE-ALSO: the user's words on this row are on `model_pick_scope`
+    // in packages/gx-chat-core/src/menus/picker/model_picker.rs.
+    if g.visible(s, "chatModelPickScope") {
+        let spec = g.spec(
+            "chatModelPickScope",
+            "Picking a model",
+            "What picking a model or reasoning effort in a chat's model picker does: make it the default for new chats too, or change it for this chat only. Right-click a pick (on the phone, the other button) to do the opposite. Agents that can't keep a pick to one chat always save it as their default. The phone follows this too.",
+        );
+        rows.extend(page.segmented(
+            g,
+            s,
+            "chatModelPickScope",
+            spec,
+            Some(reset_key::<GeneralTab>("chatModelPickScope")),
+            g.options("CHAT_MODEL_PICK_SCOPE_OPTIONS"),
+            cx,
+        ));
+    }
     rows.extend(page.toggle(g, s, "workItemTopics", "Work item topics", "Shows the Topic line at the top of the Work items panel, where you write what the chat is about. Your phone follows this switch.", false, cx));
     // CDXC:CatchMeUp 2026-11-27 SEE-ALSO: Catch Me Up's switch moved to Settings > Extensions (packages/settings-catalog/src/data/official_extensions.rs has the user's words).
     // CDXC:Onboarding 2026-11-11 SEE-ALSO: the new chat tips card and the user's words on it are in packages/gx-chat-core/src/extras/new_chat_tips.rs.
