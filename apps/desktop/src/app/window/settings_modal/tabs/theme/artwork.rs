@@ -433,7 +433,7 @@ impl ThemeTab {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .text_size(px(13.0))
+                    .text_size(px(12.0))
                     .line_height(px(17.14))
                     .text_color(hsla(p.muted))
                     .child(ghostex_i18n::tr(

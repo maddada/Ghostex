@@ -105,7 +105,7 @@ impl GhostexGpuiApp {
                         )
                         .children(notice.lines.iter().chain(status_lines.iter()).map(|line| {
                             div()
-                                .text_size(px(13.0))
+                                .text_size(px(12.0))
                                 .line_height(px(18.0))
                                 .text_color(p.muted)
                                 .child(line.clone())

@@ -122,7 +122,7 @@ pub(crate) fn opened_by_chief_tag(
             .rounded(px(4.0 * scale))
             .border_1()
             .border_color(appearance.muted.opacity(0.35))
-            .text_size(px(13.0 * scale))
+            .text_size(px(11.0 * scale))
             .text_color(appearance.muted)
             .child(ghostex_i18n::tr("Chief"))
             .into_any_element(),

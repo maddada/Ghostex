@@ -499,7 +499,7 @@ impl GhostexGpuiApp {
                 .bg(p.row_surface)
                 .border_1()
                 .border_color(p.border_strong)
-                .text_size(px(13.0))
+                .text_size(px(12.0))
                 .text_color(p.text)
                 .cursor_pointer()
                 .child(if live { "Live" } else { "Source" })
@@ -704,7 +704,7 @@ impl GhostexGpuiApp {
                     .gap(px(9.0))
                     .rounded(px(6.0))
                     .cursor_pointer()
-                    .text_size(px(13.0))
+                    .text_size(px(12.5))
                     .text_color(text.opacity(0.88))
                     .hover(move |row| row.bg(hover))
                     .child(
@@ -770,7 +770,7 @@ impl GhostexGpuiApp {
             .flex_col()
             .gap(px(6.0))
             .child(grid)
-            .child(div().text_size(px(13.0)).text_color(p.muted).child(label))
+            .child(div().text_size(px(11.0)).text_color(p.muted).child(label))
             .into_any_element()
     }
 }

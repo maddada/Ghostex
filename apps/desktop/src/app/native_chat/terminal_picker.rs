@@ -332,7 +332,7 @@ impl NativeChatView {
                     div()
                         .pt(px(if index == 0 { 0.0 } else { 6.0 } * s))
                         .px(px(10.0 * s))
-                        .text_size(px(13.0 * s))
+                        .text_size(px(12.0 * s))
                         .text_color(p.card_muted)
                         .child(heading.to_string()),
                 );
@@ -373,7 +373,7 @@ impl NativeChatView {
                         item.child(
                             div()
                                 .pl(px(16.0 * s))
-                                .text_size(px(13.0 * s))
+                                .text_size(px(12.0 * s))
                                 .text_color(p.card_muted)
                                 .truncate()
                                 .child(text(row, "detail")),
@@ -399,7 +399,7 @@ impl NativeChatView {
         };
         body.push(
             div()
-                .text_size(px(13.0 * s))
+                .text_size(px(12.0 * s))
                 .text_color(p.card_muted)
                 .child(hint)
                 .into_any_element(),
@@ -496,7 +496,7 @@ impl NativeChatView {
                 })
                 .p(px(12.0 * s))
                 .font_family(crate::app::native_chat::fonts::CHAT_MONO)
-                .text_size(px(13.0 * s))
+                .text_size(px(12.0 * s))
                 .line_height(px(16.0 * s))
                 .whitespace_nowrap()
                 .child(screen)

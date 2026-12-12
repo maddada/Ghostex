@@ -501,7 +501,7 @@ impl GhostexGpuiApp {
                 .items_center()
                 .rounded_full()
                 .bg(hover.opacity(1.6))
-                .text_size(px(13.0))
+                .text_size(px(12.0))
                 .text_color(text)
                 .whitespace_nowrap()
                 .cursor_pointer()

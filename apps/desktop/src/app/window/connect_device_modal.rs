@@ -825,7 +825,7 @@ impl GpuiConnectDeviceWindow {
                     .border_1()
                     .border_color(hsla(p.hairline))
                     .bg(hsla(p.raised))
-                    .text_size(px(13.0))
+                    .text_size(px(11.0))
                     .line_height(px(15.0))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(hsla(p.foreground))
@@ -890,7 +890,7 @@ impl GpuiConnectDeviceWindow {
     /// What works while the helper isn't installed.
     fn meanwhile_line(&self) -> Div {
         div()
-            .text_size(px(13.0))
+            .text_size(px(12.0))
             .line_height(px(17.0))
             .text_color(hsla(self.palette.muted))
             .child(if self.tailscale.is_on() {
@@ -991,7 +991,7 @@ impl GpuiConnectDeviceWindow {
                 div()
                     .w_full()
                     .pt(px(6.0))
-                    .text_size(px(13.0))
+                    .text_size(px(12.0))
                     .line_height(px(17.0))
                     .text_color(hsla(p.muted))
                     .child(ghostex_i18n::tr("It keeps going if you close this window. The code appears here when it's done.")),
@@ -1095,7 +1095,7 @@ impl GpuiConnectDeviceWindow {
                         .whitespace_nowrap()
                         .text_left()
                         .font_family(MODAL_MONO_FONT)
-                        .text_size(px(13.0))
+                        .text_size(px(12.0))
                         .text_color(hsla(p.foreground))
                         .child(command.clone()),
                 )
@@ -1292,7 +1292,7 @@ impl GpuiConnectDeviceWindow {
                 this.child(
                     self.muted("Pasting the other computer's code below works without it.")
                         .w_full()
-                        .text_size(px(13.0)),
+                        .text_size(px(12.0)),
                 )
             })
             .into_any_element()
@@ -1398,7 +1398,7 @@ impl GpuiConnectDeviceWindow {
             .when(self.require_presence, |this| {
                 this.child(
                     self.muted(approve_presence_hint())
-                        .text_size(px(13.0))
+                        .text_size(px(12.0))
                         .text_center(),
                 )
             })

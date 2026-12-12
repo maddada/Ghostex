@@ -155,7 +155,7 @@ impl GpuiOnboardingWindow {
                     .py(px(2.0))
                     .rounded(px(6.0))
                     .bg(hsla(rgba_of(gpui::rgb(0x000000), 0.6)))
-                    .text_size(px(13.0))
+                    .text_size(px(12.0))
                     .line_height(px(17.0))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(hsla(gpui::rgb(0xffffff)))

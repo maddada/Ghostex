@@ -12,7 +12,6 @@ use crate::app::helpers::{
     titlebar_popup_menu_background, titlebar_popup_menu_border_color,
     titlebar_popup_menu_foreground, tooltip_background, window_glass_active_in,
 };
-use crate::app::window::native_modal_kit::UI_TEXT_MIN;
 
 /**
 CDXC:Sidebar 2026-09-21 DECISION: A session or project tooltip "needs to not go out of the sidebar. It has to remain inside it with some padding from the right and left", its width matches the width of the actual card, and it sits right below the card rather than floating lower. Cards sit at different insets (collections, the scroll gutter), so a session's span is its card's own painted bounds, recorded while it is hovered; `sidebar_tooltip` drops the stock bubble margins so the two line up.
@@ -100,9 +99,7 @@ fn sidebar_tooltip_sized(
 ///
 /// CDXC:Tooltips 2026-10-29 DECISION: a one-line text that fits the bubble is the app's plain tooltip (`titlebar_tooltip`, the user's "please apply 2nd one everywhere that makes sense"), so a sidebar button reads exactly like a header button, its shortcut in key caps; it is frosted by the same tooltip host. Several lines, or a line too long for 320px, keep this bubble, which cuts each line short instead of wrapping.
 pub(crate) fn sidebar_style_tooltip(text: String, window: &mut Window, cx: &mut App) -> AnyView {
-    if !text.trim().contains('\n')
-        && text_width(window, text.trim(), UI_TEXT_MIN) <= SINGLE_LINE_MAX
-    {
+    if !text.trim().contains('\n') && text_width(window, text.trim(), 12.5) <= SINGLE_LINE_MAX {
         return crate::app::helpers::titlebar_tooltip(text.trim().to_owned(), window, cx);
     }
     // One line each, cut short at 320px: a bubble sized to its text with nothing to fill would
@@ -138,7 +135,8 @@ pub(crate) fn sidebar_style_card_tooltip(
     // longest line (up to 340px, where the title wraps).
     let widest = text
         .lines()
-        .map(|line| text_width(window, line, UI_TEXT_MIN))
+        .enumerate()
+        .map(|(index, line)| text_width(window, line, if index == 0 { 12.5 } else { 11.0 }))
         .fold(0.0_f32, f32::max);
     let content = card_content_width(widest, f32::from(window.viewport_size().width));
     let card = sidebar_tooltip_bubble(
@@ -169,7 +167,8 @@ pub(crate) fn compact_card_tooltip(
 ) -> AnyView {
     let widest = text
         .lines()
-        .map(|line| text_width(window, line, UI_TEXT_MIN))
+        .enumerate()
+        .map(|(index, line)| text_width(window, line, if index == 0 { 12.5 } else { 11.0 }))
         .fold(0.0_f32, f32::max);
     let content = card_content_width(widest, f32::from(window.viewport_size().width))
         .min((max_width - CARD_CHROME).max(80.0));
@@ -363,14 +362,14 @@ fn sidebar_tooltip_bubble(
                     .when(single_lines, |row| row.whitespace_nowrap().truncate());
                 if index == 0 {
                     row.pb(px(1.0 * scale))
-                        .text_size(px(UI_TEXT_MIN * scale))
-                        .line_height(px(18.0 * scale))
+                        .text_size(px(12.5 * scale))
+                        .line_height(px(17.0 * scale))
                         .font_weight(FontWeight::MEDIUM)
                         .child(line.to_owned())
                 } else {
                     row.when(!wrap_details, |row| row.truncate())
-                        .text_size(px(UI_TEXT_MIN * scale))
-                        .line_height(px(18.0 * scale))
+                        .text_size(px(11.0 * scale))
+                        .line_height(px(15.0 * scale))
                         .text_color(secondary)
                         .child(line.to_owned())
                 }

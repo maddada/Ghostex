@@ -90,7 +90,7 @@ pub(super) fn resource_section_heading() -> gpui::Div {
         .items_center()
         .gap(px(6.0))
         .px(px(2.0))
-        .text_size(px(13.0))
+        .text_size(px(11.0))
         .text_color(chrome_ink().opacity(0.62))
 }
 
@@ -166,7 +166,7 @@ pub(super) fn resource_detail_text() -> gpui::Div {
         .overflow_hidden()
         .whitespace_nowrap()
         .text_ellipsis()
-        .text_size(px(13.0))
+        .text_size(px(12.0))
         .text_color(chrome_ink().opacity(0.58))
 }
 
@@ -182,7 +182,7 @@ pub(super) fn resource_metric(width: f32) -> gpui::Div {
         .border_1()
         .border_color(chrome_ink().opacity(0.105))
         .bg(chrome_ink().opacity(0.055))
-        .text_size(px(13.0))
+        .text_size(px(12.0))
         .text_color(chrome_ink().opacity(0.88))
 }
 

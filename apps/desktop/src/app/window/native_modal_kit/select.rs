@@ -309,7 +309,7 @@ pub(crate) fn hosted_modal_select_menu_rows<V: 'static>(
                     this.child(
                         div()
                             .flex_shrink_0()
-                            .text_size(px(13.0))
+                            .text_size(px(12.0))
                             .text_color(hsla(p.muted))
                             .child(suffix),
                     )
@@ -452,7 +452,7 @@ pub(crate) fn modal_select_menu_rows<V: 'static>(
                 this.child(
                     div()
                         .flex_shrink_0()
-                        .text_size(px(13.0))
+                        .text_size(px(12.0))
                         .text_color(hsla(p.muted))
                         .child(suffix),
                 )

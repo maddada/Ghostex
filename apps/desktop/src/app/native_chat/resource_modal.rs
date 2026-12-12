@@ -340,7 +340,7 @@ impl NativeChatView {
         div()
             .px(px(4.0 * p.scale))
             .py(px(8.0 * p.scale))
-            .text_size(px(13.0 * p.scale))
+            .text_size(px(12.5 * p.scale))
             .text_color(p.card_muted)
             .child(note.to_string())
             .into_any_element()

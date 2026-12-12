@@ -895,7 +895,7 @@ fn icon_picker_popover<V: SettingsPage>(
     let list: AnyElement = if results.is_empty() {
         div()
             .p(px(10.0))
-            .text_size(px(13.0))
+            .text_size(px(12.0))
             .text_center()
             .text_color(hsla(p.muted))
             .child(ghostex_i18n::tr("No matching icons"))
@@ -1271,7 +1271,7 @@ pub(crate) fn tag_list_field<V: SettingsPage>(
                                 .when(item.kind == "status", |this| {
                                     this.child(
                                         div()
-                                            .text_size(px(13.0))
+                                            .text_size(px(12.0))
                                             .text_color(hsla(p.muted))
                                             .child(ghostex_i18n::tr("Status")),
                                     )

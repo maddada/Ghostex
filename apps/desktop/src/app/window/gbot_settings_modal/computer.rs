@@ -171,7 +171,7 @@ impl GpuiGbotSettingsModalWindow {
                     .when(!detail.is_empty(), |this| {
                         this.child(
                             div()
-                                .text_size(px(13.0))
+                                .text_size(px(12.5))
                                 .line_height(px(17.0))
                                 .text_color(hsla(p.muted))
                                 .child(detail),
@@ -317,7 +317,7 @@ impl GpuiGbotSettingsModalWindow {
                 div()
                     .px(px(2.0))
                     .mt(px(-14.0))
-                    .text_size(px(13.0))
+                    .text_size(px(12.5))
                     .line_height(px(17.5))
                     .text_color(hsla(p.muted))
                     .child(format!(
@@ -369,7 +369,7 @@ impl GpuiGbotSettingsModalWindow {
                 div()
                     .px(px(2.0))
                     .mt(px(-14.0))
-                    .text_size(px(13.0))
+                    .text_size(px(12.5))
                     .line_height(px(17.5))
                     .text_color(hsla(p.muted))
                     .child(if self.screen_held_agents.contains(&self.draft.agent_id) {

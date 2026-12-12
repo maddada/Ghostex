@@ -364,7 +364,7 @@ impl UsageWindowRoot {
                             .border_1()
                             .border_color(p.line)
                             .bg(p.raised)
-                            .text_size(px(13.0))
+                            .text_size(px(12.0))
                             .text_color(if trying { p.muted } else { p.ink })
                             .child(if trying { "Reading…" } else { "Try again" })
                             .when(!trying, |this| {
@@ -414,9 +414,9 @@ fn measured_columns(window: &Window, cards: &[LimitsCard]) -> (f32, f32, f32) {
 
 /// The value column is never narrower than this, so "8%" and "100%" cards keep one bar length.
 const VALUE_MIN_WIDTH: f32 = 36.0;
-const ROW_TEXT: f32 = 13.0;
+const ROW_TEXT: f32 = 12.5;
 const ROW_GAP: f32 = 10.0;
-const RESET_TEXT: f32 = 13.0;
+const RESET_TEXT: f32 = 12.0;
 const RESET_ICON: f32 = 11.0;
 const RESET_ICON_GAP: f32 = 4.0;
 

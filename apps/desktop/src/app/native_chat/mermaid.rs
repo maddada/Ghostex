@@ -174,7 +174,7 @@ pub(super) fn button(
         .when_some(label, |this, label| {
             this.child(
                 div()
-                    .text_size(px(13.0 * s))
+                    .text_size(px(11.0 * s))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(p.muted)
                     .child(label),
@@ -366,7 +366,7 @@ impl NativeChatView {
                     .items_center()
                     .min_w_0()
                     .gap(px(5.0 * s))
-                    .text_size(px(13.0 * s))
+                    .text_size(px(11.0 * s))
                     .text_color(p.muted)
                     .child(
                         svg()
@@ -439,7 +439,7 @@ impl NativeChatView {
         let status = |text: String| {
             div()
                 .p(px(PADDING * s))
-                .text_size(px(13.0 * s))
+                .text_size(px(12.0 * s))
                 .text_color(p.muted)
                 .child(text)
         };
@@ -476,7 +476,7 @@ impl NativeChatView {
                             .max_h(px((FIT_HEIGHT + PADDING * 2.0) * s))
                             .p(px(PADDING * s))
                             .font_family(CHAT_MONO)
-                            .text_size(px(13.0 * s))
+                            .text_size(px(12.0 * s))
                             .line_height(px(19.2 * s))
                             .text_color(p.prose)
                             .children(source.lines().map(|line| {

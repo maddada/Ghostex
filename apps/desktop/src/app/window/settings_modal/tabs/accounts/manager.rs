@@ -352,7 +352,7 @@ impl AccountsTab {
                         )
                         .children(note.map(|note| {
                             div()
-                                .text_size(px(13.0))
+                                .text_size(px(11.5))
                                 .text_color(hsla(p.muted))
                                 .child(note)
                         })),

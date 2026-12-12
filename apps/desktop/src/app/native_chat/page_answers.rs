@@ -71,7 +71,7 @@ fn answer_pill(label: String, p: &ChatAppearance) -> AnyElement {
         .border(px(s))
         .border_color(p.foreground.opacity(0.1))
         .bg(p.foreground.opacity(0.04))
-        .text_size(px(13.0 * s))
+        .text_size(px(12.5 * s))
         .line_height(px(18.0 * s))
         .font_weight(gpui::FontWeight::MEDIUM)
         .text_color(p.foreground)
@@ -116,7 +116,7 @@ fn autopilot_badge(p: &ChatAppearance) -> AnyElement {
         .border(px(s))
         .border_color(accent.opacity(if p.light { 0.48 } else { 0.45 }))
         .bg(accent.opacity(if p.light { 0.16 } else { 0.14 }))
-        .text_size(px(13.0 * s))
+        .text_size(px(11.5 * s))
         .line_height(px(16.0 * s))
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(autopilot_badge_text(p))
@@ -285,7 +285,7 @@ impl NativeChatView {
                 div()
                     .flex_shrink_0()
                     .whitespace_nowrap()
-                    .text_size(px(13.0 * s))
+                    .text_size(px(12.5 * s))
                     .line_height(px(18.0 * s))
                     .text_color(p.muted)
                     .child(count)
@@ -561,7 +561,7 @@ impl NativeChatView {
                 row_box(drawn)
                     .child(
                         div()
-                            .text_size(px(13.0 * s))
+                            .text_size(px(11.5 * s))
                             .line_height(px(16.0 * s))
                             .text_color(p.muted)
                             .child(note_label.clone()),
@@ -614,7 +614,7 @@ impl NativeChatView {
             .when(after_rows, |line| {
                 line.border_t_1().border_color(p.foreground.opacity(0.05))
             })
-            .text_size(px(13.0 * s))
+            .text_size(px(12.5 * s))
             .line_height(px(18.0 * s))
             .text_color(p.muted)
             .chat_cursor_pointer()
@@ -673,7 +673,7 @@ impl NativeChatView {
                 LinkWords {
                     plain: label.clone(),
                     runs: &row["labelRuns"],
-                    size: 13.0,
+                    size: 12.5,
                     line_height: 22.0,
                     weight: gpui::FontWeight::NORMAL,
                     color,
@@ -693,7 +693,7 @@ impl NativeChatView {
             .w_full()
             .min_w_0()
             .truncate()
-            .text_size(px(13.0 * s))
+            .text_size(px(12.5 * s))
             .line_height(px(22.0 * s))
             .text_color(color)
             .child(words)
@@ -812,7 +812,7 @@ impl NativeChatView {
                             "Show the whole note"
                         })
                         .chat_cursor_pointer()
-                        .text_size(px(13.0 * s))
+                        .text_size(px(12.5 * s))
                         .line_height(px(18.0 * s))
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(p.foreground)

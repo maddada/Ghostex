@@ -175,7 +175,7 @@ pub(crate) fn raw_details(
                     .border_color(hsla(p.hairline))
                     .bg(hsla(p.foreground_alpha(0.035)))
                     .font_family(MODAL_MONO_FONT)
-                    .text_size(px(13.0))
+                    .text_size(px(12.0))
                     .line_height(px(17.0))
                     .text_color(hsla(p.muted))
                     .whitespace_normal()

@@ -571,7 +571,7 @@ impl ThemeTab {
                                 div()
                                     .whitespace_nowrap()
                                     .text_ellipsis()
-                                    .text_size(px(13.0))
+                                    .text_size(px(12.0))
                                     .line_height(px(15.0))
                                     .text_color(hsla(p.foreground))
                                     .when(picked, |this| this.font_weight(gpui::FontWeight::MEDIUM))
@@ -581,7 +581,7 @@ impl ThemeTab {
                                 div()
                                     .whitespace_nowrap()
                                     .text_ellipsis()
-                                    .text_size(px(13.0))
+                                    .text_size(px(11.0))
                                     .line_height(px(13.0))
                                     .text_color(hsla(p.muted))
                                     .child(*sub),
@@ -824,7 +824,7 @@ impl ThemeTab {
             )
             .child(
                 div()
-                    .text_size(px(13.0))
+                    .text_size(px(12.0))
                     .line_height(px(17.14))
                     .text_color(hsla(p.muted))
                     .child(ghostex_i18n::tr(
@@ -972,7 +972,7 @@ impl ThemeTab {
             h_flex().gap(px(6.0)).children(buttons).into_any_element()
         } else {
             div()
-                .text_size(px(13.0))
+                .text_size(px(12.0))
                 .line_height(px(17.14))
                 .text_color(hsla(p.muted))
                 .child(ghostex_i18n::tr(
@@ -1015,7 +1015,7 @@ impl ThemeTab {
             .children(error.map(|error| {
                 div()
                     .w_full()
-                    .text_size(px(13.0))
+                    .text_size(px(12.0))
                     .line_height(px(17.14))
                     .text_color(hsla(p.destructive))
                     .child(error)
@@ -1060,7 +1060,7 @@ fn live_card(
                 .pt(px(6.0))
                 .px(px(8.0))
                 .pb(px(7.0))
-                .text_size(px(13.0))
+                .text_size(px(12.0))
                 .line_height(px(17.14))
                 .text_color(hsla(p.foreground))
                 .child(label),

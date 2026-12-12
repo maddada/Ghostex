@@ -41,7 +41,7 @@ impl GhostexGpuiApp {
             .hover(move |chip| chip.bg(tone.opacity(0.2)))
             .active(move |chip| chip.bg(tone.opacity(0.28)))
             .cursor_pointer()
-            .text_size(px(13.0 * scale))
+            .text_size(px(11.5 * scale))
             .text_color(tone)
             .child(titlebar_svg_icon("titlebar/camera.svg", 12.0 * scale, tone))
             .child(ghostex_i18n::tr("Screenshot mode"))

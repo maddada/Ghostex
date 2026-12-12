@@ -244,7 +244,7 @@ pub(crate) fn jobs_button(
         .h(px(height))
         .px(px(9.0))
         .rounded(px(radius))
-        .text_size(px(13.0))
+        .text_size(px(12.5))
         .text_color(if failed { danger } else { ink })
         .whitespace_nowrap()
         .child(if failed {
@@ -276,7 +276,7 @@ fn small_button<V: 'static>(
         .bg(p.ink(0.08))
         .border_1()
         .border_color(p.ink(0.1))
-        .text_size(px(13.0))
+        .text_size(px(12.0))
         .font_weight(FontWeight::MEDIUM)
         .text_color(p.ink(0.92))
         .cursor_pointer()
@@ -376,7 +376,7 @@ fn job_row<V: 'static>(
             ))
             .into_any_element(),
         JobStatus::Canceling => div()
-            .text_size(px(13.0))
+            .text_size(px(12.0))
             .text_color(p.ink(0.6))
             .child(ghostex_i18n::tr("Canceling…"))
             .into_any_element(),
@@ -410,7 +410,7 @@ fn job_row<V: 'static>(
             .overflow_hidden()
             .whitespace_nowrap()
             .text_ellipsis()
-            .text_size(px(13.0))
+            .text_size(px(12.0))
             .line_height(px(17.0))
             .text_color(color)
             .child(text)
@@ -448,7 +448,7 @@ fn job_row<V: 'static>(
         JobStatus::Failed(reason) => body.child(
             div()
                 .w_full()
-                .text_size(px(13.0))
+                .text_size(px(12.0))
                 .line_height(px(17.0))
                 .text_color(p.danger())
                 .child(reason.clone()),
@@ -465,7 +465,7 @@ fn job_row<V: 'static>(
                         div()
                             .flex_shrink_0()
                             .w(px(32.0))
-                            .text_size(px(13.0))
+                            .text_size(px(11.5))
                             .text_color(p.ink(0.7))
                             .child(
                                 row.percent
@@ -534,7 +534,7 @@ pub(crate) fn render_jobs_popover<V: 'static>(
                 .px(px(13.0))
                 .border_b_1()
                 .border_color(p.ink(0.08))
-                .text_size(px(13.0))
+                .text_size(px(12.5))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(p.ink(0.75))
                 .child(heading),

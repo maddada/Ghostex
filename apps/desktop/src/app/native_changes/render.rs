@@ -981,8 +981,8 @@ impl ChangesView {
                         .child(crate::app::element::count_badge_sized(
                             resolved.to_string(),
                             hsla(s.text),
-                            18.0,
-                            13.0,
+                            17.0,
+                            10.5,
                         )),
                 )
             })

@@ -79,7 +79,7 @@ impl AccountUsagePanel {
                     .w_full()
                     .justify_between()
                     .mt(px(4.0))
-                    .text_size(px(13.0))
+                    .text_size(px(11.0))
                     .line_height(px(AXIS_LINE))
                     .text_color(p.dim)
                     .child(ghostex_i18n::tr("Last 30 days"))
@@ -153,7 +153,7 @@ impl AccountUsagePanel {
                 section_label(format!("SHARED {} HISTORY", provider.to_uppercase())).child(
                     div()
                         .flex_shrink_0()
-                        .text_size(px(13.0))
+                        .text_size(px(11.5))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(p.muted)
                         .child(scope),

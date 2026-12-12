@@ -128,7 +128,7 @@ impl GhostexGpuiApp {
                             ))
                             .px(px(8.0))
                             .py(px(3.0))
-                            .text_size(px(13.0))
+                            .text_size(px(11.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(workspace_terminal_placeholder_badge_text_color(
                                 presentation_state,
@@ -147,7 +147,7 @@ impl GhostexGpuiApp {
                         div()
                             .mt(px(7.0))
                             .max_w(px(390.0))
-                            .text_size(px(13.0))
+                            .text_size(px(12.5))
                             .line_height(px(18.0))
                             .text_color(workspace_terminal_placeholder_message_color())
                             .child(
@@ -170,7 +170,7 @@ impl GhostexGpuiApp {
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_ellipsis()
-                            .text_size(px(13.0))
+                            .text_size(px(12.0))
                             .text_color(workspace_terminal_placeholder_session_color())
                             .child(title),
                     )
@@ -195,7 +195,7 @@ impl GhostexGpuiApp {
                                 presentation_state,
                             ))
                             .px(px(12.0))
-                            .text_size(px(13.0))
+                            .text_size(px(12.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(workspace_terminal_placeholder_action_text_color(
                                 presentation_state,

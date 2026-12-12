@@ -95,7 +95,7 @@ pub(crate) fn choice_pill(
         .px(px(10.0))
         .rounded(px(CONTROL_RADIUS))
         .border_1()
-        .text_size(px(13.0))
+        .text_size(px(12.0))
         .cursor_pointer()
         .when(selected, |this| {
             this.bg(p.control_hover)
@@ -190,7 +190,7 @@ fn field_frame(
 /// A quiet uppercase-free section heading, like the React dialogs' section titles.
 pub(crate) fn section_title(text: impl Into<SharedString>, p: &KanbanPalette) -> gpui::Div {
     div()
-        .text_size(px(13.0))
+        .text_size(px(11.0))
         .text_color(p.faint)
         .child(text.into())
 }

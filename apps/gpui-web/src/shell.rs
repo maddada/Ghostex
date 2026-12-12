@@ -56,7 +56,7 @@ impl GhostexGpuiApp {
             .gap(px(5.0))
             .rounded(px(6.0))
             .items_center()
-            .text_size(px(13.0))
+            .text_size(px(12.0))
             .text_color(color)
             .cursor_not_allowed()
             .child(titlebar_svg_icon(icon, 16.0, color))
@@ -103,7 +103,7 @@ impl GhostexGpuiApp {
                     h_flex()
                         .min_w_0()
                         .gap(px(6.0))
-                        .text_size(px(13.0))
+                        .text_size(px(12.5))
                         .overflow_hidden()
                         .child(
                             div()
@@ -221,7 +221,7 @@ impl GhostexGpuiApp {
                         .flex_none()
                         .text_color(text),
                 )
-                .child(div().text_size(px(13.0)).text_color(text).child("Work"))
+                .child(div().text_size(px(12.0)).text_color(text).child("Work"))
                 .tooltip(move |window, cx| {
                     Tooltip::new(if open {
                         "Hide work items"
@@ -411,7 +411,7 @@ impl GhostexGpuiApp {
             .gap(px(5.0))
             .rounded(px(6.0))
             .items_center()
-            .text_size(px(13.0))
+            .text_size(px(12.0))
             .text_color(text)
             .cursor_pointer()
             .hover(|button| button.bg(titlebar_popup_menu_hover_color()))

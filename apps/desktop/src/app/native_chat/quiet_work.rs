@@ -32,7 +32,7 @@ const QUIET_GROUP: &str = "native-chat-quiet-line";
 pub(super) const TEXT_SIZE: f32 = super::chat_text_look::PROSE_SIZE;
 pub(super) const LINE_HEIGHT: f32 = 22.0;
 /// A step's argument in the chat's monospace, at the inline code size.
-const CODE_SIZE: f32 = super::chat_text_look::PROSE_SIZE * 0.93;
+const CODE_SIZE: f32 = super::chat_text_look::PROSE_SIZE * 11.0;
 /// The space between a line's icons and its text.
 pub(super) const ICON_GAP: f32 = 6.0;
 /// How much of the muted text colour a line shows at rest; hovered, it shows all of it.

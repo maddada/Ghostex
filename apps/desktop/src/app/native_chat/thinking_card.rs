@@ -413,7 +413,7 @@ impl NativeChatView {
             .gap(px(2.0 * s))
             .px(px(4.0 * s))
             .rounded(px(4.0 * s))
-            .text_size(px(13.0 * s))
+            .text_size(px(12.5 * s))
             .text_color(p.muted)
             .chat_cursor_pointer()
             .hover(|style| style.bg(p.foreground.opacity(0.05)))

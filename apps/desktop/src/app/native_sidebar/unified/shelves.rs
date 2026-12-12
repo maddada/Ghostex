@@ -147,7 +147,7 @@ impl GhostexGpuiApp {
             Some(wake_at) => h_flex()
                 .flex_shrink_0()
                 .gap(px(4.0 * scale))
-                .text_size(px(13.0 * scale))
+                .text_size(px(12.5 * scale))
                 .text_color(chrome_color(0x95d7f6, 0x2f8fd0))
                 .child(
                     gpui::svg()

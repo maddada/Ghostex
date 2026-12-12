@@ -191,7 +191,7 @@ impl ImageViewerWindow {
                     .rounded_full()
                     .bg(surface)
                     .when(p.light, |this| this.border_1().border_color(p.border))
-                    .text_size(px(13.0))
+                    .text_size(px(12.0))
                     .text_color(crate::app::helpers::titlebar_popup_menu_foreground())
                     .child(format!("{} / {count}", index + 1)),
             );

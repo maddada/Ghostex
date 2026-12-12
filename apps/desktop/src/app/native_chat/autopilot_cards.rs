@@ -43,7 +43,7 @@ impl NativeChatView {
             .py(px(3.0 * s))
             .rounded(px(6.0 * s))
             .bg(p.foreground.opacity(if p.light { 0.05 } else { 0.06 }))
-            .text_size(px(13.0 * s))
+            .text_size(px(12.5 * s))
             .font_weight(FontWeight::MEDIUM)
             .text_color(p.foreground.opacity(0.85))
             .whitespace_nowrap()
@@ -151,7 +151,7 @@ impl NativeChatView {
                                 .flex_1()
                                 .min_w_0()
                                 .whitespace_normal()
-                                .text_size(px(13.0 * s))
+                                .text_size(px(12.5 * s))
                                 .text_color(p.card_muted)
                                 .child(words),
                         ),
@@ -279,7 +279,7 @@ impl NativeChatView {
                             .flex()
                             .flex_col()
                             .gap(px(3.0 * s))
-                            .text_size(px(13.0 * s))
+                            .text_size(px(12.5 * s))
                             .child(
                                 div()
                                     .flex()

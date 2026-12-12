@@ -294,7 +294,7 @@ pub(crate) fn render_data_table(
     div()
         .size_full()
         .font_family(p.mono_font.clone())
-        .text_size(px(13.0))
+        .text_size(px(12.0))
         .on_key_down(move |event, _, cx| {
             let keystroke = &event.keystroke;
             if keystroke.key == "c"
@@ -320,7 +320,7 @@ pub(crate) fn render_table_notice(text: String, p: &DocsPalette) -> AnyElement {
         .py(px(6.0))
         .border_b_1()
         .border_color(p.border)
-        .text_size(px(13.0))
+        .text_size(px(12.0))
         .text_color(p.muted)
         .child(text)
         .into_any_element()

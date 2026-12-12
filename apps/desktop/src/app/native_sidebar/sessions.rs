@@ -392,7 +392,7 @@ impl GhostexGpuiApp {
                 .border_color(chrome_ink().opacity(if expanded { 0.20 } else { 0.12 }))
                 .when(expanded, |chip| chip.bg(chrome_ink().opacity(0.08)))
                 .hover(|chip| chip.bg(chrome_ink().opacity(0.12)))
-                .text_size(px(13.0 * scale))
+                .text_size(px(11.0 * scale))
                 .text_color(if expanded {
                     appearance.foreground.opacity(0.85)
                 } else {

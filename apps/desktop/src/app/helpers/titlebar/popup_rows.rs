@@ -170,7 +170,7 @@ pub(crate) fn titlebar_popup_git_section_label(
         .w_full()
         .min_h(px(TITLEBAR_POPUP_GIT_SECTION_LABEL_HEIGHT))
         .items_center()
-        .text_size(px(13.0))
+        .text_size(px(11.0))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(titlebar_popup_git_section_label_color())
         .child(label.into())
@@ -198,7 +198,7 @@ pub(crate) fn titlebar_popup_git_changes_menu_row(
         h_flex()
             .gap(px(6.0))
             .flex_shrink_0()
-            .text_size(px(13.0))
+            .text_size(px(12.0))
             .child(
                 div()
                     .text_color(titlebar_popup_git_additions_color())
@@ -309,7 +309,7 @@ pub(crate) fn titlebar_popup_git_value_text(value: String, disabled: bool) -> im
         .overflow_hidden()
         .whitespace_nowrap()
         .text_ellipsis()
-        .text_size(px(13.0))
+        .text_size(px(12.0))
         .text_color(color)
         .child(value)
 }

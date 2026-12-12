@@ -943,7 +943,7 @@ impl GpuiCreateWorktreeModalWindow {
     /// `[data-slot='field-label']`: 12px/500 muted, `leading-snug`.
     fn render_field_label(&self, text: &'static str) -> AnyElement {
         div()
-            .text_size(px(13.0))
+            .text_size(px(12.0))
             .line_height(px(16.5))
             .font_weight(FontWeight::MEDIUM)
             .text_color(hsla(self.palette.muted))
@@ -954,7 +954,7 @@ impl GpuiCreateWorktreeModalWindow {
     /// `[data-slot='field-description']`: 12px/400 muted, `leading-normal`.
     fn render_field_description(&self, text: String) -> AnyElement {
         div()
-            .text_size(px(13.0))
+            .text_size(px(12.0))
             .line_height(px(18.0))
             .text_color(hsla(self.palette.muted))
             .child(text)

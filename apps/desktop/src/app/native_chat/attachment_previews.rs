@@ -250,7 +250,7 @@ impl NativeChatView {
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .text_size(px(13.0 * s))
+                                    .text_size(px(12.0 * s))
                                     .font_weight(gpui::FontWeight::BOLD)
                                     .text_color(gpui::rgb(if p.light {
                                         0xffffff
@@ -311,7 +311,7 @@ impl NativeChatView {
         tiles.push(
             div()
                 .min_w_0()
-                .text_size(px(13.0 * s))
+                .text_size(px(12.0 * s))
                 .text_color(error)
                 .child(words)
                 .into_any_element(),

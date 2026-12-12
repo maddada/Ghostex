@@ -12,7 +12,7 @@ use gpui::{AnyElement, FontWeight, IntoElement, ParentElement as _, Styled as _,
 use serde_json::json;
 
 /// The line's type size, before the zoom.
-const SENDER_SIZE: f32 = 13.0;
+const SENDER_SIZE: f32 = 12.0;
 
 impl ChatAppearance {
     /// Show who sent each message is on.

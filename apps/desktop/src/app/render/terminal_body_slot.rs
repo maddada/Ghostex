@@ -408,7 +408,7 @@ impl GhostexGpuiApp {
                         .absolute()
                         .top(px(6.0))
                         .right(px(3.0))
-                        .text_size(px(13.0))
+                        .text_size(px(11.0))
                         .text_color(rgb(0xffffff).opacity(0.24))
                         .child(label),
                 )

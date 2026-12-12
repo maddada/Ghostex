@@ -529,7 +529,7 @@ impl NativeChatView {
                     .rounded_full()
                     .border(px(s))
                     .border_color(p.foreground.opacity(0.1))
-                    .text_size(px(13.0 * s))
+                    .text_size(px(12.0 * s))
                     .whitespace_nowrap()
                     .text_color(if active { p.foreground } else { p.muted })
                     .when(active, |chip| chip.bg(p.foreground.opacity(0.08)))
@@ -589,7 +589,7 @@ impl NativeChatView {
                 .rounded(px(6.0 * s))
                 .border(px(s))
                 .border_color(p.foreground.opacity(0.08))
-                .text_size(px(13.0 * s))
+                .text_size(px(12.0 * s))
                 .text_color(p.foreground)
                 .whitespace_nowrap()
                 .child(
@@ -654,7 +654,7 @@ impl NativeChatView {
                             .flex()
                             .items_center()
                             .gap(px(7.0 * s))
-                            .text_size(px(13.0 * s))
+                            .text_size(px(11.5 * s))
                             .text_color(p.muted)
                             .child(
                                 div()

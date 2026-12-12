@@ -102,7 +102,7 @@ impl Render for JobsDemo {
                 .rounded(px(6.0))
                 .border_1()
                 .border_color(border)
-                .text_size(px(13.0))
+                .text_size(px(12.5))
                 .text_color(ink)
                 .child(svg().path(icon).size(px(14.0)).text_color(ink))
                 .when(!label.is_empty(), |this| this.child(label))

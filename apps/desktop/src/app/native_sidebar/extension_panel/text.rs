@@ -163,7 +163,7 @@ fn render_span(
                 .rounded(px(3.0 * scale))
                 .bg(appearance.hover)
                 .font_family(crate::app::native_chat::fonts::CHAT_MONO)
-                .text_size(px(13.0 * scale))
+                .text_size(px(11.5 * scale))
         })
         .child(span.text.clone());
     match &span.link {

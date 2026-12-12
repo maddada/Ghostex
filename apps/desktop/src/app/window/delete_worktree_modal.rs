@@ -270,7 +270,7 @@ impl GpuiDeleteWorktreeModalWindow {
                     .border_color(hsla(css_fade(lp.input, 0.72)))
                     .bg(hsla(css_fade(lp.surface, 0.68)))
                     .font_family(MODAL_MONO_FONT)
-                    .text_size(px(13.0))
+                    .text_size(px(12.0))
                     .line_height(px(17.4))
                     .text_color(hsla(lp.text(0.88)))
                     .whitespace_normal()
@@ -342,7 +342,7 @@ impl GpuiDeleteWorktreeModalWindow {
                         div()
                             .flex_none()
                             .font_family(MODAL_MONO_FONT)
-                            .text_size(px(13.0))
+                            .text_size(px(12.0))
                             .text_color(hsla(lp.text(0.94)))
                             .child(repo.name.clone()),
                     )
@@ -425,7 +425,7 @@ impl GpuiDeleteWorktreeModalWindow {
                             .children(code.map(|code| {
                                 div()
                                     .font_family(MODAL_MONO_FONT)
-                                    .text_size(px(13.0))
+                                    .text_size(px(12.0))
                                     .line_height(px(16.8))
                                     .text_color(hsla(lp.text(0.94)))
                                     .child(code)
@@ -433,7 +433,7 @@ impl GpuiDeleteWorktreeModalWindow {
                     )
                     .children(
                         help.map(|help| {
-                            div().text_size(px(13.0)).line_height(px(16.2)).child(help)
+                            div().text_size(px(12.0)).line_height(px(16.2)).child(help)
                         }),
                     ),
             )

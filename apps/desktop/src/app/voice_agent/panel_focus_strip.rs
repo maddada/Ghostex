@@ -59,7 +59,7 @@ impl VoicePanelWindow {
                     .border_color(colors.border)
                     .min_w_0()
                     .truncate()
-                    .text_size(px(13.0))
+                    .text_size(px(11.0))
                     .text_color(colors.muted)
                     .child(format!("All sessions on {machine}"))
                     .into_any_element(),
@@ -114,7 +114,7 @@ impl VoicePanelWindow {
             .aria_label(SharedString::from(format!("Show {}", focus.title)))
             .min_w_0()
             .truncate()
-            .text_size(px(13.0))
+            .text_size(px(12.5))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(title_color)
             .cursor_pointer()
@@ -166,7 +166,7 @@ impl VoicePanelWindow {
                                     this.child(
                                         div()
                                             .flex_shrink_0()
-                                            .text_size(px(13.0))
+                                            .text_size(px(11.0))
                                             .text_color(colors.muted)
                                             .child("Closed"),
                                     )
@@ -177,7 +177,7 @@ impl VoicePanelWindow {
                                 div()
                                     .min_w_0()
                                     .truncate()
-                                    .text_size(px(13.0))
+                                    .text_size(px(11.0))
                                     .text_color(colors.muted)
                                     .child(subtitle),
                             )

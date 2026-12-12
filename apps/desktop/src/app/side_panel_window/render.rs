@@ -405,7 +405,7 @@ impl GhostexGpuiApp {
                         .rounded(px(6.0))
                         .border_1()
                         .border_color(chrome_ink().opacity(0.14))
-                        .text_size(px(13.0))
+                        .text_size(px(11.5))
                         .text_color(titlebar_project_text_color())
                         .font_family(crate::ui_fonts::UI_FONT)
                         .child(project_name),
@@ -590,7 +590,7 @@ impl GhostexGpuiApp {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_size(px(13.0))
+                    .text_size(px(12.0))
                     .font_family(crate::ui_fonts::UI_FONT)
                     .text_color(if active {
                         titlebar_active_text_color()
@@ -634,7 +634,7 @@ impl GhostexGpuiApp {
                     )
                     .child(
                         div()
-                            .text_size(px(13.0))
+                            .text_size(px(12.0))
                             .text_color(chrome_ink().opacity(0.6))
                             .child("This page is in its own window."),
                     )

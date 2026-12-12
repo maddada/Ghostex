@@ -246,7 +246,7 @@ impl NativeChatView {
                 column.child(
                     div()
                         .mt(px(4.0 * p.scale))
-                        .text_size(px(13.0 * p.scale))
+                        .text_size(px(12.5 * p.scale))
                         .text_color(if error {
                             rgb(if p.light { 0xb91c1c } else { 0xfb7185 }).into()
                         } else {

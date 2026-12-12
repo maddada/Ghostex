@@ -102,7 +102,7 @@ impl NativeChatView {
                     },
                     true,
                 )
-                .text_size(px(13.0 * s))
+                .text_size(px(12.0 * s))
                 .text_color(if open { p.control_primary } else { p.primary })
                 .chat_cursor_pointer()
                 .child(
@@ -202,7 +202,7 @@ impl NativeChatView {
                 this.child(
                     div()
                         .flex_shrink_0()
-                        .text_size(px(13.0 * s))
+                        .text_size(px(12.0 * s))
                         .text_color(p.muted)
                         .child("Reading the session…"),
                 )
@@ -240,7 +240,7 @@ impl NativeChatView {
             if let Some(caption) = catch_up["caption"].as_str() {
                 body.push(
                     div()
-                        .text_size(px(13.0 * s))
+                        .text_size(px(12.0 * s))
                         .text_color(p.muted)
                         .child(caption.to_string())
                         .into_any_element(),

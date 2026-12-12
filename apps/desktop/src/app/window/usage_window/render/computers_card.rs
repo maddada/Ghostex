@@ -158,7 +158,7 @@ impl UsageWindowRoot {
                         )
                         .child(
                             div()
-                                .text_size(px(13.0))
+                                .text_size(px(12.5))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(p.ink)
                                 .child(summary),
@@ -297,7 +297,7 @@ impl UsageWindowRoot {
                                     .flex_1()
                                     .min_w_0()
                                     .truncate()
-                                    .text_size(px(13.0))
+                                    .text_size(px(12.5))
                                     .text_color(p.ink)
                                     .child(computer.name.clone()),
                             )
@@ -307,7 +307,7 @@ impl UsageWindowRoot {
                         this.child(
                             div()
                                 .pl(px(22.0))
-                                .text_size(px(13.0))
+                                .text_size(px(11.0))
                                 .text_color(p.muted)
                                 .child("Some records couldn't be read. Its figure may be low."),
                         )
@@ -362,7 +362,7 @@ fn button_owned(
         .px(px(9.0))
         .py(px(3.0))
         .rounded(px(7.0))
-        .text_size(px(13.0))
+        .text_size(px(12.0))
         .bg(p.raised)
         .border_1()
         .border_color(p.line)

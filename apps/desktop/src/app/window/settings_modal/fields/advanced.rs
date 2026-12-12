@@ -46,7 +46,7 @@ pub(crate) fn power_user_flags_fold_header<V: SettingsPage>(
                 .items_center()
                 .child(
                     div()
-                        .text_size(px(13.0))
+                        .text_size(px(12.5))
                         .line_height(px(17.0))
                         .text_color(hsla(p.muted))
                         .child(label),

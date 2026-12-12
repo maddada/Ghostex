@@ -67,7 +67,7 @@ impl GhostexGpuiApp {
             .flex()
             .items_center()
             .rounded(px(6.0))
-            .text_size(px(13.0))
+            .text_size(px(12.5))
             .text_color(if disabled { text.opacity(0.45) } else { text })
             .child(label);
         match selector.filter(|_| !disabled) {
@@ -91,7 +91,7 @@ impl GhostexGpuiApp {
             .flex()
             .items_end()
             .pb(px(3.0))
-            .text_size(px(13.0))
+            .text_size(px(11.0))
             .text_color(titlebar_popup_menu_foreground().opacity(0.55))
             .child(label)
             .into_any_element()

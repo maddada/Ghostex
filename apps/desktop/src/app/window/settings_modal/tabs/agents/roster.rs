@@ -280,7 +280,7 @@ impl AgentsTab {
             .child(div().flex_1())
             .child(
                 div()
-                    .text_size(px(13.0))
+                    .text_size(px(12.5))
                     .text_color(hsla(p.muted))
                     .child(ghostex_i18n::tr(
                         "Your own command, or a variant of a built-in agent",
@@ -378,7 +378,7 @@ impl AgentsTab {
                 .rounded(px(6.0))
                 .border_1()
                 .border_color(hsla(css_fade(color, 0.35)))
-                .text_size(px(13.0))
+                .text_size(px(11.0))
                 .line_height(px(15.0))
                 .text_color(hsla(color))
                 .child(ghostex_i18n::tr("Custom"))

@@ -153,13 +153,13 @@ impl NativeChatView {
         let age = text(entry, "age");
         let mut title_room = lines_room;
         if !tag.is_empty() {
-            title_room -= 6.0 + 14.0 + dock_text_width(&tag, 13.0, p, cx);
+            title_room -= 6.0 + 14.0 + dock_text_width(&tag, 11.0, p, cx);
         }
         if entry["stateShown"] != false {
             title_room -= DOCK_GAP + dock_text_width(&text(entry, "stateLabel"), 13.0, p, cx);
         }
         if !age.is_empty() || !text(entry, "agent").is_empty() {
-            title_room -= DOCK_GAP + 17.0 + dock_text_width(&age, 13.0, p, cx);
+            title_room -= DOCK_GAP + 17.0 + dock_text_width(&age, 12.0, p, cx);
         }
         let title_cut = dock_text_cut(&title, PROSE_SIZE, FontWeight::SEMIBOLD, title_room, p, cx);
         let top = div()
@@ -213,7 +213,7 @@ impl NativeChatView {
                                 .rounded_full()
                                 .border_1()
                                 .border_color(p.foreground.opacity(0.14))
-                                .text_size(px(13.0 * s))
+                                .text_size(px(11.0 * s))
                                 .text_color(p.card_muted)
                                 .child(text(entry, "tag").to_string()),
                         )
@@ -245,7 +245,7 @@ impl NativeChatView {
                     .flex()
                     .items_center()
                     .gap(px(5.0 * s))
-                    .text_size(px(13.0 * s))
+                    .text_size(px(12.0 * s))
                     .text_color(p.card_muted)
                     .children(agent_icon.map(|asset| {
                         svg()
@@ -338,7 +338,7 @@ impl NativeChatView {
                                 .items_center()
                                 .rounded(px(6.0 * s))
                                 .border_1()
-                                .text_size(px(13.0 * s))
+                                .text_size(px(12.5 * s))
                                 .text_color(p.foreground)
                                 .chat_filled(fills, true)
                                 .chat_cursor_pointer()

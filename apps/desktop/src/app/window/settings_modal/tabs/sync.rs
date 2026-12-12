@@ -337,7 +337,7 @@ impl SyncTab {
             let control = if is_primary {
                 Some(
                     div()
-                        .text_size(px(13.0))
+                        .text_size(px(12.0))
                         .text_color(gpui::Hsla::from(p.muted))
                         .child("Primary")
                         .into_any_element(),

@@ -415,7 +415,7 @@ pub(crate) fn title_badge(badge: impl Into<SharedString>, p: &SettingsPalette) -
         .rounded(px(6.0))
         .border_1()
         .border_color(hsla(p.hairline))
-        .text_size(px(13.0))
+        .text_size(px(11.0))
         .line_height(px(14.0))
         .text_color(hsla(p.muted))
         .child(tr_text(badge.into()))
@@ -564,7 +564,7 @@ fn setting_row_bound(
             .child(
                 div()
                     .min_w_0()
-                    .text_size(px(13.0))
+                    .text_size(px(12.0))
                     .line_height(px(16.0))
                     .text_color(hsla(p.muted))
                     .child(from),
@@ -576,7 +576,7 @@ fn setting_row_bound(
     let hint = spec.hint.clone().map(|hint| {
         div()
             .min_w_0()
-            .text_size(px(13.0))
+            .text_size(px(12.0))
             .line_height(px(16.0))
             .text_color(hsla(p.muted))
             .child(SharedString::from(ghostex_i18n::tr(&hint).to_string()))

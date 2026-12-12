@@ -55,7 +55,7 @@ impl NativeChatView {
             .gap(px(6.0 * s))
             .min_w_0()
             .py(px(2.0 * s))
-            .text_size(px(13.0 * s))
+            .text_size(px(12.0 * s))
             .line_height(px(16.0 * s))
             .text_color(p.muted)
             .child(
@@ -105,7 +105,7 @@ impl NativeChatView {
                 .items_center()
                 .gap(px(6.0 * s))
                 .min_w_0()
-                .text_size(px(13.0 * s))
+                .text_size(px(12.0 * s))
                 .text_color(p.foreground)
                 .child(div().truncate().child(label))
                 .when(!note.is_empty(), |row| {
@@ -156,7 +156,7 @@ impl NativeChatView {
                         detail: String::new(),
                         trailing: Vec::new(),
                         body: [div()
-                            .text_size(px(13.0 * s))
+                            .text_size(px(12.0 * s))
                             .line_height(px(17.0 * s))
                             .text_color(p.muted)
                             .child(text(card, "body"))

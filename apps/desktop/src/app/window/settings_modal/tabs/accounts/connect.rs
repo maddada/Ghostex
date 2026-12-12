@@ -799,7 +799,7 @@ impl AccountsTab {
             .gap(px(6.0))
             .child(
                 div()
-                    .text_size(px(13.0))
+                    .text_size(px(12.0))
                     .text_color(hsla(p.muted))
                     .child(ghostex_i18n::tr("One-time code")),
             )
@@ -885,7 +885,7 @@ impl AccountsTab {
             .gap(px(6.0))
             .child(
                 div()
-                    .text_size(px(13.0))
+                    .text_size(px(12.0))
                     .text_color(hsla(p.muted))
                     .child(label),
             )
@@ -1019,7 +1019,7 @@ impl AccountsTab {
                 children.push(
                     v_flex()
                         .pl(px(12.0))
-                        .text_size(px(13.0))
+                        .text_size(px(12.0))
                         .text_color(hsla(p.muted))
                         .children(sessions.iter().map(|session| {
                             div().child(format!(
@@ -1135,7 +1135,7 @@ impl AccountsTab {
             .gap(px(6.0))
             .items_center()
             .cursor_pointer()
-            .text_size(px(13.0))
+            .text_size(px(12.0))
             .text_color(hsla(p.muted))
             .on_click(cx.listener(move |page, _: &ClickEvent, _window, cx| {
                 if let Some(flow) = page.flows.get_mut(&toggle_key) {
@@ -1172,7 +1172,7 @@ impl AccountsTab {
                             p.surface
                         }))
                         .font_family(MODAL_MONO_FONT)
-                        .text_size(px(13.0))
+                        .text_size(px(11.0))
                         .line_height(px(16.0))
                         .text_color(hsla(p.foreground))
                         .child(account_text(output, hide)),
@@ -1201,7 +1201,7 @@ fn notice_box(p: &SettingsPalette, icon: AnyElement, title: String, detail: Stri
                 .gap(px(2.0))
                 .child(
                     div()
-                        .text_size(px(13.0))
+                        .text_size(px(12.0))
                         .line_height(px(18.0))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(hsla(p.foreground))
@@ -1237,7 +1237,7 @@ fn check_mark() -> AnyElement {
 
 fn warning_text(p: &SettingsPalette, text: String) -> AnyElement {
     div()
-        .text_size(px(13.0))
+        .text_size(px(12.5))
         .line_height(px(17.0))
         .text_color(hsla(if p.light {
             gpui::rgb(0xb45309)

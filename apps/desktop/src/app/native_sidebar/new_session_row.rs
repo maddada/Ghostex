@@ -137,7 +137,7 @@ impl GhostexGpuiApp {
                 */
                 div()
                     .flex_shrink_0()
-                    .text_size(px(13.0 * scale))
+                    .text_size(px(11.5 * scale))
                     .text_color(appearance.muted)
                     .opacity(if focused { 1.0 } else { 0.0 })
                     .group_hover(START_GROUP, |key| key.opacity(1.0))

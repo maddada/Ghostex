@@ -953,7 +953,7 @@ impl GpuiAppToastWindow {
             .rounded(px(6.0))
             .bg(primary_bg)
             .text_color(primary_fg)
-            .text_size(px(13.0))
+            .text_size(px(12.0))
             .font_weight(FontWeight::MEDIUM)
             .flex()
             .items_center()
@@ -989,7 +989,7 @@ impl GpuiAppToastWindow {
                 button.when_some(primary_hotkey.clone(), |button, hotkey| {
                     button.child(
                         div()
-                            .text_size(px(13.0))
+                            .text_size(px(11.0))
                             .text_color(primary_fg.opacity(0.72))
                             .child(hotkey),
                     )
@@ -1014,7 +1014,7 @@ impl GpuiAppToastWindow {
                 column.child(
                     div()
                         .w_full()
-                        .text_size(px(13.0))
+                        .text_size(px(12.0))
                         .line_height(px(GPUI_APP_TOAST_DESCRIPTION_LINE_HEIGHT))
                         .text_color(colors.description)
                         .overflow_hidden()
@@ -1059,7 +1059,7 @@ impl GpuiAppToastWindow {
                 .border_color(secondary_border)
                 .bg(secondary_bg)
                 .text_color(colors.title)
-                .text_size(px(13.0))
+                .text_size(px(12.0))
                 .font_weight(FontWeight::MEDIUM)
                 .flex()
                 .items_center()
@@ -1125,7 +1125,7 @@ impl GpuiAppToastWindow {
                 .items_center()
                 .gap(px(7.0))
                 .text_color(colors.title)
-                .text_size(px(13.0))
+                .text_size(px(12.0))
                 .font_weight(FontWeight::MEDIUM)
                 .cursor_pointer()
                 .on_hover(cx.listener(|this, hovered, _, cx| {
@@ -1177,7 +1177,7 @@ impl GpuiAppToastWindow {
                     button.when_some(external_hotkey.clone(), |button, hotkey| {
                         button.child(
                             div()
-                                .text_size(px(13.0))
+                                .text_size(px(11.0))
                                 .text_color(colors.description)
                                 .child(hotkey),
                         )
@@ -1305,7 +1305,7 @@ impl GpuiAppToastWindow {
             .hover(move |style| style.bg(fills.hover))
             .active(move |style| style.bg(fills.pressed))
             .cursor_pointer()
-            .text_size(px(13.0))
+            .text_size(px(12.0))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(ink)
             .child(label)
@@ -1632,7 +1632,7 @@ impl Render for GpuiAppToastWindow {
                                                             text_column.child(
                                                                 div()
                                                                     .w_full()
-                                                                    .text_size(px(13.0))
+                                                                    .text_size(px(12.0))
                                                                     .line_height(px(
                                                                         GPUI_APP_TOAST_DESCRIPTION_LINE_HEIGHT,
                                                                     ))

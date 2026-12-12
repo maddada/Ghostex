@@ -75,7 +75,7 @@ pub(crate) mod consts {
     pub(crate) const TITLEBAR_ICON_DOWNLOAD: &str = "titlebar/download.svg";
     pub(crate) const TITLEBAR_ICON_SETTINGS: &str = "titlebar/settings.svg";
     pub(crate) const TITLEBAR_POPUP_ACTION_ROW_HEIGHT: f32 = 44.0;
-    pub(crate) const TITLEBAR_POPUP_ACTION_PREVIEW_TEXT_SIZE: f32 = 13.0;
+    pub(crate) const TITLEBAR_POPUP_ACTION_PREVIEW_TEXT_SIZE: f32 = 11.0;
     pub(crate) const TITLEBAR_POPUP_GIT_SECTION_LABEL_HEIGHT: f32 = 22.0;
     pub(crate) const TITLEBAR_POPUP_MENU_ITEM_PADDING_X: f32 = 10.0;
     pub(crate) const TITLEBAR_POPUP_MENU_ROW_HEIGHT: f32 = 34.0;
@@ -545,7 +545,7 @@ pub(crate) mod helpers {
                     .w_full()
                     .min_h(px(TITLEBAR_POPUP_GIT_SECTION_LABEL_HEIGHT))
                     .items_center()
-                    .text_size(px(13.0))
+                    .text_size(px(11.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(rgb(0xffffff).opacity(0.55))
                     .child(label.clone())

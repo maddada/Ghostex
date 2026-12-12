@@ -12,7 +12,7 @@
     "paddingX": 8,
     "paddingY": 2,
     "gap": 5,
-    "textSize": 13,
+    "textSize": 11.5,
     "lineHeight": 16,
     "iconSize": 12,
     "borderAlpha": 0.1
@@ -23,7 +23,7 @@
     "glyphSize": 13,
     "fillAlpha": 0.05,
     "glyphAlpha": 0.8,
-    "numberSize": 13,
+    "numberSize": 11,
     "numberWeight": 600
   },
   "badge": {

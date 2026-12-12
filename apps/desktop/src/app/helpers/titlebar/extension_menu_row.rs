@@ -67,7 +67,7 @@ pub(crate) fn titlebar_popup_extension_menu_row(
                 .py(px(2.0))
                 .rounded(px(3.0))
                 .bg(titlebar_active_segment_color())
-                .text_size(px(13.0))
+                .text_size(px(11.0))
                 .text_color(titlebar_inactive_text_color())
                 .child(placement_label),
         )

@@ -191,7 +191,7 @@ impl GeneralTab {
                                 .rounded(px(6.0))
                                 .border_1()
                                 .border_color(hsla(g.p.hairline))
-                                .text_size(px(13.0))
+                                .text_size(px(12.0))
                                 .font_weight(FontWeight::BOLD)
                                 .text_color(hsla(g.p.muted))
                                 .child(letter.to_string()),
@@ -206,7 +206,7 @@ impl GeneralTab {
                         .when(chosen, |row| {
                             row.child(
                                 div()
-                                    .text_size(px(13.0))
+                                    .text_size(px(12.0))
                                     .text_color(hsla(g.p.muted))
                                     .child(ghostex_i18n::tr("In use")),
                             )

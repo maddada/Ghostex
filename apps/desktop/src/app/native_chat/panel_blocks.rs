@@ -136,7 +136,7 @@ impl NativeChatView {
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(13.0 * s))
+                                        .text_size(px(12.0 * s))
                                         .text_color(p.muted)
                                         .child(text(block, "detail")),
                                 ),
@@ -165,7 +165,7 @@ impl NativeChatView {
                     .bg(p.border.opacity(0.3))
                     .overflow_x_scroll()
                     .font_family(super::fonts::CHAT_MONO)
-                    .text_size(px(13.0 * s))
+                    .text_size(px(12.0 * s))
                     .line_height(px(19.0 * s))
                     .whitespace_nowrap()
                     .child(

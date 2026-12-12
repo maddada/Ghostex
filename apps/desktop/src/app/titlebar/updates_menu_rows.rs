@@ -130,7 +130,7 @@ pub(crate) fn updates_menu_header(
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
-                .text_size(px(13.0))
+                .text_size(px(12.0))
                 .line_height(px(16.0))
                 .text_color(if failed > 0 {
                     titlebar_popup_menu_destructive()
@@ -269,7 +269,7 @@ pub(crate) fn updates_menu_item_row(item: &Value, menu_width: f32) -> AnyElement
                     div()
                         .flex_shrink_0()
                         .whitespace_nowrap()
-                        .text_size(px(13.0))
+                        .text_size(px(12.0))
                         .text_color(if failed {
                             titlebar_popup_menu_destructive()
                         } else {
@@ -397,7 +397,7 @@ pub(crate) fn update_button_face(busy: bool, failed: bool, badge: usize) -> impl
         .when(badge > 0, |this| {
             this.child(
                 div()
-                    .text_size(px(13.0))
+                    .text_size(px(11.0))
                     .line_height(px(14.0))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(color)

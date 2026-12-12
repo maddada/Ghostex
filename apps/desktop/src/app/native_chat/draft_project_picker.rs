@@ -45,7 +45,7 @@ const ROW_PADDING: f32 = 8.0;
 const ROW_GAP: f32 = 8.0;
 const TICK: f32 = 13.0;
 const TEXT: f32 = 13.0;
-const DETAIL_TEXT: f32 = 13.0;
+const DETAIL_TEXT: f32 = 11.5;
 const CARD_RADIUS: f32 = 10.0;
 /// A worktree row sits under its project's row, this much further in, before the zoom.
 const WORKTREE_INDENT: f32 = 16.0;
@@ -1381,7 +1381,7 @@ impl ProjectPickerCard {
                         row.child(
                             div()
                                 .flex_shrink_0()
-                                .text_size(px(13.0 * s))
+                                .text_size(px(11.5 * s))
                                 .text_color(p.muted)
                                 .child("Not connected"),
                         )
@@ -1497,7 +1497,7 @@ impl ProjectPickerCard {
                                 .pb(px(3.0 * s))
                                 .flex()
                                 .items_end()
-                                .text_size(px(13.0 * s))
+                                .text_size(px(11.0 * s))
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(p.muted)
                                 .child(heading),
@@ -1552,7 +1552,7 @@ impl Render for ProjectPickerCard {
                         .overflow_hidden()
                         .text_ellipsis()
                         .whitespace_nowrap()
-                        .text_size(px(13.0 * s))
+                        .text_size(px(11.5 * s))
                         .text_color(p.muted)
                         .child(note)
                 });

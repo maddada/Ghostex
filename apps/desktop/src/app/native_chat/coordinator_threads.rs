@@ -467,7 +467,7 @@ impl NativeChatView {
                         .flex_shrink_0()
                         .max_w(px(140.0 * s))
                         .truncate()
-                        .text_size(px(13.0 * s))
+                        .text_size(px(12.0 * s))
                         .text_color(p.muted)
                         .child(branch),
                 )
@@ -476,7 +476,7 @@ impl NativeChatView {
                 line.child(
                     div()
                         .flex_shrink_0()
-                        .text_size(px(13.0 * s))
+                        .text_size(px(12.0 * s))
                         .text_color(p.muted)
                         .child(age),
                 )
@@ -569,7 +569,7 @@ impl NativeChatView {
                     .gap(px(3.0 * s))
                     .px(px(2.0 * s))
                     .rounded(px(4.0 * s))
-                    .text_size(px(13.0 * s))
+                    .text_size(px(12.0 * s))
                     .text_color(p.muted)
                     .when(item["done"] == true, |item| item.opacity(0.55))
                     .chat_cursor_pointer()
@@ -612,7 +612,7 @@ impl NativeChatView {
                         "chat-coordinator-thread-items-more:{key}"
                     )))
                     .flex_shrink_0()
-                    .text_size(px(13.0 * s))
+                    .text_size(px(12.0 * s))
                     .text_color(p.muted)
                     .tooltip(move |window, cx| {
                         crate::app::native_sidebar::tooltips::sidebar_style_tooltip(
@@ -640,7 +640,7 @@ fn stats_line(row: &Value, p: &ChatAppearance) -> AnyElement {
         .items_center()
         .gap(px(10.0 * s))
         .overflow_hidden()
-        .text_size(px(13.0 * s));
+        .text_size(px(12.0 * s));
     for (index, stat) in row["stats"].as_array().into_iter().flatten().enumerate() {
         let phase = index == 0;
         let kind = text(stat, "kind");
@@ -680,7 +680,7 @@ fn group_label(label: &'static str, count: usize, p: &ChatAppearance) -> AnyElem
         .gap(px(6.0 * s))
         .px(px(4.0 * s))
         .pb(px(3.0 * s))
-        .text_size(px(13.0 * s))
+        .text_size(px(12.0 * s))
         .font_weight(gpui::FontWeight::MEDIUM)
         .text_color(p.muted)
         .child(label)

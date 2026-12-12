@@ -29,8 +29,7 @@ pub(super) fn button_lines(buttons: usize) -> (usize, usize) {
     )
 }
 pub(super) const ERROR_HEIGHT: f32 = 58.0;
-/// The key reminder along the card's bottom edge: two rows, since the hints at the 13px text floor
-/// (CDXC:DesignSystem 2026-12-12 on `UI_TEXT_MIN`) no longer fit the card's width on one.
+/// The key reminder along the card's bottom edge, in two rows.
 pub(super) const HINTS_HEIGHT: f32 = 44.0;
 
 /// The picker's tones, from the same two surfaces the chat's other menus use.

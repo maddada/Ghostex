@@ -499,7 +499,7 @@ impl GhostexGpuiApp {
                                 .child(
                                     div()
                                         .truncate()
-                                        .text_size(px(13.0))
+                                        .text_size(px(11.5))
                                         .text_color(p.muted)
                                         .child(subtitle),
                                 ),

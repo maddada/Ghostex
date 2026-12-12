@@ -708,7 +708,7 @@ fn change_chip(p: &SettingsPalette, part: Part, shown: bool) -> AnyElement {
         .flex()
         .items_center()
         .rounded(px(6.0))
-        .text_size(px(13.0))
+        .text_size(px(11.5))
         .whitespace_nowrap()
         .when_else(
             shown,
@@ -743,7 +743,7 @@ fn preview_column(
     let recent = motion.recent();
     let caption: AnyElement = if recent.is_empty() {
         div()
-            .text_size(px(13.0))
+            .text_size(px(12.5))
             .line_height(px(17.0))
             .text_color(hsla(g.p.muted))
             .child(ghostex_i18n::tr(

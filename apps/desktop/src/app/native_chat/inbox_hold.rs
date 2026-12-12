@@ -134,7 +134,7 @@ impl NativeChatView {
                         // floating surfaces (CDXC:Theming 2026-11-20 on `over_content_fill`).
                         .bg(p.over_content_fill(p.composer_background_opaque()))
                         .shadow_md()
-                        .text_size(px(13.0 * s))
+                        .text_size(px(12.0 * s))
                         .text_color(p.primary)
                         .chat_cursor_pointer()
                         .hover(|style| style.text_color(p.foreground))

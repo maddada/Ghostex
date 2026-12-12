@@ -188,7 +188,7 @@ impl NativeChatView {
                     .rounded(px(5.0 * s))
                     .border_1()
                     .chat_filled(p.neutral_button_fills(), true)
-                    .text_size(px(13.0 * s))
+                    .text_size(px(11.0 * s))
                     .text_color(p.primary)
                     .chat_cursor_pointer()
                     .child(label)
@@ -300,7 +300,7 @@ impl NativeChatView {
                                         .px(px(5.0 * s))
                                         .rounded(px(4.0 * s))
                                         .bg(p.border)
-                                        .text_size(px(13.0 * s))
+                                        .text_size(px(11.0 * s))
                                         .text_color(p.muted)
                                         .child(tag),
                                 )
@@ -314,7 +314,7 @@ impl NativeChatView {
                             .flex()
                             .items_center()
                             .gap(px(8.0 * s))
-                            .text_size(px(13.0 * s))
+                            .text_size(px(11.5 * s))
                             .child(
                                 div()
                                     .flex_1()
@@ -326,7 +326,7 @@ impl NativeChatView {
                             .child(
                                 div()
                                     .flex_shrink_0()
-                                    .text_size(px(13.0 * s))
+                                    .text_size(px(11.0 * s))
                                     .text_color(p.muted.opacity(0.75))
                                     .child(meta),
                             ),
@@ -612,14 +612,14 @@ impl NativeChatView {
                                                 .px(px(4.0 * s))
                                                 .child(
                                                     div()
-                                                        .text_size(px(13.0 * s))
+                                                        .text_size(px(12.0 * s))
                                                         .font_weight(FontWeight::SEMIBOLD)
                                                         .text_color(appearance.foreground)
                                                         .child(text(section, "label")),
                                                 )
                                                 .child(
                                                     div()
-                                                        .text_size(px(13.0 * s))
+                                                        .text_size(px(12.0 * s))
                                                         .text_color(appearance.muted)
                                                         .child(
                                                             section["count"]
@@ -644,7 +644,7 @@ impl NativeChatView {
                                                 .flex()
                                                 .items_center()
                                                 .px(px(6.0 * s))
-                                                .text_size(px(13.0 * s))
+                                                .text_size(px(11.0 * s))
                                                 .text_color(appearance.muted)
                                                 .child(div().truncate().child(text(group, "title")))
                                                 .into_any_element()
@@ -694,7 +694,7 @@ impl NativeChatView {
                                                 .items_center()
                                                 .gap(px(6.0 * s))
                                                 .px(px(6.0 * s))
-                                                .text_size(px(13.0 * s))
+                                                .text_size(px(12.0 * s))
                                                 .text_color(appearance.card_muted)
                                                 .chat_cursor_pointer()
                                                 .hover(|style| {

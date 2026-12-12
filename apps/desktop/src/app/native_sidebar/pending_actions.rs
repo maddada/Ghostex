@@ -99,7 +99,7 @@ fn pending_pill(row: PendingActionRow, appearance: &SidebarAppearance) -> AnyEle
         .bg(notice_fill(appearance))
         .shadow_sm()
         .occlude()
-        .text_size(px(13.0 * scale))
+        .text_size(px(12.0 * scale))
         .text_color(appearance.muted)
         .tooltip(move |window, cx| super::tooltips::sidebar_style_tooltip(tip.clone(), window, cx))
         .child(spinning_loader(
@@ -146,7 +146,7 @@ fn failed_card(
         .bg(notice_fill(appearance))
         .shadow_sm()
         .occlude()
-        .text_size(px(13.0 * scale))
+        .text_size(px(12.0 * scale))
         .tooltip(move |window, cx| {
             super::tooltips::sidebar_style_tooltip(reason.clone(), window, cx)
         })
@@ -163,7 +163,7 @@ fn failed_card(
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .text_size(px(13.0 * scale))
+                        .text_size(px(12.5 * scale))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(appearance.foreground)
                         .child(row.title),

@@ -180,7 +180,7 @@ impl GpuiCoordinatorsV2IntroModalWindow {
                             )
                             .child(
                                 div()
-                                    .text_size(px(13.0))
+                                    .text_size(px(12.5))
                                     .line_height(px(17.5))
                                     .text_color(hsla(p.muted))
                                     .child(*body),
@@ -334,7 +334,7 @@ impl Render for GpuiCoordinatorsV2IntroModalWindow {
                     .border_t_1()
                     .border_color(hsla(p.hairline))
                     .text_center()
-                    .text_size(px(13.0))
+                    .text_size(px(12.0))
                     .line_height(px(17.0))
                     .text_color(hsla(p.muted))
                     .child(match &self.upgrade {

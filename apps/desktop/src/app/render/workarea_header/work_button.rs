@@ -44,7 +44,7 @@ pub(crate) fn work_button(id: &'static str, open: bool) -> gpui::Stateful<gpui::
         ))
         .child(
             div()
-                .text_size(px(13.0))
+                .text_size(px(12.0))
                 .text_color(text)
                 .child(ghostex_i18n::tr("Work")),
         )

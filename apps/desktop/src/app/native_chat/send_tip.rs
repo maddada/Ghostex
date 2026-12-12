@@ -86,7 +86,7 @@ fn key_cap(label: &str, p: &ChatAppearance) -> AnyElement {
         .border_1()
         .border_color(p.foreground.opacity(0.08))
         .text_center()
-        .text_size(px(13.0 * s))
+        .text_size(px(11.0 * s))
         .line_height(px(16.0 * s))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(p.foreground.opacity(0.82))
@@ -243,7 +243,7 @@ impl NativeChatView {
                 .child(
                     div()
                         .mt(px(3.0 * s))
-                        .text_size(px(13.0 * s))
+                        .text_size(px(12.0 * s))
                         .line_height(px(17.0 * s))
                         .text_color(p.muted)
                         .child(body),
@@ -257,7 +257,7 @@ impl NativeChatView {
             .child(chord_caps(&[alt, "Enter"], p))
             .child(
                 div()
-                    .text_size(px(13.0 * s))
+                    .text_size(px(12.0 * s))
                     .text_color(p.muted)
                     .child("or"),
             )
@@ -318,7 +318,7 @@ impl NativeChatView {
                             .items_center()
                             .rounded(px(6.0 * s))
                             .border_1()
-                            .text_size(px(13.0 * s))
+                            .text_size(px(12.0 * s))
                             .chat_filled(p.neutral_button_fills(), true)
                             .text_color(p.primary)
                             .chat_cursor_pointer()

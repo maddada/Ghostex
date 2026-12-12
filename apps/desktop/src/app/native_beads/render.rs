@@ -24,7 +24,7 @@ use crate::app::window::native_modal_kit::{
 
 pub(crate) fn section_label(text: impl Into<SharedString>, p: &KanbanPalette) -> gpui::Div {
     div()
-        .text_size(px(13.0))
+        .text_size(px(11.0))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(p.faint)
         .child(text.into().to_uppercase())
@@ -53,7 +53,7 @@ pub(crate) fn small_button(
         .border_color(p.border)
         .bg(p.control)
         .cursor_pointer()
-        .text_size(px(13.0))
+        .text_size(px(12.0))
         .text_color(p.foreground)
         .hover(move |style| style.bg(hover))
         .when_some(icon, |this, icon| {

@@ -483,7 +483,7 @@ impl GhostexGpuiApp {
             )
             .child(
                 div()
-                    .text_size(px(13.0))
+                    .text_size(px(12.0))
                     .line_height(px(18.0))
                     .text_color(
                         if matches!(state, GpuiWindowsFirstRunSetupState::Failed(_)) {

@@ -362,7 +362,7 @@ impl GpuiRenameWorktreeModalWindow {
             .child(
                 div()
                     .font_family(MODAL_MONO_FONT)
-                    .text_size(px(13.0))
+                    .text_size(px(12.0))
                     .line_height(px(17.4))
                     .text_color(hsla(lp.text(0.94)))
                     .child(code),
@@ -447,7 +447,7 @@ impl GpuiRenameWorktreeModalWindow {
                     )
                     .child(
                         div()
-                            .text_size(px(13.0))
+                            .text_size(px(12.0))
                             .line_height(px(16.2))
                             .text_color(hsla(css_fade(lp.muted, 0.92)))
                             .child(RENAME_BRANCH_HELP),
@@ -461,7 +461,7 @@ impl GpuiRenameWorktreeModalWindow {
         let lp = self.palette;
         div()
             .w_full()
-            .text_size(px(13.0))
+            .text_size(px(12.0))
             .line_height(px(16.8))
             .text_color(hsla(if blocking {
                 lp.destructive
@@ -495,7 +495,7 @@ impl GpuiRenameWorktreeModalWindow {
                     .whitespace_nowrap()
                     .text_ellipsis()
                     .font_family(MODAL_MONO_FONT)
-                    .text_size(px(13.0))
+                    .text_size(px(12.0))
                     // The dialog's 14px/20px body line height is inherited as the 1.4286 factor.
                     .line_height(px(17.14))
                     .text_color(hsla(css_fade(lp.muted, 0.92)))

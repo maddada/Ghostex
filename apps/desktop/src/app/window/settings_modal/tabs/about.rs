@@ -316,7 +316,7 @@ impl AboutTab {
                 )
                 .child(
                     div()
-                        .text_size(px(13.0))
+                        .text_size(px(12.0))
                         .line_height(px(16.0))
                         .text_color(hsla(p.foreground))
                         .whitespace_nowrap()
@@ -333,7 +333,7 @@ impl AboutTab {
             .bg(hsla(code_bg))
             .child(
                 div()
-                    .text_size(px(13.0))
+                    .text_size(px(11.0))
                     .line_height(px(14.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(hsla(p.muted))
@@ -368,7 +368,7 @@ impl AboutTab {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .text_size(px(13.0))
+                        .text_size(px(12.5))
                         .line_height(px(18.0))
                         .text_color(hsla(p.foreground))
                         .child(ghostex_i18n::tr(
@@ -389,7 +389,7 @@ impl AboutTab {
             .border_color(hsla(p.hairline))
             .bg(hsla(code_bg))
             .font_family(TELEMETRY_PREVIEW_MONO_FONT)
-            .text_size(px(13.0))
+            .text_size(px(11.5))
             .line_height(px(17.0))
             .text_color(hsla(p.foreground))
             .child(preview_text)
@@ -438,7 +438,7 @@ impl AboutTab {
                 div()
                     .min_w_0()
                     .font_family(TELEMETRY_PREVIEW_MONO_FONT)
-                    .text_size(px(13.0))
+                    .text_size(px(11.0))
                     .line_height(px(16.0))
                     .text_color(hsla(p.muted))
                     .child(ghostex_i18n::tr("POST /api/telemetryPreview")),
@@ -851,7 +851,7 @@ impl Render for AboutTab {
                     ))
                     .child(
                         div()
-                            .text_size(px(13.0))
+                            .text_size(px(12.5))
                             .line_height(px(18.0))
                             .text_color(hsla(p.muted))
                             .child(ghostex_i18n::tr(

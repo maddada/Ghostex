@@ -102,7 +102,7 @@ fn button(
         .rounded(px(8.0))
         .bg(fill)
         .text_color(text)
-        .text_size(px(13.0))
+        .text_size(px(12.5))
         .child(icon(icon_path, 14.0, text))
         .child(label)
 }
@@ -172,7 +172,7 @@ impl Render for VoicePanelDemo {
                 .into_any_element(),
             h_flex()
                 .gap(px(6.0))
-                .text_size(px(13.0))
+                .text_size(px(12.0))
                 .text_color(colors.muted)
                 .child(icon(ICON_TOOL, 12.0, colors.muted))
                 .child("Read \u{201c}Port the Find screen to Rust\u{201d}")
@@ -250,7 +250,7 @@ impl Render for VoicePanelDemo {
             lines.push(
                 h_flex()
                     .gap(px(6.0))
-                    .text_size(px(13.0))
+                    .text_size(px(12.0))
                     .text_color(colors.muted)
                     .child(icon(ICON_TOOL, 12.0, colors.muted))
                     .child("Checking which session to stop")
@@ -276,7 +276,7 @@ impl Render for VoicePanelDemo {
             .border_1()
             .border_color(colors.border)
             .bg(colors.background)
-            .text_size(px(13.0))
+            .text_size(px(12.5))
             .child(
                 h_flex()
                     .h(px(36.0))
@@ -346,14 +346,14 @@ impl Render for VoicePanelDemo {
                         .bg(colors.raised)
                         .px(px(8.0))
                         .py(px(4.0))
-                        .text_size(px(13.0))
+                        .text_size(px(12.5))
                         .text_color(colors.text)
                         .child(
                             gpui_component::input::Textarea::new(text_box)
                                 .appearance(false)
                                 .bordered(false)
                                 .caret_color(colors.text)
-                                .text_size(px(13.0)),
+                                .text_size(px(12.5)),
                         ),
                 )
             }))
@@ -437,7 +437,7 @@ impl VoicePanelDemo {
                     .gap(px(8.0))
                     .items_center()
                     .rounded(px(6.0))
-                    .text_size(px(13.0))
+                    .text_size(px(12.5))
                     .text_color(colors.text)
                     .when(selected, |this| this.bg(selected_fill))
                     .child(div().flex_1().child(*voice))
@@ -540,7 +540,7 @@ fn memory_empty_body(state: &str, colors: ControlColors) -> gpui::AnyElement {
             .border_1()
             .border_color(colors.border)
             .bg(colors.raised)
-            .text_size(px(13.0))
+            .text_size(px(12.0))
             .text_color(colors.text)
             .child(icon(glyph, 13.0, colors.text))
             .child(label)
@@ -568,12 +568,12 @@ fn memory_empty_body(state: &str, colors: ControlColors) -> gpui::AnyElement {
                             h_flex()
                                 .gap(px(6.0))
                                 .items_center()
-                                .text_size(px(13.0))
+                                .text_size(px(11.5))
                                 .text_color(colors.muted)
                                 .child(icon(ICON_HISTORY, 12.0, gpui::rgba(0xa78bfaff).into()))
                                 .child(
                                     div()
-                                        .text_size(px(13.0))
+                                        .text_size(px(12.0))
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                         .text_color(colors.text)
                                         .child("Last conversation"),
@@ -582,7 +582,7 @@ fn memory_empty_body(state: &str, colors: ControlColors) -> gpui::AnyElement {
                         )
                         .child(
                             div()
-                                .text_size(px(13.0))
+                                .text_size(px(12.0))
                                 .line_height(px(16.5))
                                 .text_color(colors.text.opacity(0.85))
                                 .child(gist),

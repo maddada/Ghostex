@@ -315,7 +315,7 @@ impl NativeChatView {
                         .px(px(8.0 * s))
                         .pt(px(if index == 0 { 2.0 } else { 10.0 } * s))
                         .pb(px(4.0 * s))
-                        .text_size(px(13.0 * s))
+                        .text_size(px(12.0 * s))
                         .text_color(p.muted)
                         .child(day.clone()),
                 );
@@ -430,7 +430,7 @@ impl NativeChatView {
                 .px(px(8.0))
                 .py(px(3.0))
                 .rounded(px(6.0))
-                .text_size(px(13.0 * s))
+                .text_size(px(12.0 * s))
                 .text_color(p.muted)
                 .chat_cursor_pointer()
                 .hover(|style| {
@@ -553,7 +553,7 @@ impl NativeChatView {
                         .child(
                             div()
                                 .flex_shrink_0()
-                                .text_size(px(13.0 * s))
+                                .text_size(px(12.0 * s))
                                 .text_color(p.muted)
                                 .child(letter),
                         )
@@ -562,7 +562,7 @@ impl NativeChatView {
                             el.child(
                                 div()
                                     .flex_shrink_0()
-                                    .text_size(px(13.0 * s))
+                                    .text_size(px(12.0 * s))
                                     .text_color(p.muted)
                                     .child("Your answer"),
                             )
@@ -594,7 +594,7 @@ impl NativeChatView {
                     .gap(px(2.0 * s))
                     .child(
                         div()
-                            .text_size(px(13.0 * s))
+                            .text_size(px(12.0 * s))
                             .text_color(p.muted)
                             .child(label),
                     )

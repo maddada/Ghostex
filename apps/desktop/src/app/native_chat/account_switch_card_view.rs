@@ -194,7 +194,7 @@ fn usage_tile(card: &Value, palette: &Palette, s: f32) -> AnyElement {
                 .child(
                     div()
                         .truncate()
-                        .text_size(px(13.0 * s))
+                        .text_size(px(12.5 * s))
                         .line_height(px(16.0 * s))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(palette.foreground)
@@ -206,7 +206,7 @@ fn usage_tile(card: &Value, palette: &Palette, s: f32) -> AnyElement {
                         .flex()
                         .items_center()
                         .gap(px(4.0 * s))
-                        .text_size(px(13.0 * s))
+                        .text_size(px(11.0 * s))
                         .line_height(px(14.0 * s))
                         .text_color(palette.muted)
                         .when(reset.is_some(), |this| {
@@ -248,7 +248,7 @@ fn usage_tile(card: &Value, palette: &Palette, s: f32) -> AnyElement {
                     this.child(
                         div()
                             .ml(px(1.0 * s))
-                            .text_size(px(13.0 * s))
+                            .text_size(px(11.0 * s))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(palette.muted)
                             .child("%"),
@@ -281,13 +281,13 @@ fn account(value: &Value, verified: bool, palette: &Palette, s: f32) -> AnyEleme
                 .items_center()
                 .gap(px(7.0 * s))
                 .min_w_0()
-                .text_size(px(13.0 * s))
+                .text_size(px(12.5 * s))
                 .line_height(px(17.0 * s))
                 .child(
                     div()
                         .flex_shrink_0()
                         .min_w(px(32.0 * s))
-                        .text_size(px(13.0 * s))
+                        .text_size(px(11.5 * s))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(palette.muted)
                         .child(role),
@@ -392,7 +392,7 @@ fn step(
         .items_center()
         .gap(px(7.0 * s))
         .pb(px(8.0 * s))
-        .text_size(px(13.0 * s))
+        .text_size(px(11.5 * s))
         .line_height(px(15.0 * s))
         .font_weight(label_weight)
         .text_color(color)
@@ -407,7 +407,7 @@ fn step(
                 .border_1()
                 .border_color(number_border)
                 .bg(number_bg)
-                .text_size(px(13.0 * s))
+                .text_size(px(11.0 * s))
                 .font_weight(number_weight)
                 .text_color(number_color)
                 .when(state == "done", |this| {
@@ -469,7 +469,7 @@ pub(crate) fn render_account_switch_overlay(
         .child(
             div()
                 .mt(px(3.0 * s))
-                .text_size(px(13.0 * s))
+                .text_size(px(12.5 * s))
                 .line_height(px(17.4 * s))
                 .text_color(palette.muted)
                 .child(text(card, "lede")),
@@ -494,7 +494,7 @@ pub(crate) fn render_account_switch_overlay(
             .flex()
             .flex_col()
             .gap(px(10.0 * s))
-            .text_size(px(13.0 * s))
+            .text_size(px(12.0 * s))
             .line_height(px(17.4 * s))
             .child(
                 div()
@@ -523,7 +523,7 @@ pub(crate) fn render_account_switch_overlay(
                     .border_1()
                     .border_color(gpui::transparent_black())
                     .bg(rest)
-                    .text_size(px(13.0 * s))
+                    .text_size(px(11.0 * s))
                     .text_color(palette.foreground)
                     .when(busy, |this| this.opacity(0.5))
                     .when(!busy, |this| {

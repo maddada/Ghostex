@@ -375,7 +375,7 @@ impl NativeChatView {
             } else {
                 vec![
                     div()
-                        .text_size(px(13.0 * p.scale))
+                        .text_size(px(12.5 * p.scale))
                         .text_color(gpui::rgb(0xef9999))
                         .child(error)
                         .into_any_element(),
@@ -441,7 +441,7 @@ impl NativeChatView {
         if !error.is_empty() {
             body.push(
                 div()
-                    .text_size(px(13.0 * s))
+                    .text_size(px(12.5 * s))
                     .text_color(gpui::rgb(0xef9999))
                     .child(error)
                     .into_any_element(),
@@ -452,7 +452,7 @@ impl NativeChatView {
                 .flex()
                 .items_start()
                 .gap(px(6.0 * s))
-                .text_size(px(13.0 * s))
+                .text_size(px(12.0 * s))
                 .line_height(px(16.0 * s))
                 .text_color(p.muted)
                 .child(

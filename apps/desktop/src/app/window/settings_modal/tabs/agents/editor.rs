@@ -481,7 +481,7 @@ impl AgentsTab {
                 None,
             ),
         };
-        let mut text = div().text_size(px(13.0)).child(description);
+        let mut text = div().text_size(px(12.5)).child(description);
         text = match ok {
             Some(true) => text.text_color(p.foreground),
             Some(false) => text.text_color(p.destructive),

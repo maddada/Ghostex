@@ -250,7 +250,7 @@ fn demo_composer(look: &AccountSwitchCardLook) -> AnyElement {
             .border_1()
             .border_color(look.composer_border)
             .bg(strip_tint)
-            .text_size(px(13.0))
+            .text_size(px(12.0))
             .text_color(look.foreground)
             .child(label.to_string())
     };
@@ -308,7 +308,7 @@ fn demo_composer(look: &AccountSwitchCardLook) -> AnyElement {
                                 .flex()
                                 .items_center()
                                 .gap(px(6.0))
-                                .text_size(px(13.0))
+                                .text_size(px(12.5))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(look.foreground)
                                 .child(

@@ -576,7 +576,7 @@ impl GpuiMermaidDiagramModalWindow {
                     .track_scroll(&self.source_scroll)
                     .p(px(VIEWPORT_PADDING))
                     .font_family(MODAL_MONO_FONT)
-                    .text_size(px(13.0))
+                    .text_size(px(12.0))
                     .line_height(px(19.2))
                     .text_color(hsla(p.foreground))
                     .children(self.source.lines().map(|line| {

@@ -373,7 +373,7 @@ impl BrowserProfilesTab {
                 .gap(px(10.0))
                 .child(
                     div()
-                        .text_size(px(13.0))
+                        .text_size(px(11.0))
                         .line_height(px(15.7))
                         .text_color(hsla(p.muted))
                         .child(ghostex_i18n::tr("NAME")),

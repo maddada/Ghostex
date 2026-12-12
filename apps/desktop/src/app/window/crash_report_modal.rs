@@ -228,7 +228,7 @@ impl GpuiCrashReportModalWindow {
             )
             .child(
                 div()
-                    .text_size(px(13.0))
+                    .text_size(px(12.0))
                     .text_color(hsla(p.muted))
                     .child(if self.expanded { "Hide" } else { "Show" }),
             );
@@ -246,7 +246,7 @@ impl GpuiCrashReportModalWindow {
                     .px(px(12.0))
                     .py(px(10.0))
                     .font_family(MODAL_MONO_FONT)
-                    .text_size(px(13.0))
+                    .text_size(px(11.5))
                     .line_height(px(16.5))
                     .whitespace_normal()
                     .child(text),

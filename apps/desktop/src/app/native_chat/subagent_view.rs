@@ -185,7 +185,7 @@ impl NativeChatView {
                         div()
                             .w_full()
                             .truncate()
-                            .text_size(px(13.0 * s))
+                            .text_size(px(12.0 * s))
                             .text_color(p.muted)
                             .child(text(&state, "description")),
                     ),
@@ -313,7 +313,7 @@ impl NativeChatView {
                     .py(px(10.0 * s))
                     .border_t_1()
                     .border_color(card_border)
-                    .text_size(px(13.0 * s))
+                    .text_size(px(12.5 * s))
                     .text_color(p.muted)
                     .child(
                         gpui::svg()

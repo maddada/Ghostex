@@ -134,7 +134,7 @@ fn ask_head_led(
                         div()
                             .min_w_0()
                             .truncate()
-                            .text_size(px(13.0 * s))
+                            .text_size(px(12.0 * s))
                             .line_height(px(16.0 * s))
                             .text_color(p.muted)
                             .child(detail),
@@ -181,7 +181,7 @@ pub(super) fn single_line_ask_head(
                         div()
                             .min_w_0()
                             .truncate()
-                            .text_size(px(13.0 * s))
+                            .text_size(px(12.0 * s))
                             .line_height(px(16.0 * s))
                             .text_color(p.muted)
                             .child(detail),
@@ -299,7 +299,7 @@ fn recommended_mark(s: f32, p: &ChatAppearance) -> AnyElement {
         .flex()
         .items_center()
         .gap(px(4.0 * s))
-        .text_size(px(13.0 * s))
+        .text_size(px(12.0 * s))
         .line_height(px(18.0 * s))
         .font_weight(FontWeight::MEDIUM)
         .text_color(p.muted)
@@ -339,7 +339,7 @@ pub(super) fn keycap(label: String, lit: bool, on_primary: bool, p: &ChatAppeara
             }
         })
         .font_family(super::fonts::CHAT_MONO)
-        .text_size(px(13.0 * s))
+        .text_size(px(11.0 * s))
         .font_weight(FontWeight::MEDIUM)
         .child(label)
         .into_any_element()
@@ -976,7 +976,7 @@ pub(super) fn answer_aside(words: String, italic: bool, p: &ChatAppearance) -> A
     let s = p.scale;
     div()
         .min_w_0()
-        .text_size(px(13.0 * s))
+        .text_size(px(12.5 * s))
         .line_height(px(18.0 * s))
         .text_color(p.muted)
         .when(italic, |aside| aside.italic())

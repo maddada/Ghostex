@@ -303,7 +303,7 @@ fn menu_panel(rows: &[Value], hovered: Option<usize>) -> AnyElement {
                     .px(px(10.0))
                     .flex()
                     .items_center()
-                    .text_size(px(13.0))
+                    .text_size(px(11.0))
                     .opacity(0.6)
                     .child(label),
             );
@@ -344,7 +344,7 @@ fn menu_panel(rows: &[Value], hovered: Option<usize>) -> AnyElement {
                 .when_some(row["suffix"].as_str(), |row, suffix| {
                     row.child(
                         div()
-                            .text_size(px(13.0))
+                            .text_size(px(11.0))
                             .opacity(0.6)
                             .child(suffix.to_string()),
                     )
@@ -467,7 +467,7 @@ fn page_stand_in() -> AnyElement {
             .bg(card_bg)
             .border_1()
             .border_color(border)
-            .child(div().text_size(px(13.0)).opacity(0.6).child(title))
+            .child(div().text_size(px(12.0)).opacity(0.6).child(title))
             .child(
                 div()
                     .text_size(px(26.0))
@@ -494,7 +494,7 @@ fn page_stand_in() -> AnyElement {
                 .px(px(18.0))
                 .h(px(44.0))
                 .when(index > 0, |row| row.border_t_1().border_color(border))
-                .when(index == 0, |row| row.opacity(0.6).text_size(px(13.0)))
+                .when(index == 0, |row| row.opacity(0.6).text_size(px(12.0)))
                 .child(div().w(px(260.0)).child(name))
                 .child(div().w(px(220.0)).child(status))
                 .child(div().child(count)),
@@ -829,7 +829,7 @@ impl CustomLinksDemo {
                         .border_1()
                         .border_color(overlay().opacity(0.12))
                         .shadow_md()
-                        .text_size(px(13.0))
+                        .text_size(px(12.0))
                         .text_color(foreground())
                         .child("Team wiki"),
                 )

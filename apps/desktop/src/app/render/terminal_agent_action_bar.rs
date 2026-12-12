@@ -90,9 +90,9 @@ const TERMINAL_AGENT_BAR_ACCENT_BUTTON_RADIUS: f32 = 6.0;
 const TERMINAL_AGENT_BAR_BUTTON_GAP: f32 = 6.0;
 const TERMINAL_AGENT_BAR_ICON_SIZE: f32 = 16.0;
 const TERMINAL_AGENT_BAR_MENU_ICON_SIZE: f32 = 14.0;
-const TERMINAL_AGENT_BAR_MENU_SHORTCUT_SIZE: f32 = 13.0;
+const TERMINAL_AGENT_BAR_MENU_SHORTCUT_SIZE: f32 = 11.0;
 /// The diameter of a ⋯ menu row's badge (`BADGE_SIZE` in the chat's menu).
-const TERMINAL_AGENT_BAR_MENU_BADGE_SIZE: f32 = 16.0;
+const TERMINAL_AGENT_BAR_MENU_BADGE_SIZE: f32 = 14.0;
 /// The ⋯ menu is as wide as its rows need (`menu_width.rs`), between these.
 const TERMINAL_AGENT_BAR_MENU_MIN_WIDTH: f32 = 200.0;
 const TERMINAL_AGENT_BAR_MENU_MAX_WIDTH: f32 = 360.0;
@@ -1328,7 +1328,7 @@ fn terminal_agent_bar_session_id(
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
-                .text_size(px(13.0))
+                .text_size(px(12.0))
                 .text_color(terminal_agent_bar_session_id_color())
                 .group_hover(group.clone(), |this| {
                     this.text_color(terminal_agent_bar_session_id_hover_color())
@@ -1469,8 +1469,8 @@ fn terminal_agent_bar_menu_row_badge(label: String) -> AnyElement {
         .justify_center()
         .rounded_full()
         .bg(terminal_agent_bar_indicator_background())
-        .text_size(px(13.0))
-        .line_height(px(16.0))
+        .text_size(px(11.0))
+        .line_height(px(10.0))
         .text_color(terminal_agent_bar_accent_icon_color())
         .child(label)
         .into_any_element()
@@ -1504,7 +1504,7 @@ fn terminal_agent_bar_menu_group_label(label: &'static str) -> AnyElement {
         .px(px(9.0))
         .pt(px(5.0))
         .pb(px(3.0))
-        .text_size(px(13.0))
+        .text_size(px(11.0))
         .text_color(terminal_agent_bar_session_id_color())
         .child(label)
         .into_any_element()

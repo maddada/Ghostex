@@ -354,7 +354,7 @@ impl AccountUsagePanel {
                                 .rounded(px(RESOURCE_CONTROL_RADIUS))
                                 .border_1()
                                 .border_color(chrome_ink().opacity(0.18))
-                                .text_size(px(13.0))
+                                .text_size(px(11.0))
                                 .line_height(px(14.0))
                                 .text_color(chrome_ink().opacity(0.80))
                                 .child(indicator),
@@ -471,7 +471,7 @@ impl AccountUsagePanel {
             .flex_shrink_0()
             .items_center()
             .gap(px(5.0))
-            .text_size(px(13.0))
+            .text_size(px(11.5))
             .font_weight(FontWeight::MEDIUM)
             .text_color(color)
             .child(div().size(px(6.0)).rounded_full().bg(color))
@@ -548,7 +548,7 @@ impl AccountUsagePanel {
             .border_1()
             .border_color(color.opacity(0.30))
             .bg(color.opacity(0.10))
-            .text_size(px(13.0))
+            .text_size(px(12.0))
             .line_height(px(NOTICE_LINE))
             .child(
                 div()
@@ -730,7 +730,7 @@ impl AccountUsagePanel {
                     this.border_color(chrome_ink().opacity(0.12))
                 }
             })
-            .text_size(px(13.0))
+            .text_size(px(12.0))
             .line_height(px(NOTICE_LINE))
             .children(rows)
             .children(ignored_rows)
@@ -800,7 +800,7 @@ pub(super) fn section_label(title: impl Into<SharedString>) -> gpui::Div {
         .px(px(2.0))
         .pt(px(4.0))
         .pb(px(7.0))
-        .text_size(px(13.0))
+        .text_size(px(11.0))
         .font_weight(FontWeight::BOLD)
         .text_color(chrome_ink().opacity(0.62))
         .child(
@@ -911,7 +911,7 @@ impl Render for AccountUsagePanel {
                 })
                 .font_weight(FontWeight::NORMAL)
                 .font_smoothing(false)
-                .text_size(px(13.0))
+                .text_size(px(12.0))
                 .line_height(px(17.4))
                 .track_focus(&self.focus)
                 .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {

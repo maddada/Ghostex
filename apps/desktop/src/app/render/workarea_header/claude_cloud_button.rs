@@ -97,7 +97,7 @@ impl GhostexGpuiApp {
                 .when(!compact, |this| {
                     this.child(
                         div()
-                            .text_size(px(13.0))
+                            .text_size(px(12.0))
                             .text_color(text)
                             .child(ghostex_i18n::tr("Cloud")),
                     )

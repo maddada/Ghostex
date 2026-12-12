@@ -619,13 +619,13 @@ impl ModelPickerField {
                     )
                     .child(
                         div()
-                            .text_size(px(13.0))
+                            .text_size(px(12.5))
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .child(ghostex_i18n::tr(extra.label)),
                     )
                     .child(
                         div()
-                            .text_size(px(13.0))
+                            .text_size(px(11.5))
                             .text_color(tones.muted)
                             .child(ghostex_i18n::tr(extra.detail)),
                     ),
@@ -766,7 +766,7 @@ impl ModelPickerField {
                 div()
                     .min_w_0()
                     .truncate()
-                    .text_size(px(13.0))
+                    .text_size(px(12.5))
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .child(label.clone()),
             );
@@ -855,7 +855,7 @@ impl ModelPickerField {
             .flex()
             .items_center()
             .gap(px(6.0))
-            .text_size(px(13.0))
+            .text_size(px(12.0))
             .text_color(tones.muted)
             .cursor_pointer()
             .hover(move |style| style.bg(hover))
@@ -1009,7 +1009,7 @@ impl ModelPickerField {
                     .justify_center()
                     .gap(px(6.0))
                     .rounded(px(ITEM_RADIUS))
-                    .text_size(px(13.0))
+                    .text_size(px(12.0))
                     .opacity(if disabled { 0.42 } else { 1.0 })
                     .when(lit, |button| button.bg(tones.ink(0.11)))
                     .when(!disabled, |button| {
@@ -1052,7 +1052,7 @@ impl ModelPickerField {
             .border_color(tones.ink(0.12))
             .bg(tones.surface)
             .shadow_lg()
-            .text_size(px(13.0))
+            .text_size(px(12.5))
             .text_color(tones.text);
         for (index, choice) in setting["choices"]
             .as_array()
@@ -1116,7 +1116,7 @@ impl ModelPickerField {
             .gap(px(12.0))
             .border_t_1()
             .border_color(tones.ink(0.08))
-            .text_size(px(13.0))
+            .text_size(px(11.0))
             .text_color(tones.muted)
             .children(hints.into_iter().map(|hint| div().child(hint)))
             .into_any_element()

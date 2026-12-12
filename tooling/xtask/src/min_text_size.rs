@@ -1,6 +1,6 @@
 //! The `cargo xtask typecheck` step that fails when desktop or web-build code draws text under the
-//! app's floor: a literal under 13 inside `.text_size(...)`, or a `*TEXT*`/`*FONT*` size constant
-//! under 13. The floor is `UI_TEXT_MIN` in apps/desktop/src/app/window/native_modal_kit/scale.rs,
+//! app's floor: a literal under 11 inside `.text_size(...)`, or a `*TEXT*`/`*FONT*` size constant
+//! under 11. The floor is `UI_TEXT_MIN` in apps/desktop/src/app/window/native_modal_kit/scale.rs,
 //! where the user's decision is written. A glyph used as an ornament (a ◆ between items) or a size
 //! the user asked to be smaller (`UI_TEXT_MARK`) opts out with a `text-floor: <why>` comment on
 //! its line or the line above.
@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use crate::util::{root, Res};
 
-const FLOOR: f32 = 13.0;
+const FLOOR: f32 = 11.0;
 const ROOTS: &[&str] = &["apps/desktop/src", "apps/gpui-web/src"];
 const ALLOW: &str = "text-floor:";
 
@@ -174,7 +174,7 @@ pub fn check() -> Res<i32> {
         return Ok(0);
     }
     eprintln!(
-        "Text under the app's 13px floor (UI_TEXT_MIN, the chat box pills' size; CDXC:DesignSystem 2026-12-12 in native_modal_kit/scale.rs). Raise it to 13 or more (times the area's zoom):"
+        "Text under the app's 11px floor (UI_TEXT_MIN; CDXC:DesignSystem 2026-12-12 in native_modal_kit/scale.rs). Raise it to 11 or more (times the area's zoom):"
     );
     for line in &found {
         eprintln!("  {line}");

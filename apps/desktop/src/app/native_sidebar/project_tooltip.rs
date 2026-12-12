@@ -23,7 +23,7 @@ pub(super) struct TooltipComputer {
     pub(super) hidden: bool,
 }
 
-const LABEL_SIZE: f32 = 13.0;
+const LABEL_SIZE: f32 = 11.0;
 const LINE_HEIGHT: f32 = 15.0;
 /// Between a group's rows, and the extra space between two groups.
 const ROW_GAP: f32 = 3.0;
@@ -87,7 +87,7 @@ pub(super) fn project_tooltip(
                                 .flex_1()
                                 .min_w_0()
                                 .truncate()
-                                .text_size(px(13.0 * scale))
+                                .text_size(px(12.5 * scale))
                                 .line_height(px(17.0 * scale))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(foreground)

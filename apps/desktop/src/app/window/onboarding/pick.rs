@@ -225,7 +225,7 @@ impl GpuiOnboardingWindow {
                                     div()
                                         .min_w_0()
                                         .truncate()
-                                        .text_size(px(13.0))
+                                        .text_size(px(12.0))
                                         .line_height(px(16.0))
                                         .text_color(hsla(p.muted))
                                         .child(tr_text(formerly))

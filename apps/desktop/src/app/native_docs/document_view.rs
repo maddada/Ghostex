@@ -805,7 +805,7 @@ impl GhostexGpuiApp {
                     .flex_1()
                     .min_h_0()
                     .font_family(p.mono_font.clone())
-                    .text_size(px(13.0))
+                    .text_size(px(12.0))
                     .child(
                         // `Editor` brings the theme's code font, size and row height; the text
                         // view keeps the Docs mono font at the input text size and rows.

@@ -29,7 +29,7 @@ impl NativeChatView {
                 .aria_label(typing.clone())
                 .w_full()
                 .min_w_0()
-                .text_size(px(13.0 * s))
+                .text_size(px(12.0 * s))
                 .line_height(px(16.0 * s))
                 .text_color(p.muted)
                 .child(typing)

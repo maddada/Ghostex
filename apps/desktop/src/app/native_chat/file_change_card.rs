@@ -175,7 +175,7 @@ fn counts(added: u64, removed: u64, palette: &Palette, s: f32) -> AnyElement {
         .flex_shrink_0()
         .gap(px(4.0 * s))
         .font_family(MONO)
-        .text_size(px(13.0 * s))
+        .text_size(px(12.0 * s))
         .whitespace_nowrap()
         .child(div().text_color(palette.added).child(format!("+{added}")))
         .child(
@@ -643,13 +643,13 @@ impl NativeChatView {
             )
             .child(filename_el)
             .when(!parent.is_empty(), |this| {
-                this.child(folder_label(parent, p.muted, 13.0 * s))
+                this.child(folder_label(parent, p.muted, 12.5 * s))
             })
             .when(failed, |this| {
                 this.child(
                     div()
                         .flex_shrink_0()
-                        .text_size(px(13.0 * s))
+                        .text_size(px(12.0 * s))
                         .text_color(p.error())
                         .child("Failed"),
                 )
@@ -790,7 +790,7 @@ impl NativeChatView {
                         this.child(div().flex().line_height(px(16.0 * s)).child(folder_label(
                             folder,
                             p.muted,
-                            13.0 * s,
+                            12.0 * s,
                         )))
                     }),
             )
@@ -903,12 +903,12 @@ impl NativeChatView {
                     .font_weight(FontWeight::MEDIUM)
                     .child(text(file, "filename")),
             )
-            .child(folder_label(text(file, "parent"), p.muted, 13.0 * s))
+            .child(folder_label(text(file, "parent"), p.muted, 12.5 * s))
             .when(failed, |this| {
                 this.child(
                     div()
                         .flex_shrink_0()
-                        .text_size(px(13.0 * s))
+                        .text_size(px(12.0 * s))
                         .text_color(p.error())
                         .child("Failed"),
                 )
@@ -1002,7 +1002,7 @@ impl NativeChatView {
                 this.border_t_1().border_color(palette.hairline)
             })
             .font_family(MONO)
-            .text_size(px(13.0 * s))
+            .text_size(px(12.4 * s))
             .line_height(px(20.0 * s));
         if shown.is_empty() {
             well = well.child(div().px(px(14.0 * s)).text_color(p.muted).child(
@@ -1023,7 +1023,7 @@ impl NativeChatView {
                         .px(px(14.0 * s))
                         .py(px(2.0 * s))
                         .when(hunk, |this| this.bg(palette.hunk_row))
-                        .text_size(px(13.0 * s))
+                        .text_size(px(11.5 * s))
                         .text_color(if hunk { palette.hunk } else { p.muted })
                         .child(SharedString::from(body.to_owned())),
                 );

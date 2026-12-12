@@ -444,7 +444,7 @@ impl BeadsView {
                     .flex_wrap()
                     .items_center()
                     .gap(px(6.0))
-                    .text_size(px(13.0))
+                    .text_size(px(12.0))
                     .children(form.labels.iter().map(|label| {
                         let remove = label.clone();
                         label_chip(label, p).child(
@@ -471,7 +471,7 @@ impl BeadsView {
             .when(epic_title.is_some() && full, |this| {
                 this.child(
                     div()
-                        .text_size(px(13.0))
+                        .text_size(px(12.0))
                         .text_color(p.faint)
                         .child("Takes the epic's labels to start with."),
                 )
@@ -488,7 +488,7 @@ impl BeadsView {
                     text_area(&form.description, 96.0, p, window, cx),
                 ))
                 .when(title_empty && can_generate, |this| {
-                    this.child(div().text_size(px(13.0)).text_color(p.faint).child(
+                    this.child(div().text_size(px(12.0)).text_color(p.faint).child(
                         "Leave the title empty and Ghostex writes one from the description.",
                     ))
                 });

@@ -167,7 +167,7 @@ fn no_icon_mark(mark: &NoIconMark, color: Rgba) -> AnyElement {
     match mark {
         NoIconMark::Glyph(asset) => tile.child(modal_icon(asset, 16.0, color)),
         NoIconMark::Text(text) => tile
-            .text_size(px(13.0))
+            .text_size(px(12.0))
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .text_color(hsla(color))
             .child(text.clone()),
@@ -391,7 +391,7 @@ pub(crate) fn command_icon_dropdown<V: 'static>(
         .gap(px(6.0))
         .child(
             div()
-                .text_size(px(13.0))
+                .text_size(px(11.0))
                 .line_height(px(15.7))
                 .text_color(hsla(app_muted))
                 .child(ghostex_i18n::tr("ICON")),

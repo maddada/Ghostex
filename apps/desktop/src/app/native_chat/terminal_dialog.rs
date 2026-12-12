@@ -82,7 +82,7 @@ impl NativeChatView {
             .flex()
             .justify_center()
             .items_center()
-            .text_size(px(13.0 * s))
+            .text_size(px(11.5 * s))
             .font_weight(gpui::FontWeight::BOLD)
             .map(|badge| {
                 if highlighted {
@@ -176,7 +176,7 @@ impl NativeChatView {
                                 line.child(
                                     div()
                                         .flex_shrink_0()
-                                        .text_size(px(13.0 * s))
+                                        .text_size(px(12.0 * s))
                                         .text_color(p.card_muted)
                                         .child(suffix),
                                 )
@@ -207,7 +207,7 @@ impl NativeChatView {
                         .flex_shrink_0()
                         .max_w(px(180.0 * s))
                         .truncate()
-                        .text_size(px(13.0 * s))
+                        .text_size(px(12.0 * s))
                         .line_height(px(19.25 * s))
                         .text_color(p.muted)
                         .child(meta),
@@ -368,7 +368,7 @@ impl NativeChatView {
                     .p(px(12.0 * p.scale))
                     .bg(p.border.opacity(0.3))
                     .font_family(crate::app::native_chat::fonts::CHAT_MONO)
-                    .text_size(px(13.0 * p.scale))
+                    .text_size(px(12.0 * p.scale))
                     .child(super::approval_text::render_spans(
                         body_display,
                         &raw_body,

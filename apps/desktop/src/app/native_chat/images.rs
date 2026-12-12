@@ -1750,7 +1750,7 @@ fn missing_chip(named: &str, p: &ChatAppearance) -> AnyElement {
         .border(px(s))
         .border_color(p.border)
         .bg(p.card_background)
-        .text_size(px(13.0 * s))
+        .text_size(px(12.0 * s))
         .text_color(p.foreground)
         .child(
             div()

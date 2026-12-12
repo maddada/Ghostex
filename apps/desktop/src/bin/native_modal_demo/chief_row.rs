@@ -102,7 +102,7 @@ impl Render for ChiefRowPreview {
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(px(13.0))
+                .text_size(px(12.0))
                 .text_color(colors.muted)
                 .when(selected, |tile| {
                     tile.bg(colors.selected_fill)
@@ -139,7 +139,7 @@ impl Render for ChiefRowPreview {
                             .size(px(16.0))
                             .rounded(px(3.0))
                             .bg(tile)
-                            .text_size(px(13.0))
+                            .text_size(px(11.0))
                             .text_color(letter_ink)
                             .flex()
                             .items_center()
@@ -191,7 +191,7 @@ impl Render for ChiefRowPreview {
                     .px(px(6.0))
                     .flex()
                     .items_center()
-                    .text_size(px(13.0))
+                    .text_size(px(12.0))
                     .text_color(colors.muted)
                     .child(title.to_string()),
             )
@@ -205,7 +205,7 @@ impl Render for ChiefRowPreview {
                 .rounded(px(99.0))
                 .border_1()
                 .border_color(colors.muted.opacity(0.35))
-                .text_size(px(13.0))
+                .text_size(px(11.0))
                 .text_color(colors.muted)
                 .font_weight(gpui::FontWeight::NORMAL)
                 .child(name.to_string())
@@ -257,7 +257,7 @@ impl Render for ChiefRowPreview {
                 .h(px(20.0))
                 .flex()
                 .items_center()
-                .text_size(px(13.0))
+                .text_size(px(12.0))
                 .font_weight(gpui::FontWeight::LIGHT)
                 .text_color(hsla(ink, 0.34))
                 .child(label.to_string())
@@ -300,7 +300,7 @@ impl Render for ChiefRowPreview {
                     None,
                     Some(
                         div()
-                            .text_size(px(13.0))
+                            .text_size(px(12.0))
                             .text_color(colors.muted)
                             .child("Pick an agent")
                             .into_any_element(),

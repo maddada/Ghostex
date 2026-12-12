@@ -31,8 +31,8 @@ const PADDING: f32 = 8.0;
 /// The menu's padding and border around the panel row.
 const MENU_CHROME: f32 = 6.0 * 2.0 + 2.0;
 
-const PARAGRAPH: (f32, f32) = (13.0, 19.2);
-const STRONG: (f32, f32) = (13.0, 19.2);
+const PARAGRAPH: (f32, f32) = (11.0, 17.6);
+const STRONG: (f32, f32) = (12.0, 19.2);
 
 enum Action {
     /// Close the whole menu and run the command.
@@ -590,7 +590,7 @@ fn name_line(
             div()
                 .flex_shrink(1.0)
                 .min_w_0()
-                .text_size(px(13.0 * s))
+                .text_size(px(12.0 * s))
                 .line_height(px(18.0 * s))
                 .font_weight(FontWeight::BOLD)
                 .truncate()
@@ -607,7 +607,7 @@ fn name_line(
                     .rounded(px(4.0 * s))
                     .border_1()
                     .border_color(colors.border)
-                    .text_size(px(13.0 * s))
+                    .text_size(px(11.0 * s))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(colors.muted)
                     .child(active),
@@ -618,7 +618,7 @@ fn name_line(
                 div()
                     .flex_shrink(1.0)
                     .min_w_0()
-                    .text_size(px(13.0 * s))
+                    .text_size(px(11.0 * s))
                     .line_height(px(18.0 * s))
                     .text_color(colors.muted)
                     .truncate()
@@ -677,7 +677,7 @@ fn usage_row(
                             .flex()
                             .justify_between()
                             .gap(px(6.0 * s))
-                            .text_size(px(13.0 * s))
+                            .text_size(px(11.0 * s))
                             .line_height(px(14.0 * s))
                             .child(
                                 div()
@@ -840,7 +840,7 @@ impl ChatOptionMenuPanel {
             .flex()
             .flex_col()
             .p(px(PADDING * s))
-            .text_size(px(13.0 * s))
+            .text_size(px(12.0 * s))
             .text_color(colors.foreground);
         for (index, block) in blocks(panel, self.accounts_customize)
             .into_iter()
@@ -876,7 +876,7 @@ impl ChatOptionMenuPanel {
                     .items_center()
                     .gap(px(6.0 * s))
                     .rounded(px(8.0 * s))
-                    .text_size(px(13.0 * s))
+                    .text_size(px(12.0 * s))
                     .text_color(colors.foreground)
                     .chat_filled(colors.button, !disabled)
                     .when(disabled, |this| this.opacity(0.5))
@@ -1141,7 +1141,7 @@ impl ChatOptionMenuPanel {
             Block::Usage(columns) => usage_row(("account-usage-row", index), columns, colors, s),
             Block::Heading(heading) => div()
                 .h(px(16.0 * s))
-                .text_size(px(13.0 * s))
+                .text_size(px(11.0 * s))
                 .line_height(px(16.0 * s))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(colors.muted)
@@ -1292,7 +1292,7 @@ impl ChatOptionMenuPanel {
                 .into_any_element(),
             Block::Legend { dim } => div()
                 .h(px(16.0 * s))
-                .text_size(px(13.0 * s))
+                .text_size(px(11.0 * s))
                 .line_height(px(16.0 * s))
                 .text_color(colors.muted)
                 .when(dim, |this| this.opacity(0.45))
@@ -1314,7 +1314,7 @@ impl ChatOptionMenuPanel {
                         .items_center()
                         .justify_center()
                         .rounded(px(5.0 * s))
-                        .text_size(px(13.0 * s))
+                        .text_size(px(12.0 * s))
                         .whitespace_nowrap()
                         .text_color(if pressed {
                             colors.segment_pressed_text

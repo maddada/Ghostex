@@ -659,7 +659,7 @@ impl GpuiFindPromptsModalWindow {
                             spread_radius: px(0.0),
                             inset: true,
                         }])
-                        .text_size(px(13.0))
+                        .text_size(px(12.0))
                         .line_height(px(18.0))
                         .text_color(hsla(p.muted))
                         .child(format!("{}/{}", self.matched, self.total)),
@@ -685,7 +685,7 @@ impl GpuiFindPromptsModalWindow {
                 .px(px(8.0))
                 .pt(px(14.0))
                 .pb(px(6.0))
-                .text_size(px(13.0))
+                .text_size(px(12.0))
                 .line_height(px(16.8))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(hsla(p.muted))
@@ -807,7 +807,7 @@ impl GpuiFindPromptsModalWindow {
                                         .border_1()
                                         .border_color(hsla(p.border))
                                         .bg(hsla(p.foreground_at(0.06)))
-                                        .text_size(px(13.0))
+                                        .text_size(px(11.0))
                                         .line_height(px(15.0))
                                         .text_color(hsla(p.muted))
                                         .child(badge_label),
@@ -981,7 +981,7 @@ impl GpuiFindPromptsModalWindow {
             .pb(px(6.0))
             .gap(px(8.0))
             .items_center()
-            .text_size(px(13.0))
+            .text_size(px(12.0))
             .line_height(px(16.8))
             .text_color(hsla(p.muted))
             .child(if loading_without_row {
@@ -1075,7 +1075,7 @@ impl GpuiFindPromptsModalWindow {
             .px(px(14.0))
             .pt(px(6.0))
             .pb(px(10.0))
-            .text_size(px(13.0))
+            .text_size(px(12.0))
             .line_height(px(16.8))
             .text_color(hsla(p.muted))
             .child(
@@ -1141,7 +1141,7 @@ impl GpuiFindPromptsModalWindow {
             .py(px(8.0))
             .child(
                 div()
-                    .text_size(px(13.0))
+                    .text_size(px(12.0))
                     .line_height(px(16.8))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(hsla(p.muted))
@@ -1158,7 +1158,7 @@ impl GpuiFindPromptsModalWindow {
             )
             .child(
                 div()
-                    .text_size(px(13.0))
+                    .text_size(px(12.0))
                     .line_height(px(16.8))
                     .text_color(hsla(p.muted))
                     .child(ghostex_i18n::tr(
@@ -1210,7 +1210,7 @@ impl GpuiFindPromptsModalWindow {
                 .bg(hsla(background))
                 .px(px(14.0))
                 .py(px(8.0))
-                .text_size(px(13.0))
+                .text_size(px(12.0))
                 .line_height(px(16.8))
                 .text_color(hsla(color))
                 .child(content)

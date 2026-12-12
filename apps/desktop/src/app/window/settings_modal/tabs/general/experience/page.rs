@@ -383,7 +383,7 @@ fn chip(p: &SettingsPalette, text: impl Into<SharedString>, on: bool) -> AnyElem
         .flex()
         .items_center()
         .rounded(px(6.0))
-        .text_size(px(13.0))
+        .text_size(px(11.5))
         .whitespace_nowrap()
         .when(on, |this| {
             this.bg(hsla(p.foreground_alpha(0.08)))

@@ -79,7 +79,7 @@ impl NativeChatView {
             .items_center()
             .min_w_0()
             .gap(px(6.0 * s))
-            .text_size(px(13.0 * s))
+            .text_size(px(12.0 * s))
             .line_height(px(18.0 * s))
             .child(
                 div()
@@ -133,7 +133,7 @@ impl NativeChatView {
                 .flex()
                 .items_center()
                 .gap(px(3.0 * s))
-                .text_size(px(13.0 * s))
+                .text_size(px(12.0 * s))
                 .line_height(px(18.0 * s))
                 .text_color(p.muted)
                 .hover(|style| style.text_color(p.foreground))
@@ -221,7 +221,7 @@ impl NativeChatView {
                 .min_w_0()
                 .gap(px(6.0 * s))
                 .pt(px(4.0 * s))
-                .text_size(px(13.0 * s))
+                .text_size(px(12.0 * s))
                 .line_height(px(18.0 * s))
                 .text_color(p.muted)
                 .child(
@@ -259,7 +259,7 @@ impl NativeChatView {
             .mb(px(6.0 * s))
             .pl(px(4.0 * s))
             .pr(px(2.0 * s))
-            .text_size(px(13.0 * s))
+            .text_size(px(12.0 * s))
             .line_height(px(18.0 * s))
             .child(
                 gpui::svg()

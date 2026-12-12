@@ -51,7 +51,7 @@ impl GhostexGpuiApp {
                     .rounded(px(6.0 * scale))
                     .border_1()
                     .border_color(appearance.foreground.opacity(0.12))
-                    .text_size(px(13.0 * scale))
+                    .text_size(px(12.0 * scale))
                     .when(primary, |button| button.bg(appearance.selected))
                     .hover(|button| button.bg(appearance.hover))
                     .when(!allowed, |button| button.opacity(0.5))

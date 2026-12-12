@@ -150,7 +150,7 @@ impl NativeAutomateView {
                                     this.child(
                                         div()
                                             .flex_shrink_0()
-                                            .text_size(px(13.0))
+                                            .text_size(px(12.0))
                                             .text_color(p.muted)
                                             .child("Paused"),
                                     )
@@ -166,7 +166,7 @@ impl NativeAutomateView {
                                             .py(px(1.0))
                                             .rounded(px(ROW_RADIUS))
                                             .bg(unread_bg)
-                                            .text_size(px(13.0))
+                                            .text_size(px(12.0))
                                             .text_color(p.accent)
                                             .cursor_pointer()
                                             .hover(move |this| this.bg(unread_hover))
@@ -185,7 +185,7 @@ impl NativeAutomateView {
                         .child(
                             truncated(subtitle.join(" \u{b7} "))
                                 .mt(px(2.0))
-                                .text_size(px(13.0))
+                                .text_size(px(12.0))
                                 .text_color(p.muted),
                         ),
                 )
@@ -310,7 +310,7 @@ impl NativeAutomateView {
                                 .child(
                                     div()
                                         .flex_shrink_0()
-                                        .text_size(px(13.0))
+                                        .text_size(px(12.0))
                                         .text_color(p.run_status_color(&run.status))
                                         .child(run_status_label(&run.status)),
                                 ),
@@ -318,14 +318,14 @@ impl NativeAutomateView {
                         .child(
                             truncated(run.summary().to_string())
                                 .mt(px(2.0))
-                                .text_size(px(13.0))
+                                .text_size(px(12.0))
                                 .text_color(p.muted),
                         ),
                 )
                 .child(
                     div()
                         .flex_shrink_0()
-                        .text_size(px(13.0))
+                        .text_size(px(12.0))
                         .text_color(p.muted)
                         .child(format_short_date(Some(
                             run.completed_at.as_deref().unwrap_or(&run.created_at),

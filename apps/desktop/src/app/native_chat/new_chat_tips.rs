@@ -254,7 +254,7 @@ impl NativeChatView {
             .child(
                 div()
                     .min_w_0()
-                    .text_size(px(13.0 * s))
+                    .text_size(px(12.5 * s))
                     .line_height(px(17.5 * s))
                     .text_color(p.muted)
                     .line_clamp(2)
@@ -319,7 +319,7 @@ impl NativeChatView {
                         .flex_1()
                         .min_w_0()
                         .pl(px(2.0 * s))
-                        .text_size(px(13.0 * s))
+                        .text_size(px(11.5 * s))
                         .text_color(p.muted.opacity(0.8))
                         .child(format!("{} of {}", at + 1, total)),
                 )
@@ -492,7 +492,7 @@ fn tip_text_button(
         .chat_cursor_pointer()
         .hover(|style| style.bg(p.foreground.opacity(if emphasis { 0.13 } else { 0.08 })))
         .active(|style| style.bg(p.foreground.opacity(0.16)))
-        .text_size(px(13.0 * s))
+        .text_size(px(12.0 * s))
         .font_weight(FontWeight::MEDIUM)
         .text_color(p.foreground.opacity(if emphasis { 0.92 } else { 0.72 }))
         .when_some(icon, |button, icon| {

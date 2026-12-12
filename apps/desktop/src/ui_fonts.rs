@@ -10,7 +10,7 @@ pub(crate) const UI_FONT: &str = "Inter";
 /// text and line numbers with `files_text_size()` and `files_line_number_size()`, which apply the
 /// Files zoom.
 pub(crate) const FILES_TEXT_SIZE: f32 = 14.0;
-pub(crate) const FILES_LINE_NUMBER_SIZE: f32 = 13.0;
+pub(crate) const FILES_LINE_NUMBER_SIZE: f32 = 12.0;
 /// `.manage-file-name`: 15.55px at weight 300.
 pub(crate) const FILES_NAME_SIZE: f32 = 15.55;
 

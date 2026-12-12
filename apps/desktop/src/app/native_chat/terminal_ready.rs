@@ -108,7 +108,7 @@ impl NativeChatView {
             .rounded_full()
             .border_1()
             .border_color(p.border)
-            .text_size(px(13.0 * p.scale))
+            .text_size(px(12.0 * p.scale))
             .text_color(tint)
             .hover(|style| style.bg(p.border))
             .child(

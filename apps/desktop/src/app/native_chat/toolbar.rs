@@ -253,7 +253,7 @@ impl NativeChatView {
                 .border(px(s))
                 .border_color(p.foreground.opacity(0.14))
                 .bg(p.foreground.opacity(0.03))
-                .text_size(px(13.0 * s))
+                .text_size(px(12.0 * s))
                 .line_height(px(16.0 * s))
                 .font_weight(FontWeight::MEDIUM)
                 .whitespace_nowrap()
@@ -298,7 +298,7 @@ impl NativeChatView {
                 .child(
                     div()
                         .min_w_0()
-                        .text_size(px(13.0 * p.scale))
+                        .text_size(px(12.0 * p.scale))
                         .text_color(p.muted)
                         .truncate()
                         .children(self.collab_guest_note()),

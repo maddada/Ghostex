@@ -73,7 +73,7 @@ impl AccountUsagePanel {
             .on_click(|_, _, cx| cx.stop_propagation())
             .child(
                 div()
-                    .text_size(px(13.0))
+                    .text_size(px(11.0))
                     .line_height(px(14.5))
                     .text_color(p.dim)
                     .child(tracked("AVAILABLE RESETS", 0.6))
@@ -152,7 +152,7 @@ impl AccountUsagePanel {
                             .border_color(chrome_ink().opacity(0.16))
                             .bg(chrome_ink().opacity(0.12))
                             .text_color(p.ink)
-                            .text_size(px(13.0))
+                            .text_size(px(12.0))
                             .font_weight(usage_font_weight(650.0))
                             .cursor_pointer()
                             .focus_visible(|this| this.shadow(focus_ring()))
@@ -217,7 +217,7 @@ fn reset_row(p: Palette, index: usize, credit: &Value) -> gpui::Div {
                 .rounded_full()
                 .bg(chrome_ink().opacity(0.10))
                 .text_color(p.ink)
-                .text_size(px(13.0))
+                .text_size(px(11.0))
                 .font_weight(usage_font_weight(650.0))
                 .child((index + 1).to_string()),
         )

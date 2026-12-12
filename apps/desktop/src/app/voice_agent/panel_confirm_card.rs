@@ -48,7 +48,7 @@ pub(crate) fn confirm_card(
     );
     let detail = |text: &str| {
         div()
-            .text_size(px(13.0))
+            .text_size(px(11.0))
             .text_color(colors.muted)
             .truncate()
             .child(text.to_string())
@@ -70,7 +70,7 @@ pub(crate) fn confirm_card(
         .border_color(colors.border)
         .child(
             div()
-                .text_size(px(13.0))
+                .text_size(px(12.5))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(colors.text)
                 .child(card.title.clone()),
@@ -99,7 +99,7 @@ pub(crate) fn confirm_card(
                             .min_w_0()
                             .child(
                                 div()
-                                    .text_size(px(13.0))
+                                    .text_size(px(12.0))
                                     .text_color(colors.text)
                                     .truncate()
                                     .child(choice.title.clone()),
@@ -114,7 +114,7 @@ pub(crate) fn confirm_card(
         })
         .child(
             div()
-                .text_size(px(13.0))
+                .text_size(px(11.0))
                 .italic()
                 .text_color(colors.muted)
                 .child(hint),
@@ -162,7 +162,7 @@ fn card_button(
         .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
         .bg(fill)
         .text_color(foreground)
-        .text_size(px(13.0))
+        .text_size(px(12.5))
         .cursor_default()
         .hover(move |this| this.bg(hover))
         .on_mouse_down(MouseButton::Left, |_: &MouseDownEvent, window, cx| {

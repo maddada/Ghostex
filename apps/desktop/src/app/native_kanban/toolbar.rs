@@ -130,7 +130,7 @@ impl GhostexGpuiApp {
                             .rounded_full()
                             .bg(accent.opacity(0.22))
                             .text_color(accent)
-                            .text_size(px(13.0))
+                            .text_size(px(11.0))
                             .child(filter_count.to_string()),
                     )
                 })
@@ -188,7 +188,7 @@ impl GhostexGpuiApp {
                     div()
                         .min_w_0()
                         .truncate()
-                        .text_size(px(13.0))
+                        .text_size(px(12.0))
                         .text_color(p.muted)
                         .child(status),
                 )

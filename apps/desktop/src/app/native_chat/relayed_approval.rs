@@ -118,7 +118,7 @@ impl NativeChatView {
             body.push(
                 div()
                     .font_family(crate::app::native_chat::fonts::CHAT_MONO)
-                    .text_size(px(13.0 * s))
+                    .text_size(px(12.0 * s))
                     .line_height(px(17.0 * s))
                     .text_color(p.card_muted)
                     .child(super::approval_text::render_inline(
@@ -169,7 +169,7 @@ impl NativeChatView {
             // card shortened: the end shown above is not the command's end.
             let cut = text(card, "codeCut");
             if !cut.is_empty() {
-                column = column.child(div().text_size(px(13.0 * s)).text_color(p.muted).child(cut));
+                column = column.child(div().text_size(px(12.0 * s)).text_color(p.muted).child(cut));
             }
             body.push(column.into_any_element());
         }
@@ -177,7 +177,7 @@ impl NativeChatView {
         if !reason.is_empty() {
             body.push(
                 div()
-                    .text_size(px(13.0 * s))
+                    .text_size(px(12.5 * s))
                     .text_color(gpui::rgb(0xf5a524))
                     .child(super::approval_text::render_inline(
                         &card["reasonDisplay"],
@@ -197,7 +197,7 @@ impl NativeChatView {
         if !error.is_empty() {
             body.push(
                 div()
-                    .text_size(px(13.0 * s))
+                    .text_size(px(12.5 * s))
                     .text_color(gpui::rgb(0xef9999))
                     .child(error)
                     .into_any_element(),
@@ -243,7 +243,7 @@ impl NativeChatView {
                     "relay-open:{place}:{key}"
                 )))
                 .role(gpui::Role::Link)
-                .text_size(px(13.0 * s))
+                .text_size(px(12.0 * s))
                 .text_color(p.muted)
                 .chat_cursor_pointer()
                 .hover(|style| style.text_color(p.foreground))
@@ -359,7 +359,7 @@ impl NativeChatView {
                     .when(!hint.is_empty(), |words| {
                         words.child(
                             div()
-                                .text_size(px(13.0 * s))
+                                .text_size(px(12.0 * s))
                                 .line_height(px(16.0 * s))
                                 .text_color(p.card_muted)
                                 .child(hint),

@@ -252,7 +252,7 @@ impl BeadsView {
                                     .rounded(px(6.0))
                                     .bg(p.control)
                                     .font_family(crate::app::native_chat::fonts::CHAT_MONO)
-                                    .text_size(px(13.0))
+                                    .text_size(px(11.0))
                                     .text_color(p.muted)
                                     .child(details),
                             )
@@ -453,7 +453,7 @@ impl BeadsView {
                         .rounded(px(6.0))
                         .bg(p.control)
                         .font_family(crate::app::native_chat::fonts::CHAT_MONO)
-                        .text_size(px(13.0))
+                        .text_size(px(11.0))
                         .text_color(p.muted)
                         .child(raw),
                 )
@@ -484,7 +484,7 @@ fn quiet_line(text: &'static str, p: &KanbanPalette) -> AnyElement {
         .flex_none()
         .items_center()
         .gap(px(6.0))
-        .text_size(px(13.0))
+        .text_size(px(12.0))
         .text_color(p.muted)
         .child(titlebar_svg_icon("titlebar/loader2.svg", 12.0, p.muted))
         .child(text)

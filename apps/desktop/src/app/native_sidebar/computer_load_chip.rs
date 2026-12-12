@@ -44,7 +44,7 @@ impl GhostexGpuiApp {
             .rounded(px(SIDEBAR_TOP_ROW_BUTTON_RADIUS * scale))
             .bg(appearance.hover)
             .cursor_default()
-            .text_size(px(13.0 * scale))
+            .text_size(px(12.0 * scale))
             .text_color(appearance.chrome_icon)
             .child(titlebar_svg_icon(
                 "titlebar/alert-triangle.svg",

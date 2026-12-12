@@ -14,7 +14,7 @@ use gpui::{Hsla, Rgba, rgb};
 
 pub(crate) const QUICK_ACCESS_ITEM_FONT_SIZE: f32 = 13.0;
 pub(crate) const QUICK_ACCESS_ROW_FONT_SIZE: f32 = 14.5;
-pub(crate) const QUICK_ACCESS_META_FONT_SIZE: f32 = 13.0;
+pub(crate) const QUICK_ACCESS_META_FONT_SIZE: f32 = 12.5;
 pub(crate) const QUICK_ACCESS_ROW_HEIGHT: f32 = 40.0;
 pub(crate) const QUICK_ACCESS_ROW_RADIUS: f32 =
     crate::app::window::native_modal_kit::UI_RADIUS_SMALL;

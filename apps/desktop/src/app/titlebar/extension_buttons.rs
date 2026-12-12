@@ -274,7 +274,7 @@ impl GhostexGpuiApp {
                     this.child(
                         h_flex().gap(px(4.0)).child(icon(14.0)).child(
                             v_flex()
-                                .text_size(px(13.0))
+                                .text_size(px(11.0))
                                 .line_height(px(10.5))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(chrome_color(0xb9b9b9, 0x404040))

@@ -529,7 +529,7 @@ impl GpuiImportChatsWindow {
                             )
                             .child(
                                 div()
-                                    .text_size(px(13.0))
+                                    .text_size(px(12.0))
                                     .line_height(px(17.14))
                                     .text_color(hsla(p.muted))
                                     .child(tr_text(source_counts(source))),
@@ -644,7 +644,7 @@ impl GpuiImportChatsWindow {
         let count_label = |text: String| {
             div()
                 .flex_shrink_0()
-                .text_size(px(13.0))
+                .text_size(px(12.0))
                 .text_color(hsla(p.muted))
                 .child(text)
         };
@@ -738,7 +738,7 @@ impl GpuiImportChatsWindow {
                             )
                             .child(
                                 div()
-                                    .text_size(px(13.0))
+                                    .text_size(px(11.0))
                                     .line_height(px(15.0))
                                     .text_color(hsla(p.muted))
                                     .whitespace_nowrap()

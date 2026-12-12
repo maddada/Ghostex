@@ -339,7 +339,7 @@ impl GpuiAgentHooksRequiredModalWindow {
                     )
                     .child(
                         div()
-                            .text_size(px(13.0))
+                            .text_size(px(12.0))
                             .line_height(px(17.4))
                             .text_color(hsla(p.muted))
                             .child(text),
@@ -373,7 +373,7 @@ impl GpuiAgentHooksRequiredModalWindow {
             .gap(px(6.0))
             .mt(px(-6.0))
             .mb(px(-6.0))
-            .text_size(px(13.0))
+            .text_size(px(12.0))
             .line_height(px(17.4))
             .text_color(hsla(p.muted))
             .child(

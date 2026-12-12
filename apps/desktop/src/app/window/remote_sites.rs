@@ -376,7 +376,7 @@ impl RemoteSitesPanel {
             rows = rows.child(
                 resource_row_frame().child(
                     resource_row_content()
-                        .text_size(px(13.0))
+                        .text_size(px(12.0))
                         .text_color(chrome_color(0xd5ae6b, 0x8a5c16))
                         .child(error.clone()),
                 ),
@@ -421,7 +421,7 @@ impl RemoteSitesPanel {
             rows = rows.child(
                 resource_row_frame().child(
                     resource_row_content()
-                        .text_size(px(13.0))
+                        .text_size(px(12.0))
                         .text_color(chrome_ink().opacity(0.58))
                         .child("Checking this computer's local sites…"),
                 ),
@@ -686,7 +686,7 @@ impl RemoteSitesPanel {
                         .child(evidence)
                         .tooltip(move |window, cx| Tooltip::new(detail.clone()).build(window, cx)))))
             .when(self.expanded.contains(&key), |row| row.child(div().pb(px(8.0)).pr(px(8.0)).pl(px(64.0))
-                .text_size(px(13.0)).text_color(chrome_ink().opacity(0.58))
+                .text_size(px(12.0)).text_color(chrome_ink().opacity(0.58))
                 .child(format!("{}. This TCP port is listening, but the HTTP/HTTPS check did not return a web response. It may be a non-web service or still starting.", site.detail))))
             .into_any_element()
     }
@@ -752,7 +752,7 @@ fn site_button(id: String, label: &'static str) -> gpui::Stateful<gpui::Div> {
         .border_color(chrome_ink().opacity(0.13))
         .bg(chrome_ink().opacity(0.08))
         .px(px(8.0))
-        .text_size(px(13.0))
+        .text_size(px(11.0))
         .text_color(chrome_ink().opacity(0.86))
         .cursor_pointer()
         .hover(|this| this.bg(chrome_ink().opacity(0.14)))
@@ -830,7 +830,7 @@ impl Render for RemoteSitesPanel {
                     .child(site_icon(TITLEBAR_ICON_DEVICE_DESKTOP, 13.0).text_color(chrome_ink().opacity(0.62)))
                     .child(format!("{connected} remote"))))
             .when(self.info_open, |panel| panel.child(div().flex_shrink_0().p(px(10.0)).border_b_1()
-                .border_color(chrome_ink().opacity(0.14)).bg(chrome_color(0x3a3a3a, 0xf0f0f0)).text_size(px(13.0)).line_height(px(16.2)).text_color(chrome_ink().opacity(0.62))
+                .border_color(chrome_ink().opacity(0.14)).bg(chrome_color(0x3a3a3a, 0xf0f0f0)).text_size(px(12.0)).line_height(px(16.2)).text_color(chrome_ink().opacity(0.62))
                 .child(ghostex_i18n::tr("Dev servers on this computer appear first and update automatically. Remote computers follow below. Open browses through the computer running that server; Copy URL copies its localhost address. Recheck all refreshes discovery and web checks."))))
             .child(div().relative().w_full().min_h_0().flex_1()
                 .child(v_flex().id("remote-sites-scroll").size_full().overflow_y_scroll().track_scroll(&self.scroll)
@@ -838,7 +838,7 @@ impl Render for RemoteSitesPanel {
                     .children(self.groups.iter().map(|group| self.render_group(group, cx))))
                 .child(Scrollbar::vertical(&self.scroll).thickness(px(TITLEBAR_DROPDOWN_SCROLLBAR_WIDTH))))
             .child(h_flex().flex_shrink_0().px(px(12.0)).py(px(7.0)).gap(px(8.0)).items_center()
-                .border_t_1().border_color(chrome_ink().opacity(0.12)).text_size(px(13.0)).text_color(chrome_ink().opacity(0.52))
+                .border_t_1().border_color(chrome_ink().opacity(0.12)).text_size(px(11.0)).text_color(chrome_ink().opacity(0.52))
                 .child(div().flex_1().min_w_0().truncate().child(ghostex_i18n::tr("Local first · Remote sites use their computer")))
                 .child(format!("{total} locations · {freshness}"))))
     }

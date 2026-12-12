@@ -253,7 +253,7 @@ impl ChatOptionMenuPanel {
             .flex_shrink_0()
             .max_w_full()
             .truncate()
-            .text_size(px(13.0 * scale))
+            .text_size(px(12.5 * scale))
             .font_weight(gpui::FontWeight::MEDIUM)
             .child(label.clone());
         // Favorites mix agents, so each row leads with its agent's logo on the model's one line.
@@ -366,7 +366,7 @@ impl ChatOptionMenuPanel {
                         .rounded(px(5.0 * scale))
                         .bg(palette.ink(0.05))
                         .font_family(crate::app::native_chat::fonts::CHAT_MONO)
-                        .text_size(px(13.0 * scale))
+                        .text_size(px(11.0 * scale))
                         .text_color(palette.muted)
                         .child(if crate::app::native_chat::keyboard::chat_mac_keys() {
                             format!("⌥{slot}")
@@ -524,7 +524,7 @@ impl ChatOptionMenuPanel {
                         .justify_center()
                         .gap(px(6.0 * scale))
                         .rounded(px(ITEM_RADIUS * scale))
-                        .text_size(px(13.0 * scale))
+                        .text_size(px(12.0 * scale))
                         .opacity(if disabled { 0.42 } else { 1.0 })
                         .when(lit, |button| button.bg(palette.ink(0.11)))
                         .when(shaking, |button| button.relative().left(px(shake * scale)))
@@ -678,7 +678,7 @@ impl ChatOptionMenuPanel {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_size(px(13.0 * scale))
+                    .text_size(px(12.5 * scale))
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .child(label),
             )
@@ -740,7 +740,7 @@ impl ChatOptionMenuPanel {
             .flex()
             .items_center()
             .gap(px(6.0 * scale))
-            .text_size(px(13.0 * scale))
+            .text_size(px(12.0 * scale))
             .text_color(palette.muted)
             .when(lit, |row| row.bg(hover))
             .hover(move |style| style.bg(hover))
@@ -894,7 +894,7 @@ impl ChatOptionMenuPanel {
             div()
                 .px(px(8.0 * scale))
                 .py(px(24.0 * scale))
-                .text_size(px(13.0 * scale))
+                .text_size(px(12.0 * scale))
                 .text_color(palette.muted)
                 .text_center()
                 .child(view["emptyText"].as_str().unwrap_or_default().to_owned())
@@ -1032,14 +1032,14 @@ impl ChatOptionMenuPanel {
                         .border_b_1()
                         .border_color(palette.ink(0.08))
                         .overflow_hidden()
-                        .text_size(px(13.0 * scale))
+                        .text_size(px(11.0 * scale))
                         .text_color(palette.muted)
                         .child("Not applied")
                         .child(
                             div()
                                 .id("model-menu-error-reason")
                                 .mt(px(2.0 * scale))
-                                .text_size(px(13.0 * scale))
+                                .text_size(px(12.0 * scale))
                                 .line_height(px(16.0 * scale))
                                 // GPUI only clamps when the row also asks for an ellipsis.
                                 .line_clamp(2)
@@ -1129,7 +1129,7 @@ fn render_degraded_note(
         .flex()
         .items_center()
         .gap(px(6.0 * scale))
-        .text_size(px(13.0 * scale))
+        .text_size(px(11.0 * scale))
         .text_color(palette.muted)
         .child(
             svg()
@@ -1182,7 +1182,7 @@ fn render_key_hints(
         .justify_center()
         .gap_x(px(12.0 * scale))
         .gap_y(px(2.0 * scale))
-        .text_size(px(13.0 * scale))
+        .text_size(px(11.0 * scale))
         .text_color(palette.muted)
         .children(
             hints

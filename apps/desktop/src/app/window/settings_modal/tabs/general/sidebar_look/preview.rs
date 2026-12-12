@@ -840,7 +840,7 @@ fn project_header(
             .flex()
             .items_center()
             .justify_center()
-            .text_size(z(13.0))
+            .text_size(z(11.0))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(hsla(rgb(0xffffff)))
             .child(letter),

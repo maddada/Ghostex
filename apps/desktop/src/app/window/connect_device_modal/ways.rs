@@ -164,7 +164,7 @@ impl GpuiConnectDeviceWindow {
                             )
                             .child(
                                 div()
-                                    .text_size(px(13.0))
+                                    .text_size(px(11.5))
                                     .line_height(px(16.0))
                                     .text_color(hsla(p.muted))
                                     .child(way.hint()),
@@ -213,7 +213,7 @@ impl GpuiConnectDeviceWindow {
                 h_flex()
                     .gap(px(5.0))
                     .items_center()
-                    .text_size(px(13.0))
+                    .text_size(px(12.0))
                     .line_height(px(17.0))
                     .text_color(hsla(p.muted))
                     .child(modal_icon(ICON_ENLARGE, 12.0, p.muted))
@@ -431,7 +431,7 @@ impl GpuiConnectDeviceWindow {
             .child(
                 div()
                     .pt(px(4.0))
-                    .text_size(px(13.0))
+                    .text_size(px(12.0))
                     .line_height(px(17.0))
                     .text_color(hsla(p.muted))
                     .child(ghostex_i18n::tr(

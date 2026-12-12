@@ -281,7 +281,7 @@ impl GhostexGpuiApp {
                 .border_color(border)
                 .cursor_pointer()
                 .hover(move |button| button.bg(hover))
-                .text_size(px(13.0))
+                .text_size(px(12.0))
                 .text_color(fg)
                 .when_some(icon, |button, icon| {
                     button.child(titlebar_svg_icon(icon, 13.0, fg))
@@ -335,7 +335,7 @@ impl GhostexGpuiApp {
                     )
                     .child(
                         div()
-                            .text_size(px(13.0))
+                            .text_size(px(12.0))
                             .line_height(px(17.0))
                             .text_color(muted)
                             .child(ANALYTICS_TOGGLE_SUBTITLE),
@@ -362,7 +362,7 @@ impl GhostexGpuiApp {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .text_size(px(13.0))
+                    .text_size(px(12.0))
                     .line_height(px(17.0))
                     .text_color(fg)
                     .child(WEB_SCOPE_NOTE),
@@ -382,7 +382,7 @@ impl GhostexGpuiApp {
                 .child(div().size(px(5.0)).rounded_full().flex_shrink_0().bg(muted))
                 .child(
                     div()
-                        .text_size(px(13.0))
+                        .text_size(px(12.0))
                         .line_height(px(16.0))
                         .text_color(fg)
                         .whitespace_nowrap()
@@ -399,7 +399,7 @@ impl GhostexGpuiApp {
             .bg(code_bg)
             .child(
                 div()
-                    .text_size(px(13.0))
+                    .text_size(px(11.0))
                     .line_height(px(14.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(muted)
@@ -418,7 +418,7 @@ impl GhostexGpuiApp {
             .border_color(border)
             .bg(code_bg)
             .font_family(MONO_FONT)
-            .text_size(px(13.0))
+            .text_size(px(11.5))
             .line_height(px(17.0))
             .text_color(fg)
             .child(SharedString::from(json_text));
@@ -454,7 +454,7 @@ impl GhostexGpuiApp {
                                         .border_1()
                                         .border_color(border)
                                         .font_family(MONO_FONT)
-                                        .text_size(px(13.0))
+                                        .text_size(px(11.0))
                                         .text_color(muted)
                                         .child(SharedString::from(mode_label)),
                                 )
@@ -462,7 +462,7 @@ impl GhostexGpuiApp {
                     )
                     .child(
                         div()
-                            .text_size(px(13.0))
+                            .text_size(px(12.0))
                             .line_height(px(17.0))
                             .text_color(muted)
                             .child(mode_description(mode.as_deref())),
@@ -483,7 +483,7 @@ impl GhostexGpuiApp {
                     .child(
                         div()
                             .font_family(MONO_FONT)
-                            .text_size(px(13.0))
+                            .text_size(px(11.0))
                             .text_color(muted)
                             .child("POST /api/telemetryPreview"),
                     )
@@ -495,7 +495,7 @@ impl GhostexGpuiApp {
                             .gap(px(4.0))
                             .items_center()
                             .cursor_pointer()
-                            .text_size(px(13.0))
+                            .text_size(px(12.0))
                             .text_color(fg)
                             .hover(|link| link.underline())
                             .child(titlebar_svg_icon(

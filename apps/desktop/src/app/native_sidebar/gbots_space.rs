@@ -463,7 +463,7 @@ impl GhostexGpuiApp {
                 div()
                     .min_w_0()
                     .truncate()
-                    .text_size(px(13.0 * scale))
+                    .text_size(px(12.5 * scale))
                     .text_color(appearance.muted)
                     .child(preview),
             );
@@ -471,7 +471,7 @@ impl GhostexGpuiApp {
             .flex_shrink_0()
             .items_end()
             .gap(px(4.0 * scale))
-            .text_size(px(13.0 * scale))
+            .text_size(px(11.0 * scale))
             .text_color(appearance.muted)
             .child(div().child(time))
             .child(
@@ -505,7 +505,7 @@ impl GhostexGpuiApp {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .text_size(px(13.0 * scale))
+                                .text_size(px(11.0 * scale))
                                 .text_color(gpui::white())
                                 .child(unread.to_string()),
                         )
@@ -628,7 +628,7 @@ fn space_label(label: &'static str, count: usize, appearance: &SidebarAppearance
         .h(px(26.0 * scale))
         .mt(px(4.0 * scale))
         .px(px(8.0 * scale))
-        .text_size(px(13.0 * scale))
+        .text_size(px(12.0 * scale))
         .text_color(appearance.muted)
         .child(div().flex_1().child(ghostex_i18n::tr(label)))
         .child(count.to_string())

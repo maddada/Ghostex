@@ -376,7 +376,7 @@ impl GhostexGpuiApp {
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .text_ellipsis()
-                        .text_size(px(13.0))
+                        .text_size(px(12.5))
                         .text_color(chrome_ink().opacity(0.88))
                         .child(message),
                 )

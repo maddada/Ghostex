@@ -720,7 +720,7 @@ impl GhostexGpuiApp {
             .h(px(26.0))
             .pl(px(14.0))
             .pr(px(7.0))
-            .text_size(px(13.0))
+            .text_size(px(11.0))
             .line_height(px(14.0))
             .font_weight(FontWeight::MEDIUM)
             .text_color(p.subtle)
@@ -900,7 +900,7 @@ impl GhostexGpuiApp {
                         .flex_none()
                         .px(px(12.0))
                         .py(px(8.0))
-                        .text_size(px(13.0))
+                        .text_size(px(11.0))
                         .text_color(p.subtle)
                         .child(status),
                 )
@@ -948,7 +948,7 @@ impl GhostexGpuiApp {
                         .px(px(12.0))
                         .pt(px(4.0))
                         .pb(px(6.0))
-                        .text_size(px(13.0))
+                        .text_size(px(11.0))
                         .text_color(p.subtle)
                         .child("In")
                         .child(
@@ -1145,7 +1145,7 @@ impl GhostexGpuiApp {
                         this.child(
                             div()
                                 .flex_none()
-                                .text_size(px(13.0))
+                                .text_size(px(11.5))
                                 .text_color(p.subtle)
                                 .child(count.to_string()),
                         )
@@ -1155,7 +1155,7 @@ impl GhostexGpuiApp {
                             div()
                                 .id(("native-docs-tree-badge", index))
                                 .flex_none()
-                                .text_size(px(13.0))
+                                .text_size(px(12.0))
                                 .text_color(p.muted)
                                 .child(badge)
                                 .tooltip(move |window, cx| {
@@ -1185,7 +1185,7 @@ impl GhostexGpuiApp {
                                 .bg(p.glass_wash(2.0, p.raised))
                                 .border_1()
                                 .border_color(p.border_strong)
-                                .text_size(px(13.0))
+                                .text_size(px(11.0))
                                 .text_color(p.muted)
                                 .child(note_count.to_string()),
                         )

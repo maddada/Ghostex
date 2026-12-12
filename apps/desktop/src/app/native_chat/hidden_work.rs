@@ -251,7 +251,7 @@ impl NativeChatView {
             .ml(px(-6.0 * s))
             .rounded(px(4.0 * s))
             .whitespace_nowrap()
-            .text_size(px(13.0 * s))
+            .text_size(px(12.0 * s))
             .text_color(tone)
             .when(expanded, |button| {
                 button.bg(p.foreground.opacity(0.05)).text_color(p.muted)

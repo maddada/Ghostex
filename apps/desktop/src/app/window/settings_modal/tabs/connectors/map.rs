@@ -95,7 +95,7 @@ impl ConnectorsTab {
                 .rounded_full()
                 .bg(hsla(modal_rgba(color, 0.16)))
                 .text_color(hsla(modal_rgba(color, 1.0)))
-                .text_size(px(13.0))
+                .text_size(px(12.0))
                 .child(label),
             None => div()
                 .text_color(hsla(p.muted))
@@ -113,7 +113,7 @@ impl ConnectorsTab {
             .when(left_out, |this| {
                 this.child(
                     div()
-                        .text_size(px(13.0))
+                        .text_size(px(11.0))
                         .text_color(hsla(p.muted))
                         .child("hub's left out"),
                 )
@@ -135,7 +135,7 @@ impl ConnectorsTab {
                 div()
                     .flex_1()
                     .min_w(px(140.0))
-                    .text_size(px(13.0))
+                    .text_size(px(12.0))
                     .text_color(hsla(p.muted))
                     .child("Service"),
             )
@@ -152,7 +152,7 @@ impl ConnectorsTab {
                         div()
                             .w_full()
                             .text_center()
-                            .text_size(px(13.0))
+                            .text_size(px(12.0))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(hsla(p.foreground))
                             .truncate()
@@ -162,7 +162,7 @@ impl ConnectorsTab {
                         div()
                             .w_full()
                             .text_center()
-                            .text_size(px(13.0))
+                            .text_size(px(11.0))
                             .text_color(hsla(p.muted))
                             .truncate()
                             .child(
@@ -222,7 +222,7 @@ impl ConnectorsTab {
                             )
                             .child(
                                 div()
-                                    .text_size(px(13.0))
+                                    .text_size(px(12.0))
                                     .text_color(hsla(p.muted))
                                     .truncate()
                                     .child(line),
@@ -250,12 +250,12 @@ impl ConnectorsTab {
                         .rounded_full()
                         .bg(hsla(modal_rgba(color, 0.16)))
                         .text_color(hsla(modal_rgba(color, 1.0)))
-                        .text_size(px(13.0))
+                        .text_size(px(12.0))
                         .child(label),
                 )
                 .child(
                     div()
-                        .text_size(px(13.0))
+                        .text_size(px(12.0))
                         .text_color(hsla(p.muted))
                         .child(meaning),
                 )

@@ -114,7 +114,7 @@ fn row_status(hp: &HubPalette, issues: usize, tone: SyncTone) -> AnyElement {
     };
     div()
         .flex_shrink_0()
-        .text_size(px(13.0))
+        .text_size(px(11.52))
         .text_color(hsla(tone_color(hp, tone)))
         .child(format!("{issues} to fix"))
         .into_any_element()
@@ -394,7 +394,7 @@ impl GpuiAgentsHubModalWindow {
                 div()
                     .px(px(8.0))
                     .py(px(12.0))
-                    .text_size(px(13.0))
+                    .text_size(px(12.48))
                     .text_color(hsla(hp.muted))
                     .child(message),
             );
@@ -447,7 +447,7 @@ impl GpuiAgentsHubModalWindow {
                         .px(px(4.0))
                         .py(px(2.0))
                         .rounded(px(4.0))
-                        .text_size(px(13.0))
+                        .text_size(px(11.0))
                         .text_color(hsla(hp.muted))
                         .hover(move |this| this.bg(hsla(chip_hover)).text_color(hsla(foreground)))
                         .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
@@ -525,14 +525,14 @@ impl GpuiAgentsHubModalWindow {
                     .px(px(8.0))
                     .pt(px(10.0))
                     .pb(px(4.0))
-                    .text_size(px(13.0))
+                    .text_size(px(11.0))
                     .text_color(hsla(hp.muted))
                     .child(ghostex_i18n::tr("NOT INSTALLED"))
                     .child(crate::app::element::count_badge_sized(
                         hidden.len().to_string(),
                         hsla(hp.foreground),
-                        18.0,
-                        13.0,
+                        16.0,
+                        10.0,
                     )),
             );
             if self.sync.show_hidden {

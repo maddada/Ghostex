@@ -271,7 +271,7 @@ impl SharingTab {
             .border_1()
             .border_color(gpui::Hsla::from(p.modal.hairline))
             .bg(p.raised)
-            .text_size(px(13.0))
+            .text_size(px(12.5))
             .text_color(p.foreground)
             .child(ghostex_i18n::tr("OpenTunnel (blind E2E TLS)"))
             .into_any_element();

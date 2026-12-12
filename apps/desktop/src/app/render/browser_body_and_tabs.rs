@@ -189,7 +189,7 @@ impl GhostexGpuiApp {
                     .child(
                         div()
                             .mt(px(8.0))
-                            .text_size(px(13.0))
+                            .text_size(px(12.5))
                             .text_color(chrome_color(0x8f8f8f, 0x666666))
                             .child("Click to load tab"),
                     ),
@@ -350,7 +350,7 @@ pub(crate) fn render_browser_device_frame(
                 .h(px(28.0))
                 .flex()
                 .items_center()
-                .text_size(px(13.0))
+                .text_size(px(11.0))
                 .text_color(chrome_color(0x8f8f8f, 0x666666))
                 .children(device_view.caption()),
         )

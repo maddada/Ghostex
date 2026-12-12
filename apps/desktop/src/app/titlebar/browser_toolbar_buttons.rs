@@ -301,7 +301,7 @@ impl GhostexGpuiApp {
                         .border_1()
                         .border_color(chrome_ink().opacity(0.5))
                         .bg(chrome_ink().opacity(0.12))
-                        .text_size(px(13.0))
+                        .text_size(px(11.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(profile_number.to_string()),
                 )

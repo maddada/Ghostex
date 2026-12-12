@@ -325,7 +325,7 @@ impl GpuiOnboardingWindow {
                         div()
                             .px(px(2.0))
                             .truncate()
-                            .text_size(px(13.0))
+                            .text_size(px(12.5))
                             .line_height(px(17.0))
                             .font_weight(FontWeight::MEDIUM)
                             .child(theme.name.clone()),

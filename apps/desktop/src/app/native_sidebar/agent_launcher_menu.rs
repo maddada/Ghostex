@@ -217,7 +217,7 @@ impl GhostexGpuiApp {
                     .flex_shrink_0()
                     .px(scaled(10.0))
                     .py(scaled(ROW_PADDING_Y))
-                    .text_size(scaled(13.0))
+                    .text_size(scaled(11.0))
                     .line_height(scaled(HINT_LINE_HEIGHT))
                     .text_color(palette.muted)
                     .child(label)
@@ -309,7 +309,7 @@ impl GhostexGpuiApp {
                         heading.child(
                             div()
                                 .flex_shrink_0()
-                                .text_size(scaled(13.0))
+                                .text_size(scaled(11.0))
                                 .text_color(palette.muted)
                                 .child(suffix.to_owned()),
                         )
@@ -322,7 +322,7 @@ impl GhostexGpuiApp {
                             div()
                                 .truncate()
                                 .font_family(MODAL_MONO_FONT)
-                                .text_size(scaled(13.0))
+                                .text_size(scaled(11.0))
                                 .line_height(scaled(USAGE_LINE_HEIGHT))
                                 .text_color(palette.muted)
                                 .child(usage.to_owned()),
@@ -352,7 +352,7 @@ impl GhostexGpuiApp {
                 launch.child(
                     div()
                         .flex_shrink_0()
-                        .text_size(scaled(13.0))
+                        .text_size(scaled(11.0))
                         .text_color(palette.muted)
                         .child(shortcut),
                 )
@@ -447,7 +447,7 @@ impl GhostexGpuiApp {
                         .when(!count.is_empty(), |button| {
                             button.child(
                                 div()
-                                    .text_size(scaled(13.0))
+                                    .text_size(scaled(12.0))
                                     .line_height(scaled(12.0))
                                     .child(count),
                             )

@@ -163,7 +163,7 @@ impl GhostexGpuiApp {
                     .bottom_0()
                     .flex()
                     .items_center()
-                    .text_size(px(13.0 * scale))
+                    .text_size(px(12.0 * scale))
                     .text_color(chrome_color(0x9ca2ab, 0x626262))
                     .child(label),
             )

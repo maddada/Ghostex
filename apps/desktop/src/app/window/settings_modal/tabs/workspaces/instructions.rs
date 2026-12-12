@@ -350,7 +350,7 @@ impl WorkspacesTab {
                     )
                     .child(
                         div()
-                            .text_size(px(13.0))
+                            .text_size(px(11.5))
                             .text_color(hsla(if too_long { p.destructive } else { p.muted }))
                             .child(status_label),
                     ),
@@ -362,7 +362,7 @@ impl WorkspacesTab {
                     .items_center()
                     .flex_wrap()
                     .gap(px(8.0))
-                    .child(div().text_size(px(13.0)).text_color(hsla(p.muted)).child(
+                    .child(div().text_size(px(11.5)).text_color(hsla(p.muted)).child(
                         ghostex_i18n::tr(
                             "Order: Global -> Workspace -> Project (CLAUDE.md / AGENTS.md)",
                         ),
@@ -375,7 +375,7 @@ impl WorkspacesTab {
                                     "workspace-instructions-path-{workspace_id}"
                                 )))
                                 .font_family(MODAL_MONO_FONT)
-                                .text_size(px(13.0))
+                                .text_size(px(11.0))
                                 .text_color(hsla(p.muted))
                                 .tooltip(tooltip_text(tip))
                                 .child(display_path),

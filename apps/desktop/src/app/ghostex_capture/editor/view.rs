@@ -757,7 +757,7 @@ fn text_button(id: &'static str, label: &'static str, primary: bool) -> gpui::St
         } else {
             rgba(0xffffff1a)
         })
-        .text_size(px(13.0))
+        .text_size(px(12.0))
         .font_weight(if primary {
             gpui::FontWeight::MEDIUM
         } else {
@@ -1270,7 +1270,7 @@ impl Render for EditorView {
                             .bg(rgba(0x141414eb))
                             .border_1()
                             .border_color(rgba(0xffffff29))
-                            .text_size(px(13.0))
+                            .text_size(px(12.0))
                             .text_color(rgb(0xe8e8e8))
                             .child(hint),
                     ),

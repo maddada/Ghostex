@@ -364,7 +364,7 @@ impl NativeChatView {
             .min_w_0()
             .h(px(STATUS_LINE_ROW_HEIGHT * scale))
             .px(px(4.0 * scale))
-            .text_size(px(13.0 * scale))
+            .text_size(px(11.0 * scale))
             .line_height(px(STATUS_LINE_ROW_HEIGHT * scale))
             .text_color(appearance.muted.opacity(0.8))
             .child(

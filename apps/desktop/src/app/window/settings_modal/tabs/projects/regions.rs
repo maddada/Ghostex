@@ -121,7 +121,7 @@ impl ProjectsTab {
             .border_color(hsla(p.hairline))
             .child(
                 div()
-                    .text_size(px(13.0))
+                    .text_size(px(12.0))
                     .line_height(px(16.0))
                     .text_color(hsla(p.muted))
                     .child(ghostex_i18n::tr("Project")),

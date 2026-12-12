@@ -125,7 +125,7 @@ impl NativeChatView {
                         .pl(px(19.0 * s))
                         .pb(px(2.0 * s))
                         .font_family(super::fonts::CHAT_MONO)
-                        .text_size(px(13.0 * s))
+                        .text_size(px(11.5 * s))
                         .text_color(p.muted)
                         .children(tail.into_iter().map(|line| {
                             div()

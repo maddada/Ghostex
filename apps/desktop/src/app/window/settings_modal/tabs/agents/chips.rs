@@ -78,7 +78,7 @@ impl AgentsTab {
             )
             .child(
                 div()
-                    .text_size(px(13.0))
+                    .text_size(px(12.0))
                     .text_color(hsla(muted))
                     .child(agents.len().to_string()),
             )
@@ -86,7 +86,7 @@ impl AgentsTab {
             .child(div().flex_1())
             .child(
                 div()
-                    .text_size(px(13.0))
+                    .text_size(px(12.5))
                     .text_color(hsla(muted))
                     .child(if open {
                         "Click an agent to turn it on"
@@ -261,7 +261,7 @@ impl AgentsTab {
                         )
                         .child(
                             div()
-                                .text_size(px(13.0))
+                                .text_size(px(12.5))
                                 .text_color(hsla(p.muted))
                                 .child(ghostex_i18n::tr("Turning them off keeps the New session menu short. They stay one click away under More agents.")),
                         )

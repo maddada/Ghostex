@@ -547,14 +547,14 @@ impl GhostexGpuiApp {
                 .items_center()
                 .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
                 .bg(p.text.opacity(0.05))
-                .text_size(px(13.0))
+                .text_size(px(12.5))
                 .child(div().flex_1().child(Input::new(state).appearance(false)))
                 .when_some(status, |f, (status, error)| {
                     f.child(
                         div()
                             .flex_none()
                             .pl(px(6.0))
-                            .text_size(px(13.0))
+                            .text_size(px(11.0))
                             .text_color(if error { p.danger } else { p.subtle })
                             .child(status),
                     )

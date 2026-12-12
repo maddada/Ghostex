@@ -112,7 +112,7 @@ pub(crate) fn quota_countdown_badge(
         .items_center()
         .flex_shrink_0()
         .gap(px(3.0 * scale))
-        .text_size(px(13.0 * scale))
+        .text_size(px(11.5 * scale))
         .text_color(amber)
         .child(
             svg()

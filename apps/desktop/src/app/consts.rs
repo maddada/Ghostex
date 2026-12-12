@@ -767,7 +767,7 @@ pub(crate) const TITLEBAR_EXTENSION_POPUP_DEFAULT_HEIGHT: f32 = 560.0;
 
 pub(crate) const TITLEBAR_POPUP_READING_HEADER_HEIGHT: f32 = 34.0;
 
-pub(crate) const TITLEBAR_POPUP_READING_HEADER_BUTTON_TEXT_SIZE: f32 = 13.0;
+pub(crate) const TITLEBAR_POPUP_READING_HEADER_BUTTON_TEXT_SIZE: f32 = 12.0;
 
 pub(crate) const TITLEBAR_POPUP_READING_HEADER_BUTTON_ICON_SIZE: f32 = 16.0;
 
@@ -786,7 +786,7 @@ pub(crate) const TITLEBAR_POPUP_MENU_MIN_ITEM_HEIGHT: f32 = 34.0;
 
 pub(crate) const TITLEBAR_POPUP_MENU_BORDER_CHROME: f32 = 2.0;
 
-pub(crate) const TITLEBAR_POPUP_ACTION_PREVIEW_TEXT_SIZE: f32 = 13.0;
+pub(crate) const TITLEBAR_POPUP_ACTION_PREVIEW_TEXT_SIZE: f32 = 11.0;
 
 pub(crate) const TITLEBAR_ACTION_UNCONFIGURED_PREVIEW: &str = "Set the command";
 
@@ -1004,7 +1004,7 @@ pub(crate) const COMMAND_PANE_TAB_END_DROP_TARGET_WIDTH: f32 =
 CDXC:CommandPane 2026-06-25-13:25:
 Native command tabs keep the compact old command typography for both active and inactive tabs: 11pt semibold text with stable light color. Do not reuse workspace-style inactive dimming or active-state font-weight changes for command chrome.
 */
-pub(crate) const COMMAND_PANE_TAB_TITLE_FONT_SIZE: f32 = 13.0;
+pub(crate) const COMMAND_PANE_TAB_TITLE_FONT_SIZE: f32 = 11.0;
 
 /*
 CDXC:CommandPane 2026-06-25-13:11:

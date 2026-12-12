@@ -194,7 +194,7 @@ impl GhostexGpuiApp {
                         .bg(p.glass_wash(2.0, p.raised))
                         .border_1()
                         .border_color(p.border_strong)
-                        .text_size(px(13.0))
+                        .text_size(px(11.0))
                         .text_color(p.text)
                         .child(total.to_string()),
                 )
@@ -234,7 +234,7 @@ impl GhostexGpuiApp {
                 this.w_auto()
                     .gap(px(5.0))
                     .px(px(7.0))
-                    .text_size(px(13.0))
+                    .text_size(px(12.0))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(color)
                     .child(label)
@@ -796,7 +796,7 @@ impl GhostexGpuiApp {
                     .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_PANEL))
                     .border_1()
                     .border_color(p.border_strong)
-                    .text_size(px(13.0))
+                    .text_size(px(12.0))
                     .p(px(8.0))
                     .child(Textarea::new(&input).appearance(false).h_full()),
             )
@@ -812,7 +812,7 @@ impl GhostexGpuiApp {
                             .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
                             .border_1()
                             .border_color(p.border)
-                            .text_size(px(13.0))
+                            .text_size(px(11.0))
                             .text_color(p.subtle)
                             .child(chord),
                     )
@@ -827,7 +827,7 @@ impl GhostexGpuiApp {
                             .border_1()
                             .border_color(p.border_strong)
                             .cursor_pointer()
-                            .text_size(px(13.0))
+                            .text_size(px(12.0))
                             .text_color(p.text)
                             .hover(|style| style.bg(p.control_hover))
                             .child(if editing { "Save" } else { "Add" })
@@ -898,7 +898,7 @@ impl GhostexGpuiApp {
                             .flex()
                             .items_center()
                             .gap(px(6.0))
-                            .text_size(px(13.0))
+                            .text_size(px(11.0))
                             .child(div().text_color(color).child(note.type_label()))
                             .when(sent, |this| {
                                 this.child(
@@ -929,7 +929,7 @@ impl GhostexGpuiApp {
                                 .pl(px(8.0))
                                 .border_l_2()
                                 .border_color(color.opacity(0.6))
-                                .text_size(px(13.0))
+                                .text_size(px(12.0))
                                 .text_color(p.muted)
                                 .max_h(px(96.0))
                                 .overflow_hidden()
@@ -940,7 +940,7 @@ impl GhostexGpuiApp {
                     .when(!note.display_note().is_empty(), |this| {
                         this.child(
                             div()
-                                .text_size(px(13.0))
+                                .text_size(px(12.0))
                                 .text_color(p.text)
                                 .child(note.display_note().to_string()),
                         )
@@ -978,7 +978,7 @@ impl GhostexGpuiApp {
                                                 div()
                                                     .min_w_0()
                                                     .truncate()
-                                                    .text_size(px(13.0))
+                                                    .text_size(px(11.0))
                                                     .text_color(p.muted)
                                                     .child(attachment.name.clone()),
                                             )
@@ -1075,7 +1075,7 @@ impl GhostexGpuiApp {
                     .px(px(12.0))
                     .border_b_1()
                     .border_color(p.border)
-                    .text_size(px(13.0))
+                    .text_size(px(12.0))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(p.text)
                     .child("Annotations"),
@@ -1093,7 +1093,7 @@ impl GhostexGpuiApp {
                     .when(cards.is_empty(), |this| {
                         this.child(
                             div()
-                                .text_size(px(13.0))
+                                .text_size(px(12.0))
                                 .text_color(p.subtle)
                                 .child("No annotations"),
                         )
@@ -1191,7 +1191,7 @@ impl GhostexGpuiApp {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .text_size(px(13.0))
+                    .text_size(px(11.0))
                     .font_weight(FontWeight::MEDIUM)
                     .line_height(px(11.0))
                     .child(
@@ -1208,7 +1208,7 @@ impl GhostexGpuiApp {
             )
             .child(
                 div()
-                    .text_size(px(13.0))
+                    .text_size(px(12.0))
                     .line_height(px(12.0 * 1.4))
                     .max_h(px(12.0 * 1.4 * 2.0))
                     .overflow_hidden()

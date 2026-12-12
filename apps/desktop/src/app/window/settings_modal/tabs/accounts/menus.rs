@@ -119,7 +119,7 @@ impl AccountsTab {
                             .px(px(8.0))
                             .py(px(if quiet { 4.0 } else { 6.0 }))
                             .rounded(px(6.0))
-                            .text_size(px(13.0))
+                            .text_size(px(if quiet { 11.5 } else { 13.0 }))
                             .text_color(hsla(if row.destructive {
                                 p.destructive
                             } else if quiet {
@@ -142,7 +142,7 @@ impl AccountsTab {
                             .child(row.label)
                             .children(row.note.map(|note| {
                                 div()
-                                    .text_size(px(13.0))
+                                    .text_size(px(11.5))
                                     .text_color(hsla(p.muted))
                                     .child(note)
                             })),

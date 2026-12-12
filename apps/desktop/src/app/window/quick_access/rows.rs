@@ -556,7 +556,7 @@ fn tag_chip(p: &QuickAccessPalette, chip: &QuickAccessPromptChip) -> AnyElement 
         .items_center()
         .rounded(px(QUICK_ACCESS_RADIUS_MENU_ITEM))
         .bg(hsla(p.chip_background(color)))
-        .text_size(px(13.0))
+        .text_size(px(11.5))
         .line_height(px(14.0))
         .text_color(hsla(p.chip_text(color)))
         .child(
@@ -588,7 +588,7 @@ fn neutral_chip(p: &QuickAccessPalette, label: &str) -> AnyElement {
         .items_center()
         .rounded(px(QUICK_ACCESS_RADIUS_MENU_ITEM))
         .bg(hsla(p.keycap))
-        .text_size(px(13.0))
+        .text_size(px(11.5))
         .line_height(px(14.0))
         .text_color(hsla(p.muted))
         .child(

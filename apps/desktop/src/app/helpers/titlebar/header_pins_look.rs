@@ -264,7 +264,7 @@ pub(crate) fn header_more_row(row: HeaderMoreRow) -> impl IntoElement {
                     .flex_shrink_0()
                     .items_center()
                     .gap(px(5.0))
-                    .text_size(px(13.0))
+                    .text_size(px(11.5))
                     .text_color(muted)
                     .when(row.live, |this| {
                         this.child(div().size(px(6.0)).rounded_full().bg(gpui::rgb(0x4ade80)))

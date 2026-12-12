@@ -466,13 +466,13 @@ impl DictationHistory {
                     .flex_shrink_0()
                     .child(
                         div()
-                            .text_size(px(13.0))
+                            .text_size(px(12.5))
                             .text_color(hsla(p.muted))
                             .child(time),
                     )
                     .child(
                         div()
-                            .text_size(px(13.0))
+                            .text_size(px(11.5))
                             .text_color(hsla(p.muted))
                             .child(length),
                     ),
@@ -486,7 +486,7 @@ impl DictationHistory {
                     .when_some(note, |this, (ok, note)| {
                         this.child(
                             div()
-                                .text_size(px(13.0))
+                                .text_size(px(12.0))
                                 .text_color(hsla(if ok { p.muted } else { p.destructive }))
                                 .child(note),
                         )
@@ -565,7 +565,7 @@ impl Render for DictationHistory {
                         .px(px(16.0))
                         .pt(px(14.0))
                         .pb(px(4.0))
-                        .text_size(px(13.0))
+                        .text_size(px(11.0))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(hsla(p.muted))
                         .child(day.clone()),
@@ -602,7 +602,7 @@ impl Render for DictationHistory {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .text_size(px(13.0))
+                            .text_size(px(12.5))
                             .text_color(hsla(p.muted))
                             .child(summary),
                     )

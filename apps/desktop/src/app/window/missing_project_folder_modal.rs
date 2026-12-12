@@ -112,7 +112,7 @@ impl GpuiMissingProjectFolderModalWindow {
                     .px(px(10.0))
                     .py(px(8.0))
                     .font_family(MODAL_MONO_FONT)
-                    .text_size(px(13.0))
+                    .text_size(px(12.0))
                     .line_height(px(17.4))
                     .text_color(hsla(p.foreground))
                     .child(self.project_path.clone()),

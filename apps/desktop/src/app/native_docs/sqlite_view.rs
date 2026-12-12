@@ -293,7 +293,7 @@ impl GhostexGpuiApp {
                     .py(px(6.0))
                     .border_b_1()
                     .border_color(p.border)
-                    .text_size(px(13.0))
+                    .text_size(px(12.0))
                     .text_color(p.danger)
                     .child(error.clone())
                     .into_any_element(),
@@ -320,7 +320,7 @@ impl GhostexGpuiApp {
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(px(13.0))
+                .text_size(px(12.5))
                 .text_color(p.muted)
                 .child(if view.loading {
                     "Reading the database…"
@@ -372,7 +372,7 @@ impl GhostexGpuiApp {
                 div()
                     .px(px(12.0))
                     .pb(px(4.0))
-                    .text_size(px(13.0))
+                    .text_size(px(11.0))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(p.subtle)
                     .child("TABLES"),
@@ -391,7 +391,7 @@ impl GhostexGpuiApp {
                     .gap(px(6.0))
                     .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
                     .cursor_pointer()
-                    .text_size(px(13.0))
+                    .text_size(px(12.5))
                     .text_color(if selected {
                         p.row_text_strong
                     } else {
@@ -412,7 +412,7 @@ impl GhostexGpuiApp {
                         row.child(
                             div()
                                 .flex_none()
-                                .text_size(px(13.0))
+                                .text_size(px(11.0))
                                 .text_color(p.subtle)
                                 .child("view"),
                         )
@@ -453,7 +453,7 @@ impl GhostexGpuiApp {
                     .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
                     .bg(p.text.opacity(0.05))
                     .font_family(p.mono_font.clone())
-                    .text_size(px(13.0))
+                    .text_size(px(12.0))
                     .children(
                         view.query_input
                             .as_ref()
@@ -512,7 +512,7 @@ impl GhostexGpuiApp {
                 .gap(px(6.0))
                 .border_t_1()
                 .border_color(p.border)
-                .text_size(px(13.0))
+                .text_size(px(12.0))
                 .text_color(p.muted)
                 .child(div().flex_1().child(label))
                 .child(
@@ -557,7 +557,7 @@ fn sqlite_button(
         .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
         .border_1()
         .border_color(p.border_strong)
-        .text_size(px(13.0))
+        .text_size(px(12.0))
         .text_color(if enabled { p.text } else { p.toolbar_disabled })
         .when(enabled, |button| {
             button

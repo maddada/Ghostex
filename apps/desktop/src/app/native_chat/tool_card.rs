@@ -360,7 +360,7 @@ impl NativeChatView {
             div()
                 .flex_shrink_0()
                 .whitespace_nowrap()
-                .text_size(px(13.0 * s))
+                .text_size(px(12.0 * s))
                 .text_color(p.muted)
                 .child(words)
         };
@@ -469,7 +469,7 @@ impl NativeChatView {
                     .items_center()
                     .justify_center()
                     .flex_shrink_0()
-                    .text_size(px(13.0 * s))
+                    .text_size(px(11.0 * s))
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .text_color(p.foreground.opacity(0.75))
                     .child(format!("+{more}")),
@@ -595,7 +595,7 @@ impl NativeChatView {
                 this.child(
                     div()
                         .flex_shrink_0()
-                        .text_size(px(13.0 * s))
+                        .text_size(px(12.0 * s))
                         .text_color(p.error())
                         .child(failed.clone()),
                 )
@@ -623,7 +623,7 @@ impl NativeChatView {
                 this.child(
                     div()
                         .flex_shrink_0()
-                        .text_size(px(13.0 * s))
+                        .text_size(px(12.0 * s))
                         .text_color(p.muted)
                         .child(live_more.clone()),
                 )
@@ -710,7 +710,7 @@ impl NativeChatView {
             .items_center()
             .flex_shrink_0()
             .gap(px(5.0 * s))
-            .text_size(px(13.0 * s))
+            .text_size(px(12.0 * s))
             .text_color(p.muted);
         let mut parts = 0;
         if let (Some(added), Some(removed)) = (entry["added"].as_u64(), entry["removed"].as_u64()) {

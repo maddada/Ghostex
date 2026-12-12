@@ -547,7 +547,7 @@ fn agent_chip(name: &str, icon: Option<&str>, appearance: &ChatAppearance) -> An
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(px(13.0 * scale))
+                .text_size(px(11.0 * scale))
                 .font_weight(gpui::FontWeight::BOLD)
                 .text_color(gpui::rgb(0x111111))
                 .child(name.chars().take(1).collect::<String>()),

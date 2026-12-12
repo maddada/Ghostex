@@ -249,7 +249,7 @@ impl VoiceAgentTab {
                 let line = div()
                     .px(px(16.0))
                     .py(px(12.0))
-                    .text_size(px(13.0))
+                    .text_size(px(12.5))
                     .text_color(hsla(if failed { p.destructive } else { p.muted }))
                     .child(text)
                     .into_any_element();

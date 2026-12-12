@@ -167,7 +167,7 @@ pub(crate) fn chief_header_row(
             row.child(
                 div()
                     .flex_shrink_0()
-                    .text_size(px(13.0 * scale))
+                    .text_size(px(12.0 * scale))
                     .text_color(colors.muted)
                     .child(ghostex_i18n::tr("Start here")),
             )
@@ -206,7 +206,7 @@ pub(crate) fn main_hub_tooltip_content(scale: f32, foreground: Hsla, secondary: 
                     .rounded(px(3.0 * scale))
                     .border_1()
                     .border_color(secondary.opacity(0.45))
-                    .text_size(px(13.0 * scale))
+                    .text_size(px(11.0 * scale))
                     .line_height(px(14.0 * scale))
                     .child(key),
             )
@@ -231,7 +231,7 @@ pub(crate) fn main_hub_tooltip_content(scale: f32, foreground: Hsla, secondary: 
         )
         .children(lines.into_iter().map(|line| {
             div()
-                .text_size(px(13.0 * scale))
+                .text_size(px(11.5 * scale))
                 .line_height(px(16.0 * scale))
                 .text_color(foreground.opacity(0.82))
                 .child(line)
@@ -240,7 +240,7 @@ pub(crate) fn main_hub_tooltip_content(scale: f32, foreground: Hsla, secondary: 
             h_flex()
                 .pt(px(3.0 * scale))
                 .gap(px(10.0 * scale))
-                .text_size(px(13.0 * scale))
+                .text_size(px(11.0 * scale))
                 .text_color(secondary)
                 .child(hint("Click", "fold"))
                 .child(hint("Right-click", "Ghostex AI settings")),

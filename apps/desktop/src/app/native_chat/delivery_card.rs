@@ -191,7 +191,7 @@ impl NativeChatView {
             .child(
                 div()
                     .pr(px(4.0 * s))
-                    .text_size(px(13.0 * s))
+                    .text_size(px(12.5 * s))
                     .line_height(px(17.0 * s))
                     .text_color(p.card_muted)
                     .child(sentence),

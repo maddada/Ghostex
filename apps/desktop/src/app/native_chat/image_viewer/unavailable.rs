@@ -98,7 +98,7 @@ impl ImageViewerWindow {
             .rounded(px(7.0))
             .border_1()
             .chat_filled(p.neutral_button_fills(), true)
-            .text_size(px(13.0))
+            .text_size(px(12.5))
             .text_color(p.foreground)
             .chat_cursor_pointer()
             .focus_visible(|style| style.border_color(p.ring))
@@ -234,7 +234,7 @@ impl ImageViewerWindow {
             })
             .child(
                 div()
-                    .text_size(px(13.0))
+                    .text_size(px(12.5))
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .text_color(p.foreground)
                     .truncate()
@@ -257,7 +257,7 @@ impl ImageViewerWindow {
                         .child(
                             div()
                                 .min_w_0()
-                                .text_size(px(13.0))
+                                .text_size(px(11.5))
                                 .text_color(p.muted)
                                 .truncate()
                                 .child(folder),
@@ -313,7 +313,7 @@ impl ImageViewerWindow {
                                     .text_color(p.foreground)
                                     .child(title),
                             )
-                            .child(div().text_size(px(13.0)).text_color(p.muted).child(detail)),
+                            .child(div().text_size(px(12.5)).text_color(p.muted).child(detail)),
                     ),
             )
             .when(has_file, |card| card.child(file_block))

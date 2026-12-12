@@ -76,7 +76,7 @@ pub(super) fn agentbox_badge(
                 div()
                     .min_w_0()
                     .truncate()
-                    .text_size(px(13.0 * scale))
+                    .text_size(px(11.5 * scale))
                     .text_color(appearance.muted)
                     .child(label),
             )

@@ -91,7 +91,7 @@ impl GhostexGpuiApp {
                             .truncate()
                             .child(group.title.clone()),
                     )
-                    .child(div().flex_shrink_0().text_size(px(13.0 * scale)).child(
+                    .child(div().flex_shrink_0().text_size(px(11.0 * scale)).child(
                         group.subtitle.clone().unwrap_or_else(|| {
                             let noun = if group.items.iter().all(|item| item.project.is_some()) {
                                 "project"

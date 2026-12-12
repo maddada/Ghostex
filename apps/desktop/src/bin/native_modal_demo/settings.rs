@@ -803,7 +803,7 @@ pub(super) fn open_theme_editor(demo: &super::DemoEnv, cx: &mut App) {
                                 .gap(px(10.0))
                                 .child(
                                     div()
-                                        .text_size(px(13.0))
+                                        .text_size(px(12.5))
                                         .text_color(fg)
                                         .child("Ghostex"),
                                 )
@@ -815,7 +815,7 @@ pub(super) fn open_theme_editor(demo: &super::DemoEnv, cx: &mut App) {
                                         .bg(card_bg)
                                         .border_1()
                                         .border_color(line)
-                                        .text_size(px(13.0))
+                                        .text_size(px(12.5))
                                         .text_color(fg)
                                         .child("Build floating theme editor"),
                                 )

@@ -75,7 +75,7 @@ pub(crate) fn section_header(
 
 pub(crate) fn section_hint(hp: &HubPalette, text: impl Into<SharedString>) -> AnyElement {
     div()
-        .text_size(px(13.0))
+        .text_size(px(12.48))
         .line_height(px(18.0))
         .text_color(hsla(hp.muted))
         .child(text.into())
@@ -105,7 +105,7 @@ pub(crate) fn fix_text(
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
-                .text_size(px(13.0))
+                .text_size(px(12.48))
                 .line_height(px(18.0))
                 .text_color(hsla(hp.muted))
                 .child(sub.into()),
@@ -151,7 +151,7 @@ fn sync_ring(hp: &HubPalette, linked: usize, detected: usize, synced: bool) -> A
         icon(ICON_CHECK_HEAVY, 22.0, hp.ok)
     } else {
         div()
-            .text_size(px(13.0))
+            .text_size(px(12.0))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(hsla(hp.foreground))
             .child(format!("{linked}/{detected}"))
@@ -426,7 +426,7 @@ impl GpuiAgentsHubModalWindow {
                 ))
                 .child(
                     div()
-                        .text_size(px(13.0))
+                        .text_size(px(11.52))
                         .text_color(hsla(rgba_of(hp.muted, hp.muted.a * 0.8)))
                         .child(ghostex_i18n::tr("Nothing changes until you approve")),
                 )
@@ -478,7 +478,7 @@ impl GpuiAgentsHubModalWindow {
             .bg(hsla(hp.ink(0.015)))
             .border_t_1()
             .border_color(hsla(hp.line))
-            .text_size(px(13.0))
+            .text_size(px(12.48))
             .line_height(px(18.0))
             .text_color(hsla(hp.muted))
             .whitespace_nowrap()
@@ -487,7 +487,7 @@ impl GpuiAgentsHubModalWindow {
             .child(
                 div()
                     .font_family(super::super::native_modal_kit::MODAL_MONO_FONT)
-                    .text_size(px(13.0))
+                    .text_size(px(12.0))
                     .text_color(hsla(hp.foreground))
                     .child(SharedString::from(report.source.path.clone())),
             )
@@ -514,7 +514,7 @@ impl GpuiAgentsHubModalWindow {
             .child(div().flex_1())
             .children(checked.map(|checked| {
                 div()
-                    .text_size(px(13.0))
+                    .text_size(px(12.0))
                     .text_color(hsla(rgba_of(hp.muted, hp.muted.a * 0.8)))
                     .child(checked)
             }))
@@ -735,7 +735,7 @@ impl GpuiAgentsHubModalWindow {
                         .items_start()
                         .gap(px(8.0))
                         .px(px(4.0))
-                        .text_size(px(13.0))
+                        .text_size(px(12.48))
                         .line_height(px(18.72))
                         .text_color(hsla(rgba_of(hp.muted, hp.muted.a * 0.85)))
                         .child(div().mt(px(2.0)).child(icon(ICON_INFO, 14.0, rgba_of(hp.muted, hp.muted.a * 0.85))))
@@ -807,7 +807,7 @@ impl GpuiAgentsHubModalWindow {
                         h_flex()
                             .ml_auto()
                             .gap(px(4.0))
-                            .text_size(px(13.0))
+                            .text_size(px(12.48))
                             .font_weight(FontWeight::NORMAL)
                             .text_color(hsla(hp.muted))
                             .child(
@@ -839,7 +839,7 @@ impl GpuiAgentsHubModalWindow {
             )
             .child(
                 div()
-                    .text_size(px(13.0))
+                    .text_size(px(12.0))
                     .line_height(px(17.4))
                     .text_color(hsla(hp.muted))
                     .child(caption),
@@ -982,7 +982,7 @@ impl GpuiAgentsHubModalWindow {
                         .child(
                             div()
                                 .flex_shrink_0()
-                                .text_size(px(13.0))
+                                .text_size(px(12.0))
                                 .text_color(hsla(hp.muted))
                                 .child(agents_note),
                         ),
@@ -1045,7 +1045,7 @@ impl GpuiAgentsHubModalWindow {
         };
         let label = |text: &'static str| {
             div()
-                .text_size(px(13.0))
+                .text_size(px(11.0))
                 .line_height(px(16.0))
                 .text_color(hsla(hp.muted))
                 .child(text)
@@ -1063,7 +1063,7 @@ impl GpuiAgentsHubModalWindow {
         if agents.is_empty() {
             where_col = where_col.child(
                 div()
-                    .text_size(px(13.0))
+                    .text_size(px(12.48))
                     .text_color(hsla(hp.muted))
                     .child(format!("In your shared folder, {}", report.source.path)),
             );
@@ -1082,7 +1082,7 @@ impl GpuiAgentsHubModalWindow {
                         .px(px(6.0))
                         .py(px(3.0))
                         .rounded(px(6.0))
-                        .text_size(px(13.0))
+                        .text_size(px(12.48))
                         .text_color(hsla(hp.foreground))
                         .hover(move |this| this.bg(hsla(hover)))
                         .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
@@ -1140,7 +1140,7 @@ impl GpuiAgentsHubModalWindow {
                     .w_full()
                     .items_start()
                     .gap(px(8.0))
-                    .text_size(px(13.0))
+                    .text_size(px(12.48))
                     .line_height(px(18.1))
                     .text_color(hsla(rgba_of(hp.foreground, hp.foreground.a * 0.9)))
                     .child(
@@ -1182,7 +1182,7 @@ impl GpuiAgentsHubModalWindow {
                     .border_color(hsla(hp.line))
                     .rounded(px(8.0))
                     .font_family(super::super::native_modal_kit::MODAL_MONO_FONT)
-                    .text_size(px(13.0))
+                    .text_size(px(11.52))
                     .line_height(px(19.6))
                     .text_color(hsla(hp.muted))
                     .children(problem.items.iter().take(shown_paths).map(|item| {

@@ -149,7 +149,7 @@ impl GhostexGpuiApp {
                                         .justify_center()
                                         .px(px(24.0))
                                         .text_center()
-                                        .text_size(px(13.0))
+                                        .text_size(px(12.0))
                                         .text_color(titlebar_inactive_text_color())
                                         .child(error),
                                 )
@@ -159,7 +159,7 @@ impl GhostexGpuiApp {
                                         .size_full()
                                         .items_center()
                                         .justify_center()
-                                        .text_size(px(13.0))
+                                        .text_size(px(12.0))
                                         .text_color(titlebar_inactive_text_color())
                                         .child(ghostex_i18n::tr("Starting extension…")),
                                 )

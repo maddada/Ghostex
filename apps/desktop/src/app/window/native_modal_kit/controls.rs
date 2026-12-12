@@ -41,7 +41,7 @@ pub(crate) fn modal_header(
 /// `[data-slot='field-label']` and the export dialog's section titles: 12px/500 muted.
 pub(crate) fn modal_section_title(p: &ModalPalette, text: impl Into<SharedString>) -> Div {
     div()
-        .text_size(px(13.0))
+        .text_size(px(12.0))
         .line_height(px(17.14))
         .font_weight(FontWeight::MEDIUM)
         .text_color(hsla(p.muted))
@@ -51,7 +51,7 @@ pub(crate) fn modal_section_title(p: &ModalPalette, text: impl Into<SharedString
 /// 12px muted helper copy with the 1.45 line height the modals use for hints.
 pub(crate) fn modal_hint(p: &ModalPalette, text: impl Into<SharedString>) -> Div {
     div()
-        .text_size(px(13.0))
+        .text_size(px(12.0))
         .line_height(px(17.4))
         .text_color(hsla(p.muted))
         .child(tr_text(text))
@@ -60,7 +60,7 @@ pub(crate) fn modal_hint(p: &ModalPalette, text: impl Into<SharedString>) -> Div
 /// `.export-transcript-error` and friends: 12px destructive copy, line-height 1.5.
 pub(crate) fn modal_error(p: &ModalPalette, text: impl Into<SharedString>) -> AnyElement {
     div()
-        .text_size(px(13.0))
+        .text_size(px(12.0))
         .line_height(px(18.0))
         .text_color(hsla(p.destructive))
         .child(tr_text(text))
@@ -120,7 +120,7 @@ pub(crate) fn modal_panel_row(
                 )
                 .children(description.map(|description| {
                     div()
-                        .text_size(px(13.0))
+                        .text_size(px(12.0))
                         .line_height(px(17.14))
                         .text_color(hsla(p.muted))
                         .child(tr_text(description))

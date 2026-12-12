@@ -436,7 +436,7 @@ impl GhostexGpuiApp {
             .border_color(fg.opacity(0.14))
             .bg(popover_fill(appearance))
             .shadow_lg()
-            .text_size(px(13.0 * scale))
+            .text_size(px(12.5 * scale))
             .font_weight(FontWeight::NORMAL)
             .cursor_default()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -509,7 +509,7 @@ impl GhostexGpuiApp {
                                 div()
                                     .w(px(48.0 * scale))
                                     .flex_shrink_0()
-                                    .text_size(px(13.0 * scale))
+                                    .text_size(px(11.5 * scale))
                                     .text_color(muted)
                                     .child(path.label),
                             )
@@ -518,7 +518,7 @@ impl GhostexGpuiApp {
                                     .flex_1()
                                     .min_w_0()
                                     .font_family(MODAL_MONO_FONT)
-                                    .text_size(px(13.0 * scale))
+                                    .text_size(px(11.5 * scale))
                                     .text_color(if path.gone { muted } else { fg })
                                     .when(path.gone, |text| text.line_through())
                                     .child(path.path.clone()),

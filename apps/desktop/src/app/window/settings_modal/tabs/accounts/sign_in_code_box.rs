@@ -71,7 +71,7 @@ fn phase_line(
     match title {
         Some(title) => waiting_line(p, id, title, detail),
         None => div()
-            .text_size(px(13.0))
+            .text_size(px(12.5))
             .line_height(px(17.0))
             .text_color(hsla(p.muted))
             .child(detail)
@@ -111,7 +111,7 @@ pub(crate) fn waiting_line(
                 )
                 .child(
                     div()
-                        .text_size(px(13.0))
+                        .text_size(px(12.5))
                         .line_height(px(17.0))
                         .text_color(hsla(p.muted))
                         .child(detail.into()),
@@ -264,7 +264,7 @@ pub(crate) fn code_box<V: SettingsPage>(
             if let Some(error) = code_box.error {
                 children.push(
                     div()
-                        .text_size(px(13.0))
+                        .text_size(px(12.5))
                         .text_color(hsla(p.destructive))
                         .child(error)
                         .into_any_element(),

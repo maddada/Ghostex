@@ -348,7 +348,7 @@ impl ChatOptionMenuPanel {
                         row.child(
                             div()
                                 .flex_shrink_0()
-                                .text_size(px(13.0 * scale))
+                                .text_size(px(11.0 * scale))
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(palette.muted)
                                 .child("Default"),
@@ -395,7 +395,7 @@ impl ChatOptionMenuPanel {
                     .h(px(HEADING_HEIGHT * scale))
                     .px(px(8.0 * scale))
                     .pt(px(8.0 * scale))
-                    .text_size(px(13.0 * scale))
+                    .text_size(px(11.0 * scale))
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .text_color(palette.muted)
                     .child(heading),

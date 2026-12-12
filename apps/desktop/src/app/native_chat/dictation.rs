@@ -868,7 +868,7 @@ impl NativeChatView {
                 this.border_1()
                     .border_color(p.input_border)
                     .bg(p.over_content_fill(p.card_panel))
-                    .text_size(px(13.0 * s))
+                    .text_size(px(12.0 * s))
                     .line_height(px(16.0 * s))
             })
             .child(
@@ -1068,7 +1068,7 @@ impl NativeChatView {
             .child(
                 div()
                     .id("dictation-reason")
-                    .text_size(px(13.0 * s))
+                    .text_size(px(12.5 * s))
                     .line_height(px(17.0 * s))
                     .text_color(p.card_muted)
                     .child(sentence_text)

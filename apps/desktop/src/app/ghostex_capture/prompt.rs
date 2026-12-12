@@ -728,7 +728,7 @@ impl PromptView {
                     .py(px(14.0))
                     .flex()
                     .justify_center()
-                    .text_size(px(13.0))
+                    .text_size(px(12.5))
                     .text_color(c.faint)
                     .child("No matching projects or sessions"),
             );
@@ -785,7 +785,7 @@ impl PromptView {
                                 .flex_1()
                                 .px(px(0.0))
                                 .py(px(0.0))
-                                .text_size(px(13.0))
+                                .text_size(px(12.5))
                                 .text_color(c.strong),
                         ),
                 ),
@@ -839,14 +839,14 @@ fn picker_project_row(
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
-                .text_size(px(13.0))
+                .text_size(px(12.5))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(c.title)
                 .child(SharedString::from(title)),
         )
         .child(
             div()
-                .text_size(px(13.0))
+                .text_size(px(11.5))
                 .text_color(c.faint)
                 .child(sessions.to_string()),
         )
@@ -884,13 +884,13 @@ fn target_row(
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
-                .text_size(px(13.0))
+                .text_size(px(12.5))
                 .text_color(c.body)
                 .child(SharedString::from(title)),
         )
         .child(
             div()
-                .text_size(px(13.0))
+                .text_size(px(11.5))
                 .text_color(c.fainter)
                 .child(SharedString::from(trailing)),
         )
@@ -935,7 +935,7 @@ fn dropdown_trigger(
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
-                .text_size(px(13.0))
+                .text_size(px(12.0))
                 .text_color(c.strong)
                 .child(SharedString::from(label)),
         )
@@ -981,7 +981,7 @@ impl Render for PromptView {
             .gap(px(6.0))
             .child(
                 div()
-                    .text_size(px(13.0))
+                    .text_size(px(12.0))
                     .text_color(c.muted)
                     .child("Send to"),
             )
@@ -1047,7 +1047,7 @@ impl Render for PromptView {
                                 .px(px(4.0))
                                 .rounded(px(4.0))
                                 .bg(rgba(0x000000b3))
-                                .text_size(px(13.0))
+                                .text_size(px(11.0))
                                 .text_color(rgb(0xe8e8e8))
                                 .child(format!("#{number}")),
                         )
@@ -1063,7 +1063,7 @@ impl Render for PromptView {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .text_size(px(13.0))
+                                .text_size(px(11.0))
                                 .text_color(rgb(0xe8e8e8))
                                 .cursor_pointer()
                                 .child("✕")
@@ -1143,7 +1143,7 @@ impl Render for PromptView {
                     } else {
                         rgb(0x86d3f8)
                     })
-                    .text_size(px(13.0))
+                    .text_size(px(12.0))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(rgb(0x0b1a24))
                     .cursor_pointer()

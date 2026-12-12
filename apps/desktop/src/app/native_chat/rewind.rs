@@ -281,7 +281,7 @@ impl Render for RewindWindow {
                     .when(!description.is_empty(), |column| {
                         column.child(
                             div()
-                                .text_size(px(13.0))
+                                .text_size(px(12.0))
                                 .line_height(px(18.0))
                                 .text_color(p.muted)
                                 .child(description),
@@ -290,7 +290,7 @@ impl Render for RewindWindow {
                     .when(!error.is_empty(), |column| {
                         column.child(
                             div()
-                                .text_size(px(13.0))
+                                .text_size(px(12.0))
                                 .line_height(px(18.0))
                                 .text_color(destructive)
                                 .child(error),

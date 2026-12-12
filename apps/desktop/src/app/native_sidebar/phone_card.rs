@@ -345,7 +345,7 @@ impl GhostexGpuiApp {
             .border_color(appearance.foreground.opacity(0.12))
             .bg(super::github_star::card_fill(appearance))
             .occlude()
-            .text_size(px(13.0 * scale))
+            .text_size(px(12.0 * scale))
             .child(
                 h_flex()
                     .gap(px(7.0 * scale))
@@ -355,7 +355,7 @@ impl GhostexGpuiApp {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .text_size(px(13.0 * scale))
+                            .text_size(px(12.5 * scale))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(appearance.foreground)
                             .child(title),
@@ -438,7 +438,7 @@ impl GhostexGpuiApp {
             .gap(px(7.0 * scale))
             .items_center()
             .rounded(px(7.0 * scale))
-            .text_size(px(13.0 * scale))
+            .text_size(px(12.0 * scale))
             .text_color(appearance.muted)
             .cursor_pointer()
             .hover(|row| row.bg(appearance.hover))

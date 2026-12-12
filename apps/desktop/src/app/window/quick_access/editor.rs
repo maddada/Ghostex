@@ -160,7 +160,7 @@ where
         .children((!editor.error.is_empty()).then(|| {
             div()
                 .flex_shrink_0()
-                .text_size(px(13.0))
+                .text_size(px(12.0))
                 .text_color(hsla(p.destructive))
                 .child(SharedString::from(editor.error.clone()))
         }))
@@ -215,7 +215,7 @@ fn editor_button<V: 'static>(
         .rounded(px(QUICK_ACCESS_RADIUS_CONTROL))
         .border_1()
         .border_color(hsla(rgba_of(p.hairline, 0.0)))
-        .text_size(px(13.0))
+        .text_size(px(12.0))
         .text_color(hsla(p.foreground))
         .bg(hsla(if primary {
             crate::app::window::native_modal_kit::primary_button_fills_for(p.light).rest
@@ -318,7 +318,7 @@ where
                         div()
                             .px(px(8.0))
                             .py(px(6.0))
-                            .text_size(px(13.0))
+                            .text_size(px(11.0))
                             .text_color(hsla(p.muted))
                             .child(ghostex_i18n::tr("NEW TAG")),
                     )
@@ -359,7 +359,7 @@ where
                     .children((!composer.error.is_empty()).then(|| {
                         div()
                             .px(px(5.0))
-                            .text_size(px(13.0))
+                            .text_size(px(12.0))
                             .text_color(hsla(p.destructive))
                             .child(SharedString::from(composer.error.clone()))
                     }))

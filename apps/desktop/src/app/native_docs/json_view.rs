@@ -536,7 +536,7 @@ fn row_button(
         .border_1()
         .border_color(p.border)
         .bg(p.chrome)
-        .text_size(px(13.0))
+        .text_size(px(11.0))
         .text_color(p.muted)
         .cursor_pointer()
         .hover(move |style| style.bg(hover))
@@ -559,7 +559,7 @@ impl Render for DocsJsonTree {
                 .child("This JSON can't be shown as a tree.")
                 .child(
                     div()
-                        .text_size(px(13.0))
+                        .text_size(px(12.0))
                         .text_color(p.subtle)
                         .child(error.clone()),
                 )
@@ -582,7 +582,7 @@ impl Render for DocsJsonTree {
             .flex_1()
             .min_h_0()
             .font_family(p.mono_font.clone())
-            .text_size(px(13.0))
+            .text_size(px(12.0))
             .into_any_element(),
         };
         div()
@@ -609,7 +609,7 @@ impl Render for DocsJsonTree {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .text_size(px(13.0))
+                            .text_size(px(12.0))
                             .child(Input::new(&self.search).appearance(false).small()),
                     )
                     .child(

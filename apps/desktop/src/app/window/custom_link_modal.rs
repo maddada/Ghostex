@@ -386,7 +386,7 @@ impl GpuiCustomLinkModalWindow {
                 .w_full()
                 .py(px(16.0))
                 .text_center()
-                .text_size(px(13.0))
+                .text_size(px(12.0))
                 .text_color(hsla(p.muted))
                 .child(ghostex_i18n::tr("No matching icons"))
                 .into_any_element()
@@ -411,7 +411,7 @@ impl GpuiCustomLinkModalWindow {
                     .child(modal_section_title(&p, "Icon"))
                     .child(
                         div()
-                            .text_size(px(13.0))
+                            .text_size(px(11.5))
                             .text_color(hsla(p.muted))
                             .child(selected_label),
                     ),

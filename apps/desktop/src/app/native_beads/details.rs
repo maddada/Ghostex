@@ -447,12 +447,12 @@ impl BeadsView {
                         .child(
                             div()
                                 .font_family(crate::app::native_chat::fonts::CHAT_MONO)
-                                .text_size(px(13.0))
+                                .text_size(px(11.0))
                                 .text_color(p.faint)
                                 .child(other.clone()),
                         )
                         .child(div().flex_1().min_w_0().truncate().child(title))
-                        .child(div().text_size(px(13.0)).text_color(p.muted).child(status))
+                        .child(div().text_size(px(12.0)).text_color(p.muted).child(status))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.open_details(&select, window, cx)
                         }))
@@ -474,14 +474,14 @@ impl BeadsView {
                     .child(
                         div()
                             .font_family(crate::app::native_chat::fonts::CHAT_MONO)
-                            .text_size(px(13.0))
+                            .text_size(px(12.0))
                             .text_color(p.muted)
                             .child(id.clone()),
                     )
                     .child(div().text_color(p.faint).child("·"))
                     .child(
                         div()
-                            .text_size(px(13.0))
+                            .text_size(px(12.0))
                             .text_color(p.muted)
                             .child(type_label(&row.issue_type)),
                     )
@@ -504,7 +504,7 @@ impl BeadsView {
                             .rounded_full()
                             .border_1()
                             .border_color(p.border)
-                            .text_size(px(13.0))
+                            .text_size(px(12.0))
                             .text_color(p.foreground)
                             .child(titlebar_svg_icon(
                                 super::tree::glyph_icon(
@@ -703,7 +703,7 @@ impl BeadsView {
                     .flex_wrap()
                     .items_center()
                     .gap(px(6.0))
-                    .text_size(px(13.0))
+                    .text_size(px(12.0))
                     .children(
                         row.labels
                             .iter()
@@ -793,7 +793,7 @@ impl BeadsView {
                     )
                     .child(
                         div()
-                            .text_size(px(13.0))
+                            .text_size(px(12.0))
                             .text_color(p.muted)
                             .child(format!("{done}/{total} done")),
                     )
@@ -897,7 +897,7 @@ impl BeadsView {
                                             .flex()
                                             .items_center()
                                             .gap(px(6.0))
-                                            .text_size(px(13.0))
+                                            .text_size(px(12.0))
                                             .text_color(p.muted)
                                             .child(div().size(px(7.0)).rounded_full().bg(color))
                                             .child(word),
@@ -982,7 +982,7 @@ impl BeadsView {
                                 div()
                                     .flex()
                                     .gap(px(6.0))
-                                    .text_size(px(13.0))
+                                    .text_size(px(12.0))
                                     .child(div().font_weight(FontWeight::MEDIUM).child(author))
                                     .child(div().text_color(p.muted).child(format!("· {when}"))),
                             )

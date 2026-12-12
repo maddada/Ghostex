@@ -79,7 +79,7 @@ impl NativeChatView {
             div()
                 .id(SharedString::from(format!("{key}:more")))
                 .mt(px(6.0 * s))
-                .text_size(px(13.0 * s))
+                .text_size(px(12.0 * s))
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(p.foreground)
                 .role(gpui::Role::Button)
@@ -188,7 +188,7 @@ impl NativeChatView {
             .gap(px(6.0 * s))
             .mb(px(4.0 * s))
             .min_w_0()
-            .text_size(px(13.0 * s))
+            .text_size(px(12.0 * s))
             .text_color(p.muted)
             .child(self.agent_logo(card, VISUAL.logo * s, p))
             .child(
@@ -242,7 +242,7 @@ impl NativeChatView {
             .justify_end()
             .gap(px(6.0 * s))
             .min_w_0()
-            .text_size(px(13.0 * s))
+            .text_size(px(12.0 * s))
             .text_color(p.muted)
             .child("To")
             .children(recipients.into_iter().map(|name| {

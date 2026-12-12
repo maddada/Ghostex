@@ -613,7 +613,7 @@ pub(crate) fn browser_tab_icon_element(
             .border_1()
             .border_color(chrome_ink().opacity(0.42))
             .bg(chrome_ink().opacity(0.12))
-            .text_size(px(13.0))
+            .text_size(px(11.0))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(chrome_ink().opacity(0.9))
             .child(profile_number.to_string())

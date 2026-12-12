@@ -136,7 +136,7 @@ impl UsageWindowRoot {
                 h_flex()
                     .mt(px(12.0))
                     .gap(px(8.0))
-                    .text_size(px(13.0))
+                    .text_size(px(11.5))
                     .text_color(p.muted)
                     .child(if sum.unpriced > 0.0 {
                         format!("{} tokens have no known price", data::tokens(sum.unpriced))
@@ -215,7 +215,7 @@ impl UsageWindowRoot {
             div()
                 .w(px(w))
                 .flex_shrink_0()
-                .text_size(px(13.0))
+                .text_size(px(12.0))
                 .whitespace_nowrap()
                 .child(text)
         };
@@ -224,10 +224,10 @@ impl UsageWindowRoot {
             .border_b_1()
             .border_color(p.line)
             .text_color(p.muted)
-            .child(div().flex_1().text_size(px(13.0)).child("Model"))
-            .child(table_cell("Input".into(), 70.0).text_size(px(13.0)))
-            .child(table_cell("Output".into(), 70.0).text_size(px(13.0)))
-            .child(table_cell("Cache read".into(), 74.0).text_size(px(13.0)));
+            .child(div().flex_1().text_size(px(11.0)).child("Model"))
+            .child(table_cell("Input".into(), 70.0).text_size(px(11.0)))
+            .child(table_cell("Output".into(), 70.0).text_size(px(11.0)))
+            .child(table_cell("Cache read".into(), 74.0).text_size(px(11.0)));
         let rows: Vec<AnyElement> = models
             .into_iter()
             .enumerate()
@@ -252,7 +252,7 @@ impl UsageWindowRoot {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .text_size(px(13.0))
+                            .text_size(px(12.0))
                             .child(model),
                     )
                     .child(table_cell(input, 70.0).when(automatic, |this| this.text_color(p.muted)))
@@ -287,7 +287,7 @@ impl UsageWindowRoot {
                                 .bordered(false)
                                 .focus_bordered(false)
                                 .w_full()
-                                .text_size(px(13.0)),
+                                .text_size(px(12.5)),
                         ),
                 )
         };
@@ -320,7 +320,7 @@ impl UsageWindowRoot {
             .child(
                 div()
                     .mt(px(12.0))
-                    .text_size(px(13.0))
+                    .text_size(px(12.5))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(p.ink)
                     .child(if selected.is_empty() {
@@ -342,7 +342,7 @@ impl UsageWindowRoot {
                 this.child(
                     div()
                         .mt(px(6.0))
-                        .text_size(px(13.0))
+                        .text_size(px(11.5))
                         .text_color(gpui::Hsla::from(chrome_color(0xf07171, 0xc0392b)))
                         .child(error),
                 )
@@ -351,7 +351,7 @@ impl UsageWindowRoot {
                 h_flex()
                     .mt(px(12.0))
                     .gap(px(8.0))
-                    .text_size(px(13.0))
+                    .text_size(px(11.5))
                     .text_color(p.muted)
                     .child(if unpriced > 0.0 {
                         format!("{} tokens have no known price", data::tokens(unpriced))

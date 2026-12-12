@@ -60,7 +60,7 @@ pub(crate) fn find_bar_button<V: 'static>(
         .border_l_1()
         .border_color(terminal_search_bar_border_color())
         .rounded(px(0.0))
-        .text_size(px(13.0))
+        .text_size(px(12.0))
         .line_height(px(20.0))
         .text_color(terminal_search_bar_button_color())
         .bg(terminal_search_bar_button_background_color())
@@ -160,7 +160,7 @@ pub(crate) fn page_find_bar<V: 'static>(
                     this.child(
                         div()
                             .flex_shrink_0()
-                            .text_size(px(13.0))
+                            .text_size(px(11.0))
                             .text_color(terminal_search_bar_count_color())
                             .child(count_label),
                     )

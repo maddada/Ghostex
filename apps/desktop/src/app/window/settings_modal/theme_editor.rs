@@ -868,7 +868,7 @@ impl GpuiThemeEditorWindow {
             .mb(px(6.0))
             .child(
                 div()
-                    .text_size(px(13.0))
+                    .text_size(px(11.0))
                     .font_weight(gpui::FontWeight::BOLD)
                     .text_color(hsla(p.muted))
                     .child(title.to_uppercase()),
@@ -880,7 +880,7 @@ impl GpuiThemeEditorWindow {
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .text_ellipsis()
-                        .text_size(px(13.0))
+                        .text_size(px(11.0))
                         .text_color(hsla(p.muted))
                         .child(text),
                 )
@@ -932,7 +932,7 @@ impl GpuiThemeEditorWindow {
                     .items_center()
                     .justify_center()
                     .cursor_pointer()
-                    .text_size(px(13.0))
+                    .text_size(px(11.5))
                     .whitespace_nowrap()
                     .overflow_hidden()
                     .text_ellipsis()
@@ -976,13 +976,13 @@ impl GpuiThemeEditorWindow {
                     .justify_between()
                     .child(
                         div()
-                            .text_size(px(13.0))
+                            .text_size(px(12.0))
                             .text_color(hsla(p.foreground))
                             .child(label),
                     )
                     .child(
                         div()
-                            .text_size(px(13.0))
+                            .text_size(px(11.5))
                             .text_color(hsla(p.muted))
                             .child(readout),
                     ),
@@ -1010,7 +1010,7 @@ impl GpuiThemeEditorWindow {
             .gap(px(5.0))
             .items_center()
             .cursor_pointer()
-            .text_size(px(13.0))
+            .text_size(px(11.5))
             .text_color(muted)
             .hover(move |s| s.text_color(fg))
             .on_click(cx.listener(move |editor, _: &ClickEvent, _window, cx| {
@@ -1063,7 +1063,7 @@ impl GpuiThemeEditorWindow {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .text_size(px(13.0))
+                    .text_size(px(12.0))
                     .text_color(hsla(p.foreground))
                     .child(label),
             )
@@ -1203,7 +1203,7 @@ impl GpuiThemeEditorWindow {
                     .gap(px(5.0))
                     .items_center()
                     .cursor_pointer()
-                    .text_size(px(13.0))
+                    .text_size(px(11.5))
                     .text_color(muted)
                     .hover(move |s| s.text_color(fg))
                     .on_click(cx.listener(|editor, _: &ClickEvent, _window, cx| {
@@ -1219,7 +1219,7 @@ impl GpuiThemeEditorWindow {
                     .gap(px(4.0))
                     .items_center()
                     .cursor_pointer()
-                    .text_size(px(13.0))
+                    .text_size(px(11.5))
                     .text_color(muted)
                     .hover(move |s| s.text_color(fg))
                     .on_click(cx.listener(|editor, _: &ClickEvent, _window, cx| {
@@ -1304,7 +1304,7 @@ impl GpuiThemeEditorWindow {
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_ellipsis()
-                            .text_size(px(13.0))
+                            .text_size(px(11.0))
                             .text_color(if selected {
                                 hsla(p.foreground)
                             } else {
@@ -1338,7 +1338,7 @@ impl GpuiThemeEditorWindow {
                     .gap(px(4.0))
                     .items_center()
                     .cursor_pointer()
-                    .text_size(px(13.0))
+                    .text_size(px(11.5))
                     .text_color(muted)
                     .hover(move |s| s.text_color(fg))
                     .on_click(cx.listener(move |editor, _: &ClickEvent, _window, cx| {
@@ -1405,7 +1405,7 @@ impl GpuiThemeEditorWindow {
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_ellipsis()
-                    .text_size(px(13.0))
+                    .text_size(px(11.0))
                     .text_color(if selected {
                         hsla(p.foreground)
                     } else {
@@ -1618,7 +1618,7 @@ impl GpuiThemeEditorWindow {
                                 div()
                                     .flex_1()
                                     .min_w_0()
-                                    .text_size(px(13.0))
+                                    .text_size(px(11.0))
                                     .text_color(hsla(p.muted))
                                     .child(ghostex_i18n::tr("No picture chosen yet.")),
                             )
@@ -1633,7 +1633,7 @@ impl GpuiThemeEditorWindow {
                                     .bg(hsla(p.foreground_alpha(0.05)))
                                     .hover(move |s| s.bg(hover_bg))
                                     .cursor_pointer()
-                                    .text_size(px(13.0))
+                                    .text_size(px(11.0))
                                     .text_color(hsla(p.foreground))
                                     .on_click(cx.listener(move |editor, _, _, cx| {
                                         editor.pick_your_image(dark, true, cx);
@@ -1774,7 +1774,7 @@ impl GpuiThemeEditorWindow {
                             )
                             .child(
                                 div()
-                                    .text_size(px(13.0))
+                                    .text_size(px(11.0))
                                     .text_color(if selected {
                                         hsla(p.foreground)
                                     } else {
@@ -2253,7 +2253,7 @@ impl GpuiThemeEditorWindow {
                                 .overflow_hidden()
                                 .whitespace_nowrap()
                                 .text_ellipsis()
-                                .text_size(px(13.0))
+                                .text_size(px(11.5))
                                 .text_color(fg)
                                 .child(label),
                         )
@@ -2264,7 +2264,7 @@ impl GpuiThemeEditorWindow {
                                 .overflow_hidden()
                                 .whitespace_nowrap()
                                 .text_ellipsis()
-                                .text_size(px(13.0))
+                                .text_size(px(11.0))
                                 .text_color(muted)
                                 .child(display_text),
                         )
@@ -2356,7 +2356,7 @@ impl GpuiThemeEditorWindow {
                 .child(
                     div()
                         .flex_shrink_0()
-                        .text_size(px(13.0))
+                        .text_size(px(12.0))
                         .text_color(hsla(p.muted))
                         .child(label),
                 )
@@ -2476,7 +2476,7 @@ impl GpuiThemeEditorWindow {
                         .bg(hsla(p.foreground_alpha(0.03)))
                         .child(
                             div()
-                                .text_size(px(13.0))
+                                .text_size(px(11.5))
                                 .line_height(px(15.5))
                                 .text_color(hsla(p.muted))
                                 .child(format!(
@@ -2496,7 +2496,7 @@ impl GpuiThemeEditorWindow {
                                 .bg(hsla(p.foreground_alpha(0.06)))
                                 .hover(move |s| s.bg(hover_bg))
                                 .cursor_pointer()
-                                .text_size(px(13.0))
+                                .text_size(px(11.5))
                                 .font_weight(gpui::FontWeight::MEDIUM)
                                 .text_color(hsla(p.foreground))
                                 .on_click(cx.listener(move |editor, _, _, cx| {
@@ -2537,7 +2537,7 @@ impl GpuiThemeEditorWindow {
                     .items_center()
                     .justify_center()
                     .cursor_pointer()
-                    .text_size(px(13.0))
+                    .text_size(px(11.5))
                     .whitespace_nowrap()
                     .overflow_hidden()
                     .text_ellipsis()
@@ -2628,7 +2628,7 @@ impl GpuiThemeEditorWindow {
                                 .gap(px(1.0))
                                 .child(
                                     div()
-                                        .text_size(px(13.0))
+                                        .text_size(px(11.0))
                                         .line_height(px(13.5))
                                         .text_color(hsla(p.foreground))
                                         .when(selected, |this| {
@@ -2638,7 +2638,7 @@ impl GpuiThemeEditorWindow {
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(13.0))
+                                        .text_size(px(11.0))
                                         .line_height(px(12.5))
                                         .text_color(hsla(p.muted))
                                         .child(sub_text),
@@ -2651,7 +2651,7 @@ impl GpuiThemeEditorWindow {
                 content.push(
                     div()
                         .pt(px(6.0))
-                        .text_size(px(13.0))
+                        .text_size(px(11.0))
                         .line_height(px(14.5))
                         .text_color(hsla(p.muted))
                         .child(ghostex_i18n::tr("Animated is active in Artwork above. Pick one of these to see through the window instead."))
@@ -2764,7 +2764,7 @@ impl GpuiThemeEditorWindow {
             content.push(
                 div()
                     .pt(px(6.0))
-                    .text_size(px(13.0))
+                    .text_size(px(11.0))
                     .line_height(px(14.5))
                     .text_color(hsla(p.muted))
                     .child(ghostex_i18n::tr(
@@ -2795,7 +2795,7 @@ impl GpuiThemeEditorWindow {
                     .gap(px(4.0))
                     .child(
                         div()
-                            .text_size(px(13.0))
+                            .text_size(px(11.5))
                             .text_color(hsla(p.muted))
                             .child(ghostex_i18n::tr("Chat theme")),
                     )
@@ -2816,7 +2816,7 @@ impl GpuiThemeEditorWindow {
                     .gap(px(4.0))
                     .child(
                         div()
-                            .text_size(px(13.0))
+                            .text_size(px(11.5))
                             .text_color(hsla(p.muted))
                             .child(ghostex_i18n::tr("Terminal theme")),
                     )

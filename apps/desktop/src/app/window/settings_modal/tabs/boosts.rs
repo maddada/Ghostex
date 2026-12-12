@@ -524,7 +524,7 @@ impl BoostsTab {
         );
         let label_text = |text: &str| {
             div()
-                .text_size(px(13.0))
+                .text_size(px(12.5))
                 .text_color(hsla(p.muted))
                 .child(text.to_string())
                 .into_any_element()
@@ -591,7 +591,7 @@ impl BoostsTab {
         if let Some(error) = error {
             body.push(
                 div()
-                    .text_size(px(13.0))
+                    .text_size(px(12.0))
                     .text_color(hsla(p.destructive))
                     .child(error)
                     .into_any_element(),

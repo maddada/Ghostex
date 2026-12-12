@@ -185,7 +185,7 @@ impl GhostexGpuiApp {
             .child(
                 div()
                     .max_w(px(480.0))
-                    .text_size(px(13.0))
+                    .text_size(px(12.0))
                     .text_color(chrome_color(0xaaaaaa, 0x666666))
                     .child(detail),
             )

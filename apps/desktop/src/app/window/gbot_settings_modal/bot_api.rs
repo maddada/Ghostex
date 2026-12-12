@@ -231,7 +231,7 @@ impl GpuiGbotSettingsModalWindow {
                             .border_color(hsla(p.hairline))
                             .bg(hsla(p.input_background()))
                             .font_family(MODAL_MONO_FONT)
-                            .text_size(px(13.0))
+                            .text_size(px(11.5))
                             .line_height(px(17.0))
                             .text_color(hsla(p.foreground))
                             .children(

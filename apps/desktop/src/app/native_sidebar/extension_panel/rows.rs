@@ -117,7 +117,7 @@ impl GhostexGpuiApp {
                             div()
                                 .min_w_0()
                                 .truncate()
-                                .text_size(px(13.0 * scale))
+                                .text_size(px(11.0 * scale))
                                 .text_color(appearance.muted)
                                 .child(subtitle),
                         )
@@ -138,7 +138,7 @@ impl GhostexGpuiApp {
                         .px(px(6.0 * scale))
                         .rounded_full()
                         .bg(appearance.hover)
-                        .text_size(px(13.0 * scale))
+                        .text_size(px(11.0 * scale))
                         .child(badge),
                 )
             })

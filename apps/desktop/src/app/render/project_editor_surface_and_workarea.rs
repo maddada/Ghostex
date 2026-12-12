@@ -719,7 +719,7 @@ impl GhostexGpuiApp {
                                 .max_w_full()
                                 .text_center()
                                 .when(project_view, |this| this.text_left())
-                                .text_size(px(13.0))
+                                .text_size(px(12.5))
                                 .line_height(px(18.0))
                                 .text_color(chrome_ink().opacity(0.55))
                                 .child(message),

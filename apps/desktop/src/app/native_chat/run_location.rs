@@ -117,7 +117,7 @@ impl NativeChatView {
                 .items_center()
                 .gap(px(8.0 * s))
                 .px(px(6.0 * s))
-                .text_size(px(13.0 * s))
+                .text_size(px(12.0 * s))
                 .child(
                     div()
                         .flex_shrink_0()
