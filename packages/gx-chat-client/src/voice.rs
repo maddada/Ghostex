@@ -4,7 +4,7 @@
 //!
 //! CDXC:VoiceMode 2026-10-20 WHY: the desktop's voice conversation and Grok dictation talk to the same gxserver, with the same endpoint, token header and protocol version as the chat socket, so the socket lives beside it in this crate instead of in a second WebSocket stack. Unlike the chat socket it never reconnects by itself: a conversation reattaches with its `conversationId`, which only the caller knows.
 
-use std::io::ErrorKind;
+use std::io::{self, ErrorKind, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::Arc;
@@ -12,6 +12,8 @@ use std::thread;
 use std::time::Duration;
 
 use ghostex_gx_protocol::{GXSERVER_PROTOCOL_VERSION, GXSERVER_PROTOCOL_VERSION_HEADER};
+#[cfg(unix)]
+use ghostex_paths::socket_waker::{write_with_timeout, SocketWaker};
 use serde_json::Value;
 use tungstenite::client::client_with_config;
 use tungstenite::http::Uri;
@@ -23,8 +25,10 @@ use crate::wire::Endpoint;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
-/// How long one read may block before the thread sends what the caller queued. Microphone audio
-/// arrives every 10 to 40 ms, so this bounds how late a chunk leaves.
+const SOCKET_BUFFER_BYTES: usize = 16 * 1024;
+/// How long one read may block on platforms without `SocketWaker` before the thread sends what the
+/// caller queued. Microphone audio arrives every 10 to 40 ms, so this bounds how late a chunk leaves.
+#[cfg(not(unix))]
 const READ_TIMEOUT: Duration = Duration::from_millis(5);
 
 /// What the voice socket hands its caller, on the socket thread.
@@ -53,6 +57,8 @@ enum Command {
 /// leaves a conversation reattachable for two minutes.
 pub struct VoiceSocket {
     commands: Sender<Command>,
+    #[cfg(unix)]
+    waker: Option<SocketWaker>,
 }
 
 impl VoiceSocket {
@@ -60,41 +66,73 @@ impl VoiceSocket {
     /// reads, and how it ended, goes to `sink`.
     pub fn open(endpoint: &Endpoint, query: &[(&str, &str)], sink: VoiceSink) -> Self {
         let (commands, receiver) = mpsc::channel();
+        #[cfg(unix)]
+        let waker = match SocketWaker::new() {
+            Ok(waker) => waker,
+            Err(_) => {
+                sink(VoiceInbound::Closed(Some(
+                    "Could not start the voice connection.".to_string(),
+                )));
+                return Self {
+                    commands,
+                    waker: None,
+                };
+            }
+        };
+        #[cfg(unix)]
+        let thread_waker = waker.clone();
         let url = voice_url(&endpoint.base_url, query);
         let endpoint = endpoint.clone();
         let spawned = thread::Builder::new()
             .name("ghostex-voice-socket".into())
             .spawn({
                 let sink = sink.clone();
-                move || run(endpoint, url, receiver, sink)
+                move || {
+                    #[cfg(unix)]
+                    run(endpoint, url, receiver, thread_waker, sink);
+                    #[cfg(not(unix))]
+                    run(endpoint, url, receiver, sink);
+                }
             });
         if spawned.is_err() {
             sink(VoiceInbound::Closed(Some(
                 "Could not start the voice connection.".to_string(),
             )));
         }
-        Self { commands }
+        Self {
+            commands,
+            #[cfg(unix)]
+            waker: Some(waker),
+        }
+    }
+
+    fn send_command(&self, command: Command) {
+        let _ = self.commands.send(command);
+        #[cfg(unix)]
+        if let Some(waker) = &self.waker {
+            waker.wake();
+        }
     }
 
     /// Sends microphone audio (PCM16 24 kHz mono, little-endian bytes).
     pub fn send_audio(&self, pcm: Vec<u8>) {
-        let _ = self.commands.send(Command::Audio(pcm));
+        self.send_command(Command::Audio(pcm));
     }
 
     /// Sends one JSON control frame (`end`, `interrupt`, `playback`, `text`, `cancel`).
     pub fn send_json(&self, frame: &Value) {
-        let _ = self.commands.send(Command::Text(frame.to_string()));
+        self.send_command(Command::Text(frame.to_string()));
     }
 
     /// Closes the socket after what is already queued has been sent.
     pub fn close(&self) {
-        let _ = self.commands.send(Command::Close);
+        self.send_command(Command::Close);
     }
 }
 
 impl Drop for VoiceSocket {
     fn drop(&mut self) {
-        let _ = self.commands.send(Command::Close);
+        self.send_command(Command::Close);
     }
 }
 
@@ -124,7 +162,38 @@ fn percent_encode(value: &str) -> String {
     encoded
 }
 
-fn run(endpoint: Endpoint, url: Option<String>, commands: Receiver<Command>, sink: VoiceSink) {
+struct VoiceStream(TcpStream);
+
+impl Read for VoiceStream {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        self.0.read(buffer)
+    }
+}
+
+impl Write for VoiceStream {
+    fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+        #[cfg(unix)]
+        {
+            write_with_timeout(&self.0, buffer, WRITE_TIMEOUT)
+        }
+        #[cfg(not(unix))]
+        {
+            self.0.write(buffer)
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.0.flush()
+    }
+}
+
+fn run(
+    endpoint: Endpoint,
+    url: Option<String>,
+    commands: Receiver<Command>,
+    #[cfg(unix)] waker: SocketWaker,
+    sink: VoiceSink,
+) {
     let mut socket = match url
         .ok_or_else(unreachable)
         .and_then(|url| connect(&endpoint, &url))
@@ -135,6 +204,9 @@ fn run(endpoint: Endpoint, url: Option<String>, commands: Receiver<Command>, sin
             return;
         }
     };
+    #[cfg(unix)]
+    let ended = serve(&mut socket, &commands, &waker, &sink);
+    #[cfg(not(unix))]
     let ended = serve(&mut socket, &commands, &sink);
     let _ = socket.close(None);
     let _ = socket.flush();
@@ -143,11 +215,14 @@ fn run(endpoint: Endpoint, url: Option<String>, commands: Receiver<Command>, sin
 
 /// Pumps the socket until either side closes it. Answers why it broke, or `None`.
 fn serve(
-    socket: &mut WebSocket<TcpStream>,
+    socket: &mut WebSocket<VoiceStream>,
     commands: &Receiver<Command>,
+    #[cfg(unix)] waker: &SocketWaker,
     sink: &VoiceSink,
 ) -> Option<String> {
     let lost = || Some("The connection to Ghostex's service was lost.".to_string());
+    #[cfg(unix)]
+    waker.drain();
     loop {
         loop {
             let message = match commands.try_recv() {
@@ -173,7 +248,13 @@ fn serve(
             Ok(Message::Close(_)) => return None,
             Ok(_) => {}
             Err(SocketError::Io(error))
-                if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+                if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) =>
+            {
+                #[cfg(unix)]
+                if waker.wait_readable(&socket.get_ref().0, None).is_err() {
+                    return lost();
+                }
+            }
             Err(SocketError::ConnectionClosed | SocketError::AlreadyClosed) => return None,
             Err(_) => return lost(),
         }
@@ -187,7 +268,7 @@ fn unreachable() -> String {
 /// Opens the socket with the token in the `Authorization` header, never in the URL. Only
 /// `http://` endpoints are served: every native endpoint is a loopback daemon or the loopback end
 /// of an SSH forward.
-fn connect(endpoint: &Endpoint, url: &str) -> Result<WebSocket<TcpStream>, String> {
+fn connect(endpoint: &Endpoint, url: &str) -> Result<WebSocket<VoiceStream>, String> {
     let authority = endpoint
         .base_url
         .trim()
@@ -217,7 +298,10 @@ fn connect(endpoint: &Endpoint, url: &str) -> Result<WebSocket<TcpStream>, Strin
             GXSERVER_PROTOCOL_VERSION_HEADER,
             GXSERVER_PROTOCOL_VERSION.to_string(),
         );
-    let (socket, _response) = client_with_config(request, stream, Some(WebSocketConfig::default()))
+    let config = WebSocketConfig::default()
+        .read_buffer_size(SOCKET_BUFFER_BYTES)
+        .write_buffer_size(SOCKET_BUFFER_BYTES);
+    let (socket, _response) = client_with_config(request, VoiceStream(stream), Some(config))
         .map_err(|error| match error {
             tungstenite::HandshakeError::Failure(SocketError::Http(response)) => {
                 match response.status().as_u16() {
@@ -233,8 +317,16 @@ fn connect(endpoint: &Endpoint, url: &str) -> Result<WebSocket<TcpStream>, Strin
             }
             _ => unreachable(),
         })?;
+    #[cfg(unix)]
     socket
         .get_ref()
+        .0
+        .set_nonblocking(true)
+        .map_err(|_| unreachable())?;
+    #[cfg(not(unix))]
+    socket
+        .get_ref()
+        .0
         .set_read_timeout(Some(READ_TIMEOUT))
         .map_err(|_| unreachable())?;
     Ok(socket)

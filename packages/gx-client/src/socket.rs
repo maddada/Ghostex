@@ -7,12 +7,16 @@ use std::time::{Duration, Instant};
 use ghostex_gx_protocol::{
     GXSERVER_EVENTS_PATH, GXSERVER_PROTOCOL_VERSION, GXSERVER_PROTOCOL_VERSION_HEADER,
 };
+#[cfg(unix)]
+use ghostex_paths::socket_waker::write_with_timeout;
 use tungstenite::client::client_with_config;
 use tungstenite::http::Uri;
 use tungstenite::protocol::WebSocketConfig;
 use tungstenite::{ClientRequestBuilder, Error as SocketError, HandshakeError, WebSocket};
 
-use crate::config::{CONNECT_TIMEOUT, MAX_FRAME_BYTES, SOCKET_READ_TIMEOUT, SOCKET_WRITE_TIMEOUT};
+#[cfg(not(unix))]
+use crate::config::SOCKET_READ_TIMEOUT;
+use crate::config::{CONNECT_TIMEOUT, MAX_FRAME_BYTES, SOCKET_BUFFER_BYTES, SOCKET_WRITE_TIMEOUT};
 
 pub(crate) type EventSocket = WebSocket<ProgressStream>;
 
@@ -25,6 +29,12 @@ pub(crate) struct ProgressStream {
 }
 
 impl ProgressStream {
+    #[cfg(unix)]
+    pub(crate) fn stream(&self) -> &TcpStream {
+        &self.stream
+    }
+
+    #[cfg(not(unix))]
     pub(crate) fn set_read_timeout(&self, timeout: Option<Duration>) -> std::io::Result<()> {
         self.stream.set_read_timeout(timeout)
     }
@@ -42,7 +52,14 @@ impl Read for ProgressStream {
 
 impl Write for ProgressStream {
     fn write(&mut self, buffer: &[u8]) -> std::io::Result<usize> {
-        self.stream.write(buffer)
+        #[cfg(unix)]
+        {
+            write_with_timeout(&self.stream, buffer, SOCKET_WRITE_TIMEOUT)
+        }
+        #[cfg(not(unix))]
+        {
+            self.stream.write(buffer)
+        }
     }
 
     fn flush(&mut self) -> std::io::Result<()> {
@@ -121,6 +138,8 @@ pub(crate) fn connect(
             GXSERVER_PROTOCOL_VERSION.to_string(),
         );
     let config = WebSocketConfig::default()
+        .read_buffer_size(SOCKET_BUFFER_BYTES)
+        .write_buffer_size(SOCKET_BUFFER_BYTES)
         .max_message_size(Some(MAX_FRAME_BYTES))
         .max_frame_size(Some(MAX_FRAME_BYTES));
     let stream = ProgressStream {
@@ -138,7 +157,11 @@ pub(crate) fn connect(
                 format!("the event stream handshake failed: {error}")
             }
         })?;
-    // From here on a read only blocks briefly, so the thread stays responsive to its host.
+    #[cfg(unix)]
+    configure(socket.get_ref().stream().set_nonblocking(true))?;
+    // From here on a read only blocks briefly on platforms without `SocketWaker`, so the thread
+    // stays responsive to its host.
+    #[cfg(not(unix))]
     configure(socket.get_ref().set_read_timeout(Some(SOCKET_READ_TIMEOUT)))?;
     Ok(socket)
 }

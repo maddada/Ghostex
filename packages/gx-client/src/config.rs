@@ -41,10 +41,16 @@ pub const REMOTE_SUBSCRIBE_ACK_TIMEOUT: Duration = Duration::from_secs(30);
 /// Lower bound between two resubscribes the client forces itself after a delta failed to parse.
 pub const FORCED_RESUBSCRIBE_INTERVAL: Duration = Duration::from_secs(10);
 
-/// How long one socket read may block. Bounds how late the thread notices a shutdown or a
-/// resubscribe request, so dropping the client never waits on the daemon.
+/// How long one socket read may block on platforms without `SocketWaker`. Bounds how late the
+/// thread notices a shutdown or a resubscribe request, so dropping the client never waits on the
+/// daemon.
+#[cfg(not(unix))]
 pub(crate) const SOCKET_READ_TIMEOUT: Duration = Duration::from_millis(200);
 pub(crate) const SOCKET_WRITE_TIMEOUT: Duration = Duration::from_secs(10);
+/// Per-read/write buffer chunk for tungstenite. Small deltas stay well below 16 KiB, and
+/// tungstenite reserves full capacity once from the frame header for large snapshots; keeping the
+/// read chunk small avoids zero-filling 128 KiB on every `read_in`.
+pub(crate) const SOCKET_BUFFER_BYTES: usize = 16 * 1024;
 pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 pub(crate) const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 /// A remote machine's handshake crosses its SSH tunnel, where it waits behind whatever the link is

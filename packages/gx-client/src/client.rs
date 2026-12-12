@@ -7,6 +7,8 @@ use std::sync::Arc;
 use std::thread;
 
 use ghostex_gx_protocol::ClientMessage;
+#[cfg(unix)]
+use ghostex_paths::socket_waker::SocketWaker;
 
 use crate::config::GxClientConfig;
 use crate::output::{ClientOutput, ClientStats, ClientStatsSnapshot};
@@ -37,6 +39,8 @@ impl std::error::Error for StartError {}
 /// A running client. Dropping it stops the thread without waiting for it.
 pub struct GxClient {
     commands: Sender<Command>,
+    #[cfg(unix)]
+    waker: SocketWaker,
     outputs: Receiver<ClientOutput>,
     shutdown: Arc<AtomicBool>,
     wake_pending: Arc<AtomicBool>,
@@ -54,6 +58,8 @@ impl GxClient {
         wake: impl Fn() + Send + 'static,
     ) -> Result<Self, StartError> {
         let endpoint = Endpoint::parse(&config.base_url).ok_or(StartError::UnsupportedBaseUrl)?;
+        #[cfg(unix)]
+        let waker = SocketWaker::new().map_err(StartError::Thread)?;
         let (commands, command_receiver) = mpsc::channel();
         let (output_sender, outputs) = mpsc::channel();
         let shutdown = Arc::new(AtomicBool::new(false));
@@ -64,6 +70,8 @@ impl GxClient {
             endpoint,
             outputs: output_sender,
             commands: command_receiver,
+            #[cfg(unix)]
+            waker: waker.clone(),
             shutdown: shutdown.clone(),
             wake: Box::new(wake),
             wake_pending: wake_pending.clone(),
@@ -75,12 +83,20 @@ impl GxClient {
             .map_err(StartError::Thread)?;
         Ok(Self {
             commands,
+            #[cfg(unix)]
+            waker,
             outputs,
             shutdown,
             wake_pending,
             stats,
             thread_ended: Cell::new(false),
         })
+    }
+
+    fn send_command(&self, command: Command) {
+        let _ = self.commands.send(command);
+        #[cfg(unix)]
+        self.waker.wake();
     }
 
     /// Everything the thread produced since the last call, in order. Re-arms the wake first, so
@@ -131,7 +147,7 @@ impl GxClient {
             },
         };
         if let Ok(text) = serde_json::to_string(&message) {
-            let _ = self.commands.send(Command::Send(text));
+            self.send_command(Command::Send(text));
         }
     }
 
@@ -139,7 +155,7 @@ impl GxClient {
     /// socket when there is one, else with the next connect. This is what the host does for
     /// `Effect::ResubscribePresentation`.
     pub fn request_resubscribe(&self) {
-        let _ = self.commands.send(Command::Resubscribe);
+        self.send_command(Command::Resubscribe);
     }
 
     pub fn stats(&self) -> ClientStatsSnapshot {
@@ -149,9 +165,9 @@ impl GxClient {
 
 impl Drop for GxClient {
     fn drop(&mut self) {
-        // The thread is not joined: it looks at this flag at least once per socket read timeout
-        // and between reconnect waits, and nothing it still sends can reach anyone.
+        // The thread is not joined: it wakes from `SocketWaker` (or the socket read timeout) and
+        // between reconnect waits, and nothing it still sends can reach anyone.
         self.shutdown.store(true, Ordering::Release);
-        let _ = self.commands.send(Command::Shutdown);
+        self.send_command(Command::Shutdown);
     }
 }

@@ -11,6 +11,8 @@ use ghostex_gx_protocol::{
     peek_event_type, ClientMessage, EventParseError, ServerEvent, EVENT_TYPE_API_REQUEST_HANDLED,
     GXSERVER_PROTOCOL_VERSION,
 };
+#[cfg(unix)]
+use ghostex_paths::socket_waker::SocketWaker;
 use tungstenite::{Error as SocketError, Message};
 
 use crate::config::{
@@ -51,6 +53,8 @@ pub(crate) struct Worker {
     pub(crate) endpoint: Endpoint,
     pub(crate) outputs: Sender<ClientOutput>,
     pub(crate) commands: Receiver<Command>,
+    #[cfg(unix)]
+    pub(crate) waker: SocketWaker,
     pub(crate) shutdown: Arc<AtomicBool>,
     pub(crate) wake: Box<dyn Fn() + Send>,
     pub(crate) wake_pending: Arc<AtomicBool>,
@@ -222,6 +226,8 @@ impl Worker {
         resubscribes: &mut Resubscribes,
         acknowledged_at: &mut Option<Instant>,
     ) -> Leave {
+        #[cfg(unix)]
+        self.waker.drain();
         if let Err(leave) = self.subscribe(socket, resubscribes) {
             return leave;
         }
@@ -301,7 +307,35 @@ impl Worker {
                 Err(SocketError::Io(error))
                     if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) =>
                 {
-                    continue
+                    #[cfg(unix)]
+                    {
+                        let ack_due = ack_deadline.map(|deadline| {
+                            let last_byte = socket.get_ref().last_byte_at;
+                            let frame_arriving = match (last_byte, last_message_at) {
+                                (Some(byte), Some(message)) => byte > message,
+                                (Some(_), None) => true,
+                                (None, _) => false,
+                            };
+                            if frame_arriving {
+                                if let Some(byte) = last_byte {
+                                    return deadline.max(byte + ack_timeout);
+                                }
+                            }
+                            deadline
+                        });
+                        let next_deadline = match (resubscribes.forced_due_at, ack_due) {
+                            (Some(a), Some(b)) => Some(a.min(b)),
+                            (a, b) => a.or(b),
+                        };
+                        let timeout =
+                            next_deadline.map(|due| due.saturating_duration_since(Instant::now()));
+                        if let Err(error) =
+                            self.waker.wait_readable(socket.get_ref().stream(), timeout)
+                        {
+                            return Leave::Lost(format!("the event stream failed: {error}"));
+                        }
+                    }
+                    continue;
                 }
                 Err(SocketError::ConnectionClosed | SocketError::AlreadyClosed) => {
                     return Leave::Lost("the event stream closed".to_string())
