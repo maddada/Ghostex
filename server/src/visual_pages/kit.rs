@@ -421,6 +421,8 @@ button.gx-review-info{position:absolute;top:max(6px,env(safe-area-inset-top));ri
 button.gx-review-info:hover,button.gx-review-info:focus-visible{background:var(--gx-option);color:var(--gx-fg)}
 button.gx-review-info:focus-visible{outline:2px solid currentColor}
 @media(pointer:coarse){button.gx-review-info{width:44px;height:44px}}
+html body:has(>button.gx-review-info)>.gx-outside-bar{margin-right:calc(52px + env(safe-area-inset-right));max-width:min(480px,calc(100% - 52px - 2*var(--gx-controls-inset,18px) - env(safe-area-inset-right)))}
+body:has(>button.gx-review-info)>:is(#gx-replaced,#gx-layout-notice){margin-top:calc(56px + env(safe-area-inset-top))}
 .gx-send-info{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;padding:0;border:0;background:none;color:var(--gx-muted);font:inherit;cursor:default}
 #gx-tip{position:fixed;left:0;top:0;z-index:2147483647;margin:0;inset:auto;display:flex;align-items:center;gap:16px;box-sizing:border-box;max-width:min(360px,calc(100vw - 16px));padding:8px 11px;border-radius:10px;border:1px solid var(--gx-tip-border);background:var(--gx-tip-bg);color:var(--gx-tip-fg);-webkit-backdrop-filter:blur(20px) saturate(1.15);backdrop-filter:blur(20px) saturate(1.15);font:500 12.5px/1.4 Inter,var(--font-sans);letter-spacing:0;text-align:left;white-space:normal;box-shadow:var(--gx-tip-shadow);pointer-events:none;opacity:0;visibility:hidden;transition:opacity .12s ease,visibility 0s linear .12s}
 #gx-tip.gx-tip-on{opacity:1;visibility:visible;transition:opacity .12s ease}
