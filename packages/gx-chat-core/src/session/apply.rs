@@ -203,6 +203,7 @@ pub fn apply_state_frame(
         frame.state.queue_version,
         frame.state.draft.as_deref(),
     );
+    crate::menus::busy_switch::apply(state, &frame.state.account_switch_queued);
     crate::composer::first_message::apply(state, &frame.state.first_message);
 }
 
@@ -851,6 +852,7 @@ pub fn apply_authoritative(
         result.state.queue_version,
         result.state.draft.as_deref(),
     );
+    crate::menus::busy_switch::apply(state, &result.state.account_switch_queued);
     crate::composer::first_message::apply(state, &result.state.first_message);
     state.session.error = if matches!(result.status, ChatStatus::Error) {
         Some(

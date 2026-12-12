@@ -40,6 +40,12 @@ fn choice(value: &Value) -> Option<bool> {
 }
 
 impl AccountsTab {
+    /// Whether nobody has chosen Allow or Don't allow yet: the section then asks at the top of the
+    /// page instead of waiting in the Privacy tab.
+    pub(super) fn sign_ins_undecided(&self, cx: &App) -> bool {
+        choice(&self.store.read(cx).value(SIGN_INS)).is_none()
+    }
+
     /// Whether Don't allow is chosen: the page then leaves out the accounts it can't read.
     pub(super) fn sign_ins_denied(&self, cx: &App) -> bool {
         choice(&self.store.read(cx).value(SIGN_INS)) == Some(false)

@@ -237,7 +237,13 @@ impl AccountsTab {
                         );
                     }
                     if let Some(account_id) = connected {
-                        page.select_pane(Pane::Account(account_id.clone()), cx);
+                        // A new account, added from Add account, lands on the receipt (overview.rs).
+                        let next = if matches!(page.pane, Some(Pane::Add(_) | Pane::AddPick)) {
+                            Pane::Added(account_id.clone())
+                        } else {
+                            Pane::Account(account_id.clone())
+                        };
+                        page.select_pane(next, cx);
                         page.mark_connected(account_id, cx);
                     }
                     cx.notify();

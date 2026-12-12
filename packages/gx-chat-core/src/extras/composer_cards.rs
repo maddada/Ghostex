@@ -1,7 +1,7 @@
 //! The cards above the chat box the core makes itself: "Agent not responding" with Keep waiting
 //! and Force stop, and "Branch changed" with Switch back. Both are drawn in the notice cards'
 //! tone card shell, from the document's `composerCards`: `[{ id, tone, icon?, title, body,
-//! error?, busy, close?, actions: [{ id, label, primary?, command }] }]`, each `command` a
+//! error?, busy, close?, actions: [{ id, label, primary?, danger?, command }] }]`, each `command` a
 //! `composerCard` action the renderer hands back as it is.
 //!
 //! CDXC:SessionChat 2026-11-28 DECISION:
@@ -15,7 +15,7 @@
 //! "This chat last ran on X. The project is now on Y.", with Switch back and a close button in its
 //! header; it waits while the agent works. One card shape for both, the notices' tone card.
 //! The branch chip's card (a switch that waits or failed) is a third in the same shape, made in
-//! extras/branch_picker.rs.
+//! extras/branch_picker.rs, and the account cards of a busy chat (menus/busy_switch.rs) are too.
 //! SEE-ALSO: apps/desktop/src/app/native_chat/composer_cards.rs (desktop and web),
 //! apps/mobile/app/src/chat/native/cards/ComposerCards.tsx (phone).
 
@@ -295,17 +295,30 @@ fn coordinator_v1_backup_card(state: &ChatState) -> Option<Value> {
 /// The document's `composerCards`, the not-responding card first; the branch chip's card about a
 /// switch that waits or failed (`extras/branch_picker.rs`) comes last, nearest the chip.
 pub fn project(state: &ChatState, context: &ChatContext) -> Value {
+    let cards = &state.extras.panels.composer_cards;
+    let account_cards = crate::menus::busy_switch::cards(
+        state,
+        |card| busy(state, card),
+        |card| cards.errors.get(card).cloned().unwrap_or_default(),
+    );
     Value::Array(
         [
             force_stop_card(state, context),
             coordinator_v1_backup_card(state),
             connectors_reload_card(state),
             branch_changed_card(state),
-            crate::extras::branch_picker::card(state),
-            crate::extras::chat_extensions::replace_card(state),
         ]
         .into_iter()
         .flatten()
+        .chain(account_cards)
+        .chain(
+            [
+                crate::extras::branch_picker::card(state),
+                crate::extras::chat_extensions::replace_card(state),
+            ]
+            .into_iter()
+            .flatten(),
+        )
         .collect(),
     )
 }
@@ -332,6 +345,9 @@ pub fn act(state: &mut ChatState, action: &UserAction, request_id: u64) -> Optio
     }
     if card == crate::extras::branch_picker::BRANCH_SWITCH_CARD {
         return crate::extras::branch_picker::card_action(state, &step, request_id);
+    }
+    if let Some(effect) = crate::menus::busy_switch::card_action(state, &card, &step, request_id) {
+        return effect;
     }
     match (card.as_str(), step.as_str()) {
         (FORCE_STOP_CARD, "keepWaiting") => {
@@ -376,6 +392,7 @@ pub fn settle_rpc(state: &mut ChatState, request_id: u64, answer: Result<&Value,
     };
     match answer {
         Ok(_) => {
+            crate::menus::busy_switch::settled(state, &card);
             if card == BRANCH_CHANGED_CARD {
                 state.extras.panels.composer_cards.closed_branch_change =
                     state.session.branch_change.clone();

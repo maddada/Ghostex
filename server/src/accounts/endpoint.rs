@@ -205,7 +205,12 @@ pub(crate) fn dispatch(
     }
     let mut snapshot = if matches!(
         operation,
-        "select" | "setTitlebar" | "dismissSwitch" | "retryNow" | "continueWithModel"
+        "select"
+            | "setTitlebar"
+            | "dismissSwitch"
+            | "retryNow"
+            | "continueWithModel"
+            | "cancelQueuedSwitch"
     ) || !titlebar_has_accounts
         || cached_titlebar
         || cached_list
@@ -269,6 +274,13 @@ pub(crate) fn dispatch(
                 .ok_or_else(|| DomainStateError::not_found("Account not found."))?;
             account.user_disabled = !enabled;
             store::write(&db, &registry)?;
+            if !enabled {
+                changed_sessions.extend(super::queued_switch::drop_for_account(
+                    &repository,
+                    id,
+                    super::queued_switch::TURNED_OFF,
+                )?);
+            }
             state.accounts.invalidate();
             snapshot = state.accounts.refresh(&state.paths.home_dir, true);
             // Turn on from a session's every-account-full card (limit_wait.rs `describe`): the
@@ -563,6 +575,11 @@ pub(crate) fn dispatch(
         }
         "remove" => {
             let id = required(params, "id")?;
+            changed_sessions.extend(super::queued_switch::drop_for_account(
+                &repository,
+                id,
+                super::queued_switch::REMOVED,
+            )?);
             registry.accounts.retain(|a| a.id != id);
             if !registry
                 .removed_accounts
@@ -639,6 +656,14 @@ pub(crate) fn dispatch(
             let session = get_session(&repository, params)?;
             super::recovery::retry_now(state, &repository, &db, &session)?;
             changed_sessions.push(session);
+        }
+        // The chat's Cancel switch on a switch waiting for the task to finish, and Close on one
+        // that could not happen (queued_switch.rs).
+        "cancelQueuedSwitch" => {
+            let session = get_session(&repository, params)?;
+            if super::queued_switch::clear(&repository, &session)? {
+                changed_sessions.push(session);
+            }
         }
         // A Claude cloud session keeps its account in its cloud record and runs no local agent
         // (claude_cloud/account_pick.rs).
@@ -780,47 +805,69 @@ pub(crate) fn dispatch(
                 // gets going again (its card's or its coordinator's "Use <account>").
                 let force = params.get("force").and_then(Value::as_bool) == Some(true)
                     || working && super::reset_used::waits_at_usage_limit(state, &session);
-                if !force && working {
-                    return Err(DomainStateError::bad_request(
-                        "Stop the current turn before switching accounts.",
-                    ));
-                }
-                select(
-                    state,
-                    &repository,
-                    &registry,
-                    &snapshot,
-                    &project,
-                    &session,
-                    Some(required(params, "accountId")?),
-                    if force && session["lifecycleState"].as_str() == Some("running") {
-                        SwitchSource::Forced
-                    } else {
-                        SwitchSource::Manual
-                    },
-                )?;
-                // The switch may have marked the account it left as needing sign-in (login_expired.rs), so the writes below start from the stored list.
-                registry = store::read(&db)?;
-                // Choosing a disabled account by hand is the user saying it works again (disabled.rs); otherwise the next send would move the session straight off it.
-                let chosen = required(params, "accountId")?;
-                if let Some(account) = registry
-                    .accounts
-                    .iter_mut()
-                    .find(|a| a.id == chosen && a.disabled.is_some())
-                {
-                    account.disabled = None;
-                    account.eligible = true;
-                    store::write(&db, &registry)?;
-                }
-                let selected = get_session(&repository, params)?;
-                if selected
-                    .pointer("/runtimeSettings/accountSwitchAttempt")
-                    .is_none()
-                {
-                    registry
-                        .last_used_accounts
-                        .insert(provider, required(params, "accountId")?.to_string());
-                    store::write(&db, &registry)?;
+                // `whenIdle` (the chat's "Switch when finished", queued_switch.rs): a busy session
+                // keeps working and switches once its task ends. Without it nothing changes for
+                // older clients and the CLI.
+                let when_idle = params.get("whenIdle").and_then(Value::as_bool) == Some(true);
+                if !force && working && when_idle {
+                    super::queued_switch::queue(
+                        &repository,
+                        &registry,
+                        &snapshot,
+                        provider,
+                        &session,
+                        required(params, "accountId")?,
+                    )?;
+                    super::queued_switch::spawn_waiter(
+                        state,
+                        required(params, "projectId")?,
+                        required(params, "sessionId")?,
+                    );
+                } else {
+                    if !force && working {
+                        return Err(DomainStateError::bad_request(
+                            "Stop the current turn before switching accounts.",
+                        ));
+                    }
+                    // A switch picked now replaces one waiting for the task to finish.
+                    super::queued_switch::clear(&repository, &session)?;
+                    select(
+                        state,
+                        &repository,
+                        &registry,
+                        &snapshot,
+                        &project,
+                        &session,
+                        Some(required(params, "accountId")?),
+                        if force && session["lifecycleState"].as_str() == Some("running") {
+                            SwitchSource::Forced
+                        } else {
+                            SwitchSource::Manual
+                        },
+                    )?;
+                    // The switch may have marked the account it left as needing sign-in (login_expired.rs), so the writes below start from the stored list.
+                    registry = store::read(&db)?;
+                    // Choosing a disabled account by hand is the user saying it works again (disabled.rs); otherwise the next send would move the session straight off it.
+                    let chosen = required(params, "accountId")?;
+                    if let Some(account) = registry
+                        .accounts
+                        .iter_mut()
+                        .find(|a| a.id == chosen && a.disabled.is_some())
+                    {
+                        account.disabled = None;
+                        account.eligible = true;
+                        store::write(&db, &registry)?;
+                    }
+                    let selected = get_session(&repository, params)?;
+                    if selected
+                        .pointer("/runtimeSettings/accountSwitchAttempt")
+                        .is_none()
+                    {
+                        registry
+                            .last_used_accounts
+                            .insert(provider, required(params, "accountId")?.to_string());
+                        store::write(&db, &registry)?;
+                    }
                 }
             }
             // `limit_wait::acknowledge` already published every mutated session; avoid re-publishing
@@ -1090,6 +1137,38 @@ pub(crate) fn publish(
 /// Why a session on its own login cannot be switched (see `launch::session_uses_own_login`).
 pub(crate) const OWN_LOGIN_SWITCH_REFUSED: &str =
     "This agent uses its own login, set in its command, so Ghostex doesn't switch its account.";
+/// The saved account a session of `provider` may switch to now, or why not: a manual pick and a
+/// switch queued for the end of the task (queued_switch.rs) refuse the same accounts.
+pub(crate) fn switch_target<'a>(
+    registry: &'a Registry,
+    snapshot: &Snapshot,
+    provider: Provider,
+    id: &str,
+) -> Result<&'a SavedAccount, DomainStateError> {
+    let account = registry
+        .accounts
+        .iter()
+        .find(|a| a.id == id && a.provider == provider)
+        .ok_or_else(|| {
+            DomainStateError::bad_request("Choose a registered account for this provider.")
+        })?;
+    if account.user_disabled {
+        return Err(DomainStateError::bad_request(
+            "This account is turned off in Settings > Accounts. Turn it on there to switch to it.",
+        ));
+    }
+    if !snapshot.accounts.iter().any(|a| {
+        a.provider == provider
+            && a.selector == account.selector
+            && a.identity == account.identity
+            && a.status == "ready"
+    }) {
+        return Err(DomainStateError::bad_request(
+            "This account needs to be reconnected first.",
+        ));
+    }
+    Ok(account)
+}
 pub(crate) fn select(
     state: &AppState,
     repository: &DomainRepository<'_>,
@@ -1140,28 +1219,7 @@ pub(crate) fn select(
         .cloned()
         .unwrap_or_default();
     if let Some(id) = id {
-        let account = registry
-            .accounts
-            .iter()
-            .find(|a| a.id == id && a.provider == provider)
-            .ok_or_else(|| {
-                DomainStateError::bad_request("Choose a registered account for this provider.")
-            })?;
-        if account.user_disabled {
-            return Err(DomainStateError::bad_request(
-                "This account is turned off in Settings > Accounts. Turn it on there to switch to it.",
-            ));
-        }
-        if !snapshot.accounts.iter().any(|a| {
-            a.provider == provider
-                && a.selector == account.selector
-                && a.identity == account.identity
-                && a.status == "ready"
-        }) {
-            return Err(DomainStateError::bad_request(
-                "This account needs to be reconnected first.",
-            ));
-        }
+        let account = switch_target(registry, snapshot, provider, id)?;
         // The resumed conversation has to be where the new account's Claude reads it; see conversation_link.rs.
         if provider == Provider::Claude {
             super::conversation_link::bring_claude_conversation(

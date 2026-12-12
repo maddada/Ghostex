@@ -1,9 +1,6 @@
-//! `AccountManager` and `AccountSetup` (accounts/manager.tsx (deleted 2026-10-01)): the account
-//! list beside the selected pane (an account, a provider's rules, or Add account), with Claude
-//! Swap and Codex Swap as quiet lines under them.
-//!
-//! CDXC:Settings 2026-10-14 DECISION:
-//! User picked layout B, "List and detail", for Settings > Accounts: each provider's saved accounts (session badge, name, a usage bar, Reconnect when the login stopped working) and its rules in a list on the left, the selected account's usage and settings on the right, Add account and the connection guide in each provider's list header, and Claude Swap / Codex Swap as one quiet line each under the panes. Supersedes the Settings 2026-09-10 decision that listed the accounts as expandable rows in one card per provider.
+//! `AccountSetup` (accounts/manager.tsx (deleted 2026-10-01)): Add account's agent picker and a
+//! Claude or Codex add, each shown in the page's focused pane (overview.rs). The List and detail
+//! layout of CDXC:Settings 2026-10-14 is superseded by CDXC:Settings 2026-12-12 in overview.rs.
 use super::super::super::super::native_modal_kit::*;
 use super::super::super::palette::SettingsPalette;
 use super::data::{Account, AccountsState, helper_label, provider_label};
@@ -12,7 +9,7 @@ use super::widgets::{account_logo, account_text};
 use super::{AccountsTab, Pane};
 use gpui::{
     AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    SharedString, Styled as _, Window, div, px,
 };
 use gpui_component::{h_flex, v_flex};
 
@@ -23,83 +20,9 @@ pub(crate) struct SetupDraft {
 }
 
 impl AccountsTab {
-    /// The list, the selected pane, and the helper lines.
-    pub(crate) fn render_manager(
-        &mut self,
-        p: &SettingsPalette,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let Some(data) = self.client.read(cx).data.clone() else {
-            return div().into_any_element();
-        };
-        let providers = self.sign_in_providers(cx);
-        let pane = self.effective_pane(&data, providers);
-        let list = self.render_account_list(p, &data, &pane, cx);
-        let detail = match &pane {
-            Pane::Account(id) => {
-                let account = data
-                    .accounts()
-                    .into_iter()
-                    .find(|account| account.id() == *id);
-                match account {
-                    Some(account) if account.usage_only() => {
-                        self.render_usage_account_detail(p, &account, window, cx)
-                    }
-                    Some(account) => {
-                        let accounts = data.registered(&account.provider());
-                        self.render_account_detail(p, &account, &accounts, window, cx)
-                    }
-                    None => div().into_any_element(),
-                }
-            }
-            Pane::Rules(provider) => self.render_rules_pane(p, provider, &data, window, cx),
-            Pane::Add(provider) => self.render_add_pane(p, provider, &data, window, cx),
-            Pane::AddPick => self.render_add_pick(p, &data, cx),
-            Pane::AddUsage(provider) => self.render_add_usage_pane(p, provider, window, cx),
-            Pane::AddHub => self.render_add_hub_pane(p, window, cx),
-            Pane::Hub(id) => match data.hub(id) {
-                Some(hub) => self.render_hub_pane(p, &hub, window, cx),
-                None => div().into_any_element(),
-            },
-            Pane::HubAccount(id) => match data.hub_account(id) {
-                Some((hub, account)) => self.render_hub_account_pane(p, &hub, &account, window, cx),
-                None => div().into_any_element(),
-            },
-        };
-        // Only a running Claude Swap or Codex Swap action and the Uninstall confirmation.
-        let footer: Vec<AnyElement> = providers
-            .iter()
-            .copied()
-            .flat_map(|provider| self.render_helper_footer(p, provider, cx))
-            .collect();
-        v_flex()
-            .w_full()
-            .gap(px(10.0))
-            .child(
-                h_flex()
-                    .w_full()
-                    .items_start()
-                    .gap(px(12.0))
-                    .child(list)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .rounded(px(MODAL_RADIUS_SECTION))
-                            .border_1()
-                            .border_color(hsla(p.hairline))
-                            .bg(hsla(p.raised))
-                            .child(detail),
-                    ),
-            )
-            .children(footer)
-            .into_any_element()
-    }
-
     /// `AccountSetup`: Add a <provider> account. Installs the helper first when it is missing,
     /// offers logins the helper already saved, and otherwise signs in to a new one.
-    fn render_add_pane(
+    pub(super) fn render_add_pane(
         &mut self,
         p: &SettingsPalette,
         provider: &'static str,
@@ -312,111 +235,58 @@ impl AccountsTab {
         }
     }
 
-    /// Add account: the providers, and the logins Claude Swap or Codex Swap already saved.
+    /// Add account: the agent first (Claude and Codex), the logins Claude Swap or Codex Swap
+    /// already keep, then Track usage only and a CLIProxyAPI hub. With nothing saved yet it is the
+    /// page's first screen, "Choose your agent".
     ///
     /// CDXC:Settings 2026-11-05 DECISION:
     /// User asked for adding an account to work like the reference flow they chose: one Add account button, then a provider list ("Choose a provider to sign in to."), and the browser opens as soon as one is picked. Logins Claude Swap or Codex Swap already keep are listed under it with an Add button, replacing the Login to add menu of the old Add pane.
-    fn render_add_pick(
+    /// Since 2026-12-12 (CDXC:Settings in overview.rs, Q1 "Agent first") the agents come first as large choices and the usage-only meters sit one step further, under Track usage only.
+    pub(super) fn render_add_pick(
         &mut self,
         p: &SettingsPalette,
         data: &AccountsState,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let hide = self.hide_emails(cx);
-        let row = |id: SharedString,
-                   logo: AnyElement,
-                   title: String,
-                   note: Option<String>,
-                   trailing: AnyElement| {
-            h_flex()
-                .id(id)
-                .w_full()
-                .px(px(10.0))
-                .py(px(8.0))
-                .gap(px(10.0))
-                .items_center()
-                .rounded(px(MODAL_RADIUS_CONTROL))
-                .border_1()
-                .border_color(hsla(p.hairline))
-                .bg(hsla(p.foreground_alpha(0.02)))
-                .child(logo)
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .child(
-                            div()
-                                .text_size(px(13.0))
-                                .text_color(hsla(p.foreground))
-                                .child(title),
-                        )
-                        .children(note.map(|note| {
-                            div()
-                                .text_size(px(11.5))
-                                .text_color(hsla(p.muted))
-                                .child(note)
-                        })),
-                )
-                .child(trailing)
-        };
-        let mut body: Vec<AnyElement> = vec![muted(p, "Choose a provider to sign in to.".into())];
-        let machine_name = self.shown_machine_name(cx);
+        let place = self.helper_place(cx);
+        let sign_in = self.sign_in_providers(cx);
         let usage_providers = self.offered_usage_providers(cx);
-        for provider in self
-            .sign_in_providers(cx)
+        let nothing_saved = sign_in
             .iter()
-            .copied()
-            .chain(usage_providers.iter().copied())
-        {
-            let usage_only = super::data::USAGE_PROVIDERS.contains(&provider);
+            .chain(super::data::USAGE_PROVIDERS.iter())
+            .all(|provider| data.listed(provider).is_empty());
+        let mut body: Vec<AnyElement> = Vec::new();
+        let mut agents: Vec<AnyElement> = Vec::new();
+        for provider in sign_in.iter().copied() {
             let pick_data = data.clone();
-            body.push(
-                row(
-                    SharedString::from(format!("accounts-pick-{provider}")),
-                    account_logo(p, provider, 18.0),
-                    provider_label(provider).to_string(),
-                    usage_only.then(|| "Currently limited to 1 account per machine".to_string()),
-                    super::super::super::fields::settings_icon(
-                        "modals/settings/chevron-right.svg",
-                        14.0,
-                        p.muted,
-                    )
-                    .into_any_element(),
-                )
-                .cursor_pointer()
-                .hover(|this| this.bg(hsla(p.raised_hover)))
-                .on_click(cx.listener(move |page, _: &gpui::ClickEvent, _window, cx| {
+            let note = if data.listed(provider).is_empty() {
+                format!("Sign in on {place}")
+            } else {
+                "Add another account".to_string()
+            };
+            agents.push(super::overview::destination(
+                p,
+                SharedString::from(format!("accounts-pick-{provider}")),
+                account_logo(p, provider, 24.0),
+                provider_label(provider).to_string(),
+                Some(note),
+                cx.listener(move |page, _: &gpui::ClickEvent, _window, cx| {
                     page.pick_provider(provider, &pick_data, cx)
-                }))
-                .into_any_element(),
-            );
+                }),
+            ));
         }
-        // CLIProxyAPI hubs, only while that extension is on (gxserver sends `cliproxyHubs` then).
-        if data.hubs().is_some() {
+        if !agents.is_empty() {
             body.push(
-                row(
-                    SharedString::from("accounts-pick-hub"),
-                    super::super::super::fields::settings_icon(
-                        "modals/settings/server.svg",
-                        18.0,
-                        p.muted,
+                h_flex()
+                    .w_full()
+                    .gap(px(10.0))
+                    .children(
+                        agents
+                            .into_iter()
+                            .map(|card| div().flex_1().min_w_0().child(card)),
                     )
                     .into_any_element(),
-                    "CLIProxyAPI hub".to_string(),
-                    Some("A hub you run".to_string()),
-                    super::super::super::fields::settings_icon(
-                        "modals/settings/chevron-right.svg",
-                        14.0,
-                        p.muted,
-                    )
-                    .into_any_element(),
-                )
-                .cursor_pointer()
-                .hover(|this| this.bg(hsla(p.raised_hover)))
-                .on_click(cx.listener(|page, _: &gpui::ClickEvent, _window, cx| {
-                    page.select_pane(Pane::AddHub, cx)
-                }))
-                .into_any_element(),
             );
         }
         let saved: Vec<Account> = data
@@ -427,13 +297,7 @@ impl AccountsTab {
             })
             .collect();
         if !saved.is_empty() {
-            body.push(muted(
-                p,
-                match &machine_name {
-                    Some(name) => format!("Already signed in on {name}:"),
-                    None => "Already signed in on this computer:".to_string(),
-                },
-            ));
+            body.push(muted(p, format!("Already signed in on {place}:")));
             for account in saved {
                 let provider: &'static str = if account.provider() == "claude" {
                     "claude"
@@ -465,64 +329,114 @@ impl AccountsTab {
                     cx,
                 );
                 body.push(
-                    row(
-                        SharedString::from(format!("accounts-pick-saved-row-{}", account.id())),
-                        account_logo(p, provider, 18.0),
-                        name,
-                        Some(format!(
-                            "{} · kept by {}",
-                            provider_label(provider),
-                            helper_label(provider)
-                        )),
-                        add,
-                    )
-                    .into_any_element(),
+                    h_flex()
+                        .id(SharedString::from(format!(
+                            "accounts-pick-saved-row-{}",
+                            account.id()
+                        )))
+                        .w_full()
+                        .px(px(12.0))
+                        .py(px(8.0))
+                        .gap(px(10.0))
+                        .items_center()
+                        .rounded(px(MODAL_RADIUS_CONTROL))
+                        .border_1()
+                        .border_color(hsla(p.hairline))
+                        .child(account_logo(p, provider, 18.0))
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .text_size(px(13.0))
+                                        .text_color(hsla(p.foreground))
+                                        .child(name),
+                                )
+                                .child(div().text_size(px(11.5)).text_color(hsla(p.muted)).child(
+                                    format!(
+                                        "{} · kept by {}",
+                                        provider_label(provider),
+                                        helper_label(provider)
+                                    ),
+                                )),
+                        )
+                        .child(add)
+                        .into_any_element(),
                 );
             }
         }
-        body.push(muted(
-            p,
-            match &machine_name {
-                Some(name) => format!("Claude and Codex accounts share their conversations, so a conversation carries on with another account when one hits its limit. The sign-in runs on {name}, and its page opens here."),
-                // Names only the providers this computer offers above (Claude and Codex are not
-                // while Don't allow is chosen).
-                None => {
-                    let mut lines = Vec::new();
-                    if !self.sign_in_providers(cx).is_empty() {
-                        lines.push("Claude and Codex accounts share their conversations, so a conversation carries on with another account when one hits its limit.".to_string());
-                    }
-                    let usage: Vec<&str> = usage_providers
-                        .iter()
-                        .map(|provider| provider_label(provider))
-                        .collect();
-                    if let Some((last, rest)) = usage.split_last() {
-                        let names = if rest.is_empty() {
-                            last.to_string()
-                        } else {
-                            format!("{} and {last}", rest.join(", "))
-                        };
-                        lines.push(format!("{names} are currently limited to one account per computer."));
-                    }
-                    lines.join(" ")
-                }
-            },
-        ));
-        v_flex()
-            .id("accounts-add-pick")
-            .w_full()
-            .p(px(DETAIL_INSET))
-            .gap(px(8.0))
-            .child(
-                div()
-                    .pb(px(4.0))
-                    .text_size(px(16.0))
-                    .line_height(px(22.0))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(hsla(p.foreground))
-                    .child(ghostex_i18n::tr("Add account")),
+        if !usage_providers.is_empty() {
+            let names: Vec<&str> = usage_providers
+                .iter()
+                .map(|provider| provider_label(provider))
+                .collect();
+            let names = match names.split_last() {
+                Some((last, rest)) if !rest.is_empty() => format!("{} or {last}", rest.join(", ")),
+                Some((last, _)) => last.to_string(),
+                None => String::new(),
+            };
+            body.push(super::overview::destination(
+                p,
+                SharedString::from("accounts-pick-usage"),
+                super::super::super::fields::settings_icon(
+                    "modals/settings/chart-bar.svg",
+                    20.0,
+                    p.muted,
+                )
+                .into_any_element(),
+                "Track usage only".to_string(),
+                Some(names),
+                cx.listener(|page, _: &gpui::ClickEvent, _window, cx| {
+                    page.select_pane(Pane::AddUsagePick, cx)
+                }),
+            ));
+        }
+        // CLIProxyAPI hubs, only while that extension is on (gxserver sends `cliproxyHubs` then).
+        if data.hubs().is_some() {
+            body.push(super::overview::destination(
+                p,
+                SharedString::from("accounts-pick-hub"),
+                super::super::super::fields::settings_icon(
+                    "modals/settings/server.svg",
+                    20.0,
+                    p.muted,
+                )
+                .into_any_element(),
+                "CLIProxyAPI hub".to_string(),
+                Some("Use a hub you run".to_string()),
+                cx.listener(|page, _: &gpui::ClickEvent, _window, cx| {
+                    page.select_pane(Pane::AddHub, cx)
+                }),
+            ));
+        }
+        let (title, note) = if nothing_saved && !sign_in.is_empty() {
+            (
+                "Choose your agent",
+                "Save an account to see its usage and switch accounts when one runs out.",
             )
-            .children(body)
-            .into_any_element()
+        } else {
+            (
+                "Add account",
+                "Accounts of one agent share their chat history. New ones are used automatically.",
+            )
+        };
+        let mark = super::super::super::fields::settings_icon(
+            "modals/settings/users.svg",
+            24.0,
+            p.foreground,
+        )
+        .into_any_element();
+        let _ = DETAIL_INSET;
+        super::overview::focused_stage(
+            p,
+            "accounts-add-pick",
+            mark,
+            title.to_string(),
+            Some(note.to_string()),
+            body,
+            Vec::new(),
+        )
     }
 
     /// Run in terminal under a helper's install command, when the shown computer's gxserver offers

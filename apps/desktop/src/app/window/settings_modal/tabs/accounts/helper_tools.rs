@@ -56,6 +56,7 @@ impl AccountsTab {
         cx: &mut Context<Self>,
     ) {
         let mut finished = false;
+        let mut installs: Vec<(&'static str, bool)> = Vec::new();
         for tool in &next {
             let Some(job) = tool.job() else {
                 continue;
@@ -74,6 +75,13 @@ impl AccountsTab {
                 continue;
             }
             finished = true;
+            if job["action"] == "install"
+                && let Some(known) = super::data::PROVIDERS
+                    .into_iter()
+                    .find(|known| *known == provider)
+            {
+                installs.push((known, job["status"] == "complete"));
+            }
             let name = helper_label(&provider);
             let (_, done, failed) = action_words(job["action"].as_str().unwrap_or_default());
             if job["status"] == "complete" {
@@ -101,7 +109,15 @@ impl AccountsTab {
             }
         }
         self.helpers.tools = next;
-        if finished {
+        // Install & sign in opens the browser once its install ends (overview.rs), after reading
+        // the accounts again; any other finished action just reads them again.
+        let continues = installs
+            .iter()
+            .any(|(provider, _)| self.install_then_sign_in.contains(provider));
+        for (provider, installed) in installs {
+            self.continue_after_install(provider, installed, cx);
+        }
+        if finished && !continues {
             self.account_request(json!({ "operation": "list", "refresh": true }), None, cx);
         }
         self.sync_helper_poll(cx);
@@ -176,7 +192,7 @@ impl AccountsTab {
     }
 
     /// `checkForUpdates(provider)`.
-    fn check_helper_updates(&mut self, provider: String, cx: &mut Context<Self>) {
+    pub(super) fn check_helper_updates(&mut self, provider: String, cx: &mut Context<Self>) {
         self.helpers.checking = true;
         cx.notify();
         self.load_helper_tools_then(
@@ -553,7 +569,7 @@ impl AccountsTab {
         rows
     }
 
-    fn render_helper_setup_row(
+    pub(super) fn render_helper_setup_row(
         &mut self,
         p: &SettingsPalette,
         provider: &'static str,

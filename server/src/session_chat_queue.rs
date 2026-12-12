@@ -166,6 +166,9 @@ pub struct SessionChatQueueSnapshot {
     pub queue_version: Option<u64>,
     pub draft: Option<SessionChatDraft>,
     pub account_switch: Option<Value>,
+    /// A switch to another account waiting for the agent's task to finish, or one that could not
+    /// happen (accounts/queued_switch.rs).
+    pub account_switch_queued: Option<Value>,
     /// The retry after a connection or server error (accounts/api_errors.rs `chat_state`).
     pub api_retry: Option<Value>,
     pub async_questions_since: Option<i64>,
@@ -287,6 +290,12 @@ impl SessionChatQueueSnapshot {
             "accountSwitch".to_string(),
             self.account_switch.clone().unwrap_or(Value::Null),
         );
+        // New and optional: chat cores before 2026-12-12 (phones on 11.2.1 and later included)
+        // ignore it, and an older gxserver never writes it.
+        target.insert(
+            "accountSwitchQueued".to_string(),
+            self.account_switch_queued.clone().unwrap_or(Value::Null),
+        );
         target.insert(
             "apiRetry".to_string(),
             self.api_retry.clone().unwrap_or(Value::Null),
@@ -338,6 +347,7 @@ impl SessionChatQueueSnapshot {
         let mut revision = serde_json::to_string(&self.pending_model_selection).unwrap_or_default();
         revision.push_str(&serde_json::to_string(&self.first_message).unwrap_or_default());
         revision.push_str(&serde_json::to_string(&self.account_switch).unwrap_or_default());
+        revision.push_str(&serde_json::to_string(&self.account_switch_queued).unwrap_or_default());
         revision.push_str(&serde_json::to_string(&self.api_retry).unwrap_or_default());
         revision.push_str(&serde_json::to_string(&self.async_questions_since).unwrap_or_default());
         revision.push_str(&serde_json::to_string(&self.forked_at).unwrap_or_default());
@@ -1509,6 +1519,7 @@ fn read_snapshot(
             resource_index: Default::default(),
             resource_digest: 0,
             account_switch: crate::accounts::switch_progress::read(db, project_id, session_id),
+            account_switch_queued: crate::accounts::queued_switch::read(db, project_id, session_id),
             api_retry: read_api_retry(db, project_id, session_id),
             queue,
             queue_version: u64::try_from(queue_version).ok(),

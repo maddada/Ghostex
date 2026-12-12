@@ -318,6 +318,11 @@ pub(crate) mod tests {
             } else {
                 Tri::Value(json!(tag))
             },
+            account_switch_queued: if flag {
+                Tri::Null
+            } else {
+                Tri::Value(json!({ "accountId": tag }))
+            },
             pending_model_selection: Tri::Value(json!(tag)),
             first_message: if flag {
                 Tri::Null

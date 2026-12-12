@@ -360,6 +360,12 @@ impl AccountsTab {
                     .into_any_element(),
             );
         }
+        // Start work: a chat on this account once, and new chats here (overview.rs).
+        if let Some(data) = self.client.read(cx).data.clone()
+            && let Some(start) = self.render_start_rows(p, account, &data, cx)
+        {
+            blocks.push(start);
+        }
         blocks.push(self.render_detail_rows(p, account, accounts, &draft, busy, hide, window, cx));
         if draft.remove {
             blocks.push(self.render_remove_confirmation(p, account, busy, hide, cx));
@@ -539,7 +545,7 @@ impl AccountsTab {
     ///
     /// CDXC:AgentProviders 2026-11-05 DECISION:
     /// User picked "One menu" for an account's switches (Q1335) and said "'Use this account: Off' sounds wrong man, find better word". The Enabled and Auto-switch switches are one Use this account menu: Automatically (auto-switch on), Only when I pick it (auto-switch off) and Paused (the account turned off, CDXC:AgentProviders 2026-10-14 on `SavedAccount::user_disabled`), still saved as `eligible` and `userDisabled`. Show usage in the sidebar stays its own switch. Supersedes the 2026-10-14 Auto-switch switch and Enabled row.
-    fn render_use_row(
+    pub(super) fn render_use_row(
         &mut self,
         p: &SettingsPalette,
         account: &Account,

@@ -448,6 +448,13 @@ impl GhostexGpuiApp {
                     }
                 }
             }
+            // Settings › Accounts' Start chatting: a new chat of that agent on that account.
+            "runSidebarAgent" => {
+                self.gx_store_run_sidebar_agent_message(
+                    &serde_json::Value::Object(command.clone()),
+                    cx,
+                );
+            }
             command_type if gpui_app_modal_unsupported_settings_command_noop(command_type) => {}
             command_type if self.gx_store_run_app_modal_create_command(command_type, cx) => {}
             _ => {}

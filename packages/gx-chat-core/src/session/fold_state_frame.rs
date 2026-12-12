@@ -69,6 +69,7 @@ pub fn fold_state_frame(mut folded: FoldedSnapshot, frame: &ChatStateFrame) -> F
         forked_at: _,
         account_switch: _,
         api_retry: _,
+        account_switch_queued: _,
         pending_model_selection: _,
         first_message: _,
         // Merged.
@@ -176,6 +177,7 @@ pub fn fold_state_frame(mut folded: FoldedSnapshot, frame: &ChatStateFrame) -> F
         forked_at,
         account_switch,
         api_retry,
+        account_switch_queued,
         pending_model_selection,
         first_message,
     );

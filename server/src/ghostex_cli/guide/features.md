@@ -4397,8 +4397,9 @@ start of the pill strip above the chat box (it shortens to Draft, or just its
 icon, when the chat box is narrow). Click (or tap) it to preview the draft, then
 choose Use draft to load it into your input, or Dismiss to keep what you have.
 
-**What Ghostex reads** is the first section of Settings > Accounts (and of
-Accounts on the phone). **Claude and Codex sign-ins** asks whether Ghostex may
+**What Ghostex reads** is on the Privacy tab of Settings > Accounts (it shows at
+the top of the page until you choose, and is the first section of Accounts on
+the phone). **Claude and Codex sign-ins** asks whether Ghostex may
 read them: it uses them to show your usage and limits, switch accounts when one
 hits its limit, claim free limit resets, open Claude cloud sessions and use
 ChatGPT for voice (Details lists the files it reads). **Allow** keeps all of
@@ -4416,16 +4417,21 @@ on this version, even with Settings > Sync off, and both keep your choice when y
 settings to defaults. Settings: `agentSignIns`,
 `readChatsOutsideGhostex` (only you can change them, not an agent).
 
-Settings > Accounts saves Claude and Codex logins, and shows the usage of
-Grok Build, Cursor, Copilot and Antigravity accounts. The left side lists each provider's
-accounts, each with a usage bar (or "Sign in needed" when a login stopped
-working: its Reconnect is on the right), and the Claude and Codex rules. At its
-foot sit a row of logos (Claude and Codex always, and Grok Build, Cursor,
-Antigravity and Copilot while none of that kind is added; click one to sign in to it) and one
-**Add account** button, which lists every provider. Within each provider, turned-off accounts (Disabled)
-sit at the bottom, below the ones in use and the ones that need a sign-in. Click one
-to see it on the right: its usage bars with reset times (labelled 5 hours, 7
-days and Fable), Name, **Use this account** (Automatically: Ghostex may start sessions on
+Settings > Accounts (its own page in the Settings sidebar, right below Agents)
+saves Claude and Codex logins, and shows the usage of Grok Build, Cursor,
+Copilot and Antigravity accounts. Its tabs are **Overview**, **Rules** (which
+account new chats start on, and what happens at a limit), **Privacy**, **Tools**
+(Claude Swap, Codex Swap and other sign-ins) and **Hubs** (while CLIProxyAPI is
+on). The Overview lists each agent's accounts with which one new chats start on,
+and each account shows its 5-hour and weekly usage with reset times, or "Sign in
+needed" with **Reconnect** when its login stopped working; usage-only accounts
+sit under Usage only. Turned-off accounts (Paused) sit at the bottom.
+**Add account** starts by picking the agent (Claude or Codex), with Track usage
+only for Grok Build, Cursor, Copilot and Antigravity, and CLIProxyAPI hub while
+that is on; with nothing saved yet, that choice is the page itself. Every task
+(adding an account, a sign-in, an account's details) takes the whole page, with
+**Back to accounts** above it. **Manage** on an account opens its details: its
+usage bars (labelled 5 hours, 7 days and Fable), Name, **Use this account** (Automatically: Ghostex may start sessions on
 it and move sessions to it at a limit; Only when I pick it: automatic switching
 skips it; Paused), Show usage in the sidebar, and under Advanced the Session
 badge (up to two letters or numbers on its session icons) and its Account
@@ -4433,8 +4439,9 @@ number, which you can swap with another account's. A Claude account also shows
 **claude.ai in Ghostex**: whether its own Browser profile is signed in to
 claude.ai for its cloud sessions and the Claude view, with **Sign in to
 claude.ai** or **Sign out** (see Claude cloud sessions). Changes save as you make
-them; the account's ⋯ menu holds Sign in again and Remove…, which asks first and
-says how many sessions use the account.
+them; **Start work** makes it the account new chats of that agent start on, or
+starts a chat on it now; the account's ⋯ menu holds Sign in again and Remove…,
+which asks first and says how many sessions use the account.
 While a Native Claude or Codex chat works, the 5-hour and weekly bars of the
 account it runs on move as the agent reports its limits, without waiting for
 Ghostex's next reading; a Native chat on a login with no saved account shows
@@ -4466,11 +4473,16 @@ box for a sign-in code appears only if the browser shows one, and the sign-in
 log stays under Details), and the account shows Connected with fresh usage when
 you finish. If the browser signed in to another account, Settings names it and
 offers Try again or adding it as a new account. To add an account, click **Add
-account** and pick a provider: your browser opens on its sign-in page right
-away, and Settings waits with Copy link and Open browser until you finish, then
-shows the new account. Nothing needs typing first: pick the account in the
-browser (Codex needs Codex Swap 0.3.6 or later for this; Settings offers the
-update). Claude and Codex accounts always share chat history between a
+account** and pick the agent: your browser opens on its sign-in page right
+away, and Settings waits with Copy link and Open browser until you finish (or
+**Finish later**, which keeps the sign-in waiting at the top of the Overview).
+When Claude Swap or Codex Swap isn't installed yet, **Install & sign in**
+installs it and then opens the browser. Nothing needs typing first: pick the
+account in the browser (Codex needs Codex Swap 0.3.6 or later for this;
+Settings offers the update). The new account starts on Use this account
+Automatically and shows in the sidebar; the screen after it saved can change
+that, start a chat on it, or open the account. Chats already running keep their
+accounts. Claude and Codex accounts always share chat history between a
 provider's accounts, so a conversation carries on with another account when one
 runs out. Logins that Claude Swap or Codex Swap already keep on the computer are
 listed under the providers with an Add button.
@@ -4579,12 +4591,12 @@ lists hubs and their accounts, `update` and `remove` change them.
 kept). Setting: `cliProxyApiEnabled`.
 Each Codex login is its own account with its own name and settings, also when
 two people sign in to the same ChatGPT Business workspace or one person has
-several workspaces; this needs Codex Swap 0.3.2 or later (its Update is in the ⋯
-menu at the top of Settings > Accounts), and accounts saved earlier keep
+several workspaces; this needs Codex Swap 0.3.2 or later (its Update is on the
+Tools tab of Settings > Accounts), and accounts saved earlier keep
 their names, settings and sessions.
 Quick launch, the main launcher row, and any session started without
 picking an account use New sessions start on in each provider's rules (Claude
-rules or Codex rules in the list). The automatic rules only consider accounts
+rules or Codex rules on the Rules tab). The automatic rules only consider accounts
 set to Use this account Automatically: Auto (the default) weighs remaining limit against time to reset and
 picks the account that can absorb the most usage before any of its limits
 resets, Most limit remaining picks the account with the most limit left, Soonest
@@ -4608,8 +4620,8 @@ profile, link its `skills` folder to `~/.claude/skills` to use them.
 A custom agent that starts Claude Code or Codex through Wally
 (`wally claude-code -m <model>` or `wally codex -m <model>`) takes no account
 either: Wally runs it on its own key and model.
-The ⋯ menu at the top of Settings > Accounts holds Refresh accounts, How
-accounts work, and each account tool, Claude Swap (cswap) and Codex Swap (xswap),
+The Tools tab and the ⋯ menu at the top of Settings > Accounts hold Refresh
+accounts, How accounts work, and each account tool, Claude Swap (cswap) and Codex Swap (xswap),
 with its version, Update (when a newer release is out, otherwise Check for
 updates), Reinstall and Uninstall…, which asks first and keeps saved logins and
 shared conversations. Ghostex runs the update with the tool that installed it
@@ -4618,8 +4630,8 @@ one installed some other way those items are off, so update it the way you
 installed it.
 When saved accounts need Claude Swap or Codex Swap and it isn't on the computer
 (for example accounts that arrived from another computer through Settings sync),
-a row at the top of Settings > Accounts says so, with how many accounts wait for
-it and an Install button; those accounts read "Needs Claude Swap" (or Codex
+a row on the Overview of Settings > Accounts and on its Tools tab says so, with
+how many accounts wait for it and an Install button; those accounts read "Needs Claude Swap" (or Codex
 Swap) until it's installed. A failed install says why, with Try again and Copy
 details; when Codex Swap's installer needs curl and security certificates on
 Linux, the row offers to install them in a terminal.
@@ -4682,7 +4694,11 @@ pointer across other menu items, so you can move into them without rushing.
 In the chat's Accounts & limits panel the account the session is on carries an Active tag,
 and a problem with it (a login that expired or needs signing in, a usage reading that
 failed, a limit reached, the account turned off) shows on that row, with Reconnect
-when signing in again fixes it.
+when signing in again fixes it. Picking another account there while the chat is
+working asks first ("A task is running"): **Switch when finished** (the main
+choice) switches as soon as the task ends, and the chat says "Switches to … when
+this task finishes" with **Cancel switch** until then; **Restart & switch now**
+stops the task and switches at once, keeping the chat history.
 Switching a running Claude or Codex session to another account, from More
 actions > Switch Account, a terminal notice, or automatically when its account hits a usage limit,
 exits the CLI inside its own terminal and resumes the same conversation there,
@@ -6494,7 +6510,7 @@ moves a chat out of No project.
 
 Every agent on a computer asks before acting at one **permission level**, picked
 in the setup flow's Permissions step and changed anytime in **Settings >
-Permissions** (under Agents & accounts):
+Permissions** (under Agents):
 
 - **Ask for everything**: agents ask before edits, commands and leaving plan mode.
 - **Ask for risky things** (the default for new users): agents edit, build and

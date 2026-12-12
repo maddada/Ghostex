@@ -54,6 +54,7 @@ mod usage_summary;
 pub(crate) use process_login::process_arguments;
 pub(crate) use process_login::process_launch;
 pub(crate) mod autopilot_reset;
+pub(crate) mod queued_switch;
 pub(crate) mod quota_wait;
 pub(crate) mod recovery;
 mod recovery_conversation;

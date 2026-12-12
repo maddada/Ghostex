@@ -1,9 +1,8 @@
-//! The Accounts page (settings-modal/tabs/accounts.tsx (deleted 2026-10-01) wrapping accounts/manager.tsx (deleted 2026-10-01)): the Accounts
-//! section (Refresh accounts, Hide emails, the read state), then the account manager: a list of
-//! each provider's saved accounts with its rules on the left (`list.rs`), the selected account, the
-//! provider's rules or the Add account setup on the right (`editor.rs`, `rules.rs`, `manager.rs`),
-//! the sign-in flows (`connect.rs`), Claude Swap / Codex Swap as quiet footer lines
-//! (`helper_tools.rs`), and the Connect your accounts guide.
+//! The Accounts page, its own entry on the Settings rail: the Overview / Rules / Privacy / Tools /
+//! Hubs tabs and the focused pane every task opens in (`overview.rs`), an account's details
+//! (`editor.rs`), the rules (`rules.rs`), Add account (`manager.rs`), the sign-in flows
+//! (`connect.rs`), Claude Swap / Codex Swap (`helper_tools.rs`), and the Connect your accounts
+//! guide.
 //!
 //! CDXC:Settings 2026-09-28 WHY:
 //! The page reads and changes accounts through the Settings host's gxserver call
@@ -24,12 +23,14 @@ mod hubs;
 mod list;
 mod manager;
 mod menus;
+mod overview;
 mod preview;
 mod remembered_form;
 mod rules;
 pub(crate) mod sign_in_code_box;
 mod sign_in_watch;
 mod usage_flow;
+mod views;
 pub(crate) mod widgets;
 
 use super::super::fields::{
@@ -52,6 +53,7 @@ use gpui::{
 };
 use helper_tools::HelperToolsState;
 use manager::SetupDraft;
+use overview::AccountsView;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
@@ -132,6 +134,12 @@ pub(crate) struct AccountsTab {
     shown_machine: Option<String>,
     /// The sign-ins row's Details are open (What Ghostex reads).
     pub(crate) sign_ins_details: bool,
+    /// The tab shown while no focused pane is open (`overview.rs`).
+    pub(crate) view: AccountsView,
+    /// The agent the Rules tab shows.
+    pub(crate) rules_provider: &'static str,
+    /// The agents whose Install & sign in waits for its install to open the browser.
+    pub(crate) install_then_sign_in: HashSet<&'static str>,
 }
 
 /// Where the page's machine pick stands.
@@ -142,7 +150,7 @@ enum MachineShown {
     Unreachable(String),
 }
 
-/// What the account manager's right-hand pane shows.
+/// The focused pane the page shows over its tabs (`overview.rs`); `None` shows the tab.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Pane {
     /// A saved account (its id).
@@ -151,8 +159,12 @@ pub(crate) enum Pane {
     Rules(&'static str),
     /// A Claude or Codex Add account sign-in.
     Add(&'static str),
-    /// Add account's provider picker.
+    /// Add account's agent picker.
     AddPick,
+    /// Track usage only: the usage-only meters to pick from.
+    AddUsagePick,
+    /// The receipt after a sign-in added this account (its id).
+    Added(String),
     /// A Cursor, Antigravity or Copilot sign-in.
     AddUsage(&'static str),
     /// Add a CLIProxyAPI hub.
@@ -248,6 +260,9 @@ impl AccountsTab {
             antigravity_looked: None,
             shown_machine: None,
             sign_ins_details: false,
+            view: AccountsView::Overview,
+            rules_provider: "claude",
+            install_then_sign_in: HashSet::new(),
         };
         // Opened on a machine (a remote session's Reconnect, or a pick made on another page): the
         // page starts there, so the pane and sign-in the opener asked for are kept.
@@ -265,7 +280,8 @@ impl AccountsTab {
             .as_deref()
             .and_then(|provider| data::PROVIDERS.into_iter().find(|known| *known == provider))
         {
-            page.pane = Some(Pane::Rules(provider));
+            page.view = AccountsView::Rules;
+            page.rules_provider = provider;
         }
         // A Reconnect in the usage panel or the chat's Accounts & limits panel opens here on that
         // account with its sign-in started.
@@ -481,7 +497,17 @@ impl AccountsTab {
                         page.completed_job =
                             complete["id"].as_str().unwrap_or_default().to_string();
                         page.guide = None;
-                        page.select_pane(Pane::Account(account_id.to_string()), cx);
+                        // An add ends on its receipt (Q4: it starts on Automatically, changeable
+                        // there); a reconnect on the account it signed in again.
+                        let adding = matches!(page.pane, Some(Pane::Add(_) | Pane::AddPick));
+                        page.select_pane(
+                            if adding {
+                                Pane::Added(account_id.to_string())
+                            } else {
+                                Pane::Account(account_id.to_string())
+                            },
+                            cx,
+                        );
                         page.mark_connected(account_id.to_string(), cx);
                     }
                     cx.notify();
@@ -626,28 +652,25 @@ impl AccountsTab {
         cx.notify();
     }
 
-    /// The pane shown: the chosen one while it still exists, else the top account of the list, else
-    /// the first provider's Add account setup.
-    pub(crate) fn effective_pane(&self, data: &data::AccountsState, providers: &[&str]) -> Pane {
+    /// The focused pane shown: the chosen one while it still exists; `None` shows the tab.
+    pub(crate) fn effective_pane(
+        &self,
+        data: &data::AccountsState,
+        providers: &[&str],
+    ) -> Option<Pane> {
         let exists = |pane: &Pane| match pane {
             Pane::Account(id) => data
                 .accounts()
                 .iter()
                 .any(|account| account.id() == *id && account.registered()),
+            Pane::Added(id) => data.accounts().iter().any(|account| account.id() == *id),
             Pane::Rules(provider) | Pane::Add(provider) => providers.contains(provider),
-            Pane::AddPick | Pane::AddUsage(_) => true,
+            Pane::AddPick | Pane::AddUsage(_) | Pane::AddUsagePick => true,
             Pane::AddHub => data.hubs().is_some(),
             Pane::Hub(id) => data.hub(id).is_some(),
             Pane::HubAccount(id) => data.hub_account(id).is_some(),
         };
-        if let Some(pane) = self.pane.clone().filter(exists) {
-            return pane;
-        }
-        providers
-            .iter()
-            .find_map(|provider| data.listed(provider).first().map(|account| account.id()))
-            .map(Pane::Account)
-            .unwrap_or(Pane::AddPick)
+        self.pane.clone().filter(exists)
     }
 
     /// The Accounts section.
@@ -727,7 +750,6 @@ impl AccountsTab {
                 client.busy,
             )
         };
-        let refresh = connected.then(|| self.render_page_menu(&p, cx));
         let mut rows: Vec<AnyElement> = Vec::new();
         if connected && data {
             let setup = self.render_helper_setup_rows(&p, cx);
@@ -807,16 +829,8 @@ impl AccountsTab {
                 None,
             ));
         }
-        settings_section(
-            &p,
-            "Configuration",
-            Some(
-                "Turn on Show usage in the sidebar for an account to keep its stats there.".into(),
-            ),
-            refresh,
-            rows,
-        )
-        .map(IntoElement::into_any_element)
+        // The page's ⋯ menu and Refresh sit in the toolbar and under the accounts (overview.rs).
+        settings_section(&p, "Setup", None, None, rows).map(IntoElement::into_any_element)
     }
 }
 
@@ -836,9 +850,13 @@ impl Render for AccountsTab {
             )
         };
         let mut blocks: Vec<PageBlock> = Vec::new();
-        // What Ghostex reads comes first; its settings sync to every computer, so it shows whatever
-        // machine the picker shows (CDXC:AgentDataAccess 2026-11-29 in agent_reads.rs).
-        if should_show_section(&search.section(agent_reads::SECTION), None)
+        // What Ghostex reads asks first while nobody has chosen Allow or Don't allow (and in a
+        // search); once chosen it lives in the Privacy tab. Its settings sync to every computer,
+        // so it shows whatever machine the picker shows (CDXC:AgentDataAccess 2026-11-29 in
+        // agent_reads.rs).
+        let asks_first = searching || self.sign_ins_undecided(cx);
+        if asks_first
+            && should_show_section(&search.section(agent_reads::SECTION), None)
             && let Some(section) = self.render_agent_reads_section(&p, &search, cx)
         {
             blocks.push(PageBlock::section(agent_reads::SECTION, section));
@@ -887,28 +905,79 @@ impl Render for AccountsTab {
         // Antigravity stay
         // (CDXC:AgentDataAccess 2026-11-29 in server/src/agent_data_access.rs).
         let denied = self.sign_ins_denied(cx);
-        if !denied && let Some(section) = self.render_accounts_section(cx) {
-            blocks.push(PageBlock::section("accounts", section));
+        let data = self.client.read(cx).data.clone();
+        let providers = self.sign_in_providers(cx);
+        // An account toast's Open Accounts (and the preview) still name a provider's rules pane.
+        if let Some(Pane::Rules(provider)) = self.pane.clone() {
+            self.view = overview::AccountsView::Rules;
+            self.rules_provider = provider;
+            self.pane = None;
         }
-        if self.client.read(cx).data.is_some() {
-            let manager = self.render_manager(&p, window, cx);
-            blocks.push(PageBlock::section("accounts-manager", manager));
+        let focused = data
+            .as_ref()
+            .and_then(|data| self.effective_pane(data, providers));
+        // The tabs and Add account stand over the tab views; a focused pane has Back instead.
+        if !searching && focused.is_none() {
+            blocks.push(PageBlock::plain(self.render_toolbar(&p, cx)));
         }
-        blocks.push(PageBlock::section(
-            "accounts-cliproxy",
-            self.render_cliproxy_card(&p, cx),
-        ));
+        let mut flag_blocks: Vec<PageBlock> = Vec::new();
+        match (&focused, &data) {
+            (Some(pane), Some(data)) if !searching => {
+                let focused = self.render_focused_pane(&p, pane.clone(), data, window, cx);
+                blocks.push(PageBlock::section("accounts-focused", focused));
+            }
+            _ => {
+                let view = if searching {
+                    overview::AccountsView::Overview
+                } else {
+                    self.view
+                };
+                if !denied
+                    && matches!(view, overview::AccountsView::Overview)
+                    && let Some(section) = self.render_accounts_section(cx)
+                {
+                    blocks.push(PageBlock::section("accounts", section));
+                }
+                if denied && matches!(view, overview::AccountsView::Overview) {
+                    blocks.push(PageBlock::section(
+                        "accounts-access-off",
+                        self.render_access_off_section(&p, cx),
+                    ));
+                }
+                let sections: Vec<(String, AnyElement)> = match (view, &data) {
+                    (overview::AccountsView::Overview, Some(data)) => {
+                        self.render_overview(&p, data, window, cx)
+                    }
+                    (overview::AccountsView::Rules, Some(data)) => {
+                        self.render_rules_view(&p, data, window, cx)
+                    }
+                    (overview::AccountsView::Privacy, _) => self.render_privacy_view(&p, cx),
+                    (overview::AccountsView::Tools, _) => self.render_tools_view(&p, cx),
+                    (overview::AccountsView::Hubs, data) => {
+                        self.render_hubs_view(&p, data.as_ref(), cx)
+                    }
+                    _ => Vec::new(),
+                };
+                for (anchor, element) in sections {
+                    blocks.push(PageBlock::section(anchor, element));
+                }
+                // Hide emails and Screenshot mode stay this page's Power User Flags
+                // (CDXC:Settings 2026-11-27 in packages/settings-catalog power_user_flags.rs), in
+                // the fold at the bottom of the Privacy tab (and in place in a search).
+                if searching || matches!(view, overview::AccountsView::Privacy) {
+                    flag_blocks.extend(
+                        self.render_screen_sharing_section(cx)
+                            .map(|section| PageBlock::section("accounts-screen-sharing", section)),
+                    );
+                }
+            }
+        }
         if let Some(guide) = self.render_guide(&p, window, cx) {
             blocks.push(PageBlock::plain(guide));
         }
         if let Some(guide) = self.render_cliproxy_guide(&p, window, cx) {
             blocks.push(PageBlock::plain(guide));
         }
-        let flag_blocks: Vec<PageBlock> = self
-            .render_screen_sharing_section(cx)
-            .map(|section| PageBlock::section("accounts-screen-sharing", section))
-            .into_iter()
-            .collect();
         // A search that shows the Accounts card shows them in place while they are shown at all.
         if searching {
             if self
