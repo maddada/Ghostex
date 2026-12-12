@@ -220,7 +220,7 @@ impl NativeChatView {
                     div()
                         .flex_shrink_0()
                         .whitespace_nowrap()
-                        .text_size(px(13.0 * s))
+                        .text_size(px(crate::app::window::native_modal_kit::UI_TEXT_TIME * s))
                         .text_color(p.muted)
                         .child(time),
                 )
@@ -298,7 +298,10 @@ impl NativeChatView {
                                     .child(
                                         div()
                                             .flex_shrink_0()
-                                            .text_size(px(13.0 * s))
+                                            .text_size(px(
+                                                crate::app::window::native_modal_kit::UI_TEXT_TIME
+                                                    * s,
+                                            ))
                                             .text_color(p.muted)
                                             .child(text(row, "time")),
                                     ),

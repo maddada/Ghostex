@@ -142,7 +142,7 @@ impl NativeChatView {
             .flex()
             .items_center()
             .gap(px(6.0 * s))
-            .text_size(px(13.0 * s))
+            .text_size(px(crate::app::window::native_modal_kit::UI_TEXT_TIME * s))
             .text_color(p.muted)
             .when(!time.is_empty(), |meta| meta.child(time))
             .when(status.is_object(), |meta| {

@@ -976,7 +976,9 @@ impl GhostexGpuiApp {
                         .border_1()
                         .border_color(titlebar_background())
                         .bg(rgb(badge_color))
-                        .text_size(px(13.0 * scale))
+                        .text_size(px(
+                            crate::app::window::native_modal_kit::UI_TEXT_BELL_COUNT * scale
+                        ))
                         .line_height(px(12.0 * scale))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(notification_badge_text_color(badge_color, appearance.light))

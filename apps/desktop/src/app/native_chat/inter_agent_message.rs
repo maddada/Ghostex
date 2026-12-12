@@ -367,8 +367,13 @@ impl NativeChatView {
         let shape = &*SINGLE_LINE_CARD;
         // The name is cut, never collapsed: on a tight row the time steps aside, then the name's
         // marks (cards.rs `title_fit`, the user's Q3300 A).
-        let time_width =
-            super::fonts::label_width(&time, &p.font, gpui::FontWeight::NORMAL, 13.0 * s, cx) / s;
+        let time_width = super::fonts::label_width(
+            &time,
+            &p.font,
+            gpui::FontWeight::NORMAL,
+            crate::app::window::native_modal_kit::UI_TEXT_TIME * s,
+            cx,
+        ) / s;
         let (fit, title_lead, title_marks) = if card["pill"].is_object() {
             let pill = &card["pill"];
             let lead = super::fonts::label_width(
@@ -483,7 +488,7 @@ impl NativeChatView {
                     div()
                         .flex_shrink_0()
                         .whitespace_nowrap()
-                        .text_size(px(13.0 * s))
+                        .text_size(px(crate::app::window::native_modal_kit::UI_TEXT_TIME * s))
                         .text_color(p.muted)
                         .child(time),
                 )

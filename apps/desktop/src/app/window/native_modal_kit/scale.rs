@@ -42,15 +42,27 @@ pub(crate) const UI_TEXT_SMALL: f32 = UI_TEXT_MIN;
 /// User: "font is super tiny please make it bigger! ... we should have minimum size for font in this app which is the font of text in the pills of the chat box pills bar. any smaller is too tiny man". No text in the desktop app or the GPUI web build is smaller than the chat box pills' 13px (times the area's zoom): tooltips, badges, the sidebar, Inbox, menus, Settings, the Board, chat metadata and every other surface. A badge grows to hold its number instead. `cargo xtask typecheck` fails on a literal text size under it (tooling/xtask/src/min_text_size.rs).
 /// SEE-ALSO: apps/mobile/app/src/theme/palette.ts (`GhostexUiScale.textMin`, the phone's floor, its chat box pills' size).
 pub(crate) const UI_TEXT_MIN: f32 = 13.0;
-/// The exceptions to [`UI_TEXT_MIN`] the user asked for: the account number or initials drawn
-/// over an agent's logo (the chat's model pill, the usage meters, the drop feedback), the usage
-/// meters' two percentages, and the hotkey letters beside the model menu's Reasoning, Context and
-/// Fast icons. Each is 2px under the floor.
+/// The exceptions to [`UI_TEXT_MIN`] the user asked for, each back at its size from before the
+/// floor: the account number or initials drawn over an agent's logo (the chat's model pill, the
+/// usage meters, the drop feedback), the usage meters' two percentages and the hotkey letters
+/// beside the model menu's Reasoning, Context and Fast icons ([`UI_TEXT_MARK`], 11px); the number
+/// in a count bubble ([`UI_TEXT_COUNT`], 11px, and the Inbox bell's badge,
+/// [`UI_TEXT_BELL_COUNT`], 9px); and the times in the chat and the Inbox ([`UI_TEXT_TIME`], 12px).
 ///
 /// CDXC:DesignSystem 2026-12-12 DECISION:
-/// User, two hours after the 13px floor, with screenshots of the usage meters, the model menu's R / C / F letters and the "70" over the model pill's logo: "please reduce size of font here ... they should be smaller by 2px pls these are too big actually". These marks are 11px; everything else keeps the floor.
+/// User, two hours after the 13px floor, with screenshots of the usage meters, the model menu's R / C / F letters and the "70" over the model pill's logo: "please reduce size of font here ... they should be smaller by 2px pls these are too big actually". Then, with screenshots of a message's "08:02" and the Inbox's times: "the font for num of notificataions bubble is too big pls reduce size like it used to be. same for the sizes of times in these spots". Only these go under the floor; everything else keeps it.
 // text-floor: the user's exception (the DECISION above)
 pub(crate) const UI_TEXT_MARK: f32 = UI_TEXT_MIN - 2.0;
+/// The number in a count bubble (`count_badge`): see [`UI_TEXT_MARK`] for the user's decision.
+// text-floor: the user's exception (the DECISION on UI_TEXT_MARK)
+pub(crate) const UI_TEXT_COUNT: f32 = UI_TEXT_MIN - 2.0;
+/// The number on the Inbox bell's badge, in its 14px bubble: see [`UI_TEXT_MARK`].
+// text-floor: the user's exception (the DECISION on UI_TEXT_MARK)
+pub(crate) const UI_TEXT_BELL_COUNT: f32 = UI_TEXT_MIN - 4.0;
+/// A time in the chat transcript (under a message, on a card's row) or in the Inbox: see
+/// [`UI_TEXT_MARK`]. A Compact footer's time is half a pixel smaller.
+// text-floor: the user's exception (the DECISION on UI_TEXT_MARK)
+pub(crate) const UI_TEXT_TIME: f32 = UI_TEXT_MIN - 1.0;
 /// How wide the focus ring is, outside the element's border.
 pub(crate) const UI_FOCUS_RING_WIDTH: f32 = 3.0;
 /// How strong the focus ring is: the ring colour at this alpha.

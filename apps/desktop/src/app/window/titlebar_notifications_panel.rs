@@ -693,7 +693,7 @@ impl GpuiTitlebarReadingPanel {
         let time_slot = div()
             .flex_shrink_0()
             .whitespace_nowrap()
-            .text_size(px(13.0))
+            .text_size(px(crate::app::window::native_modal_kit::UI_TEXT_TIME - 1.0))
             .line_height(px(16.0))
             .text_color(chrome_ink().opacity(0.45))
             .child(time_label);

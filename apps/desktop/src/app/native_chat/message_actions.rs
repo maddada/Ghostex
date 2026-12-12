@@ -683,7 +683,9 @@ fn message_time(id: &str, message: &Value, p: &ChatAppearance) -> Option<AnyElem
             .id(gpui::SharedString::from(format!("message-time:{id}")))
             .flex_shrink_0()
             .whitespace_nowrap()
-            .text_size(px(13.0 * p.scale))
+            .text_size(px(
+                crate::app::window::native_modal_kit::UI_TEXT_TIME * p.scale
+            ))
             .text_color(p.muted)
             .tooltip(move |window, cx| {
                 gpui_component::tooltip::Tooltip::new(title.clone()).build(window, cx)
@@ -693,7 +695,7 @@ fn message_time(id: &str, message: &Value, p: &ChatAppearance) -> Option<AnyElem
     )
 }
 
-/// The time in a Compact footer: [`message_time`] at 11.5px, as dim as the footer's icons, 6px
+/// The time in a Compact footer: [`message_time`] half a pixel smaller, as dim as the footer's icons, 6px
 /// after them.
 fn footer_time(id: &str, message: &Value, p: &ChatAppearance) -> Option<AnyElement> {
     let label = text(&message["time"], "label");
@@ -707,7 +709,9 @@ fn footer_time(id: &str, message: &Value, p: &ChatAppearance) -> Option<AnyEleme
             .flex_shrink_0()
             .whitespace_nowrap()
             .ml(px(6.0 * p.scale))
-            .text_size(px(13.0 * p.scale))
+            .text_size(px((crate::app::window::native_modal_kit::UI_TEXT_TIME
+                - 0.5)
+                * p.scale))
             .text_color(p.muted.opacity(super::message_spacing::FOOTER_DIM))
             .tooltip(move |window, cx| {
                 gpui_component::tooltip::Tooltip::new(title.clone()).build(window, cx)

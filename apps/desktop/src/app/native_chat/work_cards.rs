@@ -4920,8 +4920,13 @@ impl NativeChatView {
         // The item's title is cut, never collapsed: on a tight row the time steps aside first
         // (cards.rs `title_fit`, the user's Q3300 A).
         let room_key = format!("work-turn-card:{}", text(card, "key"));
-        let time_width =
-            super::fonts::label_width(&time, &p.font, FontWeight::NORMAL, 13.0 * s, cx) / s;
+        let time_width = super::fonts::label_width(
+            &time,
+            &p.font,
+            FontWeight::NORMAL,
+            crate::app::window::native_modal_kit::UI_TEXT_TIME * s,
+            cx,
+        ) / s;
         let (fit, lead_width) = if title.is_empty() {
             (
                 super::cards::TitleFit {
@@ -5034,7 +5039,7 @@ impl NativeChatView {
                     div()
                         .flex_shrink_0()
                         .whitespace_nowrap()
-                        .text_size(px(13.0 * s))
+                        .text_size(px(crate::app::window::native_modal_kit::UI_TEXT_TIME * s))
                         .text_color(p.muted)
                         .child(time),
                 )

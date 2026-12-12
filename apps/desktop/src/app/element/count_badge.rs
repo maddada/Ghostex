@@ -5,7 +5,12 @@ use gpui::{Div, FontWeight, Hsla, ParentElement as _, SharedString, Styled as _,
 /// Standard soft count circle badge (18px tall at 1x scale).
 /// Perfect circle for 1 digit (`0`..`9`); widens into a rounded pill for 2+ digits.
 pub(crate) fn count_badge(count: impl Into<SharedString>, ink: Hsla, scale: f32) -> Div {
-    count_badge_sized(count, ink, 18.0 * scale, 13.0 * scale)
+    count_badge_sized(
+        count,
+        ink,
+        18.0 * scale,
+        crate::app::window::native_modal_kit::UI_TEXT_COUNT * scale,
+    )
 }
 
 /// Soft count circle badge at an explicit diameter and font size.
