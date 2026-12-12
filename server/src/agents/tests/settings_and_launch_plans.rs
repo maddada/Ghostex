@@ -271,36 +271,8 @@ fn create_agent_session_params_use_project_agent_config_and_settings() {
 #[test]
 fn accept_all_specs_match_typescript_aliases_and_icon_mapping() {
     assert_eq!(
-        resolve_agent_launch_command("cursor", "cursor-agent --allow-all", None, true, None),
-        "cursor-agent --allow-all --yolo"
-    );
-    assert_eq!(
-        resolve_agent_launch_command(
-            "cursor",
-            "cursor-agent --force --yolo",
-            Some("disabled"),
-            true,
-            None,
-        ),
-        "cursor-agent"
-    );
-    assert_eq!(
-        resolve_agent_launch_command("cursor", "cursor-agent --allow-all", None, true, None),
-        "cursor-agent --allow-all --yolo"
-    );
-    assert_eq!(
         resolve_agent_launch_command("copilot", "copilot -y", None, true, None),
         "copilot -y --yolo"
-    );
-    assert_eq!(
-        resolve_agent_launch_command(
-            "custom-cursor",
-            "cursor-agent",
-            None,
-            true,
-            Some("cursor-cli")
-        ),
-        "cursor-agent --yolo"
     );
     assert_eq!(
         resolve_agent_launch_command(
@@ -322,38 +294,6 @@ fn accept_all_specs_match_typescript_aliases_and_icon_mapping() {
         ),
         "grok"
     );
-}
-
-#[test]
-fn cursor_launch_appends_only_normalized_resume_chat_ids() {
-    let valid = build_agent_launch_plan(AgentLaunchInput {
-        accept_all_mode: None,
-        agent_id: "cursor".to_string(),
-        agent_session_id: Some("8B16E7E6-3CE1-4D0B-9F35-78261B7F0767".to_string()),
-        command: Some("cursor-agent".to_string()),
-        delayed_send_deadline_at: None,
-        first_user_message: None,
-        global_accept_all_enabled: true,
-        icon: None,
-    });
-    assert_eq!(
-        valid.get("command"),
-        Some(&json!(
-            "cursor-agent --yolo --resume \"8b16e7e6-3ce1-4d0b-9f35-78261b7f0767\""
-        ))
-    );
-
-    let invalid = build_agent_launch_plan(AgentLaunchInput {
-        accept_all_mode: None,
-        agent_id: "cursor".to_string(),
-        agent_session_id: Some("not-a-chat-id".to_string()),
-        command: Some("cursor-agent".to_string()),
-        delayed_send_deadline_at: None,
-        first_user_message: None,
-        global_accept_all_enabled: true,
-        icon: None,
-    });
-    assert_eq!(invalid.get("command"), Some(&json!("cursor-agent --yolo")));
 }
 
 #[test]
@@ -477,12 +417,7 @@ fn resume_plan_extracts_provider_exact_identity_hints() {
         "title": "∗ Cursor CLI Session",
     });
     let cursor_plan = build_agent_resume_plan(&project, &cursor, &settings);
-    assert_eq!(
-        cursor_plan.get("primaryCommand"),
-        Some(&json!(
-            "cursor-agent --resume \"e10971da-cbd7-459a-9ac3-b9b0313199a3\""
-        ))
-    );
+    assert!(cursor_plan.get("primaryCommand").is_none());
     assert!(cursor_plan.get("fallbackCommand").is_none());
 
     let pi = json!({

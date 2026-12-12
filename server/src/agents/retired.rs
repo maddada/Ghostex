@@ -1,4 +1,4 @@
-//! Cursor CLI, no longer offered for new chats (release 1 of 2 of its removal).
+//! Compatibility for saved Cursor settings, older clients and history.
 //!
 //! CDXC:AgentLauncher 2026-12-03 DECISION:
 //! The user, on the "Cursor CLI: drop it now that Grok Build took it over?" page: Cursor's terminal
@@ -23,7 +23,7 @@ pub(crate) const GROK_AGENT_ID: &str = "grok";
 
 /// Whether `agent_id` is no longer offered for new chats.
 pub(crate) fn retired_for_new_chats(agent_id: &str) -> bool {
-    agent_id.trim() == CURSOR_AGENT_ID
+    agent_id.trim().eq_ignore_ascii_case(CURSOR_AGENT_ID)
 }
 
 /// Whether Grok Build's CLI is on this computer (the cached check the agent lists use).

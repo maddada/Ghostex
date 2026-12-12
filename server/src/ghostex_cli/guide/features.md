@@ -2005,13 +2005,13 @@ Antigravity pick uses Claude.
 The Quick tasks model (once called Title Generation Agent) is the small
 model Ghostex uses for its quick background jobs. It sits in the Agent roles
 card at the top of Settings > Agents, and opens the same model picker as a new
-chat: pick any agent that can name sessions (Claude, Codex, Cursor CLI, Grok
+chat: pick any agent that can name sessions (Claude, Codex, Grok
 Build, Pi, Empryo), any of its models and any effort, Off, or Custom command
 while Power User Flags show. Titles, Generate Name, Catch Me Up and untitled
 board items then run on that model and effort; with no model picked each agent
 uses a quick default (Haiku 5.5 low, GPT 6 Luna low). Untitled board items get
-a task-style name ("Fix login timeout"), not a chat title. Cursor takes the
-model only, Empryo always uses its own default model. Picking a big model (Opus,
+a task-style name ("Fix login timeout"), not a chat title. A saved Cursor pick uses Claude.
+Empryo always uses its own default model. Picking a big model (Opus,
 Fable, a Pro or Sol model) or a high effort shows a hint under the row, since
 Catch Me Up can read about 10,000 tokens a click. Off stops all of them:
 sessions keep the names their agents give them (Pi and unnamed Claude or Codex
@@ -2853,9 +2853,7 @@ Ctrl on Windows and Linux).
 Type `/` at the start of the chat box to browse the agent's skills, its custom
 and plugin commands, and its built-in commands, each under its own heading;
 later in a message, `/` lists only the skills (a `/` word that names no skill,
-such as a path, stays plain text). In Cursor
-chats, `/compact` summarizes the conversation to reduce context, just like
-`/summarize`.
+such as a path, stays plain text).
 In Claude Code, Codex, and OpenCode chats, start a message with `!` to run a shell command
 in that agent's session, for example `! pwd`. The command and its output appear
 in the chat.
@@ -2996,18 +2994,6 @@ needs an update: Update Codex runs the same update and then starts the chat, and
 Try again starts it after you updated Codex yourself. When Codex
 quits to the terminal (after `/logout`, or an update Codex ran itself), the chat
 says so and offers Restart Codex, which starts it again on the same conversation.
-When Cursor isn't signed in, its chat shows Sign in to Cursor: Sign in opens
-Cursor's sign-in page in the browser, and the card then shows the sign-in link,
-which also works from your phone or another computer. The chat continues by
-itself once you're signed in. If Cursor closes without signing in, the card's
-Sign in starts it again. Cursor's command approvals (Run this command?: run it
-once, skip it, add it to the allowlist, or run everything), its plan approval
-(Ready to build?: build here, build in the cloud, or propose changes), its
-requests to switch mode, and its questions are answered from the chat too, and
-the plan shows in the conversation. Stop while Cursor waits on a command
-approval skips the command and ends the turn. Skip skips the command straight
-away, and your next chat message is a new message. The mode button switches Cursor between Agent, Plan,
-Debug and Ask; it waits while a command approval is open.
 Every Native chat says when its agent isn't signed in. Grok Build's card has Sign
 in too (it runs `grok login` on the computer, and your message goes out once you're
 signed in). Pi Agent, OMP, OpenCode, Hermes Agent, Kiro CLI, fx and Muse Code sign
@@ -3707,7 +3693,7 @@ Claude children stay in the Subagents list while the terminal lists them, includ
 between monitor events. Idle children are labelled Idle and their clocks pause;
 click a child's name or task to open its transcript.
 The Subagents pill shows for Claude, Codex, OpenCode, Grok, Hermes and
-OMP, and for Cursor in Native mode; the sub-agent's name on the tool row that started
+and OMP; the sub-agent's name on the tool row that started
 it opens the same transcript. Pi has no Subagents pill.
 Antigravity's helpers (a sub-agent it starts, or a named swarm of several) show
 as a card in the chat instead, where Antigravity started them: the swarm's name
@@ -3734,9 +3720,9 @@ you sent it from chat or typed it in the terminal, and it stays in the conversat
 after a reload. What the command printed shows as a short note under it; click or
 tap a note with more than one line to see the whole output. Model, effort, Fast
 mode, and compaction results keep their status rows.
-During `/compact`, Claude, Codex, Cursor, and Grok Build show a compaction card above the input.
-Cursor's `/summarize` and Hermes's `/compress` use the same flow. Claude shows its reported progress;
-Codex, Cursor, Grok Build, and Hermes show a looping bar. A Hermes `/compress` sent from chat that
+During `/compact`, Claude, Codex, and Grok Build show a compaction card above the input.
+Hermes's `/compress` uses the same flow. Claude shows its reported progress;
+Codex, Grok Build, and Hermes show a looping bar. A Hermes `/compress` sent from chat that
 finds nothing to compact shows Nothing to compress. Messages sent or queued during compaction
 wait until it finishes without a delivery warning.
 To compact before sending a new prompt, press `⌥Enter` on macOS or `Alt+Enter` on Windows and Linux in the chat box,
@@ -3757,7 +3743,7 @@ changed), the card gets a **Dismiss** button: close it and answer the agent in
 the terminal with Open terminal. Messages you send while that dialog is still
 open on the agent's screen wait until it's answered.
 When an agent asks whether to trust the folder it runs in (Claude Code, Codex,
-Cursor, Copilot, Grok Build, Antigravity, Pi and Factory Droid have such a
+Copilot, Grok Build, Antigravity, Pi and Factory Droid have such a
 question; OMP, OpenCode and Hermes don't), chat shows it as a **Trust this
 folder?** card naming the agent and the folder, with two buttons: **Trust
 folder** (Cmd+Enter, Ctrl+Enter on Windows and Linux) answers yes for you, and
@@ -3982,7 +3968,7 @@ click them, and to keep the images it shows you in Ghostex's image folder, so
 they still open after a restart. It reaches
 Claude Code, Codex, ZCode, Antigravity, Grok Build, Copilot, Kiro,
 CodeBuddy, Qoder, Pi, OMP and Factory Droid when they start; in other agents
-(OpenCode, Cursor, Kimi Code and the rest) type `/ghostex` (`$ghostex` in
+(OpenCode, Kimi Code and the rest) type `/ghostex` (`$ghostex` in
 Codex) to send the agent to `ghostex agent-guide`. That Ghostex skill installs
 from Settings > Integrations > Agent skills or with `ghostex agent-guide
 install-skill`. A change applies to sessions started or resumed
@@ -4235,12 +4221,12 @@ button the current model has no choice for is dimmed: reasoning and context
 window read Default, and Fast mode reads Off. Grok Build's fast model (Grok 4.7
 Fast) is not its own row: pick Grok 4.7 and switch Fast mode on or off. Auto, where an agent offers it,
 sits at the top of that agent's list, below any starred models. A tab with more
-than six models (OpenCode, Pi and Cursor, for example) has a search field above
+than six models (OpenCode and Pi, for example) has a search field above
 the list: type part of a model's name or id ("sonnet", "gpt 6") to narrow it,
 with matching starred models still first. Older versions of a model (GPT 6 Sol
 once GPT 6.1 Sol is out, for example) sit under Legacy models at the bottom of
 the tab; click it (or reach it with the arrow keys and press Enter or Right) to show them. A starred legacy model also stands at the top of the list and stays in this list with its star lit. Codex,
-Cursor, Grok Build, Antigravity and OpenCode's lists come from the agent installed on that computer, so
+Grok Build, Antigravity and OpenCode's lists come from the agent installed on that computer, so
 new models show up without a Ghostex update. Ghostex reads them again every ten
 minutes, except Antigravity's: Ghostex asks `agy models` only once for each new
 Antigravity CLI version (and never on a timer, since each read asks Google on
@@ -4278,11 +4264,7 @@ Escape clears the search, then closes the picker without changing anything. The 
 
 New Claude Code and Codex sessions start on the model and reasoning level you
 last saved as that agent's default, so the pill names it as soon as the chat
-opens; a choice for this session only never becomes the default. Cursor CLI has
-no session-only choice, so a new Cursor session starts on the model you used
-last; when Cursor shows that model only by a name its `--model` doesn't take
-(Auto with the Balance setting shows "Auto Balance"), Ghostex leaves the model
-to Cursor, which starts on the same one. Each conversation remembers its own
+opens; a choice for this session only never becomes the default. Each conversation remembers its own
 model and reasoning level: one you wake or resume comes back on what it was
 last using, including a choice made for that session only or with `/model` in
 its terminal, and its pill shows it as soon as you open it.
@@ -4669,8 +4651,7 @@ that works first, on the same conversation, unless you stopped automatic
 recovery for that session; the session shows the switch like any other.
 When any agent's start command ends before the agent comes up (the command
 printed an error and the terminal is back at a shell prompt), its chat shows "The
-agent couldn't start" with the error it printed (for example Cursor CLI's
-"Cannot use this model"), Try again and Open terminal,
+agent couldn't start" with the error it printed, Try again and Open terminal,
 instead of waiting at starting. A message you sent waits in the chat and goes out
 once the agent is up.
 The same works from the command line, for you or an agent: `ghostex accounts`
@@ -4832,7 +4813,7 @@ the error, and new sessions and automatic switches skip it until it signs in
 again or one of its sessions answers again. A Claude session on its own login
 (not a saved account) gets Reconnect as `/login` typed into Claude, whose
 sign-in steps then show in the chat.
-A chat whose agent (Claude Code, Codex, Cursor or Antigravity) isn't signed in
+A chat whose agent (Claude Code, Codex or Antigravity) isn't signed in
 on the computer's own login, not a saved account, says so with **Sign in**,
 which opens the agent's own sign-in page in the browser on the computer, also
 when you press it on your phone. The card then shows **Finish signing in**
@@ -4882,7 +4863,7 @@ Hermes chats offer Context used, Cost, Tokens, Session time, and Model, read
 from Hermes itself; Hermes reports no 5h or 7d limits. A Hermes chat also names
 the bot it talks to (for example Harry) before the model, and a chat with the
 default Hermes profile reads Hermes.
-Claude Code, Codex, Cursor, and Hermes keep separate choices. Copying settings
+Claude Code, Codex, and Hermes keep separate choices. Copying settings
 between them is temporarily hidden in this dialog.
 
 Related settings: `hideAccountEmails`, `preferredAgentInterface`, `sessionChatTheme`,
@@ -5045,15 +5026,14 @@ Settings > Size & Zoom), `terminalGhosttyTheme`, `terminalColorScheme`, `termina
 ## Agents, actions, and orchestration
 
 Agents are the launch buttons per project: Claude Code, Codex, Grok Build,
-OpenCode, Pi, Antigravity and more are built in. Cursor CLI is no longer offered
-for new chats, because Cursor's terminal agent is now part of Grok Build: an open
+OpenCode, Pi, Antigravity and more are built in. Cursor CLI is retired, because Cursor's terminal agent is now part of Grok Build: an open
 Cursor session keeps running until you close it, then stays in the sidebar as
 history (searchable and exportable) and isn't reopened. A default agent of Cursor
 CLI becomes Grok Build when Grok Build is installed, otherwise Claude Code, also
 when settings sync brings it from another computer. Settings > Agents no
 longer lists Cursor CLI. Once no Cursor session runs, Ghostex takes its
 own hooks and status line out of `~/.cursor` and leaves your Cursor settings
-alone. Gemini CLI is no longer
+alone. Ghostex does not uninstall Cursor CLI. Gemini CLI is no longer
 supported (Google refuses its sign-in for individuals); Antigravity runs
 Google's Gemini models instead. An older Gemini CLI session stays in the
 sidebar, but Ghostex no longer resumes its conversation or tracks its activity. In Settings > Agents every agent has a
@@ -5523,7 +5503,7 @@ with nothing to install. For "make Claude Code control Codex":
    `ghostex wait-for-text`.
    To pick the worker's model and effort, add `--model <model> --effort <level>`
    to `create-agent` or `board start-work` (Claude, Codex, Pi, OMP, Copilot,
-   Grok Build, Hermes Agent, Empryo and Antigravity, or the model alone for Cursor CLI; for Pi and Empryo the model is `<provider>/<model>`, as in
+   Grok Build, Hermes Agent, Empryo and Antigravity; for Pi and Empryo the model is `<provider>/<model>`, as in
    Pi's `/model`, and Pi's effort is its thinking level, such as `high`). The choice
    applies to that session only, survives a resume, and leaves your default
    model unchanged. For `board start-work`, these flags apply only when a new
@@ -6178,8 +6158,7 @@ version of the Projects features in Cursor and Claude Code.
   starts it: Opus 5.5 at high effort for substantial work, Opus 5.5 at medium
   for hard but small changes, Sonnet 5.5 at high for small contained fixes. A
   coordinator on another agent starts its threads on its own agent and model,
-  at high effort for substantial work and medium otherwise (Cursor
-  threads take the model but keep their own effort; OpenCode, ZCode and DeepSeek
+  at high effort for substantial work and medium otherwise (OpenCode, ZCode and DeepSeek
   Harness threads start on the agent's configured model).
   It never switches a running thread's model (that throws away its prompt cache);
   a follow-up that needs a stronger model gets a new thread.
@@ -6357,7 +6336,7 @@ version of the Projects features in Cursor and Claude Code.
   your installed Codex knows. Ghostex's own background Codex calls (session titles, Catch me
   up, commit messages) always run this way. Setting: `leanCodexWorkers`.
 
-Coordinators run on Claude, Codex, ZCode, Empryo, Cursor, Grok, Copilot, Antigravity, Pi,
+Coordinators run on Claude, Codex, ZCode, Empryo, Grok, Copilot, Antigravity, Pi,
 OMP, OpenCode or DeepSeek Harness; threads can be any configured
 agent. An Empryo coordinator runs as the Empryo agent `ghostex-coordinator`: Ghostex
 keeps its playbook in `~/.empryo/agents/ghostex-coordinator.md` and switches the
@@ -7093,7 +7072,7 @@ Setting: `botAutomationsHidden` (on by default, which keeps the feed hidden).
 GBots (beta) are your own team of bots, led by Ghostex AI. Each GBot
 has a name, a role, standing instructions, an icon and a colour, and a memory
 it keeps in every chat; its chats run on any agent you have turned on in
-Settings > Agents (Claude Code, Codex, OpenCode, Pi, Cursor CLI, Copilot,
+Settings > Agents (Claude Code, Codex, OpenCode, Pi, Copilot,
 Antigravity, Kiro CLI, a custom agent and the rest, terminal or Native), and each
 GBot can run on a different one. A GBot answers you in short, plain text, not in the
 marked handover sections coordinators use. Turn
@@ -7155,7 +7134,7 @@ you turn them back on.
   still ask. Full permissions stops an agent asking only where Ghostex has a switch for it;
   an agent whose command in Settings > Agents already runs without asking can only run a
   GBot at Full permissions. Claude (cloud) can't run a GBot, and on Windows a GBot runs only
-  on agents whose screen Ghostex can read (Claude Code, Codex, OpenCode, Pi, Cursor CLI,
+  on agents whose screen Ghostex can read (Claude Code, Codex, OpenCode, Pi,
   Copilot, Antigravity, Grok Build, Hermes and a few more). On an agent whose screen Ghostex
   can't read (Amp, Kiro, custom agents and others), a GBot chat's first message, and any
   message that would be the first after the agent starts again or that finds it not running
@@ -9190,7 +9169,7 @@ row; it opens that account's usage dropdown instead of a session.
 A Failed row (in the same red; an unread one turns the bell's badge red) means
 the agent's run ended on an error Ghostex can tell apart from a finished or
 stopped turn: Claude Code, OpenClaude, Empryo, Grok or Kimi reporting a failed
-turn, a Pi, OMP, Amp, Cursor or Mastra run that ended with an error, a Copilot
+turn, a Pi, OMP, Amp or Mastra run that ended with an error, a Copilot
 error it could not recover from, a program reporting a failure, or automatic
 retry ending without success. A connection or server error that Ghostex retries
 by itself becomes a Failed row only once the quick retries have failed or
@@ -10936,7 +10915,7 @@ restart on it when idle") and an Update button; a failed update keeps its error
 on the card with Retry and Dismiss, and an update Ghostex can't finish for you (an
 extension asking for new permissions) says Needs you with Review…, which opens
 the page where you approve it. Everything already current, and the agents
-whose version Ghostex can't read (such as Cursor, with Run its updater), sit in
+whose version Ghostex can't read, sit in
 one Up to date card below. The filter at the top shows only Ghostex, Agents,
 Tools or Extensions. Check now checks everything again, Ghostex included,
 whatever Checking for updates says. **Release notes on GitHub** (Open GitHub)

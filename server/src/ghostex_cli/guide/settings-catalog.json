@@ -10544,7 +10544,7 @@
     {
       "key": "updatesUpToDate",
       "title": "Up to date",
-      "subtitle": "Everything already current, and the agents Ghostex can't read the version of (such as Cursor), with a button that runs their own updater.",
+      "subtitle": "Everything already current, and the agents Ghostex can't read the version of, with a button that runs their own updater.",
       "tab": "updates",
       "tabTitle": "Updates",
       "section": "upToDate",
@@ -12192,10 +12192,6 @@
           "value": "codex"
         },
         {
-          "label": "Cursor CLI",
-          "value": "cursor"
-        },
-        {
           "label": "Claude",
           "value": "claude"
         },
@@ -12291,10 +12287,6 @@
           "value": "codex"
         },
         {
-          "label": "Cursor CLI",
-          "value": "cursor"
-        },
-        {
           "label": "Claude",
           "value": "claude"
         },
@@ -12382,10 +12374,6 @@
         {
           "label": "Claude (cloud)",
           "value": "Claude (cloud)"
-        },
-        {
-          "label": "Cursor CLI",
-          "value": "Cursor CLI"
         },
         {
           "label": "Pi Agent",
@@ -12952,10 +12940,6 @@
           "value": "Claude"
         },
         {
-          "label": "Cursor CLI",
-          "value": "Cursor CLI"
-        },
-        {
           "label": "Pi Agent",
           "value": "Pi Agent"
         },
@@ -13120,8 +13104,8 @@
     },
     {
       "key": "readAgentLiveStatus",
-      "title": "Read live status from Claude Code and Cursor",
-      "subtitle": "Claude Code and Cursor hand their live model, effort, fast mode, context, cost and 5h / 7d limits only to a status line command, so the chat needs this to show them. Ghostex adds a small one to their settings: it keeps your own status line, draws nothing of its own in Claude, and does nothing outside Ghostex. It also adds the model to Codex's footer when you listed your own footer items. Off, Ghostex removes it and puts your own command back: the chat's model and effort update only after the next reply, fast mode, cost and More details stay empty, and limits show only for saved accounts.",
+      "title": "Read live status from Claude Code",
+      "subtitle": "Claude Code sends its live model, effort, fast mode, context, cost and 5h / 7d limits only to a status line command, so the chat needs this to show them. Ghostex adds a small one to its settings: it keeps your own status line, draws nothing of its own in Claude, and does nothing outside Ghostex. It also adds the model to Codex's footer when you listed your own footer items. Off, Ghostex removes it and puts your own command back: the chat's model and effort update only after the next reply, fast mode, cost and More details stay empty, and limits show only for saved accounts.",
       "tab": "agents",
       "tabTitle": "Agents",
       "section": "agentsAdvanced",

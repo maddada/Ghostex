@@ -12,7 +12,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use super::config::{HookPaths, HOOK_DEFINITIONS};
+use super::config::{HookDefinition, HookPaths};
 use super::cursor_statusline::remove_cursor_statusline;
 use super::foreign_owner::hooks_belong_to_another_ghostex;
 use super::install::{inspect_agent_hook_installation, uninstall_agent_hook_entries};
@@ -20,6 +20,12 @@ use super::probing::push_unique_path;
 use super::resolution::provider_hook_paths;
 use crate::agents::retired::CURSOR_AGENT_ID;
 use crate::server::AppState;
+
+/// Cleanup only, including upgrades that skipped the deprecation release.
+pub(super) const CURSOR_HOOK: HookDefinition = HookDefinition {
+    agent_id: CURSOR_AGENT_ID,
+    cli_command: "cursor-agent",
+};
 
 /// Set once a pass found nothing of Ghostex's left in Cursor's config: later passes skip the
 /// sessions read.
@@ -42,13 +48,7 @@ pub(crate) fn remove_when_no_cursor_session(state: &AppState) -> Vec<String> {
         return Vec::new();
     }
     let hook_paths = HookPaths::from_paths(&state.paths);
-    let Some(definition) = HOOK_DEFINITIONS
-        .iter()
-        .find(|definition| definition.agent_id == CURSOR_AGENT_ID)
-    else {
-        DONE.store(true, Ordering::Relaxed);
-        return Vec::new();
-    };
+    let definition = &CURSOR_HOOK;
     let provider_paths = provider_hook_paths(CURSOR_AGENT_ID, &hook_paths);
     if hooks_belong_to_another_ghostex(definition, &provider_paths) {
         DONE.store(true, Ordering::Relaxed);

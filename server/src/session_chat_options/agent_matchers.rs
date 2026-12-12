@@ -616,19 +616,60 @@ pub(crate) fn match_cursor_statusline(line: &str) -> Option<SessionChatDetectedS
             .and_then(cursor_token_count),
         window_size: context_window.as_deref().and_then(cursor_token_count),
     };
-    // Known names map to the catalog value the client can dispatch (the live
-    // catalog, so a model added to it is recognised without a release; an
-    // older spelling is a row's `terminalLabels`); unknown names remain
-    // honest readbacks.
-    // Cursor names Claude models "Claude Fable 5" where the catalog says "Fable 5" (see
-    // `cursor_row_name_matches` in session_chat_provider_model_picker.rs).
-    let value = crate::agent_model_catalog::model_value_for_label("cursor", &model_label)
-        .or_else(|| {
-            model_label.strip_prefix("Claude ").and_then(|label| {
-                crate::agent_model_catalog::model_value_for_label("cursor", label)
-            })
-        })
-        .unwrap_or_else(|| model_label.to_string());
+    // Older phones and saved sessions use these ids. Decode old footer labels without
+    // publishing a Cursor lineup or asking the retired CLI for models.
+    let value = match model_label.as_str() {
+        "Auto" => "auto",
+        "Grok 4.7" => "grok-4.7",
+        "Composer 2.5" => "composer-2.5",
+        "Opus 5.5" | "Claude Opus 5.5" => "claude-opus-5-5",
+        "Gemini 4 Neon" => "gemini-4-neon",
+        "Gemini 4 Carbon" => "gemini-4-carbon",
+        "Gemini 4 Hydrogen" => "gemini-4-hydrogen",
+        "Gemini 4 Argon" => "gemini-4-argon",
+        "Muse Wonder" => "muse-wonder-1.0",
+        "GPT-5.6 Sol" => "gpt-5.6-sol",
+        "GPT-5.5" => "gpt-5.5",
+        "Fable 5.2" | "Claude Fable 5.2" => "claude-fable-5-2",
+        "Gemini 3.8 Flash" => "gemini-3.8-flash",
+        "Muse Spark 1.3" => "muse-spark-1.3",
+        "GPT-5.6 Terra" => "gpt-5.6-terra",
+        "Sonnet 5.5" | "Claude Sonnet 5.5" => "claude-sonnet-5-5",
+        "Codex 5.3" => "gpt-5.3-codex",
+        "GPT-5.6 Luna" => "gpt-5.6-luna",
+        "Gemini 3.1 Pro" => "gemini-3.1-pro",
+        "GPT-5.4 Mini" => "gpt-5.4-mini",
+        "GPT-5.4 Nano" => "gpt-5.4-nano",
+        "Haiku 5.5" | "Claude Haiku 5.5" => "claude-haiku-5-5",
+        "Kimi K3" => "kimi-k3",
+        "Kimi K2.7 Code" => "kimi-k2.7-code",
+        "GLM 5.3" => "glm-5p3",
+        "GLM 5.3 Flash" => "glm-5p3-flash",
+        "DeepSeek V4.1 Flash 1017" => "deepseek-v41-flash-1017",
+        "Grok 4.6" | "Cursor Grok 4.6" => "cursor-grok-4.6",
+        "Opus 5" | "Claude Opus 5" => "claude-opus-5",
+        "Opus 4.8" | "Claude Opus 4.8" => "claude-opus-4-8",
+        "Fable 5.1" | "Claude Fable 5.1" => "claude-fable-5-1",
+        "Fable 5" | "Claude Fable 5" => "claude-fable-5",
+        "Grok 4.5" | "Cursor Grok 4.5" => "cursor-grok-4.5",
+        "Sonnet 5" | "Claude Sonnet 5" => "claude-sonnet-5",
+        "Sonnet 4.6" | "Claude Sonnet 4.6" => "claude-4.6-sonnet",
+        "Opus 4.7" | "Claude Opus 4.7" => "claude-opus-4-7",
+        "GPT-5.4" => "gpt-5.4",
+        "Opus 4.6" | "Claude Opus 4.6" => "claude-4.6-opus",
+        "Opus 4.5" | "Claude Opus 4.5" => "claude-4.5-opus",
+        "GPT-5.2" => "gpt-5.2",
+        "Haiku 4.5" | "Claude Haiku 4.5" => "claude-haiku-4-5",
+        "Sonnet 4.5" | "Claude Sonnet 4.5" => "claude-4.5-sonnet",
+        "GPT-5.1" => "gpt-5.1",
+        "Gemini 3 Flash" => "gemini-3-flash",
+        "Gemini 3.5 Flash" => "gemini-3.5-flash",
+        "Sonnet 4" | "Claude Sonnet 4" => "claude-4-sonnet",
+        "GPT-5 Mini" => "gpt-5-mini",
+        "GLM 5.2" => "glm-5.2",
+        other => other,
+    }
+    .to_string();
     let display_model_label = model_label
         .strip_prefix("Cursor ")
         .or_else(|| model_label.strip_prefix("cursor "))

@@ -305,7 +305,6 @@ pub(super) fn non_cli_mode_family(agent_id: &str, icon: Option<&str>) -> Option<
         "opencode" | "opencode-cli" => Some("opencode"),
         "grok" | "grok-build" => Some("grok"),
         "hermes" | "hermes-agent" => Some("hermes"),
-        "cursor" | "cursor-cli" | "cursor-agent" => Some("cursor"),
         "pi" | "pi-agent" => Some("pi"),
         "omp" | "oh-my-pi" => Some("omp"),
         "kiro" | "kiro-cli" => Some("kiro"),
@@ -385,7 +384,6 @@ fn preview_command(agent: &str, command: Option<&str>) -> String {
     }
     match agent {
         "codex" => "codex",
-        "cursor" => "cursor-agent",
         "claude" => "claude",
         "grok" => "grok",
         "pi" => "pi",
@@ -414,10 +412,6 @@ fn one_shot_text_job_command(agent: &str, command: &str) -> String {
                 "--allow-dangerously-skip-permissions",
             ],
             &["--permission-mode"],
-        ),
-        "cursor" => (
-            &["--yolo", "--force", "-f", "--auto-review", "--plan"],
-            &["--mode"],
         ),
         _ => return command.to_string(),
     };
@@ -501,10 +495,6 @@ pub(super) fn title_generation_preview(
                 or(effort, "low")
             ),
             &prompt,
-        ),
-        "cursor" => format!(
-            "{read_only} --print --mode ask --trust --model {} --output-format text '{prompt}'",
-            or(model, "cursor-grok-4.5-low")
         ),
         "claude" => here_doc(
             &format!(

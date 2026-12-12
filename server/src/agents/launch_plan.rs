@@ -536,7 +536,6 @@ pub(crate) fn create_agent_session_params_for_project(
                             )
                         }),
                     agent_id: agent_id.clone(),
-                    agent_session_id: read_text_from_map(&runtime_settings, "agentSessionId"),
                     command: account_command.or(configured_command),
                     delayed_send_deadline_at: read_text_from_map(
                         &launch_settings,
@@ -1248,7 +1247,7 @@ fn empryo_cwd(
 /// The flags live in the session's saved base command, which resume, fork and account wrapping all rebuild from.
 /// Sven extended it to Empryo on 2026-10-06 (Empryo harness spec). Empryo's terminal app ignores launch flags, so the model goes into a session folder Ghostex seeds and launches with `--session`, and the effort is typed with `/effort` once Empryo is up; neither changes Empryo's default. A resume keeps the model (it reopens that tab), but Empryo 3.9.0-beta drops a tab's effort when it resumes it (seen 2026-10-06), so the effort lasts until the session restarts (session_chat_empryo_launch_selection.rs).
 /// Antigravity CLI joined on 2026-10-13 (user: port the launch flags after checking agy still accepts `--effort`): agy 1.2.14 takes `--model <id>` and `--effort low|medium|high|max` for that CLI session only.
-/// On 2026-11-01 the user approved every other agent whose installed CLI has the flags, so a coordinator on any agent can start threads on its own model and effort (server/src/coordinators/playbook.md): OMP 18.13.2 (`--model`, `--thinking`), Copilot 1.0.103 (`--model`, `--reasoning-effort`), Grok Build 1.0.70 (`--model`, `--reasoning-effort`) and Hermes Agent 0.22.5 (`--model`, `--reasoning`) take both; Cursor CLI 2026.10.22 (effort lives with each model) takes a model only. DeepSeek Harness 0.17.0 and OpenCode 2.1.4 (the build `with_opencode2` launches; 1.19.4's `-m` is gone from its terminal app, only `opencode run` takes one) have no interactive model flag and stay refused, except an OpenCode coordinator and (since 2026-11-25, GitHub #747) a coordinator's OpenCode thread, whose model arrives as a `/model` line.
+/// On 2026-11-01 the user approved every other agent whose installed CLI has the flags, so a coordinator on any agent can start threads on its own model and effort (server/src/coordinators/playbook.md): OMP 18.13.2 (`--model`, `--thinking`), Copilot 1.0.103 (`--model`, `--reasoning-effort`), Grok Build 1.0.70 (`--model`, `--reasoning-effort`) and Hermes Agent 0.22.5 (`--model`, `--reasoning`) take both. DeepSeek Harness 0.17.0 and OpenCode 2.1.4 (the build `with_opencode2` launches; 1.19.4's `-m` is gone from its terminal app, only `opencode run` takes one) have no interactive model flag and stay refused, except an OpenCode coordinator and (since 2026-11-25, GitHub #747) a coordinator's OpenCode thread, whose model arrives as a `/model` line.
 /// SEE-ALSO: server/src/ghostex_cli/actions/create.rs (create-agent), server/src/ghostex_cli/board.rs and server/src/board_start_work.rs (board start-work).
 fn apply_requested_agent_model(
     project: &Value,
@@ -1275,7 +1274,6 @@ fn apply_requested_agent_model(
                     | "copilot"
                     | "grok"
                     | "hermes-agent"
-                    | "cursor"
                     | "zcode"
                     | "empryo"
                     | "antigravity"
@@ -1285,14 +1283,9 @@ fn apply_requested_agent_model(
         })
         .ok_or_else(|| {
             DomainStateError::bad_request(
-                "A launch model or effort can only be set for Claude, Codex, Pi, OMP, Copilot, Grok Build, Hermes Agent, Empryo, Muse Code and Antigravity agents; Cursor CLI takes a model only, ZCode only a coordinator's model, and OpenCode only a coordinator's or its thread's model and variant.",
+                "A launch model or effort can only be set for Claude, Codex, Pi, OMP, Copilot, Grok Build, Hermes Agent, Empryo, Muse Code and Antigravity agents; ZCode only a coordinator's model, and OpenCode only a coordinator's or its thread's model and variant.",
             )
         })?;
-    if effort.is_some() {
-        if let Some(refusal) = model_only_effort_refusal(&family) {
-            return Err(DomainStateError::bad_request(refusal));
-        }
-    }
     if family == "empryo" {
         use crate::session_chat_empryo_launch_selection as launch;
         let model = launch::empryo_launch_model(model.as_deref())?;
@@ -1480,16 +1473,6 @@ fn refuse_model_outside_picker(family: &str, model: &str) -> Result<(), DomainSt
     )))
 }
 
-/// Why a family whose CLI takes a launch model but has no effort flag refuses a launch effort.
-fn model_only_effort_refusal(family: &str) -> Option<&'static str> {
-    match family {
-        "cursor" => Some(
-            "Cursor CLI takes a launch model but no effort: Cursor keeps the effort with each model, so pick a model id that names it, such as gpt-5.3-codex-high.",
-        ),
-        _ => None,
-    }
-}
-
 /// The effort levels a family's CLI lists for its launch effort flag, so a typo is refused here
 /// instead of the CLI exiting to the shell. Grok Build lists none, so its value goes through.
 fn launch_effort_levels(family: &str) -> Option<(&'static str, &'static [&'static str])> {
@@ -1587,7 +1570,7 @@ fn pin_remembered_agent_model(
         return Ok(command);
     }
     let pinned = resolve_launch_default(family, Some(settings)).and_then(|pin| {
-        let effort = pin.effort.as_deref().filter(|_| family != "cursor");
+        let effort = pin.effort.as_deref();
         with_agent_model_options(&base, family, Some(&pin.model), effort)
             .ok()
             .map(|command| (command, pin))
@@ -1718,7 +1701,6 @@ pub(crate) fn default_agent_session_title_name(agent_id: &str) -> Option<&'stati
         "codex" => Some("Codex"),
         "command-code" => Some("Command Code"),
         "copilot" => Some("Copilot"),
-        "cursor" => Some("Cursor CLI"),
         "mastra" => Some("Mastra Code"),
         "devin" => Some("Devin"),
         "droid" => Some("Factory Droid"),
@@ -1744,7 +1726,6 @@ pub(crate) fn default_agent_session_title_name(agent_id: &str) -> Option<&'stati
 pub(crate) struct AgentLaunchInput {
     pub(crate) accept_all_mode: Option<String>,
     pub(crate) agent_id: String,
-    pub(crate) agent_session_id: Option<String>,
     pub(crate) command: Option<String>,
     pub(crate) delayed_send_deadline_at: Option<String>,
     pub(crate) first_user_message: Option<String>,
@@ -1752,18 +1733,7 @@ pub(crate) struct AgentLaunchInput {
     pub(crate) icon: Option<String>,
 }
 
-pub(crate) fn build_agent_launch_plan(input: AgentLaunchInput) -> Value {
-    build_session_launch_plan(input, false)
-}
-
-/// [`build_agent_launch_plan`] for a session that may be a `coordinator`
-/// ([`session_is_coordinator`]), which takes no extension lines in its launch note.
-pub(crate) fn build_session_launch_plan(input: AgentLaunchInput, coordinator: bool) -> Value {
-    build_session_launch_plan_for_workspace(input, coordinator, None)
-}
-
-/// [`build_session_launch_plan`] with optional workspace context so per-workspace instructions
-/// are attached to the launch command.
+/// Attach the workspace instructions to the launch command when available.
 pub(crate) fn build_session_launch_plan_for_workspace(
     input: AgentLaunchInput,
     coordinator: bool,
@@ -1773,7 +1743,7 @@ pub(crate) fn build_session_launch_plan_for_workspace(
         .command
         .or_else(|| default_agent_command(&input.agent_id).map(str::to_string))
         .unwrap_or_default();
-    let launch_command = resolve_session_launch_command_for_workspace(
+    let command = resolve_session_launch_command_for_workspace(
         &input.agent_id,
         &base_command,
         input.accept_all_mode.as_deref(),
@@ -1782,21 +1752,6 @@ pub(crate) fn build_session_launch_plan_for_workspace(
         coordinator,
         workspace,
     );
-    let command = if input.agent_id == "cursor" {
-        input
-            .agent_session_id
-            .filter(|value| !value.trim().is_empty())
-            .and_then(|session_id| get_cursor_chat_session_id(Some(&session_id)))
-            .map(|chat_id| {
-                format!(
-                    "{launch_command} --resume {}",
-                    quote_shell_double_arg(&chat_id)
-                )
-            })
-            .unwrap_or(launch_command)
-    } else {
-        launch_command
-    };
     let mut plan = Map::new();
     plan.insert("agentCommand".to_string(), Value::String(base_command));
     plan.insert("command".to_string(), Value::String(command.clone()));
@@ -2205,25 +2160,16 @@ mod launch_choice_tests {
             .as_deref(),
             Some("hermes --model anthropic/claude-sonnet-4.6 --reasoning high")
         );
-        assert_eq!(
-            launch("cursor", Some("grok-4.7"), None).unwrap().as_deref(),
-            Some("cursor-agent --model grok-4.7")
-        );
     }
 
     #[test]
-    fn an_agent_without_an_effort_flag_refuses_only_the_effort() {
-        let refusal = launch("cursor", Some("m"), Some("high")).unwrap_err();
-        assert!(
-            refusal.contains("takes a launch model but no effort"),
-            "{refusal}"
-        );
+    fn invalid_launch_models_and_efforts_are_refused() {
         assert!(launch("opencode", Some("opencode/big-pickle"), None)
             .unwrap_err()
             .contains("An OpenCode session keeps its configured model"));
         assert!(launch("dsh", Some("deepseek-v4"), None)
             .unwrap_err()
-            .contains("Cursor CLI takes a model only"));
+            .contains("A launch model or effort can only be set"));
         assert!(launch("copilot", None, Some("hgih"))
             .unwrap_err()
             .contains("A Copilot effort is one of"));

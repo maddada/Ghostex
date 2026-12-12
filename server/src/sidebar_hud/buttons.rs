@@ -90,11 +90,6 @@ pub(super) fn sidebar_agent_buttons_from_state(
         if stored_agent.is_none() && default_agent.hidden_by_default {
             continue;
         }
-        // Cursor CLI is offered for no new chat (agents/retired.rs); every new-chat list, the
-        // phone's included, starts from these buttons.
-        if crate::agents::retired::retired_for_new_chats(default_agent.agent_id) {
-            continue;
-        }
         if stored_agent.map(|agent| agent.hidden).unwrap_or(false) {
             continue;
         }
@@ -124,7 +119,12 @@ pub(super) fn sidebar_agent_buttons_from_state(
     }
 
     for stored_agent in stored_agents {
-        if is_default_sidebar_agent_id(&stored_agent.agent_id) || stored_agent.hidden {
+        // An older client may still save a built-in Cursor row. Keep it out of the
+        // custom buttons without rewriting the user's saved agent settings or order.
+        if is_default_sidebar_agent_id(&stored_agent.agent_id)
+            || crate::agents::retired::retired_for_new_chats(&stored_agent.agent_id)
+            || stored_agent.hidden
+        {
             continue;
         }
         buttons.push((

@@ -132,13 +132,6 @@ pub(super) const DEFAULT_SIDEBAR_AGENTS: &[DefaultSidebarAgent] = &[
         name: "Claude (cloud)",
     },
     DefaultSidebarAgent {
-        agent_id: "cursor",
-        command: "cursor-agent",
-        hidden_by_default: false,
-        icon: "cursor-cli",
-        name: "Cursor CLI",
-    },
-    DefaultSidebarAgent {
         agent_id: "pi",
         command: "pi",
         hidden_by_default: false,

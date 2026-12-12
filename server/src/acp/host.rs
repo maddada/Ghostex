@@ -2411,9 +2411,6 @@ pub fn run(args: &[String]) -> i32 {
     if spec.family == "grok" {
         return super::driver_grok::run(spec, parsed);
     }
-    if spec.family == "cursor" {
-        return super::driver_cursor::run(spec, parsed);
-    }
     if spec.family == "pi" {
         return super::driver_pi::run(spec, parsed);
     }

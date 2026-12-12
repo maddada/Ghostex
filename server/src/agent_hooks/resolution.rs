@@ -398,7 +398,11 @@ pub(crate) fn normalize_agent_ids(value: Option<&Value>) -> Vec<String> {
         .unwrap_or_default();
     let mut output = Vec::new();
     for agent_id in requested {
-        if known().any(|known| known == agent_id) && !output.contains(&agent_id) {
+        // Keep a scoped legacy request scoped: an empty selection means every agent.
+        if (known().any(|known| known == agent_id)
+            || agent_id == crate::agents::retired::CURSOR_AGENT_ID)
+            && !output.contains(&agent_id)
+        {
             output.push(agent_id);
         }
     }
@@ -425,7 +429,7 @@ fn normalize_requested_agent_id(value: &Value) -> Option<String> {
         "code buddy" => "codebuddy",
         "codex cli" => "codex",
         "command code" | "commandcode" => "command-code",
-        "cursor agent" | "cursor cli" | "cursor-agent" => "cursor",
+        "cursor agent" | "cursor cli" | "cursor-agent" | "cursor-cli" => "cursor",
         "factory" | "factory droid" => "droid",
         "github copilot" => "copilot",
         "kimi code" => "kimi",

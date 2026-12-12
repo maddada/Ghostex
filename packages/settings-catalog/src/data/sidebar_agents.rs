@@ -14,12 +14,6 @@ pub const AGENT_HOOK_SUPPORTED_DEFAULT_AGENTS: J = J::Arr(&[
         ("name", J::Str("Claude")),
     ]),
     J::Obj(&[
-        ("agentId", J::Str("cursor")),
-        ("command", J::Str("cursor-agent")),
-        ("icon", J::Str("cursor-cli")),
-        ("name", J::Str("Cursor CLI")),
-    ]),
-    J::Obj(&[
         ("agentId", J::Str("pi")),
         ("command", J::Str("pi")),
         ("icon", J::Str("pi")),
@@ -172,12 +166,6 @@ pub const DEFAULT_SIDEBAR_AGENTS: J = J::Arr(&[
         ),
         ("icon", J::Str("claude-cloud")),
         ("name", J::Str("Claude (cloud)")),
-    ]),
-    J::Obj(&[
-        ("agentId", J::Str("cursor")),
-        ("command", J::Str("cursor-agent")),
-        ("icon", J::Str("cursor-cli")),
-        ("name", J::Str("Cursor CLI")),
     ]),
     J::Obj(&[
         ("agentId", J::Str("pi")),

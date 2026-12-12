@@ -359,7 +359,7 @@ pub struct TitleGenerationSettings {
 
 impl TitleGenerationSettings {
     /// The two keys of the shared settings document, normalized as `normalizeSettings` does: an
-    /// agent outside `SESSION_TITLE_GENERATION_AGENT_OPTIONS` reads as the default `codex`, and the
+    /// agent outside `SESSION_TITLE_GENERATION_AGENT_OPTIONS` reads as the default `claude`, and the
     /// custom command is trimmed and cut to 240 characters.
     pub fn from_settings(settings: &Value) -> Self {
         let agent = settings
@@ -368,7 +368,7 @@ impl TitleGenerationSettings {
             .filter(|agent| {
                 matches!(
                     *agent,
-                    "codex" | "cursor" | "claude" | "grok" | "pi" | "empryo" | "custom"
+                    "codex" | "claude" | "grok" | "pi" | "empryo" | "custom"
                 )
             })
             .unwrap_or("claude")

@@ -1,5 +1,5 @@
 //! Reads an agent CLI's own `/model` picker in a hidden terminal, for the CLIs whose list command
-//! is missing or does not match what the picker shows (Claude Code, Cursor).
+//! is missing or does not match what the picker shows (Claude Code).
 //!
 //! CDXC:AgentProviders 2026-11-27 DECISION:
 //! User (Q5210, "Once per version"): Antigravity's `/model` picker is no longer read. The read
@@ -9,8 +9,7 @@
 //!
 //! CDXC:AgentProviders 2026-11-13 DECISION:
 //! User (Q2981, Q2983, Q2985, Q2986 on the live model lists page): Claude Code's model list is read
-//! from its `/model` picker; Cursor's rows and order come from its picker and its efforts and Fast
-//! from `cursor-agent --list-models`; every installed, signed-in CLI is read; Antigravity lists Gemini
+//! from its `/model` picker; every installed, signed-in CLI is read; Antigravity lists Gemini
 //! 4 Carbon, which its picker shows and `agy models` leaves out. A picker only changes with a new CLI
 //! version (or a login), so it is read once per version and kept in gxserver's cache folder; a CLI
 //! that is missing, signed out or does not reach its picker reads nothing, and the published catalog
@@ -99,7 +98,6 @@ impl PickerRow {
 fn program_name(agent: &str) -> Option<&'static str> {
     match agent {
         "claude" => Some("claude"),
-        "cursor" => Some("cursor-agent"),
         _ => None,
     }
 }
@@ -195,7 +193,6 @@ fn cli_version(program: &str, home: &Path) -> Option<String> {
 fn read_picker(agent: &str, program: &str, scratch: &Path) -> Option<Vec<PickerRow>> {
     match agent {
         "claude" => read_claude(program, scratch),
-        "cursor" => read_cursor(program, scratch),
         _ => None,
     }
 }
@@ -500,88 +497,6 @@ fn parse_claude_picker(picker: &str, no_effort: &[String]) -> Vec<PickerRow> {
 }
 
 // ---------------------------------------------------------------------------
-// Cursor: "Available models", ten rows at a time with an "a-b of N" counter, `→` on the focused row;
-// the list wraps at both ends.
-// ---------------------------------------------------------------------------
-
-fn read_cursor(program: &str, scratch: &Path) -> Option<Vec<PickerRow>> {
-    let cli = Hidden::spawn(program, &[], scratch, &[])?;
-    loop {
-        if cli.out_of_time() {
-            return None;
-        }
-        let text = cli.text();
-        if text.contains("Trust this workspace") && !text.contains("Trusting workspace") {
-            cli.press(b"a", 1500);
-            continue;
-        }
-        if text.contains("Please login") || text.contains("cursor-agent login") {
-            return None;
-        }
-        if text.contains("Ctx ") {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(200));
-    }
-    std::thread::sleep(Duration::from_millis(1500));
-    cli.press(b"/model", 800);
-    cli.press(ENTER, 300);
-    let text = cli.wait_for(Duration::from_secs(10), |text| {
-        text.contains("Available models") && cursor_counter(text).is_some()
-    })?;
-    let (_, total) = cursor_counter(&text)?;
-    // (label, focused row is the first one shown and the counter starts at 1)
-    let mut walk: Vec<(String, bool)> = Vec::new();
-    for _ in 0..total {
-        let text = cli.text();
-        let list = after(&text, "Available models");
-        let rows: Vec<&str> = list
-            .lines()
-            .skip_while(|line| !line.trim_start().starts_with("Filter:"))
-            .skip(1)
-            .take_while(|line| cursor_counter(line).is_none())
-            .filter(|line| !line.trim().is_empty())
-            .collect();
-        let focused = rows
-            .iter()
-            .position(|line| line.trim_start().starts_with('→'));
-        if let Some(index) = focused {
-            let label = cursor_row_label(rows[index]);
-            let first = index == 0 && cursor_counter(list).is_some_and(|(start, _)| start == 1);
-            walk.push((label, first));
-        }
-        cli.press(DOWN, 200);
-    }
-    cli.press(ESCAPE, 300);
-    cli.press(ESCAPE, 300);
-    let start = walk.iter().position(|(_, first)| *first).unwrap_or(0);
-    let mut labels: Vec<String> = Vec::new();
-    for (label, _) in walk[start..].iter().chain(walk[..start].iter()) {
-        if !label.is_empty() && !labels.contains(label) {
-            labels.push(label.clone());
-        }
-    }
-    (labels.len() == total as usize)
-        .then(|| labels.iter().map(|label| PickerRow::named(label)).collect())
-}
-
-/// `1-10 of 47` as (first shown, total).
-fn cursor_counter(text: &str) -> Option<(u32, u32)> {
-    text.lines().rev().find_map(|line| {
-        let line = line.trim();
-        let (range, total) = line.split_once(" of ")?;
-        let (first, _) = range.split_once('-')?;
-        Some((first.trim().parse().ok()?, total.trim().parse().ok()?))
-    })
-}
-
-/// ` →  Claude Opus 5.5          300K Medium (Tab to modify)` ⇒ `Claude Opus 5.5`.
-fn cursor_row_label(line: &str) -> String {
-    let line = line.trim_start().trim_start_matches('→').trim();
-    split_columns(line.split(" (Tab to modify)").next().unwrap_or(line)).0
-}
-
-// ---------------------------------------------------------------------------
 // Turning picker rows into catalog rows.
 // ---------------------------------------------------------------------------
 
@@ -639,79 +554,6 @@ fn claude_row_names(row: &PickerRow) -> Vec<String> {
         names.push(first.to_string());
     }
     names
-}
-
-/// Puts a list command's lineup in the picker's order and adds the rows only the picker shows,
-/// described by the published catalog's row of the same name when it has one. Rows the picker does
-/// not show are dropped: the picker is what the user can pick from.
-///
-/// CDXC:AgentProviders 2026-11-20 WHY:
-/// A picker row that names no listed row but heads listed rows `<row> (<choice>)` stands for those rows, so each keeps the id `/model` accepts and no made-up id is served (first seen when Antigravity 1.5.10 folded its `Orchestrator (Carbon)` and `Orchestrator (Argon)` rows into one; Antigravity's picker is no longer read since 2026-11-27).
-pub(crate) fn order_by_picker(
-    agent: &str,
-    mut entry: Value,
-    picker: &[PickerRow],
-    published: Option<&Value>,
-) -> Value {
-    let listed: Vec<Value> = entry
-        .get("models")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    let published_rows: Vec<Value> = published
-        .and_then(|agent| agent.get("models"))
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    let mut models: Vec<Value> = Vec::new();
-    for row in picker {
-        // A label that fills its column runs into the row's settings with one space
-        // ("DeepSeek V4.1 Flash 1017 High"), so the longest leading words that name a row win.
-        let words: Vec<&str> = row.label.split_whitespace().collect();
-        let known = (1..=words.len()).rev().find_map(|count| {
-            let name = words[..count].join(" ");
-            find_row(&listed, &name).or_else(|| find_row(&published_rows, &name))
-        });
-        if known.is_none() {
-            let heading = format!("{} (", row.label);
-            let choices: Vec<&Value> = listed
-                .iter()
-                .filter(|listed| row_names(listed).any(|name| name.starts_with(&heading)))
-                .collect();
-            if !choices.is_empty() {
-                for choice in choices {
-                    let value = choice.get("value");
-                    if !models.iter().any(|known| known.get("value") == value) {
-                        models.push(choice.clone());
-                    }
-                }
-                continue;
-            }
-        }
-        let mut model = known.cloned().unwrap_or_else(|| {
-            json!({
-                "value": derived_value(agent, &row.label),
-                "label": row.label,
-                "pickerLabel": row.label,
-                "efforts": [],
-                "fastMode": false,
-            })
-        });
-        if let Some(object) = model.as_object_mut() {
-            object.remove("group");
-        }
-        let value = model.get("value").cloned();
-        if !models
-            .iter()
-            .any(|known| known.get("value") == value.as_ref())
-        {
-            models.push(model);
-        }
-    }
-    if !models.is_empty() {
-        entry["models"] = json!(models);
-    }
-    entry
 }
 
 /// Claude Code's lineup from its picker: each row keeps the published catalog's value, efforts and

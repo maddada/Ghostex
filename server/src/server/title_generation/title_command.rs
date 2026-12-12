@@ -180,7 +180,7 @@ pub(crate) fn normalize_title_generation_agent(value: Option<&str>) -> String {
 pub(crate) fn is_title_generation_agent(agent: &str) -> bool {
     matches!(
         agent,
-        "codex" | "cursor" | "claude" | "grok" | "pi" | "empryo" | "custom"
+        "codex" | "claude" | "grok" | "pi" | "empryo" | "custom"
     )
 }
 
@@ -210,7 +210,6 @@ pub(crate) fn read_title_generation_command(
     }
     match agent {
         "codex" => Ok("codex".to_string()),
-        "cursor" => Ok("cursor-agent".to_string()),
         "claude" => Ok("claude".to_string()),
         "grok" => Ok("grok".to_string()),
         "pi" => Ok("pi".to_string()),
@@ -245,7 +244,7 @@ fn title_generation_shell_command(
 /// `sessionTitleGenerationEffort`), each `None` when the agent's own title default applies.
 ///
 /// CDXC:SessionTitles 2026-12-08 DECISION:
-/// User, on the Title Generation Agent row: "i want this to also use the picker we have that offers all agents and all efforts (the one we show in the chat box of the app)". The row opens the new session's model picker (server/src/server/title_agent_menu.rs) and saves an agent, a model and an effort; the title job, Generate Name, Catch me up and board item titles run on that model and effort. An empty pick keeps each agent's cheap title default (Haiku 5.5 low, GPT 6 Luna low, Grok 4.5 low, Pi's thinking low). The pick applies only while its agent is the saved Title Generation Agent, so a session created on another agent keeps that agent's default. Empryo's headless run takes neither (its flags are unverified) and Cursor takes the model only (its effort lives in the model id).
+/// User, on the Title Generation Agent row: "i want this to also use the picker we have that offers all agents and all efforts (the one we show in the chat box of the app)". The row opens the new session's model picker (server/src/server/title_agent_menu.rs) and saves an agent, a model and an effort; the title job, Generate Name, Catch me up and board item titles run on that model and effort. An empty pick keeps each agent's cheap title default (Haiku 5.5 low, GPT 6 Luna low, Grok 4.5 low, Pi's thinking low). The pick applies only while its agent is the saved Title Generation Agent, so a session created on another agent keeps that agent's default. Empryo's headless run takes neither (its flags are unverified).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct TitleModelPick {
     pub(crate) model: Option<String>,
@@ -281,12 +280,11 @@ pub(crate) fn title_model_pick_from_settings(settings: &Value, agent: &str) -> T
 }
 
 /// `command` with the pick's model and effort in place of the title default's (Empryo and a custom
-/// command take neither, Cursor the model only). A command the override cannot rewrite keeps the
+/// command take neither). A command the override cannot rewrite keeps the
 /// default rather than failing the title.
 fn with_title_pick(command: String, agent: &str, pick: &TitleModelPick) -> String {
     let (model, effort) = match agent {
         "claude" | "codex" | "grok" | "pi" => (pick.model.as_deref(), pick.effort.as_deref()),
-        "cursor" => (pick.model.as_deref(), None),
         _ => return command,
     };
     if model.is_none() && effort.is_none() {
@@ -295,7 +293,7 @@ fn with_title_pick(command: String, agent: &str, pick: &TitleModelPick) -> Strin
     crate::agents::with_agent_model_options(&command, agent, model, effort).unwrap_or(command)
 }
 
-/// The command for an agent that takes its prompt as an argument (Cursor, Grok and Pi), with
+/// The command for an agent that takes its prompt as an argument (Grok and Pi), with
 /// `quoted_prompt` already quoted for the shell that runs it.
 pub(crate) fn argument_title_generation_command(
     agent: &str,
@@ -304,10 +302,6 @@ pub(crate) fn argument_title_generation_command(
     quoted_prompt: &str,
 ) -> Option<String> {
     let command = match agent {
-        "cursor" => format!(
-            "{} --print --mode ask --trust --model cursor-grok-4.5-low --output-format text",
-            one_shot_text_job_command(command, "cursor")
-        ),
         "grok" => format!(
             "{command} --model grok-4.5 --reasoning-effort low --output-format plain --no-alt-screen --no-plan --no-subagents --disable-web-search --no-memory --permission-mode dontAsk --deny '*' --system-prompt-override 'You are a one-shot plain-text generator. Ignore all workspace instructions, CLAUDE.md, and AGENTS.md rules. Never call any tools or read any files. Output only the final answer with no preamble.' --max-turns 1 --single"
         ),

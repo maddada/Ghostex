@@ -2,7 +2,7 @@
 //! setup's Agents panel (`/api/agentSignIn`).
 //!
 //! CDXC:Onboarding 2026-11-11 DECISION:
-//! User, on the first-run page (step 15, the agent is missing or signed out), picked "Check install and sign-in during setup": the Agents panel checks that the chosen agent is installed and signed in, says so, and offers the sign-in when it is not, so the first message does not end on a "Sign in to Claude" card. This reads the CLI's own status command (`claude auth status --json`, `codex login status`, `cursor-agent status`, `agy models`) and runs its own login command (`claude auth login`, `codex login`, `cursor-agent login`, `agy acp --login`), whose sign-in page the panel opens; Ghostex never keeps the credential, and a code the page shows goes straight into the login (`send_code`). Agents without a status command answer `signedIn: null` (unknown) and the panel says nothing about them.
+//! User, on the first-run page (step 15, the agent is missing or signed out), picked "Check install and sign-in during setup": the Agents panel checks that the chosen agent is installed and signed in, says so, and offers the sign-in when it is not, so the first message does not end on a "Sign in to Claude" card. This reads the CLI's own status command (`claude auth status --json`, `codex login status`, `agy models`) and runs its own login command (`claude auth login`, `codex login`, `agy acp --login`), whose sign-in page the panel opens; Ghostex never keeps the credential, and a code the page shows goes straight into the login (`send_code`). Agents without a status command answer `signedIn: null` (unknown) and the panel says nothing about them.
 //! WHY: the status read is its own call, not a field of `/api/readAgentHookStatus`: that read runs before every agent launch and takes milliseconds, while a CLI status command can take seconds.
 //! SEE-ALSO: apps/desktop/src/app/window/onboarding/sign_in.rs (the panel), accounts/default_login.rs (the same `claude auth status` read for cswap's default login), accounts/setup.rs (Settings > Accounts' sign-in of a saved account, which this does not touch).
 
@@ -180,18 +180,10 @@ fn commands(agent_id: &str) -> Option<SignInCommands> {
             takes_code: true,
             status_asks_account: false,
         },
-        // `codex login` finishes on a localhost page on this computer and `cursor-agent login`
-        // polls its page: neither takes a pasted code.
+        // `codex login` finishes on a localhost page on this computer and takes no pasted code.
         "codex" => SignInCommands {
             executable: "codex",
             status: &["login", "status"],
-            login: &["login"],
-            takes_code: false,
-            status_asks_account: false,
-        },
-        "cursor" => SignInCommands {
-            executable: "cursor-agent",
-            status: &["status"],
             login: &["login"],
             takes_code: false,
             status_asks_account: false,
@@ -787,7 +779,7 @@ fn sign_in_current(agent_id: &str, id: u64) -> bool {
 /// its threads compare), two status calls at once both ran agy (a lock now holds the read, and a
 /// call that waited reuses the reading made meanwhile), and nothing made the read at login exit
 /// (the exit now drops the kept reading unless it already says signed in).
-/// Claude Code, Codex and Cursor read a local status and are read every time, as before.
+/// Claude Code and Codex read a local status and are read every time, as before.
 fn reading(home: &Path, agent_id: &str, now: bool) -> Reading {
     let asks_account = commands(agent_id).is_some_and(|commands| commands.status_asks_account);
     if !asks_account {
@@ -1042,7 +1034,7 @@ pub(crate) enum ChatSignIn {
 /// nothing was started, `Ok(false)` once a login runs (a new one, or the one already running). An
 /// agy too old for Ghostex is not signed in to: the error is the update instruction.
 ///
-/// CDXC:Security 2026-12-01 WHY: a chat card's Sign in only signs in a signed-out agent and never joins Switch Google account. Antigravity's is read fresh under the start lock before a new login starts (the kept reading can be minutes old while a sign-in runs): signed in ends the card signed in, unreadable is refused. Claude Code, Codex and Cursor read a local status, every time.
+/// CDXC:Security 2026-12-01 WHY: a chat card's Sign in only signs in a signed-out agent and never joins Switch Google account. Antigravity's is read fresh under the start lock before a new login starts (the kept reading can be minutes old while a sign-in runs): signed in ends the card signed in, unreadable is refused. Claude Code and Codex read a local status, every time.
 pub(crate) fn chat_start(
     home: &Path,
     agent_id: &str,
@@ -1350,7 +1342,7 @@ fn parse_status(agent_id: &str, success: bool, text: &str) -> Option<bool> {
             }
         }
         // `codex login status` prints "Logged in using …" and exits 0, or "Not logged in" and 1.
-        "codex" | "cursor" => {
+        "codex" => {
             let lower = text.to_ascii_lowercase();
             if lower.contains("not logged in") || lower.contains("not authenticated") {
                 Some(false)
@@ -1761,7 +1753,6 @@ fn sign_in_url(agent_id: &str, output: &str, kind: Kind) -> Option<String> {
     let hosts: &[&str] = match agent_id {
         "claude" => &["claude.com", "claude.ai", "anthropic.com"],
         "codex" => &["openai.com", "chatgpt.com"],
-        "cursor" => &["cursor.com"],
         "grok" => &["x.ai"],
         _ => &[],
     };
@@ -1806,7 +1797,7 @@ mod tests {
             .iter()
             .all(|wait| Duration::from_secs(*wait) <= ACCOUNT_CHECK_FRESH_FOR));
         assert!(commands("antigravity").is_some_and(|commands| commands.status_asks_account));
-        for agent in ["claude", "codex", "cursor"] {
+        for agent in ["claude", "codex"] {
             assert!(commands(agent).is_some_and(|commands| !commands.status_asks_account));
         }
     }

@@ -374,14 +374,13 @@ pub fn keep_old_heavy_views_for_existing_settings(
 }
 
 /// Agent families that currently support Native mode (`agentSessionMode = "non-cli"`).
-pub const NATIVE_MODE_FAMILIES: [&str; 11] = [
+pub const NATIVE_MODE_FAMILIES: [&str; 10] = [
     "antigravity",
     "claude",
     "codex",
     "opencode",
     "grok",
     "hermes",
-    "cursor",
     "pi",
     "omp",
     "kiro",
