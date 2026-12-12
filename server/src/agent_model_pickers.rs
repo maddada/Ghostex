@@ -57,16 +57,6 @@ pub(crate) struct PickerRow {
 }
 
 impl PickerRow {
-    fn named(label: &str) -> Self {
-        Self {
-            label: label.to_string(),
-            description: None,
-            more: false,
-            effort: None,
-            default: false,
-        }
-    }
-
     fn to_json(&self) -> Value {
         json!({
             "label": self.label,

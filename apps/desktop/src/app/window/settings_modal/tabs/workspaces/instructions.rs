@@ -388,7 +388,7 @@ impl WorkspacesTab {
             input_id,
             RowSpec::new("Agent instructions")
                 .description(
-                    "Sent automatically by Ghostex to Claude, Droid, Pi, OMP, and Copilot on next start or resume, and to Codex, Antigravity, ZCode, Kiro, CodeBuddy, and Qoder on new, cleared, or compacted sessions (including phone and remote sessions). Cursor, OpenCode, Hermes, Empryo, and Grok Build do not receive workspace instructions automatically. Backed by a Markdown file (up to 32 KB); never edits your global or repository CLAUDE.md / AGENTS.md files.",
+                    "Sent automatically by Ghostex to Claude, Droid, Pi, OMP, and Copilot on next start or resume, and to Codex, Antigravity, ZCode, Kiro, CodeBuddy, and Qoder on new, cleared, or compacted sessions (including phone and remote sessions). OpenCode, Hermes, Empryo, and Grok Build do not receive workspace instructions automatically. Backed by a Markdown file (up to 32 KB); never edits your global or repository CLAUDE.md / AGENTS.md files.",
                 )
                 .wide(),
             None,
