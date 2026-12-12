@@ -3293,7 +3293,9 @@ shows when you point at the pill closes it. To keep the popup up while you click
 around and work in other threads, turn on the Keep open pin among its round
 buttons: clicks in Ghostex then leave it where it is, and Hide, the x and Escape
 still put it away. Ghostex remembers the pin for every page you open after, in
-any project and on your other computers. Your answers reach the agent the same way
+any project and on your other computers. Cmd+F (Ctrl+F on Windows and Linux) finds
+text in the page, as in the Browser: Enter and Shift+Enter go to the next and previous
+match, and Escape closes the find bar. Your answers reach the agent the same way
 from all three, and the picture viewer and the remembered scroll position below work in all three.
 In the popup, Send and Archive close the page at once: Ghostex sends your answers in the
 background and shows a small row at the bottom of the sidebar until they arrive, even after a
@@ -5832,7 +5834,8 @@ version of the Projects features in Cursor and Claude Code.
   list shows everything it goes through, the current one marked and the ones done
   ticked with what happened; click one still to come to jump to it (the phone has
   no list). Each status shows its Live page itself, to read and scroll right there
-  (on the phone, tap **Open page**). A bar at the card's bottom holds every action:
+  (on the phone, tap **Open page**); Cmd+F (Ctrl+F on Windows and Linux) finds text in
+  it. A bar at the card's bottom holds every action:
   → or **Read** (swipe right on the phone) reads a status, ← or **Later** (swipe
   left) keeps it in the Inbox, **Undo** (Z) takes back the last one, and Enter
   (or **Pop out** in the card's **⋯** menu, top right) opens the page in its own

@@ -648,6 +648,8 @@ wrap_keyboard_handler! {
         // A windowless page: GPUI forwards its keys, and the ones it does not take go back to
         // GPUI's key bindings (offscreen/key_routing.rs).
         windowless: bool,
+        // Find for a page without a page metadata handler (`BrowserFindCallbacks`).
+        find_sink: Option<BrowserFindSink>,
     }
 
     impl KeyboardHandler {
@@ -716,10 +718,20 @@ wrap_keyboard_handler! {
             if cfg!(not(target_os = "macos"))
                 && event.windows_key_code == 0x46
                 && modifiers == primary
-                && let Some(handler) = &self.page_metadata_handler {
+            {
+                if let Some(handler) = &self.page_metadata_handler {
                     handler(BrowserPageMetadataEvent::FindRequested);
                     return 1;
                 }
+                let callbacks = self
+                    .find_sink
+                    .as_ref()
+                    .and_then(|sink| sink.borrow().clone());
+                if let Some(callbacks) = callbacks {
+                    (callbacks.requested)();
+                    return 1;
+                }
+            }
             // The Annotate hotkey in a Browser page (CDXC:Docs 2026-11-14 DECISION in
             // packages/settings-catalog/src/hotkey_definitions.rs) and the Settings hotkey in any
             // page: a focused page owns its keys on Windows and Linux, and on macOS when no GPUI
@@ -817,17 +829,25 @@ wrap_keyboard_handler! {
     }
 }
 
+/// `find_sink` gives every windowed page on Windows and Linux a handler, so Ctrl+F reaches a page's
+/// find even without a page metadata handler; every other key it leaves to the page.
 pub(crate) fn surface_keyboard_handler(
     zoom_enabled: bool,
     page_metadata_handler: Option<BrowserPageMetadataHandler>,
     windowless: bool,
+    find_sink: Option<BrowserFindSink>,
 ) -> Option<KeyboardHandler> {
     (windowless
         || page_metadata_handler.is_some()
-        || (cfg!(not(target_os = "macos")) && zoom_enabled))
-        .then(|| {
-            GhostexGpuiSurfaceKeyboardHandler::new(zoom_enabled, page_metadata_handler, windowless)
-        })
+        || (cfg!(not(target_os = "macos")) && (zoom_enabled || find_sink.is_some())))
+    .then(|| {
+        GhostexGpuiSurfaceKeyboardHandler::new(
+            zoom_enabled,
+            page_metadata_handler,
+            windowless,
+            find_sink,
+        )
+    })
 }
 pub(crate) fn cef_normalized_origin(value: &str) -> Option<String> {
     // Mirrors macOS `GhostexCEFNormalizedOrigin`: lowercased scheme://host with

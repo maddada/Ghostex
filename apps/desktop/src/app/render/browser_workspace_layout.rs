@@ -6,7 +6,6 @@ use gpui::AnyElement;
 use gpui::FontWeight;
 use gpui::InteractiveElement as _;
 use gpui::IntoElement;
-use gpui::KeyDownEvent;
 use gpui::MouseButton;
 use gpui::MouseDownEvent;
 use gpui::MouseUpEvent;
@@ -17,10 +16,7 @@ use gpui::div;
 use gpui::prelude::FluentBuilder as _;
 use gpui::px;
 use gpui::relative;
-use gpui_component::Sizable as _;
-use gpui_component::Size as ComponentSize;
 use gpui_component::h_flex;
-use gpui_component::input::Input;
 use gpui_component::v_flex;
 
 use crate::app::consts::*;
@@ -230,111 +226,27 @@ impl GhostexGpuiApp {
         let find = self.browser_find_states.get(&tab_id)?;
         let input = self.browser_find_inputs.get(&tab_id).cloned();
         let count_label = browser_find_count_label(find);
-        let element_id_suffix = format!("{}-{}", leaf.pane_id.0, tab_id.0);
-
-        Some(
-            h_flex()
-                .id(format!("ghostex-gpui-browser-find-row-{element_id_suffix}"))
-                .flex_shrink_0()
-                .w_full()
-                .h(px(FIND_BAR_HEIGHT))
-                .items_center()
-                .justify_end()
-                .pl(px(8.0))
-                .bg(terminal_search_bar_row_color())
-                .border_b_1()
-                .border_color(terminal_search_bar_divider_color())
-                .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
-                    match event.keystroke.key.as_str() {
-                        "escape" => {
-                            cx.stop_propagation();
-                            this.close_browser_find(tab_id, window, cx);
-                        }
-                        "up" => {
-                            cx.stop_propagation();
-                            let _ = this.perform_browser_find_navigation(tab_id, false, cx);
-                        }
-                        "down" => {
-                            cx.stop_propagation();
-                            let _ = this.perform_browser_find_navigation(tab_id, true, cx);
-                        }
-                        _ => {}
+        let on: crate::app::page_find_bar::PageFindHandler<Self> =
+            std::rc::Rc::new(move |this, command, window, cx| {
+                use crate::app::page_find_bar::PageFindCommand;
+                match command {
+                    PageFindCommand::Close => this.close_browser_find(tab_id, window, cx),
+                    PageFindCommand::Previous => {
+                        let _ = this.perform_browser_find_navigation(tab_id, false, cx);
                     }
-                }))
-                .child(
-                    h_flex()
-                        .id(format!("ghostex-gpui-browser-find-bar-{element_id_suffix}"))
-                        .w(px(300.0))
-                        .max_w_full()
-                        .h_full()
-                        .items_center()
-                        .gap(px(4.0))
-                        .border_l_1()
-                        .border_color(terminal_search_bar_border_color())
-                        .bg(terminal_search_bar_background_color())
-                        .pl(px(9.0))
-                        .when_some(input, |this, input| {
-                            this.child(
-                                div().flex_1().min_w_0().overflow_hidden().child(
-                                    Input::new(&input)
-                                        .with_size(ComponentSize::XSmall)
-                                        .appearance(false)
-                                        .bordered(false)
-                                        .focus_bordered(false)
-                                        .w_full()
-                                        .px(px(0.0))
-                                        .py(px(0.0))
-                                        .text_size(px(13.0))
-                                        .text_color(terminal_search_bar_text_color()),
-                                ),
-                            )
-                        })
-                        .when(!count_label.is_empty(), |this| {
-                            this.child(
-                                div()
-                                    .flex_shrink_0()
-                                    .text_size(px(11.0))
-                                    .text_color(terminal_search_bar_count_color())
-                                    .child(count_label),
-                            )
-                        })
-                        .child(
-                            h_flex()
-                                .h_full()
-                                .flex_shrink_0()
-                                .child(self.render_terminal_search_button(
-                                    format!("ghostex-gpui-browser-find-prev-{element_id_suffix}"),
-                                    "↑",
-                                    FIND_BAR_NAV_BUTTON_WIDTH,
-                                    move |this, _window, cx| {
-                                        let _ =
-                                            this.perform_browser_find_navigation(tab_id, false, cx);
-                                    },
-                                    cx,
-                                ))
-                                .child(self.render_terminal_search_button(
-                                    format!("ghostex-gpui-browser-find-next-{element_id_suffix}"),
-                                    "↓",
-                                    FIND_BAR_NAV_BUTTON_WIDTH,
-                                    move |this, _window, cx| {
-                                        let _ =
-                                            this.perform_browser_find_navigation(tab_id, true, cx);
-                                    },
-                                    cx,
-                                ))
-                                .child(self.render_terminal_search_button(
-                                    format!("ghostex-gpui-browser-find-close-{element_id_suffix}"),
-                                    "✕",
-                                    FIND_BAR_CLOSE_BUTTON_WIDTH,
-                                    move |this, window, cx| {
-                                        this.close_browser_find(tab_id, window, cx);
-                                    },
-                                    cx,
-                                )),
-                        ),
-                )
-                .into_any_element(),
-        )
+                    PageFindCommand::Next => {
+                        let _ = this.perform_browser_find_navigation(tab_id, true, cx);
+                    }
+                }
+            });
+        Some(crate::app::page_find_bar::page_find_bar(
+            &format!("ghostex-gpui-browser-find-{}-{}", leaf.pane_id.0, tab_id.0),
+            input,
+            count_label,
+            Some(terminal_search_bar_row_color()),
+            on,
+            cx,
+        ))
     }
 
     pub(crate) fn render_browser_media_permission_bar(

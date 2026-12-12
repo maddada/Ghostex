@@ -57,6 +57,8 @@ pub struct CefBrowser {
     view: Arc<OffscreenView>,
     /// A trackpad pinch reaches the page (CDXC:CefRuntime 2026-10-01 in `new`).
     pinch_zoom: bool,
+    /// Find for a page without a page metadata handler (`set_find_callbacks`).
+    find_sink: BrowserFindSink,
 }
 
 /// The Files embed page (`manage.html?embed=1&path=…`) showing an Excalidraw drawing.
@@ -273,9 +275,11 @@ impl CefBrowser {
                 windowless.then(|| view.clone()),
             )
         });
-        let find_handler = page_metadata_handler
-            .as_ref()
-            .map(|handler| GhostexGpuiFindHandler::new(handler.clone()));
+        let find_sink = BrowserFindSink::default();
+        let find_handler = Some(GhostexGpuiFindHandler::new(
+            page_metadata_handler.clone(),
+            find_sink.clone(),
+        ));
         let manage_docs_resource_base_url = manage_docs_resource_scope
             .as_ref()
             .map(|scope| scope.base_url().to_string());
@@ -303,6 +307,7 @@ impl CefBrowser {
             keyboard_zoom_enabled,
             page_metadata_handler.clone(),
             windowless,
+            Some(find_sink.clone()),
         );
         let browser_lifecycle_handler = page_metadata_handler.clone();
         let load_handler = if let Some(surface) = extension_bridge_surface
@@ -467,6 +472,7 @@ impl CefBrowser {
             screen_origin: Cell::new((0, 0)),
             view,
             pinch_zoom: !pinch_zoom_disabled,
+            find_sink,
         };
         if let Some((bounds, scale_factor)) = initial_frame {
             created.set_bounds(bounds, scale_factor);
@@ -1059,6 +1065,12 @@ impl CefBrowser {
             0,
             find_next as c_int,
         );
+    }
+
+    /// Where Ctrl+F in the page and the find counts go for a page made without a page metadata
+    /// handler (`BrowserFindCallbacks`); a page with one reports them through it.
+    pub fn set_find_callbacks(&self, callbacks: Option<BrowserFindCallbacks>) {
+        *self.find_sink.borrow_mut() = callbacks;
     }
 
     pub fn stop_finding(&self, clear_selection: bool) {

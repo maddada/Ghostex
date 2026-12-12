@@ -306,7 +306,7 @@ impl OffscreenBrowser {
             GhostexOffscreenContextMenuHandler::new(),
             GhostexOffscreenJsdialogHandler::new(),
             GhostexOffscreenLoadHandler::new(shared.clone()),
-            surface_keyboard_handler(false, None, true),
+            surface_keyboard_handler(false, None, true, None),
         );
         // SAFETY: a null parent handle (a pointer or a window id, per OS) means "no parent window";
         // CEF then uses the main screen for monitor information.

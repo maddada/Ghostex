@@ -94,6 +94,12 @@ pub enum BrowserPageMetadataEvent {
 
 pub type BrowserPageMetadataHandler = Rc<dyn Fn(BrowserPageMetadataEvent)>;
 
+#[derive(Clone)]
+pub struct BrowserFindCallbacks {
+    pub requested: Rc<dyn Fn()>,
+    pub result: Rc<dyn Fn(i32, i32, bool)>,
+}
+
 pub type PageFirstPaintHandler = Rc<dyn Fn()>;
 
 /// Plain Rust shared with the native app; see `app/helpers/web_bridge_types.rs`.
@@ -388,6 +394,8 @@ impl CefBrowser {
     pub fn find_text(&self, _search_text: &str, _forward: bool, _find_next: bool) {}
 
     pub fn stop_finding(&self, _clear_selection: bool) {}
+
+    pub fn set_find_callbacks(&self, _callbacks: Option<BrowserFindCallbacks>) {}
 
     pub fn zoom_level(&self) -> f64 {
         0.0

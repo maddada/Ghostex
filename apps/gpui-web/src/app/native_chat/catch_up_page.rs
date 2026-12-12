@@ -141,4 +141,28 @@ impl NativeChatView {
             call_page(JsValue::NULL);
         }
     }
+
+    /// Cmd+F over Catch up's page: the page is a frame the browser itself finds in (its own
+    /// Cmd+F while the frame has the keyboard), so the chat's find stays the chat's.
+    pub(super) fn open_catch_up_page_find(&mut self, _cx: &mut Context<Self>) -> bool {
+        false
+    }
+
+    /// The desktop's find bar over the page has no web counterpart (`open_catch_up_page_find`).
+    pub(super) fn sync_catch_up_find(
+        &mut self,
+        _window: &mut gpui::Window,
+        _cx: &mut Context<Self>,
+    ) {
+    }
+
+    /// See `sync_catch_up_find`.
+    pub(super) fn catch_up_find_key_down(
+        &mut self,
+        _event: &gpui::KeyDownEvent,
+        _window: &mut gpui::Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<bool> {
+        None
+    }
 }

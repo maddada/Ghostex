@@ -276,7 +276,7 @@ impl DockedDevTools {
             None,
             None,
             Some(GhostexGpuiCefFocusHandler::new()),
-            surface_keyboard_handler(false, None, true),
+            surface_keyboard_handler(false, None, true, None),
             None,
             None,
             StdRc::new(Cell::new(false)),

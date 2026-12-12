@@ -67,6 +67,10 @@ impl NativeChatView {
     /// CDXC:SessionChat 2026-10-01 WHY:
     /// The bar is drawn by the chat itself, and since keystrokes repaint only the composer's own view (composer_host.rs) nothing else draws the chat until the core's next snapshot, so the field Cmd+F focused stayed off screen for that round trip. The chat draws again at once.
     pub(crate) fn open_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // While Catch up shows a Live page, Cmd+F finds in that page (catch_up_page.rs).
+        if self.open_catch_up_page_find(cx) {
+            return;
+        }
         self.invoke(json!({"type":"searchOpen"}), cx);
         self.search_pending_open = Some(true);
         self.ensure_search_input(window, cx);

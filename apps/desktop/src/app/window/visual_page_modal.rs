@@ -263,6 +263,8 @@ pub(crate) struct GpuiVisualPageModalWindow {
     /// What the page typed that its computer does not have yet, kept on disk (`kept_draft.rs`).
     kept: kept_draft::KeptDraft,
     _open: crate::app::visual_page_quit::OpenPageWindow,
+    /// Find in the page, Cmd+F (app/page_find_bar.rs).
+    find: crate::app::page_find_bar::PageFind,
 }
 
 /// Fades the page window out and closes it: the page's own close request, and its Send or Archive
@@ -425,6 +427,7 @@ impl GpuiVisualPageModalWindow {
                 remote_machine.as_deref(),
             ),
             _open: crate::app::visual_page_quit::OpenPageWindow::new(),
+            find: Default::default(),
         };
         modal.send_kept_draft_first(window, cx);
         modal.watch_pending_draft(cx);
@@ -516,6 +519,40 @@ impl GpuiVisualPageModalWindow {
                             .spawn(async move {
                                 let _ = modal.update(&mut async_cx, |this, cx| {
                                     this.run_question_step(action_id, cx)
+                                });
+                            })
+                            .detach();
+                        return;
+                    }
+                    // Ctrl+F while the page has the keyboard on Windows and Linux, and what
+                    // Chromium counted for the query (app/page_find_bar.rs).
+                    cef::BrowserPageMetadataEvent::FindRequested => {
+                        let modal = modal.clone();
+                        let mut async_cx = async_cx.clone();
+                        foreground
+                            .spawn(async move {
+                                let _ = modal.update(&mut async_cx, |this, cx| this.open_find(cx));
+                            })
+                            .detach();
+                        return;
+                    }
+                    cef::BrowserPageMetadataEvent::FindResult {
+                        match_count,
+                        active_match_ordinal,
+                        final_update,
+                    } => {
+                        let modal = modal.clone();
+                        let mut async_cx = async_cx.clone();
+                        foreground
+                            .spawn(async move {
+                                let _ = modal.update(&mut async_cx, |this, cx| {
+                                    if this.find.take_result(
+                                        match_count,
+                                        active_match_ordinal,
+                                        final_update,
+                                    ) {
+                                        cx.notify();
+                                    }
                                 });
                             })
                             .detach();
@@ -945,6 +982,35 @@ impl GpuiVisualPageModalWindow {
         }
     }
 
+    /// Cmd+F: the find bar over the page, its field given the keyboard on the next draw.
+    fn open_find(&mut self, cx: &mut Context<Self>) {
+        if self.surface.is_none() || self.hidden {
+            return;
+        }
+        self.find.open();
+        cx.notify();
+    }
+
+    fn find_command(
+        &mut self,
+        command: crate::app::page_find_bar::PageFindCommand,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::app::page_find_bar::PageFindCommand;
+        let surface = self.surface.clone();
+        match command {
+            PageFindCommand::Close => self.find.close_to_page(surface.as_ref(), window, cx),
+            PageFindCommand::Next => {
+                self.find.navigate(true, surface.as_ref(), cx);
+            }
+            PageFindCommand::Previous => {
+                self.find.navigate(false, surface.as_ref(), cx);
+            }
+        }
+        cx.notify();
+    }
+
     /// Puts the page at the last zoom any Live page was left at (`page_zoom_level`).
     fn apply_remembered_zoom(&mut self, cx: &mut Context<Self>) {
         let level = page_zoom_level();
@@ -1151,9 +1217,22 @@ impl GpuiVisualPageModalWindow {
 }
 
 impl Render for GpuiVisualPageModalWindow {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.palette;
         let band = self.top_band(cx);
+        self.find.sync(
+            |this: &mut Self| &mut this.find,
+            |this: &Self| this.surface.clone(),
+            true,
+            window,
+            cx,
+        );
+        let find_bar = self.find.render(
+            "visual-page-find",
+            None,
+            Rc::new(|this: &mut Self, command, window, cx| this.find_command(command, window, cx)),
+            cx,
+        );
         let body = div()
             .flex_1()
             .min_h_0()
@@ -1269,6 +1348,40 @@ impl Render for GpuiVisualPageModalWindow {
             // the same call the Browser pane and the Windows page keyboard handler make
             // (cef/shell/lifecycle.rs), instead of scaling the app's UI. Chromium keeps the level
             // for the page's address, as it does on Windows and Linux.
+            // Find (Cmd+F), Find Next and Find Previous in the page (app/page_find_bar.rs): the
+            // keys reach this window while the page has the keyboard on macOS, and a windowless
+            // page hands them back when it leaves them alone.
+            .on_action(cx.listener(
+                |this, _: &crate::app::actions::FindInFocusedTerminal, _, cx| {
+                    this.open_find(cx);
+                },
+            ))
+            .on_action(cx.listener(
+                |this, _: &crate::app::actions::FindNextInFocusedBrowser, window, cx| {
+                    if this.find.is_open() {
+                        this.find_command(
+                            crate::app::page_find_bar::PageFindCommand::Next,
+                            window,
+                            cx,
+                        );
+                    } else {
+                        this.open_find(cx);
+                    }
+                },
+            ))
+            .on_action(cx.listener(
+                |this, _: &crate::app::actions::FindPreviousInFocusedBrowser, window, cx| {
+                    if this.find.is_open() {
+                        this.find_command(
+                            crate::app::page_find_bar::PageFindCommand::Previous,
+                            window,
+                            cx,
+                        );
+                    } else {
+                        this.open_find(cx);
+                    }
+                },
+            ))
             .on_action(cx.listener(
                 |this, _: &crate::app::actions::ZoomInFocusedSurface, _, cx| {
                     this.zoom_page(|surface| surface.zoom_in(), cx);
@@ -1306,6 +1419,8 @@ impl Render for GpuiVisualPageModalWindow {
             })
             .aria_label(self.title.clone())
             .child(band)
+            // Find in the page, a row of the window's own between its band and the page.
+            .children(find_bar)
             .child(body)
     }
 }

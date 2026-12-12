@@ -409,6 +409,11 @@ impl CefSurface {
         self.browser.stop_finding(clear_selection);
     }
 
+    /// Ctrl+F in the page and its find counts, for a page made without a page metadata handler.
+    pub(crate) fn set_find_callbacks(&self, callbacks: Option<cef::BrowserFindCallbacks>) {
+        self.browser.set_find_callbacks(callbacks);
+    }
+
     pub(crate) fn is_zoomed(&self) -> bool {
         self.browser.zoom_level().abs() > BROWSER_ZOOM_EPSILON
     }

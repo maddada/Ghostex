@@ -212,6 +212,15 @@ impl NativeChatView {
             window.prevent_default();
             return;
         }
+        // The find bar over Catch up's Live page owns every key while its field has the keyboard
+        // (catch_up_page.rs): Catch up's own keys below are never taken from it.
+        if let Some(taken) = self.catch_up_find_key_down(event, window, cx) {
+            if taken {
+                cx.stop_propagation();
+                window.prevent_default();
+            }
+            return;
+        }
         // Catch up's card takes ←, →, Enter, Z and Escape while it shows and the chat box is empty
         // (inbox_catch_up.rs), so typing is never taken.
         let draft_typed = self

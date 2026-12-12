@@ -650,7 +650,8 @@ wrap_context_menu_handler! {
 
 wrap_find_handler! {
     pub(crate) struct GhostexGpuiFindHandler {
-        page_metadata_handler: BrowserPageMetadataHandler,
+        page_metadata_handler: Option<BrowserPageMetadataHandler>,
+        find_sink: BrowserFindSink,
     }
 
     impl FindHandler {
@@ -663,11 +664,18 @@ wrap_find_handler! {
             active_match_ordinal: c_int,
             final_update: c_int,
         ) {
-            (self.page_metadata_handler)(BrowserPageMetadataEvent::FindResult {
-                match_count,
-                active_match_ordinal,
-                final_update: final_update != 0,
-            });
+            if let Some(handler) = &self.page_metadata_handler {
+                handler(BrowserPageMetadataEvent::FindResult {
+                    match_count,
+                    active_match_ordinal,
+                    final_update: final_update != 0,
+                });
+                return;
+            }
+            let callbacks = self.find_sink.borrow().clone();
+            if let Some(callbacks) = callbacks {
+                (callbacks.result)(match_count, active_match_ordinal, final_update != 0);
+            }
         }
     }
 }

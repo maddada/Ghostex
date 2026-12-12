@@ -15,7 +15,7 @@ use std::{cell::RefCell, rc::Rc};
 
 use gpui::{
     AnyElement, Context, Entity, FontWeight, InteractiveElement as _, IntoElement as _,
-    ParentElement as _, Styled as _, div, px, svg,
+    ParentElement as _, Styled as _, Window, div, px, svg,
 };
 use serde_json::json;
 
@@ -44,6 +44,8 @@ pub(super) struct CatchUpPage {
     making: bool,
     /// The browser could not be made; the card shows the page's picture instead.
     failed: bool,
+    /// Find in the page, Cmd+F while it shows (app/page_find_bar.rs).
+    find: crate::app::page_find_bar::PageFind,
 }
 
 impl NativeChatView {
@@ -143,12 +145,14 @@ impl NativeChatView {
         if let Some(surface) = self.board.catch_up_page.surface.clone() {
             let url_changed = self.board.catch_up_page.load_url != load;
             if url_changed {
-                let base_changed = self.board.catch_up_page.load_url.split('#').next()
-                    != load.split('#').next();
+                let base_changed =
+                    self.board.catch_up_page.load_url.split('#').next() != load.split('#').next();
                 self.board.catch_up_page.url = resolved_url;
                 self.board.catch_up_page.load_url = load.clone();
                 if base_changed {
                     CefSurface::hold_until_first_paint(&surface, cx);
+                    // Another card's page: its find starts afresh.
+                    self.board.catch_up_page.find.close(Some(&surface), cx);
                 }
                 surface.update(cx, |surface, _| {
                     surface.set_visible(true);
@@ -160,6 +164,14 @@ impl NativeChatView {
                     surface.update(cx, |surface, _| surface.set_visible(true));
                 }
             }
+            let find_bar = self.board.catch_up_page.find.render(
+                "inbox-catch-up-page-find",
+                Some(crate::app::helpers::terminal_search_bar_row_color()),
+                Rc::new(|this: &mut Self, command, window, cx| {
+                    this.catch_up_find_command(command, window, cx)
+                }),
+                cx,
+            );
             return Some(
                 div()
                     .id("inbox-catch-up-page")
@@ -167,13 +179,22 @@ impl NativeChatView {
                     .min_w_0()
                     .min_h_0()
                     .overflow_hidden()
-                    .child(surface)
+                    .flex()
+                    .flex_col()
+                    .children(find_bar)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .w_full()
+                            .overflow_hidden()
+                            .child(surface),
+                    )
                     .into_any_element(),
             );
         }
 
-        if self.board.catch_up_page.url != resolved_url
-            || self.board.catch_up_page.load_url != load
+        if self.board.catch_up_page.url != resolved_url || self.board.catch_up_page.load_url != load
         {
             self.board.catch_up_page.url = resolved_url;
             self.board.catch_up_page.load_url = load;
@@ -252,6 +273,8 @@ impl NativeChatView {
                 ) {
                     Ok(surface) => {
                         CefSurface::hold_until_first_paint(&surface, cx);
+                        let callbacks = catch_up_find_callbacks(cx);
+                        surface.read(cx).set_find_callbacks(Some(callbacks));
                         surface.update(cx, |surface, _| {
                             surface.show_when_placed();
                             surface.set_visible(true);
@@ -278,6 +301,8 @@ impl NativeChatView {
     /// the next Live page card navigates in place without recreating Chromium.
     pub(super) fn hide_catch_up_page(&mut self, cx: &mut Context<Self>) {
         self.board.catch_up_page.hidden = true;
+        let surface = self.board.catch_up_page.surface.clone();
+        self.board.catch_up_page.find.close(surface.as_ref(), cx);
         if let Some(surface) = &self.board.catch_up_page.surface {
             surface.update(cx, |surface, _| surface.set_visible(false));
         }
@@ -291,4 +316,124 @@ impl NativeChatView {
             surface.update(cx, |surface, _| surface.set_visible(false));
         }
     }
+
+    /// Cmd+F while Catch up shows a Live page: finds in the page rather than in the chat behind
+    /// it (CDXC:SessionChat 2026-12-12 DECISION in app/page_find_bar.rs). Answers whether a page
+    /// was there to find in.
+    pub(super) fn open_catch_up_page_find(&mut self, cx: &mut Context<Self>) -> bool {
+        let page = &mut self.board.catch_up_page;
+        let shown = page
+            .surface
+            .as_ref()
+            .is_some_and(|surface| surface.read(cx).is_visible());
+        if page.hidden || !shown {
+            return false;
+        }
+        page.find.open();
+        cx.notify();
+        true
+    }
+
+    /// Makes the find bar's field and gives it the keyboard when Cmd+F asked (from the chat's
+    /// draw, which has the window).
+    pub(super) fn sync_catch_up_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.board.catch_up_page.find.sync(
+            |this: &mut Self| &mut this.board.catch_up_page.find,
+            |this: &Self| this.board.catch_up_page.surface.clone(),
+            false,
+            window,
+            cx,
+        );
+    }
+
+    /// The chat's keys while the find bar's field has them: Enter and Shift+Enter, the arrows
+    /// and Escape run the bar; every other key is the field's, never Catch up's (→, ←, Z) or the
+    /// chat box's. `None` while the field does not have the keyboard.
+    pub(super) fn catch_up_find_key_down(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<bool> {
+        use crate::app::page_find_bar::PageFindCommand;
+        if !self.board.catch_up_page.find.input_focused(window, cx) {
+            return None;
+        }
+        let key = &event.keystroke;
+        let command = match key.key.as_str() {
+            "enter" if key.modifiers.shift => PageFindCommand::Previous,
+            "enter" | "down" => PageFindCommand::Next,
+            "up" => PageFindCommand::Previous,
+            "escape" => PageFindCommand::Close,
+            _ => return Some(false),
+        };
+        self.catch_up_find_command(command, window, cx);
+        Some(true)
+    }
+
+    fn catch_up_find_command(
+        &mut self,
+        command: crate::app::page_find_bar::PageFindCommand,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::app::page_find_bar::PageFindCommand;
+        let surface = self.board.catch_up_page.surface.clone();
+        let find = &mut self.board.catch_up_page.find;
+        match command {
+            PageFindCommand::Close => find.close_to_page(surface.as_ref(), window, cx),
+            PageFindCommand::Next => {
+                find.navigate(true, surface.as_ref(), cx);
+            }
+            PageFindCommand::Previous => {
+                find.navigate(false, surface.as_ref(), cx);
+            }
+        }
+        cx.notify();
+    }
+}
+
+/// Ctrl+F in the page (Windows and Linux) and Chromium's counts, which reach the page's chat on
+/// the next turn of the loop: both are called from inside CEF's message pump.
+fn catch_up_find_callbacks(cx: &mut Context<NativeChatView>) -> crate::cef::BrowserFindCallbacks {
+    let requested = {
+        let chat = cx.weak_entity();
+        let async_cx = cx.to_async();
+        let foreground = cx.foreground_executor().clone();
+        Rc::new(move || {
+            let chat = chat.clone();
+            let mut async_cx = async_cx.clone();
+            foreground
+                .spawn(async move {
+                    let _ = chat.update(&mut async_cx, |chat, cx| {
+                        chat.open_catch_up_page_find(cx);
+                    });
+                })
+                .detach();
+        })
+    };
+    let result = {
+        let chat = cx.weak_entity();
+        let async_cx = cx.to_async();
+        let foreground = cx.foreground_executor().clone();
+        Rc::new(move |matches: i32, active: i32, last: bool| {
+            let chat = chat.clone();
+            let mut async_cx = async_cx.clone();
+            foreground
+                .spawn(async move {
+                    let _ = chat.update(&mut async_cx, |chat, cx| {
+                        if chat
+                            .board
+                            .catch_up_page
+                            .find
+                            .take_result(matches, active, last)
+                        {
+                            cx.notify();
+                        }
+                    });
+                })
+                .detach();
+        })
+    };
+    crate::cef::BrowserFindCallbacks { requested, result }
 }
