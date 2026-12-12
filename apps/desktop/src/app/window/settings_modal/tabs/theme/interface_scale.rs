@@ -7,7 +7,7 @@ use super::super::super::catalog::{module, settings_catalog};
 use super::super::super::fields::{
     SliderBinding, reset_key, settings_section, slider_number_field, toggle_field_with,
 };
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", not(ghostex_web)))]
 use super::super::super::{catalog::SettingOption, fields::select_field};
 use super::controls::more_options_button;
 use super::{MoreGroup, ThemeCx, ThemeTab};
@@ -170,7 +170,7 @@ impl ThemeTab {
                 ));
             }
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(all(target_os = "linux", not(ghostex_web)))]
         rows.push(display_scale_field(self, t, window, cx));
         settings_section(&p, "Size", None, None, rows).map(IntoElement::into_any_element)
     }
@@ -179,7 +179,7 @@ impl ThemeTab {
 /// Settings > Size & Zoom > Display scale (Linux only): what Ghostex found at launch, and Automatic
 /// or a fixed scale, which `linux_x11_scale::pin_gpui_x11_scale_factor` reads at the next launch
 /// (CDXC:PlatformSupport 2026-11-08 DECISION in the settings catalog's `interface_scale.rs`).
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", not(ghostex_web)))]
 fn display_scale_field(
     page: &mut ThemeTab,
     t: &ThemeCx,
