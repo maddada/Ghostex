@@ -12,8 +12,8 @@
 //! (Claude Code and Codex picked: Claude Code is ready, Codex installs, then the failure offers
 //! Skip Codex when `setting-up-failed-several`), `sign-in` (signed out: the login starts on its
 //! own), `signed-in`, `integrations` (none granted), `integrations-some` (two of three granted),
-//! `permissions-sheet`, `permissions-drag` (Full Disk Access's pane open: the drag banner),
-//! `permissions-granted` (Full Disk Access granted while docked), `permissions-notifications` (the
+//! `permissions-sheet`, `permissions-drag` (Full Disk Access highlighted),
+//! `permissions-granted` (Full Disk Access granted), `permissions-notifications` (the
 //! pointer at macOS's banner), `permissions-notice` (the Skip permissions question open),
 //! `migrate` (Bring your chats: Claude Code, the Claude app and Codex found), `migrate-importing`
 //! (the import started), `migrate-none` (nothing found), `phone`, `phone-sheet`,
@@ -391,15 +391,12 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
                 eprintln!("applyTheme {id} {background:?} {overrides:?}")
             }
             OnboardingCommand::SetArtwork(changes) => eprintln!("setArtwork {changes:?}"),
-            OnboardingCommand::ReadMacPermissions => {}
+            OnboardingCommand::ReadMacPermissions(_) => {}
             OnboardingCommand::GrantMacPermission(permission) => {
                 eprintln!("grant {permission:?}");
                 later(cx, Duration::from_millis(1500), move |cx| {
                     with_view(&host, cx, move |view, cx| {
-                        view.receive_mac_permissions(
-                            vec![(permission, MacPermissionState::Granted)],
-                            cx,
-                        );
+                        view.preview_granted(permission, cx);
                         view.notifications_answered(cx);
                     })
                 });
@@ -425,6 +422,8 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
         }
     });
     let config = OnboardingConfig {
+        resume: None,
+        save_progress: None,
         first_run: false,
         has_projects: state != "done-no-project",
         settings: OnboardingSettings::from_object(&settings),

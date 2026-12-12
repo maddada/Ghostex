@@ -20,6 +20,8 @@ pub(crate) enum Phase {
     /// Not running (never started, finished, or left with Back).
     #[default]
     Idle,
+    /// Relaunch: do not replay a CLI install or a hook write. Continue rescans first.
+    Paused,
     /// Waiting for the agent scan to say what the computer has.
     WaitingScan,
     /// The agent's CLI is installing.
@@ -102,11 +104,9 @@ impl GpuiOnboardingWindow {
         self.setup.agent_id = agent_id;
         self.setup.waiting = waiting;
         self.setup.phase = Phase::WaitingScan;
+        self.go(Screen::SettingUp, cx);
         if !self.agents_loading {
             self.setup_step(cx);
-        }
-        if self.setup.phase != Phase::Idle {
-            self.go(Screen::SettingUp, cx);
         }
     }
 
@@ -173,6 +173,7 @@ impl GpuiOnboardingWindow {
     fn setup_done(&mut self, cx: &mut Context<Self>) {
         if !self.setup.waiting.is_empty() {
             self.setup.agent_id = self.setup.waiting.remove(0);
+            self.checkpoint();
             self.setup.phase = Phase::WaitingScan;
             if !self.agents_loading {
                 self.setup_step(cx);
@@ -280,6 +281,7 @@ impl GpuiOnboardingWindow {
             Phase::Rescanning => format!("Checking {name}…"),
             Phase::Hooks { .. } => format!("Connecting {name} to Ghostex…"),
             Phase::Failed { error, .. } => error.clone(),
+            Phase::Paused => format!("Continue to check {name} and finish setup."),
             Phase::WaitingScan | Phase::Idle => "Checking your computer…".to_string(),
         }
     }
@@ -322,15 +324,17 @@ impl GpuiOnboardingWindow {
                             .gap(px(10.0))
                             .text_size(px(15.0))
                             .line_height(px(22.0))
-                            .child(ui::status_mark(
-                                &p,
-                                if failed {
-                                    ui::Mark::Warning
-                                } else {
-                                    ui::Mark::Busy
-                                },
-                                18.0,
-                            ))
+                            .when(self.setup.phase != Phase::Paused, |line| {
+                                line.child(ui::status_mark(
+                                    &p,
+                                    if failed {
+                                        ui::Mark::Warning
+                                    } else {
+                                        ui::Mark::Busy
+                                    },
+                                    18.0,
+                                ))
+                            })
                             .child(tr_text(self.setup_line(&agent.name))),
                     )
                     .when_some(progress, |this, line| {
@@ -353,6 +357,17 @@ impl GpuiOnboardingWindow {
             bind_press(cx, |this: &mut Self, _, cx| this.back(cx)),
         );
         let mut right = Vec::new();
+        if self.setup.phase == Phase::Paused {
+            right.push(ui::big_button(
+                &p,
+                "onboarding-setup-resume",
+                "Continue",
+                ModalButtonTone::Primary,
+                false,
+                false,
+                bind_press(cx, |this: &mut Self, _, cx| this.retry_setup(cx)),
+            ));
+        }
         if let Phase::Failed {
             run_in_terminal, ..
         } = &self.setup.phase

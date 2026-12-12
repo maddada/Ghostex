@@ -331,14 +331,8 @@ impl GhostexGpuiApp {
         if let Some(surface) = gpui_telemetry_surface_for_app_modal(modal) {
             record_gpui_surface_opened_telemetry(surface, cx.background_executor());
         }
-        // Another app modal replacing the native onboarding counts as finishing setup once a
-        // project exists; without one, setup stays unfinished and comes back on the next launch.
-        if modal != GpuiAppModalKind::Onboarding
-            && self.native_app_modal_kind() == Some(GpuiAppModalKind::Onboarding)
-            && self.gpui_onboarding_has_projects(cx)
-        {
-            self.complete_first_launch_setup();
-        }
+        // Opening Settings over setup, or replacing it with another modal, leaves the
+        // checkpoint intact. Only the onboarding's own finish/skip actions complete it.
         if modal == GpuiAppModalKind::StashedPrompts {
             self.enrich_gpui_saved_prompts_quick_access_open_message(&mut open_message);
         }
@@ -620,11 +614,7 @@ impl GhostexGpuiApp {
     }
 
     pub(crate) fn complete_first_launch_setup(&self) {
-        let mut state = load_gpui_first_run_onboarding_state();
-        if !state.first_launch_setup_complete {
-            state.first_launch_setup_complete = true;
-            persist_gpui_first_run_onboarding_state(&state);
-        }
+        update_gpui_first_run_onboarding_state(GpuiFirstRunOnboardingState::complete_setup);
     }
 
     pub(crate) fn open_gpui_first_launch_setup_with_sidebar_state(

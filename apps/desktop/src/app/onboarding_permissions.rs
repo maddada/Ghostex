@@ -17,11 +17,19 @@ const FULL_DISK_ACCESS_PREFERENCES_URL: &str =
 pub(crate) fn read_mac_permissions() -> Vec<(MacPermission, MacPermissionState)> {
     #[cfg(target_os = "macos")]
     {
-        vec![
-            (MacPermission::FullDiskAccess, mac::full_disk_access()),
-            (MacPermission::ScreenRecording, mac::screen_recording(false)),
-            (MacPermission::Notifications, mac::notifications(false)),
-        ]
+        MacPermission::ALL
+            .into_iter()
+            .map(|permission| {
+                (
+                    permission,
+                    match permission {
+                        MacPermission::Notifications => mac::notifications(false),
+                        MacPermission::FullDiskAccess => mac::full_disk_access(),
+                        MacPermission::ScreenRecording => mac::screen_recording(false),
+                    },
+                )
+            })
+            .collect()
     }
     #[cfg(not(target_os = "macos"))]
     Vec::new()
@@ -45,10 +53,12 @@ mod mac {
         };
         let database =
             std::path::Path::new(&home).join("Library/Application Support/com.apple.TCC/TCC.db");
-        if std::fs::File::open(database).is_ok() {
-            MacPermissionState::Granted
-        } else {
-            MacPermissionState::NotGranted
+        match std::fs::File::open(database) {
+            Ok(_) => MacPermissionState::Granted,
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+                MacPermissionState::NotGranted
+            }
+            Err(_) => MacPermissionState::Unknown,
         }
     }
 
@@ -85,13 +95,17 @@ mod mac {
 
 impl GhostexGpuiApp {
     /// Reads the permissions and hands them to the open onboarding.
-    pub(crate) fn read_onboarding_mac_permissions(&mut self, cx: &mut gpui::Context<Self>) {
+    pub(crate) fn read_onboarding_mac_permissions(
+        &mut self,
+        id: u64,
+        cx: &mut gpui::Context<Self>,
+    ) {
         let background = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
             let states = background.spawn(async { read_mac_permissions() }).await;
             let _ = this.update(cx, |app, cx| {
                 app.update_gpui_onboarding(cx, move |view, cx| {
-                    view.receive_mac_permissions(states, cx)
+                    view.receive_mac_permissions(id, states, cx)
                 });
             });
         })
@@ -108,12 +122,11 @@ impl GhostexGpuiApp {
         {
             let background = cx.background_executor().clone();
             cx.spawn(async move |this, cx| {
-                let state = background
+                background
                     .spawn(async move {
                         match permission {
                             MacPermission::FullDiskAccess => {
                                 let _ = gpui_open_url(FULL_DISK_ACCESS_PREFERENCES_URL);
-                                mac::full_disk_access()
                             }
                             MacPermission::ScreenRecording => {
                                 let state = mac::screen_recording(true);
@@ -121,15 +134,13 @@ impl GhostexGpuiApp {
                                     let _ =
                                         gpui_open_url(GPUI_MACOS_SCREEN_RECORDING_PREFERENCES_URL);
                                 }
-                                state
                             }
                             MacPermission::Notifications => {
                                 // Turned down before: only System Settings can turn them on.
                                 if mac::notifications(false) == MacPermissionState::Denied {
                                     let _ = gpui_open_url(GPUI_MACOS_NOTIFICATION_SETTINGS_URL);
-                                    MacPermissionState::Denied
                                 } else {
-                                    mac::notifications(true)
+                                    mac::notifications(true);
                                 }
                             }
                         }
@@ -137,7 +148,9 @@ impl GhostexGpuiApp {
                     .await;
                 let _ = this.update(cx, |app, cx| {
                     app.update_gpui_onboarding(cx, move |view, cx| {
-                        view.receive_mac_permissions(vec![(permission, state)], cx);
+                        if view.on_permissions_screen() {
+                            view.enter_integrations(cx);
+                        }
                         if permission == MacPermission::Notifications {
                             view.notifications_answered(cx);
                         }

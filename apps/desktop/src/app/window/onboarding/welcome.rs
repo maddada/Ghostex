@@ -191,7 +191,9 @@ impl GpuiOnboardingWindow {
             &p,
             "onboarding-welcome-skip",
             "Skip for now",
-            bind_press(cx, |this: &mut Self, _, cx| this.close_from_chrome(cx)),
+            bind_press(cx, |this: &mut Self, _, cx| {
+                this.finish(super::FinishTarget::None, cx)
+            }),
         );
         let footer = div()
             .w_full()

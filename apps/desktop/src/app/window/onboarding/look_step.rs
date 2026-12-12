@@ -48,14 +48,14 @@ const ART_KEYS: [&str; 2] = ["windowArt", "windowArtLight"];
 #[derive(Default)]
 pub(crate) struct LookState {
     /// The theme picked on this screen.
-    picked_theme: Option<String>,
+    pub(super) picked_theme: Option<String>,
     /// Artwork thumbnails, decoded once.
     pictures: HashMap<String, Arc<Image>>,
     /// The Artwork switch set to Hide on this screen (None: not touched, so it shows what the
     /// settings say).
-    artwork_hidden: Option<bool>,
+    pub(super) artwork_hidden: Option<bool>,
     /// `windowArt` / `windowArtLight` before Hide set them to none with no theme picked, for Show.
-    artwork_before_hide: Option<Map<String, Value>>,
+    pub(super) artwork_before_hide: Option<Map<String, Value>>,
 }
 
 impl GpuiOnboardingWindow {
@@ -101,6 +101,7 @@ impl GpuiOnboardingWindow {
         } else if let Some(before) = self.look.artwork_before_hide.take() {
             self.send(OnboardingCommand::SetArtwork(before), cx);
         }
+        self.checkpoint();
         cx.notify();
     }
 
@@ -130,6 +131,7 @@ impl GpuiOnboardingWindow {
         self.look.picked_theme = Some(id);
         // A theme picked now carries the switch's choice, so Show later puts its artwork back.
         self.look.artwork_before_hide = None;
+        self.checkpoint();
         self.apply_picked_theme(cx);
         cx.notify();
     }

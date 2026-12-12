@@ -24,17 +24,19 @@ const QR_SIZE: f32 = 196.0;
 pub(crate) struct PhoneState {
     pub(crate) sheet_open: bool,
     /// The sheet's code downloads the Android app (APK) instead of opening the App Store.
-    android: bool,
+    pub(super) android: bool,
 }
 
 impl GpuiOnboardingWindow {
     fn open_phone_sheet(&mut self, cx: &mut Context<Self>) {
         self.phone.sheet_open = true;
+        self.checkpoint();
         cx.notify();
     }
 
     fn close_phone_sheet(&mut self, cx: &mut Context<Self>) {
         self.phone.sheet_open = false;
+        self.checkpoint();
         cx.notify();
     }
 
@@ -127,6 +129,7 @@ impl GpuiOnboardingWindow {
             usize::from(android),
             |this: &mut Self, index, _, cx| {
                 this.phone.android = index == 1;
+                this.checkpoint();
                 cx.notify();
             },
             cx,

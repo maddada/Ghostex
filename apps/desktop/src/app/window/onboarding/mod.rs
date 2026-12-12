@@ -21,6 +21,8 @@ pub(crate) mod model;
 mod permissions_step;
 mod phone_step;
 mod pick;
+mod progress;
+pub(crate) use progress::SetupProgress;
 mod setting_up;
 mod sign_in;
 mod ui;
@@ -52,6 +54,8 @@ pub(crate) const ONBOARDING_MODAL_HEIGHT: f32 = 700.0;
 
 /// What the app opens the onboarding with.
 pub(crate) struct OnboardingConfig {
+    pub(crate) resume: Option<SetupProgress>,
+    pub(crate) save_progress: Option<fn(Option<SetupProgress>)>,
     /// The automatic first-run open: turns Browser + Files on once (CDXC:Onboarding 2026-09-11 DECISION below).
     pub(crate) first_run: bool,
     /// The sidebar already lists a project: You're all set ends in a chat.
@@ -118,16 +122,15 @@ pub(crate) enum OnboardingCommand {
     /// no theme was picked there).
     SetArtwork(Map<String, Value>),
     /// Asks the host for the state of macOS's permissions (`receive_mac_permissions`).
-    ReadMacPermissions,
+    ReadMacPermissions(u64),
     /// Grant… on one permission row: macOS's own request where it has one, then its Privacy
-    /// pane, with the onboarding window moved beside System Settings.
+    /// pane, with an independent drag guide beside System Settings.
     GrantMacPermission(MacPermission),
     /// `/api/scanImportableChats` with these params (Bring your chats; `receive_chat_scan`).
     ScanChats(Value),
     /// `/api/startChatImport` with these params (`receive_chat_import`).
     ImportChats(Value),
-    /// Close without a project: setup is not marked finished, so it comes back on the next launch
-    /// while there is still no project, and Add Project opens so the app is never an empty shell.
+    /// Closing with the X before a project exists keeps first-run progress and opens Add Project.
     Leave,
     /// `/api/agentSignIn` for one picked agent: `status`, `check`, `start` (its own browser
     /// sign-in) or `cancel`.
@@ -162,7 +165,8 @@ gpui::actions!(gx_onboarding, [FocusNext, FocusPrevious]);
 
 /// The screens, in order. Setting your agents up shows only while a picked agent needs an install
 /// or Ghostex's helper.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) enum Screen {
     Welcome,
     Look,
@@ -190,6 +194,7 @@ struct Notice {
 const NOTICE_TIME: Duration = Duration::from_millis(4000);
 
 pub(crate) struct GpuiOnboardingWindow {
+    save_progress: Option<fn(Option<SetupProgress>)>,
     host: OnboardingHost,
     focus_handle: FocusHandle,
     palette: ModalPalette,
@@ -264,6 +269,7 @@ impl GpuiOnboardingWindow {
                 .to_string(),
         ];
         let mut this = Self {
+            save_progress: config.save_progress,
             host,
             focus_handle,
             palette: config.palette,
@@ -300,14 +306,25 @@ impl GpuiOnboardingWindow {
             notice: None,
             closed: false,
         };
-        if this.first_run {
-            this.apply_first_run_defaults(cx);
+        if let Some(saved) = config.resume {
+            this.restore(saved, cx);
+        } else {
+            if this.first_run {
+                this.apply_first_run_defaults(cx);
+            }
+            this.send(OnboardingCommand::TelemetryStep("started"), cx);
         }
-        this.send(OnboardingCommand::TelemetryStep("started"), cx);
+        this.checkpoint();
         this.send(OnboardingCommand::RescanAgents, cx);
         this.send(OnboardingCommand::ReadAgentRoster, cx);
         if this.macos_permissions {
-            this.send(OnboardingCommand::ReadMacPermissions, cx);
+            cx.observe_window_activation(window, |this: &mut Self, window, cx| {
+                if window.is_window_active() && this.screen == Screen::Integrations && !this.closed
+                {
+                    this.return_to_permissions(cx);
+                }
+            })
+            .detach();
         }
         this
     }
@@ -387,7 +404,7 @@ impl GpuiOnboardingWindow {
         }
         if self.screen == Screen::Integrations {
             self.save_shown_permission_level(cx);
-            self.close_permissions_sheet(cx);
+            self.reset_permissions_sheet();
         }
         if self.screen == Screen::Welcome {
             self.close_intro_video(cx);
@@ -408,6 +425,7 @@ impl GpuiOnboardingWindow {
             Screen::Migrate => self.enter_migrate(cx),
             _ => {}
         }
+        self.checkpoint();
         self.notice = None;
         cx.notify();
     }
@@ -420,6 +438,7 @@ impl GpuiOnboardingWindow {
             Screen::Pick => {
                 if self.more_open {
                     self.more_open = false;
+                    self.checkpoint();
                     cx.notify();
                     return;
                 }
@@ -428,6 +447,7 @@ impl GpuiOnboardingWindow {
             // Sign in goes back through the agents it walked before going back to the first screen.
             Screen::SignIn if self.sign_in_index > 0 => {
                 self.sign_in_index -= 1;
+                self.checkpoint();
                 self.leave_sign_in(cx);
                 self.enter_sign_in(cx);
                 cx.notify();
@@ -482,11 +502,15 @@ impl GpuiOnboardingWindow {
         if self.closed {
             return;
         }
+        if let Some(save) = self.save_progress {
+            save(None);
+        }
         self.persist_analytics_choice(cx);
         if self.screen == Screen::Integrations {
             self.save_shown_permission_level(cx);
         }
         self.close_intro_video(cx);
+        self.reset_permissions_sheet();
         self.closed = true;
         let after = AfterSetup {
             pair_phone: self.phone_queued,
@@ -508,15 +532,14 @@ impl GpuiOnboardingWindow {
     /// Closing without a project (the window's close control before a project exists).
     ///
     /// CDXC:Onboarding 2026-10-28 WHY:
-    /// Skipping setup with no project used to record setup as finished and drop the user into an
-    /// empty app. Leaving now keeps setup unfinished (it returns on the next launch while there is
-    /// still no project) and opens Add Project; only finishing with a project, or closing once one
-    /// exists, counts as done.
+    /// Closing with no project keeps setup unfinished and opens Add Project so the
+    /// user never lands in an empty app. The explicit Skip on Welcome finishes instead.
     fn leave(&mut self, cx: &mut Context<Self>) {
         if self.closed {
             return;
         }
         self.close_intro_video(cx);
+        self.reset_permissions_sheet();
         self.closed = true;
         self.send(OnboardingCommand::TelemetryStep("skipped"), cx);
         self.send(OnboardingCommand::Leave, cx);
@@ -554,6 +577,7 @@ impl GpuiOnboardingWindow {
                 self.send(OnboardingCommand::TelemetryStep("cli_detected"), cx);
             }
             self.pick_installed_when_untouched();
+            self.checkpoint();
         }
         self.advance_setup(complete, cx);
         cx.notify();
@@ -573,6 +597,7 @@ impl GpuiOnboardingWindow {
             && (self.agents_loading || self.agent(&default).is_some_and(|agent| agent.installed))
         {
             self.picked = vec![default];
+            self.checkpoint();
         }
         cx.notify();
     }
@@ -718,7 +743,7 @@ impl GpuiOnboardingWindow {
             Screen::Look => self.go(Screen::Pick, cx),
             Screen::Pick => self.start_setup(cx),
             Screen::SettingUp => {
-                if self.setup.failed() {
+                if self.setup.failed() || self.setup.phase == setting_up::Phase::Paused {
                     self.retry_setup(cx);
                 }
             }
@@ -787,7 +812,6 @@ impl Render for GpuiOnboardingWindow {
         if self.waiting_on_clock() {
             window.request_animation_frame();
         }
-        self.follow_system_settings(window);
         let p = self.palette;
         let (body, footer) = match self.screen {
             Screen::Welcome => self.render_welcome(cx),

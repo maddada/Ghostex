@@ -138,3 +138,239 @@ bool GhostexGpuiPermissionGuideScreenFrame(double x, double y, double width, dou
   *out_height = visible.size.height;
   return true;
 }
+
+// CDXC:Onboarding 2026-12-12 DECISION: Keep the setup window where it is and the
+// workspace behind Settings throughout the drag. Setup is an activating child of
+// the workspace. A drag started there already raised both before mouseDragged:.
+// This panel must be nonactivating from creation and never attached to either.
+#import <QuartzCore/QuartzCore.h>
+
+@interface GhostexSetupPanel : NSPanel
+@end
+
+@implementation GhostexSetupPanel
+- (instancetype)init {
+  self = [super initWithContentRect:NSMakeRect(0, 0, 1, 1)
+                          styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
+                            backing:NSBackingStoreBuffered defer:NO];
+  if (self) {
+    self.becomesKeyOnlyIfNeeded = YES;
+    self.floatingPanel = YES;
+    self.level = NSFloatingWindowLevel;
+    self.hidesOnDeactivate = NO;
+    self.releasedWhenClosed = NO;
+    self.opaque = NO;
+    self.backgroundColor = NSColor.clearColor;
+    self.movable = NO;
+    self.collectionBehavior = NSWindowCollectionBehaviorTransient |
+                              NSWindowCollectionBehaviorFullScreenAuxiliary |
+                              NSWindowCollectionBehaviorIgnoresCycle;
+  }
+  return self;
+}
+- (BOOL)canBecomeKeyWindow { return NO; }
+- (BOOL)canBecomeMainWindow { return NO; }
+@end
+
+@interface GhostexSetupIcon : NSImageView
+@property(nonatomic, weak) NSPanel *hint;
+@property(nonatomic) BOOL tracking;
+@end
+
+@implementation GhostexSetupIcon
+- (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
+- (BOOL)needsPanelToBecomeKey { return NO; }
+- (void)resetCursorRects {
+  [self addCursorRect:self.bounds cursor:NSCursor.openHandCursor];
+}
+- (void)mouseDown:(NSEvent *)event {
+  [self.hint orderOut:nil];
+  self.tracking = YES;
+}
+- (void)mouseUp:(NSEvent *)event { self.tracking = NO; }
+- (void)mouseDragged:(NSEvent *)event {
+  if (!self.tracking) return;
+  self.tracking = NO;
+  NSURL *app = NSBundle.mainBundle.bundleURL;
+  if ([app.pathExtension.lowercaseString isEqualToString:@"app"]) {
+    GhostexGpuiPermissionGuideBeginFileDrag((__bridge void *)self, app.fileSystemRepresentation);
+  }
+}
+@end
+
+@interface GhostexSetupGuide : NSObject
+@property(nonatomic, weak) NSWindow *owner;
+@property(nonatomic, strong) GhostexSetupPanel *panel;
+@property(nonatomic, strong) GhostexSetupPanel *hint;
+@property(nonatomic, strong) GhostexSetupIcon *icon;
+@property(nonatomic, strong) NSTimer *timer;
+@property(nonatomic) BOOL recording;
+@property(nonatomic) BOOL reduceMotion;
+@property(nonatomic) BOOL demonstrated;
+@property(nonatomic) NSRect target;
+@end
+
+@implementation GhostexSetupGuide
+- (void)dismiss {
+  [self.timer invalidate];
+  [self.hint orderOut:nil];
+  [self.panel orderOut:nil];
+}
+
+- (void)addText:(NSString *)text rect:(NSRect)rect size:(CGFloat)size bold:(BOOL)bold {
+  NSTextField *label = [NSTextField wrappingLabelWithString:text];
+  label.frame = rect;
+  label.alignment = NSTextAlignmentCenter;
+  label.font = [NSFont systemFontOfSize:size weight:bold ? NSFontWeightSemibold : NSFontWeightRegular];
+  label.textColor = bold ? NSColor.labelColor : NSColor.secondaryLabelColor;
+  [self.panel.contentView addSubview:label];
+}
+
+- (void)backToSetup:(id)sender {
+  [self dismiss];
+  // The sole explicit focus request. Clicking or dragging the icon never enters here.
+  if (self.owner.visible) {
+    [NSApp activateIgnoringOtherApps:YES];
+    [self.owner makeKeyAndOrderFront:nil];
+  }
+}
+
+// The example is a copy in a click-through window. It cannot be a drag target,
+// and disappears on mouse-down, before AppKit starts a real file drag.
+- (void)demonstrateTo:(NSPoint)end {
+  if (self.demonstrated || self.reduceMotion || NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) return;
+  self.demonstrated = YES;
+  NSRect source = [self.panel convertRectToScreen:self.icon.frame];
+  NSPoint start = NSMakePoint(NSMidX(source), NSMidY(source));
+  NSRect frame = NSInsetRect(NSUnionRect(source, NSMakeRect(end.x, end.y, 1, 1)), -32, -38);
+  GhostexSetupPanel *hint = [[GhostexSetupPanel alloc] init];
+  self.hint = hint;
+  self.icon.hint = hint;
+  hint.hasShadow = NO;
+  hint.ignoresMouseEvents = YES;
+  [hint setFrame:frame display:NO];
+  hint.contentView.wantsLayer = YES;
+  CALayer *copy = [CALayer layer];
+  copy.bounds = CGRectMake(0, 0, 46, 46);
+  copy.contents = (__bridge id)[self.icon.image CGImageForProposedRect:NULL context:nil hints:nil];
+  copy.opacity = 0;
+  [hint.contentView.layer addSublayer:copy];
+  NSPoint a = NSMakePoint(start.x - frame.origin.x, start.y - frame.origin.y);
+  NSPoint b = NSMakePoint(end.x - frame.origin.x, end.y - frame.origin.y);
+  NSPoint mid = NSMakePoint((a.x + b.x) / 2, (a.y + b.y) / 2 + 30);
+  CAKeyframeAnimation *move = [CAKeyframeAnimation animationWithKeyPath:@"position"];
+  move.values = @[[NSValue valueWithPoint:a], [NSValue valueWithPoint:mid], [NSValue valueWithPoint:b]];
+  move.calculationMode = kCAAnimationCubic;
+  move.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+  CAKeyframeAnimation *fade = [CAKeyframeAnimation animationWithKeyPath:@"opacity"];
+  fade.values = @[@0, @0.94, @0.94, @0];
+  fade.keyTimes = @[@0, @0.12, @0.81, @1];
+  CAAnimationGroup *motion = [CAAnimationGroup animation];
+  move.duration = fade.duration = 1.5;
+  motion.animations = @[move, fade];
+  motion.duration = 1.9;
+  motion.repeatCount = 2;
+  [hint orderFrontRegardless];
+  [copy addAnimation:motion forKey:@"drag"];
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 4 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    [hint orderOut:nil];
+  });
+}
+
+- (void)presentBeside:(NSRect)target visibleFrame:(NSRect)screen {
+  CGFloat left = NSMinX(target) - NSMinX(screen);
+  CGFloat right = NSMaxX(screen) - NSMaxX(target);
+  BOOL onLeft = left >= right;
+  BOOL compact = MAX(left, right) < 242;
+  CGFloat width = compact ? 92 : 224;
+  CGFloat height = compact ? 144 : 242;
+  // In full screen the only clear strip is the leading edge of the sidebar.
+  if (compact && MAX(left, right) < 104) onLeft = self.owner.contentView.userInterfaceLayoutDirection == NSUserInterfaceLayoutDirectionLeftToRight;
+  CGFloat x = onLeft ? NSMinX(target) - width - 12 : NSMaxX(target) + 12;
+  CGFloat y = NSMidY(target) - height / 2;
+  NSRect frame = NSMakeRect(round(MAX(NSMinX(screen), MIN(x, NSMaxX(screen) - width))),
+                            round(MAX(NSMinY(screen), MIN(y, NSMaxY(screen) - height))), width, height);
+  if (self.panel.visible && NSEqualRects(self.panel.frame, frame) && NSEqualRects(self.target, target)) return;
+  [self.hint orderOut:nil];
+  self.target = target;
+  if (!self.panel) self.panel = [[GhostexSetupPanel alloc] init];
+  [self.panel setFrame:frame display:NO];
+  NSView *card = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, width, height)];
+  self.panel.contentView = card;
+  card.wantsLayer = YES;
+  card.layer.cornerRadius = 18;
+  card.layer.backgroundColor = [NSColor.windowBackgroundColor colorWithAlphaComponent:1].CGColor;
+  self.panel.hasShadow = YES;
+  GhostexSetupIcon *icon = [[GhostexSetupIcon alloc] initWithFrame:NSMakeRect(width / 2 - 32, height - 79, 64, 64)];
+  icon.image = [NSWorkspace.sharedWorkspace iconForFile:NSBundle.mainBundle.bundlePath];
+  icon.imageScaling = NSImageScaleProportionallyUpOrDown;
+  icon.toolTip = @"Drag Ghostex into the list in System Settings";
+  [icon setAccessibilityLabel:icon.toolTip];
+  self.icon = icon;
+  [card addSubview:icon];
+  NSString *arrow = onLeft ? @"→" : @"←";
+  if (compact) {
+    [self addText:[NSString stringWithFormat:@"Drag %@", arrow] rect:NSMakeRect(0, 40, width, 24) size:14 bold:YES];
+  } else {
+    [self addText:arrow rect:NSMakeRect(onLeft ? 148 : 28, height - 64, 48, 38) size:28 bold:YES];
+    [self addText:self.recording ? @"Screen Recording" : @"Full Disk Access"
+              rect:NSMakeRect(6, 132, width - 12, 22) size:16 bold:YES];
+    [self addText:self.recording ? @"Switch Ghostex on. If missing, drag this icon into the list. Quit and reopen if asked."
+                                 : @"Drag this icon into the list and switch Ghostex on. Choose Later if offered, then set up Screen Recording."
+              rect:NSMakeRect(14, 50, width - 28, 78) size:13 bold:NO];
+  }
+  NSButton *back = [NSButton buttonWithTitle:compact ? @"Setup" : @"Back to setup"
+                                     target:self action:@selector(backToSetup:)];
+  back.frame = compact ? NSMakeRect(6, 7, 80, 30) : NSMakeRect(37, 12, 150, 32);
+  [card addSubview:back];
+  [self.panel orderFrontRegardless];
+  CGFloat listX = NSMinX(target) + target.size.width *
+      (card.userInterfaceLayoutDirection == NSUserInterfaceLayoutDirectionRightToLeft ? 0.34 : 0.66);
+  [self demonstrateTo:NSMakePoint(MAX(NSMinX(screen) + 26, MIN(listX, NSMaxX(screen) - 26)),
+                                  MAX(NSMinY(screen) + 26, MIN(NSMidY(target), NSMaxY(screen) - 26)))];
+}
+
+- (void)update {
+  double x, y, w, h, sx, sy, sw, sh;
+  NSRunningApplication *app = NSWorkspace.sharedWorkspace.frontmostApplication;
+  NSString *front = app.bundleIdentifier;
+  // The recording prompt can briefly return focus before Settings opens.
+  // Retire the helper only after it has actually appeared beside Settings.
+  if (!self.owner || (self.panel && app.processIdentifier == NSProcessInfo.processInfo.processIdentifier)) {
+    [self dismiss];
+    return;
+  }
+  if (!self.owner.visible || self.owner.miniaturized ||
+      ![front isEqualToString:@"com.apple.systempreferences"] ||
+      !GhostexGpuiSystemSettingsWindowFrame(&x, &y, &w, &h) ||
+      !GhostexGpuiPermissionGuideScreenFrame(x, y, w, h, &sx, &sy, &sw, &sh)) {
+    if (self.panel.visible) {
+      [self.hint orderOut:nil];
+      [self.panel orderOut:nil];
+    }
+    return;
+  }
+  CGFloat top = NSMaxY(NSScreen.screens.firstObject.frame);
+  [self presentBeside:NSMakeRect(x, top - y - h, w, h)
+         visibleFrame:NSMakeRect(sx, top - sy - sh, sw, sh)];
+}
+@end
+
+void *GhostexSetupGuideCreate(void *native_view, bool recording, bool reduce_motion) {
+  NSView *view = (__bridge NSView *)native_view;
+  if (!view.window) return NULL;
+  GhostexSetupGuide *guide = [GhostexSetupGuide new];
+  guide.owner = view.window;
+  guide.recording = recording;
+  guide.reduceMotion = reduce_motion;
+  __weak GhostexSetupGuide *weakGuide = guide;
+  guide.timer = [NSTimer scheduledTimerWithTimeInterval:0.25 repeats:YES block:^(NSTimer * __unused timer) {
+    [weakGuide update];
+  }];
+  return (__bridge_retained void *)guide;
+}
+
+void GhostexSetupGuideDismiss(void *handle) {
+  GhostexSetupGuide *guide = (__bridge_transfer GhostexSetupGuide *)handle;
+  [guide dismiss];
+}
