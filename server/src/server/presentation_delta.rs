@@ -445,7 +445,7 @@ pub(crate) async fn run_zmx_title_observer(
     zmx_name: String,
 ) {
     use crate::zmx::ipc_frame::{
-        parse_zmx_ipc_header, zmx_ipc_header, ZMX_IPC_HEADER_BYTES, ZMX_IPC_MAX_PAYLOAD_LEN,
+        parse_zmx_ipc_header, zmx_ipc_header, ZMX_IPC_HEADER_BYTES, ZMX_IPC_INFO_BYTES,
         ZMX_IPC_TAG_INFO, ZMX_IPC_TAG_PROGRAM_STATUS, ZMX_IPC_TAG_PROGRAM_STATUS_SUBSCRIBE,
         ZMX_IPC_TAG_TITLE_OBSERVED, ZMX_IPC_TAG_TITLE_SUBSCRIBE,
     };
@@ -484,10 +484,9 @@ pub(crate) async fn run_zmx_title_observer(
             if stream.read_exact(&mut header).await.is_err() {
                 break;
             }
-            let (tag, payload_len) = parse_zmx_ipc_header(&header);
-            if payload_len > ZMX_IPC_MAX_PAYLOAD_LEN {
+            let Ok((tag, payload_len)) = parse_zmx_ipc_header(&header) else {
                 break;
-            }
+            };
             payload.resize(payload_len, 0);
             if payload_len > 0 && stream.read_exact(&mut payload).await.is_err() {
                 break;
@@ -519,6 +518,9 @@ pub(crate) async fn run_zmx_title_observer(
                     }
                 }
                 ZMX_IPC_TAG_INFO => {
+                    if payload.len() != ZMX_IPC_INFO_BYTES {
+                        break;
+                    }
                     if !program_status_known {
                         observed_output = true;
                         program_status_known = true;

@@ -26,9 +26,9 @@ pub(crate) const ZMX_IPC_TAG_TITLE_OBSERVED: u8 = 202;
 pub(crate) const ZMX_IPC_TAG_PROGRAM_STATUS_SUBSCRIBE: u8 = 211;
 /// `ipc.Tag.ProgramStatus`.
 pub(crate) const ZMX_IPC_TAG_PROGRAM_STATUS: u8 = 212;
-/// Minimum payload bytes of frozen `ipc.Info` needed to read `pid: i32` at bytes `8..12`
-/// (`.dependencies/zmx/src/ipc.zig`).
-const ZMX_IPC_INFO_PID_END: usize = 12;
+/// Exact payload size of frozen `ipc.Info` (`@sizeOf(ipc.Info)` in `.dependencies/zmx/src/ipc.zig`):
+/// `u64 + i32 + u16 + u16 + [256]u8 + [256]u8 + u64 + u64 + u8 + u8 + [6]u8 = 552`.
+pub(crate) const ZMX_IPC_INFO_BYTES: usize = 552;
 /// Matches `zmx`'s per-socket probe timeout (`ipc.probeSession`).
 pub(crate) const ZMX_IPC_PROBE_TIMEOUT: Duration = Duration::from_millis(1_000);
 /// Overall deadline across a full `list_zmx_sessions_unix()` directory scan, matching the former
@@ -67,10 +67,26 @@ pub(crate) fn zmx_ipc_header(tag: u8, payload_len: u32) -> [u8; ZMX_IPC_HEADER_B
     header
 }
 
-/// The tag and payload length of a header read off a session socket.
-pub(crate) fn parse_zmx_ipc_header(header: &[u8; ZMX_IPC_HEADER_BYTES]) -> (u8, usize) {
-    let payload_len = u32::from_ne_bytes([header[4], header[5], header[6], header[7]]);
-    (header[0], payload_len as usize)
+/// Validates the protocol version and payload bound of a header read off a session socket,
+/// matching `.dependencies/zmx/src/ipc.zig` (`SocketBuffer.next`), and returns `(tag, payload_len)`.
+pub(crate) fn parse_zmx_ipc_header(header: &[u8; ZMX_IPC_HEADER_BYTES]) -> io::Result<(u8, usize)> {
+    if header[1] != ZMX_IPC_PROTOCOL_VERSION {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "zmx ipc protocol version mismatch: expected {}, got {}",
+                ZMX_IPC_PROTOCOL_VERSION, header[1]
+            ),
+        ));
+    }
+    let payload_len = u32::from_ne_bytes([header[4], header[5], header[6], header[7]]) as usize;
+    if payload_len > ZMX_IPC_MAX_PAYLOAD_LEN {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "zmx ipc frame exceeds max payload length",
+        ));
+    }
+    Ok((header[0], payload_len))
 }
 
 /// Connects to a Unix domain stream socket without blocking past `deadline` (even if a Linux
@@ -220,23 +236,21 @@ pub(crate) fn probe_zmx_socket_info_pid_until(
     for _ in 0..8 {
         stream.set_read_timeout(Some(remaining_or_timeout(deadline)?))?;
         stream.read_exact(&mut header)?;
-        let (tag, payload_len) = parse_zmx_ipc_header(&header);
-        if payload_len > ZMX_IPC_MAX_PAYLOAD_LEN {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "zmx ipc frame exceeds max payload length",
-            ));
-        }
+        let (tag, payload_len) = parse_zmx_ipc_header(&header)?;
         payload.resize(payload_len, 0);
         if payload_len > 0 {
             stream.set_read_timeout(Some(remaining_or_timeout(deadline)?))?;
             stream.read_exact(&mut payload)?;
         }
         if tag == ZMX_IPC_TAG_INFO {
-            if payload.len() < ZMX_IPC_INFO_PID_END {
+            if payload.len() != ZMX_IPC_INFO_BYTES {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
-                    "zmx ipc Info payload truncated",
+                    format!(
+                        "zmx ipc Info payload size mismatch: expected {}, got {}",
+                        ZMX_IPC_INFO_BYTES,
+                        payload.len()
+                    ),
                 ));
             }
             let pid = i32::from_ne_bytes([payload[8], payload[9], payload[10], payload[11]]);

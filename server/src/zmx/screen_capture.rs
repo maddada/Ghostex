@@ -314,7 +314,9 @@ pub(super) fn read_zmx_screen_capture_reply(
         stream.read_exact(&mut header).map_err(|error| {
             format!("zmx session screen capture reply header was unreadable: {error}")
         })?;
-        let (tag, payload_len) = parse_zmx_ipc_header(&header);
+        let (tag, payload_len) = parse_zmx_ipc_header(&header).map_err(|error| {
+            format!("zmx session screen capture reply header was invalid: {error}")
+        })?;
 
         let mut remaining = payload_len;
         let mut tail: Vec<u8> = Vec::new();
