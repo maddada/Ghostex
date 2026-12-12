@@ -225,11 +225,14 @@ fn tab_question(lines: &[&str], ask: bool) -> Option<Value> {
     let mut question_lines = Vec::new();
     let mut options: Vec<(String, Vec<String>)> = Vec::new();
     let mut multi_select = false;
+    let mut ticks = Vec::new();
     let mut typed_row = false;
     for line in &lines[..hints] {
         if let Some((number, label)) = option_row(line) {
             let (ticked, label) = without_checkbox(label);
-            multi_select |= ticked;
+            if !ask {
+                multi_select |= ticked;
+            }
             if !ask && label.trim_end_matches('.') == "Type something" {
                 typed_row = number == options.len() + 1;
                 break;
@@ -238,6 +241,7 @@ fn tab_question(lines: &[&str], ask: bool) -> Option<Value> {
                 return None;
             }
             options.push((label.trim().to_string(), Vec::new()));
+            ticks.push(ticked);
             continue;
         }
         let text = line.trim_start();
@@ -252,6 +256,9 @@ fn tab_question(lines: &[&str], ask: bool) -> Option<Value> {
     if ask {
         // shortcut: assumes no preview layout (no 2.1.346 capture of one yet); read its rows then.
         typed_row = options.pop().is_some();
+        ticks.pop();
+        // Typed free text such as `[x] note` must not make the question multi-select.
+        multi_select = ticks.contains(&true);
     }
     if !typed_row || options.is_empty() || question_lines.is_empty() {
         return None;
@@ -484,7 +491,11 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
 
     #[test]
     fn the_2_1_346_free_text_row_is_not_an_option_placeholder_or_typed() {
+        let typed_checkbox =
+            include_str!("../../tests/fixtures/claude-2-1-346-question-field-text.txt")
+                .replace("3. kiwi", "3. [x] kiwi");
         for (name, screen) in [
+            ("typed-checkbox", typed_checkbox.as_str()),
             (
                 "field-highlighted",
                 include_str!("../../tests/fixtures/claude-2-1-346-question-field-highlighted.txt"),

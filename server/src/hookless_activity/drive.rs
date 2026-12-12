@@ -204,8 +204,9 @@ pub(super) struct ClaudeDriver {
     unread_waits: HashMap<(String, String), (ActivityEvent, Instant)>,
     /// The questions read off each pane's screen for the wait it shows, by the dialog's tab row,
     /// so a dialog of several questions has its tabs walked once (claude_question_screen.rs);
-    /// `None` for one whose walk failed, which is not walked again.
-    screen_calls: HashMap<(String, String), (String, Option<ToolCall>)>,
+    /// `None` for one whose walk failed, with the screen the walk left: it is walked again only
+    /// once the screen changes, so a failed step does not hide the card for good.
+    screen_calls: HashMap<(String, String), (String, Option<ToolCall>, String)>,
 }
 
 /// Claude can mark itself waiting a moment before it writes the asking call to its transcript
@@ -267,8 +268,8 @@ impl ClaudeDriver {
             return None;
         }
         let tab_row = question_tab_row(&capture.text)?;
-        if let Some((known, call)) = self.screen_calls.get(pane) {
-            if *known == tab_row {
+        if let Some((known, call, left)) = self.screen_calls.get(pane) {
+            if *known == tab_row && (call.is_some() || *left == capture.text) {
                 return call.clone();
             }
         }
@@ -286,7 +287,7 @@ impl ClaudeDriver {
         });
         if call.is_some() || walks {
             self.screen_calls
-                .insert(pane.clone(), (tab_row, call.clone()));
+                .insert(pane.clone(), (tab_row, call.clone(), screen));
         }
         call
     }
