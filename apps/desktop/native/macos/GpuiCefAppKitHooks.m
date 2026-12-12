@@ -1049,11 +1049,11 @@ void GhostexGpuiCEFSetNativeViewFrame(void *nativeView, double x, double y,
   }
 }
 
-bool GhostexGpuiCEFRefreshNativeViewWorkAreaCardCorners(void *nativeView, double x, double y,
+void GhostexGpuiCEFRefreshNativeViewWorkAreaCardCorners(void *nativeView, double x, double y,
                                                         double width, double height,
                                                         double radius) {
-  return GhostexGpuiClipNativeViewToWorkAreaCard((__bridge NSView *)nativeView, x, y, width, height,
-                                                 radius) != NO;
+  GhostexGpuiClipNativeViewToWorkAreaCard((__bridge NSView *)nativeView, x, y, width, height,
+                                          radius);
 }
 
 /// Drops the card clip from a page in a window that draws no work area card (a popped-out side
