@@ -218,19 +218,21 @@ impl GhostexGpuiApp {
         }) else {
             return;
         };
-        // By store key rather than by drawn row: a collapsed heading or a folded orchestrator hides its rows.
-        if !self.gx_store.sidebar_view().ready {
+        // The sidebar can be ready with a waiting placeholder. Wait for the actual session
+        // so a terminal link cannot set the agent view before we know the session kind.
+        // The store also includes rows hidden under a collapsed heading or coordinator.
+        let session = ghostex_gx_core::SessionKey::local(project_id, session_id);
+        if self
+            .gx_store
+            .core
+            .presentation()
+            .session(&session)
+            .is_none()
+        {
             return;
         }
         self.linked_session_opened = true;
-        self.web_open_session(
-            ghostex_gx_core::SessionKey {
-                machine: ghostex_gx_core::MachineId::Local,
-                project_id,
-                session_id,
-            },
-            cx,
-        );
+        self.web_open_session(session, cx);
         if parameter("surface").as_deref() == Some("terminal") {
             self.web_show_terminal(true, cx);
         }
