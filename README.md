@@ -179,7 +179,6 @@ Turning off the analytics switch in Onboarding Step 2 or **Settings > About** (`
 
 ## Ghostex builds on open source work from these projects and communities:
 
-- [T3code](https://github.com/pingdotgg/t3code)
 - [Ghostty](https://github.com/ghostty-org/ghostty) and [Zed / GPUI](https://github.com/zed-industries/zed) for the terminal and native shell
 - [CEF](https://github.com/chromiumembedded/cef) for embedded Chromium panes
 - [Trycua](https://github.com/trycua/cua) for built-in Computer Use

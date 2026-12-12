@@ -74,6 +74,9 @@ mod turn_options;
 #[path = "driver_codex_notices.rs"]
 mod notices;
 
+#[path = "driver_codex_recovery.rs"]
+mod recovery;
+
 struct CodexTransport {
     stdin: Mutex<Option<ChildStdin>>,
     next_id: AtomicU64,
@@ -559,6 +562,7 @@ struct CodexState {
     /// overloaded or 5xx retries), and the last such message. Cleared by any sign of progress.
     retry_started_at: Option<Instant>,
     retry_message: Option<String>,
+    recovery: Option<recovery::Recovery>,
     approval_level: AcpApprovalLevel,
     use_cli_default: bool,
     read_only: bool,
@@ -631,6 +635,7 @@ impl CodexState {
             compacting_started_at: None,
             retry_started_at: None,
             retry_message: None,
+            recovery: None,
             approval_level,
             use_cli_default,
             read_only,
@@ -1135,6 +1140,9 @@ struct KeepDefaultPick {
 /// CDXC:AgentSandbox 2026-11-30 WHY:
 /// Security reviews of PR #890 (finding 3) and PR #893 (finding 5): Codex's error for a config it cannot read quotes the file. A parse error quotes the whole line on its second line; a wrong type or an unknown choice puts the value on the first (`invalid type: string "sk-..."`). The text reached the "Chat started read-only" card, the failed-start card and the host's terminal as it came. All three now show the first line only, passed through the filter every other reason shown in the chat goes through.
 fn shown_codex_error(error: &str) -> String {
+    if let Some(reason) = recovery::policy_message(error) {
+        return reason.to_string();
+    }
     crate::session_chat_send_failure::displayable_reason(
         error.split(['\n', '\r']).next().unwrap_or_default(),
     )
@@ -1520,9 +1528,10 @@ fn spawn_and_init_codex(
             family_and_version, is_placeholder_model_value,
         };
         let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
-        if s.current_model
-            .as_deref()
-            .is_none_or(is_placeholder_model_value)
+        if resume_thread_id.is_none()
+            && s.current_model
+                .as_deref()
+                .is_none_or(is_placeholder_model_value)
         {
             let avail = s.available_models.as_array();
             let newest_sol = avail.and_then(|models| {
@@ -1714,7 +1723,10 @@ fn spawn_and_init_codex(
         } else if !keep_cli_default {
             start_params.insert("sandbox".to_string(), json!(init_sandbox_mode));
         }
-        if let Some(m) = model.as_deref().filter(|s| !s.is_empty()) {
+        if let Some(m) = model
+            .as_deref()
+            .filter(|s| !ghostex_gx_chat_core::menus::catalog::is_placeholder_model_value(s))
+        {
             start_params.insert("model".to_string(), json!(m));
         }
         if let Some(instr) = dev_instr.as_deref().filter(|s| !s.is_empty()) {
@@ -1738,6 +1750,14 @@ fn spawn_and_init_codex(
         let resume_params = || -> Value {
             let mut req_params = Map::new();
             req_params.insert("threadId".to_string(), json!(resume_id));
+            // Resume may apply the model without a thread/settings/updated event.
+            if !fork_session {
+                if let Some(m) = model.as_deref().filter(|m| {
+                    !ghostex_gx_chat_core::menus::catalog::is_placeholder_model_value(m)
+                }) {
+                    req_params.insert("model".to_string(), json!(m));
+                }
+            }
             req_params.insert("cwd".to_string(), json!(cfg.cwd));
             // We never read `thread.turns` from this reply (the transcript comes from the rollout
             // file), and full-history hydration can make a long thread miss `CODEX_RPC_TIMEOUT`.
@@ -2013,15 +2033,20 @@ fn spawn_and_init_codex(
             .pointer("/thread/path")
             .and_then(Value::as_str)
             .map(str::to_string);
-        if s.current_model
-            .as_deref()
-            .is_none_or(ghostex_gx_chat_core::menus::catalog::is_placeholder_model_value)
+        if let Some(actual) = thread_res
+            .get("model")
+            .and_then(Value::as_str)
+            .filter(|m| !ghostex_gx_chat_core::menus::catalog::is_placeholder_model_value(m))
         {
-            s.current_model = thread_res
-                .get("model")
-                .and_then(Value::as_str)
-                .filter(|m| !ghostex_gx_chat_core::menus::catalog::is_placeholder_model_value(m))
-                .map(str::to_string);
+            if s.current_model
+                .as_deref()
+                .is_none_or(ghostex_gx_chat_core::menus::catalog::is_placeholder_model_value)
+                || (!fork_session
+                    && resume_thread_id.is_some()
+                    && thread_res.pointer("/thread/id").and_then(Value::as_str) == resume_thread_id)
+            {
+                s.current_model = Some(actual.to_string());
+            }
         }
         if s.current_effort.is_none() {
             s.current_effort = thread_res
@@ -2121,6 +2146,10 @@ fn interrupt_active_codex_turn(proc_opt: &Option<CodexProcess>, state: &Arc<Mute
             let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
             if s.working {
                 s.last_turn_interrupted = true;
+                if s.recovery.take().is_some_and(|r| r.waiting()) {
+                    s.working = false;
+                    s.clear_live_turn_output();
+                }
             }
             (s.thread_id.clone(), s.active_turn_id.clone(), s.working)
         };
@@ -2184,6 +2213,7 @@ fn restart_codex_process(
         s.compacting = false;
         s.compacting_started_at = None;
         s.child_pid = 0;
+        s.recovery = None;
         s.child_exited = false;
         s.fatal_error = None;
         s.last_error = None;
@@ -3182,6 +3212,12 @@ fn spawn_codex_stdout_reader(
                             if s.ignored_turn_ids.iter().any(|id| id == tid_str) {
                                 return;
                             }
+                            if s.completed_turn_ids.iter().any(|id| id == tid_str) {
+                                return;
+                            }
+                            if s.recovery.as_ref().is_some_and(|r| r.waiting()) {
+                                s.recovery = None;
+                            }
                             s.active_turn_id = Some(tid_str.to_string());
                         }
                         s.awaiting_turn_start = false;
@@ -3214,79 +3250,71 @@ fn spawn_codex_stdout_reader(
                                 Some((code, msg))
                             });
                         let turn_failed = turn_status == "failed" || turn_error.is_some();
-                        let (stale_turn, orphaned): (bool, Vec<PendingCodexRequest>) = {
+                        let (retrying, orphaned) = {
                             let mut s = st_out.lock().unwrap_or_else(|p| p.into_inner());
-                            if let Some(done_id) = completed_tid {
-                                push_capped_turn_id(&mut s.completed_turn_ids, done_id.to_string());
-                                if remove_turn_id(&mut s.ignored_turn_ids, done_id) {
-                                    (true, Vec::new())
-                                } else if s
-                                    .active_turn_id
-                                    .as_deref()
-                                    .is_some_and(|active| active != done_id)
+                            if let Some(id) = completed_tid {
+                                if s.completed_turn_ids.iter().any(|done| done == id) {
+                                    return;
+                                }
+                                push_capped_turn_id(&mut s.completed_turn_ids, id.to_string());
+                                if remove_turn_id(&mut s.ignored_turn_ids, id)
+                                    || s.active_turn_id
+                                        .as_deref()
+                                        .is_some_and(|active| active != id)
                                 {
-                                    (true, Vec::new())
-                                } else if s.active_turn_id.is_none() && s.awaiting_turn_start {
-                                    // An untracked old turn completed while a new `turn/start`
-                                    // RPC is in flight (before `turn/started` for the new turn
-                                    // arrived): do not clobber the new turn.
-                                    (true, Vec::new())
-                                } else {
-                                    s.working = false;
-                                    s.compacting = false;
-                                    s.compacting_started_at = None;
-                                    let was_interrupted =
-                                        turn_interrupted || s.last_turn_interrupted;
-                                    if was_interrupted {
-                                        s.last_turn_interrupted = true;
-                                        s.last_error = None;
-                                        s.last_turn_stop_error = None;
-                                    } else if let Some((code, msg)) = turn_error {
-                                        s.last_turn_stop_error = Some(
-                                            code.clone().unwrap_or_else(|| "error".to_string()),
-                                        );
-                                        s.last_error = Some((code, msg));
-                                    } else if turn_failed && s.last_turn_stop_error.is_none() {
-                                        s.last_turn_stop_error = Some("error".to_string());
-                                    } else if !turn_failed && s.last_turn_stop_error.is_none() {
-                                        s.last_error = None;
-                                    }
-                                    s.awaiting_turn_start = false;
-                                    s.active_turn_id = None;
-                                    s.file_change_items.clear();
-                                    s.clear_live_turn_output();
-                                    (false, take_own_thread_requests(&mut s))
+                                    return;
                                 }
-                            } else if s.awaiting_turn_start {
-                                (true, Vec::new())
-                            } else {
-                                s.working = false;
-                                s.compacting = false;
-                                s.compacting_started_at = None;
-                                let was_interrupted = turn_interrupted || s.last_turn_interrupted;
-                                if was_interrupted {
-                                    s.last_turn_interrupted = true;
-                                    s.last_error = None;
-                                    s.last_turn_stop_error = None;
-                                } else if let Some((code, msg)) = turn_error {
-                                    s.last_turn_stop_error =
-                                        Some(code.clone().unwrap_or_else(|| "error".to_string()));
-                                    s.last_error = Some((code, msg));
-                                } else if turn_failed && s.last_turn_stop_error.is_none() {
-                                    s.last_turn_stop_error = Some("error".to_string());
-                                } else if !turn_failed && s.last_turn_stop_error.is_none() {
-                                    s.last_error = None;
-                                }
-                                s.awaiting_turn_start = false;
-                                s.active_turn_id = None;
-                                s.file_change_items.clear();
-                                s.clear_live_turn_output();
-                                (false, take_own_thread_requests(&mut s))
                             }
+                            if (s.awaiting_turn_start && s.active_turn_id.is_none())
+                                || s.recovery.as_ref().is_some_and(|r| r.waiting())
+                            {
+                                return;
+                            }
+                            let interrupted = turn_interrupted || s.last_turn_interrupted;
+                            // Some releases only send the native error code on the preceding error event.
+                            let previous = s.last_error.take();
+                            let failure = match (turn_error, previous) {
+                                (Some((None, message)), Some((code, _))) if turn_failed => {
+                                    Some((code, message))
+                                }
+                                (Some(error), _) => Some(error),
+                                (None, previous) => previous,
+                            };
+                            let retrying = !interrupted
+                                && turn_status == "failed"
+                                && s.working
+                                && !s.compacting
+                                && !s.pending_profile_reload
+                                && completed_tid.is_some()
+                                && completed_tid == s.active_turn_id.as_deref()
+                                && failure.as_ref().is_some_and(|(code, msg)| {
+                                    s.recovery.as_mut().is_some_and(|r| {
+                                        r.schedule(code.as_deref().unwrap_or_default(), msg)
+                                    })
+                                });
+                            s.working = retrying;
+                            if !retrying {
+                                s.recovery = None;
+                            }
+                            s.compacting = false;
+                            s.compacting_started_at = None;
+                            if interrupted || retrying {
+                                s.last_turn_interrupted = interrupted;
+                                s.last_error = None;
+                                s.last_turn_stop_error = None;
+                            } else if let Some((code, msg)) = failure {
+                                s.last_turn_stop_error =
+                                    Some(code.clone().unwrap_or_else(|| "error".to_string()));
+                                s.last_error = Some((code, msg));
+                            } else if turn_failed && s.last_turn_stop_error.is_none() {
+                                s.last_turn_stop_error = Some("error".to_string());
+                            }
+                            s.awaiting_turn_start = false;
+                            s.active_turn_id = None;
+                            s.file_change_items.clear();
+                            s.clear_live_turn_output();
+                            (retrying, take_own_thread_requests(&mut s))
                         };
-                        if stale_turn {
-                            return;
-                        }
                         for req in orphaned {
                             match req.kind {
                                 CodexRequestKind::CommandApproval
@@ -3306,7 +3334,11 @@ fn spawn_codex_stdout_reader(
                                 }
                             }
                         }
-                        println!("[Codex Native] Turn finished.");
+                        if retrying {
+                            println!("[Codex Native] Retrying on the same thread...");
+                        } else {
+                            println!("[Codex Native] Turn finished.");
+                        }
                         let _ = std::io::stdout().flush();
                         act_out.sync();
                     }
@@ -3376,6 +3408,16 @@ fn spawn_codex_stdout_reader(
                     }
                     "item/completed" => {
                         let mut s = st_out.lock().unwrap_or_else(|p| p.into_inner());
+                        if params.pointer("/item/type").and_then(Value::as_str)
+                            == Some("userMessage")
+                            && s.active_turn_id.is_some()
+                            && params.get("turnId").and_then(Value::as_str)
+                                == s.active_turn_id.as_deref()
+                        {
+                            if let Some(r) = s.recovery.as_mut() {
+                                r.record_input();
+                            }
+                        }
                         if let Some(item_id) = params
                             .pointer("/item/id")
                             .or_else(|| params.get("itemId"))
@@ -3407,6 +3449,16 @@ fn spawn_codex_stdout_reader(
                         }
                     }
                     "error" => {
+                        if let Some(id) = params.get("turnId").and_then(Value::as_str) {
+                            let s = st_out.lock().unwrap_or_else(|p| p.into_inner());
+                            if s.completed_turn_ids.iter().any(|done| done == id)
+                                || s.active_turn_id
+                                    .as_deref()
+                                    .is_some_and(|active| active != id)
+                            {
+                                return;
+                            }
+                        }
                         let will_retry = params
                             .get("willRetry")
                             .and_then(Value::as_bool)
@@ -3439,7 +3491,7 @@ fn spawn_codex_stdout_reader(
                             let mut s = st_out.lock().unwrap_or_else(|p| p.into_inner());
                             s.compacting = false;
                             s.compacting_started_at = None;
-                            if s.working && s.active_turn_id.is_none() {
+                            if s.working && s.active_turn_id.is_none() && s.recovery.is_none() {
                                 s.working = false;
                                 true
                             } else {
@@ -3789,6 +3841,9 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                     break;
                 }
             }
+        }
+        if let Some(proc) = proc_opt.as_ref() {
+            recovery::poll(proc, &state, &activity);
         }
         let stalled_retry_message = {
             let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
@@ -4401,53 +4456,14 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                         .unwrap_or_else(|p| p.into_inner())
                         .turn_options
                         .add_to_turn(&mut turn_params, model.as_deref(), effort.as_deref());
-                    {
-                        let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
-                        s.working = true;
-                        s.compacting = false;
-                        s.compacting_started_at = None;
-                        s.last_turn_interrupted = false;
-                        s.last_turn_stop_error = None;
-                        s.last_error = None;
-                        s.awaiting_turn_start = true;
-                        s.active_turn_id = None;
-                        s.clear_live_turn_output();
-                        s.notices.start_turn();
-                    }
-                    activity.sync();
-                    match proc.transport.call(
-                        "turn/start",
-                        Value::Object(turn_params),
-                        CODEX_RPC_TIMEOUT,
-                    ) {
-                        Ok(res) => {
-                            let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
-                            s.awaiting_turn_start = false;
-                            if let Some(new_turn_id) =
-                                res.pointer("/turn/id").and_then(Value::as_str)
-                            {
-                                if !s.completed_turn_ids.iter().any(|c| c == new_turn_id) {
-                                    s.active_turn_id = Some(new_turn_id.to_string());
-                                }
-                            }
-                            drop(s);
-                            activity.sync();
-                            ep.ack(
-                                id,
-                                true,
-                                json!({ "accepted": true, "sessionId": tid }),
-                                None,
-                            );
-                        }
-                        Err(err) => {
-                            let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
-                            s.awaiting_turn_start = false;
-                            s.working = false;
-                            s.last_turn_interrupted = true;
-                            drop(s);
-                            activity.sync();
-                            ep.ack(id, false, Value::Null, Some(&err));
-                        }
+                    match recovery::start(proc, &state, &activity, turn_params, false) {
+                        Ok(()) => ep.ack(
+                            id,
+                            true,
+                            json!({ "accepted": true, "sessionId": tid }),
+                            None,
+                        ),
+                        Err(err) => ep.ack(id, false, Value::Null, Some(&err)),
                     }
                 }
                 "rewind" => {
@@ -4784,55 +4800,16 @@ pub(super) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
                         .unwrap_or_else(|p| p.into_inner())
                         .turn_options
                         .add_to_turn(&mut turn_params, model.as_deref(), effort.as_deref());
-                    {
-                        let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
-                        s.working = true;
-                        s.compacting = false;
-                        s.compacting_started_at = None;
-                        s.last_turn_interrupted = false;
-                        s.last_turn_stop_error = None;
-                        s.last_error = None;
-                        s.awaiting_turn_start = true;
-                        s.active_turn_id = None;
-                        s.clear_live_turn_output();
-                        s.notices.start_turn();
-                    }
-                    activity.sync();
                     println!("\r\n[Codex Native] Turn started...");
                     let _ = std::io::stdout().flush();
-                    match proc.transport.call(
-                        "turn/start",
-                        Value::Object(turn_params),
-                        CODEX_RPC_TIMEOUT,
-                    ) {
-                        Ok(res) => {
-                            let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
-                            s.awaiting_turn_start = false;
-                            if let Some(new_turn_id) =
-                                res.pointer("/turn/id").and_then(Value::as_str)
-                            {
-                                if !s.completed_turn_ids.iter().any(|c| c == new_turn_id) {
-                                    s.active_turn_id = Some(new_turn_id.to_string());
-                                }
-                            }
-                            drop(s);
-                            activity.sync();
-                            ep.ack(
-                                id,
-                                true,
-                                json!({ "accepted": true, "sessionId": tid }),
-                                None,
-                            );
-                        }
-                        Err(err) => {
-                            let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
-                            s.awaiting_turn_start = false;
-                            s.working = false;
-                            s.last_turn_interrupted = true;
-                            drop(s);
-                            activity.sync();
-                            ep.ack(id, false, Value::Null, Some(&err));
-                        }
+                    match recovery::start(proc, &state, &activity, turn_params, false) {
+                        Ok(()) => ep.ack(
+                            id,
+                            true,
+                            json!({ "accepted": true, "sessionId": tid }),
+                            None,
+                        ),
+                        Err(err) => ep.ack(id, false, Value::Null, Some(&err)),
                     }
                 }
                 "switch_to_cli" => {

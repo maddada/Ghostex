@@ -958,8 +958,8 @@ pub fn is_turn_seam(message: &ChatMessage) -> bool {
 /// Ghostex (server/src/session_chat_fork_stitch.rs `imported_lineage`).
 const IMPORTED_CONTINUATION_ID_PREFIX: &str = "fork-boundary:imported-";
 
-/// CDXC:ChatImport 2026-12-05: the quiet line ("Imported from T3 Code. Continuing it here in
-/// Ghostex.") sits right after the imported chat's last reply, so as a plain system row it folded
+/// CDXC:ChatImport 2026-12-05: the quiet line marking where an imported chat continues
+/// in Ghostex sits right after the imported chat's last reply, so as a plain system row it folded
 /// into that turn's "Worked for" and no one saw it. It stands between the turns instead, on the
 /// computer and the phone (whose chat core ships in its update).
 fn is_imported_continuation_row(message: &ChatMessage) -> bool {
