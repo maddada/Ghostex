@@ -258,8 +258,12 @@ impl AgentsTab {
             && !agent_on(&title_agent);
         if should_show_setting(&section, "titleGenerationAgent", self.row_tier) {
             let custom = values.string(CUSTOM_TITLE_COMMAND);
-            let title_model = values.string(TITLE_MODEL);
-            let title_effort = values.string(TITLE_EFFORT);
+            // A retired agent's saved model and effort do not apply to the default agent.
+            let (title_model, title_effort) = if values.string(TITLE_AGENT) == title_agent {
+                (values.string(TITLE_MODEL), values.string(TITLE_EFFORT))
+            } else {
+                (String::new(), String::new())
+            };
             let command = resolve_title_generation_command(&title_agent, &agents, &custom);
             let preview = title_generation_preview(
                 &title_agent,
@@ -497,7 +501,7 @@ impl AgentsTab {
     }
 
     /// The Agent configs section in the Power User Flags fold at the bottom of the page: Read live
-    /// status from Claude Code and Cursor (CDXC:AgentHooks 2026-11-18), Use agent hooks, Tell agents
+    /// status from Claude Code (CDXC:AgentHooks 2026-11-18), Use agent hooks, Tell agents
     /// about Ghostex, Claude task list and Install the hook when I turn on an agent (CDXC:Settings
     /// 2026-11-27 in packages/settings-catalog/src/pages/agents.rs).
     pub(super) fn render_agents_advanced(
@@ -517,8 +521,8 @@ impl AgentsTab {
                 self,
                 p,
                 READ_AGENT_LIVE_STATUS,
-                RowSpec::new("Read live status from Claude Code and Cursor").description(
-                    "Claude Code and Cursor hand their live model, effort, fast mode, context, cost and 5h / 7d limits only to a status line command, so the chat needs this to show them. Ghostex adds a small one to their settings: it keeps your own status line, draws nothing of its own in Claude, and does nothing outside Ghostex. It also adds the model to Codex's footer when you listed your own footer items. Off, Ghostex removes it and puts your own command back: the chat's model and effort update only after the next reply, fast mode, cost and More details stay empty, and limits show only for saved accounts.",
+                RowSpec::new("Read live status from Claude Code").description(
+                    "Claude Code sends its live model, effort, fast mode, context, cost and 5h / 7d limits only to a status line command, so the chat needs this to show them. Ghostex adds a small one to its settings: it keeps your own status line, draws nothing of its own in Claude, and does nothing outside Ghostex. It also adds the model to Codex's footer when you listed your own footer items. Off, Ghostex removes it and puts your own command back: the chat's model and effort update only after the next reply, fast mode, cost and More details stay empty, and limits show only for saved accounts.",
                 ),
                 values.bool(READ_AGENT_LIVE_STATUS),
                 cx,

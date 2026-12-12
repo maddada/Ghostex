@@ -58,10 +58,6 @@ pub(crate) const HOOK_DEFINITIONS: &[HookDefinition] = &[
         cli_command: "claude",
     },
     HookDefinition {
-        agent_id: "cursor",
-        cli_command: "cursor-agent",
-    },
-    HookDefinition {
         agent_id: "kiro",
         cli_command: "kiro-cli",
     },

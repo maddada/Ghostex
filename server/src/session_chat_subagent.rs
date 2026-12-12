@@ -246,7 +246,7 @@ pub(crate) async fn handle_read_subagent(
                         | SessionChatTranscriptAgent::Hermes
                         | SessionChatTranscriptAgent::Grok
                 ) || (omp && *a == SessionChatTranscriptAgent::Pi)
-                    // Only Native Cursor keeps its children's transcripts (acp/driver_cursor/subagents.rs).
+                    // Only Native Cursor keeps its children's transcripts (acp/cursor_history.rs).
                     || (*a == SessionChatTranscriptAgent::Cursor && crate::acp::session_is_acp(&session))
             })
             .ok_or_else(|| {
@@ -274,7 +274,7 @@ pub(crate) async fn handle_read_subagent(
         let mut child_effort = None;
         let child = match family {
             SessionChatTranscriptAgent::Cursor => {
-                let record = crate::acp::driver_cursor::resolve_cursor_subagent(&root_id, &selector)?;
+                let record = crate::acp::cursor_history::resolve_cursor_subagent(&root_id, &selector)?;
                 child_model = record.model;
                 ChildTranscript {
                     id: record.id,

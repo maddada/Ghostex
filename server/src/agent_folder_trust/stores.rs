@@ -2,7 +2,7 @@
 //! answers its folder-trust prompt with yes.
 //!
 //! CDXC:AgentProviders 2026-10-17 WHY:
-//! Measured on macOS against Claude Code 2.1.296, Codex 0.163.0, Cursor CLI 2026.10.16, Copilot CLI 1.0.98, Grok Build 1.0.62, Antigravity CLI 1.4.0, Pi 1.3.0 and Factory Droid 0.205.1. OMP 18.11.1 trusts every project in code, and Hermes 0.21.4 and OpenCode 2.0.24 have no folder-trust step (Hermes asks about each shell hook, which is not folder trust), so they have no writer here. Codex's `-c projects."<folder>".trust_level=…` override is ignored inside a git worktree (the prompt still showed), while the same entry in `config.toml` is honoured, so every agent is trusted through its file, never a launch flag. Copilot keeps its list in `config.json` (what its own "remember this folder" writes); a `trustedFolders` list in `settings.json`, where its `/settings` help lists it, did not stop the prompt. A folder the user explicitly marked untrusted in an agent's own record is left as it is.
+//! Measured on macOS against Claude Code 2.1.296, Codex 0.163.0, Copilot CLI 1.0.98, Grok Build 1.0.62, Antigravity CLI 1.4.0, Pi 1.3.0 and Factory Droid 0.205.1. OMP 18.11.1 trusts every project in code, and Hermes 0.21.4 and OpenCode 2.0.24 have no folder-trust step (Hermes asks about each shell hook, which is not folder trust), so they have no writer here. Codex's `-c projects."<folder>".trust_level=…` override is ignored inside a git worktree (the prompt still showed), while the same entry in `config.toml` is honoured, so every agent is trusted through its file, never a launch flag. Copilot keeps its list in `config.json` (what its own "remember this folder" writes); a `trustedFolders` list in `settings.json`, where its `/settings` help lists it, did not stop the prompt. A folder the user explicitly marked untrusted in an agent's own record is left as it is.
 
 use std::{
     io,
@@ -22,7 +22,6 @@ use super::files::{
 pub(super) enum TrustingAgent {
     Claude,
     Codex,
-    Cursor,
     Copilot,
     Grok,
     Antigravity,
@@ -35,7 +34,6 @@ impl TrustingAgent {
         Some(match agent_id.trim().to_ascii_lowercase().as_str() {
             "claude" | "openclaude" | "claude-code" => Self::Claude,
             "codex" => Self::Codex,
-            "cursor" | "cursor-cli" | "cursor-agent" => Self::Cursor,
             "copilot" | "github-copilot" => Self::Copilot,
             "grok" => Self::Grok,
             "antigravity" | "antigravity-cli" | "agy" => Self::Antigravity,
@@ -49,7 +47,6 @@ impl TrustingAgent {
         match self {
             Self::Claude => "Claude Code",
             Self::Codex => "Codex",
-            Self::Cursor => "Cursor CLI",
             Self::Copilot => "Copilot CLI",
             Self::Grok => "Grok Build",
             Self::Antigravity => "Antigravity",
@@ -69,17 +66,6 @@ pub(super) fn trust_folder(agent: TrustingAgent, home: &Path, folder: &Path) -> 
     let files: Vec<PathBuf> = match agent {
         TrustingAgent::Claude => claude_config_files(home),
         TrustingAgent::Codex => codex_config_files(home),
-        TrustingAgent::Cursor => {
-            let data = env_folder_or("CURSOR_DATA_DIR", home.join(".cursor"));
-            existing_folder(&data)
-                .map(|data| {
-                    data.join("projects")
-                        .join(cursor_slug(&key))
-                        .join(".workspace-trusted")
-                })
-                .into_iter()
-                .collect()
-        }
         TrustingAgent::Copilot => {
             existing_folder(&env_folder_or("COPILOT_HOME", home.join(".copilot")))
                 .map(|copilot| copilot.join("config.json"))
@@ -122,7 +108,6 @@ fn write_record(agent: TrustingAgent, file: &Path, key: &str) -> io::Result<()> 
     match agent {
         TrustingAgent::Claude => trust_in_claude_config(file, key),
         TrustingAgent::Codex => trust_in_codex_config(file, key),
-        TrustingAgent::Cursor => trust_in_cursor_marker(file, key),
         TrustingAgent::Copilot => add_to_json_list(file, "trustedFolders", key),
         TrustingAgent::Grok => trust_in_grok_store(file, key),
         TrustingAgent::Antigravity => add_to_json_list(file, "trustedWorkspaces", key),
@@ -341,34 +326,6 @@ fn trust_in_codex_config(file: &Path, key: &str) -> io::Result<()> {
         .ok_or_else(|| io::Error::other("its project entry is not a table"))?;
     project.insert("trust_level", toml_edit::value("trusted"));
     write_atomically(file, &document.to_string())
-}
-
-/// Cursor's projects folder name for a path: every run of characters other than ASCII letters
-/// and digits becomes one `-`, trimmed at both ends (`r_` in Cursor's `workspace-paths.js`).
-fn cursor_slug(path: &str) -> String {
-    let mut slug = String::with_capacity(path.len());
-    for character in path.chars() {
-        if character.is_ascii_alphanumeric() {
-            slug.push(character);
-        } else if !slug.ends_with('-') {
-            slug.push('-');
-        }
-    }
-    slug.trim_matches('-').to_string()
-}
-
-fn trust_in_cursor_marker(file: &Path, key: &str) -> io::Result<()> {
-    if file.is_file() {
-        return Ok(());
-    }
-    let mut marker = JsonFile::default();
-    marker
-        .object
-        .insert("trustedAt".to_string(), json!(now_iso()));
-    marker
-        .object
-        .insert("workspacePath".to_string(), json!(key));
-    write_json_object(file, &marker)
 }
 
 /// `[folders."<folder>"] trusted = true` with `decided_at` in Unix seconds, Grok's own layout.

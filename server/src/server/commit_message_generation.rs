@@ -459,6 +459,7 @@ pub(crate) fn resolve_commit_message_generation_agent(
         .map(str::to_string)
         .or_else(|| read_text_from_map(settings, "defaultPromptAgentId"))
         .unwrap_or_else(|| crate::agents::DEFAULT_PROMPT_AGENT_ID.to_string());
+    crate::agents::retired::refuse_new_session(Some(&agent_id))?;
     let agent_config = resolve_project_agent_config(project, &agent_id, None);
     let command = read_text_from_map(&agent_config, "command")
         .or_else(|| default_agent_command(&agent_id).map(str::to_string))
@@ -708,7 +709,7 @@ fn commit_message_generation_output_tail(output: &str) -> String {
 /// it from there (`None` when the prompt is part of the command).
 ///
 /// CDXC:Git 2026-10-17 WHY:
-/// The prompt used to reach Codex, Claude and a custom command through a POSIX heredoc (`codex exec … <<'DELIM'`), which PowerShell, the Windows command shell, cannot run, so commit message generation failed on Windows for every agent but Cursor. It now goes to the CLI's stdin, like the title job and Catch me up, and Cursor's argument is quoted for the shell that runs it.
+/// The prompt used to reach Codex, Claude and a custom command through a POSIX heredoc (`codex exec … <<'DELIM'`), which PowerShell, the Windows command shell, cannot run, so commit message generation failed on Windows. It now goes to the CLI's stdin, like the title job and Catch me up.
 pub(crate) fn build_commit_message_generation_shell_command(
     agent: &CommitMessageGenerationAgent,
     prompt: &str,
@@ -729,14 +730,6 @@ pub(crate) fn build_commit_message_generation_shell_command(
             );
             (command, stdin)
         }
-        "cursor" => (
-            format!(
-                "{} --print --mode ask --trust --output-format text {}",
-                one_shot_text_job_command(&agent.command, "cursor"),
-                crate::session_chat_catch_up::quote_prompt_argument(prompt)
-            ),
-            None,
-        ),
         "claude" => {
             let command = one_shot_text_job_command(&agent.command, "claude");
             (

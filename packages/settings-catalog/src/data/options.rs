@@ -705,7 +705,6 @@ pub const SESSION_CHAT_THEME_OPTIONS: &[Opt] = &[
 /// SEE-ALSO: server/src/server/title_generation/title_command.rs (normalize_title_generation_agent, build_title_generation_command).
 pub const SESSION_TITLE_GENERATION_AGENT_OPTIONS: &[Opt] = &[
     opt("Codex", "codex"),
-    opt("Cursor CLI", "cursor"),
     opt("Claude", "claude"),
     opt("Grok Build", "grok"),
     opt("Pi Agent", "pi"),

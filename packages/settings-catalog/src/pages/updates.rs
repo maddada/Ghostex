@@ -24,7 +24,7 @@ pub(crate) fn page() -> Page {
             section(
                 "upToDate",
                 "Up to date",
-                vec![row("updatesUpToDate", "Up to date", "Everything already current, and the agents Ghostex can't read the version of (such as Cursor), with a button that runs their own updater.")],
+                vec![row("updatesUpToDate", "Up to date", "Everything already current, and the agents Ghostex can't read the version of, with a button that runs their own updater.")],
             ),
             section(
                 "releaseNotes",

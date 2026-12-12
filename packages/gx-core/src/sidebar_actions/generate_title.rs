@@ -13,8 +13,7 @@ use crate::session_create::{default_agent_id_for_icon, resolve_sidebar_agent};
 use crate::sidebar_view::agents::default_agent_id;
 
 /// `SESSION_TITLE_GENERATION_AGENT_OPTIONS` (no Antigravity since 2026-11-27, Q5212).
-const TITLE_GENERATION_AGENTS: [&str; 7] =
-    ["codex", "cursor", "claude", "grok", "pi", "empryo", "custom"];
+const TITLE_GENERATION_AGENTS: [&str; 6] = ["codex", "claude", "grok", "pi", "empryo", "custom"];
 
 /// Why a title command that runs agy doesn't run, shown in Settings and used by gxserver.
 pub const TITLE_COMMAND_AGY_REFUSAL: &str = "Ghostex doesn't run agy for titles, since it uses Antigravity only through agy over ACP. Titles use Claude instead.";
@@ -33,7 +32,19 @@ pub fn title_command_runs_agy(command: &str) -> bool {
             c.is_whitespace()
                 || matches!(
                     c,
-                    ';' | '|' | '&' | '(' | ')' | '`' | '\'' | '"' | '$' | '=' | '{' | '}' | '<' | '>'
+                    ';' | '|'
+                        | '&'
+                        | '('
+                        | ')'
+                        | '`'
+                        | '\''
+                        | '"'
+                        | '$'
+                        | '='
+                        | '{'
+                        | '}'
+                        | '<'
+                        | '>'
                 )
         })
         .filter(|word| !word.is_empty())
@@ -112,7 +123,13 @@ mod agy_title_command_tests {
 
     #[test]
     fn other_title_commands_run() {
-        for command in ["claude -p", "my-titler --short", "agyle", "python3 titles.py", ""] {
+        for command in [
+            "claude -p",
+            "my-titler --short",
+            "agyle",
+            "python3 titles.py",
+            "",
+        ] {
             assert!(!title_command_runs_agy(command), "{command}");
         }
     }

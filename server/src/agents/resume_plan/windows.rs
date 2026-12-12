@@ -55,20 +55,3 @@ pub(crate) fn build_claude_resume_lookup_command(
         format!("Unable to find restorable Claude session id for \"{title}\"."),
     )
 }
-
-pub(crate) fn build_cursor_resume_lookup_command(
-    command: &str,
-    project: &str,
-    title: &str,
-) -> String {
-    lookup(
-        format!(
-            "{} cursor {} {}",
-            build_resume_lookup_command(),
-            quote_shell_arg(project),
-            quote_shell_arg(title)
-        ),
-        format!("{command} --resume \"$ghostexResumeId\""),
-        format!("Unable to find Cursor chat id for \"{title}\"."),
-    )
-}

@@ -1,15 +1,14 @@
-//! Settings > Agents > Advanced > Read live status from Claude Code and Cursor: whether Ghostex's
+//! Settings > Agents > Advanced > Read live status from Claude Code: whether Ghostex's
 //! status line helper is registered in the agents' own configs.
 //!
 //! CDXC:AgentHooks 2026-11-18 DECISION:
 //! The user wants Ghostex to change Claude's and Codex's configs only where it must, and asked
 //! (Q4160) for the status line helper behind a setting, on by default, under a new Advanced fold
-//! on Settings > Agents, its tooltip saying why it is essential. Claude Code and Cursor hand their
+//! on Settings > Agents, its tooltip saying why it is essential. Claude Code hands its
 //! live model, effort, fast mode, context, cost and 5h / 7d limits only to a statusLine command,
 //! so the chat needs it. It no longer rides on the hook installer: since Use agent hooks went off
 //! by default (2026-11-12) that installer skipped Claude, so a fresh install never got the helper.
-//! On, every Claude config folder (the default one and each cswap profile) and Cursor's
-//! `cli-config.json` get it, wrapping the user's own command; Codex's footer gets
+//! On, every Claude config folder (the default one and each cswap profile) gets it, wrapping the user's own command; Codex's footer gets
 //! `model-with-reasoning` once when the user's `tui.status_line` lacks it. Off, Ghostex puts the
 //! user's own command back (or drops the entry it created) and stops adding the Codex item; it
 //! does not take that item out, since it can't tell it from one the user listed. Account hub
@@ -19,7 +18,7 @@
 //! SEE-ALSO: server/src/agent_hooks/statusline.rs (the helper), server/src/hookless_activity/hook_free_fallback.rs (`upkeep` calls `keep_in_step`), packages/settings-catalog/src/pages/agents.rs (the row).
 
 use std::{
-    path::{Path, PathBuf},
+    path::Path,
     sync::Mutex,
     time::{Duration, Instant},
 };
@@ -27,21 +26,18 @@ use std::{
 use serde_json::Value;
 
 use super::config::HookPaths;
-use super::cursor_statusline::{
-    cursor_cli_config_path, ensure_cursor_statusline, remove_cursor_statusline,
-};
 use super::probing::{path_string, read_config_text, write_config_file};
 use super::resolution::provider_hook_paths;
 use super::statusline::{
     ghostex_statusline_registered, register_statusline, statusline_is_current,
-    unregister_statusline, StatuslineAgent,
+    unregister_statusline,
 };
 use crate::paths::GxserverPaths;
 
 /// The setting's key in the shared settings file.
 pub(crate) const READ_AGENT_LIVE_STATUS: &str = "readAgentLiveStatus";
 
-/// How often the configs are checked again while the setting stays the same: a Claude or Cursor
+/// How often the configs are checked again while the setting stays the same: a Claude CLI
 /// installed after gxserver started, or a config the agent rewrote, gets the helper within this.
 const RECHECK_EVERY: Duration = Duration::from_secs(60);
 
@@ -111,17 +107,6 @@ pub(crate) fn apply(hook_paths: &HookPaths, on: bool) -> Vec<String> {
     for settings in provider_hook_paths("claude", hook_paths) {
         if update_claude_settings(&settings, &hook_paths.statusline_hook_path, on, portable) {
             changed.push(path_string(&settings));
-        }
-    }
-    // Cursor CLI is no longer offered (agents/retired.rs): its status line is never registered
-    // again, only removed when this setting is off; cursor_retired.rs takes it out once no Cursor
-    // session runs.
-    for hooks_path in provider_hook_paths("cursor", hook_paths)
-        .into_iter()
-        .filter(|_| !on)
-    {
-        if let Some(path) = update_cursor_config(&hooks_path, hook_paths, on, portable) {
-            changed.push(path_string(&path));
         }
     }
     if on {
@@ -217,24 +202,4 @@ fn update_claude_settings(path: &Path, script: &Path, on: bool, portable: bool) 
         None => false,
     };
     changed && super::install::write_json_file(path, &data).is_ok()
-}
-
-fn update_cursor_config(
-    hooks_path: &Path,
-    hook_paths: &HookPaths,
-    on: bool,
-    portable: bool,
-) -> Option<PathBuf> {
-    let config = cursor_cli_config_path(hooks_path)?;
-    let text = read_config_text(&config).ok()??;
-    let data = serde_json::from_str::<Value>(&text)
-        .ok()
-        .filter(Value::is_object)?;
-    let script = StatuslineAgent::Cursor.script_path(hook_paths);
-    match wanted_change(&data, script, on, portable)? {
-        true => ensure_cursor_statusline(hooks_path, hook_paths)
-            .ok()
-            .flatten(),
-        false => remove_cursor_statusline(hooks_path).ok().flatten(),
-    }
 }

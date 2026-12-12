@@ -48,23 +48,6 @@
     }
   },
   {
-    "agentId": "cursor",
-    "binary": "cursor-agent",
-    "docsUrl": "https://cursor.com/docs/cli/installation",
-    "native": {
-      "install": "curl -fsSL https://cursor.com/install | bash",
-      "update": "cursor-agent update",
-      "windowsInstall": "irm 'https://cursor.com/install?win32=true' | iex",
-      "pathMarkers": ["/cursor-agent/"]
-    },
-    "miseTool": "cursor-agent",
-    "installDirs": {
-      "windows": ["%LOCALAPPDATA%/cursor-agent"],
-      "unix": ["~/.local/bin"]
-    },
-    "installNote": "Grok and Cursor both install a command named agent; the one installed last is the one that runs."
-  },
-  {
     "agentId": "pi",
     "binary": "pi",
     "docsUrl": "https://pi.dev/docs/latest",

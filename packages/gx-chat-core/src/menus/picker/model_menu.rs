@@ -17,10 +17,9 @@ use crate::menus::picker::agents::picker_agent;
 use crate::menus::picker::model_picker::ModelPickerProvider;
 
 /// The tab order, and the only providers a model menu can show.
-pub const MODEL_MENU_PROVIDERS: [ModelPickerProvider; 16] = [
+pub const MODEL_MENU_PROVIDERS: [ModelPickerProvider; 15] = [
     ModelPickerProvider::Claude,
     ModelPickerProvider::Codex,
-    ModelPickerProvider::Cursor,
     ModelPickerProvider::Grok,
     ModelPickerProvider::Antigravity,
     ModelPickerProvider::OpenCode,

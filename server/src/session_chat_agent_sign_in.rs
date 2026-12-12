@@ -190,7 +190,6 @@ fn sign_in_agent(
         // A Native chat in Antigravity's private profile signs in on its own Settings row.
         "antigravity" if private_profile(session) => return None,
         "antigravity" => return Some("antigravity"),
-        "cursor" => return Some("cursor"),
         "grok" => return Some("grok"),
         "claude" => crate::accounts::model::Provider::Claude,
         "codex" => crate::accounts::model::Provider::Codex,

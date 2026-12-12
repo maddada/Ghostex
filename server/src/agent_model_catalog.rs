@@ -119,6 +119,10 @@ pub fn current() -> Arc<Value> {
 /// document, adopt a changed lineup.
 fn rebuild_effective(state: &mut CatalogState) {
     let mut effective = (*state.catalog).clone();
+    // A cached or published catalog can predate Cursor retirement.
+    if let Some(agents) = effective.get_mut("agents").and_then(Value::as_object_mut) {
+        agents.remove(crate::agents::retired::CURSOR_AGENT_ID);
+    }
     if state.lineups.is_empty() {
         order_claude_models(&mut effective);
         state.effective = Arc::new(effective);

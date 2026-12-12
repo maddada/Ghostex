@@ -100,11 +100,15 @@ pub fn install_agent_hooks(
     let agent_ids = normalize_agent_ids(params.get("agentIds"));
     let mut installed_paths = Vec::new();
     let mut refused_agents = Vec::new();
-    install_notify_hook(&hook_paths)?;
-    installed_paths.push(path_string(&hook_paths.notify_hook_path));
-    install_statusline_hook(&hook_paths)?;
-    installed_paths.push(path_string(&hook_paths.statusline_hook_path));
-    installed_paths.push(path_string(&hook_paths.cursor_statusline_hook_path));
+    if agent_ids
+        .iter()
+        .any(|id| id != crate::agents::retired::CURSOR_AGENT_ID)
+    {
+        install_notify_hook(&hook_paths)?;
+        installed_paths.push(path_string(&hook_paths.notify_hook_path));
+        install_statusline_hook(&hook_paths)?;
+        installed_paths.push(path_string(&hook_paths.statusline_hook_path));
+    }
     for agent_id in agent_ids {
         let Some(definition) = HOOK_DEFINITIONS
             .iter()
@@ -298,10 +302,6 @@ pub fn repair_installed_agent_hook_paths(
             &mut repaired_paths,
             path_string(&hook_paths.statusline_hook_path),
         );
-        push_unique_path(
-            &mut repaired_paths,
-            path_string(&hook_paths.cursor_statusline_hook_path),
-        );
     }
     if notify_stale {
         if let Some(previous_state_directory) = notify_hook_state_directory(&notify_hook_contents) {
@@ -400,6 +400,7 @@ pub fn uninstall_agent_hooks(
     for agent_id in &agent_ids {
         let Some(definition) = HOOK_DEFINITIONS
             .iter()
+            .chain(std::iter::once(&super::cursor_retired::CURSOR_HOOK))
             .find(|definition| definition.agent_id == agent_id)
         else {
             continue;
@@ -426,11 +427,14 @@ pub fn uninstall_agent_hooks(
             })),
         }
     }
-    let has_remaining_provider_hook = HOOK_DEFINITIONS.iter().any(|definition| {
-        let provider_paths = provider_hook_paths(definition.agent_id, &hook_paths);
-        inspect_agent_hook_installation(definition, &hook_paths, &provider_paths)
-            .ghostex_hook_present
-    });
+    let has_remaining_provider_hook = HOOK_DEFINITIONS
+        .iter()
+        .chain(std::iter::once(&super::cursor_retired::CURSOR_HOOK))
+        .any(|definition| {
+            let provider_paths = provider_hook_paths(definition.agent_id, &hook_paths);
+            inspect_agent_hook_installation(definition, &hook_paths, &provider_paths)
+                .ghostex_hook_present
+        });
     // A config Ghostex refused to edit may still run the notify script, so it stays.
     if !has_remaining_provider_hook && refused_agents.is_empty() {
         // The statusline scripts stay: Claude's and Cursor's statusLine may still run them
@@ -494,16 +498,12 @@ fn read_hook_status(
     }
     let notify_hook_contents = read_file_text(&hook_paths.notify_hook_path);
     let notify_current = is_notify_hook_current(hook_paths, &notify_hook_contents)
-        // CDXC:AgentHooks 2026-09-03 WHY: Claude and Cursor also depend on
-        // their statusline script being current; every other provider ignores it.
+        // CDXC:AgentHooks 2026-09-03 WHY: Claude also depends on
+        // its statusline script being current; every other provider ignores it.
         && match definition.agent_id {
             "claude" => is_statusline_hook_current(
                 hook_paths,
                 &read_file_text(&hook_paths.statusline_hook_path),
-            ),
-            "cursor" => is_statusline_hook_current(
-                hook_paths,
-                &read_file_text(&hook_paths.cursor_statusline_hook_path),
             ),
             _ => true,
         };

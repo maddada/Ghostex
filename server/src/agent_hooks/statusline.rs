@@ -198,35 +198,28 @@ fn inside_ghostex_session() -> bool {
         .all(|key| std::env::var(key).is_ok_and(|value| !value.trim().is_empty()))
 }
 
-/// Writes both agents' statusline scripts.
+/// Writes Claude's statusline script.
 pub(crate) fn install_statusline_hook(hook_paths: &HookPaths) -> Result<(), DomainStateError> {
     fs::create_dir_all(&hook_paths.hook_state_directory).map_err(io_error)?;
     let executable = std::env::current_exe()
         .ok()
         .map(|path| path_string(&path))
         .unwrap_or_else(|| "gxserver".to_string());
-    for agent in [StatuslineAgent::Claude, StatuslineAgent::Cursor] {
-        let path = agent.script_path(hook_paths);
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).map_err(io_error)?;
-        }
-        let script =
-            build_statusline_hook_script(&executable, &hook_paths.hook_state_directory, agent);
-        write_executable_notify_hook(path, &script)?;
+    let agent = StatuslineAgent::Claude;
+    let path = agent.script_path(hook_paths);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(io_error)?;
     }
-    Ok(())
+    let script = build_statusline_hook_script(&executable, &hook_paths.hook_state_directory, agent);
+    write_executable_notify_hook(path, &script)
 }
 
-/// Both agents' statusline scripts are current.
+/// Claude's statusline script is current.
 pub(crate) fn are_statusline_hooks_current(hook_paths: &HookPaths) -> bool {
-    [StatuslineAgent::Claude, StatuslineAgent::Cursor]
-        .into_iter()
-        .all(|agent| {
-            is_statusline_hook_current(
-                hook_paths,
-                &super::probing::read_file_text(agent.script_path(hook_paths)),
-            )
-        })
+    is_statusline_hook_current(
+        hook_paths,
+        &super::probing::read_file_text(&hook_paths.statusline_hook_path),
+    )
 }
 
 pub(crate) fn is_statusline_hook_current(hook_paths: &HookPaths, contents: &str) -> bool {

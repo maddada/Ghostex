@@ -6,7 +6,7 @@ pub(crate) const GROK_BYPASS_PERMISSIONS_VALUE: &str = "bypassPermissions";
 /// The configured agent command for a one-shot text job (commit message, session title, Catch me
 /// up) with every permission-bypass, approval and sandbox flag removed; the job's builder then
 /// pins its own read-only mode (Codex `exec --sandbox read-only`, Claude `--permission-mode
-/// dontAsk`, Cursor `--mode ask`).
+/// dontAsk`).
 ///
 /// CDXC:AgentProviders 2026-10-25 WHY:
 /// These jobs used to force `--yolo` / `--dangerously-skip-permissions` (and Cursor's title job `--yolo`) whatever the Agent approvals policy said, while their prompt carries text other people write: a staged diff, a session's first message, the last 30 agent messages. A prompt injected there ran tools with the user's full authority and no sandbox (security audit 2026-10-25). The jobs only need text back, and print/exec modes never stop to ask, so they run read-only instead.
@@ -31,10 +31,6 @@ pub(crate) fn one_shot_text_job_command(command: &str, agent_id: &str) -> String
                 "--allow-dangerously-skip-permissions",
             ],
             &["--permission-mode"],
-        ),
-        "cursor" => (
-            &["--yolo", "--force", "-f", "--auto-review", "--plan"],
-            &["--mode"],
         ),
         _ => return trimmed.to_string(),
     };
@@ -247,10 +243,6 @@ pub(crate) fn accept_all_spec(agent_id: &str) -> Option<AcceptAllSpec> {
         },
         "copilot" => AcceptAllSpec::Flag {
             aliases: vec!["--allow-all".to_string(), "--yolo".to_string()],
-            canonical: "--yolo",
-        },
-        "cursor" => AcceptAllSpec::Flag {
-            aliases: vec!["--force".to_string(), "--yolo".to_string()],
             canonical: "--yolo",
         },
         "grok" => AcceptAllSpec::Flag {

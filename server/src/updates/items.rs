@@ -764,8 +764,7 @@ fn session_agent(session: &Value) -> Option<&'static str> {
 }
 
 /// The agent icons whose names differ from their catalog id (`agent-icons/`).
-const ICON_ALIASES: [(&str, &str); 5] = [
-    ("cursor-cli", "cursor"),
+const ICON_ALIASES: [(&str, &str); 4] = [
     ("factory-droid", "droid"),
     ("grok-build", "grok"),
     ("amp-cli", "amp"),

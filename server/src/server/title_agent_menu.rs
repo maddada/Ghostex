@@ -58,7 +58,16 @@ fn saved_pick(params: &Map<String, Value>) -> Option<StandalonePick> {
     if agent.is_empty() || agent == "custom" || agent == QUICK_TASKS_OFF {
         return None;
     }
-    let (model, effort) = (text(params, "model"), text(params, "effort"));
+    // A retired agent reads as the title default. Its model and effort belong to that agent.
+    let (agent, model, effort) = if is_title_generation_agent(&agent) {
+        (agent, text(params, "model"), text(params, "effort"))
+    } else {
+        (
+            super::title_generation::normalize_title_generation_agent(None),
+            String::new(),
+            String::new(),
+        )
+    };
     let (default_model, default_effort) = default_pick(&agent);
     let (model, effort) = if model.is_empty() && effort.is_empty() {
         (default_model.to_string(), default_effort.to_string())

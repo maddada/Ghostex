@@ -24,8 +24,8 @@ pub(crate) fn uninstall_agent_hook(
     uninstall_agent_hook_entries(definition, hook_paths)
 }
 
-/// Removes only the agent's hook entries. Claude's and Cursor's `statusLine` stay: Read live
-/// status from Claude Code and Cursor decides those (statusline_setting.rs).
+/// Removes only the agent's hook entries. Claude's status line is managed by
+/// statusline_setting.rs and old Cursor entries by cursor_retired.rs.
 pub(crate) fn uninstall_agent_hook_entries(
     definition: &HookDefinition,
     hook_paths: &HookPaths,

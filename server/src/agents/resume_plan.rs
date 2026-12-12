@@ -848,7 +848,7 @@ fn with_codex_moved_cwd(family: Option<&str>, session: &Value, command: String) 
     }
 }
 
-/// A resumed or woken Claude, Codex or Cursor session comes back on the conversation's own model
+/// A resumed or woken Claude or Codex session comes back on the conversation's own model
 /// and effort (CDXC:SessionChat 2026-10-08 in agent_model_pins.rs), which replace the flags its
 /// saved command was launched with: a `/model` typed in its terminal, or a chat pick on a session
 /// whose account command a pick never rewrote, otherwise came back on the launch model. With
@@ -890,7 +890,7 @@ fn with_resume_model_pin(
             None => return command,
         },
     };
-    let effort = pin.effort.as_deref().filter(|_| family != "cursor");
+    let effort = pin.effort.as_deref();
     with_agent_model_options(&command, family, Some(&pin.model), effort).unwrap_or(command)
 }
 
@@ -988,9 +988,6 @@ pub(crate) fn build_agent_resume_command(
     };
     let claude_exact_reference = (agent_id == "claude")
         .then(|| get_claude_session_reference(input))
-        .flatten();
-    let cursor_reference = (agent_id == "cursor")
-        .then(|| get_cursor_session_reference(input))
         .flatten();
     let opencode_reference = (agent_id == "opencode")
         .then(|| get_opencode_session_reference(input))
@@ -1268,44 +1265,6 @@ pub(crate) fn build_agent_resume_command(
                 ))
             }
         }
-        "cursor" => {
-            if input.acp_mode {
-                return Some(
-                    crate::acp::spec::build_acp_host_launch_command_with_profile(
-                        "cursor",
-                        Some(agent_command),
-                        cursor_reference.as_deref(),
-                        input.acp_approval_level,
-                        &[],
-                        input.acp_model.as_deref(),
-                        input.acp_effort.as_deref(),
-                        false,
-                        input.acp_read_only,
-                        &input.acp_profile,
-                    ),
-                );
-            }
-            if let Some(reference) = cursor_reference {
-                return Some(format!(
-                    "{agent_command} --resume {}",
-                    quote_shell_double_arg(&reference)
-                ));
-            }
-            let resume_title = resume_title?;
-            let project_path = input.project_path.as_deref()?;
-            if options.display {
-                Some(format!(
-                    "{agent_command} --resume {}  # lookup chat id in Cursor chat store",
-                    quote_shell_double_arg(&resume_title)
-                ))
-            } else {
-                Some(build_cursor_resume_lookup_command(
-                    agent_command,
-                    project_path,
-                    &resume_title,
-                ))
-            }
-        }
         "opencode" => {
             if input.acp_mode {
                 return Some(
@@ -1460,12 +1419,6 @@ pub(crate) fn build_agent_resume_copy_command(input: &AgentResumeInput) -> Optio
         "claude" => get_claude_session_reference(input).map(|reference| {
             build_claude_resume_invocation(agent_command, &quote_shell_double_arg(&reference))
         }),
-        "cursor" => get_cursor_session_reference(input).map(|reference| {
-            format!(
-                "{agent_command} --resume {}",
-                quote_shell_double_arg(&reference)
-            )
-        }),
         "opencode" => get_opencode_session_reference(input).map(|reference| {
             format!(
                 "{agent_command} --session {}",
@@ -1517,15 +1470,6 @@ pub(crate) fn build_agent_resume_fallback_command(input: &AgentResumeInput) -> O
             (exact != resume_title).then(|| {
                 build_opencode_resume_command(agent_command, &resume_title, agent_lookup_command)
             })
-        }
-        "cursor" => {
-            let _exact = get_cursor_session_reference(input)?;
-            let project_path = input.project_path.as_deref()?;
-            Some(build_cursor_resume_lookup_command(
-                agent_command,
-                project_path,
-                &resume_title,
-            ))
         }
         _ => None,
     }
@@ -1581,9 +1525,9 @@ pub(crate) fn restorable_agent_id(value: Option<&str>) -> Option<&str> {
     let value = value?.trim();
     match value {
         "amp" | "antigravity" | "claude" | "codebuddy" | "codex" | "command-code" | "copilot"
-        | "cursor" | "devin" | "droid" | "dsh" | "empryo" | "freebuff" | "grok"
-        | "hermes-agent" | "kimi" | "kiro" | "muse" | "omp" | "openclaude" | "opencode" | "pi"
-        | "qoder" | "rovodev" | "zcode" | "fx" => Some(value),
+        | "devin" | "droid" | "dsh" | "empryo" | "freebuff" | "grok" | "hermes-agent" | "kimi"
+        | "kiro" | "muse" | "omp" | "openclaude" | "opencode" | "pi" | "qoder" | "rovodev"
+        | "zcode" | "fx" => Some(value),
         _ if crate::acp::local_command::is_local_family(value) => Some(value),
         _ => None,
     }
@@ -2095,36 +2039,6 @@ pub(crate) fn build_claude_resume_lookup_command(
             "{{ printf '%s\\n' {}; false; }}",
             quote_shell_arg(&format!(
                 "Unable to find restorable Claude session id for \"{resume_title}\"."
-            ))
-        ),
-    ]
-    .join(" ")
-}
-
-#[cfg(not(windows))]
-pub(crate) fn build_cursor_resume_lookup_command(
-    agent_command: &str,
-    project_path: &str,
-    resume_title: &str,
-) -> String {
-    [
-        "CURSOR_CHAT_ID=\"$(".to_string(),
-        format!(
-            "{} cursor {} {}",
-            build_resume_lookup_command(),
-            quote_shell_arg(project_path),
-            quote_shell_arg(resume_title)
-        ),
-        ")\"".to_string(),
-        "&&".to_string(),
-        "test -n \"$CURSOR_CHAT_ID\"".to_string(),
-        "&&".to_string(),
-        format!("{agent_command} --resume \"$CURSOR_CHAT_ID\""),
-        "||".to_string(),
-        format!(
-            "printf '%s\\n' {}",
-            quote_shell_arg(&format!(
-                "Unable to find Cursor chat id for \"{resume_title}\"."
             ))
         ),
     ]
