@@ -13,6 +13,7 @@ pub(crate) mod cloud_boxes;
 pub(crate) mod collab;
 pub(crate) mod connectors;
 pub(crate) mod coordinators;
+pub(crate) mod customize_coordinator_modal;
 pub(crate) mod debugging;
 pub(crate) mod extensions;
 pub(crate) mod general;
@@ -22,7 +23,6 @@ pub(crate) mod integrations;
 pub(crate) mod machine_picker;
 pub(crate) mod open_forms;
 pub(crate) mod open_targets;
-pub(crate) mod orchestrator_playbook;
 pub(crate) mod os_integration;
 pub(crate) mod permissions;
 pub(crate) mod projects;
@@ -138,6 +138,7 @@ pub(crate) fn settings_tab_holds_unsaved_input(view: &AnyView, cx: &App) -> bool
         || holds::<actions::ActionsTab>(view, cx)
         || holds::<agents::AgentsTab>(view, cx)
         || holds::<cloud_boxes::CloudBoxesTab>(view, cx)
+        || holds::<coordinators::CoordinatorsTab>(view, cx)
         || holds::<extensions::ExtensionsTab>(view, cx)
         || holds::<hotkeys::HotkeysTab>(view, cx)
         || holds::<integrations::IntegrationsTab>(view, cx)

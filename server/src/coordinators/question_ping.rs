@@ -566,6 +566,10 @@ pub(crate) fn hook_subagent_refusal(
     if !is_coordinator(db, project_id, session_id) {
         return None;
     }
+    let repository = DomainRepository::new(db, state.metadata.server_id.as_str());
+    if !super::customize::coordinator_blocks_subagents(&state.paths, &repository, project_id) {
+        return None;
+    }
     log(
         state,
         "coordinator.subagentToolRefused",

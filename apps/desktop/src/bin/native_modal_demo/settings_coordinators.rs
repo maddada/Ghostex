@@ -4,12 +4,13 @@
 use serde_json::Value;
 
 const COORDINATORS_ENV: &str = "GHOSTEX_NATIVE_MODAL_DEMO_COORDINATORS_ENV";
-const PATHS: [&str; 6] = [
+const PATHS: [&str; 7] = [
     "/api/readCoordinatorSettings",
     "/api/setCoordinatorSettings",
     "/api/coordinatorWorkMenu",
     "/api/tellCoordinatorReread",
     "/api/readCoordinatorPlaybook",
+    "/api/setCoordinatorPlaybook",
     "/api/readCoordinatorGuide",
 ];
 

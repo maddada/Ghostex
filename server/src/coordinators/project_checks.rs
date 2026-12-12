@@ -93,6 +93,9 @@ fn owner_project_id(repository: &DomainRepository<'_>, project_id: &str) -> Stri
 }
 
 /// The switches in effect for a coordinator (or thread) in `project_id`.
+/// Combines the new two-mode customization (`coordinatorCustomization`, Q1108-Q1111) with legacy
+/// `coordinatorChecksByProject` settings so both new modal edits (global or per-project) and
+/// existing per-project settings stay honored.
 pub fn project_checks(
     paths: &GxserverPaths,
     repository: &DomainRepository<'_>,
@@ -102,20 +105,44 @@ pub fn project_checks(
     if cfg!(test) {
         return ProjectChecks::default();
     }
-    let Some(settings) = crate::shared_settings_file::read_shared_settings(paths) else {
-        return ProjectChecks::default();
-    };
-    let Some(by_project) = settings
-        .get(COORDINATOR_CHECKS_SETTING_KEY)
-        .and_then(Value::as_object)
-        .filter(|map| !map.is_empty())
-    else {
-        return ProjectChecks::default();
-    };
-    let own = by_project.get(project_id);
-    if own.is_some() {
-        return ProjectChecks::from_entry(own);
+    let custom = super::customize::resolve_customization(
+        repository.connection(),
+        repository,
+        paths,
+        Some(project_id),
+    );
+    let legacy = crate::shared_settings_file::read_shared_settings(paths)
+        .and_then(|settings| {
+            settings
+                .get(COORDINATOR_CHECKS_SETTING_KEY)
+                .and_then(Value::as_object)
+                .cloned()
+        })
+        .and_then(|by_project| {
+            by_project.get(project_id).cloned().or_else(|| {
+                let owner = owner_project_id(repository, project_id);
+                by_project.get(&owner).cloned()
+            })
+        })
+        .map(|entry| ProjectChecks::from_entry(Some(&entry)));
+
+    let is_custom_mode = custom.mode == super::customize::CoordinatorMode::Custom;
+    ProjectChecks {
+        reply_length_check: if custom.has_explicit_reply_length || is_custom_mode {
+            custom.reply_length_check
+        } else {
+            legacy.map_or(custom.reply_length_check, |l| l.reply_length_check)
+        },
+        max_lines: custom
+            .reply_max_lines
+            .or_else(|| legacy.and_then(|l| l.max_lines)),
+        max_chars: custom
+            .reply_max_chars
+            .or_else(|| legacy.and_then(|l| l.max_chars)),
+        reminders: if custom.has_explicit_reminders || is_custom_mode {
+            custom.reminders
+        } else {
+            legacy.map_or(custom.reminders, |l| l.reminders)
+        },
     }
-    let owner = owner_project_id(repository, project_id);
-    ProjectChecks::from_entry(by_project.get(&owner))
 }

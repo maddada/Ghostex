@@ -96,6 +96,39 @@ pub(crate) fn settings_select<V: SettingsPage>(
 /// A select's change handler, shared by the trigger's keys and every popup row.
 type SelectChange<V> = Rc<dyn Fn(&mut V, String, &mut Window, &mut Context<V>)>;
 
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn settings_select_in_dialog<V: SettingsPage>(
+    page: &mut V,
+    p: &SettingsPalette,
+    id: impl Into<SharedString>,
+    options: &[SettingOption],
+    value: &str,
+    width: Option<f32>,
+    disabled: bool,
+    disabled_reason: Option<SharedString>,
+    on_change: impl Fn(&mut V, String, &mut Window, &mut Context<V>) + Clone + 'static,
+    window: &mut Window,
+    cx: &mut Context<V>,
+) -> AnyElement {
+    settings_select_shared(
+        page,
+        p,
+        id.into(),
+        options,
+        None,
+        &[],
+        None,
+        value,
+        width,
+        disabled,
+        disabled_reason,
+        3,
+        Rc::new(on_change),
+        window,
+        cx,
+    )
+}
+
 /// [`settings_select`] where each option may carry a muted description line beneath its label.
 /// Used for Settings > Agents > Permission mode so each approval mode explains what it does.
 #[allow(clippy::too_many_arguments)]
@@ -126,6 +159,7 @@ pub(crate) fn settings_select_described<V: SettingsPage>(
         width,
         disabled,
         disabled_reason,
+        1,
         Rc::new(on_change),
         window,
         cx,
@@ -163,6 +197,7 @@ pub(crate) fn settings_select_with_unavailable<V: SettingsPage>(
         width,
         disabled,
         disabled_reason,
+        1,
         Rc::new(on_change),
         window,
         cx,
@@ -196,6 +231,7 @@ pub(crate) fn settings_select_with_footer<V: SettingsPage>(
         width,
         false,
         None,
+        1,
         Rc::new(on_change),
         window,
         cx,
@@ -215,6 +251,7 @@ fn settings_select_shared<V: SettingsPage>(
     width: Option<f32>,
     disabled: bool,
     disabled_reason: Option<SharedString>,
+    popup_priority: usize,
     on_change: SelectChange<V>,
     window: &mut Window,
     cx: &mut Context<V>,
@@ -505,7 +542,7 @@ fn settings_select_shared<V: SettingsPage>(
                     .snap_to_window_with_margin(px(8.0))
                     .child(popup),
             )
-            .with_priority(1),
+            .with_priority(popup_priority),
         )
         .into_any_element()
 }

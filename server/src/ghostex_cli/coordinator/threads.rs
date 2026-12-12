@@ -178,11 +178,18 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
     let (coordinator_row, flags) = target_coordinator(parsed)?;
     let view = read_view(&coordinator_row, &flags)?;
     let coordinator = &view["coordinator"];
-    let brief = thread_brief(
+    let custom_obj = &coordinator["customization"];
+    let brief = crate::coordinators::thread_brief_with_custom(
         &BriefContext {
             goal: agents::text(coordinator, "goal"),
             instructions: agents::text(coordinator, "instructions"),
             worktree: parsed.flags.truthy("worktree"),
+        },
+        &crate::coordinators::WorkerBriefCustom {
+            custom_mode: custom_obj["mode"].as_str() == Some("custom"),
+            worker_rules: agents::text(custom_obj, "workerRules"),
+            work_items: custom_obj["workItems"].as_bool().unwrap_or(true),
+            inbox_and_pages: custom_obj["inboxAndPages"].as_bool().unwrap_or(true),
         },
         &task,
     );
