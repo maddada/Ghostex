@@ -3272,6 +3272,9 @@ to override them for one run. Say “from now on only GitHub” to replace the s
 Triage leaves one connection Ping per missing source and continues with what it can reach.
 Each Triage card starts with who posted it: their picture, name, how they relate to the project,
 how many issues they opened before, when it was opened, and the Ghostex version and OS they report.
+Under it comes one plain sentence on what they hit; a Details fold holds their pictures and
+files, fixes or duplicates that may already cover it, the version gap, interest, and who owes
+the next reply.
 Old Triage messages pills open as Triage. Edited Triage messages instructions appear at
 the end of the Triage prompt, after your Triage requests edit or Ghostex's Triage prompt.
 You can edit the combined prompt or reset it from Settings > Boosts.
