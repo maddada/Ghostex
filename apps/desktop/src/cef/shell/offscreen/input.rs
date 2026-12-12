@@ -101,6 +101,80 @@ pub fn offscreen_edit_command(keystroke: &gpui::Keystroke) -> Option<OffscreenEd
     })
 }
 
+/// A macOS text-field chord with Command held, and the editing command macOS runs for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OffscreenMacTextCommand {
+    /// Blink's editing command (macOS's selector without the colon).
+    pub command: &'static str,
+    /// The DOM `key` and `code` the page reads from the key down.
+    pub key: &'static str,
+}
+
+/// macOS: the Command chords a text field runs as editing commands (Cmd+Left/Right to the line's
+/// start or end, Cmd+Up/Down to the text's start or end, with Shift to select, and Cmd+Backspace /
+/// Cmd+Delete to delete to the line's start or end).
+///
+/// CDXC:Hotkeys 2026-12-12 WHY: the user: "in the live page when i do cmd + right / left arrow ...
+/// then it's not moving correctly in the input box". On macOS Blink has no key bindings for these:
+/// a windowed page gets them as editing commands AppKit's key bindings send with the key (Option
+/// chords are in Blink's own table and already worked). A windowless page sends keys through
+/// `send_key_event`, which carries no commands, so the caret stayed put. These keys go through
+/// DevTools' `Input.dispatchKeyEvent` instead, which carries them, so the page still sees the key
+/// down and can cancel it, as on a windowed page. Ghostex has no shortcut on these chords.
+pub fn offscreen_mac_text_command(keystroke: &gpui::Keystroke) -> Option<OffscreenMacTextCommand> {
+    let modifiers = &keystroke.modifiers;
+    if !cfg!(target_os = "macos") || !modifiers.platform || modifiers.control || modifiers.alt {
+        return None;
+    }
+    let (command, select_command, key) = match keystroke.key.as_str() {
+        "left" => (
+            "MoveToBeginningOfLine",
+            "MoveToBeginningOfLineAndModifySelection",
+            "ArrowLeft",
+        ),
+        "right" => (
+            "MoveToEndOfLine",
+            "MoveToEndOfLineAndModifySelection",
+            "ArrowRight",
+        ),
+        "up" => (
+            "MoveToBeginningOfDocument",
+            "MoveToBeginningOfDocumentAndModifySelection",
+            "ArrowUp",
+        ),
+        "down" => (
+            "MoveToEndOfDocument",
+            "MoveToEndOfDocumentAndModifySelection",
+            "ArrowDown",
+        ),
+        "backspace" if !modifiers.shift => ("DeleteToBeginningOfLine", "", "Backspace"),
+        "delete" if !modifiers.shift => ("DeleteToEndOfLine", "", "Delete"),
+        _ => return None,
+    };
+    Some(OffscreenMacTextCommand {
+        command: if modifiers.shift {
+            select_command
+        } else {
+            command
+        },
+        key,
+    })
+}
+
+/// DevTools' `Input.dispatchKeyEvent` modifier bits for CEF's.
+fn devtools_modifiers(flags: u32) -> i32 {
+    [
+        (EVENTFLAG_ALT_DOWN, 1),
+        (EVENTFLAG_CONTROL_DOWN, 2),
+        (EVENTFLAG_COMMAND_DOWN, 4),
+        (EVENTFLAG_SHIFT_DOWN, 8),
+    ]
+    .into_iter()
+    .filter(|(flag, _)| flags & flag != 0)
+    .map(|(_, bit)| bit)
+    .sum()
+}
+
 /// The input every windowless page takes. Only `page_browser` is per page.
 pub trait OffscreenPageInput {
     /// The page's browser, while it lives.
@@ -180,6 +254,38 @@ pub trait OffscreenPageInput {
             }
             host.send_key_event(Some(&event.cef()));
         }
+    }
+
+    /// A key down that carries a macOS editing command (`offscreen_mac_text_command`).
+    fn key_down_with_command(&self, event: &OffscreenKey, text: OffscreenMacTextCommand) {
+        let Some(host) = self.page_host() else {
+            return;
+        };
+        super::super::note_real_user_press(super::super::host_view_key(&host));
+        let (Some(mut params), Some(mut commands)) =
+            (cef::dictionary_value_create(), cef::list_value_create())
+        else {
+            return;
+        };
+        commands.set_string(0, Some(&CefString::from(text.command)));
+        let set_string = |name: &str, value: &str| {
+            params.set_string(Some(&CefString::from(name)), Some(&CefString::from(value)));
+        };
+        set_string("type", "rawKeyDown");
+        set_string("key", text.key);
+        set_string("code", text.key);
+        let set_int = |name: &str, value: i32| {
+            params.set_int(Some(&CefString::from(name)), value);
+        };
+        set_int("modifiers", devtools_modifiers(event.modifiers));
+        set_int("windowsVirtualKeyCode", event.windows_key_code);
+        set_int("nativeVirtualKeyCode", event.native_key_code);
+        params.set_list(Some(&CefString::from("commands")), Some(&mut commands));
+        host.execute_dev_tools_method(
+            next_page_appearance_devtools_message_id(),
+            Some(&CefString::from("Input.dispatchKeyEvent")),
+            Some(&mut params),
+        );
     }
 
     /// Runs a macOS edit command on the page's focused frame.
@@ -349,5 +455,29 @@ pub trait OffscreenPageInput {
         host.drag_target_drop(Some(&event));
         host.drag_source_ended_at(x, y, drag.operation);
         host.drag_source_system_drag_ended();
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+
+    fn command(key: &'static str) -> Option<&'static str> {
+        let keystroke = gpui::Keystroke::parse(key).expect("valid keystroke");
+        offscreen_mac_text_command(&keystroke).map(|text| text.command)
+    }
+
+    #[test]
+    fn command_chords_carry_macos_editing_commands() {
+        assert_eq!(command("cmd-left"), Some("MoveToBeginningOfLine"));
+        assert_eq!(
+            command("cmd-shift-right"),
+            Some("MoveToEndOfLineAndModifySelection")
+        );
+        assert_eq!(command("cmd-backspace"), Some("DeleteToBeginningOfLine"));
+        // Option chords are in Blink's own table, and Cmd+A is an edit command on the frame.
+        assert_eq!(command("alt-left"), None);
+        assert_eq!(command("cmd-a"), None);
+        assert_eq!(command("left"), None);
     }
 }
