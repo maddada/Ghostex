@@ -1,8 +1,5 @@
-//! `AccountEditor` (accounts/manager.tsx (deleted 2026-10-01)): the selected account in the
-//! manager's right pane. Its header (session badge, name, email, sessions, the Auto-switch or Needs
-//! sign-in tag), Reconnect and its sign-in flow, the usage bars, then General-page rows: Name,
-//! Auto-switch, Show usage in the sidebar, and under Advanced the session badge and the account
-//! number swap; Sign in again and Remove (with its confirmation) close the pane.
+//! Account detail. The header opens the name and session badge fields immediately below it.
+//! Status, usage, preferences and management follow the account identity.
 //!
 //! CDXC:AgentProviders 2026-10-01 DECISION:
 //! User: drop the Save changes button and apply edits right away. The name and indicator save when
@@ -218,7 +215,33 @@ impl AccountsTab {
             .connected
             .as_ref()
             .is_some_and(|(shown, _)| *shown == id);
+        let name_id = SharedString::from(format!("account-editor-{id}-name"));
+        let name_input = FieldStates::text_state(
+            self,
+            &name_id,
+            &draft.name,
+            None,
+            {
+                let id = id.clone();
+                move |page: &mut Self, text, _window, cx| {
+                    let text: String = text.chars().take(80).collect();
+                    page.update_editor(&id, cx, |draft| draft.name = text)
+                }
+            },
+            window,
+            cx,
+        );
+        self.commit_on_blur(&name_id, &name_input, &id, window, cx);
+        super::widgets::sync_masked(
+            &mut self.masked_inputs,
+            &name_id,
+            &name_input,
+            hide && draft.name.contains('@'),
+            window,
+            cx,
+        );
         let edit_id = id.clone();
+        let focus_name = name_input.clone();
         let more = settings_sized_button(
             p,
             "account-profile-edit",
@@ -227,15 +250,24 @@ impl AccountsTab {
             } else {
                 "Edit name & badge"
             },
-            Some("modals/settings/pencil.svg"),
+            Some(if draft.editing {
+                "modals/settings/check.svg"
+            } else {
+                "modals/settings/pencil.svg"
+            }),
             None,
             SizedButtonVariant::Outline,
             SizedButtonSize::Sm,
             busy,
             None,
-            move |page: &mut Self, _, cx| {
+            move |page: &mut Self, window, cx| {
                 if draft.editing {
                     page.commit_editor(&edit_id, cx);
+                } else {
+                    focus_name.update(cx, |input, cx| {
+                        input.focus(window, cx);
+                        input.select_all(window, cx);
+                    });
                 }
                 page.update_editor(&edit_id, cx, |d| d.editing = !d.editing);
             },
@@ -243,6 +275,28 @@ impl AccountsTab {
         );
         let mut blocks: Vec<AnyElement> =
             vec![self.render_detail_header(p, account, &draft, connected, hide, more)];
+        if draft.editing {
+            let name = setting_row(
+                p,
+                SharedString::from(format!("account-editor-{id}-name-row")),
+                RowSpec::new("Name").description("Saves when you press Enter or click away."),
+                None,
+                settings_text_input(
+                    p,
+                    &name_input,
+                    Some(DETAIL_CONTROL_WIDTH),
+                    false,
+                    window,
+                    cx,
+                ),
+                cx,
+            );
+            let badge = self.render_badge_row(p, account, &draft, window, cx);
+            blocks.extend(
+                settings_section(p, "", None, None, vec![name, badge])
+                    .map(IntoElement::into_any_element),
+            );
+        }
         if account.user_disabled() {
             blocks.push(
                 div()
@@ -696,7 +750,7 @@ impl AccountsTab {
         )
     }
 
-    /// Enabled, Name, Auto-switch, Show usage in the sidebar, and Advanced.
+    /// Preferences and account management.
     #[allow(clippy::too_many_arguments)]
     fn render_detail_rows(
         &mut self,
@@ -713,56 +767,6 @@ impl AccountsTab {
         let mut rows: Vec<AnyElement> = Vec::new();
         let enabled = !account.user_disabled();
         let mut groups = Vec::new();
-        if draft.editing {
-            let name_id = SharedString::from(format!("account-editor-{id}-name"));
-            let name_input = FieldStates::text_state(
-                self,
-                &name_id,
-                &draft.name,
-                None,
-                {
-                    let id = id.clone();
-                    move |page: &mut Self, text, _window, cx| {
-                        let text: String = text.chars().take(80).collect();
-                        page.update_editor(&id, cx, |draft| draft.name = text)
-                    }
-                },
-                window,
-                cx,
-            );
-            self.commit_on_blur(&name_id, &name_input, &id, window, cx);
-            super::widgets::sync_masked(
-                &mut self.masked_inputs,
-                &name_id,
-                &name_input,
-                hide && draft.name.contains('@'),
-                window,
-                cx,
-            );
-            rows.push(setting_row(
-                p,
-                SharedString::from(format!("account-editor-{id}-name-row")),
-                RowSpec::new("Name").description("Saves when you press Enter or click away."),
-                None,
-                settings_text_input(
-                    p,
-                    &name_input,
-                    Some(DETAIL_CONTROL_WIDTH),
-                    false,
-                    window,
-                    cx,
-                ),
-                cx,
-            ));
-            rows.push(self.render_badge_row(p, account, draft, window, cx));
-            groups.extend(settings_section(
-                p,
-                "Name & badge",
-                None,
-                None,
-                std::mem::take(&mut rows),
-            ));
-        }
         rows.push(self.render_use_row(p, account, draft, busy, window, cx));
         // Show usage in the sidebar means nothing while the account is paused.
         if enabled {
