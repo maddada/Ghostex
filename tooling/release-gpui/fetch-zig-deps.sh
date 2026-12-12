@@ -25,7 +25,18 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 source "$SCRIPT_DIR/retry.sh"
 
 export ZIG_GLOBAL_CACHE_DIR="${ZIG_GLOBAL_CACHE_DIR:-$REPO_ROOT/build/zig-global-cache}"
-mkdir -p "$ZIG_GLOBAL_CACHE_DIR"
+# CDXC:Release 2026-12-12 WHY: a Codeberg outage blocked 12.12.0. Zig 0.17
+# checks p/<manifest hash>.tar.gz before the network and verifies the unpacked
+# package against build.zig.zon. Seed even for "ghostty" because macOS builds
+# zmx later in the same job without a separate zmx prefetch.
+# Mirror zmx's translate_c and its aro, plus the older aro used by its Ghostty.
+# To refresh, after fetching the new pins, run for each hash in zmx/zig-pkg:
+# tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -cf - "$hash" | gzip -n9 > "$hash.tar.gz"
+# Replace the archives and regenerate SHA256SUMS with sha256sum *.tar.gz.
+mirror="$REPO_ROOT/.dependencies/zmx-zig"
+mkdir -p "$ZIG_GLOBAL_CACHE_DIR/p"
+(cd "$mirror" && shasum -a 256 -c SHA256SUMS)
+cp "$mirror"/*.tar.gz "$ZIG_GLOBAL_CACHE_DIR/p/"
 
 ROOTS=("$@")
 if [[ ${#ROOTS[@]} -eq 0 ]]; then
