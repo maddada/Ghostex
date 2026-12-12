@@ -128,20 +128,17 @@ pub(in crate::acp) fn run(spec: &AcpAgentSpec, parsed: HostArgs) -> i32 {
         let ep_sig = endpoint.clone();
         let target_sig = record_target.clone();
         thread::spawn(move || {
-            while !down_sig.load(Ordering::Acquire) {
-                if crate::acp::host::termination_requested() {
-                    down_sig.store(true, Ordering::Release);
-                    let pid = pid_sig.swap(0, Ordering::AcqRel);
-                    crate::acp::child_lifetime::terminate_child_on_host_signal(
-                        pid,
-                        target_sig.as_ref(),
-                    );
-                    if let Some(ep) = ep_sig.as_ref() {
-                        ep.close_channel();
-                    }
-                    std::process::exit(143);
+            if crate::acp::host::wait_for_termination(&down_sig) {
+                down_sig.store(true, Ordering::Release);
+                let pid = pid_sig.swap(0, Ordering::AcqRel);
+                crate::acp::child_lifetime::terminate_child_on_host_signal(
+                    pid,
+                    target_sig.as_ref(),
+                );
+                if let Some(ep) = ep_sig.as_ref() {
+                    ep.close_channel();
                 }
-                thread::sleep(Duration::from_millis(50));
+                std::process::exit(143);
             }
         });
     }
