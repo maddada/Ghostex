@@ -803,7 +803,7 @@ pub(super) fn open_theme_editor(demo: &super::DemoEnv, cx: &mut App) {
                                 .gap(px(10.0))
                                 .child(
                                     div()
-                                        .text_size(px(12.5))
+                                        .text_size(px(13.0))
                                         .text_color(fg)
                                         .child("Ghostex"),
                                 )
@@ -823,7 +823,7 @@ pub(super) fn open_theme_editor(demo: &super::DemoEnv, cx: &mut App) {
                                     div()
                                         .px(px(10.0))
                                         .py(px(6.0))
-                                        .text_size(px(13.0))
+                                        .text_size(px(12.5))
                                         .text_color(muted)
                                         .child("Subtle dark tints"),
                                 ),

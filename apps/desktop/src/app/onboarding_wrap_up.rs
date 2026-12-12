@@ -1,17 +1,20 @@
-//! What follows onboarding once it closes: the "How Ghostex works" Live page (gxserver
-//! `/api/openGhostexWayPage`), from a draw with Ghostex in front and nothing else open
+//! What follows onboarding once it closes: the "How Ghostex works" window
+//! (window/ghostex_way_modal/), from a draw with Ghostex in front and nothing else open
 //! (render/root.rs, and `release_popups_held_for_return` when the user comes back). Also remembers
 //! that onboarding was hidden while Settings is open.
 //!
 //! CDXC:Onboarding 2026-12-10 DECISION:
-//! User (onboarding v2 brief, 2026-12-09): "After onboarding closes, open a short Live page that explains the Ghostex way of working: sessions and chat, coordinators and threads, the Inbox, Live pages." The "Change how Ghostex looks?" question that came before it is gone: the look is picked on onboarding's own Customize how Ghostex looks screen since the 2026-12-10 reference flow (window/onboarding/look_step.rs).
+//! User (onboarding v2 brief, 2026-12-09): "After onboarding closes, open a short Live page that explains the Ghostex way of working: sessions and chat, coordinators and threads, the Inbox, Live pages." Since 2026-12-12 it is a GPUI window, not a Live page (CDXC:Onboarding 2026-12-12 in window/ghostex_way_modal/window.rs). The "Change how Ghostex looks?" question that came before it is gone: the look is picked on onboarding's own Customize how Ghostex looks screen since the 2026-12-10 reference flow (window/onboarding/look_step.rs).
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
 
-use gpui::Context;
-use serde_json::{Value, json};
+use gpui::{AppContext as _, Context};
 
 use crate::GhostexGpuiApp;
+use crate::app::model::GpuiAppModalKind;
+use crate::app::window::{
+    GHOSTEX_WAY_MODAL_HEIGHT, GHOSTEX_WAY_MODAL_WIDTH, GhostexWayCommand, GhostexWayHost,
+    GpuiGhostexWayModalWindow,
+};
 
 static WAY_PAGE_PENDING: AtomicBool = AtomicBool::new(false);
 /// Onboarding's window is hidden, not closed, while Settings is open from it
@@ -115,38 +118,45 @@ impl GhostexGpuiApp {
             return;
         }
         WAY_PAGE_PENDING.store(false, Ordering::Relaxed);
-        self.open_ghostex_way_page(cx);
+        self.open_ghostex_way_modal(cx);
     }
 
-    fn open_ghostex_way_page(&mut self, cx: &mut Context<Self>) {
-        let request = cx.background_executor().spawn(async move {
-            crate::app::helpers::gpui_gxserver_rpc_result(
-                "/api/openGhostexWayPage",
-                &json!({}),
-                Duration::from_secs(10),
-            )
-        });
-        cx.spawn(async move |this, cx| {
-            // An older gxserver has no page: nothing opens.
-            let Ok(value) = request.await else {
-                return;
-            };
-            let url = value.get("url").and_then(Value::as_str).unwrap_or_default();
-            if url.is_empty() {
-                return;
-            }
-            let title = value
-                .get("title")
-                .and_then(Value::as_str)
-                .unwrap_or("How Ghostex works");
-            let message = json!({
-                "type": "open",
-                "modal": "visualPage",
-                "url": url,
-                "title": title,
+    /// Opens "How Ghostex works" (window/ghostex_way_modal/), also `ghostex debug show-modal
+    /// ghostex-way`. A window of the app's own, sized to fit the screen; it writes nothing.
+    pub(crate) fn open_ghostex_way_modal(&mut self, cx: &mut Context<Self>) {
+        let palette = self.gpui_native_dialog_palette();
+        let host: GhostexWayHost =
+            self.native_app_modal_host(cx, |app, command, cx| match command {
+                GhostexWayCommand::Close => {
+                    app.release_native_app_modal_window(GpuiAppModalKind::GhostexWay, cx);
+                    cx.notify();
+                }
             });
-            let _ = this.update(cx, |app, cx| app.open_gpui_visual_page_modal(&message, cx));
-        })
-        .detach();
+        let (width, height) = self.gpui_native_modal_size_on_screen(
+            gpui::size(
+                gpui::px(GHOSTEX_WAY_MODAL_WIDTH),
+                gpui::px(GHOSTEX_WAY_MODAL_HEIGHT),
+            ),
+            cx,
+        );
+        // Its entrance and typing follow Reduce Motion and Panel animations, as popups do.
+        let motion =
+            !cx.reduce_motion() && !crate::app::panel_motion::panel_motion_duration().is_zero();
+        let app = cx.weak_entity();
+        cx.defer(move |cx| {
+            let _ = app.update(cx, |app, cx| {
+                app.open_native_app_modal(
+                    GpuiAppModalKind::GhostexWay,
+                    width,
+                    height,
+                    move |window, cx| {
+                        cx.new(|cx| {
+                            GpuiGhostexWayModalWindow::new(palette, host, motion, window, cx)
+                        })
+                    },
+                    cx,
+                );
+            });
+        });
     }
 }

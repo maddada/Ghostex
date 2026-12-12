@@ -47,7 +47,7 @@ pub(crate) fn status_badge(s: &ChangesStyle, status: FileStatus) -> AnyElement {
         .justify_center()
         .bg(hsla(rgba_of(color, 0.14)))
         .text_color(hsla(color))
-        .text_size(px(SMALL_SIZE))
+        .text_size(px(SMALL_SIZE - 1.0))
         .font_weight(FontWeight::BOLD)
         .child(status.letter())
         .into_any_element()

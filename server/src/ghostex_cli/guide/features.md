@@ -10732,8 +10732,8 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   runs, one short screen at a time with a round Back arrow and Continue, and
   any explanation behind the info icon that shows when you point at a card or
   row. Welcome: a two-minute video of Ghostex (it plays in a window inside
-  setup on macOS and Windows, and in your browser on Linux), the anonymous
-  usage data switch (see "Usage analytics" below) and Skip for now. Customize
+  setup on macOS and Windows, and in your browser on Linux) and Skip for
+  now. Customize
   how Ghostex looks: Auto, Light or Dark, a solid or glass window, and a row
   of the built-in themes of Settings >
   Themes; each pick changes the app at once. Pick your agents: big cards for
@@ -10766,13 +10766,16 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   your phone: Get the app… shows a code for the App Store or, for Android, the
   app from GitHub (it isn't on Google Play yet), with both links; Pair… opens Connect a Phone as soon as setup ends (once an
   agent first replies, when there is no project yet). You're all set: three
-  keys from your own keymap (Quick Access, Recent sessions, New chat), Start
-  chatting and Back. Start chatting closes setup and opens a new chat with
+  keys from your own keymap (Quick Access, Recent sessions, New chat), the
+  anonymous usage data switch (see "Usage analytics" below), Start chatting
+  and Back. Start chatting closes setup and opens a new chat with
   your default agent (in Main Hub on a new computer), ready to type in; with
   no project yet the button is Add a project and Add Project opens. Then
-  Ghostex opens the How Ghostex works page: six real ways to use Ghostex,
-  each a line you can type (like "live page" for a report about everything,
-  or "show me options") with a picture of what comes back. Closing the window
+  Ghostex opens How Ghostex works: your first chat step by step, then five
+  real ways to use Ghostex, each a line you can type (like "live page" for a
+  report about everything, or "show me options") with a picture of what comes
+  back. Escape or the X that shows when you point near its top closes it, and
+  `ghostex debug show-modal ghostex-way` opens it again. Closing the window
   instead (with no project yet) leaves setup unfinished and opens Add Project;
   it comes back on the next launch only if there is still no project. Reopen
   the setup any time from Quick Access > Commands > Setup.
@@ -11004,7 +11007,10 @@ is on, the Chromium runtime, and anything whose update failed. Click it for a
 short list with **Update all** and **Open Updates…**; other updates (tools,
 extensions, remote machines) are counted only on the page. The count includes
 every connected computer's updates; an item from another computer names it
-("Claude Code · Linux box"). Click an item in the
+("Claude Code · Linux box"). When a new Ghostex release is waiting on this
+computer, the button becomes a highlighted **Update Ghostex** pill in your
+theme's accent colour, with the count of other updates beside it ("+2"), so a
+Ghostex release stands out from routine agent updates. Click an item in the
 list to update it (or Retry a failed one); the list stays open and the item
 shows a spinner while it updates, and the ↑ button shows a spinner while any
 update runs. When an update fails the button turns red and stays red until you
@@ -11536,8 +11542,8 @@ Ghostex has three telemetry states:
 1. **Full anonymous analytics (default ON):** Shares anonymous usage counts,
    OS/version, and closed-enum feature usage, plus `install.weekly_count`
    (`analytics_enabled: true`).
-2. **Settings switch OFF (`analyticsEnabled: false`, on onboarding's Welcome screen
-   or in Settings > About):** Stops all usage and feature tracking immediately, drops
+2. **Settings switch OFF (`analyticsEnabled: false`, on onboarding's You're all set
+   screen or in Settings > About):** Stops all usage and feature tracking immediately, drops
    queued product events, and wipes `analytics.state.v1` detail fields (retaining
    only `lastWeeklyCountAt`). Ghostex discards the full analytics ID and creates
    a fresh random UUIDv4 for the weekly count. The ID stays stable while the
@@ -11571,7 +11577,9 @@ for the full table):
   messages, paths, or stack traces).
 - Session modes: whether Antigravity, Claude Code, and Codex are set to Native
   or Terminal mode (`session_mode.state`), switches between them
-  (`session_mode.switched`), and a daily active rollup
+  (`session_mode.switched`, with whether the chat was starting, failed to
+  start, ready, or working when it was switched to Terminal), and a daily
+  active rollup
   (`session_mode.daily_rollup`).
 - Boosts: when a message goes out with Boosts, which of Ghostex's built-in
   Boosts it had and a bucketed count of your own; never your own Boosts' names
@@ -11595,7 +11603,9 @@ for the full table):
   computers, your own Boosts, extensions), which catalog agents you use, and
   notable allowlisted settings such as Appearance, the colour presets,
   Transparency and its strengths, the sidebar kind and its main options, Boosts
-  on or off, and Lean Codex workers. Numbers such as tints, zoom, and sidebar
+  on or off, Lean Codex workers, and whether a newer Ghostex is waiting (and
+  whether it is a new major version) and Keep this machine up to date is on.
+  Numbers such as tints, zoom, and sidebar
   width are sent as ranges, and a background picture or video only as "set or
   not".
 - Accounts: bucketed counts of Claude, Codex, Cursor, and Copilot
@@ -11614,7 +11624,7 @@ To turn usage tracking off or stop all events completely:
 - **Settings switch (stops usage tracking; keeps 1 anonymous weekly count):**
   Turn off **Share 100% Fully Anonymous Usage Analytics to Support Ghostex
   Development** in **Settings > About**, or Share anonymous usage data on
-  onboarding's Welcome screen (sets
+  onboarding's You're all set screen (sets
   `"analyticsEnabled": false` in `native-sidebar-settings.json`).
 - **Complete opt-out (0 events ever, stops even the weekly count):** Start
   Ghostex or `gxserver` with `DO_NOT_TRACK=1`, `GHOSTEX_TELEMETRY_DISABLED=1`,

@@ -1,9 +1,13 @@
-//! You're all set: the Ghostex icon with a check, three keys from the user's keymap, Start
-//! chatting (or Add a project) and a Back link. Also the switch row the Welcome screen's usage
-//! switch is drawn with.
+//! You're all set: the Ghostex icon with a check, three keys from the user's keymap, the anonymous
+//! usage switch, Start chatting (or Add a project) and a Back link. Also the switch row it is drawn
+//! with.
+//!
+//! CDXC:Onboarding 2026-12-12 DECISION:
+//! User, pointing at Share anonymous usage data on the Welcome screen: "please move this toggle to the last page of the onboarding". The switch sits under the keys on You're all set, with the same setting (`analyticsEnabled`) and default. Supersedes the 2026-12-10 move to Welcome below.
+//! Then, on the switch: "add lines speaking about how anonymous data really helps the developer make ghostex better and the data is fully anonymous and doesn't include any prompts or anything sensitive at all". So its explanation shows as visible lines under the switch, not behind an info icon: the one exception to the 2026-12-09 less-text rule (ui.rs `info_icon`).
 //!
 //! CDXC:Onboarding 2026-12-10 DECISION:
-//! User, on the reference flow page (step 11, keep): You're all set follows the reference: "A few keys worth knowing, from your keymap" with Quick Access, Recent sessions and New chat read from the user's own hotkeys, one main button and a Back link. The usage switch moved to Welcome, the phone switch to Ghostex on your phone, and More settings stays in the sidebar's menu. Supersedes the 2026-12-09 More settings button on this screen.
+//! User, on the reference flow page (step 11, keep): You're all set follows the reference: "A few keys worth knowing, from your keymap" with Quick Access, Recent sessions and New chat read from the user's own hotkeys, one main button and a Back link. The usage switch moved to Welcome (back here on 2026-12-12, above), the phone switch to Ghostex on your phone, and More settings stays in the sidebar's menu. Supersedes the 2026-12-09 More settings button on this screen.
 //!
 //! CDXC:Onboarding 2026-12-06 DECISION:
 //! User (approved `finish_in_live_chat`): finishing setup never ends on an empty app. With a
@@ -44,7 +48,7 @@ impl GpuiOnboardingWindow {
         &self,
         id: &'static str,
         label: &'static str,
-        info: &'static str,
+        info: Option<&'static str>,
         on: bool,
         divider: bool,
         toggle: impl Fn(&mut Self, &mut Context<Self>) + 'static,
@@ -71,7 +75,7 @@ impl GpuiOnboardingWindow {
                     .font_weight(FontWeight::MEDIUM)
                     .child(tr_text(label)),
             )
-            .child(ui::info_icon(&p, format!("{id}-info"), group, info))
+            .children(info.map(|info| ui::info_icon(&p, format!("{id}-info"), group, info)))
             .child(div().flex_1())
             .child(modal_switch(&p, on, false))
             .switch_row_press(
@@ -134,6 +138,40 @@ impl GpuiOnboardingWindow {
                     .mt(px(26.0))
                     .w(px(460.0))
                     .child(modal_panel(&p).children(rows)),
+            )
+            .child(
+                div()
+                    .mt(px(14.0))
+                    .w(px(460.0))
+                    .child(
+                        modal_panel(&p)
+                            .child(self.switch_row(
+                                "onboarding-analytics",
+                                "Share anonymous usage data",
+                                None,
+                                self.settings.analytics_enabled,
+                                false,
+                                |this, cx| this.toggle_analytics(cx),
+                                cx,
+                            ))
+                            .child(
+                                div()
+                                    .px(px(16.0))
+                                    .pb(px(14.0))
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(6.0))
+                                    .text_size(px(13.0))
+                                    .line_height(px(19.0))
+                                    .text_color(hsla(p.muted))
+                                    .child(tr_text(
+                                        "This really helps the developer make Ghostex better: it shows which features get used and what breaks.",
+                                    ))
+                                    .child(tr_text(
+                                        "It's fully anonymous and never includes your prompts, code, files or anything sensitive.",
+                                    )),
+                            ),
+                    ),
             )
             .children((!self.has_projects).then(|| {
                 ui::subtitle(&p, "Add a project folder to start chatting.")

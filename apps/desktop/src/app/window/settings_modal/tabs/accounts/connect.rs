@@ -1261,7 +1261,7 @@ fn notice_box(p: &SettingsPalette, icon: AnyElement, title: String, detail: Stri
                 .gap(px(2.0))
                 .child(
                     div()
-                        .text_size(px(12.0))
+                        .text_size(px(13.0))
                         .line_height(px(18.0))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(hsla(p.foreground))
@@ -1269,7 +1269,7 @@ fn notice_box(p: &SettingsPalette, icon: AnyElement, title: String, detail: Stri
                 )
                 .child(
                     div()
-                        .text_size(px(13.0))
+                        .text_size(px(12.0))
                         .line_height(px(16.0))
                         .text_color(hsla(p.muted))
                         .child(detail),

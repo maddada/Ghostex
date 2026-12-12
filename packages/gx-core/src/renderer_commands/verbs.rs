@@ -40,7 +40,8 @@ use crate::workspace_groups::{SessionGroupOp, SessionGroupRequest};
 /// was removed on 2026-11-28 (user: "take it out no need anymore").
 /// SEE-ALSO: apps/desktop/src/app/native_mode_intro.rs (`open_native_mode_intro_preview`),
 /// server/src/ghostex_cli/debug.rs.
-pub const DEBUG_SHOW_MODALS: [&str; 2] = ["native-mode-intro", "coordinators-v2-intro"];
+pub const DEBUG_SHOW_MODALS: [&str; 3] =
+    ["native-mode-intro", "coordinators-v2-intro", "ghostex-way"];
 
 /// The tabs `ghostex settings open --tab` may name: every `SettingsTabId` id
 /// (apps/desktop/src/app/window/settings_modal/model.rs) plus the old ids it still opens

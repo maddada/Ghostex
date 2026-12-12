@@ -1100,7 +1100,9 @@ pub(crate) async fn save_settings_patch(
                     } else {
                         "native_to_terminal"
                     };
-                    crate::telemetry::session_mode_switched(family, direction, "settings", client);
+                    crate::telemetry::session_mode_switched(
+                        family, direction, "settings", client, None,
+                    );
                 }
             }
         }

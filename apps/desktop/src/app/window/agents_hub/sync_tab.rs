@@ -532,7 +532,7 @@ impl GpuiAgentsHubModalWindow {
                         hidden.len().to_string(),
                         hsla(hp.foreground),
                         16.0,
-                        10.0,
+                        crate::app::window::native_modal_kit::UI_TEXT_COUNT,
                     )),
             );
             if self.sync.show_hidden {

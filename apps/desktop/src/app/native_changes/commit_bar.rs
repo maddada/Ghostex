@@ -461,7 +461,7 @@ impl ChangesView {
                         )
                         .child(
                             div()
-                                .text_size(px(SMALL_SIZE))
+                                .text_size(px(SMALL_SIZE - 1.0))
                                 .text_color(hsla(s.muted))
                                 .child(detail),
                         ),

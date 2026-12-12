@@ -365,6 +365,7 @@ fn open_corner_close_window(
             modal,
             dismiss,
             palette,
+            fade: ModalCornerCloseFade::default(),
         });
         cx.new(|cx| {
             Root::new(view, window, cx)
@@ -381,6 +382,7 @@ struct ModalCornerCloseButton {
     modal: AnyWindowHandle,
     dismiss: Rc<dyn Fn(&mut Window, &mut App)>,
     palette: ModalPalette,
+    fade: ModalCornerCloseFade,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -411,8 +413,10 @@ impl ModalCornerCloseButton {
 }
 
 impl Render for ModalCornerCloseButton {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let visible = self.reveal.read(cx).visible();
+        self.fade.set(visible, cx.reduce_motion());
+        let opacity = self.fade.opacity(window);
         div()
             .relative()
             .size_full()
@@ -421,11 +425,7 @@ impl Render for ModalCornerCloseButton {
                 modal_corner_close_button(
                     &self.palette,
                     "app-modal-corner-close",
-                    if visible {
-                        ModalCornerCloseReveal::Shown
-                    } else {
-                        ModalCornerCloseReveal::Hidden
-                    },
+                    ModalCornerCloseFade::reveal(opacity),
                     move |this: &mut Self, _window, cx| {
                         cx.stop_propagation();
                         if !this.reveal.read(cx).enabled {
@@ -440,7 +440,8 @@ impl Render for ModalCornerCloseButton {
                     },
                     cx,
                 )
-                .size_full(),
+                .size_full()
+                .opacity(opacity),
             )
     }
 }
