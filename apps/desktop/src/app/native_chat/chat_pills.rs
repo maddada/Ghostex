@@ -160,9 +160,12 @@ const STASHED_PILL: &str = "stashed";
 /// The Side chats pill's id (gx-chat-core extras/side_chats.rs); its menu is side_chats.rs.
 const SIDE_CHATS_PILL: &str = ghostex_gx_chat_core::extras::side_chats::SIDE_CHATS_PILL;
 
+pub(super) const CONTROL_PANEL: &str = "coordinator-panel";
+
 /// The menu-toggle key of a pill (menu_toggle.rs).
 fn trigger_id(id: &str) -> &'static str {
     match id {
+        CONTROL_PANEL => CONTROL_PANEL,
         "threads" => "chat-pill-threads",
         "tasks" => "chat-pill-tasks",
         "background" => "chat-pill-background",
@@ -190,6 +193,7 @@ pub(super) fn pill_icon(id: &str) -> &'static str {
         return super::minimized_pages::PAGE_ICON;
     }
     match id {
+        CONTROL_PANEL => "titlebar/coordinator-crown.svg",
         "threads" => "titlebar/users-group.svg",
         super::coordinator_board::BOARD_MENU => "titlebar/layout-board-split.svg",
         ghostex_gx_chat_core::extras::coordinator_board::BLOCKED_PILL => {
@@ -432,6 +436,10 @@ impl NativeChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if id == CONTROL_PANEL {
+            self.open_control_panel(cx);
+            return;
+        }
         // A hidden page's pill, from the "+N" pill's list, brings the page back.
         if let Some(key) = super::minimized_pages::page_pill_key(id) {
             self.host("showMinimizedPage", json!({ "key": key }), cx);

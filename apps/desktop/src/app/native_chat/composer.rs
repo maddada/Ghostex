@@ -1071,6 +1071,13 @@ impl NativeChatView {
                     .when(!collapsed && !self.collab_guest(), |this| {
                         this.child(self.render_option_pills(&model, &effort, p, cx))
                     })
+                    // The maximized editor has no top strip.
+                    .when(maximized, |row| {
+                        row.children(
+                            self.control_panel_pill()
+                                .map(|pill| self.chat_pill(&pill, true, p, cx)),
+                        )
+                    })
                     .child(self.render_toolbar(p, cx))
                     .children(measurement),
             )

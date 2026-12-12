@@ -391,6 +391,13 @@ impl NativeChatView {
                 }
             }
         }
+        // CDXC:CoordinatorControl 2026-12-12 DECISION: Q30 F puts Control panel
+        // immediately before Boost. It keeps its place when Boost is off, and uses
+        // the strip's normal icon and +N tiers as the box narrows.
+        let control = self.control_panel_pill();
+        if let Some(pill) = &control {
+            panel.push(PanelPill::Snapshot(pill));
+        }
         *self.pills_strip.presets.borrow_mut() = presets;
         let plan = self.pills_strip.plan.borrow().clone();
         let hidden = plan.hidden.min(panel.len());
@@ -603,12 +610,16 @@ impl NativeChatView {
         let s = p.scale;
         let no_project = self.draft_is_no_project(cx);
         let coordinator = self.draft_coordinator_mode;
+        // Reserve room for the coordinator controls and overflow in a split pane.
+        let compact_project =
+            coordinator && f32::from(self.pills_strip.chat_box().size.width) < 420.0 * s;
         let make_pill = |id: &'static str,
                          label: &'static str,
                          icon_off: &'static str,
                          active: bool,
                          tooltip: &'static str| {
-            let icon = if active {
+            let compact = compact_project && id == "chat-draft-no-project";
+            let icon = if active && !compact {
                 "titlebar/check.svg"
             } else {
                 icon_off
@@ -655,7 +666,7 @@ impl NativeChatView {
                         .flex_shrink_0()
                         .text_color(ink),
                 )
-                .child(label)
+                .when(!compact, |pill| pill.child(label))
         };
         vec![
             make_pill(
@@ -701,6 +712,7 @@ impl NativeChatView {
         if self.saved_draft_offered()
             || self.draft_toggle_pills_shown()
             || !self.minimized_pages.is_empty()
+            || self.control_panel_target().is_some()
             || self.boost_pill_shown()
             || self.native_switch_chip_shown()
             || self.coordinator_v2_chip_shown()
