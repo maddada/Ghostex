@@ -15,7 +15,7 @@ use crate::gbots::record::Bot;
 use crate::server::{queue_session_chat_prompt, AppState};
 
 pub(crate) const CHANGED_LINE: &str =
-    "Your memory or instructions changed; run `ghostex gbots brief` before you go on.";
+    "Your memory or instructions changed. If your project CLAUDE.md contains the GBot playbook, reread it with Read. Otherwise run `ghostex gbots brief` before you go on.";
 /// A chat told once is not told again for this long: the queued line already makes it read the
 /// latest brief.
 const QUIET_FOR: Duration = Duration::from_secs(120);

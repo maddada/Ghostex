@@ -7128,10 +7128,8 @@ you turn them back on.
   message that would be the first after the agent starts again or that finds it not running
   (or another program in front of it), waits in a card in the chat box: start the agent again
   if needed (Full Reload, or Sleep and Wake), then press Start once it is ready. Ghostex types it once the agent has been running
-  for a few seconds. Whatever agent it runs on, every
-  chat starts by reading its brief with `ghostex gbots brief` (its name, instructions
-  and memory), and its folder's CLAUDE.md and AGENTS.md hold the same brief for agents
-  that read them. Turning off Computer use takes the screen tools away from Claude
+  for a few seconds. Every GBot starts with a brief containing its name,
+  instructions and memory. Turning off Computer use takes the screen tools away from Claude
   Code and Codex only; on other agents it asks the GBot not to use them.
 - **Adding a GBot**: press + at the top of the GBots space (pick a starter under
   Start from, or Blank), ask Ghostex AI for one, or run
@@ -7158,10 +7156,11 @@ you turn them back on.
   chat, `ghostex gbots desk`).
 - **Its folder**: each GBot has a folder holding its instructions (`SOUL.md`),
   its memory (`MEMORY.md` and `memory/`) and its working files (`files/`);
-  `ghostex gbots show <bot>` says where. A new chat starts with its
-  instructions and memory loaded: its first message tells it to run `ghostex
-  gbots guide` (the GBot playbook) and `ghostex gbots brief`, and `ghostex
-  gbots brief --bot <bot>` shows what it loads. Change its instructions with
+  `ghostex gbots show <bot>` says where. When Claude Code starts in the
+  GBot's own folder, it reads the playbook and brief from `CLAUDE.md` without
+  asking to run shell commands. Other agents can load them with
+  `ghostex gbots guide` and `ghostex gbots brief`. To see the brief, run
+  `ghostex gbots brief --bot <bot>`. Change its instructions with
   `ghostex gbots edit <bot> --soul-file <file>`: editing `SOUL.md` itself
   changes nothing, and `show` points such an edit out.
 - **Its memory**: a GBot keeps dated notes in `MEMORY.md` (`ghostex gbots
