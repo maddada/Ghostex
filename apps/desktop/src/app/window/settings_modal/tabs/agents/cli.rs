@@ -201,6 +201,29 @@ pub(super) struct CliState {
     pub(super) update_note: Option<String>,
     pub(super) methods: Vec<CliMethod>,
     pub(super) job: Option<CliJobInfo>,
+    /// The package manager installed the copy in use and the agent has its own installer:
+    /// "Switch, no more passwords" (server/src/agent_cli/switch_runs.rs).
+    pub(super) no_password_switch: Option<SwitchFields>,
+    /// A switch stopped before the removal: the package manager's copy is still installed.
+    pub(super) system_copy_left: Option<SwitchFields>,
+}
+
+/// `noPasswordSwitch` or `systemCopyLeft` in an agent's state.
+#[derive(Clone, Debug)]
+pub(super) struct SwitchFields {
+    pub(super) name: String,
+    pub(super) manager: String,
+    pub(super) folder: String,
+}
+
+impl SwitchFields {
+    fn parse(value: &Value) -> Self {
+        Self {
+            name: nonempty(value, "name").unwrap_or_else(|| "the agent".to_string()),
+            manager: nonempty(value, "manager").unwrap_or_else(|| "system".to_string()),
+            folder: nonempty(value, "folder").unwrap_or_else(|| "your home folder".to_string()),
+        }
+    }
 }
 
 fn nonempty(value: &Value, key: &str) -> Option<String> {
@@ -230,6 +253,8 @@ impl CliState {
             update_checking: value.get("updateChecking").and_then(Value::as_bool) == Some(true),
             update_held_back: nonempty(value, "updateHeldBack"),
             update_note: nonempty(value, "updateNote"),
+            no_password_switch: value.get("noPasswordSwitch").map(SwitchFields::parse),
+            system_copy_left: value.get("systemCopyLeft").map(SwitchFields::parse),
             methods: value
                 .get("methods")
                 .and_then(Value::as_array)
@@ -1348,6 +1373,11 @@ impl AgentsTab {
         }
         if let Some(message) = action_error.or(error) {
             body = body.child(small(message, p.destructive));
+        }
+        if let Some(state) = state.as_ref().filter(|_| connected && !running) {
+            if let Some(section) = self.render_cli_switch(p, agent_id, state, cx) {
+                body = body.child(section);
+            }
         }
         if let Some(job) = state.as_ref().and_then(|state| state.job.clone()) {
             let failed = job.status == "failed";

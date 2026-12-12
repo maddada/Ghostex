@@ -41,7 +41,9 @@ pub(super) fn agent_item(
     let state = if job_active(job) {
         row.insert(
             "progress".into(),
-            json!(if job["status"] == "queued" {
+            json!(if job["waitingForPassword"] == true {
+                "Waiting for password"
+            } else if job["status"] == "queued" {
                 "Waiting…"
             } else {
                 "Updating…"
@@ -67,6 +69,18 @@ pub(super) fn agent_item(
     // "Update automatically" pass never opens one.
     row.insert("canUpdate".into(), json!(false));
     row.insert("canAuto".into(), json!(false));
+    // "Switch, no more passwords" on the card (agent_cli/switch_runs.rs).
+    if let Some(offer) = agent["noPasswordSwitch"].as_object() {
+        let mut offer = offer.clone();
+        offer.insert(
+            "runInTerminal".into(),
+            json!(format!(
+                "{}{id}",
+                crate::shown_commands::AGENT_SWITCH_INSTALL
+            )),
+        );
+        row.insert("noPasswordSwitch".into(), Value::Object(offer));
+    }
     row.insert("topBar".into(), json!(usage.in_use(id)));
     row.insert("inUse".into(), json!(usage.working(id)));
     row.insert(
@@ -105,6 +119,10 @@ pub(super) fn present(items: &mut [Value], grant: Option<PromptGrant>) {
         if grant.is_some() && package["noPrompt"] != true {
             item["canUpdate"] = json!(item["state"] != "updating");
         } else {
+            // Update opens a terminal there with the update already running, where the password is
+            // typed into sudo (agent_cli/password_runs.rs); a desktop older than that reads only
+            // `linuxUpdate` and shows the command with Run in terminal.
+            item["passwordUpdate"] = json!(true);
             item["linuxUpdate"] = json!({
                 "kind": package["manager"],
                 "command": package["command"],

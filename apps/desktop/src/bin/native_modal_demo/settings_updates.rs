@@ -11,7 +11,8 @@
 //! (the machine picker open), `updates-linux` (this computer's Ghostex from the AUR with its
 //! update command), `updates-linux-tarball` (this computer's Ghostex from the tarball: the release
 //! page only), `updates-computers-box-linux` (the Linux box picked, its Ghostex a .deb with an
-//! update: its command with Copy only). The `updates-computers*` states save the three
+//! update: its command with Copy only), `updates-password` (two agents pacman installed, one
+//! failed: Update opens a terminal where the password is typed; Claude offers Switch, no more passwords). The `updates-computers*` states save the three
 //! machines, so the picker shows.
 use serde_json::{Map, Value, json};
 
@@ -205,6 +206,36 @@ fn items(state: &str) -> Vec<Value> {
             Some("2.1.318"),
             "upToDate",
             json!({"auto": true}),
+        ));
+        return items;
+    }
+    if state == "updates-password" {
+        // Agents pacman installed on this computer, where no password prompt can open: Update
+        // opens a terminal with the update running (server/src/agent_cli/password_runs.rs).
+        let plan = |agent: &str, package: &str, version: &str| json!({ "kind": "pacman", "command": format!("sudo pacman -U https://mirror.example.com/extra/os/x86_64/{package}-{version}-x86_64.pkg.tar.zst"), "runInTerminal": format!("agentSystemUpdate:{agent}"), "releaseUrl": "https://example.com" });
+        items.push(item(
+            "agent:claude",
+            "agent",
+            "agents",
+            "Claude",
+            "claude",
+            "Agent · pacman",
+            Some("2.1.345-1"),
+            Some("2.1.346-1"),
+            "available",
+            json!({ "canUpdate": false, "canAuto": false, "passwordUpdate": true, "linuxUpdate": plan("claude", "claude-code", "2.1.346-1"), "noPasswordSwitch": { "manager": "pacman", "package": "claude-code", "installer": "Official installer", "folder": "~/.local/bin", "runInTerminal": "agentSwitchInstall:claude" } }),
+        ));
+        items.push(item(
+            "agent:codex",
+            "agent",
+            "agents",
+            "Codex",
+            "codex",
+            "Agent · pacman",
+            Some("0.177.2-1"),
+            Some("0.177.3-1"),
+            "failed",
+            json!({ "canUpdate": false, "canAuto": false, "passwordUpdate": true, "error": "The password wasn't accepted, so nothing was installed.", "linuxUpdate": plan("codex", "openai-codex", "0.177.3-1") }),
         ));
         return items;
     }

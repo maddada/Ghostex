@@ -14,6 +14,7 @@ mod antigravity_profile;
 mod chips;
 mod claude_context;
 mod cli;
+mod cli_switch;
 mod config;
 mod default_model_picker;
 mod editor;
@@ -162,6 +163,8 @@ pub(crate) struct AgentsTab {
     /// The remote machine the page shows (the machine picker's pick); `None` is this computer.
     shown_machine: Option<String>,
     shown_machine_name: Option<String>,
+    /// The agent whose "Switch, no more passwords" confirmation shows (cli_switch.rs).
+    cli_confirm_switch: Option<String>,
     /// The picked machine's hook status (remote_hooks.rs), its last failure, and a call in flight.
     remote_hooks: Option<serde_json::Value>,
     remote_hooks_error: Option<String>,
@@ -253,6 +256,7 @@ impl AgentsTab {
             pending_open_dropdown: None,
             shown_machine: None,
             shown_machine_name: None,
+            cli_confirm_switch: None,
             row_tier: None,
             remote_hooks: None,
             remote_hooks_error: None,
@@ -442,6 +446,7 @@ impl AgentsTab {
                 self.expanded = vec!["zcode".into(), "claude".into(), "pi".into(), "grok".into()]
             }
             "agents-cli-running" => self.expanded = vec!["qoder".into()],
+            "agents-cli-pacman" => self.expanded = vec!["claude".into(), "codex".into()],
             "agents-cli-failed" | "agents-native" | "agents-terminal" => {
                 self.expanded = vec!["grok".into()]
             }

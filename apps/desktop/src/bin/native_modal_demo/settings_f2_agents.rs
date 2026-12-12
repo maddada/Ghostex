@@ -8,6 +8,8 @@
 //! States: `agents` (the Agents story), `agents-hooks` (the `agentHooks` deep link),
 //! `agents-expanded` (Codex and Claude open), `agents-off` (Codex turned off, its panel open), `agents-clis` (ZCode, Claude, Pi and Grok open),
 //! `agents-cli-running` (Qoder installing), `agents-cli-failed` (Grok's failed update),
+//! `agents-cli-pacman` (Claude from pacman with "Switch, no more passwords", Codex switched with
+//! pacman's copy still installed),
 //! `agents-editor-new`, `agents-editor-acp` (an "Any ACP agent" form), `agents-editor-acp-checked` (its
 //! Check answered), `agents-editor-edit` (Claude), `agents-skip-confirm`, `agents-loading`
 //! (hook status never answers), `agents-empty` (no launchers), `agents-search` ("approval"),
@@ -243,6 +245,30 @@ pub(super) fn answers(message: &Value) -> Vec<Value> {
 /// One agent's CLI state in the preview.
 fn cli_state(agent_id: &str) -> Value {
     let npm = |package: &str| json!({ "id": "npm", "label": "npm", "command": format!("npm install -g {package}@latest") });
+    if state() == "agents-cli-pacman" {
+        let pacman = |agent: &str, name: &str, package: &str| json!({ "id": "pacman", "label": "pacman", "command": format!("sudo pacman -S {package}"), "unavailableReason": format!("Needs the password on this computer: Run in terminal opens a terminal there that asks for it."), "runInTerminal": format!("agentSystemUpdate:{agent}"), "name": name });
+        match agent_id {
+            "claude" => {
+                return json!({
+                    "agentId": "claude", "platform": "linux",
+                    "executablePath": "/usr/bin/claude", "version": "2.1.345 (Claude Code)",
+                    "latestVersion": "2.1.346", "updateAvailable": true, "detectedMethodId": "pacman",
+                    "methods": [pacman("claude", "Claude", "claude-code")],
+                    "noPasswordSwitch": { "name": "Claude", "manager": "pacman", "package": "claude-code", "installer": "Official installer", "folder": "~/.local/bin" },
+                });
+            }
+            "codex" => {
+                return json!({
+                    "agentId": "codex", "platform": "linux",
+                    "executablePath": "/home/you/.local/bin/codex", "version": "codex-cli 0.177.3",
+                    "latestVersion": "0.177.3", "updateAvailable": false, "detectedMethodId": "native",
+                    "methods": [{ "id": "native", "label": "Official installer", "command": "codex update" }],
+                    "systemCopyLeft": { "name": "Codex", "manager": "pacman", "package": "openai-codex", "path": "/usr/bin/codex", "ownCopy": "/home/you/.local/bin/codex" },
+                });
+            }
+            _ => {}
+        }
+    }
     match agent_id {
         "codex" => json!({
             "agentId": "codex", "platform": "windows",

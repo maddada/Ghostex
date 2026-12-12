@@ -19,6 +19,24 @@ use crate::app::helpers::*;
 mod rows;
 
 fn items(dismissed: bool, long: bool) -> Vec<Value> {
+    // `=password`: one update here and two that need the password on another computer.
+    if std::env::var("GHOSTEX_NATIVE_MODAL_DEMO_STATE").as_deref() == Ok("password") {
+        let agent = |id: &str, name: &str, latest: &str| {
+            json!({
+                "id": format!("remote:m7:agent:{id}"), "kind": "agent", "name": name,
+                "state": "available", "latest": latest, "canUpdate": false, "counts": true,
+                "passwordUpdate": true, "computer": "m7", "computerName": "m7-arch",
+            })
+        };
+        return vec![
+            json!({
+                "id": "agent:gemini", "name": "Gemini", "state": "available",
+                "latest": "0.24.0", "canUpdate": true, "counts": true,
+            }),
+            agent("claude", "Claude", "2.1.346-1"),
+            agent("codex", "Codex", "0.177.3-1"),
+        ];
+    }
     let mut items = vec![
         json!({
             "id": "agent:codex", "name": "Codex", "state": "updating",
@@ -90,10 +108,25 @@ impl UpdatesMenuDemo {
             let failed = rows.iter().filter(|item| item["state"] == "failed").count();
             let count = rows.len();
             let other_computers = rows.iter().any(|item| item["computerName"].is_string());
+            let password = rows
+                .iter()
+                .filter(|item| item["passwordUpdate"] == true)
+                .count();
+            let password_line =
+                (password > 0).then(|| format!("{password} need your password on m7-arch."));
+            let terminals = usize::from(password > 0);
             menu = menu.menu_element_with_disabled(
                 Box::new(RunGpuiTitlebarUpdates { update_all: false }),
                 true,
-                move |_, _| rows::updates_menu_header(count, failed, other_computers, MENU_WIDTH),
+                move |_, _| {
+                    rows::updates_menu_header(
+                        count,
+                        failed,
+                        other_computers,
+                        password_line.clone(),
+                        MENU_WIDTH,
+                    )
+                },
             );
             for item in rows.clone() {
                 let id = item["id"].as_str().unwrap_or_default().to_string();
@@ -105,7 +138,7 @@ impl UpdatesMenuDemo {
             menu.separator()
                 .menu_element(
                     Box::new(RunGpuiTitlebarUpdates { update_all: true }),
-                    |_, _| rows::updates_menu_update_all_row(),
+                    move |_, _| rows::updates_menu_update_all_row(terminals),
                 )
                 .menu_element(
                     Box::new(RunGpuiTitlebarUpdates { update_all: false }),

@@ -54,10 +54,38 @@ pub(crate) fn build_gpui_titlebar_updates_popup_menu(
             .as_str()
             .is_some_and(|computer| computer != crate::app::updates::THIS_COMPUTER)
     });
+    // Password updates still to run, and the computers whose terminal Update all opens.
+    let password: Vec<&Value> = items
+        .iter()
+        .filter(|item| {
+            crate::app::updates::is_password_update(item)
+                && matches!(item["state"].as_str(), Some("available" | "failed"))
+        })
+        .collect();
+    let mut password_computers: Vec<String> = Vec::new();
+    for item in &password {
+        let computer = item["computerName"]
+            .as_str()
+            .filter(|_| item["computer"].as_str().is_some_and(|c| c != "local"))
+            .unwrap_or("this computer")
+            .to_string();
+        if !password_computers.contains(&computer) {
+            password_computers.push(computer);
+        }
+    }
+    let password_line = match (password.len(), password_computers.as_slice()) {
+        (0, _) => None,
+        (count, [computer]) => Some(format!(
+            "{count} need{} your password on {computer}.",
+            if count == 1 { "s" } else { "" }
+        )),
+        (count, _) => Some(format!("{count} need your password on their computers.")),
+    };
+    let terminals = password_computers.len();
     // Disabled header row: the placeholder action the Git, Tips and Help menus use for labels.
     menu =
         menu.menu_element_with_disabled(Box::new(CopyGpuiTitlebarGitBranch), true, move |_, _| {
-            updates_menu_header(count, failed, other_computers, width)
+            updates_menu_header(count, failed, other_computers, password_line.clone(), width)
         });
     for item in items.iter().take(MAX_ROWS) {
         let item = item.clone();
@@ -69,7 +97,7 @@ pub(crate) fn build_gpui_titlebar_updates_popup_menu(
     menu = menu.separator();
     menu = menu.menu_element(
         Box::new(RunGpuiTitlebarUpdates { update_all: true }),
-        |_, _| updates_menu_update_all_row(),
+        move |_, _| updates_menu_update_all_row(terminals),
     );
     menu.menu_element(
         Box::new(RunGpuiTitlebarUpdates { update_all: false }),
@@ -156,6 +184,11 @@ impl GhostexGpuiApp {
         let Some(item) = item else {
             return;
         };
+        // A password update's row opens its terminal, also while it waits (which brings it back).
+        if crate::app::updates::is_password_update(&item) {
+            self.install_updates(vec![id.to_string()], cx);
+            return;
+        }
         if item["state"] == "updating" {
             return;
         }

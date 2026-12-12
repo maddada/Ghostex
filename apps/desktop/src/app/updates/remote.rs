@@ -150,6 +150,25 @@ fn request(
     Err((Some(status), message))
 }
 
+/// Has `machine_id`'s rows among `ids` (full `remote:` ids) say they wait for the password, and the
+/// watch read that computer's list until they end (password.rs).
+pub(super) fn mark_waiting_for_password(machine_id: &str, ids: &[String]) {
+    with_remote(|remote| {
+        let entry = remote.entry(machine_id.to_string()).or_default();
+        entry.running = true;
+        for item in &mut entry.items {
+            if item["id"]
+                .as_str()
+                .is_some_and(|id| ids.iter().any(|wanted| wanted == id))
+            {
+                item["state"] = json!("updating");
+                item["progress"] = json!("Waiting for password");
+                item["error"] = Value::Null;
+            }
+        }
+    });
+}
+
 impl GhostexGpuiApp {
     /// The remote computers Updates groups, in the sidebar's order: every machine with a tab,
     /// then any other connected machine; never one that is this computer.

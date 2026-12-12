@@ -16,6 +16,8 @@ const QUERY_TIMEOUT: Duration = Duration::from_secs(30);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Program {
     Pkexec,
+    /// The terminal update (agent_cli/password_runs.rs): the user types the password into it.
+    Sudo,
     Pacman,
     PacmanConf,
     Vercmp,
@@ -57,6 +59,7 @@ impl Program {
     pub(super) fn system_path(self) -> &'static str {
         match self {
             Program::Pkexec => "/usr/bin/pkexec",
+            Program::Sudo => "/usr/bin/sudo",
             Program::Pacman => "/usr/bin/pacman",
             Program::PacmanConf => "/usr/bin/pacman-conf",
             Program::Vercmp => "/usr/bin/vercmp",
@@ -84,13 +87,13 @@ impl Program {
     /// the user's password prompt), so a debug gxserver on a test server (`cargo xtask
     /// test-server`, recognised by the owner-key file store it alone opts into) may name a folder
     /// of stand-ins. A release build never reads the variable, and while stand-ins are on `pkexec`
-    /// is always the folder's own (missing means no prompt), never the system's.
+    /// and `sudo` are always the folder's own (missing means no prompt), never the system's.
     pub(super) fn path(self) -> PathBuf {
         let system = PathBuf::from(self.system_path());
         match stand_in_folder() {
             Some(folder) => {
                 let stand_in = folder.join(system.file_name().unwrap_or_default());
-                if self == Program::Pkexec || stand_in.is_file() {
+                if matches!(self, Program::Pkexec | Program::Sudo) || stand_in.is_file() {
                     stand_in
                 } else {
                     system

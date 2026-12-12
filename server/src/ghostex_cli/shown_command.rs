@@ -77,6 +77,11 @@ pub fn shown_command_command(args: &[String]) -> CliResult<()> {
             )?;
             if parsed.flags.truthy("json") {
                 print_json(&result);
+            } else if result["running"] == true {
+                println!(
+                    "Opened \"{}\" in No project, where it is running.",
+                    result["title"].as_str().unwrap_or("Terminal")
+                );
             } else {
                 println!(
                     "Opened \"{}\" in No project with the command typed in; press Enter there to run it.",

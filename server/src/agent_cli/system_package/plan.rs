@@ -197,6 +197,23 @@ pub(crate) fn root_argv(plans: &[Plan]) -> Option<Vec<String>> {
     Some(argv)
 }
 
+/// The argv the terminal update runs for `plans` (one manager's, each [`Plan::ready`]), `sudo`
+/// first, the way [`root_argv`] builds the system prompt's; `None` when they aren't one manager's
+/// or one isn't ready.
+pub(crate) fn sudo_argv(plans: &[Plan]) -> Option<Vec<String>> {
+    let mut argv = root_argv(plans)?;
+    argv.splice(0..2, [Program::Sudo.path().to_string_lossy().into_owned()]);
+    Some(argv)
+}
+
+/// `sudo -v`: asks for the password (the terminal update's first step) without running anything.
+pub(crate) fn sudo_validate_argv() -> Vec<String> {
+    vec![
+        Program::Sudo.path().to_string_lossy().into_owned(),
+        "-v".to_string(),
+    ]
+}
+
 /// The system-package update of the agent CLI `binary` at `executable` (an Omarchy account
 /// dispatcher is read as the CLI it runs), or `None` when no package manager Ghostex knows owns
 /// it. Blocking: it asks the package manager.
@@ -205,6 +222,17 @@ pub(crate) fn root_argv(plans: &[Plan]) -> Option<Vec<String>> {
 /// name before it is resolved: a link elsewhere on PATH (any program can make one in a folder of
 /// the user's) would otherwise name another system package for the agent's Update.
 pub(crate) fn plan_for(executable: &str, binary: &str) -> Option<Plan> {
+    let (manager, package) = system_owner(executable, binary)?;
+    Some(match manager {
+        Manager::Pacman => pacman::plan(&package),
+        Manager::Apt => apt::plan(&package),
+        Manager::Dnf => dnf::plan(&package),
+    })
+}
+
+/// The manager and package that own the agent CLI `binary` at `executable` (read the way
+/// [`plan_for`] reads it), without asking for its update. Blocking.
+pub(crate) fn system_owner(executable: &str, binary: &str) -> Option<(Manager, String)> {
     if !cfg!(target_os = "linux") {
         return None;
     }
@@ -218,12 +246,34 @@ pub(crate) fn plan_for(executable: &str, binary: &str) -> Option<Plan> {
     if !super::super::catalog::linux_system_package(&normalized) {
         return None;
     }
-    let (manager, package) = owner::owner(&candidates(&cli, &real))?;
-    Some(match manager {
-        Manager::Pacman => pacman::plan(&package),
-        Manager::Apt => apt::plan(&package),
-        Manager::Dnf => dnf::plan(&package),
-    })
+    owner::owner(&candidates(&cli, &real))
+}
+
+/// `sudo` and the command that removes `package` (the switch to an agent's own installer,
+/// agent_cli/switch_runs.rs). The package name was read from the manager's own database.
+pub(crate) fn remove_argv(manager: Manager, package: &str) -> Vec<String> {
+    let mut argv = vec![Program::Sudo.path().to_string_lossy().into_owned()];
+    match manager {
+        Manager::Pacman => argv.extend([
+            Program::Pacman.system_path().to_string(),
+            "-R".to_string(),
+            "--noconfirm".to_string(),
+        ]),
+        Manager::Apt => argv.extend([
+            Program::Env.system_path().to_string(),
+            "DEBIAN_FRONTEND=noninteractive".to_string(),
+            Program::AptGet.system_path().to_string(),
+            "remove".to_string(),
+            "-y".to_string(),
+        ]),
+        Manager::Dnf => argv.extend([
+            Program::Dnf.system_path().to_string(),
+            "remove".to_string(),
+            "-y".to_string(),
+        ]),
+    }
+    argv.extend(["--".to_string(), package.to_string()]);
+    argv
 }
 
 /// The same update read again just before the password prompt opens, pacman's from lists

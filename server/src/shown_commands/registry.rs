@@ -42,6 +42,9 @@ pub(crate) const BUN_UPGRADE: &str = "bunUpgrade";
 /// `agentSystemUpdate:<agentId>`: the package manager's update command of an agent CLI the
 /// Linux distribution installed, where the password prompt can't open (agent_cli/system_jobs.rs).
 pub(crate) const AGENT_SYSTEM_UPDATE: &str = "agentSystemUpdate:";
+/// `agentSwitchInstall:<agentId>`: the switch of such an agent CLI to its own installer, and the
+/// removal of the package manager's copy left after one (agent_cli/switch_runs.rs).
+pub(crate) const AGENT_SWITCH_INSTALL: &str = "agentSwitchInstall:";
 /// Linux system tools' `sudo` install where there is no password dialog
 /// (managed_tools/system_tools.rs `terminal_command`).
 pub(crate) const SYSTEM_TOOLS_INSTALL: &str = "systemToolsInstall";

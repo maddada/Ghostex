@@ -15,8 +15,10 @@
 mod go_back;
 mod items;
 mod notification;
+mod password;
 mod remote;
 
+pub(crate) use password::is_password_update;
 pub(crate) use remote::THIS_COMPUTER;
 
 use std::collections::{HashMap, HashSet};
@@ -175,7 +177,7 @@ impl GhostexGpuiApp {
             .into_iter()
             .filter(|item| {
                 matches!(item["state"].as_str(), Some("available" | "failed"))
-                    && item["canUpdate"] == true
+                    && (item["canUpdate"] == true || is_password_update(item))
             })
             .filter_map(|item| item["id"].as_str().map(str::to_string))
             .collect()
@@ -338,6 +340,7 @@ impl GhostexGpuiApp {
     /// Hands the list to an open Settings window and redraws every window's top bar.
     pub(crate) fn publish_updates(&mut self, cx: &mut gpui::Context<Self>) {
         let items = self.updates_items();
+        self.announce_password_updates(&items, cx);
         // An item stays in the top bar's list while its update runs, so its row shows the
         // spinner instead of disappearing the moment it starts.
         let listed: HashSet<String> = with_snapshot(|snapshot| {
@@ -572,6 +575,8 @@ impl GhostexGpuiApp {
     /// that computer, the rest in gxserver.
     pub(crate) fn install_updates(&mut self, ids: Vec<String>, cx: &mut gpui::Context<Self>) {
         let mut gx_ids = Vec::new();
+        // An update that needs the password on its computer opens a terminal there (password.rs).
+        let ids = self.take_password_updates(ids, cx);
         with_snapshot(|snapshot| {
             for id in &ids {
                 snapshot.dismissed.remove(id);

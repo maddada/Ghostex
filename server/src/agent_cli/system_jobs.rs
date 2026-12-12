@@ -23,7 +23,7 @@ use crate::paths::GxserverPaths;
 
 /// A failed update's line when no password prompt can open here (no polkit agent: an SSH-only
 /// computer). Update would fail the same way, so the row offers the command instead.
-const NO_PROMPT: &str = "No password prompt opened on this computer, so nothing was installed. Open Settings > Updates and use Run in terminal.";
+const NO_PROMPT: &str = "No password prompt opened on this computer, so nothing was installed. Update again to type the password in a terminal instead.";
 
 /// How one agent's system-package update ended.
 pub(crate) enum SystemOutcome {
@@ -50,7 +50,7 @@ pub(super) fn method(plan: &Plan, agent_id: &str) -> Method {
         method.unavailable_reason = Some(refusal.clone());
     } else if plan.candidate.is_some() {
         method.unavailable_reason = Some(format!(
-            "Needs the password on {}: update it in Ghostex there, or use Run in terminal.",
+            "Needs the password on {}: Run in terminal opens a terminal there that asks for it.",
             crate::connected_computers::this_computer_name()
         ));
         method.run_in_terminal = Some(format!(
@@ -61,13 +61,13 @@ pub(super) fn method(plan: &Plan, agent_id: &str) -> Method {
     method
 }
 
-fn name(definition: &Definition) -> String {
+pub(super) fn name(definition: &Definition) -> String {
     crate::sidebar_hud::default_agent_name(&definition.agent_id)
         .unwrap_or(&definition.binary)
         .to_string()
 }
 
-async fn plan_now(definition: &Definition, state: &Value) -> Result<Plan, String> {
+pub(super) async fn plan_now(definition: &Definition, state: &Value) -> Result<Plan, String> {
     let executable = state["executablePath"]
         .as_str()
         .ok_or("This CLI isn't installed anymore. Refresh its status.")?
@@ -176,7 +176,11 @@ pub(crate) async fn update_system_packages(
 }
 
 /// Queues the job the Agents page and the Updates row follow.
-fn begin_job(key: &(PathBuf, String), state: &Value, plan: &Plan) -> Result<Value, String> {
+pub(super) fn begin_job(
+    key: &(PathBuf, String),
+    state: &Value,
+    plan: &Plan,
+) -> Result<Value, String> {
     let progress = json!({
         "id": uuid::Uuid::new_v4().to_string(),
         "operation": "update",
@@ -321,7 +325,7 @@ async fn run(
 
 /// Reads the CLI again after the package manager ran: the package must be the version it was
 /// asked for.
-async fn verify(
+pub(super) async fn verify(
     definition: &'static Definition,
     home: &std::path::Path,
     key: &(PathBuf, String),
@@ -346,7 +350,7 @@ async fn verify(
 }
 
 /// Ends a job: a cancelled one goes as if it never ran.
-fn end_job(key: &(PathBuf, String), outcome: &SystemOutcome, no_prompt: bool) {
+pub(super) fn end_job(key: &(PathBuf, String), outcome: &SystemOutcome, no_prompt: bool) {
     let Ok(mut jobs) = JOBS.lock() else {
         return;
     };

@@ -69,6 +69,12 @@ async fn open(
     id: &str,
     args: &Map<String, Value>,
 ) -> Result<Value, DomainStateError> {
+    if let Some(list) = id.strip_prefix(super::AGENT_SYSTEM_UPDATE) {
+        return open_password_update(state, id, list).await;
+    }
+    if let Some(agent_id) = id.strip_prefix(super::AGENT_SWITCH_INSTALL) {
+        return open_switch_install(state, id, agent_id.trim()).await;
+    }
     let shown = super::registry::resolve(state, id, args).await?;
     let worker = state.clone();
     let title = shown.title;
@@ -85,6 +91,153 @@ async fn open(
         "title": title,
         "commandId": id,
     }))
+}
+
+/// An agent CLI update that needs the password (`agentSystemUpdate:claude,codex`): a terminal
+/// with the update already running, so sudo waits for the password there (CDXC:Updates 2026-12-12
+/// in agent_cli/password_runs.rs). A run that still waits brings its terminal back.
+async fn open_password_update(
+    state: &AppState,
+    id: &str,
+    list: &str,
+) -> Result<Value, DomainStateError> {
+    use crate::agent_cli::password_runs;
+    let agent_ids = password_runs::agent_ids_of(list);
+    let title = password_runs::title(&agent_ids);
+    password_runs::sweep(state.paths.agent_config_home_dir());
+    if let Some((project_id, session_id)) = password_runs::live_terminal(&agent_ids) {
+        return Ok(json!({
+            "projectId": project_id,
+            "sessionId": session_id,
+            "title": title,
+            "commandId": id,
+            // The command already runs there (`ghostex shown-command open` says so).
+            "running": true,
+        }));
+    }
+    let cli = crate::accounts::helpers::ghostex_cli(state.paths.agent_config_home_dir())
+        .ok_or_else(|| internal("Ghostex couldn't find its ghostex command.".to_string()))?;
+    let run = password_runs::register(&state.paths, &agent_ids)
+        .await
+        .map_err(DomainStateError::bad_request)?;
+    let worker = state.clone();
+    let new_title = title.clone();
+    let created = tokio::task::spawn_blocking(move || create_started_terminal(&worker, &new_title))
+        .await
+        .map_err(|error| internal(format!("The terminal could not be made: {error}")))
+        .and_then(|created| created);
+    let (project_id, session_id) = match created {
+        Ok(created) => created,
+        Err(error) => {
+            password_runs::abandon(&state.paths, &run);
+            return Err(error);
+        }
+    };
+    password_runs::attach_terminal(&run, &project_id, &session_id);
+    wait_for_prompt(state, &project_id, &session_id).await;
+    let command = format!(
+        "'{}' agent-cli password-update --run {run}",
+        cli.to_string_lossy().replace('\'', "'\\''")
+    );
+    type_text(state, &project_id, &session_id, &command).await?;
+    type_text(state, &project_id, &session_id, "\r").await?;
+    Ok(json!({
+        "projectId": project_id,
+        "sessionId": session_id,
+        "title": title,
+        "commandId": id,
+            // The command already runs there (`ghostex shown-command open` says so).
+            "running": true,
+    }))
+}
+
+/// The switch of an agent CLI from the package manager's copy to its own installer
+/// (`agentSwitchInstall:claude`, agent_cli/switch_runs.rs): a terminal with the switch already
+/// running, the password asked there for the removal. A switch that still runs brings it back.
+async fn open_switch_install(
+    state: &AppState,
+    id: &str,
+    agent_id: &str,
+) -> Result<Value, DomainStateError> {
+    use crate::agent_cli::switch_runs;
+    let title = switch_runs::title(agent_id);
+    switch_runs::sweep();
+    if let Some((project_id, session_id)) = switch_runs::live_terminal(agent_id) {
+        return Ok(json!({
+            "projectId": project_id,
+            "sessionId": session_id,
+            "title": title,
+            "commandId": id,
+            // The command already runs there (`ghostex shown-command open` says so).
+            "running": true,
+        }));
+    }
+    let cli = crate::accounts::helpers::ghostex_cli(state.paths.agent_config_home_dir())
+        .ok_or_else(|| internal("Ghostex couldn't find its ghostex command.".to_string()))?;
+    let run = switch_runs::register(&state.paths, agent_id)
+        .await
+        .map_err(DomainStateError::bad_request)?;
+    let worker = state.clone();
+    let new_title = title.clone();
+    let created = tokio::task::spawn_blocking(move || create_started_terminal(&worker, &new_title))
+        .await
+        .map_err(|error| internal(format!("The terminal could not be made: {error}")))
+        .and_then(|created| created);
+    let (project_id, session_id) = match created {
+        Ok(created) => created,
+        Err(error) => {
+            switch_runs::abandon(&run);
+            return Err(error);
+        }
+    };
+    switch_runs::attach_terminal(&run, &project_id, &session_id);
+    wait_for_prompt(state, &project_id, &session_id).await;
+    let command = format!(
+        "'{}' agent-cli switch-install --run {run}",
+        cli.to_string_lossy().replace('\'', "'\\''")
+    );
+    type_text(state, &project_id, &session_id, &command).await?;
+    type_text(state, &project_id, &session_id, "\r").await?;
+    Ok(json!({
+        "projectId": project_id,
+        "sessionId": session_id,
+        "title": title,
+        "commandId": id,
+            // The command already runs there (`ghostex shown-command open` says so).
+            "running": true,
+    }))
+}
+
+/// Closes a terminal [`open_password_update`] or [`open_switch_install`] made, once its update succeeded.
+pub(crate) async fn close_terminal(state: &AppState, project_id: &str, session_id: &str) {
+    let worker = state.clone();
+    let ids = ids(project_id, session_id);
+    let _ = tokio::task::spawn_blocking(move || -> Result<(), DomainStateError> {
+        let db = open_gxserver_database(&worker.paths)
+            .map_err(|error| internal(format!("SQLite gxserver state error: {error}")))?;
+        let repository = DomainRepository::new(&db, &worker.metadata.server_id);
+        let mut lifecycle = ids;
+        lifecycle.insert("closeSource".into(), json!("server.passwordUpdateFinished"));
+        let _ = crate::zmx::dispatch_zmx_lifecycle_endpoint(
+            &repository,
+            "/api/killSession",
+            &lifecycle,
+            &zmx_context(&worker),
+            &read_agent_settings(&db)?,
+        );
+        let project_id = text_of(&Value::Object(lifecycle.clone()), "projectId")?;
+        let session_id = text_of(&Value::Object(lifecycle.clone()), "sessionId")?;
+        repository.remove_session(&lifecycle)?;
+        let _ = schedule_presentation_session_delta(
+            &worker,
+            &db,
+            &repository,
+            &project_id,
+            &session_id,
+        );
+        Ok(())
+    })
+    .await;
 }
 
 /// A running plain terminal in No project (added when missing; it starts in the home folder), its

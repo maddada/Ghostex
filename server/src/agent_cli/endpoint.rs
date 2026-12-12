@@ -226,6 +226,8 @@ pub(super) fn is_active(progress: &Value) -> bool {
 }
 
 async fn read(definition: &'static Definition, home: &Path) -> Result<Value, DomainStateError> {
+    // A password update whose terminal was closed puts its row back first.
+    super::password_runs::sweep(home);
     let key = (home.to_path_buf(), definition.agent_id.clone());
     let previous = JOBS.lock().map_err(error)?.get(&key).cloned();
     if let Some(job) = &previous {
@@ -719,7 +721,7 @@ async fn read_state_with(
 ) -> Result<Value, DomainStateError> {
     let _permit = PROBES.acquire().await.map_err(error)?;
     let owned_home = home.to_path_buf();
-    let (executable, methods, detected_method, path_directory, mise_tool, system) =
+    let (executable, methods, detected_method, path_directory, mise_tool, system, switch) =
         tokio::task::spawn_blocking(move || {
             crate::agent_hooks::probing::refresh_cli_environment(&owned_home);
             let install_dirs = definition.install_dirs(&owned_home);
@@ -801,6 +803,20 @@ async fn read_state_with(
                 })
                 .filter(|directory| !path_setup::on_path(directory, &owned_home))
                 .map(Path::to_path_buf);
+            // The switch to the agent's own installer (switch_runs.rs).
+            let switch = executable
+                .as_deref()
+                .map(|path| {
+                    super::switch_runs::state_fields(
+                        definition,
+                        path,
+                        system
+                            .as_ref()
+                            .map(|plan| (plan.manager, plan.package.as_str())),
+                        &owned_home,
+                    )
+                })
+                .unwrap_or_default();
             (
                 executable,
                 methods,
@@ -808,6 +824,7 @@ async fn read_state_with(
                 path_directory,
                 mise_tool,
                 system,
+                switch,
             )
         })
         .await
@@ -832,6 +849,9 @@ async fn read_state_with(
     }
     if let Some(plan) = &system {
         state["systemPackage"] = plan.json();
+    }
+    for (key, value) in switch {
+        state[key] = value;
     }
     let output = Arc::new(Mutex::new(String::new()));
     let capture = output.clone();

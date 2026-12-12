@@ -32,6 +32,7 @@ mod checks;
 mod downloads;
 mod go_back;
 mod release_notes;
+pub(super) mod switch;
 
 use super::super::super::native_modal_kit::*;
 use super::super::catalog::SettingOption;
@@ -80,6 +81,8 @@ pub(crate) struct UpdatesTab {
     linux_command_copied: Option<String>,
     /// Checking for updates is open (closed by default, checks.rs).
     checks_open: bool,
+    /// The card whose "Switch, no more passwords" confirmation shows (its id, switch.rs).
+    confirm_switch: Option<String>,
 }
 
 impl SettingsPage for UpdatesTab {
@@ -123,7 +126,8 @@ const THIS_COMPUTER: &str = "local";
 
 /// What Update all runs.
 fn updatable(item: &Value) -> bool {
-    matches!(item["state"].as_str(), Some("available" | "failed")) && item["canUpdate"] == true
+    matches!(item["state"].as_str(), Some("available" | "failed"))
+        && (item["canUpdate"] == true || item["passwordUpdate"] == true)
 }
 
 impl UpdatesTab {
@@ -180,6 +184,7 @@ impl UpdatesTab {
             confirm_go_back: false,
             go_back_copied: false,
             linux_command_copied: None,
+            confirm_switch: None,
             checks_open,
         }
     }

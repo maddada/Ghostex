@@ -178,7 +178,7 @@ fn runs_program(pid: u32, programs: &[String]) -> bool {
         .is_ok_and(|name| programs.iter().any(|program| program == name.trim()))
 }
 
-fn pacman_busy() -> bool {
+pub(crate) fn pacman_busy() -> bool {
     query_text(Program::PacmanConf, &["DBPath"])
         .ok()
         .and_then(|path| path.lines().next().map(|path| path.trim().to_string()))
@@ -215,7 +215,7 @@ fn label_prompt(command_line: &str, names: &[(String, String)]) {
 
 /// The plain reason for a failed install: the manager's own error line, Ghostex's words for the
 /// usual ones.
-fn failure(manager: Manager, plans: &[Plan], output: &str) -> String {
+pub(crate) fn failure(manager: Manager, plans: &[Plan], output: &str) -> String {
     let what = plans
         .iter()
         .map(|plan| {

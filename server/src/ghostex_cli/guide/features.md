@@ -10908,12 +10908,27 @@ for all of them. Cancel, or a prompt nobody answers for two minutes, puts the
 card back as it was. Ghostex offers it only when nothing else on the computer has
 to change first; otherwise the card says to run a full system update (for
 example `sudo pacman -Syu`) in a terminal. The prompt opens only for a click in
-the Ghostex app on that computer while someone is at it (unlocked): from the
-phone, another computer's Ghostex, Ghostex in a browser or the `ghostex` CLI,
-and on a computer where no password prompt can open (one you only reach over
-SSH), the card shows the update command with Copy command and Run in terminal
-instead (`ghostex shown-command open agentSystemUpdate:<agent>`). These agents
-have no Update automatically.
+the Ghostex app on that computer while someone is at it (unlocked). Everywhere
+else (the phone, another computer's Ghostex, Ghostex in a browser, a computer
+you only reach over SSH) these rows show a lock, and Update opens a terminal on
+the agent's computer with the update already running, where sudo asks for the
+password; you type it there, never into Ghostex. Update all opens one terminal
+per computer for all of its password updates (the button says how many). On
+success the rows update and the terminal closes after 3 seconds; on failure it
+stays open with the reason, and Enter tries again. Closing it early puts the
+rows back to Update. The same runs from a terminal: `ghostex agent-cli update
+claude`, or `ghostex shown-command open agentSystemUpdate:claude,codex`. These
+agents have no Update automatically.
+
+To stop needing the password, press **Switch, no more passwords** on the
+agent's card in Settings > Updates or Settings > Agents. After you confirm,
+Ghostex installs the agent with its own official installer in your home folder
+(no password), then opens a terminal that removes the package manager's copy
+(`sudo pacman -R`, your password one last time). From then on Update runs with
+one click, and the system update no longer updates that agent. If you close the
+terminal before the removal, the new copy stays in use and Settings > Agents
+says the old copy is still installed, with a Remove button. From a terminal:
+`ghostex agent-cli switch-install claude`.
 
 A version that is really a build id (the VS Code view's code-server) shows no
 number on its pill; point at the pill to see it whole.
