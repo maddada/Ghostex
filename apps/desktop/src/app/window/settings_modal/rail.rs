@@ -179,6 +179,11 @@ pub(crate) fn rail_pages(store: &SettingsStore) -> Vec<RailPage> {
                     SettingsTabId::OsIntegration => store.os_integration_visible(),
                     SettingsTabId::Connectors => store.connectors_visible(),
                     SettingsTabId::Collab => store.collab_installed(),
+                    // CDXC:Settings 2026-12-12 DECISION:
+                    // User (Q1459, after the Layout row went and every row left on Window & Layout was a Power User Flag): "just hide window & layouts when on chill/regular from the sidebar". An exception to the 2026-10-29 rule above: this page is listed only while it shows its Power User Flags (Experience on Advanced, or one of its flags changed from its default).
+                    SettingsTabId::WindowLayout => {
+                        store.power_user_flags_shown(SettingsTabId::WindowLayout)
+                    }
                     // Browser profiles are the built-in browser's (CDXC:CefRuntime 2026-12-08 in
                     // tabs/general/web_runtime.rs).
                     SettingsTabId::BrowserProfiles => {
