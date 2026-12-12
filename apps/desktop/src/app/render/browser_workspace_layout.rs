@@ -3,7 +3,6 @@
 // modules; pure move, no logic changes. Cluster: browser workspace top-level render entry, pane split/leaf recursion, find bar, and media-permission bar/button.
 
 use gpui::AnyElement;
-use gpui::AppContext as _;
 use gpui::FontWeight;
 use gpui::InteractiveElement as _;
 use gpui::IntoElement;
@@ -11,7 +10,6 @@ use gpui::MouseButton;
 use gpui::MouseDownEvent;
 use gpui::MouseUpEvent;
 use gpui::ParentElement as _;
-use gpui::Render;
 use gpui::Styled as _;
 use gpui::Window;
 use gpui::div;
@@ -28,64 +26,14 @@ use crate::app::render::resize_rail::*;
 use crate::app::render::view_instance_tabs::with_view_instance_tab_row;
 use crate::*;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct BrowserToolbarKey {
-    runtime_key: u64,
-    settings_rev: u64,
-    theme_roles_rev: u64,
-    window_active: bool,
-    fullscreen: bool,
-    active_tab_id: Option<BrowserTabId>,
-    loading: bool,
-    can_go_back: bool,
-    can_go_forward: bool,
-    has_surface: bool,
-    editing: bool,
-}
-
-/// Cached GPUI view for a Browser pane's toolbar (navigation controls, address Input, and right
-/// actions) so 30 FPS chat indicator ticks and scroll frames replay the toolbar from GPUI's
-/// retained cache instead of calling into CEF and laying out the address input on every frame.
-/// `CefElement` itself stays outside this cache so `page_cover` and native occlusion run every
-/// frame.
-pub(crate) struct BrowserToolbarHost {
-    app: gpui::WeakEntity<GhostexGpuiApp>,
-    pane_id: BrowserPaneId,
-}
-
-impl Render for BrowserToolbarHost {
-    fn render(&mut self, _window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
-        match self.app.upgrade() {
-            Some(app) => app.update(cx, |app, cx| {
-                app.render_browser_toolbar(self.pane_id, cx)
-                    .into_any_element()
-            }),
-            None => div().into_any_element(),
-        }
-    }
-}
-
 impl GhostexGpuiApp {
     pub(crate) fn render_browser_workspace(
         &mut self,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
-        if self.last_render_was_dirty
-            || self.browser_address_inputs.is_empty()
-            || self.pending_browser_address_focus.is_some()
-        {
-            self.sync_browser_address_inputs(window, cx);
-        }
-        if self.last_render_was_dirty || self.pending_browser_find_focus.is_some() {
-            self.sync_browser_find_inputs(window, cx);
-        }
-        if self.last_render_was_dirty {
-            let live_panes = self.browser_tabs.rendered_leaf_order();
-            self.browser_toolbar_hosts
-                .borrow_mut()
-                .retain(|pane_id, _| live_panes.contains(pane_id));
-        }
+        self.sync_browser_address_inputs(window, cx);
+        self.sync_browser_find_inputs(window, cx);
         let panes = v_flex()
             .flex_1()
             .w_full()
@@ -98,58 +46,10 @@ impl GhostexGpuiApp {
         with_view_instance_tab_row(self.render_browser_page_tab_row(cx), panes)
     }
 
-    fn render_browser_toolbar_cached(
-        &self,
-        pane_id: BrowserPaneId,
-        window: &mut Window,
-        cx: &mut gpui::Context<Self>,
-    ) -> AnyElement {
-        let active_tab = self.browser_tabs.active_tab_for_pane(pane_id);
-        let key = BrowserToolbarKey {
-            runtime_key: self.browser_tabs_runtime_key,
-            settings_rev: crate::shared_settings::shared_sidebar_settings_snapshot().revision(),
-            theme_roles_rev: crate::app::helpers::theme_roles_revision(),
-            window_active: window.is_window_active(),
-            fullscreen: window.is_fullscreen(),
-            active_tab_id: active_tab.map(|tab| tab.id),
-            loading: active_tab.is_some_and(|tab| tab.runtime_is_loading),
-            can_go_back: active_tab.is_some_and(|tab| tab.runtime_can_go_back),
-            can_go_forward: active_tab.is_some_and(|tab| tab.runtime_can_go_forward),
-            has_surface: self.browser_surface_for_pane(pane_id).is_some(),
-            editing: self.browser_address_input_editing.contains(&pane_id),
-        };
-        let app = cx.weak_entity();
-        let (host, needs_render) = {
-            let mut hosts = self.browser_toolbar_hosts.borrow_mut();
-            if let Some((host, cached_key)) = hosts.get_mut(&pane_id) {
-                let dirty = self.last_render_was_dirty || *cached_key != key;
-                if dirty {
-                    *cached_key = key;
-                }
-                (host.clone(), dirty)
-            } else {
-                let host = cx.new(|_| BrowserToolbarHost { app, pane_id });
-                hosts.insert(pane_id, (host.clone(), key));
-                (host, true)
-            }
-        };
-        if needs_render {
-            window.render_view_this_frame(host.entity_id());
-        }
-        gpui::AnyView::from(host)
-            .cached(
-                gpui::StyleRefinement::default()
-                    .flex_shrink_0()
-                    .w_full()
-                    .h(px(BROWSER_TOOLBAR_HEIGHT)),
-            )
-            .into_any_element()
-    }
-
     pub(crate) fn render_browser_node(
         &self,
         node: &BrowserNode,
-        window: &mut Window,
+        window: &Window,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
         match node {
@@ -161,7 +61,7 @@ impl GhostexGpuiApp {
     pub(crate) fn render_browser_split(
         &self,
         split: &BrowserSplit,
-        window: &mut Window,
+        window: &Window,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
         let split_id = split.id;
@@ -275,7 +175,7 @@ impl GhostexGpuiApp {
     pub(crate) fn render_browser_leaf(
         &self,
         leaf: &BrowserLeaf,
-        window: &mut Window,
+        window: &Window,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
         let pane_id = leaf.pane_id;
@@ -301,7 +201,7 @@ impl GhostexGpuiApp {
             .border_b_1()
             .border_color(browser_pane_border_color_for_state(border_state))
             .bg(workspace_terminal_placeholder_color())
-            .child(self.render_browser_toolbar_cached(pane_id, window, cx))
+            .child(self.render_browser_toolbar(pane_id, cx))
             .when_some(self.render_browser_lend_bar(leaf, cx), |this, lend_bar| {
                 this.child(lend_bar)
             })

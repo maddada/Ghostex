@@ -175,20 +175,6 @@ fn gpui_linux_client_window_frame(
         .into_any_element()
 }
 
-#[derive(Clone, PartialEq, Eq)]
-pub(crate) struct AppRenderSyncKey {
-    settings_rev: u64,
-    theme_roles_rev: u64,
-    window_active: bool,
-    fullscreen: bool,
-    appearance: gpui::WindowAppearance,
-    window_glass_active: bool,
-    window_art_active: bool,
-    bounds_bits: (u32, u32, u32, u32),
-    display_id: Option<gpui::DisplayId>,
-    focused: Option<gpui::FocusHandle>,
-}
-
 impl GhostexGpuiApp {
     /// What a crash report says was on screen (crash_report/context.rs): the view and where the
     /// keyboard is, as fixed labels. Nothing happens when they did not change.
@@ -223,59 +209,28 @@ impl Render for GhostexGpuiApp {
             self.main_window_display_id = window.display(cx).map(|display| display.id());
             return self.render_side_panel_instance(window, cx);
         }
-        self.main_window_handle = Some(gpui::Window::window_handle(window));
-        self.main_window_display_id = window.display(cx).map(|display| display.id());
-        self.main_window_fullscreen = window.is_fullscreen();
-        let bounds = self.main_window_bounds;
-        let sync_key = AppRenderSyncKey {
-            settings_rev: crate::shared_settings::shared_sidebar_settings_snapshot().revision(),
-            theme_roles_rev: crate::app::helpers::theme_roles_revision(),
-            window_active: window.is_window_active(),
-            fullscreen: self.main_window_fullscreen,
-            appearance: window.appearance(),
-            window_glass_active: window_glass_active(),
-            window_art_active: crate::app::helpers::window_art_active(),
-            bounds_bits: (
-                bounds.origin.x.as_f32().to_bits(),
-                bounds.origin.y.as_f32().to_bits(),
-                bounds.size.width.as_f32().to_bits(),
-                bounds.size.height.as_f32().to_bits(),
-            ),
-            display_id: self.main_window_display_id,
-            focused: window.focused(cx),
-        };
-        let self_dirty = window.view_was_notified(cx.entity_id())
-            || self.panel_motion.animating()
-            || self.last_render_sync_key.as_ref() != Some(&sync_key);
-        self.last_render_sync_key = Some(sync_key);
-        self.last_render_was_dirty = self_dirty;
-
+        self.voice_agent_follow_main_window(cx);
+        self.note_voice_agent_space_free(window, cx);
         self.sync_read_aloud_on_screen(window, cx);
-        if self_dirty {
-            self.voice_agent_follow_main_window(cx);
-            self.note_voice_agent_space_free(window, cx);
-            // The side panel's own window follows the project on screen (app/side_panel_window/).
-            self.sync_side_panel_window(cx);
-            self.sync_browser_tab_window(cx);
-            self.note_screen_for_crash_report();
-            // The Focus Sidebar hotkey's entry ends at once when its sidebar is no longer drawn.
-            self.check_native_sidebar_keyboard_entry(cx);
-            // Native mode announcement, once after updating on desktop (app/native_mode_intro.rs).
-            self.maybe_open_native_mode_intro(cx);
-            // After onboarding: the How Ghostex works window (app/onboarding_wrap_up.rs).
-            self.maybe_run_onboarding_wrap_up(cx);
-            crate::app::workspace_windows::sync_workspace_window_title(
-                window,
-                &self.project_name,
-                cx,
-            );
-            self.sync_main_window_glass(window, cx);
-        }
+        self.main_window_handle = Some(gpui::Window::window_handle(window));
+        // The side panel's own window follows the project on screen (app/side_panel_window/).
+        self.sync_side_panel_window(cx);
+        self.sync_browser_tab_window(cx);
+        self.note_screen_for_crash_report();
+        // The Focus Sidebar hotkey's entry ends at once when its sidebar is no longer drawn.
+        self.check_native_sidebar_keyboard_entry(cx);
+        // Native mode announcement, once after updating on desktop (app/native_mode_intro.rs).
+        self.maybe_open_native_mode_intro(cx);
+        // After onboarding: the How Ghostex works window (app/onboarding_wrap_up.rs).
+        self.maybe_run_onboarding_wrap_up(cx);
+        crate::app::workspace_windows::sync_workspace_window_title(window, &self.project_name, cx);
+        self.sync_main_window_glass(window, cx);
         crate::app::window::frosted_host::sync_frosted_tooltip_presenter(window, cx);
         crate::app::render::terminal_agent_action_bar::drop_unseen_terminal_bar_hosts(window, cx);
         self.native_docs_drop_unseen_drawer(cx);
         self.native_docs_drop_unseen_format_bar(cx);
         self.native_docs_drop_unseen_notes_windows(cx);
+        self.main_window_display_id = window.display(cx).map(|display| display.id());
         #[cfg(target_os = "windows")]
         if self.windows_first_run_setup_state != GpuiWindowsFirstRunSetupState::Ready {
             return self.render_windows_first_run_setup(cx);
@@ -296,31 +251,29 @@ impl Render for GhostexGpuiApp {
         CDXC:Sidebar 2026-06-26-23:35:
         Sidebar layout is normal sibling order, never overlays or hit-test rerouting: expanded is sidebar/divider/workspace, and collapsed mode removes sidebar/divider while preserving the saved expanded width.
         */
-        if self_dirty {
-            self.sidebar_width = clamp_sidebar_width(
-                self.sidebar_width,
-                current_sidebar_max_width(window, self.active_mode),
-            );
-            // Before anything lays out from the sidebar: a window too narrow for it beside an open view
-            // leaves it out of this frame (sidebar_dispatch/sidebar_divider.rs).
-            self.sync_sidebar_hidden_for_narrow_window(window, cx);
-            self.sample_panel_motion(window, cx);
-            self.sync_client_viewed_sessions(window, cx);
-            // The shown sessions are reported to gxserver's Auto Sleep; while the selection is still moving that would happen once per tab step. The settle repaints, so the set is reported for the tab the user landed on.
-            if !self.gx_store_selection_is_settling() {
-                self.gx_store_report_shown_sessions(cx);
-                self.gx_store_report_chat_grid_claims(cx);
-            }
-            self.prepare_focus_bounds_for_render(cx);
-            #[cfg(target_os = "macos")]
-            self.sync_terminal_close_confirm_dialog(window, cx);
-            self.sync_terminal_search_inputs(window, cx);
-            self.sync_composited_terminal_keyboard_owner(window, cx);
-            self.sync_browser_page_row_focus(window, cx);
-            self.drain_pending_keyboard_handoff_in_render(window, cx);
-            self.sync_session_chat_pane_focus(window, cx);
-            self.refresh_zmx_persistence_focused_terminal_if_changed(cx);
+        self.sidebar_width = clamp_sidebar_width(
+            self.sidebar_width,
+            current_sidebar_max_width(window, self.active_mode),
+        );
+        // Before anything lays out from the sidebar: a window too narrow for it beside an open view
+        // leaves it out of this frame (sidebar_dispatch/sidebar_divider.rs).
+        self.sync_sidebar_hidden_for_narrow_window(window, cx);
+        self.sample_panel_motion(window, cx);
+        self.sync_client_viewed_sessions(window, cx);
+        // The shown sessions are reported to gxserver's Auto Sleep; while the selection is still moving that would happen once per tab step. The settle repaints, so the set is reported for the tab the user landed on.
+        if !self.gx_store_selection_is_settling() {
+            self.gx_store_report_shown_sessions(cx);
+            self.gx_store_report_chat_grid_claims(cx);
         }
+        self.prepare_focus_bounds_for_render(cx);
+        #[cfg(target_os = "macos")]
+        self.sync_terminal_close_confirm_dialog(window, cx);
+        self.sync_terminal_search_inputs(window, cx);
+        self.sync_composited_terminal_keyboard_owner(window, cx);
+        self.sync_browser_page_row_focus(window, cx);
+        self.drain_pending_keyboard_handoff_in_render(window, cx);
+        self.sync_session_chat_pane_focus(window, cx);
+        self.refresh_zmx_persistence_focused_terminal_if_changed(cx);
         let sidebar_chrome_visible = gpui_sidebar_chrome_visible(self.sidebar_layout_collapsed());
         // The sidebar's peeking usage strip draws in a frosted window of its own, which outlives a
         // docked sidebar that is no longer drawn unless it is taken down here.
@@ -335,9 +288,7 @@ impl Render for GhostexGpuiApp {
         // clip that tweens (panel_motion.rs).
         // Where the lights are, before the rail, the card's step and the header lay out from it.
         #[cfg(target_os = "macos")]
-        if self_dirty {
-            self.refresh_window_lights_span();
-        }
+        self.refresh_window_lights_span();
         let sidebar_frame = self.panel_motion.sidebar.frame();
         let rail = self.render_sidebar_rail(window, cx);
         let card_left_gutter =
@@ -351,10 +302,9 @@ impl Render for GhostexGpuiApp {
             None
         };
         // Read before the header and the floating sidebar lay out from `window_controls_shown`.
+        self.main_window_fullscreen = window.is_fullscreen();
         #[cfg(target_os = "macos")]
-        if self_dirty {
-            self.sync_window_controls_visibility();
-        }
+        self.sync_window_controls_visibility();
         let titlebar_popup_dismissal_active =
             self.titlebar_popup_menu.is_some() || self.titlebar_extension_popup.is_some();
 
