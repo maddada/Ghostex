@@ -372,10 +372,11 @@ pub(crate) fn start_coordinator_remote_runtime(state: Arc<AppState>) {
                 _ = clock.tick() => {}
             }
             let listing_state = state.clone();
-            let by_computer =
-                tokio::task::spawn_blocking(move || open_remote_threads_by_computer(&listing_state))
-                    .await
-                    .unwrap_or_default();
+            let by_computer = tokio::task::spawn_blocking(move || {
+                open_remote_threads_by_computer(&listing_state)
+            })
+            .await
+            .unwrap_or_default();
             for (server_id, threads) in by_computer {
                 let admitted = {
                     let mut in_flight = polling_computers
@@ -1128,6 +1129,9 @@ async fn deliver(
         }
     }
     let mut message_id = None;
+    let mut remote_stall_round1_nudged = false;
+    let mut remote_page_forwarded = false;
+    let mut remote_earlier_has_real = false;
     let (body, prompt_key, excerpt) = match report.kind {
         RemoteReport::Stalled { due } => {
             let nudge = if due.round == 1 {
@@ -1138,6 +1142,7 @@ async fn deliver(
                 .await
                 .unwrap_or_else(|error| Err(error.to_string()));
                 if sent.is_ok() {
+                    remote_stall_round1_nudged = true;
                     if let Ok(mut memory) = memory.lock() {
                         if let Some(watch) = memory.stalls.get_mut(&key) {
                             watch.note_nudged(now_ms());
@@ -1241,6 +1246,9 @@ async fn deliver(
                 .into_iter()
                 .filter(|text| reply.1.as_deref().map(str::trim) != Some(text.trim()))
                 .collect();
+            remote_earlier_has_real = earlier_turns
+                .iter()
+                .any(|text| !crate::coordinators::should_hold_finished_text(text));
             message_id = reply.0;
             let (message, page_note) = match reply.1 {
                 Some(text) => {
@@ -1249,6 +1257,7 @@ async fn deliver(
                 }
                 None => (None, None),
             };
+            remote_page_forwarded = page_note.is_some();
             let mut body = report_body(
                 &ThreadReport::Finished {
                     message: message.as_deref(),
@@ -1395,31 +1404,152 @@ async fn deliver(
             )
         }
     };
-    let message = agent_message(&sender_for(&report), &body);
-    let request_id = format!(
-        "remote-thread:{}:{}:{}:{}",
-        key.0,
-        key.1,
-        key.2,
-        match (&report.kind, stall_due) {
-            (RemoteReport::Stalled { .. }, Some(due)) =>
-                format!("stall:{}:{}", due.quiet_since, due.round),
-            (RemoteReport::Undelivered(rows), _) => format!("undelivered:{}", rows[0].row_id),
-            _ => prompt_key
-                .clone()
-                .or_else(|| message_id.clone())
-                .or_else(|| report.thread.reported_at.clone())
-                .unwrap_or_else(|| "first".to_string()),
+    let sender = sender_for(&report);
+    // CDXC:Coordinators 2026-12-12 DECISION (`Q1095 remote-quiet-finish` & `hold-polling-turns`):
+    // Mirror v2 coordinator quiet-finish and held-polling suppression for remote threads:
+    // (1) round-1 stall nudges stay silent in the passive digest; (2) in-between / polling turns
+    // ("still building", "waiting on CI/TestFlight", no-ops) update the passive digest without
+    // waking the v2 coordinator; (3) follow-up wrap-up turns on a remote thread whose attached
+    // work items are already finished stay silent unless a blocker, error, PR, or page arrived.
+    // v1 coordinators and all substantive finishes on open items keep waking immediately.
+    let suppress_digest: Option<String> = {
+        let coord_key = report.thread.coordinator_key();
+        let check_state = state.clone();
+        let coord_is_v2 = tokio::task::spawn_blocking(move || {
+            open_gxserver_database(&check_state.paths)
+                .map(|db| crate::coordinators::is_coordinator_v2(&db, &coord_key))
+                .unwrap_or(false)
+        })
+        .await
+        .unwrap_or(false);
+        if !coord_is_v2 {
+            None
+        } else {
+            match &report.kind {
+                RemoteReport::Stalled { .. } if remote_stall_round1_nudged => Some(format!(
+                    "Nudged quiet remote thread \"{}\" ({thread_ref}); will alert if still quiet next round",
+                    sender.title
+                )),
+                RemoteReport::Finished | RemoteReport::TurnEnded { .. } => {
+                    let has_page = remote_page_forwarded
+                        || body.contains("could not publish a page")
+                        || crate::visual_pages::has_page_blocks(&excerpt);
+                    let urgent = crate::coordinators::report_needs_user_or_blocked(&excerpt)
+                        || super::coordinator_runtime::reply_needs_coordinator_attention(
+                            &excerpt, false,
+                        );
+                    if !has_page
+                        && !urgent
+                        && !remote_earlier_has_real
+                        && !excerpt.trim().is_empty()
+                        && crate::coordinators::should_hold_finished_text(&excerpt)
+                    {
+                        let headline = crate::coordinators::report_headline(&excerpt, 140);
+                        Some(format!(
+                            "Remote thread \"{}\" still in progress: {headline}",
+                            sender.title
+                        ))
+                    } else if !has_page
+                        && !urgent
+                        && !remote_earlier_has_real
+                        && !crate::coordinators::reply_has_blocker_error_or_pr(&excerpt)
+                    {
+                        let check_state = state.clone();
+                        let coord_key = report.thread.coordinator_key();
+                        let th_key = key.clone();
+                        let all_attached_done = tokio::task::spawn_blocking(move || {
+                            let Ok(db) = open_gxserver_database(&check_state.paths) else {
+                                return None;
+                            };
+                            let items = crate::coordinators::list_work_items(&db, &coord_key)
+                                .unwrap_or_default();
+                            let attached: Vec<_> = items
+                                .iter()
+                                .filter(|it| {
+                                    it.dropped_at.is_none()
+                                        && it.threads.iter().any(|t| {
+                                            t.server_id.eq_ignore_ascii_case(&th_key.0)
+                                                && t.project_id == th_key.1
+                                                && t.session_id == th_key.2
+                                        })
+                                })
+                                .collect();
+                            if attached.is_empty() {
+                                return None;
+                            }
+                            let any_open = attached.iter().any(|it| {
+                                it.finished_at.is_none() && it.status != "finished"
+                            });
+                            if any_open {
+                                return None;
+                            }
+                            attached
+                                .iter()
+                                .max_by_key(|it| it.number)
+                                .map(|it| it.reference())
+                        })
+                        .await
+                        .ok()
+                        .flatten();
+                        all_attached_done.map(|done_ref| {
+                            let headline = crate::coordinators::report_headline(&excerpt, 120);
+                            if headline.is_empty() {
+                                format!(
+                                    "Remote thread \"{}\" wrapped up after {done_ref} finished",
+                                    sender.title
+                                )
+                            } else {
+                                format!(
+                                    "Remote thread \"{}\" wrapped up after {done_ref} finished: {headline}",
+                                    sender.title
+                                )
+                            }
+                        })
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
+            }
         }
-    );
-    let sent = super::coordinator_runtime::send_to_coordinator(
-        &state,
-        &report.thread.coordinator_key(),
-        &message,
-        &request_id,
-    )
-    .await
-    .is_ok();
+    };
+    let sent = if let Some(line) = suppress_digest {
+        let d_state = state.clone();
+        let d_coord = report.thread.coordinator_key();
+        let _ = tokio::task::spawn_blocking(move || {
+            if let Ok(db) = open_gxserver_database(&d_state.paths) {
+                crate::coordinators::record_coordinator_digest(&db, &d_coord, &line);
+            }
+        })
+        .await;
+        true
+    } else {
+        let message = agent_message(&sender, &body);
+        let request_id = format!(
+            "remote-thread:{}:{}:{}:{}",
+            key.0,
+            key.1,
+            key.2,
+            match (&report.kind, stall_due) {
+                (RemoteReport::Stalled { .. }, Some(due)) =>
+                    format!("stall:{}:{}", due.quiet_since, due.round),
+                (RemoteReport::Undelivered(rows), _) => format!("undelivered:{}", rows[0].row_id),
+                _ => prompt_key
+                    .clone()
+                    .or_else(|| message_id.clone())
+                    .or_else(|| report.thread.reported_at.clone())
+                    .unwrap_or_else(|| "first".to_string()),
+            }
+        );
+        super::coordinator_runtime::send_to_coordinator(
+            &state,
+            &report.thread.coordinator_key(),
+            &message,
+            &request_id,
+        )
+        .await
+        .is_ok()
+    };
     let closed = matches!(report.kind, RemoteReport::Closed);
     let stalled = matches!(report.kind, RemoteReport::Stalled { .. });
     let undelivered_ids: Vec<String> = match &report.kind {

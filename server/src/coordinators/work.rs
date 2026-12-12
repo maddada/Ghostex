@@ -2939,6 +2939,26 @@ pub fn turn_problems(work: &Value) -> Vec<WorkProblem> {
             .get("delivered")
             .and_then(Value::as_str)
             .unwrap_or_default();
+        // CDXC:Coordinators 2026-12-12 DECISION (`Q1096 fix-check-false-positives`):
+        // Never flag "In progress on you, no thread on it" (`mine`) or "Not being worked on"
+        // (`idle`) when the item is already waiting on the user's open Live page question, has an
+        // open work-item ask, or is a parent container whose children are still open. Dead threads
+        // without an open Live page still surface so crashed workers are never hidden.
+        let has_open_live_page = item.get("openLivePage").and_then(Value::as_bool) == Some(true);
+        let has_open_ask = item["asks"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|ask| ask["open"] == true);
+        let child_total = item
+            .pointer("/children/total")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        let child_done = item
+            .pointer("/children/done")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        let has_unfinished_children = child_total > 0 && child_done < child_total;
         if !delivered.is_empty() {
             add("delivered", delivered);
         } else if status == "idle" {
@@ -2946,8 +2966,16 @@ pub fn turn_problems(work: &Value) -> Vec<WorkProblem> {
                 .get("deadThread")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
-            add("idle", dead);
-        } else if status == "moving" && item["owner"]["kind"] == "coordinator" {
+            let waiting_elsewhere = has_open_live_page || has_unfinished_children || has_open_ask;
+            if !waiting_elsewhere || (!dead.is_empty() && !has_open_live_page) {
+                add("idle", dead);
+            }
+        } else if status == "moving"
+            && item["owner"]["kind"] == "coordinator"
+            && !has_open_live_page
+            && !has_unfinished_children
+            && !has_open_ask
+        {
             add("mine", "");
         }
         let overdue = item
@@ -3072,6 +3100,55 @@ fn problems_fingerprint(problems: &[WorkProblem]) -> String {
         .collect();
     keys.sort();
     keys.join("|")
+}
+
+/// Evaluates open work items that wait `--on <done_ref>` after `<done_ref>` finished.
+/// Returns `(unblocked_refs, still_waiting)`:
+/// - `unblocked_refs`: open waiter items whose EVERY wait is now cleared (0 remaining open waits,
+///   so the v2 coordinator should wake now).
+/// - `still_waiting`: `(waiter_ref, remaining_open_waits)` for batch/release meta-items that still
+///   wait on other unfinished items (`Q1095 batch-release-waiters`).
+///
+/// CDXC:Coordinators 2026-12-12 DECISION:
+/// User picked `batch-release-waiters` (Q1095): when a release meta-item waits on multiple
+/// sub-items (`--on W1 --on W2 ...`), finishing one sub-item while others remain open stays quiet
+/// in the passive digest and wakes the coordinator only when the last open wait clears (or on a
+/// failure/blocker or explicit `--wake`).
+pub fn waiters_after_item_done(
+    db: &Connection,
+    coordinator: &SessionKey,
+    threads: &[Value],
+    done_ref: &str,
+) -> (Vec<String>, Vec<(String, usize)>) {
+    load_deliveries(db);
+    let items = list_work_items(db, coordinator).unwrap_or_default();
+    let context = WorkContext::new(threads, &items).with_coordinator(Some(coordinator));
+    let mut unblocked = Vec::new();
+    let mut still_waiting = Vec::new();
+    for item in &items {
+        if item.dropped_at.is_some() || item.finished_at.is_some() || item.status == "finished" {
+            continue;
+        }
+        let references_done = item
+            .waits
+            .iter()
+            .any(|w| w.on.trim().eq_ignore_ascii_case(done_ref));
+        if !references_done {
+            continue;
+        }
+        let remaining_open = item
+            .waits
+            .iter()
+            .filter(|w| !w.on.trim().eq_ignore_ascii_case(done_ref))
+            .filter(|w| context.wait(w)["open"] == true)
+            .count();
+        if remaining_open == 0 {
+            unblocked.push(item.reference());
+        } else {
+            still_waiting.push((item.reference(), remaining_open));
+        }
+    }
+    (unblocked, still_waiting)
 }
 
 /// The next free `Q<n>` number for `key` across its work items, chat transcript, published pages
@@ -3260,10 +3337,98 @@ pub fn recent_live_pages_summary(
         .collect()
 }
 
+/// Marks open work items in `work["items"]` with `openLivePage: true` whenever the item links
+/// to, or its attached thread published, an unanswered non-retired question Live page waiting on
+/// the user (`Q1096 fix-check-false-positives`). Older clients ignore the additive field.
+fn mark_items_with_open_live_pages(
+    work: &mut Value,
+    gxserver_state_dir: &std::path::Path,
+    db: &Connection,
+    key: &SessionKey,
+) {
+    let entries = crate::session_chat_resources::read_entries(db, &key.0, &key.1);
+    let mut open_page_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut open_page_threads: std::collections::HashSet<(String, String)> =
+        std::collections::HashSet::new();
+    for entry in entries {
+        if entry.kind != "page"
+            || entry.status != "waiting"
+            || entry.awaits_seen
+            || entry.tags.is_empty()
+            || entry.id.trim().is_empty()
+        {
+            continue;
+        }
+        if crate::visual_pages::is_page_retired(gxserver_state_dir, &entry.id)
+            || crate::visual_pages::page_answered(gxserver_state_dir, &entry.id)
+        {
+            continue;
+        }
+        open_page_ids.insert(entry.id.trim().to_ascii_lowercase());
+        for thread_ref in [entry.from_thread.as_ref(), entry.thread.as_ref()]
+            .into_iter()
+            .flatten()
+        {
+            let pid = thread_ref.project_id.trim();
+            let sid = thread_ref.session_id.trim();
+            if !pid.is_empty() && !sid.is_empty() {
+                open_page_threads.insert((pid.to_string(), sid.to_string()));
+            }
+        }
+    }
+    if open_page_ids.is_empty() && open_page_threads.is_empty() {
+        return;
+    }
+    let Some(items) = work.get_mut("items").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for row in items {
+        if row["kind"] != "item" {
+            continue;
+        }
+        let link_matches = row["links"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|link| link.get("url").and_then(Value::as_str))
+            .chain(row.get("link").and_then(Value::as_str))
+            .any(|url| {
+                let lower = url
+                    .trim()
+                    .split(['?', '#'])
+                    .next()
+                    .unwrap_or_default()
+                    .trim_end_matches('/')
+                    .to_ascii_lowercase();
+                lower
+                    .rsplit_once("/visual/")
+                    .is_some_and(|(_, id)| open_page_ids.contains(id))
+            });
+        let thread_matches = !link_matches
+            && row["threads"].as_array().into_iter().flatten().any(|t| {
+                let pid = t
+                    .get("projectId")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let sid = t
+                    .get("sessionId")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                !pid.is_empty()
+                    && !sid.is_empty()
+                    && open_page_threads.contains(&(pid.to_string(), sid.to_string()))
+            });
+        if link_matches || thread_matches {
+            row["openLivePage"] = json!(true);
+        }
+    }
+}
+
 /// Attaches `work["unpastedPages"]` (v1 coordinators) or `work["unlinkedPages"]` +
 /// `work["recentPages"]` (v2 coordinators). Older clients ignore these optional keys.
 pub(super) fn attach_unpasted_pages(work: &mut Value, db: &Connection, key: &SessionKey) {
     let root = crate::paths::get_gxserver_paths(None).root_dir;
+    mark_items_with_open_live_pages(work, &root, db, key);
     // Coordinators v2: `ghostex show` pages surface straight into the Inbox (both direct worker
     // publishes and the coordinator's own pages on turn end), so nagging the coordinator to paste
     // ```visual blocks bloats chat replies for nothing. Expose additive `unlinkedPages` and

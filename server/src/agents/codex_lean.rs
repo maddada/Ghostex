@@ -148,6 +148,20 @@ pub(crate) fn coordinator_codex_disabled_features() -> Vec<String> {
     )
 }
 
+/// Feature names to pass to `--disable` for a Coordinator v2 Codex session: native subagents plus
+/// the lean Codex feature set (plugins, apps, browser/computer use, image generation, skill
+/// search), filtered to features the installed Codex actually lists (Q1094).
+pub(crate) fn coordinator_v2_codex_disabled_features() -> Vec<String> {
+    let known = installed_codex_feature_names();
+    let mut features = matching_features(&COORDINATOR_CODEX_SUBAGENT_FEATURES, &known);
+    for feat in matching_features(&LEAN_CODEX_FEATURES, &known) {
+        if !features.contains(&feat) {
+            features.push(feat);
+        }
+    }
+    features
+}
+
 /// Whether "Lean Codex workers" is on (off by default).
 fn lean_codex_workers_enabled() -> bool {
     crate::session_lifecycle::read_sidebar_settings(&crate::paths::get_gxserver_paths(None))

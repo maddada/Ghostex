@@ -106,6 +106,7 @@ pub(crate) fn session_identity_environment_keys() -> Vec<&'static str> {
         // sets its own, so none may come from the gxserver that started it.
         crate::coordinators::COORDINATOR_ROLE_ENV,
         crate::coordinators::COORDINATOR_SESSION_ENV,
+        crate::coordinators::COORDINATOR_GENERATION_ENV,
         "GHOSTEX_GLOBAL_SESSION_REF",
         "GHOSTEX_GXSERVER_AUTH_TOKEN_FILE",
         "GHOSTEX_GXSERVER_BASE_URL",

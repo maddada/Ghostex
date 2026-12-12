@@ -45,6 +45,12 @@ struct ChromeFlags {
     no_chrome: bool,
     /// `--prompt-suggestions`, which Native Claude passes (driver_claude.rs `PROMPT_SUGGESTION_ENV`).
     prompt_suggestions: bool,
+    /// `--tools`, used to whitelist slim built-in tools on Coordinator v2 sessions.
+    tools: bool,
+    /// `--setting-sources`, used to skip project settings/skills on Coordinator v2 sessions.
+    setting_sources: bool,
+    /// `--strict-mcp-config`, used to skip unrelated global MCPs on Coordinator v2 sessions.
+    strict_mcp_config: bool,
 }
 
 type HelpCacheKey = PathBuf;
@@ -292,6 +298,21 @@ pub(crate) fn claude_cli_supports_prompt_suggestions(prog_hint: Option<&str>) ->
     claude_cli_chrome_flags(prog_hint).prompt_suggestions
 }
 
+/// Whether the installed `claude` CLI accepts `--tools`.
+pub(crate) fn claude_cli_supports_tools(prog_hint: Option<&str>) -> bool {
+    claude_cli_chrome_flags(prog_hint).tools
+}
+
+/// Whether the installed `claude` CLI accepts `--setting-sources`.
+pub(crate) fn claude_cli_supports_setting_sources(prog_hint: Option<&str>) -> bool {
+    claude_cli_chrome_flags(prog_hint).setting_sources
+}
+
+/// Whether the installed `claude` CLI accepts `--strict-mcp-config`.
+pub(crate) fn claude_cli_supports_strict_mcp_config(prog_hint: Option<&str>) -> bool {
+    claude_cli_chrome_flags(prog_hint).strict_mcp_config
+}
+
 /// Whether the installed `claude` CLI accepts `--chrome`.
 pub(crate) fn claude_cli_supports_chrome(prog_hint: Option<&str>) -> bool {
     claude_cli_chrome_flags(prog_hint).chrome
@@ -402,5 +423,8 @@ fn probe_help_chrome_flags(executable: &Path) -> ChromeFlags {
         chrome: lists("--chrome"),
         no_chrome: lists("--no-chrome"),
         prompt_suggestions: lists("--prompt-suggestions"),
+        tools: lists("--tools"),
+        setting_sources: lists("--setting-sources"),
+        strict_mcp_config: lists("--strict-mcp-config"),
     }
 }

@@ -56,8 +56,8 @@ pub(crate) use claude_launch_ultracode::with_claude_launch_ultracode;
 pub(crate) use cli_missing::*;
 pub(crate) use codex_daemon::*;
 pub(crate) use codex_lean::{
-    coordinator_codex_disabled_features, is_lean_worker, lean_codex_disabled_features_if_enabled,
-    lean_codex_flags, with_lean_codex_worker,
+    coordinator_codex_disabled_features, coordinator_v2_codex_disabled_features, is_lean_worker,
+    lean_codex_disabled_features_if_enabled, lean_codex_flags, with_lean_codex_worker,
 };
 pub(crate) use codex_profile_roots::*;
 pub(crate) use draft_run_location::*;

@@ -113,8 +113,19 @@ pub fn report_needs_user_or_blocked(message: &str) -> bool {
 /// Conservatively decides whether a finished thread turn's message carries no result and should be
 /// held until the thread's next real report (or until the thread closes or goes idle long).
 pub fn should_hold_finished_report(message: &str, thread: &ThreadRecord) -> bool {
+    if thread.is_resolved() || has_note_since_last_report(thread) {
+        return false;
+    }
+    should_hold_finished_text(message)
+}
+
+/// Text-only classifier shared by local and remote threads: returns true when `message` carries no
+/// result signal (no result markers, PRs, questions, blockers/errors, finished outcomes, or
+/// substantive findings) and positively matches an ongoing/polling/waiting or no-op turn
+/// (`Q1095 hold-polling-turns` & `remote-quiet-finish`).
+pub fn should_hold_finished_text(message: &str) -> bool {
     let trimmed = message.trim();
-    if trimmed.is_empty() || thread.is_resolved() || has_note_since_last_report(thread) {
+    if trimmed.is_empty() {
         return false;
     }
     if trimmed.contains(RESULT_HANDOVER_MARKERS) {
@@ -138,6 +149,19 @@ pub fn should_hold_finished_report(message: &str, thread: &ThreadRecord) -> bool
         || super::idle_wait::says_it_carries_on(trimmed)
         || has_in_between_waiting_phrase(&lower)
         || has_duplicate_or_noop_phrase(&lower)
+}
+
+/// True when `message` mentions an error, failure, blocker, or question/approval signal that
+/// should wake a coordinator even on a follow-up turn.
+pub fn reply_has_blocker_error_or_pr(message: &str) -> bool {
+    let trimmed = message.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let lower = trimmed.to_lowercase();
+    has_blocker_or_error(&lower)
+        || has_question_or_needs_you(trimmed, &lower)
+        || has_pr_reference(&lower)
 }
 
 /// Attaches held in-between updates onto a real report body for the same thread.
@@ -580,7 +604,7 @@ fn has_substantive_finding(lower: &str) -> bool {
 }
 
 fn has_in_between_waiting_phrase(lower: &str) -> bool {
-    const PHRASES: [&str; 19] = [
+    const PHRASES: [&str; 35] = [
         "waiting on ",
         "waiting for ",
         "still in progress",
@@ -589,6 +613,25 @@ fn has_in_between_waiting_phrase(lower: &str) -> bool {
         "still testing",
         "still checking",
         "still waiting",
+        "still running",
+        "still processing",
+        "still uploading",
+        "still queued",
+        "still pending",
+        "checking again",
+        "will check again",
+        "polling ",
+        "monitoring the ",
+        "waiting on ci",
+        "waiting for ci",
+        "waiting on testflight",
+        "waiting for testflight",
+        "waiting on github actions",
+        "waiting for github actions",
+        "waiting on notarization",
+        "waiting for notarization",
+        "in progress on testflight",
+        "in progress on github",
         "report when it",
         "report back when",
         "report once it",
@@ -597,11 +640,13 @@ fn has_in_between_waiting_phrase(lower: &str) -> bool {
         "will report when",
         "i'll report when",
         "will report once",
+    ];
+    const EXTRA_PHRASES: [&str; 3] = [
         "i'll report once",
         "i'll push and report",
         "will push and report",
     ];
-    PHRASES.iter().any(|phrase| {
+    PHRASES.iter().chain(EXTRA_PHRASES.iter()).any(|phrase| {
         lower.match_indices(phrase).any(|(at, _)| {
             let before = &lower[..at];
             let sentence = before

@@ -87,6 +87,48 @@ pub(crate) const CLAUDE_QUESTION_TOOL: &str = "AskUserQuestion";
 /// comma-separated value to `--disallowedTools` so the variadic option never eats later args.
 pub(crate) const CLAUDE_COORDINATOR_DISALLOWED_TOOLS: &str = "AskUserQuestion,Agent,Task,Workflow";
 
+/// Slim built-in tool whitelist for Coordinator v2 Claude sessions (`--tools`).
+///
+/// CDXC:Coordinators 2026-12-12 DECISION:
+/// User picked `slim-coordinator-instructions` + `strip-unused-tools-skills` + `no-raw-image-reads`
+/// (Q1094) after the 74-hour real-world audit of `Ghostex PM v2` showed an 82k-token post-compaction
+/// floor dominated by 84 KB repo `AGENTS.md`, 37.5 KB `Artifact` + unused coding tool schemas,
+/// 21.3 KB `skill_listing`, and 18.5 KB non-connector MCP bloat. Limiting built-ins to the six
+/// coordination/read tools (paired with `--setting-sources user`, `--strict-mcp-config`,
+/// `claudeMdExcludes`, and `skillOverrides` -> `"off"` while keeping `/compact` intact) drops the
+/// post-compaction floor by more than half without touching v1 coordinators, worker threads, or
+/// Ghostex connectors.
+pub(crate) const CLAUDE_V2_COORDINATOR_TOOLS: &str = "Bash,Read,Glob,Grep,WebFetch,WebSearch";
+
+/// Defense-in-depth disallowed tools for Coordinator v2 Claude sessions, covering older Claude CLIs
+/// that do not advertise `--tools` as well as any deferred coding/subagent tools.
+pub(crate) const CLAUDE_V2_COORDINATOR_DISALLOWED_TOOLS: &str = "AskUserQuestion,Agent,Task,Workflow,Artifact,ArtifactComments,ArtifactData,Edit,Write,NotebookEdit,Skill,SendMessage,ScheduleWakeup,ReportFindings,ListAgents,DesignSync,EnterPlanMode,ExitPlanMode,EnterWorktree,ExitWorktree,TodoWrite,TaskCreate,TaskUpdate,TaskList,TaskGet,TaskOutput,TaskStop,CronCreate,CronDelete,CronList,RemoteTrigger,Monitor,LSP";
+
+/// Claude Code bundled coding/research skills turned off on Coordinator v2 sessions via
+/// `skillOverrides` (never using `--disable-slash-commands`, which also disables `/compact`).
+const CLAUDE_V2_COORDINATOR_DISABLED_BUNDLED_SKILLS: &[&str] = &[
+    "advisor",
+    "batch",
+    "claude-api",
+    "claude-approvals",
+    "code-review",
+    "dataviz",
+    "debug",
+    "deep-research",
+    "design",
+    "design-sync",
+    "fewer-permission-prompts",
+    "loop",
+    "plugin-authoring",
+    "run",
+    "run-skill-generator",
+    "schedule",
+    "simplify",
+    "update-config",
+    "verify",
+    "workflow-authoring",
+];
+
 const CLAUDE_COORDINATOR_DISALLOWED_TOOL_LIST: &[&str] =
     &[CLAUDE_QUESTION_TOOL, "Agent", "Task", "Workflow"];
 
@@ -600,4 +642,51 @@ pub(crate) fn coordinator_launch_tools_off(family: Option<&str>, command: &str) 
 /// exports when the coordinator's terminal starts (launch_env.rs).
 pub(crate) fn launched_as_coordinator() -> bool {
     std::env::var(super::COORDINATOR_ROLE_ENV).as_deref() == Ok("coordinator")
+}
+
+/// Whether this process runs as a Coordinator v2 session's agent (or its Native host).
+pub(crate) fn launched_as_v2_coordinator() -> bool {
+    launched_as_coordinator()
+        && std::env::var(super::COORDINATOR_GENERATION_ENV).as_deref() == Ok("v2")
+}
+
+/// `claudeMdExcludes` glob patterns that stop Claude Code from preloading the project repository's
+/// `CLAUDE.md` and `AGENTS.md` into a Coordinator v2 session while keeping the user's own
+/// `~/.claude/CLAUDE.md` intact (Q1094 `slim-coordinator-instructions`).
+pub(crate) fn claude_v2_coordinator_md_excludes(cwd: Option<&str>) -> Vec<Value> {
+    let Some(cwd) = cwd.map(str::trim).filter(|path| !path.is_empty()) else {
+        return Vec::new();
+    };
+    let normalized = cwd.replace('\\', "/");
+    let root = normalized.trim_end_matches('/');
+    if root.is_empty() {
+        return Vec::new();
+    }
+    vec![
+        json!(format!("{root}/CLAUDE.md")),
+        json!(format!("{root}/AGENTS.md")),
+        json!(format!("{root}/**/CLAUDE.md")),
+        json!(format!("{root}/**/AGENTS.md")),
+    ]
+}
+
+/// `skillOverrides` map turning off installed user/agent skills and bundled coding skills on a
+/// Coordinator v2 session without touching built-in REPL commands like `/compact` or `/clear`
+/// (Q1094 `strip-unused-tools-skills`).
+pub(crate) fn claude_v2_coordinator_skill_overrides(home: &std::path::Path) -> Map<String, Value> {
+    let mut overrides = Map::new();
+    for skill in CLAUDE_V2_COORDINATOR_DISABLED_BUNDLED_SKILLS {
+        overrides.insert((*skill).to_string(), json!("off"));
+    }
+    for dir in [
+        home.join(".claude").join("skills"),
+        home.join(crate::agent_skills::CANONICAL_AGENT_SKILLS_DIR),
+    ] {
+        for name in ghostex_agent_sync::fsx::child_names(&dir) {
+            if !name.is_empty() && !name.starts_with('.') {
+                overrides.insert(name, json!("off"));
+            }
+        }
+    }
+    overrides
 }

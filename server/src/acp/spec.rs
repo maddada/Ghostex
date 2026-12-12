@@ -1494,7 +1494,25 @@ pub(crate) fn build_ghostex_claude_settings_json(
             serde_json::Value::Bool(true),
         );
     }
-    crate::agent_skills_session::write_ghostex_skills_into_settings(&mut settings);
+    if crate::coordinators::launched_as_v2_coordinator() {
+        let excludes = crate::coordinators::claude_v2_coordinator_md_excludes(cwd);
+        if !excludes.is_empty() {
+            settings.insert(
+                "claudeMdExcludes".to_string(),
+                serde_json::Value::Array(excludes),
+            );
+        }
+        let home = crate::resume_lookup::home_dir();
+        let overrides = crate::coordinators::claude_v2_coordinator_skill_overrides(&home);
+        if !overrides.is_empty() {
+            settings.insert(
+                "skillOverrides".to_string(),
+                serde_json::Value::Object(overrides),
+            );
+        }
+    } else {
+        crate::agent_skills_session::write_ghostex_skills_into_settings(&mut settings);
+    }
 
     let mut deny_rules = crate::agents::claude_deny_rules_for_session(cwd, profile.gbot_api_chat);
     if profile.gbot_computer_use_off {
@@ -1698,8 +1716,24 @@ pub fn build_cli_switch_argv_with_options(
             inner_args.push(flag.to_string());
         }
         // A coordinator switched to its terminal stays without its question tool and built-in
-        // subagent/workflow tools (coordinators/question_ping.rs).
-        if crate::coordinators::launched_as_coordinator() {
+        // subagent/workflow tools (coordinators/question_ping.rs). Coordinator v2 also keeps its
+        // slim built-in tool whitelist, user-only setting sources, and strict MCP config (Q1094).
+        if crate::coordinators::launched_as_v2_coordinator() {
+            if super::claude_chrome::claude_cli_supports_setting_sources(None) {
+                inner_args.push("--setting-sources".to_string());
+                inner_args.push("user".to_string());
+            }
+            if super::claude_chrome::claude_cli_supports_strict_mcp_config(None) {
+                inner_args.push("--strict-mcp-config".to_string());
+            }
+            if super::claude_chrome::claude_cli_supports_tools(None) {
+                inner_args.push("--tools".to_string());
+                inner_args.push(crate::coordinators::CLAUDE_V2_COORDINATOR_TOOLS.to_string());
+            }
+            inner_args.push("--disallowedTools".to_string());
+            inner_args
+                .push(crate::coordinators::CLAUDE_V2_COORDINATOR_DISALLOWED_TOOLS.to_string());
+        } else if crate::coordinators::launched_as_coordinator() {
             inner_args.push("--disallowedTools".to_string());
             inner_args.push(crate::coordinators::CLAUDE_COORDINATOR_DISALLOWED_TOOLS.to_string());
         }
@@ -1741,9 +1775,15 @@ pub fn build_cli_switch_argv_with_options(
             }
         }
         // A Codex coordinator switched to its terminal stays without native subagents
-        // (CDXC:Coordinators 2026-12-09 in coordinators/question_ping.rs).
+        // (CDXC:Coordinators 2026-12-09 in coordinators/question_ping.rs), and v2 coordinators
+        // also drop unused lean Codex features (Q1094).
         if crate::coordinators::launched_as_coordinator() {
-            for feat in crate::agents::coordinator_codex_disabled_features() {
+            let disabled = if crate::coordinators::launched_as_v2_coordinator() {
+                crate::agents::coordinator_v2_codex_disabled_features()
+            } else {
+                crate::agents::coordinator_codex_disabled_features()
+            };
+            for feat in disabled {
                 if !inner_args
                     .windows(2)
                     .any(|pair| pair[0] == "--disable" && pair[1] == feat)

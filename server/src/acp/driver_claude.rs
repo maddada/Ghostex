@@ -1268,7 +1268,10 @@ fn spawn_and_init_claude(
         argv.push("--effort".to_string());
         argv.push(effort.to_string());
     }
-    if super::claude_chrome::should_pass_chrome_flag(&parsed.profile, &acp_envs, &prog) {
+    let v2_coordinator = crate::coordinators::launched_as_v2_coordinator();
+    if (!v2_coordinator || parsed.profile.claude_chrome)
+        && super::claude_chrome::should_pass_chrome_flag(&parsed.profile, &acp_envs, &prog)
+    {
         argv.push("--chrome".to_string());
     }
     let suggestions_on = crate::agents::claude_prompt_suggestions::enabled();
@@ -1281,8 +1284,24 @@ fn spawn_and_init_claude(
     }
     // A coordinator's Claude starts without its own question tool or built-in subagent/workflow
     // tools: questions go to Needs you and delegated work goes to Ghostex worker threads
-    // (CDXC:Coordinators 2026-12-03 & 2026-12-09 in coordinators/question_ping.rs).
-    if crate::coordinators::launched_as_coordinator() {
+    // (CDXC:Coordinators 2026-12-03 & 2026-12-09 in coordinators/question_ping.rs). Coordinator v2
+    // also trims the post-compaction floor via `--setting-sources user`, `--strict-mcp-config`,
+    // and the slim `--tools` whitelist while preserving Ghostex connectors and `/compact` (Q1094).
+    if v2_coordinator {
+        if super::claude_chrome::claude_cli_supports_setting_sources(Some(&prog)) {
+            argv.push("--setting-sources".to_string());
+            argv.push("user".to_string());
+        }
+        if super::claude_chrome::claude_cli_supports_strict_mcp_config(Some(&prog)) {
+            argv.push("--strict-mcp-config".to_string());
+        }
+        if super::claude_chrome::claude_cli_supports_tools(Some(&prog)) {
+            argv.push("--tools".to_string());
+            argv.push(crate::coordinators::CLAUDE_V2_COORDINATOR_TOOLS.to_string());
+        }
+        argv.push("--disallowedTools".to_string());
+        argv.push(crate::coordinators::CLAUDE_V2_COORDINATOR_DISALLOWED_TOOLS.to_string());
+    } else if crate::coordinators::launched_as_coordinator() {
         argv.push("--disallowedTools".to_string());
         argv.push(crate::coordinators::CLAUDE_COORDINATOR_DISALLOWED_TOOLS.to_string());
     }

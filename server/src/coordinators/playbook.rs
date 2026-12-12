@@ -21,7 +21,7 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
 use super::records::{now_iso, sql_error, SessionKey};
-use super::role::{coordinator_guide_for, coordinator_playbook};
+use super::role::{coordinator_guide_for_version, coordinator_playbook};
 use crate::domain::{DomainRepository, DomainStateError};
 use crate::paths::GxserverPaths;
 
@@ -1554,7 +1554,8 @@ fn guide_for_detailed_version(
     let (effective_playbook, has_section_override) =
         apply_section_overrides(&base_playbook, &playbooks.section_overrides, project_map);
     let overrides = playbooks.overrides_text();
-    let guide = coordinator_guide_for(&effective_playbook, &overrides, paths);
+    let guide =
+        coordinator_guide_for_version(&effective_playbook, &overrides, paths, coord_version);
     let version = digest(&guide);
     Ok((guide, version, source, has_section_override))
 }

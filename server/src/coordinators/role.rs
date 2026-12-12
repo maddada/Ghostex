@@ -199,6 +199,16 @@ pub const PLAYBOOK_OVERRIDES_PRECEDENCE: &str = "The user wrote these overrides 
 /// `coordinator_guide_for`): news in prose.
 pub const COORDINATOR_REPLY_FORMAT: &str = "Reply format: keep chat replies to 1-3 short lines; never repeat what the Inbox already shows (In progress, Statuses, Blocked, Pings). Name work in plain words (no bare W<n>). Put every user ask in a ping or page, never plain text only. No marked emoji sections (Marked handovers is Off).";
 
+/// Plain 1-3 sentence reply format for Coordinator v2 sessions (retires legacy v1 emoji handover
+/// sections on v2 so replies stop duplicating the Inbox).
+///
+/// CDXC:Coordinators 2026-12-12 DECISION:
+/// User picked `plain-short-replies` (Q1096) on the 74-hour `Ghostex PM v2` audit: v2 coordinators
+/// reply in 1-3 plain sentences instead of repeating Inbox buckets under v1 emoji handover
+/// sections (`✅ Done`, `🛫 Kicked off`, `🔄 In progress`, etc.). v1 coordinators keep `Marked
+/// handovers` unchanged.
+pub const COORDINATOR_V2_REPLY_FORMAT: &str = "Reply format (Coordinator v2): keep chat replies to 1-3 plain sentences; no legacy v1 emoji handover sections. Never repeat what the Inbox already shows (In progress, Finished, Blocked, Pings); include one-line `[Title](url)` links only for Unlinked Live pages. Name work in plain words (no bare W<n>). Put every user ask in a ping or page, never plain text only.";
+
 /// The reply format a coordinator's guide ends with while Marked handovers is Coordinators only or
 /// Every session, after the line that names the value ([`coordinator_marked_reply_format`]): what a
 /// coordinator does differently, then the note every other session gets under Every session
@@ -233,6 +243,20 @@ pub fn coordinator_marked_reply_format(setting: MarkedHandovers) -> String {
 }
 
 pub fn coordinator_guide_for(playbook: &str, overrides: &str, paths: &GxserverPaths) -> String {
+    coordinator_guide_for_version(
+        playbook,
+        overrides,
+        paths,
+        super::v2_rollout::CoordinatorVersion::V1,
+    )
+}
+
+pub fn coordinator_guide_for_version(
+    playbook: &str,
+    overrides: &str,
+    paths: &GxserverPaths,
+    coord_version: super::v2_rollout::CoordinatorVersion,
+) -> String {
     let playbook = playbook.trim();
     // CDXC:Coordinators 2026-11-10 DECISION:
     // User (Q2166 "A"): for coordinators the work item cards take over the handover's status
@@ -264,9 +288,11 @@ pub fn coordinator_guide_for(playbook: &str, overrides: &str, paths: &GxserverPa
     // SEE-ALSO: server/src/agents/marked_handovers.rs (`coordinator_marks_replies`, the note),
     // server/src/coordinators/playbook.md "Your reply" (says the guide's reply format decides).
     let setting = crate::agents::marked_handovers_setting(paths);
-    // Coordinators v2: single compact reply-format line (drops redundant 414-word
-    // MARKED_HANDOVERS_NOTE repetition and retired-skill migration residue; GitHub #1354).
-    let mut guide = if setting.coordinators() {
+    // Coordinators v2 (Q1096 `plain-short-replies`): retire legacy v1 emoji handover sections on
+    // v2 coordinators in favor of 1-3 plain sentences; v1 keeps Marked handovers unchanged.
+    let mut guide = if coord_version == super::v2_rollout::CoordinatorVersion::V2 {
+        format!("{playbook}\n\n{COORDINATOR_V2_REPLY_FORMAT}\n")
+    } else if setting.coordinators() {
         format!(
             "{playbook}\n\n{}\n",
             coordinator_marked_reply_format(setting)
@@ -418,6 +444,9 @@ pub fn coordinator_role_again(
         "{why}, but this session is still this project's Ghostex coordinator: the user talks only to you, and you hand real work to thread sessions. {}\n\nBefore your next reply, run `ghostex coordinator guide` and follow it for the rest of the session, then `ghostex coordinator status` for your goal, standing instructions, threads and work items. Your threads keep reporting to this session.",
         coordinator_skill_line(family)
     );
+    if super::v2_rollout::is_coordinator_v2(db, key) {
+        text.push_str("\n\nProject CLAUDE.md/AGENTS.md is omitted on coordinators to keep context slim; worker threads load it automatically, and you can read or rg it only when a specific project rule comes up.");
+    }
     if let Some((summary, _)) = super::work::compaction_summary(db, key) {
         text.push_str("\n\n");
         text.push_str(&summary);

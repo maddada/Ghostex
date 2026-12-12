@@ -9,6 +9,14 @@ use crate::util::{root, Res};
 
 const VERSIONS: &str = "server/src/coordinators/versions.rs";
 
+/// Hard word-count ceiling for the Coordinator v2 core playbook (`playbook.md`).
+///
+/// CDXC:Coordinators 2026-12-12 DECISION:
+/// User picked `cap-playbook-budget` (Q1096) after the 74-hour `Ghostex PM v2` audit showed
+/// `playbook.md` had grown 82% (964 -> 1,754 words) across 21 minor bumps. `cargo xtask typecheck`
+/// fails if `playbook.md` exceeds 1,200 words so detailed edge cases stay in `playbook_chapters.md`.
+const V2_PLAYBOOK_MAX_WORDS: usize = 1_200;
+
 /// Each generation: its name, the releases constant in [`VERSIONS`], its playbook and chapters.
 const GENERATIONS: &[(&str, &str, &str, &str)] = &[
     (
@@ -76,7 +84,17 @@ pub fn check() -> Res {
     for (generation, constant, playbook, chapters) in GENERATIONS {
         let read =
             |path: &str| fs::read(root().join(path)).map_err(|error| format!("{path}: {error}"));
-        let mut bytes = read(playbook)?;
+        let playbook_bytes = read(playbook)?;
+        if *generation == "v2" {
+            let text = String::from_utf8_lossy(&playbook_bytes);
+            let words = text.split_whitespace().count();
+            if words > V2_PLAYBOOK_MAX_WORDS {
+                bail!(
+                    "Coordinator v2 core playbook ({playbook}) has {words} words, exceeding the {V2_PLAYBOOK_MAX_WORDS}-word budget.\nMove detailed flags and edge-case rules into {chapters} so `ghostex coordinator guide` stays slim."
+                );
+            }
+        }
+        let mut bytes = playbook_bytes;
         bytes.push(0);
         bytes.extend(read(chapters)?);
         let fingerprint = fnv1a64(bytes.into_iter().filter(|byte| *byte != b'\r'));
