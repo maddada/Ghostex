@@ -406,6 +406,7 @@ pub fn dispatch_zmx_lifecycle_endpoint(
                     crate::project_folder_problem::recheck_project_folder(project_id);
                 }
             }
+            let mut provider_started = false;
             if endpoint_path == "/api/wakeSession"
                 && !restore_blocked
                 && wake_requires_session_provider_start(&attach)
@@ -437,13 +438,14 @@ pub fn dispatch_zmx_lifecycle_endpoint(
                 the attach re-run reuses that observation too. Both hand-offs
                 are scoped to this one request; nothing else skips a probe.
                 */
-                let (_, observed_after_start) = start_session_provider_with_observed_state(
+                let (start, observed_after_start) = start_session_provider_with_observed_state(
                     repository,
                     &provider_params,
                     context,
                     agent_settings,
                     ObservedProviderState::Missing,
                 )?;
+                provider_started = start.get("started").and_then(Value::as_bool) == Some(true);
                 attach = create_attach_session_metadata_with_observed_state(
                     repository,
                     params,
@@ -477,8 +479,14 @@ pub fn dispatch_zmx_lifecycle_endpoint(
                     repository,
                     &lifecycle_session,
                 );
-                let session =
-                    apply_wake_session_activity_suppression(repository, &lifecycle_session)?;
+                // CDXC:SessionSleep 2026-12-12 WHY: A wake can reattach to a live agent.
+                // Resetting its activity erases its approval card until the host reports
+                // the same pending request again. Only a fresh start has stale activity.
+                let session = if provider_started {
+                    apply_wake_session_activity_suppression(repository, &lifecycle_session)?
+                } else {
+                    lifecycle_session
+                };
                 attach
                     .as_object_mut()
                     .expect("attach object")
