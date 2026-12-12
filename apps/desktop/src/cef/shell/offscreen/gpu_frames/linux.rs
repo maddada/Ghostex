@@ -181,7 +181,10 @@ fn import_probe(context: &WgpuContext) -> Result<()> {
         DevicePixels(PROBE_SIZE as i32),
     );
     let target = context.create_dynamic_texture(probe_size)?;
-    target.copy_from_external_textures(&[(&imported, point(DevicePixels(0), DevicePixels(0)))], true)?;
+    target.copy_from_external_textures(
+        &[(&imported, point(DevicePixels(0), DevicePixels(0)))],
+        true,
+    )?;
     let pixels = target.read_back()?;
     if pixels.iter().all(|byte| *byte == 0) {
         bail!("the imported buffer read back as all zeros");
@@ -449,16 +452,17 @@ impl Target {
         anyhow::ensure!(plane.fd >= 0, "no dmabuf fd");
 
         let mut st: libc::stat = unsafe { std::mem::zeroed() };
-        let cache_key = (unsafe { libc::fstat(plane.fd, &mut st) } == 0).then_some(DmabufSourceKey {
-            dev: st.st_dev as u64,
-            ino: st.st_ino as u64,
-            width: coded.width as u32,
-            height: coded.height as u32,
-            format,
-            modifier: info.modifier,
-            stride: plane.stride,
-            offset: plane.offset,
-        });
+        let cache_key =
+            (unsafe { libc::fstat(plane.fd, &mut st) } == 0).then_some(DmabufSourceKey {
+                dev: st.st_dev as u64,
+                ino: st.st_ino as u64,
+                width: coded.width as u32,
+                height: coded.height as u32,
+                format,
+                modifier: info.modifier,
+                stride: plane.stride,
+                offset: plane.offset,
+            });
 
         let trace = super::trace();
         let t0 = trace.then(std::time::Instant::now);

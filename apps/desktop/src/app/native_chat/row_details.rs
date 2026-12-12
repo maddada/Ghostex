@@ -73,25 +73,19 @@ impl DetailRows {
         let mut fallback_subagent = false;
         let main_count = main_list.item_count();
         let subagent_count = subagent_list.item_count();
-        let mut note_key = |key: &str| {
-            match self.owners.get(key) {
-                Some(row) if row.main && row.count == main_count && row.index < main_count => {
-                    main_rows.push(row.index);
-                }
-                Some(row)
-                    if !row.main
-                        && row.count == subagent_count
-                        && row.index < subagent_count =>
-                {
-                    subagent_rows.push(row.index);
-                }
-                Some(row) if row.main => fallback_main = true,
-                Some(_) => fallback_subagent = true,
-                None => {
-                    fallback_main = true;
-                    if subagent_open {
-                        fallback_subagent = true;
-                    }
+        let mut note_key = |key: &str| match self.owners.get(key) {
+            Some(row) if row.main && row.count == main_count && row.index < main_count => {
+                main_rows.push(row.index);
+            }
+            Some(row) if !row.main && row.count == subagent_count && row.index < subagent_count => {
+                subagent_rows.push(row.index);
+            }
+            Some(row) if row.main => fallback_main = true,
+            Some(_) => fallback_subagent = true,
+            None => {
+                fallback_main = true;
+                if subagent_open {
+                    fallback_subagent = true;
                 }
             }
         };

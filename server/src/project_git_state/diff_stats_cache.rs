@@ -85,7 +85,8 @@ where
             .await
             .unwrap_or(false);
             if watchable {
-                let cache = CACHE.get_or_init(|| ChangeGatedCache::named("projectMultiRepoGitState"));
+                let cache =
+                    CACHE.get_or_init(|| ChangeGatedCache::named("projectMultiRepoGitState"));
                 let project_id = project.get("projectId").and_then(Value::as_str);
                 let repos_sig: String = set
                     .repos

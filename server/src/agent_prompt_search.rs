@@ -97,7 +97,11 @@ impl CachedStore {
         total
     }
 
-    fn cached_facets(&mut self, kinds: &[RecordKind], agents: &[Agent]) -> (Vec<String>, Vec<Agent>) {
+    fn cached_facets(
+        &mut self,
+        kinds: &[RecordKind],
+        agents: &[Agent],
+    ) -> (Vec<String>, Vec<Agent>) {
         let key = facet_cache_key(kinds, agents);
         let token = self.store.change_token();
         if let Some((cached_token, projects, present_agents)) = self.facets_cache.get(&key) {
@@ -388,7 +392,8 @@ fn with_store_policy<T>(
     let outside_chats = crate::agent_data_access::outside_chats_allowed(paths);
     let (_, cache_root, favorites_path) = resolve_search_paths(paths);
     let store_root = store_root_for(&cache_root, outside_chats);
-    let force_sync = force_refresh || (sync_when_stale && FORCE_NEXT_SYNC.swap(false, Ordering::AcqRel));
+    let force_sync =
+        force_refresh || (sync_when_stale && FORCE_NEXT_SYNC.swap(false, Ordering::AcqRel));
 
     if !force_sync {
         let mut guard = cache().lock().map_err(|_| PromptSearchError {

@@ -409,7 +409,8 @@ impl SearchStore {
                     if rec.kind == RecordKind::User {
                         if let Some(old) = map.get(&key_u64) {
                             let changed = rec.ts > old.ts
-                                || (!rec.title.is_empty() && str_hash(&rec.title) != old.title_hash)
+                                || (!rec.title.is_empty()
+                                    && str_hash(&rec.title) != old.title_hash)
                                 || (!rec.project.is_empty()
                                     && str_hash(&rec.project) != old.project_hash)
                                 || (!rec.session.is_empty()
@@ -965,14 +966,12 @@ impl SearchStore {
             return Ok(None);
         };
         let kind = RecordKind::parse(&kind_str).unwrap_or(RecordKind::User);
-        let meta: Meta = if meta_json.is_empty()
-            || meta_json == "{}"
-            || meta_json == default_meta_json()
-        {
-            Meta::default()
-        } else {
-            serde_json::from_str(&meta_json).unwrap_or_default()
-        };
+        let meta: Meta =
+            if meta_json.is_empty() || meta_json == "{}" || meta_json == default_meta_json() {
+                Meta::default()
+            } else {
+                serde_json::from_str(&meta_json).unwrap_or_default()
+            };
         Ok(Some(Record {
             agent,
             kind,
@@ -1181,12 +1180,10 @@ impl SearchStore {
                          LIMIT ?"
                     );
                     if let Ok(mut stmt) = self.conn.prepare(&sql) {
-                        if let Ok(rows) =
-                            stmt.query_map(params_from_iter(params.iter()), |row| {
-                                let key: String = row.get(9)?;
-                                Ok((Self::row_to_record(row)?, key))
-                            })
-                        {
+                        if let Ok(rows) = stmt.query_map(params_from_iter(params.iter()), |row| {
+                            let key: String = row.get(9)?;
+                            Ok((Self::row_to_record(row)?, key))
+                        }) {
                             for item in rows.flatten() {
                                 if let (Some(rec), key) = item {
                                     if seen_keys.insert(key) {

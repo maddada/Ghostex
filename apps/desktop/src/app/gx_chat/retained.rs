@@ -60,7 +60,11 @@ pub(super) fn write(key: &str, value: Option<&str>, now_ms: i64) -> Result<(), &
 /// a coalescing sequential writer thread so multi-MB `synchronous=FULL` SQLite flushes never stall
 /// chat turns (`timers` lane `gxChat.host.slowTurn`).
 #[cfg(not(ghostex_web))]
-pub(super) fn write_async(key: String, value: Option<String>, now_ms: i64) -> Result<(), &'static str> {
+pub(super) fn write_async(
+    key: String,
+    value: Option<String>,
+    now_ms: i64,
+) -> Result<(), &'static str> {
     use std::collections::BTreeMap;
     use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
@@ -78,22 +82,24 @@ pub(super) fn write_async(key: String, value: Option<String>, now_ms: i64) -> Re
         let worker = Arc::clone(&pending);
         let _ = std::thread::Builder::new()
             .name("ghostex-gx-chat-snapshots".to_string())
-            .spawn(move || loop {
-                let next = {
-                    let mut queue = worker
-                        .queue
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner());
-                    while queue.is_empty() {
-                        queue = worker
-                            .ready
-                            .wait(queue)
+            .spawn(move || {
+                loop {
+                    let next = {
+                        let mut queue = worker
+                            .queue
+                            .lock()
                             .unwrap_or_else(|poisoned| poisoned.into_inner());
+                        while queue.is_empty() {
+                            queue = worker
+                                .ready
+                                .wait(queue)
+                                .unwrap_or_else(|poisoned| poisoned.into_inner());
+                        }
+                        queue.pop_first()
+                    };
+                    if let Some((key, (value, now_ms))) = next {
+                        let _ = write(&key, value.as_deref(), now_ms);
                     }
-                    queue.pop_first()
-                };
-                if let Some((key, (value, now_ms))) = next {
-                    let _ = write(&key, value.as_deref(), now_ms);
                 }
             });
         pending
@@ -109,7 +115,11 @@ pub(super) fn write_async(key: String, value: Option<String>, now_ms: i64) -> Re
 }
 
 #[cfg(ghostex_web)]
-pub(super) fn write_async(key: String, value: Option<String>, now_ms: i64) -> Result<(), &'static str> {
+pub(super) fn write_async(
+    key: String,
+    value: Option<String>,
+    now_ms: i64,
+) -> Result<(), &'static str> {
     write(&key, value.as_deref(), now_ms)
 }
 

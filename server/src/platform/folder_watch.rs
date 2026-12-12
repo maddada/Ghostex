@@ -884,13 +884,15 @@ pub(crate) fn git_meta_stamp(repos: &[&Path], watched_root: Option<&Path>) -> Op
                 std::fs::canonicalize(dir).is_ok_and(|real_dir| real_dir.starts_with(root))
             });
             if !covered_by_watch {
-                if !hash_refs_tree(&mut hasher, &dir.join("refs/heads"), &mut external_ref_budget)
-                    || !hash_refs_tree(
-                        &mut hasher,
-                        &dir.join("refs/remotes"),
-                        &mut external_ref_budget,
-                    )
-                {
+                if !hash_refs_tree(
+                    &mut hasher,
+                    &dir.join("refs/heads"),
+                    &mut external_ref_budget,
+                ) || !hash_refs_tree(
+                    &mut hasher,
+                    &dir.join("refs/remotes"),
+                    &mut external_ref_budget,
+                ) {
                     return None;
                 }
             }

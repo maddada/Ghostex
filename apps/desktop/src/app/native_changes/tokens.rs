@@ -201,8 +201,7 @@ pub(crate) fn tokenize_diff_line(content: &str) -> Vec<(std::ops::Range<usize>, 
                 DiffTokenKind::Keyword
             } else if is_literal(word) {
                 DiffTokenKind::Literal
-            } else if is_primitive_type(word)
-                || word.starts_with(|c: char| c.is_ascii_uppercase())
+            } else if is_primitive_type(word) || word.starts_with(|c: char| c.is_ascii_uppercase())
             {
                 DiffTokenKind::Type
             } else if next == Some('(') {

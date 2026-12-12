@@ -72,13 +72,27 @@ impl Scanner {
             sub
         };
 
-        let claude_cache = cached_by_agent.remove(Agent::Claude.label()).unwrap_or_default();
-        let codex_cache = cached_by_agent.remove(Agent::Codex.label()).unwrap_or_default();
-        let pi_cache = cached_by_agent.remove(Agent::Pi.label()).unwrap_or_default();
-        let cursor_cache = cached_by_agent.remove(Agent::Cursor.label()).unwrap_or_default();
-        let grok_cache = cached_by_agent.remove(Agent::Grok.label()).unwrap_or_default();
-        let agy_cache = cached_by_agent.remove(Agent::Antigravity.label()).unwrap_or_default();
-        let omp_cache = cached_by_agent.remove(Agent::Omp.label()).unwrap_or_default();
+        let claude_cache = cached_by_agent
+            .remove(Agent::Claude.label())
+            .unwrap_or_default();
+        let codex_cache = cached_by_agent
+            .remove(Agent::Codex.label())
+            .unwrap_or_default();
+        let pi_cache = cached_by_agent
+            .remove(Agent::Pi.label())
+            .unwrap_or_default();
+        let cursor_cache = cached_by_agent
+            .remove(Agent::Cursor.label())
+            .unwrap_or_default();
+        let grok_cache = cached_by_agent
+            .remove(Agent::Grok.label())
+            .unwrap_or_default();
+        let agy_cache = cached_by_agent
+            .remove(Agent::Antigravity.label())
+            .unwrap_or_default();
+        let omp_cache = cached_by_agent
+            .remove(Agent::Omp.label())
+            .unwrap_or_default();
 
         let (
             claude,

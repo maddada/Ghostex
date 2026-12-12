@@ -176,9 +176,7 @@ fn line_highlights(
             ci += 1;
         }
         let (active_tok, tok_next) = match tokens.get(ti) {
-            Some((range, tok_kind)) if range.start <= pos => {
-                (Some(*tok_kind), range.end.min(len))
-            }
+            Some((range, tok_kind)) if range.start <= pos => (Some(*tok_kind), range.end.min(len)),
             Some((range, _)) => (None, range.start.min(len)),
             None => (None, len),
         };

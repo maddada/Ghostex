@@ -642,15 +642,12 @@ impl ChangesView {
 
             let outcome = match answer {
                 Ok(answer)
-                    if answer.get("isRepo").and_then(serde_json::Value::as_bool)
-                        == Some(false) =>
+                    if answer.get("isRepo").and_then(serde_json::Value::as_bool) == Some(false) =>
                 {
                     LoadOutcome::NotRepo
                 }
                 Ok(answer)
-                    if answer
-                        .get("unchanged")
-                        .and_then(serde_json::Value::as_bool)
+                    if answer.get("unchanged").and_then(serde_json::Value::as_bool)
                         == Some(true) =>
                 {
                     LoadOutcome::Unchanged
@@ -658,12 +655,12 @@ impl ChangesView {
                 Ok(answer) => {
                     // Fingerprint check and full patch parse run off the UI thread so large diffs
                     // never drop frames on 3-second refreshes.
-                    let parsed = cx
-                        .background_executor()
-                        .spawn(async move {
-                            ChangesData::from_answer_if_changed(&answer, previous_fp)
-                        })
-                        .await;
+                    let parsed =
+                        cx.background_executor()
+                            .spawn(async move {
+                                ChangesData::from_answer_if_changed(&answer, previous_fp)
+                            })
+                            .await;
                     match parsed {
                         Some(data) => LoadOutcome::Updated(data),
                         None => LoadOutcome::Unchanged,

@@ -25,7 +25,10 @@ use super::{
 };
 use base64::Engine as _;
 use gpui::{App, Bounds, Context, Pixels, Point, Rgba, Size, Window, point, px, size};
-use std::{sync::Arc, time::{Duration, Instant}};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 /// The picture's largest width in pixels: under the glass's blur no finer detail survives.
 const PICTURE_MAX_WIDTH: u32 = 640;

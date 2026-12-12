@@ -122,11 +122,7 @@ impl GhostexGpuiApp {
             } else {
                 GpuiRemoteGxserverConnectState::Connecting.wire_status_state()
             };
-            self.dispatch_gpui_remote_machine_status(
-                remote_machine_id.as_str(),
-                status_state,
-                cx,
-            );
+            self.dispatch_gpui_remote_machine_status(remote_machine_id.as_str(), status_state, cx);
         }
         if !automatic {
             // CDXC:Notices 2026-11-06: the toasts name the computer, never "GPUI" or "gxserver" (Q1410, Q1412).
