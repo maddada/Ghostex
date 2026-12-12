@@ -23,6 +23,7 @@ How to use this file:
 ### Chat
 
 - **Default view for compatible agents** `preferredAgentInterface` (one of terminal | chat; default chat): Automatically switch to chat as soon as Ghostex detects that an agent session supports it. Option labels: terminal = Terminal, chat = Chat.
+- **Picking a model** `chatModelPickScope` (one of default | session; default default): What picking a model or reasoning effort in a chat's model picker does: make it the default for new chats too, or change it for this chat only. Right-click a pick (on the phone, the other button) to do the opposite. Agents that can't keep a pick to one chat always save it as their default. The phone follows this too. Option labels: default = Make it the default, session = This chat only.
 - **Work item topics** `workItemTopics` (boolean, default false) [power user flag]: Shows the Topic line at the top of the Work items panel, where you write what the chat is about. Your phone follows this switch.
 - **Tips on new chats** `newChatTips` (boolean, default true): Show a card of short tips about Ghostex under a new chat's headline. Got it on a tip hides that tip for good; Hide tips on the card turns this off.
 - **Show tips again** `newChatTipsReset` (Settings UI row without a settings key; use `ghostex settings open`) [power user flag]: Bring back every tip you marked Got it, so the new chat card shows them again.

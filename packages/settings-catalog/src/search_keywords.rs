@@ -116,6 +116,14 @@ pub fn search_keywords(key: &str) -> &'static [&'static str] {
         "chatPageOpenTarget" | "chatAnswersWaitForIdle" => {
             &["ghostex page", "gx page", "inline html"]
         }
+        "chatModelPickScope" => &[
+            "model picker",
+            "effort",
+            "reasoning",
+            "default model",
+            "this session only",
+            "save as default",
+        ],
         "chatInboxReplyArrow" => &[
             "reply in chat box",
             "needs you",

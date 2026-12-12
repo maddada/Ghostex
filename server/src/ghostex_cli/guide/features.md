@@ -4263,13 +4263,13 @@ picker from the keyboard, and pressing it again closes it. Up and Down move thro
 at the top and bottom; Left and
 Right change the highlighted model's reasoning level, which the reasoning button
 shows; the letter on each bottom button's icon uses it (R Reasoning, C Context,
-F Fast mode, A Account); Tab and Shift+Tab move through the Favorites and agent tabs. Enter applies the highlighted model and level and
-saves them as the agent's default, Option+Enter uses them in this session only and
-leaves the default alone (either one closes the picker, as does clicking a model), and Option+1 to Option+9
+F Fast mode, A Account); Tab and Shift+Tab move through the Favorites and agent tabs. Enter applies the highlighted model and level the
+way a click does, Option+Enter the way a right-click does (either one closes the
+picker, as does clicking a model), and Option+1 to Option+9
 jump the highlight to one of the first nine rows without applying it. On a tab
 with a search field, typing goes into the field (so the bottom buttons' letters
 type instead) and the arrows, Tab and Enter still work on the filtered list.
-Escape clears the search, then closes the picker without changing anything. The key reminder along the bottom lists these.
+Escape clears the search, then closes the picker without changing anything. The key reminder along the bottom lists the arrows, Tab and Escape.
 
 New Claude Code and Codex sessions start on the model and reasoning level you
 last saved as that agent's default, so the pill names it as soon as the chat
@@ -4289,7 +4289,11 @@ Clicking a model or a reasoning level applies it to this session and saves it as
 the agent's default for new sessions. Right-clicking applies it to this session
 only and leaves the saved default alone, so new sessions still start where they
 did before; waking the session later brings it back on the model you chose.
-Right-click session-only picks work for Claude, Codex (version 0.157 or newer)
+Settings > Chat > Picking a model (`chatModelPickScope`) swaps the two: set to
+This chat only, a click (and Enter) changes only this session and a right-click
+(and Option+Enter) also saves the default. The phone's model picker follows it,
+putting Use in this session or Save as default first.
+Session-only picks work for Claude, Codex (version 0.157 or newer)
 and OpenCode: other agents' own model pickers always save the choice as the
 default, except Hermes, Pi, and OMP, whose picks never change a default (below).
 

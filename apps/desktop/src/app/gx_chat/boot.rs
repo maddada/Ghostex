@@ -150,6 +150,10 @@ pub(super) fn chat_settings() -> ChatSettings {
             .get("chatInboxReplyArrow")
             .and_then(Value::as_str)
             .map(|arrow| arrow == "chat"),
+        model_picks_session_only: object
+            .get("chatModelPickScope")
+            .and_then(Value::as_str)
+            .map(|scope| scope == "session"),
         marked_heading_strength: object
             .get("markedHandoversHeadingStrength")
             .and_then(Value::as_f64),

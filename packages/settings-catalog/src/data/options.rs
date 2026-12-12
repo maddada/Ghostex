@@ -813,6 +813,12 @@ pub const MARKED_HANDOVERS_STYLE_OPTIONS: &[Opt] = &[
     opt("Coloured badge", "badge"),
 ];
 
+/// What a plain pick in a chat's model picker does (`chatModelPickScope`), in the Settings control's order.
+pub const CHAT_MODEL_PICK_SCOPE_OPTIONS: &[Opt] = &[
+    opt("Make it the default", "default"),
+    opt("This chat only", "session"),
+];
+
 /// What an Inbox row's reply arrow does (`chatInboxReplyArrow`), in the Settings control's order.
 pub const CHAT_INBOX_REPLY_ARROW_OPTIONS: &[Opt] = &[
     opt("Open the reply form", "form"),

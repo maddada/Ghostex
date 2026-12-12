@@ -136,7 +136,9 @@ pub(super) enum HostCommand {
     Computers,
     /// Synchronously flushes every debounced non-durable storage write to disk (app quit path).
     #[cfg(not(ghostex_web))]
-    FlushStorage { reply: mpsc::Sender<()> },
+    FlushStorage {
+        reply: mpsc::Sender<()>,
+    },
 }
 
 impl HostCommand {
@@ -233,8 +235,13 @@ pub(super) struct World {
     /// The session list revision each chat was last handed (`session_directory.rs`).
     directory_sent: std::collections::HashMap<String, DirectorySent>,
     /// The computers revision and per-chat computer value each chat was last handed (`computers.rs`).
-    computer_sent:
-        std::collections::HashMap<String, (u64, ghostex_gx_chat_core::session::computer::SessionComputer)>,
+    computer_sent: std::collections::HashMap<
+        String,
+        (
+            u64,
+            ghostex_gx_chat_core::session::computer::SessionComputer,
+        ),
+    >,
     /// The chat extensions revision and origin each chat was last handed (`chat_extensions.rs`).
     chat_extensions_sent: std::collections::HashMap<String, (u64, String)>,
     /// Read aloud's app-wide facts and the one speaker (`read_aloud.rs`).
@@ -662,6 +669,9 @@ fn settings_moved(
         || settings
             .inbox_reply_in_chat
             .is_some_and(|enabled| enabled != state.core.inbox_reply_in_chat)
+        || settings
+            .model_picks_session_only
+            .is_some_and(|enabled| enabled != state.core.model_picks_session_only)
         || settings
             .tool_cards
             .is_some_and(|enabled| enabled != state.transcript_view.tool_cards)
@@ -1162,8 +1172,8 @@ fn perform(
                     .pending_writes
                     .get(&pending_key)
                     .map_or(now, |existing| existing.first_queued_at);
-                let flush_at =
-                    (now + NON_DURABLE_WRITE_DEBOUNCE).min(first_queued_at + NON_DURABLE_WRITE_MAX_WAIT);
+                let flush_at = (now + NON_DURABLE_WRITE_DEBOUNCE)
+                    .min(first_queued_at + NON_DURABLE_WRITE_MAX_WAIT);
                 world.pending_writes.insert(
                     pending_key,
                     PendingStorageWrite {

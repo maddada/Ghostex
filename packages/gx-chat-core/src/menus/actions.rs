@@ -305,7 +305,10 @@ fn select_option(state: &mut ChatState, action: &UserAction, context: &ChatConte
         &options.state,
         options.queued_controls,
         options.model_provider.is_some(),
-        Some(model_pick_scope(options.model_provider, secondary)),
+        Some(model_pick_scope(
+            options.model_provider,
+            crate::menus::picker::model_picker::pick_is_secondary(state, secondary),
+        )),
     );
     if let Some(queued) = queued {
         return queue_effects(state, context, queued);

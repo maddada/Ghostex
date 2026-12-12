@@ -752,6 +752,8 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("chatPageZoomLevel", J::Num(0.0)),
     // CDXC:SessionChat 2026-11-26 SEE-ALSO: the Inbox reply arrow opens the reply form unless set to Reply in the chat; the user decision is on `open_row_reply` in apps/desktop/src/app/native_chat/row_reply.rs.
     ("chatInboxReplyArrow", J::Str("form")),
+    // CDXC:SessionChat 2026-12-12 SEE-ALSO: a plain model pick saves the agent's default unless set to This chat only; the user decision is on `model_pick_scope` in packages/gx-chat-core/src/menus/picker/model_picker.rs.
+    ("chatModelPickScope", J::Str("default")),
     // CDXC:SessionChat 2026-11-07 SEE-ALSO: the chat look settings (Message layout, Your messages, Status line in the chat) are opt-in; Agent work and Tool call cards are retired (`migrate_retired_chat_looks` in lib.rs), all Default; the user decisions are in packages/gx-chat-core/src/transcript/chat_look.rs.
     ("chatMessageLayout", J::Str("default")),
     ("chatUserMessageStyle", J::Str("default")),

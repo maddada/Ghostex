@@ -251,6 +251,7 @@ fn model_menu_context(state: &ChatState, options: &NativeChatOptions) -> Option<
         draft,
         orchestrator: crate::menus::options::limits_orchestrator_efforts(state),
         coordinator: crate::menus::options::is_orchestrator(state),
+        picks_session_only: state.core.model_picks_session_only,
         raw: Value::Object(raw),
         agent_tabs,
         draft_agent_id: state.session.session_agent_id.clone(),

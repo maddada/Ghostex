@@ -8,6 +8,8 @@ pub(crate) fn chat() -> Section {
         "Chat",
         vec![
             row("preferredAgentInterface", "Default view for compatible agents", "Automatically switch to chat as soon as Ghostex detects that an agent session supports it.").options(PREFERRED_AGENT_INTERFACE_OPTIONS),
+            // CDXC:SessionChat 2026-12-12 SEE-ALSO: the user's words on this row are on `model_pick_scope` in packages/gx-chat-core/src/menus/picker/model_picker.rs.
+            row("chatModelPickScope", "Picking a model", "What picking a model or reasoning effort in a chat's model picker does: make it the default for new chats too, or change it for this chat only. Right-click a pick (on the phone, the other button) to do the opposite. Agents that can't keep a pick to one chat always save it as their default. The phone follows this too.").options(CHAT_MODEL_PICK_SCOPE_OPTIONS),
             row("workItemTopics", "Work item topics", "Shows the Topic line at the top of the Work items panel, where you write what the chat is about. Your phone follows this switch."),
             // CDXC:CatchMeUp 2026-11-27 SEE-ALSO: Catch Me Up moved to Settings > Extensions (the catchMeUp entry in data/official_extensions.rs has the user's words).
             row("newChatTips", "Tips on new chats", "Show a card of short tips about Ghostex under a new chat's headline. Got it on a tip hides that tip for good; Hide tips on the card turns this off."),

@@ -12,7 +12,9 @@ use crate::menus::picker::favorites::{
     model_favorites_key, serialize_model_favorites, toggle_model_favorite,
 };
 use crate::menus::picker::model_menu::ModelMenuTabId;
-use crate::menus::picker::model_picker::{model_pick_scope, ModelPickerSelection};
+use crate::menus::picker::model_picker::{
+    model_pick_scope, pick_is_secondary, ModelPickerSelection,
+};
 use crate::menus::picker::projection::{model_menu_pick, ModelMenuPick};
 use crate::menus::picker::settle::queue_model_selection;
 use crate::state::{ChatContext, ChatState};
@@ -197,7 +199,7 @@ fn model_menu_pick_action(
                 return Vec::new();
             };
             let secondary = action.param("secondary").and_then(Value::as_bool) == Some(true);
-            let scope = model_pick_scope(Some(provider), secondary);
+            let scope = model_pick_scope(Some(provider), pick_is_secondary(state, secondary));
             queue_model_selection(
                 state,
                 ModelPickerSelection {

@@ -126,12 +126,8 @@ pub fn model_picker_supports_session_scope(provider: ModelPickerProvider) -> boo
     )
 }
 
-/// CDXC:SessionChat 2026-09-21 DECISION:
-/// User: "left-clicking on a model selected, as always, the default. Right-clicking should just
-/// apply that for that session." The Session-only model picks setting and the Also set as default
-/// switch are removed. This supersedes the 2026-09-19 decision that a setting and a per-session
-/// switch chose the scope. The big picker keeps the same split on the keyboard: Enter saves the
-/// default, Option+Enter applies to the session alone (see the model pop-up's keys.rs DECISION).
+/// CDXC:SessionChat 2026-12-12 DECISION:
+/// User (W406): "add somewhere in settings a choice to change just for the session or make it defult for all sessions (that model and effort when creating a new session basically)". Settings > Chat > Picking a model (`chatModelPickScope`) decides what a plain pick does (click, Enter, a tap): make it the default for new chats (the default) or apply to this chat only. The other gesture (right-click, Option+Enter, a long press) does the opposite; callers pass `secondary` already flipped by [`pick_is_secondary`]. Agents that cannot tell the two apart keep their one scope. Supersedes the 2026-09-21 decision that left-click always saved the default and no setting chose it.
 pub fn model_pick_scope(
     provider: Option<ModelPickerProvider>,
     secondary: bool,
@@ -142,6 +138,14 @@ pub fn model_pick_scope(
         }
         _ => ModelSelectionScope::Default,
     }
+}
+
+/// Whether a pick sent with the renderer's `secondary` flag (right-click, Option+Enter, a long
+/// press, or the phone's "Use in this session" button) takes the session scope, given the Picking
+/// a model setting (`model_picks_session_only`): with the setting on, the plain gesture is the
+/// session one and the other gesture saves the default.
+pub fn pick_is_secondary(state: &crate::state::ChatState, secondary: bool) -> bool {
+    secondary != state.core.model_picks_session_only
 }
 
 /// Shown for every agent whose picker cannot apply a choice to one session: Cursor, Grok,

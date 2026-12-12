@@ -199,6 +199,28 @@
       "agentWritable": true
     },
     {
+      "key": "chatModelPickScope",
+      "title": "Picking a model",
+      "subtitle": "What picking a model or reasoning effort in a chat's model picker does: make it the default for new chats too, or change it for this chat only. Right-click a pick (on the phone, the other button) to do the opposite. Agents that can't keep a pick to one chat always save it as their default. The phone follows this too.",
+      "tab": "chat",
+      "tabTitle": "Chat",
+      "section": "chat",
+      "sectionTitle": "Chat",
+      "type": "enum",
+      "default": "default",
+      "options": [
+        {
+          "label": "Make it the default",
+          "value": "default"
+        },
+        {
+          "label": "This chat only",
+          "value": "session"
+        }
+      ],
+      "agentWritable": true
+    },
+    {
       "key": "workItemTopics",
       "title": "Work item topics",
       "subtitle": "Shows the Topic line at the top of the Work items panel, where you write what the chat is about. Your phone follows this switch.",
