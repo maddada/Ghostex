@@ -210,14 +210,37 @@ impl GhostexGpuiApp {
     pub(crate) fn start_updates_watch(&mut self, cx: &mut gpui::Context<Self>) {
         let waker: std::rc::Rc<std::cell::RefCell<Option<futures::channel::oneshot::Sender<()>>>> =
             std::rc::Rc::default();
+        let sleep_deadline: std::rc::Rc<std::cell::Cell<Option<Instant>>> =
+            std::rc::Rc::new(std::cell::Cell::new(None));
+        let last_pass_at: std::rc::Rc<std::cell::Cell<Option<Instant>>> =
+            std::rc::Rc::new(std::cell::Cell::new(None));
         let wake_slot = std::rc::Rc::downgrade(&waker);
+        let observer_deadline = std::rc::Rc::clone(&sleep_deadline);
+        let observer_last_pass = std::rc::Rc::clone(&last_pass_at);
         cx.observe_self(move |this, _cx| {
-            let needs_wake = with_snapshot(|snapshot| snapshot.running)
-                || this.desktop_updates_running()
-                || this
-                    .remote_updates_next_wait()
-                    .is_some_and(|wait| wait <= WATCH_TICK);
-            if needs_wake && let Some(sender) = waker.borrow_mut().take() {
+            let Some(deadline) = observer_deadline.get() else {
+                return;
+            };
+            let now = Instant::now();
+            let mut desired_wait: Option<Duration> = None;
+            if with_snapshot(|snapshot| snapshot.running) || this.desktop_updates_running() {
+                desired_wait = Some(WATCH_TICK);
+            }
+            if let Some(remote_wait) = this.remote_updates_next_wait() {
+                desired_wait = Some(desired_wait.map_or(remote_wait, |w| w.min(remote_wait)));
+            }
+            let Some(desired_wait) = desired_wait else {
+                return;
+            };
+            let mut desired_at = now + desired_wait;
+            if let Some(last) = observer_last_pass.get() {
+                desired_at = desired_at.max(last + WATCH_TICK);
+            }
+            // Only cut a long idle sleep short when state actually requires an earlier wake than
+            // the active timer (and never faster than `WATCH_TICK` since the last pass).
+            if desired_at + Duration::from_millis(50) < deadline
+                && let Some(sender) = waker.borrow_mut().take()
+            {
                 let _ = sender.send(());
             }
         })
@@ -231,9 +254,21 @@ impl GhostexGpuiApp {
                 let (sender, receiver) = futures::channel::oneshot::channel();
                 *slot.borrow_mut() = Some(sender);
                 drop(slot);
+                sleep_deadline.set(Some(Instant::now() + wait));
                 let timer = cx.background_executor().timer(wait);
                 futures::pin_mut!(timer, receiver);
                 let _ = futures::future::select(timer, receiver).await;
+                sleep_deadline.set(None);
+                // Enforce a hard minimum `WATCH_TICK` interval between passes so progress or state
+                // notifications can never bypass the polling cadence.
+                if let Some(last) = last_pass_at.get() {
+                    let remaining = WATCH_TICK.saturating_sub(last.elapsed());
+                    if !remaining.is_zero() {
+                        wait = remaining;
+                        continue;
+                    }
+                }
+                last_pass_at.set(Some(Instant::now()));
                 let next_wait = this.update(cx, |this, cx| {
                     let (running, stale, local_wait) = with_snapshot(|snapshot| {
                         let running = snapshot.running;
