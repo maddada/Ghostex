@@ -16,6 +16,7 @@ use super::super::store::{SettingsStore, store_gxserver_rpc};
 use super::icon;
 use super::row::{CONTROL_HEIGHT, settings_icon};
 use crate::app::window::native_modal_kit::{MODAL_RADIUS_CONTROL, capture_child_bounds, hsla};
+use ghostex_gx_chat_core::menus::picker::model_menu::MODEL_MENU_FAVORITES_TAB;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnchoredPositionMode, AnyElement, AppContext as _, Bounds, Context, Entity, EventEmitter,
@@ -99,6 +100,7 @@ pub(crate) struct ModelPickerField {
     show_extra: bool,
     /// A row shown above `extra` whatever `show_extra` says (the Quick tasks model's "Off").
     always: Option<ExtraRow>,
+    no_agent_hint: Option<&'static str>,
     palette: Option<SettingsPalette>,
     trigger: Rc<Cell<Option<Bounds<Pixels>>>>,
     open: Option<OpenPicker>,
@@ -191,10 +193,17 @@ impl ModelPickerField {
             icon: None,
             show_extra: true,
             always: None,
+            no_agent_hint: None,
             palette: None,
             trigger: Rc::new(Cell::new(None)),
             open: None,
         }
+    }
+
+    /// Guidance when Favorites has no agent tab to point to.
+    pub(crate) fn with_no_agent_hint(mut self, hint: &'static str) -> Self {
+        self.no_agent_hint = Some(hint);
+        self
     }
 
     /// Adds a row the card always shows above the extra row.
@@ -920,13 +929,22 @@ impl ModelPickerField {
             list = list.child(self.render_legacy_toggle(legacy, tones, cx));
         }
         if all.is_empty() {
+            let empty_text = if let Some(hint) = self.no_agent_hint
+                && menu["query"].as_str().unwrap_or_default().trim().is_empty()
+                && menu["tabs"].as_array().is_some_and(|tabs| {
+                    tabs.iter().all(|tab| tab["id"] == MODEL_MENU_FAVORITES_TAB)
+                }) {
+                ghostex_i18n::tr(hint)
+            } else {
+                menu["emptyText"].as_str().unwrap_or("No models")
+            };
             list = list.child(
                 div()
                     .px(px(8.0))
                     .py(px(24.0))
                     .text_center()
                     .text_color(tones.muted)
-                    .child(menu["emptyText"].as_str().unwrap_or("No models").to_owned()),
+                    .child(empty_text.to_owned()),
             );
         }
         let pinned = legacy

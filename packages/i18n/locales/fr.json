@@ -3094,6 +3094,7 @@
  "No matching projects": "Aucun projet correspondant",
  "No matching remote branch exists.": "Aucune branche distante correspondante n'existe.",
  "No models": "Aucun modèle",
+ "No models available. Sign in to your agent in the terminal or turn on another agent in Settings > Agents.": "Aucun modèle disponible. Connectez-vous à votre agent dans le terminal ou activez un autre agent dans Paramètres > Agents.",
  "No more runs.": "Plus d'exécutions.",
  "No note sent yet": "Aucune note envoyée pour l'instant",
  "No notes yet. The coordinator saves the lasting preferences you confirm, and you can add one below.": "Aucune note pour l'instant. Le coordinateur enregistre les préférences durables que vous confirmez, et vous pouvez en ajouter une ci-dessous.",

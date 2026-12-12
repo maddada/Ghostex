@@ -3102,6 +3102,7 @@
  "No matching projects": "Tidak ada proyek yang cocok",
  "No matching remote branch exists.": "Tidak ada branch jarak jauh yang cocok.",
  "No models": "Tanpa model",
+ "No models available. Sign in to your agent in the terminal or turn on another agent in Settings > Agents.": "Tidak ada model yang tersedia. Masuk ke agen Anda melalui terminal atau aktifkan agen lain di Pengaturan > Agen.",
  "No more runs.": "Tidak ada eksekusi lagi.",
  "No note sent yet": "Belum ada catatan terkirim",
  "No notes yet. The coordinator saves the lasting preferences you confirm, and you can add one below.": "Belum ada catatan. Koordinator menyimpan preferensi tetap yang Anda konfirmasi, dan Anda dapat menambahkan satu di bawah.",

@@ -3185,6 +3185,7 @@
  "No matching projects": "一致するプロジェクトなし",
  "No matching remote branch exists.": "一致するリモートブランチはありません。",
  "No models": "モデルなし",
+ "No models available. Sign in to your agent in the terminal or turn on another agent in Settings > Agents.": "利用できるモデルがありません。ターミナルでエージェントにログインするか、「設定 > エージェント」で別のエージェントを有効にしてください。",
  "No more runs.": "これ以上の実行はありません。",
  "No note sent yet": "送信したノートはまだありません",
  "No notes yet. The coordinator saves the lasting preferences you confirm, and you can add one below.": "ノートはまだありません。コーディネーターは、あなたが確認した継続的な好みを保存します。下から追加することもできます。",

@@ -3169,6 +3169,7 @@
  "No matching projects": "Eşleşen proje yok",
  "No matching remote branch exists.": "Eşleşen uzak dal yok.",
  "No models": "Model yok",
+ "No models available. Sign in to your agent in the terminal or turn on another agent in Settings > Agents.": "Kullanılabilir model yok. Terminalden ajan hesabınıza giriş yapın veya Ayarlar > Ajanlar bölümünden başka bir ajanı etkinleştirin.",
  "No more runs.": "Başka çalıştırma yok.",
  "No note sent yet": "Henüz not gönderilmedi",
  "No notes yet. The coordinator saves the lasting preferences you confirm, and you can add one below.": "Henüz not yok. Koordinatör onayladığınız kalıcı tercihleri kaydeder ve aşağıya bir tane ekleyebilirsiniz.",

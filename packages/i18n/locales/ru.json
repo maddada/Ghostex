@@ -3165,6 +3165,7 @@
  "No matching projects": "Нет подходящих проектов",
  "No matching remote branch exists.": "Подходящей удалённой ветки не существует.",
  "No models": "Нет моделей",
+ "No models available. Sign in to your agent in the terminal or turn on another agent in Settings > Agents.": "Нет доступных моделей. Войдите в аккаунт агента через терминал или включите другого агента в разделе «Настройки > Агенты».",
  "No more runs.": "Больше нет запусков.",
  "No note sent yet": "Заметок пока не отправлялось",
  "No notes yet. The coordinator saves the lasting preferences you confirm, and you can add one below.": "Заметок пока нет. Координатор сохраняет подтверждённые вами постоянные предпочтения, и вы можете добавить заметку ниже.",

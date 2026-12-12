@@ -3137,6 +3137,7 @@
  "No matching projects": "Ningún proyecto coincide",
  "No matching remote branch exists.": "No existe ninguna rama remota coincidente.",
  "No models": "Sin modelos",
+ "No models available. Sign in to your agent in the terminal or turn on another agent in Settings > Agents.": "No hay modelos disponibles. Inicia sesión en tu agente desde la terminal o activa otro agente en Ajustes > Agentes.",
  "No more runs.": "No hay más ejecuciones.",
  "No note sent yet": "Aún no se envió ninguna nota",
  "No notes yet. The coordinator saves the lasting preferences you confirm, and you can add one below.": "Aún no hay notas. El coordinador guarda las preferencias duraderas que confirmas, y puedes añadir una abajo.",

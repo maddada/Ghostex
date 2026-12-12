@@ -3152,6 +3152,7 @@
  "No matching projects": "Brak pasujących projektów",
  "No matching remote branch exists.": "Nie istnieje pasująca zdalna gałąź.",
  "No models": "Brak modeli",
+ "No models available. Sign in to your agent in the terminal or turn on another agent in Settings > Agents.": "Brak dostępnych modeli. Zaloguj się do agenta w terminalu lub włącz innego agenta w sekcji Ustawienia > Agenci.",
  "No more runs.": "Brak kolejnych uruchomień.",
  "No note sent yet": "Nie wysłano jeszcze notatki",
  "No notes yet. The coordinator saves the lasting preferences you confirm, and you can add one below.": "Brak notatek. Koordynator zapisuje trwałe preferencje, które potwierdzisz, a Ty możesz dodać jedną poniżej.",

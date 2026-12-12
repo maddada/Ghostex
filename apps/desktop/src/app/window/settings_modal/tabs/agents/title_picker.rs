@@ -77,6 +77,9 @@ pub(super) fn title_picker(
                 }),
             },
         )
+        .with_no_agent_hint(
+            "No models available. Sign in to your agent in the terminal or turn on another agent in Settings > Agents.",
+        )
         .with_always_row(ExtraRow {
             label: "Off",
             detail: "No automatic names, Generate name, Catch me up or board item names",

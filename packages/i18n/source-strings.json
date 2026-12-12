@@ -3788,6 +3788,7 @@
  "No matching projects",
  "No matching remote branch exists.",
  "No models",
+ "No models available. Sign in to your agent in the terminal or turn on another agent in Settings > Agents.",
  "No more runs.",
  "No note sent yet",
  "No notes yet. The coordinator saves the lasting preferences you confirm, and you can add one below.",

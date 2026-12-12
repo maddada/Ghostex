@@ -3175,6 +3175,7 @@
  "No matching projects": "没有匹配的项目",
  "No matching remote branch exists.": "不存在匹配的远程分支。",
  "No models": "无模型",
+ "No models available. Sign in to your agent in the terminal or turn on another agent in Settings > Agents.": "暂无可用模型。请在终端中登录智能体，或在“设置 > 智能体”中启用其他智能体。",
  "No more runs.": "没有更多运行。",
  "No note sent yet": "尚未发送消息",
  "No notes yet. The coordinator saves the lasting preferences you confirm, and you can add one below.": "还没有备注。协调器会保存你确认过的长期偏好，你也可以在下方添加一条。",
