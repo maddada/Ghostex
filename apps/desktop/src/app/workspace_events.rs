@@ -751,16 +751,16 @@ impl GhostexGpuiApp {
         `agents_chat_mode_sessions`, and arming the launch intent for it would pull a tab the user deliberately put back
         in Terminal into Chat on the next click, so only a session with no tab yet takes the intent.
         */
-        let session_has_tab = self
+        let mapped_tab = self
             .local_workspace_session_mappings
             .get(&key)
-            .copied()
-            .is_some_and(|shell_session_id| {
+            .and_then(|&id| {
                 self.agents_workspace
-                    .pane_id_for_session(shell_session_id)
-                    .is_some()
+                    .pane_id_for_session(id)
+                    .map(|pane| (pane, id))
             });
-        if message.preferred_interface == GpuiPreferredAgentInterface::Chat && !session_has_tab {
+        if message.preferred_interface == GpuiPreferredAgentInterface::Chat && mapped_tab.is_none()
+        {
             self.pending_agents_chat_launch_intents
                 .insert(GpuiWorkspaceTerminalSessionKey::Local(key.clone()));
         }
@@ -784,6 +784,19 @@ impl GhostexGpuiApp {
             && self.select_sleeping_local_workspace_tab(&key, keeps_view, cx)
         {
             return;
+        }
+        // A deferred Native draft already has a chat tab, so it skips the launch preview.
+        // CLI focus must show that chat like a sidebar click even if provider startup fails.
+        if let Some((pane_id, session_id)) = mapped_tab
+            && !message.startup_restore
+            && !message.force_remount
+            && !message.wake_sleeping
+            && message.placement_target_session_id.is_none()
+            && self.agents_chat_mode_sessions.contains(&session_id)
+            && self.agents_tab_selected_local_runtime_missing(pane_id, session_id)
+            && self.gx_store_selection_names_local_session(&key)
+        {
+            self.stage_mapped_local_session_tab(&key, pane_id, session_id, keeps_view, cx);
         }
         if keeps_view {
             self.select_local_workspace_terminal_keeping_view(&key, message.wake_sleeping, cx);
