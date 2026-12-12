@@ -103,6 +103,8 @@ pub(crate) fn submitted_nothing(code: &str) -> bool {
             | "composerNotCleared"
             | "sendCancelled"
             | "accountRecoveryNotReady"
+            // #1596: the selection gate refuses before dispatch. A queued draft is a success.
+            | "modelChangeFailed"
             | "agentBusy"
             | "dependencyUnavailable"
             | "sessionInputFailed"
