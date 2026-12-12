@@ -111,7 +111,11 @@ impl GhostexGpuiApp {
                         if !reply.finish(Err(message.clone()), cx) {
                             this.gx_store_create_toast(
                                 "warning",
-                                "Bot not created",
+                                if error.code.as_deref() == Some("requestTimeout") {
+                                    "Bot creation unconfirmed"
+                                } else {
+                                    "Bot not created"
+                                },
                                 Some(&message),
                                 cx,
                             );

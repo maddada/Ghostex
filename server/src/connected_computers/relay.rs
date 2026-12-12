@@ -60,6 +60,7 @@ pub(crate) fn parse_relay_path(path: &str) -> Option<(&str, &str)> {
 /// coordinator handover on this computer; sent only by gxserver itself, never relayed by an agent.
 pub(crate) fn relay_forwards(forwarded: &str) -> bool {
     !forwarded.starts_with(RELAY_ROUTE_PREFIX)
+        && forwarded != super::probe::ENDPOINT
         && forwarded != crate::gbots::GBOTS_REMOTE_ENDPOINT
         && forwarded != crate::connectors::CONNECTORS_REMOTE_ENDPOINT
         && forwarded != crate::settings_sync::EXCHANGE_ENDPOINT

@@ -268,7 +268,7 @@ impl GhostexGpuiApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(open) = self.open_session.as_ref() else {
+        let Some(open) = self.web_visible_session() else {
             return false;
         };
         let Some((_, view)) = self.native_chats.get(open).cloned() else {
@@ -297,7 +297,7 @@ impl GhostexGpuiApp {
         if self.show_terminal {
             return 0;
         }
-        let Some(open) = self.open_session.as_ref() else {
+        let Some(open) = self.web_visible_session() else {
             return 0;
         };
         self.native_chats
@@ -342,7 +342,7 @@ impl GhostexGpuiApp {
 
     /// The shell id of the chat the work area shows, which is the only pane this build has.
     pub(crate) fn focused_agents_or_companion_shell_session_id(&self) -> Option<TerminalSessionId> {
-        let open = self.open_session.as_ref()?;
+        let open = self.web_visible_session()?;
         self.native_chats.get(open).map(|(id, _)| *id)
     }
 

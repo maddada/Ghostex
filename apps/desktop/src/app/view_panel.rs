@@ -49,7 +49,7 @@ impl GhostexGpuiApp {
     /// hidden the moment they appeared.
     /// Claude takes the sessions column's place while it is on (app/claude_web/takeover.rs).
     pub(crate) fn agents_workspace_visible(&self) -> bool {
-        (!self.view_panel_maximized() && !self.claude_on())
+        (!self.native_sidebar.checks.open && !self.view_panel_maximized() && !self.claude_on())
             || self.floating_reveal_hosts_agents_column()
     }
 

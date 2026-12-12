@@ -1,7 +1,7 @@
 use std::{
     env, fs,
     path::{Path, PathBuf},
-    process::Stdio,
+    time::{Duration, Instant},
 };
 
 use serde::{Deserialize, Serialize};
@@ -67,6 +67,7 @@ impl TailscaleStatus {
 /// CDXC:RemotePairing 2026-10-21 WHY:
 /// The macOS Tailscale.app binary only behaves as a CLI when `TERM`, `SHLVL` or `TAILSCALE_BE_CLI` is set; otherwise it tries to start the GUI, prints "The Tailscale GUI failed to start ... (Tailscale.CLIError error 3.)" on stdout and exits 0. gxserver runs as a launchd daemon without a shell, so Macs without the `/usr/local/bin/tailscale` shell wrapper (which sets `SHLVL`) saw a connected Tailscale as "installed but not connected" (GitHub #268); `TAILSCALE_BE_CLI=1` is Tailscale's own switch for this, and the Homebrew, Linux and Windows CLIs run the same with or without it. Each installed CLI is asked in turn until one reports a running backend, because a Homebrew or standalone CLI earlier on PATH can talk to a different (stopped) daemon than the app the user signed in to.
 pub fn read_tailscale_status() -> TailscaleStatus {
+    let deadline = Instant::now() + Duration::from_secs(5);
     let binaries = installed_tailscale_binaries();
     if binaries.is_empty() {
         return TailscaleStatus::not_installed();
@@ -74,7 +75,11 @@ pub fn read_tailscale_status() -> TailscaleStatus {
     let mut first_status = None;
     let mut errors = Vec::new();
     for binary in binaries {
-        match probe_tailscale_binary(&binary) {
+        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+            errors.push("Tailscale status timed out.".into());
+            break;
+        };
+        match probe_tailscale_binary(&binary, remaining) {
             Ok(status) if status.running => return status,
             Ok(status) => {
                 first_status.get_or_insert(status);
@@ -85,15 +90,24 @@ pub fn read_tailscale_status() -> TailscaleStatus {
     first_status.unwrap_or_else(|| TailscaleStatus::probe_failed(errors.join("; ")))
 }
 
-fn probe_tailscale_binary(binary: &Path) -> Result<TailscaleStatus, String> {
-    let output = crate::platform::process::background_command(binary)
+fn probe_tailscale_binary(binary: &Path, timeout: Duration) -> Result<TailscaleStatus, String> {
+    use crate::platform::process::{self, Keep, RunLimits};
+    let mut command = process::background_command(binary);
+    command
         .args(["status", "--json"])
-        .env("TAILSCALE_BE_CLI", "1")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()
-        .map_err(|error| format!("could not run: {error}"))?;
+        .env("TAILSCALE_BE_CLI", "1");
+    // Bound both the child and its pipe readers. This kills and reaps the
+    // process tree on timeout, including wrappers installed on PATH.
+    let output = process::run_bounded(
+        command,
+        RunLimits {
+            timeout,
+            stdin: None,
+            stdout: Keep::AtMost(8 * 1024 * 1024),
+            stderr: Keep::Head(4096),
+        },
+    )
+    .map_err(|error| format!("Tailscale status failed: {error:?}"))?;
     match serde_json::from_slice::<Value>(&output.stdout) {
         Ok(status) => Ok(tailscale_status_from_json(&status)),
         Err(_) => {

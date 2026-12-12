@@ -234,6 +234,13 @@ pub fn read(paths: &GxserverPaths) -> LinksFile {
     file
 }
 
+/// Diagnostics must distinguish an unreadable file from an empty inventory,
+/// without updating the dialer's links hint.
+pub(crate) fn read_checked(paths: &GxserverPaths) -> Result<LinksFile, String> {
+    let _guard = file_lock().lock().unwrap_or_else(|e| e.into_inner());
+    read_unlocked(paths)
+}
+
 /// `Err` when the file is there but can't be read or parsed.
 fn read_unlocked(paths: &GxserverPaths) -> Result<LinksFile, String> {
     match std::fs::read_to_string(file_path(paths)) {

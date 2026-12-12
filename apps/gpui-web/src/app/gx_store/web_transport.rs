@@ -41,7 +41,7 @@ fn js_error(error: JsValue) -> String {
 }
 
 async fn post_envelope(url: &str, token: Option<&str>, body: &Value) -> Result<Value, String> {
-    post_envelope_with(url, token, None, body).await
+    post_envelope_with(url, token, None, body, None).await
 }
 
 async fn post_envelope_with(
@@ -49,8 +49,12 @@ async fn post_envelope_with(
     token: Option<&str>,
     bootstrap_secret: Option<&str>,
     body: &Value,
+    signal: Option<&web_sys::AbortSignal>,
 ) -> Result<Value, String> {
     let init = RequestInit::new();
+    if let Some(signal) = signal {
+        init.set_signal(Some(signal));
+    }
     init.set_method("POST");
     init.set_body(&JsValue::from_str(&body.to_string()));
     let request = Request::new_with_str_and_init(url, &init).map_err(js_error)?;
@@ -172,7 +176,8 @@ pub(crate) async fn bootstrap() -> Result<GxserverEndpoint, String> {
     let secret = bootstrap_secret().ok_or(
         "Open Ghostex Web with the link `ghostex web` printed; it carries this run's key.",
     )?;
-    let envelope = post_envelope_with("/api/webBootstrap", None, Some(&secret), &json!({})).await?;
+    let envelope =
+        post_envelope_with("/api/webBootstrap", None, Some(&secret), &json!({}), None).await?;
     if envelope["ok"] != true {
         return Err(envelope["message"]
             .as_str()
@@ -236,14 +241,61 @@ pub(crate) async fn rpc_envelope(
     path: &str,
     params: Value,
 ) -> Result<Value, Value> {
+    rpc_envelope_inner(endpoint, path, params, None).await
+}
+
+/// The deadline covers the whole exchange including startup retries and response.text().
+pub(crate) async fn rpc_envelope_with_timeout(
+    endpoint: &GxserverEndpoint,
+    path: &str,
+    params: Value,
+    timeout: std::time::Duration,
+) -> Result<Value, Value> {
+    use futures::future::{Either, select};
+    let controller = web_sys::AbortController::new()
+        .map_err(|_| json!({"message":"Unable to start a timed request."}))?;
+    let signal = controller.signal();
+    let request = std::pin::pin!(rpc_envelope_inner(endpoint, path, params, Some(&signal)));
+    let deadline = std::pin::pin!(sleep_ms(timeout.as_millis().min(i32::MAX as u128) as i32));
+    match select(request, deadline).await {
+        Either::Left((result, _)) => result,
+        Either::Right(_) => {
+            controller.abort();
+            // Cancelling fetch cannot undo an operation the server already
+            // accepted. Only known read-only requests can be retried blindly.
+            let message = match path {
+                "/api/deviceChecks"
+                | "/api/readProjectGitState"
+                | "/api/readSidebarHud"
+                | "/api/readWorkspaces"
+                | "/api/remoteAccessStatus"
+                | "/api/remoteScreenStatus"
+                | "/api/tailcatStatus" => "The request timed out. Try again.",
+                _ => {
+                    "The request timed out and may have completed. Check the result before trying again."
+                }
+            };
+            Err(json!({"code":"requestTimeout","message":message}))
+        }
+    }
+}
+
+async fn rpc_envelope_inner(
+    endpoint: &GxserverEndpoint,
+    path: &str,
+    params: Value,
+    signal: Option<&web_sys::AbortSignal>,
+) -> Result<Value, Value> {
     let fail = |message: String| json!({"message": message, "endpoint": path});
     let body = json!({"params": params, "protocolVersion": PROTOCOL_VERSION});
     let started_ms = js_sys::Date::now();
     let mut envelope = loop {
-        let envelope = post_envelope(
+        let envelope = post_envelope_with(
             &format!("{}{path}", endpoint.base_url),
             Some(&endpoint.auth_token),
+            None,
             &body,
+            signal,
         )
         .await
         .map_err(fail)?;

@@ -104,9 +104,7 @@ impl GhostexGpuiApp {
             TitlebarMode::Browser if !self.browser_pages_in_view_row => {
                 self.browser_page_on_screen().map(ViewStripTabKey::Browser)
             }
-            TitlebarMode::SideChat => self
-                .side_chat_tab_on_screen()
-                .map(ViewStripTabKey::SideChat),
+            TitlebarMode::SideChat => self.active_side_chat_tab().map(ViewStripTabKey::SideChat),
             mode => Some(ViewStripTabKey::View(mode)),
         }
     }

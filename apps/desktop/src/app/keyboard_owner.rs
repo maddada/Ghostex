@@ -221,6 +221,9 @@ impl GhostexGpuiApp {
     /// The single resolver: which surface occupies the shell-focused target right now.
     /// Chat mode wins over the parked terminal of the same session, a mounting terminal is reported as waiting rather than absent, and sleeping placeholders own nothing so the root keeps wake-on-type.
     pub(crate) fn shell_keyboard_owner(&self) -> ShellKeyboardOwner {
+        if self.native_sidebar.checks.open {
+            return ShellKeyboardOwner::Nothing;
+        }
         match self.shell_focus {
             ShellFocusTarget::AgentsPane(pane_id) => {
                 if !self.agents_workspace_visible() {

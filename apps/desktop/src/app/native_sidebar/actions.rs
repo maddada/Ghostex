@@ -111,6 +111,14 @@ impl GhostexGpuiApp {
         command: Value,
         cx: &mut gpui::Context<Self>,
     ) {
+        if command["type"] == "command"
+            && matches!(
+                command["message"]["type"].as_str(),
+                Some("createSession" | "selectProject" | "selectMachine")
+            )
+        {
+            self.close_device_checks(cx);
+        }
         // CDXC:Sidebar 2026-09-21 WHY:
         // The list is not ready yet (the launch window: the sidebar's own state has not been read
         // back; until 2026-09-25 also while the runtime had not posted the HUD), so the renderer is drawing the loading
@@ -392,6 +400,7 @@ impl GhostexGpuiApp {
         // open's own tab selection moves the remote focus marks, so the command goes no further
         // (gx_store/sidebar_remote_focus.rs), for a machine this run has not streamed too.
         if let Some(plan) = self.gx_store_plan_remote_row_focus(&command) {
+            self.close_device_checks(cx);
             self.gx_store_focus_remote_row(&command, &plan, cx);
             return;
         }
@@ -400,6 +409,7 @@ impl GhostexGpuiApp {
         // performed by the store, so the five senders that post this command share ONE route with
         // no page in it (gx_store/sidebar_focus_route.rs).
         if self.gx_store_focus_local_row(&command, cx) {
+            self.close_device_checks(cx);
             return;
         }
         if self.gx_store_run_sidebar_create(&command, cx) {

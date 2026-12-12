@@ -33,6 +33,35 @@ pub(super) async fn route_control_http(
             StatusCode::OK,
             create_authenticated_health(&state),
         ),
+        crate::connected_computers::probe::ENDPOINT => {
+            crate::connected_computers::probe::answer(&caller, &state, request_id, &body_json).await
+        }
+        crate::connected_computers::checks::ENDPOINT => {
+            if !caller.is_users_own_caller() {
+                return Ok(crate::connected_computers::peer_refusal(
+                    "forbidden",
+                    "Only your own devices can check connections.".into(),
+                    request_id,
+                ));
+            }
+            match crate::connected_computers::checks::report(
+                state.clone(),
+                body_json["params"]["check"] == true,
+            )
+            .await
+            {
+                Ok(report) => routed_json(
+                    Some(endpoint.path),
+                    StatusCode::OK,
+                    rpc_success(request_id, report),
+                ),
+                Err(message) => domain_error_response(
+                    endpoint.path,
+                    request_id,
+                    DomainStateError::bad_request(message),
+                ),
+            }
+        }
         crate::tray::TRAY_STATUS_ENDPOINT => {
             if !caller.is_owner_device() {
                 return Ok(domain_error_response(

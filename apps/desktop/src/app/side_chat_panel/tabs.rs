@@ -20,11 +20,16 @@ impl GhostexGpuiApp {
             .or_else(|| layout.side_chat_tabs().next())
     }
 
-    /// The side chat on screen: `current_side_chat_tab` while the panel shows side chats.
-    pub(crate) fn side_chat_tab_on_screen(&self) -> Option<SideChatTabId> {
+    /// Tab selection survives a trip to Device checks, even when the chat is hidden.
+    pub(crate) fn active_side_chat_tab(&self) -> Option<SideChatTabId> {
         (self.active_mode == TitlebarMode::SideChat)
             .then(|| self.current_side_chat_tab())
             .flatten()
+    }
+
+    pub(crate) fn side_chat_tab_on_screen(&self) -> Option<SideChatTabId> {
+        self.active_side_chat_tab()
+            .filter(|_| !self.device_checks_cover_workarea())
     }
 
     /// The tab's label: the side chat session's title as the store has it now. Titles are never
@@ -79,7 +84,7 @@ impl GhostexGpuiApp {
         cx.notify();
     }
 
-    /// Closes a side chat tab. Closing the tab on screen shows its neighbour, as closing any tab of
+    /// Closes a side chat tab. Closing the active tab selects its neighbour, as closing any tab of
     /// the strip does (`view_strip_successor`), or follows the last-tab rule of `close_view_tab`.
     /// The side chat itself keeps running; its chat's Delete is what ends it.
     pub(crate) fn close_side_chat_tab(
@@ -92,8 +97,8 @@ impl GhostexGpuiApp {
         if !self.view_strip_layout.order.contains(&key) {
             return;
         }
-        let shown = self.side_chat_tab_on_screen() == Some(tab_id);
-        let successor = if shown {
+        let active = self.active_side_chat_tab() == Some(tab_id);
+        let successor = if active {
             self.view_strip_successor(&self.view_strip_entries(), key, |_| false)
         } else {
             None
@@ -108,7 +113,7 @@ impl GhostexGpuiApp {
             self.open_views
                 .retain(|mode| *mode != TitlebarMode::SideChat);
         }
-        if shown {
+        if active {
             match successor {
                 Some(next) => self.show_view_strip_entry(next, window, cx),
                 None => self.show_view_tab_successor(None, cx),

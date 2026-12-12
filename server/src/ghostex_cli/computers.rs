@@ -16,6 +16,7 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
         return Ok(());
     }
     match args.first().map(String::as_str) {
+        Some("check") => return super::device_checks::run(&args[1..]),
         Some("add") => return super::server_links_cli::add(&args[1..]),
         Some("remove") => return super::server_links_cli::remove(&args[1..]),
         Some("access") => return super::server_links_cli::access(&args[1..]),
@@ -75,9 +76,14 @@ pub(crate) fn run(args: &[String]) -> CliResult<()> {
 }
 
 const HELP: &str = "Usage: ghostex computers [--json]
+       ghostex computers check [--json]
        ghostex computers add <code>
        ghostex computers remove <name> [--force]
        ghostex computers access <name> on|off
+
+Check reads local services and paired devices and tests active agent links from here.
+A live channel can read the session list and exchange a temporary diagnostic message.
+It never starts a model, writes to a chat or changes a connection.
 
 Names this computer and its server id (the start of its session refs), then lists the computers
 this one is connected to (Settings > Remote > Remote machines on either
