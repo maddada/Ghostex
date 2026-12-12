@@ -853,8 +853,11 @@ impl Render for AccountsTab {
         // What Ghostex reads asks first while nobody has chosen Allow or Don't allow (and in a
         // search); once chosen it lives in the Privacy tab. Its settings sync to every computer,
         // so it shows whatever machine the picker shows (CDXC:AgentDataAccess 2026-11-29 in
-        // agent_reads.rs).
-        let asks_first = searching || self.sign_ins_undecided(cx);
+        // agent_reads.rs). The Privacy tab shows it itself, so it is not asked above it too.
+        let privacy_tab_shows_it = !searching
+            && self.pane.is_none()
+            && matches!(self.view, overview::AccountsView::Privacy);
+        let asks_first = searching || (self.sign_ins_undecided(cx) && !privacy_tab_shows_it);
         if asks_first
             && should_show_section(&search.section(agent_reads::SECTION), None)
             && let Some(section) = self.render_agent_reads_section(&p, &search, cx)

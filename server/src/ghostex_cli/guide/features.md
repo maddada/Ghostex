@@ -4421,8 +4421,7 @@ Settings > Accounts (its own page in the Settings sidebar, right below Agents)
 saves Claude and Codex logins, and shows the usage of Grok Build, Cursor,
 Copilot and Antigravity accounts. Its tabs are **Overview**, **Rules** (which
 account new chats start on, and what happens at a limit), **Privacy**, **Tools**
-(Claude Swap, Codex Swap and other sign-ins) and **Hubs** (while CLIProxyAPI is
-on). The Overview lists each agent's accounts with which one new chats start on,
+(Claude Swap, Codex Swap and other sign-ins) and **Hubs** (CLIProxyAPI hubs). The Overview lists each agent's accounts with which one new chats start on,
 and each account shows its 5-hour and weekly usage with reset times, or "Sign in
 needed" with **Reconnect** when its login stopped working; usage-only accounts
 sit under Usage only. Turned-off accounts (Paused) sit at the bottom.
