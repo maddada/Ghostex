@@ -161,6 +161,52 @@ impl GhostexGpuiApp {
         }
     }
 
+    /// A page card's one-time Open in External Browser (`external`: the system default browser,
+    /// as Open Live pages in > System browser opens it) or Open in Internal Browser (the
+    /// project's Ghostex Browser, by the chat link's path, which reaches a remote session's page
+    /// through that computer). Neither changes a setting (CDXC:SessionChat 2026-12-12 in
+    /// native_chat/page_card.rs `other_browser_row`).
+    pub(crate) fn open_session_chat_visual_page_in_other_browser(
+        &mut self,
+        session_id: TerminalSessionId,
+        url: &str,
+        external: bool,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if external {
+            let message = serde_json::json!({ "type": "open", "modal": "visualPage", "url": url });
+            match self.resolve_session_visual_page_url(session_id, url) {
+                ResolvedVisualPageUrl::Ready { url, .. } => {
+                    let mut message = message;
+                    message["url"] = url.into();
+                    self.open_resolved_visual_page(
+                        ChatPageOpenTarget::SystemBrowser,
+                        Some(session_id),
+                        &message,
+                        window,
+                        cx,
+                    );
+                }
+                ResolvedVisualPageUrl::MachineLoopback {
+                    url,
+                    remote_project,
+                } => self.open_remote_machine_loopback_link(&url, remote_project, cx),
+                ResolvedVisualPageUrl::Disconnected { machine_name } => self
+                    .dispatch_gpui_app_modal_toast(
+                        "warning",
+                        "This page is on another computer",
+                        &format!("Connect {machine_name} to open it."),
+                        cx,
+                    ),
+            }
+            return;
+        }
+        let light = self.gpui_native_modal_palette().light;
+        let reader_url = visual_page_reader_url(url, light).unwrap_or_else(|| url.to_string());
+        self.open_session_chat_link(&reader_url, Some(session_id), false, true, window, cx);
+    }
+
     /// Opens a page card's page, its address already resolved for this computer, in `target`.
     ///
     /// CDXC:SessionChat 2026-10-26 DECISION:

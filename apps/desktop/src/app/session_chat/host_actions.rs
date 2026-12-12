@@ -186,6 +186,20 @@ impl GhostexGpuiApp {
             }
             return;
         }
+        // A page card's one-time Open in External / Internal Browser (native_chat/page_card.rs
+        // `other_browser_row`): this open only, the settings stay as they are.
+        if message.get("type").and_then(serde_json::Value::as_str)
+            == Some("openVisualPageInOtherBrowser")
+        {
+            if let Some(url) = message.get("url").and_then(serde_json::Value::as_str) {
+                let external =
+                    message.get("external").and_then(serde_json::Value::as_bool) == Some(true);
+                self.open_session_chat_visual_page_in_other_browser(
+                    session_id, url, external, window, cx,
+                );
+            }
+            return;
+        }
         if message.get("type").and_then(serde_json::Value::as_str) == Some("shareVisualPage") {
             if let Some(page_id) = message
                 .get("pageId")

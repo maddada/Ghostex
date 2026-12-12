@@ -489,6 +489,7 @@ impl NativeChatView {
         };
         let gxv::PageRef { title, url, .. } = page;
         let export_url = page_id.as_ref().map(|_| url.clone());
+        let other_browser_url = url.clone();
         let share_target = page_id.as_ref().map(|id| (id.clone(), title.clone()));
         #[cfg(not(ghostex_web))]
         let is_shared = page_id
@@ -513,6 +514,24 @@ impl NativeChatView {
         let bar_hover = super::cards::card_hover_fill(p);
         let collapse_key = fold_key.clone();
         let collapse_btn_key = fold_key;
+        let starred = page_id.as_deref().is_some_and(|page_id| {
+            self.snapshot["starredPages"]
+                .as_array()
+                .is_some_and(|ids| ids.iter().any(|id| id == page_id))
+        });
+        // The ⋯ menu's rows, which a right-click anywhere on the card opens too.
+        let menu_rows = match page_id.as_deref() {
+            Some(page_id) => page_menu_rows(
+                page_id,
+                starred,
+                share_target.clone(),
+                is_shared,
+                export_url.clone(),
+                &other_browser_url,
+            ),
+            None => other_browser_row(&other_browser_url).into_iter().collect(),
+        };
+        let card_menu_rows = menu_rows.clone();
         let bar = div()
             .flex()
             .items_center()
@@ -555,19 +574,9 @@ impl NativeChatView {
                     .items_center()
                     .justify_end()
                     .gap(px(2.0 * s))
-                    .when_some(page_id.clone(), |this, page_id| {
-                        let starred = self.snapshot["starredPages"]
-                            .as_array()
-                            .is_some_and(|ids| ids.iter().any(|id| id == page_id.as_str()));
-                        let rows = page_menu_rows(
-                            &page_id,
-                            starred,
-                            share_target.clone(),
-                            is_shared,
-                            export_url.clone(),
-                        );
+                    .when(page_id.is_some(), |this| {
                         this.when(starred, |this| this.child(starred_mark(p)))
-                            .child(page_menu_button(key, rows, p, cx))
+                            .child(page_menu_button(key, menu_rows, p, cx))
                     })
                     .when(collapsible, |this| {
                         let key = key.to_string();
@@ -829,6 +838,20 @@ impl NativeChatView {
             .chat_cursor_pointer()
             .hover(|style| style.border_color(p.muted.opacity(0.6)))
             .on_click(move |_, _, cx| open_card(cx))
+            .when(!card_menu_rows.is_empty(), |this| {
+                this.on_mouse_down(
+                    gpui::MouseButton::Right,
+                    cx.listener(move |chat, event: &gpui::MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        chat.show_page_card_menu(
+                            card_menu_rows.clone(),
+                            event.position,
+                            window,
+                            cx,
+                        );
+                    }),
+                )
+            })
             .child(bar)
             .child(preview)
             .child(footer)
@@ -858,6 +881,7 @@ impl NativeChatView {
         } = page;
         let page_title = title.clone();
         let expand_aria = format!("Expand page {title}");
+        let menu_rows: Vec<Value> = other_browser_row(&url).into_iter().collect();
         let opened_page = page_id.clone();
         let open = move |cx: &mut App| {
             let url = url.clone();
@@ -919,7 +943,16 @@ impl NativeChatView {
         .aria_label(expand_aria)
         .on_click(cx.listener(move |this, _, _, cx| {
             this.toggle_disclosure(&fold_key, cx);
-        }));
+        }))
+        .when(!menu_rows.is_empty(), |this| {
+            this.on_mouse_down(
+                gpui::MouseButton::Right,
+                cx.listener(move |chat, event: &gpui::MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    chat.show_page_card_menu(menu_rows.clone(), event.position, window, cx);
+                }),
+            )
+        });
         shape
             .shell(div().w_full().min_w_0().overflow_hidden(), p)
             .child(head)
@@ -1036,6 +1069,7 @@ fn page_menu_rows(
     share_target: Option<(String, String)>,
     is_shared: bool,
     export_url: Option<String>,
+    page_url: &str,
 ) -> Vec<Value> {
     let mut rows = vec![json!({
         "label": if starred { "Unstar page" } else { "Star page" },
@@ -1080,7 +1114,38 @@ fn page_menu_rows(
             "command": command,
         }));
     }
+    rows.extend(other_browser_row(page_url));
     rows
+}
+
+/// The one-time "open this page in the other browser" row of a page card's menu: Open in
+/// External Browser while Settings > Browser > Open links in is the Internal Browser, Open in
+/// Internal Browser while it is the System Default Browser. The desktop only: the web build is
+/// already a browser.
+///
+/// CDXC:SessionChat 2026-12-12 DECISION:
+/// Feedback #1577: "Right-clicking a Live page card in chat should offer a one-time way to open that HTML page in the other browser." Internal Browser set shows Open in External Browser (the system default browser); System Default Browser set shows Open in Internal Browser (the project's Ghostex Browser). The pick applies to that open only and never changes the setting. The row sits in the card's ⋯ menu and in the menu a right-click on the card opens.
+#[cfg(not(ghostex_web))]
+fn other_browser_row(page_url: &str) -> Option<Value> {
+    if page_url.trim().is_empty() {
+        return None;
+    }
+    let external =
+        crate::shared_settings::shared_sidebar_settings_snapshot().web_links_open_in_app();
+    Some(json!({
+        "label": if external { "Open in External Browser" } else { "Open in Internal Browser" },
+        "iconPath": if external { "titlebar/external-link.svg" } else { "titlebar/browser.svg" },
+        "command": {"type": PAGE_CARD_HOST_COMMAND, "event": {
+            "type": "openVisualPageInOtherBrowser",
+            "url": page_url,
+            "external": external,
+        }},
+    }))
+}
+
+#[cfg(ghostex_web)]
+fn other_browser_row(_page_url: &str) -> Option<Value> {
+    None
 }
 
 /// The yellow star beside the ⋯ of a starred page: shows the state; Unstar is in the menu.
@@ -1130,19 +1195,31 @@ fn page_menu_button(
                 if chat.chat_menu_toggled_shut(PAGE_MENU_TRIGGER, cx) {
                     return;
                 }
-                let at = event.position();
-                // A chat drawn in one of its own windows (the floating chat) keeps the menu there.
-                let in_main = chat
-                    .open_main_window(cx)
-                    .is_none_or(|main| main == window.window_handle());
-                if in_main {
-                    chat.show_chat_menu_at(rows.clone(), at, 200.0, window, cx);
-                } else {
-                    chat.show_chat_menu_in_window_at(rows.clone(), at, 200.0, window, cx);
-                }
+                chat.show_page_card_menu(rows.clone(), event.position(), window, cx);
             }),
         )
         .into_any_element()
+}
+
+impl NativeChatView {
+    /// Shows a page card's menu at `at`, from its ⋯ or a right-click on the card.
+    fn show_page_card_menu(
+        &mut self,
+        rows: Vec<Value>,
+        at: gpui::Point<gpui::Pixels>,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        // A chat drawn in one of its own windows (the floating chat) keeps the menu there.
+        let in_main = self
+            .open_main_window(cx)
+            .is_none_or(|main| main == window.window_handle());
+        if in_main {
+            self.show_chat_menu_at(rows, at, 200.0, window, cx);
+        } else {
+            self.show_chat_menu_in_window_at(rows, at, 200.0, window, cx);
+        }
+    }
 }
 
 fn primary_button(label: &'static str, p: &ChatAppearance) -> AnyElement {

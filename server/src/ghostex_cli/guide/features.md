@@ -3290,7 +3290,11 @@ answer it); until then the card shows the page's file name. On desktop the card 
 the page where Settings > Chat > Open Live pages in says: Popup (the default), a
 floating window over the chat; Files, a page tab in the Files view, whose header
 can open it in your browser or close it; or System browser, your default web
-browser. The popup hides, still open, when you click outside it or press its Hide
+browser. To open one page somewhere else just this once, right-click its card (or use
+the card's ⋯): **Open in External Browser** shows while Settings > Browser > Open links
+in is the Internal Browser, and **Open in Internal Browser** while it is the System
+Default Browser. The setting stays as it is.
+The popup hides, still open, when you click outside it or press its Hide
 button: a pill in the row above the chat box (the page's title and how many of its
 questions you answered, for example 3/16) brings it back as you left it, and the x that
 shows when you point at the pill closes it. To keep the popup up while you click
