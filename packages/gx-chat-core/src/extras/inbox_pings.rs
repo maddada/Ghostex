@@ -24,12 +24,14 @@
 //! User (Mark all as read in the Inbox page, Q1364 to Q1367): "we need to always have a button to
 //! mark all as read for each of the sections, with an undo button, on the phone and on the PC";
 //! "I want to be able to mark all as read without having to click the three dots". A double-check
-//! icon button with the tooltip "Mark all as read" sits left of the ⋯ on Pings, Suggestions and
-//! Finished while something there is unread, folded or not; Mark all read leaves the ⋯. Every bulk
+//! icon button with the tooltip "Mark all as read" sits left of the ⋯ on Suggestions and Finished
+//! while something there is unread, folded or not. Pings is the exception (same day, of its header:
+//! "let's move mark all as read under the 3 dots for the pings area main bar cuz it's rare someone
+//! would do mark all as read on pings"): there Mark all as read sits in the ⋯ under Snooze all,
+//! shown while the pings are unfolded. Every bulk
 //! mark keeps an 8 second Undo toast, Pings included: "make sure we have undo for all of these
 //! please and make sure doing undo is fast". Supersedes, for Mark all read only, the 2026-12-10
-//! rule that put it under the ⋯ and the 2026-12-07 rule that showed it only while Pings is open;
-//! Snooze all stays in the ⋯.
+//! rule that put it under the ⋯ on Suggestions and Finished; Snooze all stays in the ⋯.
 //!
 //! CDXC:Coordinators 2026-12-07 DECISION:
 //! User (Q779, "Clear the count"): Mark all read in the Pings header also clears the pink ping
@@ -131,8 +133,8 @@ pub fn unread_count(state: &ChatState, rows: &[Value]) -> usize {
 
 /// The Pings header: `{label, folded, toggle, snoozeAll, markAllRead}`, `null` with no ping.
 /// `snoozeAll` is `{label, heading, choices: [{label, command}]}`, `null` when no ping can be
-/// snoozed; `markAllRead` is `{label, command}`, `null` when every ping is already read, drawn as
-/// the header's double-check button whether the section is folded or not.
+/// snoozed; `markAllRead` is `{label, command}`, `null` when every ping is already read, a row of
+/// the header's ⋯ under Snooze all.
 pub fn section(state: &ChatState, rows: &[Value]) -> Value {
     if rows.is_empty() {
         return Value::Null;

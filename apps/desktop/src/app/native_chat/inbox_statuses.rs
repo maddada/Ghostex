@@ -11,8 +11,8 @@
 //! (apps/mobile/app/src/chat/native/cards/InboxStatuses.tsx).
 
 use super::work_cards::{
-    DOCK_CHEVRON, DOCK_GAP, DOCK_ROW_PAD_X, DOCK_TRAIL_BUTTON, DOCK_TRAIL_BUTTON_RIGHT,
-    dock_group_label, dock_group_line, dock_rows_width, dock_text_cut, dock_text_width,
+    DOCK_GAP, DOCK_ROW_PAD_X, DOCK_TRAIL_BUTTON, DOCK_TRAIL_BUTTON_RIGHT, dock_group_label,
+    dock_group_line, dock_rows_width, dock_text_cut, dock_text_width,
 };
 use super::{appearance::ChatAppearance, state::NativeChatView, transcript::text};
 use crate::app::native_chat::cursor::ChatCursor as _;
@@ -144,7 +144,8 @@ impl NativeChatView {
             .flex()
             .items_center()
             .gap(px(DOCK_GAP * s))
-            .px(px(DOCK_ROW_PAD_X * s))
+            .pl(px(DOCK_ROW_PAD_X * s))
+            .pr(px(super::work_cards::DOCK_HEADER_PAD_R * s))
             .py(px(6.0 * s))
             .rounded(px(8.0 * s))
             .text_color(p.muted)
@@ -178,17 +179,17 @@ impl NativeChatView {
             // Mark all as read is the header's own double-check button, folded or not; the
             // section has no other action, so no ⋯ (CDXC:Coordinators 2026-12-12 in
             // gx-chat-core extras/inbox_pings.rs).
-            .when(mark_all.is_object(), |header| {
-                header.child(super::inbox_pings::dock_header_mark_read_button(
-                    kind.mark, mark_all, p, cx,
-                ))
-            })
-            .child(
-                super::disclosure_motion::turned_chevron(turn, false)
-                    .flex_shrink_0()
-                    .size(px(DOCK_CHEVRON * s))
-                    .text_color(p.card_muted),
-            )
+            .child(super::work_cards::dock_header_end(
+                if mark_all.is_object() {
+                    vec![super::inbox_pings::dock_header_mark_read_button(
+                        kind.mark, mark_all, p, cx,
+                    )]
+                } else {
+                    Vec::new()
+                },
+                turn,
+                p,
+            ))
             .when(above && (open || motion.is_some()), |header| {
                 header.child(dock_group_line(p))
             })

@@ -5780,10 +5780,8 @@ version of the Projects features in Cursor and Claude Code.
   its page or question icon: an ask back from a snooze, a question its
   coordinator has waited on for over 24 hours, or an older coordinator's open
   ask moved to its successor. The asks sit under a **Pings** header: click it
-  (tap it on the phone) to fold them away. The header's double-check button
-  (**Mark all as read** when you point at it; a long press shows the name on the
-  phone) is there while a ping is unread, folded or not. While the pings show,
-  the header's **⋯** has **Snooze all**, which offers the same times as a single Snooze (1 hour, 6
+  (tap it on the phone) to fold them away. While they show, the header's **⋯**
+  has **Snooze all** and **Mark all as read**. Snooze all offers the same times as a single Snooze (1 hour, 6
   hours, 24 hours, 1 week) and moves every ping that can be snoozed to Snoozed,
   each coming back with its own Unsnooze. **Mark all as read** dims
   every ping's title and clears the pink number and the sidebar's pink dot, as
@@ -5812,7 +5810,8 @@ version of the Projects features in Cursor and Claude Code.
   **Finished** (one row per finished piece of work, which opens its report page
   when it has one, plus other short statuses). Progress on work still running
   shows on its row in **In progress**, never as a status. Each shows its three newest, then **N more**, and its
-  header's double-check button, **Mark all as read**, marks that section's statuses seen. Click a
+  header's double-check button, **Mark all as read** (a long press shows the name on the phone),
+  marks that section's statuses seen. Click a
   section's header (tap it on the phone) to fold it away; it stays folded while
   the app runs. When a finished piece of work already has a report page, only
   the page shows: no separate Done card. Only landed code or builds (`--landed

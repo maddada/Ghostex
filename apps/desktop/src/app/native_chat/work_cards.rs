@@ -403,8 +403,19 @@ pub(super) const DOCK_GAP: f32 = 10.0;
 const DOCK_LEAD: f32 = 23.0;
 /// A dock row's age slot is at least the ⋯ that takes its place under the pointer (`row_age_menu`).
 const AGE_SLOT_MIN: f32 = 26.0;
-/// The chevron that ends an Inbox group header (Statuses, Snoozed, Recent, Being built).
-pub(super) const DOCK_CHEVRON: f32 = 12.0;
+/// The chevron that ends an Inbox group header (Pings, Suggestions, Finished, In progress,
+/// Snoozed, Recent): the Inbox bar's own chevron, a 14px glyph in a 24px box, with the header's
+/// buttons 2px apart before it as the bar's are, and the box ending where the bar's does.
+///
+/// CDXC:Coordinators 2026-12-12 DECISION: User, of the section headers under the Inbox bar: "pls
+/// make the chevron and the 3 dots buttons align here on the right with the ones on the titlebar
+/// of the inbox. make chevron same size if it's different size now".
+pub(super) const DOCK_CHEVRON: f32 = 14.0;
+pub(super) const DOCK_CHEVRON_BOX: f32 = 24.0;
+/// A group header's right padding inside the dock's list: the bar's (`STRIP_PAD_X` less the
+/// chevron box's own inset) less the list's inset.
+pub(super) const DOCK_HEADER_PAD_R: f32 =
+    super::pills_strip::STRIP_PAD_X - (DOCK_CHEVRON_BOX - DOCK_CHEVRON) / 2.0 - DOCK_LIST_PAD;
 /// A row's trailing button (a ping's ⋯, a status's Seen check): the age slot's width, pulled past
 /// the row's padding so its centre sits on the header chevrons' centre line.
 ///
@@ -412,7 +423,8 @@ pub(super) const DOCK_CHEVRON: f32 = 12.0;
 /// mark align with the chevrons please". Every row's trailing icon in the Inbox lines up with the
 /// group chevrons above and below it.
 pub(super) const DOCK_TRAIL_BUTTON: f32 = AGE_SLOT_MIN;
-pub(super) const DOCK_TRAIL_BUTTON_RIGHT: f32 = -(DOCK_TRAIL_BUTTON - DOCK_CHEVRON) / 2.0;
+pub(super) const DOCK_TRAIL_BUTTON_RIGHT: f32 =
+    DOCK_HEADER_PAD_R + DOCK_CHEVRON_BOX / 2.0 - DOCK_ROW_PAD_X - DOCK_TRAIL_BUTTON / 2.0;
 /// The rows' width before the dock has painted once (the chat box's own width).
 const DOCK_ROW_WIDTH_GUESS: f32 = 736.0;
 /// The Inbox bar's gap between its items, and the padding inside each count (and the Inbox
@@ -1261,7 +1273,8 @@ impl NativeChatView {
             .flex()
             .items_center()
             .gap(px(DOCK_GAP * s))
-            .px(px(DOCK_ROW_PAD_X * s))
+            .pl(px(DOCK_ROW_PAD_X * s))
+            .pr(px(super::work_cards::DOCK_HEADER_PAD_R * s))
             .py(px(6.0 * s))
             .rounded(px(8.0 * s))
             .text_color(p.muted)
@@ -1292,12 +1305,7 @@ impl NativeChatView {
                         s,
                     )),
             )
-            .child(
-                super::disclosure_motion::turned_chevron(turn, false)
-                    .flex_shrink_0()
-                    .size(px(DOCK_CHEVRON * s))
-                    .text_color(p.card_muted),
-            )
+            .child(super::work_cards::dock_header_end(Vec::new(), turn, p))
             .when(line_above, |header| header.child(dock_group_line(p)))
             .on_click(cx.listener(|this, _, _, cx| {
                 if !this.expanded.remove(DOCK_SNOOZED_ROWS) {
@@ -1351,7 +1359,8 @@ impl NativeChatView {
             .flex()
             .items_center()
             .gap(px(DOCK_GAP * s))
-            .px(px(DOCK_ROW_PAD_X * s))
+            .pl(px(DOCK_ROW_PAD_X * s))
+            .pr(px(super::work_cards::DOCK_HEADER_PAD_R * s))
             .py(px(6.0 * s))
             .rounded(px(8.0 * s))
             .text_color(p.muted)
@@ -1382,12 +1391,7 @@ impl NativeChatView {
                         s,
                     )),
             )
-            .child(
-                super::disclosure_motion::turned_chevron(turn, false)
-                    .flex_shrink_0()
-                    .size(px(DOCK_CHEVRON * s))
-                    .text_color(p.card_muted),
-            )
+            .child(super::work_cards::dock_header_end(Vec::new(), turn, p))
             .when(line_above, |header| header.child(dock_group_line(p)))
             .on_click(cx.listener(|this, _, _, cx| {
                 let was_open = this.expanded.remove(DOCK_RECENT_ROWS)
@@ -5142,4 +5146,34 @@ fn catch_up_button(dock: &Value, beside_panel: bool) -> Value {
     } else {
         button.clone()
     }
+}
+
+/// The end of an Inbox group header: its `buttons` (Mark all as read, the ⋯), then the chevron in
+/// its box, 2px apart as on the Inbox bar (`DOCK_CHEVRON`).
+pub(super) fn dock_header_end(
+    buttons: Vec<gpui::AnyElement>,
+    turn: f32,
+    p: &ChatAppearance,
+) -> gpui::AnyElement {
+    let s = p.scale;
+    div()
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .gap(px(HEAD_GAP * s))
+        .children(buttons)
+        .child(
+            div()
+                .size(px(DOCK_CHEVRON_BOX * s))
+                .flex()
+                .items_center()
+                .justify_center()
+                .flex_shrink_0()
+                .child(
+                    super::disclosure_motion::turned_chevron(turn, false)
+                        .size(px(DOCK_CHEVRON * s))
+                        .text_color(p.card_muted),
+                ),
+        )
+        .into_any_element()
 }

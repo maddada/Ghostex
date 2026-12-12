@@ -74,7 +74,8 @@ impl NativeChatView {
             .flex()
             .items_center()
             .gap(px(DOCK_GAP * s))
-            .px(px(DOCK_ROW_PAD_X * s))
+            .pl(px(DOCK_ROW_PAD_X * s))
+            .pr(px(super::work_cards::DOCK_HEADER_PAD_R * s))
             .py(px(6.0 * s))
             .rounded(px(8.0 * s))
             .text_color(p.muted)
@@ -105,12 +106,7 @@ impl NativeChatView {
                         s,
                     )),
             )
-            .child(
-                super::disclosure_motion::turned_chevron(turn, false)
-                    .flex_shrink_0()
-                    .size(px(super::work_cards::DOCK_CHEVRON * s))
-                    .text_color(p.card_muted),
-            )
+            .child(super::work_cards::dock_header_end(Vec::new(), turn, p))
             .when(line_above, |header| header.child(dock_group_line(p)))
             .on_click(cx.listener(move |this, _, _, cx| {
                 let next_open = this.toggle_optimistic_dock_section("beingBuilt", core_open, cx);
