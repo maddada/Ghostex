@@ -56,37 +56,19 @@ impl GhostexGpuiApp {
     ) {
         cx.background_executor()
             .spawn(async move {
-                let mut state = load_gpui_first_run_onboarding_state();
-                match marker {
+                update_gpui_first_run_onboarding_state(|state| match marker {
                     GpuiFirstRunOnboardingMarker::FirstLaunchSetupSeen => {
-                        if state.first_launch_setup_seen_revision.as_deref()
-                            == Some(GPUI_FIRST_LAUNCH_SETUP_SEEN_REVISION)
-                        {
-                            return;
-                        }
                         state.first_launch_setup_seen_revision =
                             Some(GPUI_FIRST_LAUNCH_SETUP_SEEN_REVISION.to_string());
                     }
                     GpuiFirstRunOnboardingMarker::FirstLaunchSetupNotShown => {
-                        if state.first_launch_setup_seen_revision.is_none() {
-                            return;
-                        }
-                        state.first_launch_setup_seen_revision = None;
+                        state.first_launch_setup_seen_revision = None
                     }
                     GpuiFirstRunOnboardingMarker::OsIntegrationOnboardingSeen => {
-                        if state.os_integration_onboarding_seen {
-                            return;
-                        }
-                        state.os_integration_onboarding_seen = true;
+                        state.os_integration_onboarding_seen = true
                     }
-                    GpuiFirstRunOnboardingMarker::IntroVideoSeen => {
-                        if state.intro_video_seen {
-                            return;
-                        }
-                        state.intro_video_seen = true;
-                    }
-                }
-                persist_gpui_first_run_onboarding_state(&state);
+                    GpuiFirstRunOnboardingMarker::IntroVideoSeen => state.intro_video_seen = true,
+                });
             })
             .detach();
     }
@@ -115,65 +97,22 @@ impl GhostexGpuiApp {
         cx.spawn(async move |this, cx| {
             let (show_os_integration_toast, first_launch_setup_sidebar_state) = background
                 .spawn(async move {
-                    let mut state = load_gpui_first_run_onboarding_state();
-                    let mut changed = false;
-                    if !state.tips_and_tricks_seen {
+                    // The two retired surfaces have nothing to show. The live markers
+                    // are still set only once their toast or window actually appears.
+                    let state = update_gpui_first_run_onboarding_state(|state| {
                         state.tips_and_tricks_seen = true;
-                        changed = true;
-                    }
-                    if state.highlighted_features_seen_revision.as_deref()
-                        != Some(GPUI_HIGHLIGHTED_FEATURES_SEEN_REVISION)
-                    {
-                        state.highlighted_features_seen_revision =
-                            Some(GPUI_HIGHLIGHTED_FEATURES_SEEN_REVISION.to_string());
-                        changed = true;
-                    }
-                    /*
-                    CDXC:Onboarding 2026-08-18:
-                    The first-launch-setup and OS-integration markers describe
-                    surfaces the user is supposed to see, so they are persisted
-                    from the foreground block below once the toast is really
-                    posted and the modal window really exists. Marking them here
-                    burned first-run onboarding whenever the pass reached this
-                    point and the UI never appeared (no sidebar-owned window,
-                    a failed modal open, or an app exit in between). The two
-                    legacy markers above show nothing at all, so they stay
-                    consumed on this pass.
-
-                    CDXC:Onboarding 2026-08-19:
-                    First run raises exactly ONE modal. The tutorial video used
-                    to be its own window opened before (Windows) or instead of
-                    (everywhere else) the setup modal; it is the setup modal's
-                    first page now. Two markers still gate it, and they mean
-                    different things: the revision marker says "this revision's
-                    setup was presented", written when the window exists, so a
-                    future revision bump shows it again; `complete` says the
-                    user successfully finished setup, written only after the
-                    first project starts, so an interrupted setup comes back
-                    on the next launch.
-                    */
+                        state.highlighted_features_seen_revision = Some(GPUI_HIGHLIGHTED_FEATURES_SEEN_REVISION.to_string());
+                    });
                     let show_os_integration_toast = !state.os_integration_onboarding_seen;
-                    if changed {
-                        persist_gpui_first_run_onboarding_state(&state);
-                    }
                     let sidebar_state = gpui_app_modal_sidebar_state_message_for_active_project_id(
                         active_project_id.as_deref(),
                     );
-                    /*
-                    CDXC:Onboarding 2026-10-28 WHY:
-                    Leaving setup without a project (its close control, or skipping on Get
-                    started) keeps it unfinished and opens Add Project. A setup left that way
-                    comes back only while there is still no project: someone who then added one
-                    through Add Project is not walked through the five panels again.
-                    */
                     let has_projects = sidebar_state
                         .get("hud")
                         .and_then(|hud| hud.get("projectSettingsProjects"))
                         .and_then(serde_json::Value::as_array)
                         .is_some_and(|projects| !projects.is_empty());
-                    let needs_first_launch_setup = state.first_launch_setup_seen_revision.as_deref()
-                        != Some(GPUI_FIRST_LAUNCH_SETUP_SEEN_REVISION)
-                        || (!state.first_launch_setup_complete && !has_projects);
+                    let needs_first_launch_setup = state.needs_setup(has_projects);
                     /*
                     CDXC:Onboarding 2026-12-06 DECISION:
                     User (approved `trim_onboarding`): the automatic first run no longer opens on
@@ -600,20 +539,14 @@ fn add_computer_after_first_reply() -> &'static std::sync::atomic::AtomicBool {
 
 fn set_connect_device_after_first_reply(pending: bool) {
     connect_device_after_first_reply().store(pending, std::sync::atomic::Ordering::Relaxed);
-    let mut state = load_gpui_first_run_onboarding_state();
-    if state.connect_device_after_first_reply != pending {
-        state.connect_device_after_first_reply = pending;
-        persist_gpui_first_run_onboarding_state(&state);
-    }
+    update_gpui_first_run_onboarding_state(|state| {
+        state.connect_device_after_first_reply = pending
+    });
 }
 
 fn set_add_computer_after_first_reply(pending: bool) {
     add_computer_after_first_reply().store(pending, std::sync::atomic::Ordering::Relaxed);
-    let mut state = load_gpui_first_run_onboarding_state();
-    if state.add_computer_after_first_reply != pending {
-        state.add_computer_after_first_reply = pending;
-        persist_gpui_first_run_onboarding_state(&state);
-    }
+    update_gpui_first_run_onboarding_state(|state| state.add_computer_after_first_reply = pending);
 }
 
 /// An agent's first reply came while another app was frontmost: Connect a Device (or Add a

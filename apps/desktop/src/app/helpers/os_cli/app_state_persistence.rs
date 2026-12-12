@@ -229,13 +229,14 @@ pub(crate) fn gpui_first_run_onboarding_state_path() -> PathBuf {
 
 /// Keep first-run onboarding in GPUI-owned state rather than coupling native
 /// onboarding lifecycle to any CEF profile or page-local storage.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq)]
 pub(crate) struct GpuiFirstRunOnboardingState {
     pub(crate) tips_and_tricks_seen: bool,
     pub(crate) highlighted_features_seen_revision: Option<String>,
     pub(crate) first_launch_setup_seen_revision: Option<String>,
     pub(crate) os_integration_onboarding_seen: bool,
     pub(crate) first_launch_setup_complete: bool,
+    pub(crate) setup_progress: Option<crate::app::window::onboarding::SetupProgress>,
     pub(crate) windows_terminal_setup_complete: bool,
     /// The first-run intro video page was left (Continue), so it never opens again.
     pub(crate) intro_video_seen: bool,
@@ -286,6 +287,9 @@ pub(crate) fn load_gpui_first_run_onboarding_state() -> GpuiFirstRunOnboardingSt
             .get("osIntegrationOnboardingSeen")
             .and_then(serde_json::Value::as_bool)
             .unwrap_or(false),
+        setup_progress: value
+            .get("setupProgress")
+            .and_then(|v| serde_json::from_value(v.clone()).ok()),
         first_launch_setup_complete: value
             .get("firstLaunchSetupComplete")
             // Written under the Windows-only name until 2026-08-19.
@@ -321,12 +325,50 @@ pub(crate) fn load_gpui_first_run_onboarding_state() -> GpuiFirstRunOnboardingSt
     }
 }
 
-pub(crate) fn persist_gpui_first_run_onboarding_state(state: &GpuiFirstRunOnboardingState) {
+impl GpuiFirstRunOnboardingState {
+    // CDXC:Onboarding 2026-12-12 DECISION: An interrupted setup comes back at the current
+    // step even if Main Hub or an import has already created a project. Keep the old gate
+    // for installs without a checkpoint. An explicit Finish or Skip wins over every marker.
+    pub(crate) fn needs_setup(&self, has_projects: bool) -> bool {
+        !self.first_launch_setup_complete
+            && (self.setup_progress.is_some()
+                || self.first_launch_setup_seen_revision.as_deref()
+                    != Some(GPUI_FIRST_LAUNCH_SETUP_SEEN_REVISION)
+                || !has_projects)
+    }
+
+    pub(crate) fn complete_setup(&mut self) {
+        self.first_launch_setup_complete = true;
+        self.setup_progress = None;
+    }
+}
+
+// Background first-run markers, device queues and the UI all share this file. Serialize
+// the whole read/modify/replace so a late marker cannot put an older step back after Finish.
+pub(crate) fn update_gpui_first_run_onboarding_state(
+    change: impl FnOnce(&mut GpuiFirstRunOnboardingState),
+) -> GpuiFirstRunOnboardingState {
+    static WRITER: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _lock = WRITER.lock().unwrap_or_else(|err| err.into_inner());
+    let mut state = load_gpui_first_run_onboarding_state();
+    let before = state.clone();
+    change(&mut state);
+    if state != before {
+        if let Err(error) = persist_gpui_first_run_onboarding_state(&state) {
+            eprintln!("Could not save setup progress: {error}");
+        }
+    }
+    state
+}
+
+fn persist_gpui_first_run_onboarding_state(
+    state: &GpuiFirstRunOnboardingState,
+) -> std::io::Result<()> {
     let path = gpui_first_run_onboarding_state_path();
     if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
+        fs::create_dir_all(parent)?;
     }
-    let payload = serde_json::json!({
+    let mut payload = serde_json::json!({
         "firstLaunchSetupSeenRevision": state.first_launch_setup_seen_revision,
         "highlightedFeaturesSeenRevision": state.highlighted_features_seen_revision,
         "osIntegrationOnboardingSeen": state.os_integration_onboarding_seen,
@@ -338,5 +380,10 @@ pub(crate) fn persist_gpui_first_run_onboarding_state(state: &GpuiFirstRunOnboar
         "connectDeviceAfterFirstReply": state.connect_device_after_first_reply,
         "addComputerAfterFirstReply": state.add_computer_after_first_reply,
     });
-    let _ = fs::write(path, payload.to_string());
+    if let Some(progress) = &state.setup_progress {
+        payload["setupProgress"] = serde_json::json!(progress);
+    }
+    let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
+    fs::write(&tmp, payload.to_string())?;
+    fs::rename(tmp, path)
 }

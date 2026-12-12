@@ -4,7 +4,7 @@
 //! Notifications banner.
 //!
 //! CDXC:Onboarding 2026-12-10 DECISION:
-//! User, on the reference flow page (steps 3 to 7, all "keep"; "I want the EXACT same flow Even down to asking for permissions with a drag thingy"): setup now asks for macOS's permissions itself instead of leaving Screen Recording to pop up the first time an agent takes a screenshot. Grant… asks macOS first where it has a request (Screen Recording, Notifications), opens the Privacy pane, and moves the setup window beside System Settings with a banner "Drag the icon above into the list in System Settings"; the Ghostex icon on the sheet is the drag source (Ghostex.app: session daemons run from a clone of it, so agents' file and screen access counts against its grant). Each row turns into a green Granted pill once macOS reports it (checked every 1.5 s while the sheet is open). Notifications dims the window and points at macOS's banner with "Click Options → Allow". Accessibility stays in Settings > Computer Use. How agents ask stays one pick, as a compact row, with its Skip permissions notice (permissions_step.rs). On Linux and Windows the permissions card is not shown.
+//! User, on the reference flow page (steps 3 to 7, all "keep"; "I want the EXACT same flow Even down to asking for permissions with a drag thingy"): setup now asks for macOS's permissions itself instead of leaving Screen Recording to pop up the first time an agent takes a screenshot. Grant… asks macOS first where it has a request (Screen Recording, Notifications), opens the Privacy pane, and now shows an independent floating panel beside System Settings. Its icon is the drag source (Ghostex.app: session daemons run from a clone of it, so agents' file and screen access counts against its grant). Each row turns into a green Granted pill once macOS reports it (checked every 1.5 s while the sheet is open). Notifications dims the window and points at macOS's banner with "Click Options → Allow". Accessibility stays in Settings > Computer Use. How agents ask stays one pick, as a compact row, with its Skip permissions notice (permissions_step.rs). On Linux and Windows the permissions card is not shown.
 //! SEE-ALSO: apps/desktop/src/app/onboarding_permissions.rs (the host's reads and requests), apps/desktop/native/macos/GpuiPermissionGuide.m (System Settings' frame and the file drag), apps/desktop/src/app/os_integration/permission_guide/ (the same drag for SpaceO).
 use super::super::native_modal_kit::words::tr_text;
 use super::super::native_modal_kit::{
@@ -15,9 +15,8 @@ use super::{GpuiOnboardingWindow, OnboardingCommand, Screen, footer_row, ui};
 use ghostex_settings_catalog::permission_level::PermissionLevel;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Bounds, Context, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
-    div, px,
+    AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use std::time::{Duration, Instant};
 
@@ -33,17 +32,13 @@ pub(crate) enum MacPermission {
 
 impl MacPermission {
     pub(crate) const ALL: [MacPermission; 3] = [
+        MacPermission::Notifications,
         MacPermission::FullDiskAccess,
         MacPermission::ScreenRecording,
-        MacPermission::Notifications,
     ];
 
     fn index(self) -> usize {
-        match self {
-            MacPermission::FullDiskAccess => 0,
-            MacPermission::ScreenRecording => 1,
-            MacPermission::Notifications => 2,
-        }
+        Self::ALL.iter().position(|p| *p == self).unwrap()
     }
 
     fn id(self) -> &'static str {
@@ -74,7 +69,7 @@ impl MacPermission {
         }
     }
 
-    /// Granted in System Settings by dragging Ghostex into the pane's list.
+    #[cfg(target_os = "macos")]
     fn dragged(self) -> bool {
         self != MacPermission::Notifications
     }
@@ -97,12 +92,11 @@ pub(crate) struct IntegrationsState {
     /// The Manage permissions sheet is open.
     pub(crate) sheet_open: bool,
     states: [MacPermissionState; 3],
-    /// Grant… opened this permission's pane: the window sits beside System Settings and the banner
-    /// asks for the drag.
-    docked: Option<MacPermission>,
-    /// The window's frame before it moved beside System Settings.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    undocked_frame: Option<Bounds<Pixels>>,
+    active_pane: Option<MacPermission>,
+    #[cfg(target_os = "macos")]
+    guide: Option<mac::Guide>,
+    pub(super) advance_on_grant: bool,
+    read_id: Option<u64>,
     /// macOS's Notifications request is showing: the window dims and points at its banner.
     asking_notifications: bool,
     next_read: Option<Instant>,
@@ -112,7 +106,7 @@ pub(crate) struct IntegrationsState {
 
 impl IntegrationsState {
     pub(crate) fn waiting(&self) -> bool {
-        self.sheet_open || self.docked.is_some()
+        self.sheet_open
     }
 
     fn granted(&self) -> usize {
@@ -123,25 +117,66 @@ impl IntegrationsState {
     }
 }
 
+// A partial reply, an unknown grant or a missing check is never sufficient to move on.
+fn all_granted(states: &[(MacPermission, MacPermissionState)]) -> bool {
+    states.len() == MacPermission::ALL.len()
+        && MacPermission::ALL
+            .into_iter()
+            .all(|p| states.contains(&(p, MacPermissionState::Granted)))
+}
+
 impl GpuiOnboardingWindow {
-    pub(super) fn enter_integrations(&mut self, cx: &mut Context<Self>) {
+    #[cfg(target_os = "macos")]
+    pub(crate) fn on_permissions_screen(&self) -> bool {
+        self.screen == Screen::Integrations && self.integrations.sheet_open && !self.closed
+    }
+
+    pub(crate) fn enter_integrations(&mut self, cx: &mut Context<Self>) {
         if self.macos_permissions {
-            self.send(OnboardingCommand::ReadMacPermissions, cx);
+            // Replies can outlive an onboarding window, including a manual reopen.
+            use std::sync::atomic::{AtomicU64, Ordering};
+            static NEXT: AtomicU64 = AtomicU64::new(1);
+            let id = NEXT.fetch_add(1, Ordering::Relaxed);
+            self.integrations.read_id = Some(id);
+            self.integrations.next_read = Some(Instant::now() + READ_EVERY);
+            self.send(OnboardingCommand::ReadMacPermissions(id), cx);
         }
     }
 
-    /// The host's answer to `ReadMacPermissions` or a Grant….
+    pub(super) fn return_to_permissions(&mut self, cx: &mut Context<Self>) {
+        // Only a return from a grant or an interrupted permissions sheet may
+        // advance. Visiting Integrations via Back is always a deliberate stop.
+        if self.integrations.active_pane.is_some() {
+            self.integrations.advance_on_grant = true;
+        }
+        self.enter_integrations(cx);
+    }
+
     pub(crate) fn receive_mac_permissions(
         &mut self,
+        id: u64,
         states: Vec<(MacPermission, MacPermissionState)>,
         cx: &mut Context<Self>,
     ) {
+        if self.screen != Screen::Integrations
+            || self.closed
+            || self.integrations.read_id != Some(id)
+        {
+            return;
+        }
+        self.integrations.read_id = None;
+        let complete = all_granted(&states);
+        self.integrations.states.fill(MacPermissionState::Unknown);
         for (permission, state) in states {
             self.integrations.states[permission.index()] = state;
-            if permission == MacPermission::Notifications && state != MacPermissionState::NotGranted
-            {
-                self.integrations.asking_notifications = false;
-            }
+        }
+        if complete
+            && self.integrations.advance_on_grant
+            && self.integrations.sheet_open
+            && !self.permissions_step.notice_open
+            && !self.permissions_step.asking
+        {
+            self.go(Screen::Migrate, cx);
         }
         cx.notify();
     }
@@ -171,22 +206,34 @@ impl GpuiOnboardingWindow {
         {
             self.integrations.installing = false;
         }
-        if self.macos_permissions {
-            self.send(OnboardingCommand::ReadMacPermissions, cx);
+        if self.integrations.read_id.is_none() {
+            self.enter_integrations(cx);
         }
     }
 
     fn open_permissions_sheet(&mut self, cx: &mut Context<Self>) {
         self.integrations.sheet_open = true;
-        self.integrations.next_read = None;
+        self.checkpoint();
+        self.enter_integrations(cx);
         cx.notify();
     }
 
-    /// Closes the sheet, and brings the window back from beside System Settings.
-    pub(super) fn close_permissions_sheet(&mut self, cx: &mut Context<Self>) {
+    /// Closing the sheet disarms any outstanding automatic advance.
+    pub(super) fn reset_permissions_sheet(&mut self) {
         self.integrations.sheet_open = false;
-        self.integrations.docked = None;
+        self.integrations.active_pane = None;
+        self.integrations.advance_on_grant = false;
+        self.integrations.read_id = None;
+        #[cfg(target_os = "macos")]
+        {
+            self.integrations.guide = None;
+        }
         self.integrations.asking_notifications = false;
+    }
+
+    fn close_permissions_sheet(&mut self, cx: &mut Context<Self>) {
+        self.reset_permissions_sheet();
+        self.checkpoint();
         cx.notify();
     }
 
@@ -198,6 +245,7 @@ impl GpuiOnboardingWindow {
             self.close_permissions_sheet(cx);
         } else if self.phone.sheet_open {
             self.phone.sheet_open = false;
+            self.checkpoint();
             cx.notify();
         } else {
             return false;
@@ -205,16 +253,26 @@ impl GpuiOnboardingWindow {
         true
     }
 
-    fn grant(&mut self, permission: MacPermission, cx: &mut Context<Self>) {
-        if self.integrations.states[permission.index()] == MacPermissionState::Denied {
-            self.send(OnboardingCommand::GrantMacPermission(permission), cx);
-            return;
-        }
-        if permission.dragged() {
-            self.integrations.docked = Some(permission);
-        } else {
-            self.integrations.docked = None;
-            self.integrations.asking_notifications = true;
+    fn grant(&mut self, permission: MacPermission, _window: &mut Window, cx: &mut Context<Self>) {
+        self.checkpoint();
+        self.integrations.read_id = None;
+        self.integrations.advance_on_grant = false;
+        self.integrations.active_pane = Some(permission);
+        self.integrations.asking_notifications = permission == MacPermission::Notifications
+            && self.integrations.states[permission.index()] != MacPermissionState::Denied;
+        #[cfg(target_os = "macos")]
+        {
+            self.integrations.guide = self
+                .integrations
+                .active_pane
+                .filter(|pane| pane.dragged())
+                .and_then(|pane| {
+                    mac::Guide::new(
+                        _window,
+                        pane == MacPermission::ScreenRecording,
+                        cx.reduce_motion(),
+                    )
+                });
         }
         self.send(OnboardingCommand::GrantMacPermission(permission), cx);
         cx.notify();
@@ -237,13 +295,19 @@ impl GpuiOnboardingWindow {
         cx.notify();
     }
 
-    /// Preview states: the sheet, with `granted` permissions granted, and one row docked.
+    #[allow(dead_code)]
+    pub(crate) fn preview_granted(&mut self, permission: MacPermission, cx: &mut Context<Self>) {
+        self.integrations.states[permission.index()] = MacPermissionState::Granted;
+        cx.notify();
+    }
+
+    /// Preview states: the sheet, with `granted` permissions granted, and one active row.
     #[allow(dead_code)]
     pub(crate) fn preview_permissions(
         &mut self,
         sheet: bool,
         granted: &[MacPermission],
-        docked: Option<MacPermission>,
+        active_pane: Option<MacPermission>,
         asking_notifications: bool,
         cx: &mut Context<Self>,
     ) {
@@ -253,7 +317,7 @@ impl GpuiOnboardingWindow {
             self.integrations.states[permission.index()] = MacPermissionState::Granted;
         }
         self.integrations.sheet_open = sheet;
-        self.integrations.docked = docked;
+        self.integrations.active_pane = active_pane;
         self.integrations.asking_notifications = asking_notifications;
         cx.notify();
     }
@@ -428,8 +492,8 @@ impl GpuiOnboardingWindow {
     /// The Manage permissions sheet, over the step.
     pub(super) fn render_permissions_sheet(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
-        let docked = self.integrations.docked;
-        let rows: Vec<AnyElement> = MacPermission::ALL
+        let active_pane = self.integrations.active_pane;
+        let mut rows: Vec<AnyElement> = MacPermission::ALL
             .into_iter()
             .enumerate()
             .map(|(index, permission)| {
@@ -443,7 +507,9 @@ impl GpuiOnboardingWindow {
                         ModalButtonTone::Neutral,
                         false,
                         false,
-                        bind_press(cx, move |this: &mut Self, _, cx| this.grant(permission, cx)),
+                        bind_press(cx, move |this: &mut Self, window, cx| {
+                            this.grant(permission, window, cx)
+                        }),
                     ),
                     _ => ui::big_button(
                         &p,
@@ -452,7 +518,9 @@ impl GpuiOnboardingWindow {
                         ModalButtonTone::Neutral,
                         false,
                         false,
-                        bind_press(cx, move |this: &mut Self, _, cx| this.grant(permission, cx)),
+                        bind_press(cx, move |this: &mut Self, window, cx| {
+                            this.grant(permission, window, cx)
+                        }),
                     ),
                 };
                 div()
@@ -469,7 +537,7 @@ impl GpuiOnboardingWindow {
                     .when(index > 0, |this| {
                         this.border_t_1().border_color(hsla(p.hairline))
                     })
-                    .when(docked == Some(permission), |this| {
+                    .when(active_pane == Some(permission), |this| {
                         this.bg(hsla(css_mix(p.foreground, 0.05, p.panel)))
                     })
                     .child(
@@ -498,59 +566,13 @@ impl GpuiOnboardingWindow {
                     .into_any_element()
             })
             .collect();
-        let banner = docked.map(|permission| {
-            let granted = self.integrations.states[permission.index()] == MacPermissionState::Granted;
-            // CDXC:Onboarding 2026-12-10 WHY: Grant… on Screen Recording asks macOS first, which already puts Ghostex in that list (switched off), so dragging the icon there is not needed; the 2nd-MacBook fresh-install smoke found Ghostex listed and only the switch left to flip. The drag stays as the fallback line: a macOS request box left open from earlier keeps the new request from listing Ghostex (seen on the smoke's re-run).
-            let listed_by_request = permission == MacPermission::ScreenRecording;
-            div()
-                .w_full()
-                .px(px(14.0))
-                .py(px(10.0))
-                .rounded(px(10.0))
-                .bg(hsla(if granted {
-                    rgba_of(p.success, 0.14)
-                } else {
-                    rgba_of(gpui::rgb(0xf59e0b), 0.16)
-                }))
-                .flex()
-                .flex_col()
-                .gap(px(2.0))
-                .child(
-                    div()
-                        .text_size(px(14.0))
-                        .line_height(px(20.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(tr_text(if granted {
-                            format!("{} is on.", permission.label())
-                        } else if listed_by_request {
-                            "Switch Ghostex on in the list in System Settings.".to_string()
-                        } else {
-                            "Drag the icon above into the list in System Settings.".to_string()
-                        })),
-                )
-                .when(!granted, |this| {
-                    this.child(
-                        div()
-                            .text_size(px(13.0))
-                            .line_height(px(18.0))
-                            .text_color(hsla(p.muted))
-                            .child(tr_text(if listed_by_request {
-                                "If Ghostex isn't there, drag the icon above into the list. Don't use +."
-                            } else {
-                                "Don't use +, which adds the wrong part of Ghostex. Then switch Ghostex on."
-                            })),
-                    )
-                })
-                .into_any_element()
-        });
-        let icon = div()
-            .id("onboarding-permissions-drag")
-            .aria_label(SharedString::from("Ghostex, drag into System Settings"))
-            .when(docked.is_some(), |this| this.cursor_grab())
-            .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
-                begin_app_drag(window);
-            })
-            .child(ui::app_icon(&p, 72.0, false));
+        let guidance = div().w_full().px(px(18.0)).py(px(12.0))
+            .bg(hsla(css_mix(p.foreground, 0.055, p.panel)))
+            .flex().flex_col().gap(px(4.0))
+            .child(div().text_size(px(14.0)).font_weight(FontWeight::SEMIBOLD)
+                .child(tr_text("Finish these two together")))
+            .child(div().text_size(px(13.0)).line_height(px(18.0)).text_color(hsla(p.muted))
+                .child(tr_text("For Full Disk Access, drag Ghostex from the floating window into Settings. Choose Later if offered. Turn on Screen Recording last, then quit and reopen Ghostex if asked. Setup resumes here.")));
         let done = ui::big_button(
             &p,
             "onboarding-permissions-done",
@@ -561,6 +583,10 @@ impl GpuiOnboardingWindow {
             bind_press(cx, |this: &mut Self, _, cx| {
                 this.close_permissions_sheet(cx)
             }),
+        );
+        rows.insert(
+            MacPermission::FullDiskAccess.index(),
+            guidance.into_any_element(),
         );
         let sheet = div()
             .id("onboarding-permissions-sheet")
@@ -576,9 +602,7 @@ impl GpuiOnboardingWindow {
             .border_color(hsla(p.hairline))
             .bg(hsla(css_mix(p.foreground, 0.03, p.solid_surface)))
             .on_click(|_, _, cx| cx.stop_propagation())
-            .child(icon)
             .child(ui::title("Manage permissions"))
-            .children(banner)
             .child(
                 div()
                     .w_full()
@@ -656,37 +680,6 @@ impl GpuiOnboardingWindow {
                 )
                 .into_any_element(),
         )
-    }
-
-    /// Keeps the window beside System Settings while a pane's drag is asked for, and back where
-    /// it was once the sheet closes (macOS only).
-    pub(super) fn follow_system_settings(&mut self, window: &mut Window) {
-        #[cfg(target_os = "macos")]
-        {
-            let Some(view) = mac::native_view(window) else {
-                return;
-            };
-            match self.integrations.docked {
-                Some(_) => {
-                    let Some(settings) = mac::system_settings_frame() else {
-                        return;
-                    };
-                    let own = window.bounds();
-                    let target = self.integrations.undocked_frame.get_or_insert(own).size;
-                    let frame = mac::beside(settings, target);
-                    if frame != own {
-                        mac::set_frame(view, frame);
-                    }
-                }
-                None => {
-                    if let Some(frame) = self.integrations.undocked_frame.take() {
-                        mac::set_frame(view, frame);
-                    }
-                }
-            }
-        }
-        #[cfg(not(target_os = "macos"))]
-        let _ = window;
     }
 }
 
@@ -795,169 +788,45 @@ fn status_pill(p: &ModalPalette, text: &str, done: bool) -> AnyElement {
         .into_any_element()
 }
 
-/// Starts a file drag of Ghostex.app from the sheet's icon (inside its mouse-down, as AppKit
-/// needs).
-fn begin_app_drag(window: &mut Window) {
-    #[cfg(target_os = "macos")]
-    {
-        use std::os::unix::ffi::OsStrExt;
-        let Some(view) = mac::native_view(window) else {
-            return;
-        };
-        let Some(bundle) = std::env::current_exe().ok().and_then(|exe| {
-            exe.ancestors()
-                .find(|path| path.extension().is_some_and(|ext| ext == "app"))
-                .map(std::path::Path::to_path_buf)
-        }) else {
-            return;
-        };
-        let Ok(path) = std::ffi::CString::new(bundle.as_os_str().as_bytes()) else {
-            return;
-        };
-        mac::begin_file_drag(view, &path);
-    }
-    #[cfg(not(target_os = "macos"))]
-    let _ = window;
-}
-
 #[cfg(target_os = "macos")]
 mod mac {
-    use gpui::{Bounds, Pixels, Size, Window, point, px, size};
-    use std::ffi::{CStr, c_void};
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use std::ffi::c_void;
+    use std::ptr::NonNull;
 
     unsafe extern "C" {
-        fn GhostexGpuiSystemSettingsWindowFrame(
-            x: *mut f64,
-            y: *mut f64,
-            width: *mut f64,
-            height: *mut f64,
-        ) -> bool;
-        fn GhostexGpuiPermissionGuideScreenFrame(
-            x: f64,
-            y: f64,
-            width: f64,
-            height: f64,
-            out_x: *mut f64,
-            out_y: *mut f64,
-            out_width: *mut f64,
-            out_height: *mut f64,
-        ) -> bool;
-        fn GhostexGpuiPermissionGuideBeginFileDrag(
-            native_view: *mut c_void,
-            path: *const std::ffi::c_char,
-        ) -> bool;
-        fn GhostexGpuiCaptureSetWindowFrame(
-            native_view: *mut c_void,
-            x: f64,
-            y: f64,
-            width: f64,
-            height: f64,
-        );
+        fn GhostexSetupGuideCreate(
+            view: *mut c_void,
+            recording: bool,
+            reduce_motion: bool,
+        ) -> *mut c_void;
+        fn GhostexSetupGuideDismiss(guide: *mut c_void);
     }
 
-    pub(super) fn native_view(window: &Window) -> Option<*mut c_void> {
-        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-        match HasWindowHandle::window_handle(window).ok()?.as_raw() {
-            RawWindowHandle::AppKit(handle) => Some(handle.ns_view.as_ptr()),
-            _ => None,
-        }
-    }
-
-    pub(super) fn system_settings_frame() -> Option<Bounds<Pixels>> {
-        let [mut x, mut y, mut width, mut height] = [0f64; 4];
-        // SAFETY: four writable doubles.
-        unsafe { GhostexGpuiSystemSettingsWindowFrame(&mut x, &mut y, &mut width, &mut height) }
-            .then(|| {
-                Bounds::new(
-                    point(px(x as f32), px(y as f32)),
-                    size(px(width as f32), px(height as f32)),
-                )
+    pub(super) struct Guide(NonNull<c_void>);
+    impl Guide {
+        pub(super) fn new(
+            window: &gpui::Window,
+            recording: bool,
+            reduce_motion: bool,
+        ) -> Option<Self> {
+            let RawWindowHandle::AppKit(handle) =
+                HasWindowHandle::window_handle(window).ok()?.as_raw()
+            else {
+                return None;
+            };
+            // SAFETY: AppKit view on GPUI's main thread. The guide holds the owner weakly.
+            NonNull::new(unsafe {
+                GhostexSetupGuideCreate(handle.ns_view.as_ptr(), recording, reduce_motion)
             })
-    }
-
-    fn screen_frame(settings: Bounds<Pixels>) -> Option<Bounds<Pixels>> {
-        let [mut x, mut y, mut width, mut height] = [0f64; 4];
-        // SAFETY: plain values in, four writable doubles out.
-        unsafe {
-            GhostexGpuiPermissionGuideScreenFrame(
-                f32::from(settings.origin.x) as f64,
-                f32::from(settings.origin.y) as f64,
-                f32::from(settings.size.width) as f64,
-                f32::from(settings.size.height) as f64,
-                &mut x,
-                &mut y,
-                &mut width,
-                &mut height,
-            )
+            .map(Self)
         }
-        .then(|| {
-            Bounds::new(
-                point(px(x as f32), px(y as f32)),
-                size(px(width as f32), px(height as f32)),
-            )
-        })
     }
 
-    /// Left of System Settings when there is room, else right of it; top-aligned with it and
-    /// kept on the screen.
-    ///
-    /// CDXC:Onboarding 2026-12-10 WHY: on a 14-inch screen (1512 points wide) System Settings sits in the middle with about 374 points free on each side, so the 900-point window fitted neither side, fell back to the screen's left edge and System Settings covered the icon the user has to drag (2nd-MacBook fresh-install smoke). When the full width fits neither side the window narrows to the wider free side (never under `MIN_WIDTH`) and the Manage permissions sheet narrows with it; the narrow sheet's rows wrap taller than the 700-point window (the re-run cut the icon off at the top), so a narrowed window also takes System Settings' height.
-    pub(super) fn beside(settings: Bounds<Pixels>, own: Size<Pixels>) -> Bounds<Pixels> {
-        const GAP: f32 = 12.0;
-        const MIN_WIDTH: f32 = 340.0;
-        let full_width = f32::from(own.width);
-        let height = f32::from(own.height);
-        let screen = screen_frame(settings);
-        let settings_left = f32::from(settings.origin.x);
-        let settings_right = f32::from(settings.origin.x + settings.size.width);
-        let (min_x, max_x, min_y, max_y) =
-            screen.map_or((f32::MIN, f32::MAX, f32::MIN, f32::MAX), |s| {
-                (
-                    f32::from(s.origin.x),
-                    f32::from(s.origin.x + s.size.width),
-                    f32::from(s.origin.y),
-                    f32::from(s.origin.y + s.size.height),
-                )
-            });
-        let free_left = settings_left - GAP - min_x;
-        let free_right = max_x - settings_right - GAP;
-        let (x, width) = if free_left >= full_width {
-            (settings_left - GAP - full_width, full_width)
-        } else if free_right >= full_width {
-            (settings_right + GAP, full_width)
-        } else if free_left >= free_right {
-            let width = free_left.max(MIN_WIDTH).min(full_width);
-            ((settings_left - GAP - width).max(min_x), width)
-        } else {
-            let width = free_right.max(MIN_WIDTH).min(full_width);
-            ((settings_right + GAP).min(max_x - width), width)
-        };
-        let height = if width < full_width {
-            height
-                .max(f32::from(settings.size.height))
-                .min(max_y - min_y)
-        } else {
-            height
-        };
-        let y = f32::from(settings.origin.y).min(max_y - height).max(min_y);
-        Bounds::new(point(px(x), px(y)), size(px(width), px(height)))
-    }
-
-    pub(super) fn set_frame(view: *mut c_void, frame: Bounds<Pixels>) {
-        // SAFETY: the onboarding window's own NSView, alive while it renders.
-        unsafe {
-            GhostexGpuiCaptureSetWindowFrame(
-                view,
-                f32::from(frame.origin.x) as f64,
-                f32::from(frame.origin.y) as f64,
-                f32::from(frame.size.width) as f64,
-                f32::from(frame.size.height) as f64,
-            )
-        };
-    }
-
-    pub(super) fn begin_file_drag(view: *mut c_void, path: &CStr) {
-        // SAFETY: the window's own NSView and a live C string; called inside its mouse-down.
-        unsafe { GhostexGpuiPermissionGuideBeginFileDrag(view, path.as_ptr()) };
+    impl Drop for Guide {
+        fn drop(&mut self) {
+            // SAFETY: single retained reference from Create, dropped with the GPUI entity.
+            unsafe { GhostexSetupGuideDismiss(self.0.as_ptr()) }
+        }
     }
 }

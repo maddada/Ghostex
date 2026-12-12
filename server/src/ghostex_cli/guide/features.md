@@ -10771,13 +10771,17 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   agent: the agent's own sign-in starts by itself in your browser (a box
   takes the code when the page shows one), with Open the page again and Skip
   for now; a saved account in Settings > Accounts counts as signed in.
-  Integrations & Permissions: Ghostex for agents (Install, or Installed), and
-  on macOS System permissions with how many are granted; Grant… opens a sheet
-  for Full Disk Access, Screen & System Audio Recording and Notifications.
-  Each Grant… asks macOS, opens its Privacy & Security pane and moves setup
-  beside System Settings: drag the Ghostex icon from the sheet into the list
-  and switch Ghostex on, and the row turns Granted. For Notifications, click
-  Options and then Allow on the macOS banner. Under the cards, How agents ask:
+  In Integrations & Permissions you can install Ghostex for agents. On a Mac,
+  open System permissions and start with Notifications. Choose Options and
+  Allow on the banner if you want alerts. Next, open Full Disk Access. Drag
+  the Ghostex icon from the floating window into the list in System Settings
+  and switch it on. Choose Later if your Mac offers it. Click Back to setup
+  and grant Screen & System Audio Recording last. Switch on Ghostex or drag
+  it into the list if missing. Quit and reopen when macOS asks. If both
+  changes can wait, you only need to restart Ghostex once. Ghostex checks
+  again and moves to Bring your chats when all three are granted. You can
+  also close the sheet and continue without granting every permission.
+  Under the cards, How agents ask lets you choose
   Ask for everything, Ask for risky things (recommended) or Skip permissions,
   the same choice as Settings > Permissions. Bring your chats to Ghostex:
   switch on the apps whose chats you want (Claude Code, the Claude desktop app,
@@ -10797,10 +10801,12 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   or a coordinator. Short requests and screenshots show how to compare designs
   on a Live page, answer in the Inbox and follow up in the same chat.
   Escape or the X that shows when you point near the top closes the guide, and
-  `ghostex debug show-modal ghostex-way` opens it again. Closing the window
-  instead (with no project yet) leaves setup unfinished and opens Add Project;
-  it comes back on the next launch only if there is still no project. Reopen
-  the setup any time from Quick Access > Commands > Setup.
+  `ghostex debug show-modal ghostex-way` opens it again.
+  If Ghostex quits during first setup, it returns to your last step, even
+  after you add a project. Continue checks an interrupted install before
+  trying again. Closing setup without a project leaves it unfinished and
+  opens Add Project. Finishing or choosing Skip for now on Welcome stops
+  automatic setup. Reopen it from Quick Access > Commands > Setup.
 - The `ghostex` and `gx` commands are linked into a folder on your PATH, or
   into `~/.local/bin` when no other folder is writable (the usual case on
   Linux; never into a mise, asdf or other version-manager shims folder,

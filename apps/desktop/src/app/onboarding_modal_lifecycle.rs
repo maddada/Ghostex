@@ -13,7 +13,7 @@ use crate::app::helpers::*;
 use crate::app::window::onboarding::{
     AgentCliRequest, FinishTarget, GpuiOnboardingWindow, ONBOARDING_MODAL_HEIGHT,
     ONBOARDING_MODAL_WIDTH, OnboardingCommand, OnboardingConfig, OnboardingHost,
-    OnboardingSettings,
+    OnboardingSettings, SetupProgress,
 };
 use crate::*;
 use std::collections::HashSet;
@@ -34,6 +34,16 @@ fn open_message_has_projects(message: &serde_json::Value) -> bool {
         .and_then(|hud| hud.get("projectSettingsProjects"))
         .and_then(serde_json::Value::as_array)
         .is_some_and(|projects| !projects.is_empty())
+}
+
+fn save_setup_progress(progress: Option<SetupProgress>) {
+    update_gpui_first_run_onboarding_state(|state| {
+        if progress.is_none() {
+            state.complete_setup();
+        } else if !state.first_launch_setup_complete {
+            state.setup_progress = progress;
+        }
+    });
 }
 
 impl GhostexGpuiApp {
@@ -65,7 +75,18 @@ impl GhostexGpuiApp {
     ) {
         let first_run = message.get("firstRun").and_then(serde_json::Value::as_bool) == Some(true);
         let has_projects = open_message_has_projects(message);
+        let resume = if first_run {
+            let state = load_gpui_first_run_onboarding_state();
+            if state.first_launch_setup_complete {
+                return;
+            }
+            state.setup_progress
+        } else {
+            None
+        };
         let config = OnboardingConfig {
+            resume,
+            save_progress: first_run.then_some(save_setup_progress),
             first_run,
             has_projects,
             settings: gpui_onboarding_settings(),
@@ -422,7 +443,9 @@ impl GhostexGpuiApp {
             OnboardingCommand::SetArtwork(changes) => {
                 self.set_onboarding_theme_changes(changes, cx)
             }
-            OnboardingCommand::ReadMacPermissions => self.read_onboarding_mac_permissions(cx),
+            OnboardingCommand::ReadMacPermissions(id) => {
+                self.read_onboarding_mac_permissions(id, cx)
+            }
             OnboardingCommand::GrantMacPermission(permission) => {
                 self.grant_onboarding_mac_permission(permission, cx)
             }

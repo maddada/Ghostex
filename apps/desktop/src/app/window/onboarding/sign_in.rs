@@ -105,7 +105,7 @@ impl GpuiOnboardingWindow {
 
     /// The picked agents Sign in walks through, in pick order: all but those whose setup was
     /// skipped.
-    fn sign_in_agents(&self) -> Vec<&str> {
+    pub(super) fn sign_in_agents(&self) -> Vec<&str> {
         self.picked
             .iter()
             .filter(|agent_id| !self.setup.skipped.contains(agent_id))
@@ -118,6 +118,7 @@ impl GpuiOnboardingWindow {
         if self.sign_in_index + 1 < self.sign_in_agents().len() {
             self.leave_sign_in(cx);
             self.sign_in_index += 1;
+            self.checkpoint();
             self.enter_sign_in(cx);
             cx.notify();
         } else {

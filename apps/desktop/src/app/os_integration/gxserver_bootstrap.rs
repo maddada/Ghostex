@@ -199,9 +199,7 @@ impl GhostexGpuiApp {
                         if windows_first_run_setup_active {
                             this.windows_first_run_setup_state =
                                 GpuiWindowsFirstRunSetupState::Ready;
-                            let mut state = load_gpui_first_run_onboarding_state();
-                            state.windows_terminal_setup_complete = true;
-                            persist_gpui_first_run_onboarding_state(&state);
+                            update_gpui_first_run_onboarding_state(|state| state.windows_terminal_setup_complete = true);
                         }
                         this.replay_sidebar_gxserver_bootstrap(cx);
                         this.refresh_titlebar_accounts(cx);
@@ -549,9 +547,7 @@ impl GhostexGpuiApp {
                             #[cfg(windows)]
                             if windows_first_run_setup_active && tools_available {
                                 this.windows_first_run_setup_state = GpuiWindowsFirstRunSetupState::Ready;
-                                let mut state = load_gpui_first_run_onboarding_state();
-                                state.windows_terminal_setup_complete = true;
-                                persist_gpui_first_run_onboarding_state(&state);
+                                update_gpui_first_run_onboarding_state(|state| state.windows_terminal_setup_complete = true);
                             }
                             if !tools_available {
                                 this.show_gpui_gxserver_bootstrap_toast(

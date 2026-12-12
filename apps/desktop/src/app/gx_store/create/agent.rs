@@ -1038,21 +1038,14 @@ fn agent_hooks_declined(_hook_agent_id: &str) -> bool {
 /// Not now in the Connect dialog is remembered for that agent, and installing forgets it.
 #[cfg(not(ghostex_web))]
 fn remember_agent_hooks_answer(hook_agent_id: &str, install_hooks: bool) {
-    use crate::app::helpers::{
-        load_gpui_first_run_onboarding_state, persist_gpui_first_run_onboarding_state,
-    };
-    let mut state = load_gpui_first_run_onboarding_state();
-    let had = state
-        .agent_hooks_declined
-        .iter()
-        .any(|id| id == hook_agent_id);
-    if install_hooks == had {
-        state.agent_hooks_declined.retain(|id| id != hook_agent_id);
-        if !install_hooks {
-            state.agent_hooks_declined.push(hook_agent_id.to_string());
+    crate::app::helpers::update_gpui_first_run_onboarding_state(|state| {
+        let declined = &mut state.agent_hooks_declined;
+        if install_hooks {
+            declined.retain(|id| id != hook_agent_id);
+        } else if !declined.iter().any(|id| id == hook_agent_id) {
+            declined.push(hook_agent_id.to_string());
         }
-        persist_gpui_first_run_onboarding_state(&state);
-    }
+    });
 }
 
 #[cfg(ghostex_web)]

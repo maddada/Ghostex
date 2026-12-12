@@ -66,6 +66,7 @@ impl GpuiOnboardingWindow {
             self.picked.push(agent_id.to_string());
         }
         self.picked_by_user = true;
+        self.checkpoint();
         cx.notify();
     }
 
@@ -74,6 +75,7 @@ impl GpuiOnboardingWindow {
         self.picked.retain(|picked| picked != agent_id);
         self.picked.insert(0, agent_id.to_string());
         self.picked_by_user = true;
+        self.checkpoint();
         cx.notify();
     }
 
@@ -110,6 +112,7 @@ impl GpuiOnboardingWindow {
 
     fn open_more(&mut self, cx: &mut Context<Self>) {
         self.more_open = true;
+        self.checkpoint();
         cx.notify();
     }
 

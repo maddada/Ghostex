@@ -61,6 +61,7 @@ impl GpuiOnboardingWindow {
             self.permissions_step.picked = Some(level);
             self.permissions_step.saved = false;
         }
+        self.checkpoint();
         cx.notify();
     }
 
@@ -89,6 +90,12 @@ impl GpuiOnboardingWindow {
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
+                if this.closed
+                    || !this.permissions_step.notice_open
+                    || !this.permissions_step.asking
+                {
+                    return;
+                }
                 let state = &mut this.permissions_step;
                 state.asking = false;
                 match result {
@@ -97,6 +104,8 @@ impl GpuiOnboardingWindow {
                         state.saved = false;
                         state.confirmed_at = Some(chrono::Utc::now().to_rfc3339());
                         state.notice_open = false;
+                        this.save_shown_permission_level(cx);
+                        this.checkpoint();
                     }
                     Err(error) => {
                         state.error = Some(format!("Skip permissions wasn't turned on: {error}"));
@@ -133,6 +142,7 @@ impl GpuiOnboardingWindow {
             return;
         }
         self.permissions_step.notice_open = false;
+        self.checkpoint();
         self.permissions_step.error = None;
         cx.notify();
     }

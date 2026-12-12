@@ -40,11 +40,11 @@ pub(crate) struct ChatsState {
     scanning: bool,
     failed: Option<String>,
     /// Apps the user switched off.
-    off: BTreeSet<String>,
+    pub(super) off: BTreeSet<String>,
     /// `7d`, `30d` or `all`; empty is Import Chats' default, 30 days.
-    range: String,
+    pub(super) range: String,
     /// The import started: how many chats it takes.
-    started: Option<u64>,
+    pub(super) started: Option<u64>,
     starting: bool,
 }
 
@@ -144,6 +144,7 @@ impl GpuiOnboardingWindow {
     fn set_chats_range(&mut self, range: &str, cx: &mut Context<Self>) {
         if self.chats.range() != range {
             self.chats.range = range.to_string();
+            self.checkpoint();
             self.scan_chats(cx);
         }
     }
@@ -152,6 +153,7 @@ impl GpuiOnboardingWindow {
         if !self.chats.off.remove(id) {
             self.chats.off.insert(id.to_string());
         }
+        self.checkpoint();
         cx.notify();
     }
 

@@ -368,7 +368,7 @@ impl GpuiOnboardingWindow {
     }
 
     fn cli_start_with(&mut self, key: &str, state: &CliState, cx: &mut Context<Self>) {
-        if state.executable_path.is_some() {
+        if state.executable_path.is_some() || state.job.as_ref().is_some_and(CliJob::active) {
             if let Some(row) = self.cli_rows.rows.get_mut(key) {
                 row.starting = false;
             }
