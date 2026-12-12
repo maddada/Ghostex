@@ -97,6 +97,28 @@ impl GhostexGpuiApp {
                 .or_default()
                 .insert((project_id, session_id));
         }
+        // A chat popped out into its own window is on screen whatever its pane shows.
+        for &shell_session_id in &self.agents_chat_mode_sessions {
+            if !self.session_popup_shows(shell_session_id) {
+                continue;
+            }
+            let (machine, project_id, session_id) =
+                match self.workspace_terminal_key_for_shell_session(shell_session_id) {
+                    Some(GpuiWorkspaceTerminalSessionKey::Local(key)) => {
+                        (None, key.project_id, key.session_id)
+                    }
+                    Some(GpuiWorkspaceTerminalSessionKey::Remote(key)) => (
+                        Some(key.remote_machine_id.clone()),
+                        key.project_id,
+                        key.session_id,
+                    ),
+                    None => continue,
+                };
+            shown
+                .entry(machine)
+                .or_default()
+                .insert((project_id, session_id));
+        }
         if !self.agents_workspace_visible() {
             return shown;
         }

@@ -57,6 +57,19 @@ impl GhostexGpuiApp {
                 })
     }
 
+    /// Local sessions on every OS use gxserver's lightweight `ChatClaim` (zmx tag 210 / wmx
+    /// `chat-claim`, `server/src/session_chat_grid_claim.rs`) reported via `chat_grid_claims.rs`,
+    /// avoiding a duplicate PTY, `zmx attach` child process, and three OS threads per shown chat.
+    /// Remote sessions keep `TerminalChatClaim` on Unix in case the remote gxserver predates
+    /// `/api/holdSessionChatGrid`.
+    fn agents_terminal_chat_claim_owned_by_gxserver(&self, session_id: TerminalSessionId) -> bool {
+        cfg!(windows)
+            || matches!(
+                self.workspace_terminal_key_for_shell_session(session_id),
+                Some(GpuiWorkspaceTerminalSessionKey::Local(_))
+            )
+    }
+
     pub(crate) fn sync_agents_terminal_chat_claims(&mut self, cx: &mut gpui::Context<Self>) {
         if self.terminal_bell_notifications_enabled() {
             let ids = self
@@ -81,7 +94,8 @@ impl GhostexGpuiApp {
                 .keys()
                 .copied()
                 .filter(|id| {
-                    self.agents_terminal_has_detachable_viewer(*id)
+                    !self.agents_terminal_chat_claim_owned_by_gxserver(*id)
+                        && self.agents_terminal_has_detachable_viewer(*id)
                         && (self.agents_terminal_chat_is_visible(*id)
                             || (self.agents_terminal_viewer_is_visible(*id)
                                 && self.agents_gpui_engine_terminals.get(id).is_none_or(
@@ -100,7 +114,10 @@ impl GhostexGpuiApp {
             .agents_gpui_terminal_viewer_recipes
             .keys()
             .copied()
-            .filter(|id| self.agents_terminal_chat_is_visible(*id))
+            .filter(|id| {
+                !self.agents_terminal_chat_claim_owned_by_gxserver(*id)
+                    && self.agents_terminal_chat_is_visible(*id)
+            })
             .collect::<Vec<_>>();
         let mut pending = false;
         let mut poll_delay = Duration::from_secs(2);
@@ -519,7 +536,7 @@ impl GhostexGpuiApp {
                             && !self.agents_terminal_warm_viewers.contains(id)))
                     && (parking
                         || !self.agents_terminal_chat_is_visible(*id)
-                        || cfg!(windows)
+                        || self.agents_terminal_chat_claim_owned_by_gxserver(*id)
                         || self
                             .agents_terminal_chat_claims
                             .get(id)
