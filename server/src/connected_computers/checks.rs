@@ -81,7 +81,7 @@ fn local_services(state: &AppState) -> Value {
     json!({"tailscale":ts_state,"address":ts.ip,"easyConnect":easy_state,"ssh":if listening{"Listening"}else{"Not listening"},"sshPort":port})
 }
 
-fn inventory(state: &AppState) -> (Vec<Value>, Vec<String>) {
+fn inventory(state: &AppState) -> (Instant, Vec<Value>, Vec<String>) {
     let id = &state.metadata.server_id;
     let mut local = row(id, &super::this_computer_name(), "local", "This server");
     local["platform"] = json!(platform());
@@ -116,7 +116,7 @@ fn inventory(state: &AppState) -> (Vec<Value>, Vec<String>) {
         }
         peers.insert(sid, device);
     }
-    let registered = registry::list();
+    let (snapshot_at, registered) = registry::snapshot();
     for c in &registered {
         let entry = peers
             .entry(c.server_id.clone())
@@ -276,7 +276,7 @@ fn inventory(state: &AppState) -> (Vec<Value>, Vec<String>) {
         }
         Err(_) => warnings.push("Could not read paired devices.".into()),
     }
-    (devices, warnings)
+    (snapshot_at, devices, warnings)
 }
 
 // Only a verified reply counts. Remember the saved machine id alongside the
@@ -284,11 +284,12 @@ fn inventory(state: &AppState) -> (Vec<Value>, Vec<String>) {
 // A different server registering for the same machine must not inherit it.
 struct Contact {
     machine: Option<String>,
+    machine_snapshot: Instant,
     at: chrono::DateTime<Utc>,
     recorded: Instant,
 }
 
-fn remember_contact(origin: &str, snapshot_started: Instant, devices: &mut [Value]) {
+fn remember_contact(origin: &str, snapshot_at: Instant, devices: &mut [Value]) {
     static CONTACT: OnceLock<Mutex<BTreeMap<(String, String), Contact>>> = OnceLock::new();
     let mut seen = CONTACT
         .get_or_init(Default::default)
@@ -300,7 +301,7 @@ fn remember_contact(origin: &str, snapshot_started: Instant, devices: &mut [Valu
     let recorded = Instant::now();
     seen.retain(|(source, id), observation| {
         source != origin
-            || observation.recorded >= snapshot_started
+            || observation.recorded >= snapshot_at
             || devices.iter().any(|d| {
                 d["id"] == *id
                     || (d["serverId"].is_null()
@@ -317,11 +318,15 @@ fn remember_contact(origin: &str, snapshot_started: Instant, devices: &mut [Valu
         if let (true, Some(at)) = (row["sessionList"] == true, reported) {
             let contact = seen.entry(key.clone()).or_insert(Contact {
                 machine: None,
+                machine_snapshot: snapshot_at,
                 at,
                 recorded,
             });
-            if contact.recorded <= snapshot_started || contact.machine.is_none() {
+            // Registration order decides which machine owns the contact.
+            // Completion time only protects it from stale pruning.
+            if snapshot_at >= contact.machine_snapshot {
                 contact.machine = machine.map(str::to_owned);
+                contact.machine_snapshot = snapshot_at;
             }
             contact.at = at.max(contact.at);
             contact.recorded = recorded;
@@ -350,10 +355,10 @@ pub(crate) async fn report(state: Arc<AppState>, run: bool) -> Result<Value, Str
             .map_err(|_| "Checks already running. Try again shortly.")?,
     );
     let source = state.clone();
-    let snapshot_started = Instant::now();
-    let (mut devices, mut warnings) = tokio::task::spawn_blocking(move || inventory(&source))
-        .await
-        .map_err(|_| "Could not list devices.")?;
+    let (snapshot_at, mut devices, mut warnings) =
+        tokio::task::spawn_blocking(move || inventory(&source))
+            .await
+            .map_err(|_| "Could not list devices.")?;
     if run {
         let mut jobs = tokio::task::JoinSet::new();
         let source = state.clone();
@@ -423,7 +428,7 @@ pub(crate) async fn report(state: Arc<AppState>, run: bool) -> Result<Value, Str
             }
         }
     }
-    remember_contact(&state.metadata.server_id, snapshot_started, &mut devices);
+    remember_contact(&state.metadata.server_id, snapshot_at, &mut devices);
     Ok(
         json!({"schemaVersion":1,"origin":state.metadata.server_id,"checkedAt":now(),"checked":run,"devices":devices,"warnings":warnings}),
     )

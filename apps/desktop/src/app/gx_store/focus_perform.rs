@@ -179,7 +179,9 @@ impl GhostexGpuiApp {
                 let row_id = row_id.to_string();
                 cx.defer(move |cx| {
                     let _ = app.update(cx, |app, cx| {
-                        app.gx_store_focus_session_row(&row_id, options, cx)
+                        if app.gx_store_focus_session_row(&row_id, options, cx) {
+                            app.close_device_checks(cx);
+                        }
                     });
                 });
             }
@@ -355,7 +357,11 @@ impl GhostexGpuiApp {
         if let ProjectWindowRoute::Other(app) = route {
             let group_id = group_id.trim().to_string();
             cx.defer(move |cx| {
-                let _ = app.update(cx, |app, cx| app.gx_store_focus_group_row(&group_id, cx));
+                let _ = app.update(cx, |app, cx| {
+                    if app.gx_store_focus_group_row(&group_id, cx) {
+                        app.close_device_checks(cx);
+                    }
+                });
             });
             return true;
         }

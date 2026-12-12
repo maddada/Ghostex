@@ -505,9 +505,16 @@ pub(crate) fn unregister(server_id: &str) -> bool {
 
 /// Every connected computer, without tokens.
 pub(crate) fn list() -> Vec<ConnectedComputer> {
+    snapshot().1
+}
+
+/// Capture the observation time while holding the same lock as registration
+/// changes. Concurrent reports can start and finish in either order.
+pub(super) fn snapshot() -> (Instant, Vec<ConnectedComputer>) {
     let mut registry = registry();
-    prune(&mut registry, Instant::now());
-    registry.computers.values().cloned().collect()
+    let at = Instant::now();
+    prune(&mut registry, at);
+    (at, registry.computers.values().cloned().collect())
 }
 
 /// The connected computer a held message names: by its server id, or by the desktop app's own id

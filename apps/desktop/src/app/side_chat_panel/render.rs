@@ -38,7 +38,7 @@ impl GhostexGpuiApp {
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
         let pinned = slot.pinned;
-        let is_showing = self.side_chat_tab_on_screen() == Some(tab_id);
+        let is_showing = self.active_side_chat_tab() == Some(tab_id);
         let title = self.side_chat_tab_title(tab_id);
         let icon = TitlebarMode::SideChat.tab_icon();
         let tooltip_title = title.clone();
