@@ -113,7 +113,7 @@ pub(super) fn end_with_host(command: &mut Command) -> &mut Command {
 /// macOS watcher, Windows Job Object, and self-heal barrier take over.
 pub(super) struct ChildLifetime {
     #[cfg(target_os = "macos")]
-    watcher: Option<Child>,
+    watcher: Option<macos_watcher::WatcherHandle>,
     #[cfg(unix)]
     record: Option<ChildRecordGuard>,
     #[cfg(windows)]
@@ -150,14 +150,16 @@ impl ChildLifetime {
             };
 
             #[cfg(target_os = "macos")]
-            let watcher = child_start.and_then(|cs| {
-                macos_watcher::spawn_watcher(
+            let watcher = match (host_start, child_start) {
+                (Some(hs), Some(cs)) => macos_watcher::attach_shared(
                     host_pid,
+                    hs,
                     child_pid,
                     cs,
                     target.map(|t| t.session_ref.as_str()),
-                )
-            });
+                ),
+                _ => None,
+            };
 
             Self {
                 #[cfg(target_os = "macos")]
@@ -182,9 +184,8 @@ impl ChildLifetime {
     /// Clean up watcher, pgid record, and job handle after the child has been stopped.
     pub(super) fn cleanup(&mut self) {
         #[cfg(target_os = "macos")]
-        if let Some(mut watcher) = self.watcher.take() {
-            let _ = watcher.kill();
-            let _ = watcher.wait();
+        if let Some(watcher) = self.watcher.take() {
+            watcher.disarm();
         }
         #[cfg(unix)]
         if let Some(record) = self.record.take() {
@@ -758,40 +759,130 @@ mod unix_impl {
 mod macos_watcher {
     use super::unix_impl::{proc_info, process_start_id, terminate_verified_group, ProcessStartId};
     use super::*;
+    use std::collections::HashMap;
+    use std::io::{BufRead as _, BufReader, Read as _, Write as _};
+    use std::os::fd::{AsRawFd as _, RawFd};
+    use std::os::unix::fs::PermissionsExt as _;
+    use std::os::unix::net::{UnixListener, UnixStream};
     use std::os::unix::process::CommandExt;
     use std::process::Stdio;
 
     const WATCHER_SIGTERM_GRACE: Duration = Duration::from_millis(1500);
     const WATCHER_SIGKILL_WAIT: Duration = Duration::from_millis(1500);
+    const DAEMON_IDLE_EXIT_SECS: libc::time_t = 5;
+    const DAEMON_CONNECT_TIMEOUT: Duration = Duration::from_millis(1500);
 
-    pub(super) fn spawn_watcher(
+    #[derive(Clone, Debug, Serialize, Deserialize)]
+    struct WatchRegistration {
         host_pid: u32,
+        host_start: ProcessStartId,
         child_pid: u32,
         child_start: ProcessStartId,
-        session_ref: Option<&str>,
-    ) -> Option<Child> {
-        let exe = std::env::current_exe().ok()?;
+        session_ref: Option<String>,
+    }
+
+    /// Client handle held by `ChildLifetime` on macOS. Dropping or disarming sends `disarm\n` to
+    /// the shared per-profile `acp-child-watch --daemon` so normal teardown never signals the
+    /// child; hard crashes (`SIGKILL` / abort) never disarm, so the daemon's `kqueue` terminates
+    /// the verified child process group on host exit.
+    pub(super) struct WatcherHandle {
+        stream: UnixStream,
+    }
+
+    impl WatcherHandle {
+        pub(super) fn disarm(mut self) {
+            let _ = self
+                .stream
+                .set_write_timeout(Some(Duration::from_millis(250)));
+            let _ = self.stream.write_all(b"disarm\n");
+            let _ = self.stream.flush();
+        }
+    }
+
+    fn daemon_paths() -> (PathBuf, PathBuf) {
+        let paths = crate::paths::get_gxserver_paths(None);
+        (
+            paths.runtime_dir.join("acp-cw.sock"),
+            paths.runtime_dir.join("acp-cw.lock"),
+        )
+    }
+
+    fn try_register(socket_path: &Path, reg: &WatchRegistration) -> Option<WatcherHandle> {
+        let mut stream = UnixStream::connect(socket_path).ok()?;
+        let timeout = Some(Duration::from_millis(500));
+        stream.set_read_timeout(timeout).ok()?;
+        stream.set_write_timeout(timeout).ok()?;
+        let mut line = serde_json::to_string(reg).ok()?;
+        line.push('\n');
+        stream.write_all(line.as_bytes()).ok()?;
+        stream.flush().ok()?;
+        let mut ack = String::new();
+        let mut reader = BufReader::new(stream.try_clone().ok()?);
+        reader.read_line(&mut ack).ok()?;
+        if ack.trim() != "ok" {
+            return None;
+        }
+        let _ = stream.set_read_timeout(None);
+        let _ = stream.set_write_timeout(None);
+        Some(WatcherHandle { stream })
+    }
+
+    fn spawn_daemon(socket_path: &Path, lock_path: &Path) {
+        let Ok(exe) = std::env::current_exe() else {
+            return;
+        };
         let mut cmd = Command::new(exe);
         // `ghostex` is a symlink to `gxserver` in installed builds, and `main.rs::invoked_as_cli`
         // dispatches on argv[0]'s basename (`ghostex`). Setting `arg0("ghostex")` guarantees the
         // watcher enters the CLI subcommand even when `current_exe()` resolved the symlink.
         cmd.arg0("ghostex")
             .arg("acp-child-watch")
-            .arg("--host-pid")
-            .arg(host_pid.to_string())
-            .arg("--child-pid")
-            .arg(child_pid.to_string())
-            .arg("--child-start")
-            .arg(format!("{}.{}", child_start.0, child_start.1));
-        if let Some(sref) = session_ref.filter(|s| !s.is_empty()) {
-            cmd.arg("--session-ref").arg(sref);
-        }
-        cmd.env_remove(super::super::channel::ACP_CHANNEL_SECRET_ENV)
+            .arg("--daemon")
+            .arg("--socket")
+            .arg(socket_path)
+            .arg("--lock")
+            .arg(lock_path)
+            .env_remove(super::super::channel::ACP_CHANNEL_SECRET_ENV)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .process_group(0);
-        cmd.spawn().ok()
+        let _ = cmd.spawn();
+    }
+
+    /// Registers `(host_pid, child_pid)` with the shared per-profile `acp-child-watch --daemon`,
+    /// starting the daemon on demand if it is not yet running. Consolidates N per-session watcher
+    /// processes (~1.8 MB each) into one kernel-idle `kqueue` process per profile.
+    pub(super) fn attach_shared(
+        host_pid: u32,
+        host_start: ProcessStartId,
+        child_pid: u32,
+        child_start: ProcessStartId,
+        session_ref: Option<&str>,
+    ) -> Option<WatcherHandle> {
+        let (socket_path, lock_path) = daemon_paths();
+        if let Some(parent) = socket_path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let reg = WatchRegistration {
+            host_pid,
+            host_start,
+            child_pid,
+            child_start,
+            session_ref: session_ref.filter(|s| !s.is_empty()).map(str::to_string),
+        };
+        if let Some(handle) = try_register(&socket_path, &reg) {
+            return Some(handle);
+        }
+        spawn_daemon(&socket_path, &lock_path);
+        let deadline = Instant::now() + DAEMON_CONNECT_TIMEOUT;
+        while Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+            if let Some(handle) = try_register(&socket_path, &reg) {
+                return Some(handle);
+            }
+        }
+        None
     }
 
     fn parse_start(raw: &str) -> Option<ProcessStartId> {
@@ -816,7 +907,438 @@ mod macos_watcher {
         }
     }
 
+    fn unregister_exit_event(kq: libc::c_int, pid: u32) {
+        let change = libc::kevent {
+            ident: pid as libc::uintptr_t,
+            filter: libc::EVFILT_PROC,
+            flags: libc::EV_DELETE,
+            fflags: 0,
+            data: 0,
+            udata: std::ptr::null_mut(),
+        };
+        let _ = unsafe { libc::kevent(kq, &change, 1, std::ptr::null_mut(), 0, std::ptr::null()) };
+    }
+
+    fn register_read_event(kq: libc::c_int, fd: RawFd) -> bool {
+        let change = libc::kevent {
+            ident: fd as libc::uintptr_t,
+            filter: libc::EVFILT_READ,
+            flags: libc::EV_ADD,
+            fflags: 0,
+            data: 0,
+            udata: std::ptr::null_mut(),
+        };
+        unsafe { libc::kevent(kq, &change, 1, std::ptr::null_mut(), 0, std::ptr::null()) == 0 }
+    }
+
+    fn spawn_termination(reg: WatchRegistration) {
+        let _ = std::thread::Builder::new()
+            .name("acp-cw-terminate".to_string())
+            .spawn(move || {
+                let _ = terminate_verified_group(
+                    reg.host_pid,
+                    reg.child_pid,
+                    reg.child_pid,
+                    reg.child_start,
+                    reg.session_ref.as_deref(),
+                    false,
+                    WATCHER_SIGTERM_GRACE,
+                    WATCHER_SIGKILL_WAIT,
+                );
+            });
+    }
+
+    fn host_is_alive(host_pid: u32, host_start: ProcessStartId) -> bool {
+        proc_info(host_pid).is_some_and(|info| !info.zombie && info.start == host_start)
+    }
+
+    fn child_is_alive(child_pid: u32, child_start: ProcessStartId) -> bool {
+        proc_info(child_pid).is_some_and(|info| !info.zombie && info.start == child_start)
+    }
+
+    struct ClientState {
+        stream: UnixStream,
+        buf: Vec<u8>,
+        watch_id: Option<u64>,
+    }
+
+    struct ActiveWatch {
+        reg: WatchRegistration,
+        client_fd: Option<RawFd>,
+    }
+
+    fn remove_watch(
+        kq: libc::c_int,
+        watch_id: u64,
+        active: &mut HashMap<u64, ActiveWatch>,
+        by_host: &mut HashMap<u32, Vec<u64>>,
+        by_child: &mut HashMap<u32, u64>,
+        clients: &mut HashMap<RawFd, ClientState>,
+    ) -> Option<ActiveWatch> {
+        let watch = active.remove(&watch_id)?;
+        if let Some(fd) = watch.client_fd {
+            clients.remove(&fd);
+        }
+        if by_child.get(&watch.reg.child_pid) == Some(&watch_id) {
+            by_child.remove(&watch.reg.child_pid);
+            unregister_exit_event(kq, watch.reg.child_pid);
+        }
+        if let Some(ids) = by_host.get_mut(&watch.reg.host_pid) {
+            ids.retain(|id| *id != watch_id);
+            if ids.is_empty() {
+                by_host.remove(&watch.reg.host_pid);
+                unregister_exit_event(kq, watch.reg.host_pid);
+            }
+        }
+        Some(watch)
+    }
+
+    fn run_daemon(socket_path: &Path, lock_path: &Path) -> i32 {
+        if let Some(parent) = lock_path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let Ok(lock_file) = fs::OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .open(lock_path)
+        else {
+            return 1;
+        };
+        if unsafe { libc::flock(lock_file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+            // Another daemon already owns this profile's watcher socket.
+            return 0;
+        }
+        let _ = fs::remove_file(socket_path);
+        let Ok(listener) = UnixListener::bind(socket_path) else {
+            return 1;
+        };
+        let _ = fs::set_permissions(socket_path, fs::Permissions::from_mode(0o600));
+        if listener.set_nonblocking(true).is_err() {
+            let _ = fs::remove_file(socket_path);
+            return 1;
+        }
+
+        let kq = unsafe { libc::kqueue() };
+        if kq < 0 {
+            let _ = fs::remove_file(socket_path);
+            return 1;
+        }
+        let listener_fd = listener.as_raw_fd();
+        if !register_read_event(kq, listener_fd) {
+            unsafe { libc::close(kq) };
+            let _ = fs::remove_file(socket_path);
+            return 1;
+        }
+
+        let self_pid = std::process::id();
+        let mut next_watch_id: u64 = 1;
+        let mut clients: HashMap<RawFd, ClientState> = HashMap::new();
+        let mut active: HashMap<u64, ActiveWatch> = HashMap::new();
+        let mut by_host: HashMap<u32, Vec<u64>> = HashMap::new();
+        let mut by_child: HashMap<u32, u64> = HashMap::new();
+        let mut events: [libc::kevent; 32] = unsafe { std::mem::zeroed() };
+        let idle_timeout = libc::timespec {
+            tv_sec: DAEMON_IDLE_EXIT_SECS,
+            tv_nsec: 0,
+        };
+
+        loop {
+            let timeout_ptr = if active.is_empty() && clients.is_empty() {
+                &idle_timeout as *const libc::timespec
+            } else {
+                std::ptr::null()
+            };
+            let n = unsafe {
+                libc::kevent(
+                    kq,
+                    std::ptr::null(),
+                    0,
+                    events.as_mut_ptr(),
+                    events.len() as libc::c_int,
+                    timeout_ptr,
+                )
+            };
+            if n < 0 {
+                if std::io::Error::last_os_error().raw_os_error() == Some(libc::EINTR) {
+                    continue;
+                }
+                break;
+            }
+            if n == 0 {
+                if active.is_empty() && clients.is_empty() {
+                    // Drain any racing connection before exiting cleanly.
+                    match listener.accept() {
+                        Ok((stream, _)) => {
+                            if stream.set_nonblocking(true).is_ok() {
+                                let fd = stream.as_raw_fd();
+                                if register_read_event(kq, fd) {
+                                    clients.insert(
+                                        fd,
+                                        ClientState {
+                                            stream,
+                                            buf: Vec::new(),
+                                            watch_id: None,
+                                        },
+                                    );
+                                    continue;
+                                }
+                            }
+                        }
+                        Err(_) => break,
+                    }
+                }
+                continue;
+            }
+
+            for event in &events[..(n as usize)] {
+                if event.filter == libc::EVFILT_READ && event.ident == listener_fd as usize {
+                    loop {
+                        match listener.accept() {
+                            Ok((stream, _)) => {
+                                if stream.set_nonblocking(true).is_ok() {
+                                    let fd = stream.as_raw_fd();
+                                    if register_read_event(kq, fd) {
+                                        clients.insert(
+                                            fd,
+                                            ClientState {
+                                                stream,
+                                                buf: Vec::new(),
+                                                watch_id: None,
+                                            },
+                                        );
+                                    }
+                                }
+                            }
+                            Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => break,
+                            Err(_) => break,
+                        }
+                    }
+                    continue;
+                }
+
+                if event.filter == libc::EVFILT_READ {
+                    let fd = event.ident as RawFd;
+                    let mut eof = false;
+                    let mut lines = Vec::new();
+                    if let Some(client) = clients.get_mut(&fd) {
+                        let mut tmp = [0_u8; 512];
+                        loop {
+                            match client.stream.read(&mut tmp) {
+                                Ok(0) => {
+                                    eof = true;
+                                    break;
+                                }
+                                Ok(read_len) => {
+                                    client.buf.extend_from_slice(&tmp[..read_len]);
+                                    if client.buf.len() > 8192 {
+                                        eof = true;
+                                        break;
+                                    }
+                                }
+                                Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => break,
+                                Err(_) => {
+                                    eof = true;
+                                    break;
+                                }
+                            }
+                        }
+                        while let Some(pos) = client.buf.iter().position(|b| *b == b'\n') {
+                            let raw = client.buf.drain(..=pos).collect::<Vec<u8>>();
+                            if let Ok(text) = String::from_utf8(raw) {
+                                lines.push(text.trim().to_string());
+                            }
+                        }
+                    }
+
+                    let mut close_client = eof;
+                    for line in lines {
+                        if line.is_empty() {
+                            continue;
+                        }
+                        let existing_watch = clients.get(&fd).and_then(|c| c.watch_id);
+                        if let Some(watch_id) = existing_watch {
+                            if line == "disarm" {
+                                remove_watch(
+                                    kq,
+                                    watch_id,
+                                    &mut active,
+                                    &mut by_host,
+                                    &mut by_child,
+                                    &mut clients,
+                                );
+                                close_client = false;
+                                break;
+                            }
+                            continue;
+                        }
+                        let Ok(reg) = serde_json::from_str::<WatchRegistration>(&line) else {
+                            close_client = true;
+                            break;
+                        };
+                        if reg.host_pid <= 1
+                            || reg.child_pid <= 1
+                            || reg.host_pid == reg.child_pid
+                            || reg.child_pid == self_pid
+                        {
+                            close_client = true;
+                            break;
+                        }
+                        if !by_host.contains_key(&reg.host_pid) {
+                            if let Err(err) = register_exit_event(kq, reg.host_pid) {
+                                if err == Some(libc::ESRCH)
+                                    || !host_is_alive(reg.host_pid, reg.host_start)
+                                {
+                                    spawn_termination(reg);
+                                }
+                                close_client = true;
+                                break;
+                            }
+                        }
+                        if !host_is_alive(reg.host_pid, reg.host_start) {
+                            if !by_host.contains_key(&reg.host_pid) {
+                                unregister_exit_event(kq, reg.host_pid);
+                            }
+                            spawn_termination(reg);
+                            close_client = true;
+                            break;
+                        }
+                        if let Err(err) = register_exit_event(kq, reg.child_pid) {
+                            if !by_host.contains_key(&reg.host_pid) {
+                                unregister_exit_event(kq, reg.host_pid);
+                            }
+                            if !host_is_alive(reg.host_pid, reg.host_start) {
+                                spawn_termination(reg);
+                            } else if err != Some(libc::ESRCH) {
+                                close_client = true;
+                                break;
+                            }
+                            close_client = true;
+                            break;
+                        }
+                        if !child_is_alive(reg.child_pid, reg.child_start) {
+                            unregister_exit_event(kq, reg.child_pid);
+                            if !by_host.contains_key(&reg.host_pid) {
+                                unregister_exit_event(kq, reg.host_pid);
+                            }
+                            if !host_is_alive(reg.host_pid, reg.host_start) {
+                                spawn_termination(reg);
+                            }
+                            close_client = true;
+                            break;
+                        }
+
+                        let watch_id = next_watch_id;
+                        next_watch_id += 1;
+                        by_host.entry(reg.host_pid).or_default().push(watch_id);
+                        by_child.insert(reg.child_pid, watch_id);
+                        active.insert(
+                            watch_id,
+                            ActiveWatch {
+                                reg,
+                                client_fd: Some(fd),
+                            },
+                        );
+                        if let Some(client) = clients.get_mut(&fd) {
+                            client.watch_id = Some(watch_id);
+                            let _ = client.stream.write_all(b"ok\n");
+                        }
+                    }
+
+                    if close_client {
+                        if let Some(client) = clients.remove(&fd) {
+                            if let Some(watch_id) = client.watch_id {
+                                if let Some(watch) = active.get_mut(&watch_id) {
+                                    watch.client_fd = None;
+                                    // If the host closed without disarming and is already gone,
+                                    // trigger termination immediately; otherwise keep the
+                                    // `EVFILT_PROC` watch armed until host/child exits.
+                                    if !host_is_alive(watch.reg.host_pid, watch.reg.host_start) {
+                                        if let Some(removed) = remove_watch(
+                                            kq,
+                                            watch_id,
+                                            &mut active,
+                                            &mut by_host,
+                                            &mut by_child,
+                                            &mut clients,
+                                        ) {
+                                            spawn_termination(removed.reg);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    continue;
+                }
+
+                if event.filter == libc::EVFILT_PROC {
+                    let exited_pid = event.ident as u32;
+                    if let Some(watch_ids) = by_host.remove(&exited_pid) {
+                        for watch_id in watch_ids {
+                            if let Some(watch) = remove_watch(
+                                kq,
+                                watch_id,
+                                &mut active,
+                                &mut by_host,
+                                &mut by_child,
+                                &mut clients,
+                            ) {
+                                spawn_termination(watch.reg);
+                            }
+                        }
+                    }
+                    if let Some(watch_id) = by_child.remove(&exited_pid) {
+                        if let Some(watch) = remove_watch(
+                            kq,
+                            watch_id,
+                            &mut active,
+                            &mut by_host,
+                            &mut by_child,
+                            &mut clients,
+                        ) {
+                            if !host_is_alive(watch.reg.host_pid, watch.reg.host_start) {
+                                spawn_termination(watch.reg);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        unsafe { libc::close(kq) };
+        let _ = fs::remove_file(socket_path);
+        drop(listener);
+        drop(lock_file);
+        0
+    }
+
     pub(super) fn run(args: &[String]) -> i32 {
+        if args.iter().any(|arg| arg == "--daemon") {
+            let mut socket_path: Option<PathBuf> = None;
+            let mut lock_path: Option<PathBuf> = None;
+            let mut i = 0;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--socket" => {
+                        i += 1;
+                        socket_path = args.get(i).map(PathBuf::from);
+                    }
+                    "--lock" => {
+                        i += 1;
+                        lock_path = args.get(i).map(PathBuf::from);
+                    }
+                    _ => {}
+                }
+                i += 1;
+            }
+            let (default_socket, default_lock) = daemon_paths();
+            return run_daemon(
+                socket_path.as_deref().unwrap_or(&default_socket),
+                lock_path.as_deref().unwrap_or(&default_lock),
+            );
+        }
+
         let mut host_pid: Option<u32> = None;
         let mut child_pid: Option<u32> = None;
         let mut child_start: Option<ProcessStartId> = None;
