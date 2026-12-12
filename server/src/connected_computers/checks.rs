@@ -336,9 +336,12 @@ fn remember_contact(origin: &str, snapshot_at: Instant, devices: &mut [Value]) {
                 return None;
             }
             let mid = machine?;
+            // Overlapping reports can verify different servers for one saved
+            // machine. After expiry prefer its newest verified association.
             seen.iter()
-                .find(|((source, _), c)| source == origin && c.machine.as_deref() == Some(mid))
+                .filter(|((source, _), c)| source == origin && c.machine.as_deref() == Some(mid))
                 .map(|(_, c)| c)
+                .max_by_key(|c| (c.machine_snapshot, c.at))
         });
         if let Some(contact) = known {
             if reported.is_none_or(|at| at < contact.at) {
