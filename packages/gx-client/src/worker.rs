@@ -54,7 +54,7 @@ pub(crate) struct Worker {
     pub(crate) outputs: Sender<ClientOutput>,
     pub(crate) commands: Receiver<Command>,
     #[cfg(unix)]
-    pub(crate) waker: SocketWaker,
+    pub(crate) waker: Option<SocketWaker>,
     pub(crate) shutdown: Arc<AtomicBool>,
     pub(crate) wake: Box<dyn Fn() + Send>,
     pub(crate) wake_pending: Arc<AtomicBool>,
@@ -190,10 +190,15 @@ impl Worker {
         resubscribes: &mut Resubscribes,
     ) -> ConnectionEnd {
         let mut acknowledged_at = None;
+        #[cfg(unix)]
+        let use_nonblocking = self.waker.is_some();
+        #[cfg(not(unix))]
+        let use_nonblocking = false;
         let (lost, server_starting) = match socket::connect(
             &self.endpoint,
             &self.config.auth_token,
             handshake_timeout(&self.config.machine),
+            use_nonblocking,
         ) {
             Err(error) => {
                 let starting = error.ends_with("HTTP 503");
@@ -227,7 +232,9 @@ impl Worker {
         acknowledged_at: &mut Option<Instant>,
     ) -> Leave {
         #[cfg(unix)]
-        self.waker.drain();
+        if let Some(waker) = &self.waker {
+            waker.drain();
+        }
         if let Err(leave) = self.subscribe(socket, resubscribes) {
             return leave;
         }
@@ -308,7 +315,7 @@ impl Worker {
                     if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) =>
                 {
                     #[cfg(unix)]
-                    {
+                    if let Some(waker) = &self.waker {
                         let ack_due = ack_deadline.map(|deadline| {
                             let last_byte = socket.get_ref().last_byte_at;
                             let frame_arriving = match (last_byte, last_message_at) {
@@ -329,8 +336,7 @@ impl Worker {
                         };
                         let timeout =
                             next_deadline.map(|due| due.saturating_duration_since(Instant::now()));
-                        if let Err(error) =
-                            self.waker.wait_readable(socket.get_ref().stream(), timeout)
+                        if let Err(error) = waker.wait_readable(socket.get_ref().stream(), timeout)
                         {
                             return Leave::Lost(format!("the event stream failed: {error}"));
                         }

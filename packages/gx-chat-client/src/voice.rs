@@ -26,9 +26,8 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 const SOCKET_BUFFER_BYTES: usize = 16 * 1024;
-/// How long one read may block on platforms without `SocketWaker` before the thread sends what the
+/// How long one read may block when `SocketWaker` is unavailable before the thread sends what the
 /// caller queued. Microphone audio arrives every 10 to 40 ms, so this bounds how late a chunk leaves.
-#[cfg(not(unix))]
 const READ_TIMEOUT: Duration = Duration::from_millis(5);
 
 /// What the voice socket hands its caller, on the socket thread.
@@ -68,15 +67,12 @@ impl VoiceSocket {
         let (commands, receiver) = mpsc::channel();
         #[cfg(unix)]
         let waker = match SocketWaker::new() {
-            Ok(waker) => waker,
-            Err(_) => {
-                sink(VoiceInbound::Closed(Some(
-                    "Could not start the voice connection.".to_string(),
-                )));
-                return Self {
-                    commands,
-                    waker: None,
-                };
+            Ok(waker) => Some(waker),
+            Err(error) => {
+                eprintln!(
+                    "ghostex-voice-socket: wake pipe unavailable ({error}); falling back to timed reads"
+                );
+                None
             }
         };
         #[cfg(unix)]
@@ -102,7 +98,7 @@ impl VoiceSocket {
         Self {
             commands,
             #[cfg(unix)]
-            waker: Some(waker),
+            waker,
         }
     }
 
@@ -191,12 +187,16 @@ fn run(
     endpoint: Endpoint,
     url: Option<String>,
     commands: Receiver<Command>,
-    #[cfg(unix)] waker: SocketWaker,
+    #[cfg(unix)] waker: Option<SocketWaker>,
     sink: VoiceSink,
 ) {
+    #[cfg(unix)]
+    let use_nonblocking = waker.is_some();
+    #[cfg(not(unix))]
+    let use_nonblocking = false;
     let mut socket = match url
         .ok_or_else(unreachable)
-        .and_then(|url| connect(&endpoint, &url))
+        .and_then(|url| connect(&endpoint, &url, use_nonblocking))
     {
         Ok(socket) => socket,
         Err(message) => {
@@ -205,7 +205,7 @@ fn run(
         }
     };
     #[cfg(unix)]
-    let ended = serve(&mut socket, &commands, &waker, &sink);
+    let ended = serve(&mut socket, &commands, waker.as_ref(), &sink);
     #[cfg(not(unix))]
     let ended = serve(&mut socket, &commands, &sink);
     let _ = socket.close(None);
@@ -217,12 +217,14 @@ fn run(
 fn serve(
     socket: &mut WebSocket<VoiceStream>,
     commands: &Receiver<Command>,
-    #[cfg(unix)] waker: &SocketWaker,
+    #[cfg(unix)] waker: Option<&SocketWaker>,
     sink: &VoiceSink,
 ) -> Option<String> {
     let lost = || Some("The connection to Ghostex's service was lost.".to_string());
     #[cfg(unix)]
-    waker.drain();
+    if let Some(waker) = waker {
+        waker.drain();
+    }
     loop {
         loop {
             let message = match commands.try_recv() {
@@ -251,8 +253,10 @@ fn serve(
                 if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) =>
             {
                 #[cfg(unix)]
-                if waker.wait_readable(&socket.get_ref().0, None).is_err() {
-                    return lost();
+                if let Some(waker) = waker {
+                    if waker.wait_readable(&socket.get_ref().0, None).is_err() {
+                        return lost();
+                    }
                 }
             }
             Err(SocketError::ConnectionClosed | SocketError::AlreadyClosed) => return None,
@@ -268,7 +272,11 @@ fn unreachable() -> String {
 /// Opens the socket with the token in the `Authorization` header, never in the URL. Only
 /// `http://` endpoints are served: every native endpoint is a loopback daemon or the loopback end
 /// of an SSH forward.
-fn connect(endpoint: &Endpoint, url: &str) -> Result<WebSocket<VoiceStream>, String> {
+fn connect(
+    endpoint: &Endpoint,
+    url: &str,
+    use_nonblocking: bool,
+) -> Result<WebSocket<VoiceStream>, String> {
     let authority = endpoint
         .base_url
         .trim()
@@ -317,17 +325,18 @@ fn connect(endpoint: &Endpoint, url: &str) -> Result<WebSocket<VoiceStream>, Str
             }
             _ => unreachable(),
         })?;
-    #[cfg(unix)]
-    socket
-        .get_ref()
-        .0
-        .set_nonblocking(true)
-        .map_err(|_| unreachable())?;
-    #[cfg(not(unix))]
-    socket
-        .get_ref()
-        .0
-        .set_read_timeout(Some(READ_TIMEOUT))
-        .map_err(|_| unreachable())?;
+    if use_nonblocking {
+        socket
+            .get_ref()
+            .0
+            .set_nonblocking(true)
+            .map_err(|_| unreachable())?;
+    } else {
+        socket
+            .get_ref()
+            .0
+            .set_read_timeout(Some(READ_TIMEOUT))
+            .map_err(|_| unreachable())?;
+    }
     Ok(socket)
 }

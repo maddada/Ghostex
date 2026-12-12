@@ -46,9 +46,8 @@ const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 /// tungstenite reserves full capacity once from the frame header for large snapshots; keeping the
 /// read chunk small avoids zero-filling 128 KiB on every `read_in`.
 const SOCKET_BUFFER_BYTES: usize = 16 * 1024;
-/// How long one read may block on platforms without `SocketWaker`, which bounds how late the
+/// How long one read may block when `SocketWaker` is unavailable, which bounds how late the
 /// thread notices a command.
-#[cfg(not(unix))]
 const READ_TIMEOUT: Duration = Duration::from_millis(10);
 /// Retry delay while gxserver answers HTTP 503 (`serverStarting`): the daemon is already up and
 /// finishing startup, so avoid escalating to the 2 s unreachable interval.
@@ -67,9 +66,8 @@ const SERVER_STARTING_RETRY_DELAY: Duration = Duration::from_millis(100);
 /// reading, which is then a host behind by about 40 MB of frames, where gxserver's rule (drop the
 /// slow socket rather than hold or reorder its events) is the intended answer.
 const READ_AHEAD_BYTES: usize = 32 * 1024 * 1024;
-/// How long one read may block on platforms without `SocketWaker` while frames are held for the
+/// How long one read may block when `SocketWaker` is unavailable while frames are held for the
 /// host, so a held frame goes over soon after the host makes room even when the socket is quiet.
-#[cfg(not(unix))]
 const HELD_READ_TIMEOUT: Duration = Duration::from_millis(5);
 /// A snapshot of a long conversation is several megabytes; tungstenite's 16 MiB default would turn
 /// a larger one into a reconnect loop.
@@ -104,12 +102,13 @@ struct MachineHandle {
 }
 
 impl MachineHandle {
-    fn send(&self, command: Command) {
-        let _ = self.commands.send(command);
+    fn send(&self, command: Command) -> Result<(), Command> {
+        self.commands.send(command).map_err(|err| err.0)?;
         #[cfg(unix)]
         if let Some(waker) = &self.waker {
             waker.wake();
         }
+        Ok(())
     }
 }
 
@@ -157,46 +156,64 @@ impl ChatStreams {
     pub fn unfollow(&mut self, machine_id: &str, project_id: &str, session_id: &str) {
         if let Some(handle) = self.machines.get(machine_id) {
             let key = (project_id.to_string(), session_id.to_string());
-            handle.send(Command::Unfollow(key));
+            if handle.send(Command::Unfollow(key)).is_err() {
+                self.machines.remove(machine_id);
+            }
         }
     }
 
     fn send(&mut self, machine_id: &str, command: Command) {
-        let sink = self.sink.clone();
-        let backlog = self.backlog.clone();
-        let handle = self
-            .machines
-            .entry(machine_id.to_string())
-            .or_insert_with(|| spawn(machine_id.to_string(), sink, backlog));
-        handle.send(command);
+        let command = if let Some(handle) = self.machines.get(machine_id) {
+            match handle.send(command) {
+                Ok(()) => return,
+                Err(command) => {
+                    self.machines.remove(machine_id);
+                    command
+                }
+            }
+        } else {
+            command
+        };
+        if let Some(handle) = spawn(
+            machine_id.to_string(),
+            self.sink.clone(),
+            self.backlog.clone(),
+        ) {
+            let _ = handle.send(command);
+            self.machines.insert(machine_id.to_string(), handle);
+        }
     }
 }
 
 impl Drop for ChatStreams {
     fn drop(&mut self) {
         for handle in self.machines.values() {
-            handle.send(Command::Shutdown);
+            let _ = handle.send(Command::Shutdown);
         }
     }
 }
 
-fn spawn(machine_id: String, sink: InboundSink, backlog: Arc<InboundBacklog>) -> MachineHandle {
+fn spawn(
+    machine_id: String,
+    sink: InboundSink,
+    backlog: Arc<InboundBacklog>,
+) -> Option<MachineHandle> {
     let (commands, receiver) = mpsc::channel();
     #[cfg(unix)]
     let (waker, backlog_waker) = match SocketWaker::new() {
         Ok(waker) => {
             let guard = backlog.register_waker(waker.clone());
-            (waker, guard)
+            (Some(waker), Some(guard))
         }
-        Err(_) => {
-            return MachineHandle {
-                commands,
-                waker: None,
-            };
+        Err(error) => {
+            eprintln!(
+                "ghostex-gx-chat-socket: wake pipe unavailable ({error}); falling back to timed reads"
+            );
+            (None, None)
         }
     };
     #[cfg(unix)]
-    let handle_waker = Some(waker.clone());
+    let handle_waker = waker.clone();
     let link = Link {
         machine_id,
         commands: receiver,
@@ -211,16 +228,18 @@ fn spawn(machine_id: String, sink: InboundSink, backlog: Arc<InboundBacklog>) ->
         endpoint: Endpoint::default(),
         attempts: 0,
     };
-    // A thread that cannot start leaves the sender with no reader: every command is dropped and the
-    // chat's own stall watchdog is what notices, as it would for a daemon that never answered.
-    let _ = thread::Builder::new()
+    if let Err(error) = thread::Builder::new()
         .name("ghostex-gx-chat-socket".into())
-        .spawn(move || link.run());
-    MachineHandle {
+        .spawn(move || link.run())
+    {
+        eprintln!("ghostex-gx-chat-socket: failed to start socket thread ({error})");
+        return None;
+    }
+    Some(MachineHandle {
         commands,
         #[cfg(unix)]
         waker: handle_waker,
-    }
+    })
 }
 
 /// How a served socket ended.
@@ -249,7 +268,6 @@ struct ReadAhead {
     /// The oldest frame, already routed, that the backlog had no room for yet, and its wire size.
     routed: Option<(usize, Inbound)>,
     /// Whether the socket's read timeout is the short one (`HELD_READ_TIMEOUT`).
-    #[cfg(not(unix))]
     short_reads: bool,
 }
 
@@ -260,12 +278,10 @@ impl ReadAhead {
             frames: VecDeque::new(),
             bytes: 0,
             routed: None,
-            #[cfg(not(unix))]
             short_reads: false,
         }
     }
 
-    #[cfg(not(unix))]
     fn holding(&self) -> bool {
         self.routed.is_some() || !self.frames.is_empty()
     }
@@ -275,9 +291,9 @@ struct Link {
     machine_id: String,
     commands: Receiver<Command>,
     #[cfg(unix)]
-    waker: SocketWaker,
+    waker: Option<SocketWaker>,
     #[cfg(unix)]
-    _backlog_waker: BacklogWakerGuard,
+    _backlog_waker: Option<BacklogWakerGuard>,
     sink: InboundSink,
     backlog: Arc<InboundBacklog>,
     /// What was read and not yet handed to the host.
@@ -289,6 +305,17 @@ struct Link {
 }
 
 impl Link {
+    fn uses_waker(&self) -> bool {
+        #[cfg(unix)]
+        {
+            self.waker.is_some()
+        }
+        #[cfg(not(unix))]
+        {
+            false
+        }
+    }
+
     fn run(mut self) {
         loop {
             // Idle until there is someone to follow and somewhere to connect.
@@ -300,7 +327,11 @@ impl Link {
                     }
                 }
             }
-            let end = match connect(&self.endpoint, handshake_timeout(&self.machine_id)) {
+            let end = match connect(
+                &self.endpoint,
+                handshake_timeout(&self.machine_id),
+                self.uses_waker(),
+            ) {
                 Ok(mut socket) => {
                     self.attempts = 0;
                     let end = self.serve(&mut socket);
@@ -450,7 +481,9 @@ impl Link {
 
     fn serve_reading(&mut self, socket: &mut WebSocket<Counted>) -> End {
         #[cfg(unix)]
-        self.waker.drain();
+        if let Some(waker) = &self.waker {
+            waker.drain();
+        }
         for (key, follower) in &self.followers {
             if send(
                 socket,
@@ -528,10 +561,9 @@ impl Link {
             if let Some(liveness) = liveness.as_mut() {
                 liveness.heard_at += handing.elapsed();
             }
-            // While frames are held the reads come back quickly on platforms without `SocketWaker`,
+            // While frames are held the reads come back quickly when `SocketWaker` is unavailable,
             // so a held frame goes over soon after the host makes room even if the socket is quiet.
-            #[cfg(not(unix))]
-            {
+            if !self.uses_waker() {
                 let holding = self.ahead.holding();
                 if holding != self.ahead.short_reads {
                     let timeout = if holding {
@@ -567,13 +599,12 @@ impl Link {
                     if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) =>
                 {
                     #[cfg(unix)]
-                    {
+                    if let Some(waker) = &self.waker {
                         let timeout = liveness.as_mut().map(|liveness| {
                             liveness.note_bytes(socket);
                             liveness.next_wait(Instant::now())
                         });
-                        if self
-                            .waker
+                        if waker
                             .wait_readable(&socket.get_ref().stream, timeout)
                             .is_err()
                         {
@@ -692,6 +723,7 @@ enum ConnectFailure {
 fn connect(
     endpoint: &Endpoint,
     handshake_timeout: Duration,
+    use_nonblocking: bool,
 ) -> Result<WebSocket<Counted>, ConnectFailure> {
     let url = wire::events_url(&endpoint.base_url).ok_or(ConnectFailure::Other)?;
     let authority = endpoint
@@ -748,18 +780,19 @@ fn connect(
             }
             _ => ConnectFailure::Other,
         })?;
-    #[cfg(unix)]
-    socket
-        .get_ref()
-        .stream
-        .set_nonblocking(true)
-        .map_err(|_| ConnectFailure::Other)?;
-    #[cfg(not(unix))]
-    socket
-        .get_ref()
-        .stream
-        .set_read_timeout(Some(READ_TIMEOUT))
-        .map_err(|_| ConnectFailure::Other)?;
+    if use_nonblocking {
+        socket
+            .get_ref()
+            .stream
+            .set_nonblocking(true)
+            .map_err(|_| ConnectFailure::Other)?;
+    } else {
+        socket
+            .get_ref()
+            .stream
+            .set_read_timeout(Some(READ_TIMEOUT))
+            .map_err(|_| ConnectFailure::Other)?;
+    }
     Ok(socket)
 }
 

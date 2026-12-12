@@ -14,9 +14,10 @@ use tungstenite::http::Uri;
 use tungstenite::protocol::WebSocketConfig;
 use tungstenite::{ClientRequestBuilder, Error as SocketError, HandshakeError, WebSocket};
 
-#[cfg(not(unix))]
-use crate::config::SOCKET_READ_TIMEOUT;
-use crate::config::{CONNECT_TIMEOUT, MAX_FRAME_BYTES, SOCKET_BUFFER_BYTES, SOCKET_WRITE_TIMEOUT};
+use crate::config::{
+    CONNECT_TIMEOUT, MAX_FRAME_BYTES, SOCKET_BUFFER_BYTES, SOCKET_READ_TIMEOUT,
+    SOCKET_WRITE_TIMEOUT,
+};
 
 pub(crate) type EventSocket = WebSocket<ProgressStream>;
 
@@ -34,7 +35,6 @@ impl ProgressStream {
         &self.stream
     }
 
-    #[cfg(not(unix))]
     pub(crate) fn set_read_timeout(&self, timeout: Option<Duration>) -> std::io::Result<()> {
         self.stream.set_read_timeout(timeout)
     }
@@ -108,6 +108,7 @@ pub(crate) fn connect(
     endpoint: &Endpoint,
     auth_token: &str,
     handshake_timeout: Duration,
+    use_nonblocking: bool,
 ) -> Result<EventSocket, String> {
     let address = (endpoint.host.as_str(), endpoint.port)
         .to_socket_addrs()
@@ -157,11 +158,12 @@ pub(crate) fn connect(
                 format!("the event stream handshake failed: {error}")
             }
         })?;
-    #[cfg(unix)]
-    configure(socket.get_ref().stream().set_nonblocking(true))?;
-    // From here on a read only blocks briefly on platforms without `SocketWaker`, so the thread
-    // stays responsive to its host.
-    #[cfg(not(unix))]
-    configure(socket.get_ref().set_read_timeout(Some(SOCKET_READ_TIMEOUT)))?;
+    if use_nonblocking {
+        configure(socket.get_ref().stream.set_nonblocking(true))?;
+    } else {
+        // From here on a read only blocks briefly when `SocketWaker` is unavailable, so the thread
+        // stays responsive to its host.
+        configure(socket.get_ref().set_read_timeout(Some(SOCKET_READ_TIMEOUT)))?;
+    }
     Ok(socket)
 }

@@ -40,7 +40,7 @@ impl std::error::Error for StartError {}
 pub struct GxClient {
     commands: Sender<Command>,
     #[cfg(unix)]
-    waker: SocketWaker,
+    waker: Option<SocketWaker>,
     outputs: Receiver<ClientOutput>,
     shutdown: Arc<AtomicBool>,
     wake_pending: Arc<AtomicBool>,
@@ -59,7 +59,15 @@ impl GxClient {
     ) -> Result<Self, StartError> {
         let endpoint = Endpoint::parse(&config.base_url).ok_or(StartError::UnsupportedBaseUrl)?;
         #[cfg(unix)]
-        let waker = SocketWaker::new().map_err(StartError::Thread)?;
+        let waker = match SocketWaker::new() {
+            Ok(waker) => Some(waker),
+            Err(error) => {
+                eprintln!(
+                    "ghostex-gx-client: wake pipe unavailable ({error}); falling back to timed reads"
+                );
+                None
+            }
+        };
         let (commands, command_receiver) = mpsc::channel();
         let (output_sender, outputs) = mpsc::channel();
         let shutdown = Arc::new(AtomicBool::new(false));
@@ -96,7 +104,9 @@ impl GxClient {
     fn send_command(&self, command: Command) {
         let _ = self.commands.send(command);
         #[cfg(unix)]
-        self.waker.wake();
+        if let Some(waker) = &self.waker {
+            waker.wake();
+        }
     }
 
     /// Everything the thread produced since the last call, in order. Re-arms the wake first, so
