@@ -140,6 +140,16 @@ pub(super) async fn route_sessions_http(
                 if params.contains_key("account") {
                     state.accounts.refresh(&state.paths.home_dir, false);
                 }
+                if params
+                    .get("coordinator")
+                    .and_then(|v| v.get("control"))
+                    .is_some()
+                    && !caller.is_users_own_caller()
+                {
+                    return Err(DomainStateError::bad_request(
+                        "Only the user can set initial coordinator controls.",
+                    ));
+                }
                 let mut params = coordinator_runtime::prepare_coordinator_create_params(params)?;
                 // A chat in No project starts in the home folder (no_project/project.rs).
                 crate::no_project::place_home_cwd(&project, &mut params);
@@ -1056,6 +1066,22 @@ pub(super) async fn route_sessions_http(
                 },
             )
         }
+        "/api/coordinatorControlPanel" => handle_domain_http(
+            &state,
+            endpoint.path,
+            request_id,
+            &body_json,
+            |repository, db, params, _| {
+                crate::coordinators::control::handle(
+                    &state,
+                    db,
+                    repository,
+                    params,
+                    caller.is_users_own_caller(),
+                    caller_session(&caller),
+                )
+            },
+        ),
         "/api/readCoordinatorSettings" | "/api/setCoordinatorSettings" => {
             let path = endpoint.path.clone();
             handle_domain_http(
@@ -1259,6 +1285,22 @@ pub(super) async fn route_sessions_http(
             }
         }
         "/api/promoteCoordinator" => {
+            if endpoint.path == "/api/promoteCoordinator"
+                && !caller.is_users_own_caller()
+                && read_domain_rpc_params(&body_json).ok().is_some_and(|p| {
+                    Value::Object(p)
+                        .pointer("/control")
+                        .is_some_and(|v| !v.is_null())
+                })
+            {
+                return Ok(domain_error_response(
+                    endpoint.path,
+                    request_id,
+                    crate::domain::DomainStateError::bad_request(
+                        "Only the user can apply coordinator controls.",
+                    ),
+                ));
+            }
             coordinator_runtime::handle_promote_coordinator_http(
                 &state,
                 endpoint.path,

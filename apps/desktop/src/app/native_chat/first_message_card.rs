@@ -34,7 +34,16 @@ impl NativeChatView {
         let card = self.snapshot["firstMessageCard"].clone();
         if !card.is_object() {
             if self.draft_coordinator_mode && !self.pending_send && self.worktree_tray_shown() {
-                return Some(self.render_draft_coordinator_card(p));
+                return Some(self.render_draft_coordinator_card(p, cx));
+            }
+            if self.snapshot["coordinatorControl"] == true && !self.collab_guest() {
+                return Some(
+                    div()
+                        .flex()
+                        .justify_end()
+                        .child(self.control_button(false, p, cx))
+                        .into_any_element(),
+                );
             }
             return None;
         }
@@ -96,6 +105,7 @@ impl NativeChatView {
                     .text_color(p.muted)
                     .child(format!("· {}", text(&card, "note"))),
             )
+            .child(self.control_button(false, p, cx))
             .child(edit)
             .child(start);
         let has_text = !message.trim().is_empty();
@@ -237,6 +247,57 @@ impl NativeChatView {
         )
     }
 
+    fn control_button(&self, draft: bool, p: &ChatAppearance, cx: &Context<Self>) -> AnyElement {
+        self.tone_button(
+            "coordinator-panel",
+            if draft && self.coordinator_control.is_some() {
+                "Control panel · Edited"
+            } else {
+                "Control panel"
+            },
+            Some("titlebar/coordinator-crown.svg"),
+            ToneButton::Secondary,
+            None,
+            false,
+            p,
+        )
+        .on_click(cx.listener(move |this, _, _, cx| {
+            let Some(app) = this.config.app.clone() else {
+                return;
+            };
+            let chat = cx.weak_entity();
+            let remote = this.config.remote.clone();
+            let target=this.pending_draft_target.clone().filter(|_|draft);
+            let project=target.as_ref().map(|t|t.project_id.clone()).unwrap_or_else(||this.config.project_id.clone());
+            let sid = if draft {
+                String::new()
+            } else {
+                this.config.session_id.clone()
+            };
+            let initial = if draft {
+                this.coordinator_control.clone()
+            } else {
+                None
+            };
+            cx.defer(move |cx| {
+                let _ = app.update(cx, |app, cx| {
+                    let remote=match target {
+                        None=>remote,
+                        Some(t) if t.machine_id==ghostex_gx_core::LOCAL_MACHINE_ID=>None,
+                        Some(t)=>match app.gpui_remote_gxserver_request_target(&t.machine_id){
+                            Some(remote)=>Some(remote),
+                            None=>{
+                                let _=chat.update(cx,|view,cx|{view.error=Some("Connect to the selected computer to edit its control panel.".into());cx.notify()});
+                                return;
+                            }
+                        }
+                    };
+                    app.open_coordinator_control(chat, remote, project, sid, initial, cx)
+                });
+            });
+        }))
+        .into_any_element()
+    }
     /// The one line inside the chat box while the draft's "Coordinator" chip is on: the crown,
     /// "Coordinator", what it does, and an ⓘ whose tooltip holds the four "Recommended" points.
     /// The bootstrap line (gx-chat-core `COORDINATOR_GUIDE_LINE`) is still sent first (composer.rs)
@@ -245,7 +306,7 @@ impl NativeChatView {
     /// CDXC:Coordinators 2026-12-08 DECISION:
     /// User (Coordinator start card options, Q2 "A"): the new-chat card with the Coordinator chip on is one line, "Coordinator · you talk to it, it hands the work to threads", with an ⓘ that shows the four Recommended points on hover (tap on the phone). The hidden first line is no longer shown: "the user doesn't need to know about the 1st message we're attaching he can just start by sending his first message right away". Supersedes the card that showed the guide line and the bullets.
     /// SEE-ALSO: apps/mobile/app/src/chat/native/composer/NativeComposer.tsx (the phone's line), gx-core `NEW_ORCHESTRATOR_BENEFITS` (the points).
-    fn render_draft_coordinator_card(&self, p: &ChatAppearance) -> AnyElement {
+    fn render_draft_coordinator_card(&self, p: &ChatAppearance, cx: &Context<Self>) -> AnyElement {
         let s = p.scale;
         let benefits = ghostex_gx_core::NEW_ORCHESTRATOR_BENEFITS;
         div()
@@ -311,6 +372,7 @@ impl NativeChatView {
                         )
                     }),
             )
+            .child(self.control_button(true, p, cx))
             .into_any_element()
     }
 }

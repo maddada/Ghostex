@@ -931,7 +931,7 @@ fn resolve_coordinator(
 }
 
 #[derive(Default)]
-struct MemoryUpdateInfo {
+pub(super) struct MemoryUpdateInfo {
     saved_number: Option<usize>,
     replaced_notes: Vec<Value>,
     overlapping_notes: Vec<Value>,
@@ -1183,7 +1183,7 @@ fn find_overlapping_notes(
     matches.into_iter().take(5).map(|(_, _, v)| v).collect()
 }
 
-fn apply_update(
+pub(super) fn apply_update(
     coordinator: &mut CoordinatorRecord,
     params: &Map<String, Value>,
 ) -> Result<MemoryUpdateInfo, DomainStateError> {
@@ -1437,12 +1437,13 @@ pub fn coordinator_view(
     let playbook_notice =
         super::playbook::playbook_status_notice(db, repository, &coordinator.key())?;
     let paths = crate::paths::get_gxserver_paths(None);
-    let custom = super::customize::resolve_customization(
+    let mut custom = super::customize::resolve_customization(
         db,
         repository,
         &paths,
         Some(&coordinator.project_id),
     );
+    super::control::config(db, &coordinator.key())?.customize(&mut custom);
     Ok(json!({
         "coordinator": {
             "globalRef": create_global_session_ref(repository.server_id.as_str(), &coordinator.project_id, &coordinator.session_id),

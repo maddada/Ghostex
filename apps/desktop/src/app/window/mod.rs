@@ -14,6 +14,7 @@ pub(crate) mod chief_new_chat_modal;
 pub(crate) mod close_sessions_confirm_modal;
 pub(crate) mod collab_share;
 pub(crate) mod connect_device_modal;
+pub(crate) mod coordinator_control;
 pub(crate) mod coordinator_details_modal;
 pub(crate) mod coordinators_v2_intro_modal;
 pub(crate) mod copied_indicator;

@@ -2107,6 +2107,7 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                 let allow_heal = {
                     let check_state = state.clone();
                     let coord_pid = report.thread.coordinator_project_id.clone();
+                    let coord_sid = report.thread.coordinator_session_id.clone();
                     tokio::task::spawn_blocking(move || {
                         open_gxserver_database(&check_state.paths)
                             .map(|db| {
@@ -2114,11 +2115,16 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                                     &db,
                                     check_state.metadata.server_id.as_str(),
                                 );
-                                coordinators::coordinator_auto_heal_enabled(
-                                    &check_state.paths,
-                                    &repo,
-                                    &coord_pid,
-                                )
+                                coordinators::control::config(&db, &(coord_pid.clone(), coord_sid))
+                                    .ok()
+                                    .and_then(|c| c.auto_heal)
+                                    .unwrap_or_else(|| {
+                                        coordinators::coordinator_auto_heal_enabled(
+                                            &check_state.paths,
+                                            &repo,
+                                            &coord_pid,
+                                        )
+                                    })
                             })
                             .unwrap_or(true)
                     })
@@ -2144,6 +2150,7 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                 let allow_heal = {
                     let check_state = state.clone();
                     let coord_pid = report.thread.coordinator_project_id.clone();
+                    let coord_sid = report.thread.coordinator_session_id.clone();
                     tokio::task::spawn_blocking(move || {
                         open_gxserver_database(&check_state.paths)
                             .map(|db| {
@@ -2151,11 +2158,16 @@ async fn deliver(state: Arc<AppState>, memory: Arc<Mutex<SupervisorMemory>>, del
                                     &db,
                                     check_state.metadata.server_id.as_str(),
                                 );
-                                coordinators::coordinator_auto_heal_enabled(
-                                    &check_state.paths,
-                                    &repo,
-                                    &coord_pid,
-                                )
+                                coordinators::control::config(&db, &(coord_pid.clone(), coord_sid))
+                                    .ok()
+                                    .and_then(|c| c.auto_heal)
+                                    .unwrap_or_else(|| {
+                                        coordinators::coordinator_auto_heal_enabled(
+                                            &check_state.paths,
+                                            &repo,
+                                            &coord_pid,
+                                        )
+                                    })
                             })
                             .unwrap_or(true)
                     })

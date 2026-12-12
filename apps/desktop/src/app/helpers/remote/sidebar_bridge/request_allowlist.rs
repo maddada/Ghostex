@@ -6,6 +6,8 @@ pub(crate) fn gpui_remote_sidebar_request_path_allowed(path: &str) -> bool {
         path,
         "/api/createSession"
             | "/api/createAgentSession"
+            | "/api/promoteCoordinator"
+            | "/api/moveDraftSession"
             | "/api/readAgentHookStatus"
             | "/api/installAgentHooks"
             | "/api/forkSession"

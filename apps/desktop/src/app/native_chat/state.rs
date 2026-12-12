@@ -48,6 +48,7 @@ pub(crate) struct PendingDraftSend {
     pub(crate) agent_effort: Option<String>,
     pub(crate) starting_coordinator: bool,
     pub(crate) skill_only_start: bool,
+    pub(crate) coordinator_control: Option<Value>,
     pub(crate) send_request_id: String,
     pub(crate) submission: Value,
     pub(crate) original_draft: String,
@@ -593,6 +594,7 @@ pub(crate) struct NativeChatView {
     pub(crate) draft_setup_changed: bool,
     /// True while the draft's setup bar "Coordinator" toggle is turned on.
     pub(crate) draft_coordinator_mode: bool,
+    pub(crate) coordinator_control: Option<Value>,
     /// Destination picked via "No project" or the setup bar's project/computer picker before Send.
     /// `None` means the draft stays in `self.config.machine_id` / `self.config.project_id`.
     pub(crate) pending_draft_target: Option<PendingDraftTarget>,
@@ -915,6 +917,7 @@ impl NativeChatView {
             option_menu: None,
             draft_setup_changed: false,
             draft_coordinator_mode: false,
+            coordinator_control: None,
             pending_draft_target: None,
             no_project_return: None,
             pending_target_tray: None,

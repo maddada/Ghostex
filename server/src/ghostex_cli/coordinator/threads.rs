@@ -5,7 +5,7 @@ use super::command::{
     server_flags, target_coordinator, text_or_file,
 };
 use super::delivery::{confirm_brief_started, BriefOutcome};
-use crate::coordinators::{agent_message, thread_brief, BriefContext, MessageSender};
+use crate::coordinators::{agent_message, BriefContext, MessageSender};
 use crate::ghostex_cli::{
     agents,
     args::ParsedArgs,
@@ -94,7 +94,7 @@ fn update_remote_thread(
 
 /// The flags that reach the computer `--computer` names, and its server id; this computer's own
 /// flags and `None` without it (or when it names this computer).
-fn thread_computer_flags(
+pub(super) fn thread_computer_flags(
     parsed: &ParsedArgs,
     local_flags: &crate::ghostex_cli::args::Flags,
 ) -> CliResult<(crate::ghostex_cli::args::Flags, Option<String>)> {
@@ -176,23 +176,28 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
         None => task,
     };
     let (coordinator_row, flags) = target_coordinator(parsed)?;
+    let launch = super::control::Launch::resolve(&coordinator_row, &flags, parsed)?;
+    let parsed = &launch.parsed;
     let view = read_view(&coordinator_row, &flags)?;
     let coordinator = &view["coordinator"];
     let custom_obj = &coordinator["customization"];
-    let brief = crate::coordinators::thread_brief_with_custom(
-        &BriefContext {
-            goal: agents::text(coordinator, "goal"),
-            instructions: agents::text(coordinator, "instructions"),
-            worktree: parsed.flags.truthy("worktree"),
-        },
-        &crate::coordinators::WorkerBriefCustom {
-            custom_mode: custom_obj["mode"].as_str() == Some("custom"),
-            worker_rules: agents::text(custom_obj, "workerRules"),
-            work_items: custom_obj["workItems"].as_bool().unwrap_or(true),
-            inbox_and_pages: custom_obj["inboxAndPages"].as_bool().unwrap_or(true),
-        },
-        &task,
-    );
+    let build_brief = |task: &str| {
+        crate::coordinators::thread_brief_with_custom(
+            &BriefContext {
+                goal: agents::text(coordinator, "goal"),
+                instructions: agents::text(coordinator, "instructions"),
+                worktree: parsed.flags.truthy("worktree"),
+            },
+            &crate::coordinators::WorkerBriefCustom {
+                custom_mode: custom_obj["mode"].as_str() == Some("custom"),
+                worker_rules: agents::text(custom_obj, "workerRules"),
+                work_items: custom_obj["workItems"].as_bool().unwrap_or(true),
+                inbox_and_pages: custom_obj["inboxAndPages"].as_bool().unwrap_or(true),
+            },
+            task,
+        )
+    };
+    let brief = build_brief(&task);
     let mut sender_row = coordinator_row.clone();
     agents::resolve_names(std::slice::from_mut(&mut sender_row), &flags);
     let message = agent_message(&sender(&sender_row), &brief);
@@ -219,14 +224,8 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
         (None, Some(_)) => remote_project_like(&coordinator_row, &flags)?,
     };
     // `--work`: the shared setup's pick for that kind of work (work_pick.rs).
-    let work_pick = super::work_pick::resolve(parsed, &view, &local_flags)?;
-    super::work_pick::check_computer(
-        flag_text(&parsed.flags, "computer").as_deref(),
-        &local_flags,
-    )?;
-    let agent_id = flag_text(&parsed.flags, "agent")
-        .or_else(|| work_pick.as_ref().map(|pick| pick.agent.clone()))
-        .unwrap_or_else(|| agents::text(coordinator, "agentId").to_string());
+    let (pick, why) = thread_pick(&launch, &view, &local_flags)?;
+    let agent_id = agents::text(&pick, "agentId").to_string();
     let agent_row =
         agents::require_launchable_agent(&agent_id, parsed.flags.truthy("allowHidden"), &flags)?;
     let agent_rows = [agent_row];
@@ -244,21 +243,23 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
             create["projectPath"] = json!(folder);
         }
     }
-    // The pick's model and effort, unless the coordinator named another agent or its own.
-    let picked = work_pick.as_ref().filter(|pick| pick.agent == agent_id);
-    if let Some(model) = flag_text(&parsed.flags, "model")
-        .or_else(|| picked.map(|pick| pick.model.clone()))
-        .filter(|model| !model.is_empty())
-    {
-        create["agentModel"] = json!(model);
+    for field in ["agentModel", "agentEffort"] {
+        if let Some(v) = pick.get(field) {
+            create[field] = v.clone();
+        }
     }
-    if let Some(effort) = flag_text(&parsed.flags, "effort")
-        .or_else(|| picked.map(|pick| pick.effort.clone()))
-        .filter(|effort| !effort.is_empty())
-    {
-        create["agentEffort"] = json!(effort);
-    }
-    let work_note = picked.map(|pick| pick.note.clone());
+    let work_note = Some(format!(
+        "{} · {} · {} {} {} on {}",
+        why,
+        launch.pick["rule"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .unwrap_or("default"),
+        agent_id,
+        agents::text(&create, "agentModel"),
+        agents::text(&create, "agentEffort"),
+        agents::text(&launch.pick["computer"], "name")
+    ));
     // gxserver resolves and checks it the way switch-account does (accounts/launch.rs `requested_account`).
     // `--user-named`: the user named this account, so a manual-only one is allowed (refused
     // otherwise, as switch-account refuses it).
@@ -310,7 +311,7 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
         });
     // A create on another computer that runs past the CLI's wait is finished by this computer's
     // gxserver (`created_or_late`).
-    let computer_name = flag_text(&parsed.flags, "computer").unwrap_or_default();
+    let computer_name = agents::text(&launch.pick["computer"], "name").to_owned();
     let late_start = || {
         remote_server_id.as_deref().map(|server_id| LateStart {
             server_id,
@@ -368,6 +369,7 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
         }
     };
     let worktree = parsed.flags.truthy("worktree");
+    launch.check(&local_flags, remote_server_id.as_deref(), &flags, &create)?;
     let (session_id, branch, worktree_path, created_project) = if worktree {
         if let Some(base) = flag_text(&parsed.flags, "baseBranch") {
             create["baseBranch"] = json!(base);
@@ -534,14 +536,7 @@ pub(super) fn start_thread(raw_args: &[String], parsed: &ParsedArgs) -> CliResul
     let message = match auto_item_ref.as_deref() {
         Some(item_ref) => {
             let tagged_task = format!("{}\n\nYour work item: {item_ref}.", task.trim_end());
-            let updated_brief = thread_brief(
-                &BriefContext {
-                    goal: agents::text(coordinator, "goal"),
-                    instructions: agents::text(coordinator, "instructions"),
-                    worktree: parsed.flags.truthy("worktree"),
-                },
-                &tagged_task,
-            );
+            let updated_brief = build_brief(&tagged_task);
             agent_message(&sender(&sender_row), &updated_brief)
         }
         None => message,
@@ -1241,4 +1236,47 @@ pub(super) fn send_note(parsed: &ParsedArgs) -> CliResult<()> {
         );
     }
     Ok(())
+}
+
+/// A read-only preview and a real launch must resolve the same manual overrides and shared picks.
+pub(super) fn thread_pick(
+    launch: &super::control::Launch,
+    view: &Value,
+    local_flags: &crate::ghostex_cli::args::Flags,
+) -> CliResult<(Value, String)> {
+    let parsed = &launch.parsed;
+    let coordinator = &view["coordinator"];
+    let work_pick = if agents::text(&launch.pick, "agent").is_empty() {
+        super::work_pick::resolve(parsed, view, local_flags)?
+    } else {
+        None
+    };
+    let agent_id = flag_text(&parsed.flags, "agent")
+        .or_else(|| work_pick.as_ref().map(|pick| pick.agent.clone()))
+        .unwrap_or_else(|| agents::text(coordinator, "agentId").to_string());
+    let mut create = json!({"agentId":agent_id});
+    // The pick's model and effort, unless the coordinator named another agent or its own.
+    let picked = work_pick.as_ref().filter(|pick| pick.agent == agent_id);
+    if let Some(model) = flag_text(&parsed.flags, "model")
+        .or_else(|| picked.map(|pick| pick.model.clone()))
+        .filter(|model| !model.is_empty())
+    {
+        create["agentModel"] = json!(model);
+    }
+    if let Some(effort) = flag_text(&parsed.flags, "effort")
+        .or_else(|| {
+            picked
+                .filter(|pick| create["agentModel"] == pick.model)
+                .map(|pick| pick.effort.clone())
+        })
+        .filter(|effort| !effort.is_empty())
+    {
+        create["agentEffort"] = json!(effort);
+    }
+    Ok((
+        create,
+        picked
+            .map(|p| p.note.clone())
+            .unwrap_or_else(|| "Thread pick".into()),
+    ))
 }

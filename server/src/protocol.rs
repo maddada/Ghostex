@@ -682,6 +682,7 @@ pub fn endpoint_for(path: &str) -> Option<EndpointDescriptor> {
         | "/api/setCoordinatorSetup"
         // Settings > Coordinators (coordinators/settings.rs): the shared setup, its lineup, the
         // coordinators' rules state, and Tell it to re-read; ids, picks and a percentage only.
+        | "/api/coordinatorControlPanel"
         | "/api/readCoordinatorSettings"
         | "/api/setCoordinatorSettings"
         // Its Thread models pickers (server/coordinator_work_menu.rs): a kind, the picker's view

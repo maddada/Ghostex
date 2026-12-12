@@ -150,34 +150,22 @@ impl NativeChatView {
         let original_draft = self.draft.clone();
         self.close_maximized(cx);
         self.pending_send = true;
-        let skill_only_start = starting_coordinator && self.draft.trim().is_empty();
+        let opening = self
+            .coordinator_control
+            .as_ref()
+            .and_then(|v| v["firstRequest"].as_str())
+            .unwrap_or("")
+            .trim();
+        let skill_only_start =
+            starting_coordinator && self.draft.trim().is_empty() && opening.is_empty();
         let outgoing_text = if starting_coordinator {
             self.draft_coordinator_mode = false;
             let guide = ghostex_gx_chat_core::composer::skill_invocation::COORDINATOR_GUIDE_LINE;
-            if pending_target.is_none() {
-                let remote = self.config.remote.clone();
-                let project_id = self.config.project_id.clone();
-                let session_id = self.config.session_id.clone();
-                let promote_params = json!({
-                    "projectId": project_id,
-                    "sessionId": session_id,
-                    "goal": "",
-                    "forDraft": true,
-                    "skillOnlyStart": skill_only_start,
-                });
-                cx.background_executor()
-                    .spawn(async move {
-                        let _ =
-                            super::rpc::request(remote, "/api/promoteCoordinator", &promote_params)
-                                .await;
-                    })
-                    .detach();
-            }
-            if skill_only_start {
-                guide.to_string()
-            } else {
-                format!("{guide}\n\n{}", self.draft)
-            }
+            [guide, opening, self.draft.as_str()]
+                .into_iter()
+                .filter(|s| !s.trim().is_empty())
+                .collect::<Vec<_>>()
+                .join("\n\n")
         } else {
             self.draft.clone()
         };
@@ -269,6 +257,7 @@ impl NativeChatView {
                 agent_effort,
                 starting_coordinator,
                 skill_only_start,
+                coordinator_control: self.coordinator_control.clone(),
                 send_request_id,
                 submission,
                 original_draft,
@@ -279,6 +268,43 @@ impl NativeChatView {
                     app.gx_store_commit_pending_draft_send(view, pending_send, cx);
                 });
             });
+            return;
+        }
+        if starting_coordinator {
+            // Install the reviewed controls before the agent can read its first instructions.
+            let remote = self.config.remote.clone();
+            let params = json!({"projectId":self.config.project_id,"sessionId":self.config.session_id,"forDraft":true,"skillOnlyStart":skill_only_start,"control":self.coordinator_control});
+            cx.spawn(async move |chat, cx| {
+                let reply = cx
+                    .background_executor()
+                    .spawn(async move {
+                        super::rpc::request(remote, "/api/promoteCoordinator", &params).await
+                    })
+                    .await;
+                let _ = chat.update(cx, |this, cx| match reply {
+                    Err(e) => {
+                        this.restore_failed_pending_send(
+                            &send_request_id,
+                            &original_draft,
+                            true,
+                            cx,
+                        );
+                        this.error = Some(
+                            e["message"]
+                                .as_str()
+                                .unwrap_or("Could not start the coordinator.")
+                                .to_string(),
+                        );
+                    }
+                    Ok(_) => {
+                        this.coordinator_control = None;
+                        this.invoke(submission.clone(), cx);
+                        this.watch_send(send_request_id, submission, cx);
+                        crate::app::native_sidebar::github_star::note_prompt_sent();
+                    }
+                });
+            })
+            .detach();
             return;
         }
         self.invoke(submission.clone(), cx);

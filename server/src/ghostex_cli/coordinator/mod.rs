@@ -2,6 +2,7 @@ mod acknowledge_threads;
 mod board;
 mod coming_pages;
 mod command;
+mod control;
 mod delivery;
 mod import;
 mod item;

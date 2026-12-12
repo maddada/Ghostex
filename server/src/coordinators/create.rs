@@ -62,6 +62,14 @@ pub fn coordinator_create_request(
             .unwrap_or_default()
             .to_string()
     };
+    if let Some(value) = object.get("control") {
+        let draft = super::control::validate_create(value)?;
+        return Ok(Some(CoordinatorCreateRequest {
+            goal: draft.goal,
+            instructions: draft.instructions,
+            first_request: draft.first_request,
+        }));
+    }
     let goal = field("goal");
     let instructions = field("instructions");
     if goal.chars().count() > COORDINATOR_GOAL_MAX_CHARS {
@@ -105,6 +113,9 @@ pub fn register_created_coordinator(
         &request.instructions,
     )?;
     let key = (text("projectId"), text("sessionId"));
+    if let Some(value) = params.get("coordinator").and_then(|v| v.get("control")) {
+        super::control::save(db, &key, &super::control::validate_create(value)?)?;
+    }
     super::playbook::mark_new_coordinator(db, &key)?;
     super::v2_rollout::stamp_coordinator(db, &key, super::versions::new_coordinator_generation())?;
     Ok(true)

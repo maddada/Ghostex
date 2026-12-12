@@ -567,7 +567,13 @@ pub(crate) fn hook_subagent_refusal(
         return None;
     }
     let repository = DomainRepository::new(db, state.metadata.server_id.as_str());
-    if !super::customize::coordinator_blocks_subagents(&state.paths, &repository, project_id) {
+    if !super::control::config(db, &(project_id.into(), session_id.into()))
+        .ok()
+        .and_then(|c| c.block_subagents)
+        .unwrap_or_else(|| {
+            super::customize::coordinator_blocks_subagents(&state.paths, &repository, project_id)
+        })
+    {
         return None;
     }
     log(

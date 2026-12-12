@@ -130,7 +130,7 @@ fn computers_view(setup: &Setup) -> Vec<Value> {
         .collect()
 }
 
-fn lineup_view(agents: &[Agent]) -> Vec<Value> {
+pub(super) fn lineup_view(agents: &[Agent]) -> Vec<Value> {
     agents
         .iter()
         .map(|agent| {
@@ -496,7 +496,15 @@ pub fn take_first_reply_line(
         return Ok(None);
     }
     let (setup, _) = shared_setup(db, &agents)?;
-    let hello = first_reply_line(&setup);
+    let local = super::control::config(db, key)?;
+    let hello = if local.rules.is_empty()
+        && local.fallback.agent.is_empty()
+        && local.fallback.computer.is_empty()
+    {
+        first_reply_line(&setup)
+    } else {
+        "I’ll use this coordinator’s Control panel for new work and keep follow-ups with their original worker.".to_string()
+    };
     // A coordinator converted from v1 adds one line offering to bring back the old one's parts.
     Ok(Some(
         match super::v2_rollout::bring_back_line(db, repository, key) {

@@ -804,6 +804,13 @@ pub(crate) fn move_draft_session(
     context: &ZmxServerContext,
 ) -> Result<AgentEndpointOutput, AgentEndpointError> {
     let lifecycle = read_lifecycle(params)?;
+    if let Some(control) = params
+        .get("promoteCoordinator")
+        .and_then(|v| v.get("control"))
+        .filter(|v| !v.is_null())
+    {
+        crate::coordinators::control::validate_create(control)?;
+    }
     let target_project_id = read_required_text(params.get("targetProjectId"), "targetProjectId")?;
     let _source_project = require_project(repository, &lifecycle.project_id)?;
     let target_project = require_project(repository, &target_project_id)?;
@@ -1064,8 +1071,10 @@ pub(crate) fn move_draft_session(
         if promote.get("skillOnlyStart").and_then(Value::as_bool) == Some(true) {
             promote_params.insert("skillOnlyStart".to_string(), json!(true));
         }
-        let _ =
-            crate::coordinators::promote_session_to_coordinator(db, &server_id, &promote_params);
+        if let Some(value) = promote.get("control").filter(|v| !v.is_null()) {
+            promote_params.insert("control".into(), value.clone());
+        }
+        crate::coordinators::promote_session_to_coordinator(db, &server_id, &promote_params)?;
     }
 
     let updated = repository

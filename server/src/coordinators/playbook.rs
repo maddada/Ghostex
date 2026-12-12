@@ -152,7 +152,7 @@ impl PlaybookSource {
     }
 }
 
-fn digest(text: &str) -> String {
+pub(super) fn digest(text: &str) -> String {
     let hash = Sha256::digest(text.trim().as_bytes());
     hash.iter()
         .take(8)
@@ -160,7 +160,7 @@ fn digest(text: &str) -> String {
         .collect()
 }
 
-fn read_metadata(db: &Connection, key: &str) -> Result<Value, DomainStateError> {
+pub(super) fn read_metadata(db: &Connection, key: &str) -> Result<Value, DomainStateError> {
     Ok(db
         .query_row("SELECT value FROM metadata WHERE key = ?1", [key], |row| {
             row.get::<_, String>(0)
@@ -172,7 +172,11 @@ fn read_metadata(db: &Connection, key: &str) -> Result<Value, DomainStateError> 
         .unwrap_or_else(|| json!({})))
 }
 
-fn write_metadata(db: &Connection, key: &str, value: &Value) -> Result<(), DomainStateError> {
+pub(super) fn write_metadata(
+    db: &Connection,
+    key: &str,
+    value: &Value,
+) -> Result<(), DomainStateError> {
     db.execute(
         r#"
         INSERT INTO metadata (key, value, updatedAt)
@@ -1576,6 +1580,38 @@ fn guide_for_detailed(
         paths,
         project_id,
         super::v2_rollout::CoordinatorVersion::V2,
+        None,
+    )
+}
+
+pub(super) fn panel_defaults(
+    db: &Connection,
+    repo: &DomainRepository<'_>,
+    paths: &GxserverPaths,
+    k: &SessionKey,
+) -> Result<Value, DomainStateError> {
+    let pid = Some(k.0.as_str()).filter(|s| !s.is_empty());
+    let c = super::customize::resolve_customization(db, repo, paths, pid);
+    let playbooks = Playbooks::read(db)?;
+    let (mut base, source) = resolve_playbook(db, repo, pid)?;
+    if source == PlaybookSource::Shipped
+        && panel_version(db, k) == super::v2_rollout::CoordinatorVersion::V1
+    {
+        base = super::role::coordinator_playbook_v1().into();
+    }
+    let owner = pid.and_then(|id| playbook_owner(repo, id).ok());
+    let project = owner
+        .as_ref()
+        .and_then(|v| playbooks.project_sections(text_of(v, "projectId")));
+    let (effective, _) = apply_section_overrides(&base, &playbooks.section_overrides, project);
+    let (preamble, sections) = parse_playbook_sections(&effective);
+    let sections: Vec<_> = sections
+        .into_iter()
+        .map(|s| json!({"id":s.id,"label":s.heading,"body":s.body}))
+        .collect();
+    let checks = super::project_checks(paths, repo, &k.0);
+    Ok(
+        json!({"mode":c.mode.as_str(),"workerRules":c.worker_rules,"extraRules":c.extra_rules,"customPrompt":if c.custom_coordinator_prompt.is_empty(){super::customize::MINIMAL_CUSTOM_COORDINATOR_STARTER}else{&c.custom_coordinator_prompt},"workItems":c.work_items,"inboxAndPages":c.inbox_and_pages,"autoHeal":c.auto_heal,"replyLengthCheck":checks.reply_length_check,"reminders":checks.reminders,"blockSubagents":c.block_subagents,"sections":sections,"preamble":preamble,"overrides":playbooks.overrides_text(),"firstLine":super::role::coordinator_skill_line("")}),
     )
 }
 
@@ -1585,12 +1621,44 @@ fn guide_for_detailed_version(
     paths: &GxserverPaths,
     project_id: Option<&str>,
     coord_version: super::v2_rollout::CoordinatorVersion,
+    key: Option<&SessionKey>,
+) -> Result<(String, String, PlaybookSource, bool), DomainStateError> {
+    let local = key
+        .map(|k| super::control::config(db, k))
+        .transpose()?
+        .unwrap_or_default();
+    guide_with_controls(db, repository, paths, project_id, coord_version, &local)
+}
+fn panel_version(db: &Connection, k: &SessionKey) -> super::v2_rollout::CoordinatorVersion {
+    if k.1.is_empty() {
+        super::versions::new_coordinator_generation()
+    } else {
+        super::v2_rollout::coordinator_version(db, k)
+    }
+}
+pub(super) fn panel_preview(
+    db: &Connection,
+    repo: &DomainRepository<'_>,
+    paths: &GxserverPaths,
+    k: &SessionKey,
+    c: &super::control::Config,
+) -> Result<String, DomainStateError> {
+    guide_with_controls(db, repo, paths, Some(&k.0), panel_version(db, k), c).map(|result| result.0)
+}
+fn guide_with_controls(
+    db: &Connection,
+    repository: &DomainRepository<'_>,
+    paths: &GxserverPaths,
+    project_id: Option<&str>,
+    coord_version: super::v2_rollout::CoordinatorVersion,
+    local: &super::control::Config,
 ) -> Result<(String, String, PlaybookSource, bool), DomainStateError> {
     // CDXC:Coordinators 2026-12-12 DECISION (Q1108-Q1110):
     // When Custom Coordinator mode is active (globally for All projects or for this project),
     // return the user's custom coordinator prompt + opted-in Ghostex tools instead of the
     // shipped Ghostex playbook. Running coordinators still receive PLAYBOOK_CHANGED_NOTE on edits.
-    let custom = super::customize::resolve_customization(db, repository, paths, project_id);
+    let mut custom = super::customize::resolve_customization(db, repository, paths, project_id);
+    local.customize(&mut custom);
     if custom.mode == super::customize::CoordinatorMode::Custom {
         let guide = super::customize::compose_custom_coordinator_guide(&custom);
         let version = digest(&guide);
@@ -1619,6 +1687,13 @@ fn guide_for_detailed_version(
         .and_then(|id| playbooks.project_sections(id));
     let (effective_playbook, has_section_override) =
         apply_section_overrides(&base_playbook, &playbooks.section_overrides, project_map);
+    let mut replacements = Map::new();
+    for (id, text) in &local.sections {
+        replacements.insert(id.clone(), json!({"text":text,"heading":id}));
+    }
+    let (effective_playbook, local_override) =
+        apply_section_overrides(&effective_playbook, &replacements, None);
+    let has_section_override = has_section_override || local_override;
     let mut overrides = playbooks.overrides_text();
     if !custom.extra_rules.is_empty() && !overrides.contains(&custom.extra_rules) {
         if overrides.is_empty() {
@@ -1667,8 +1742,14 @@ pub fn playbook_status_notice(
 ) -> Result<Option<String>, DomainStateError> {
     let paths = crate::paths::get_gxserver_paths(None);
     let coord_version = super::v2_rollout::coordinator_version(db, key);
-    let (_, version, _, _) =
-        guide_for_detailed_version(db, repository, &paths, Some(&key.0), coord_version)?;
+    let (_, version, _, _) = guide_for_detailed_version(
+        db,
+        repository,
+        &paths,
+        Some(&key.0),
+        coord_version,
+        Some(key),
+    )?;
     let reads = read_metadata(db, GUIDE_READS_METADATA_KEY)?;
     Ok(match recorded(&reads, key) {
         Some(read) if read == version => None,
@@ -1715,8 +1796,14 @@ pub fn record_shipped_guide_read(
 ) -> Result<bool, DomainStateError> {
     let paths = crate::paths::get_gxserver_paths(None);
     let coord_version = super::v2_rollout::coordinator_version(db, key);
-    let (guide, version, source, has_section_override) =
-        guide_for_detailed_version(db, repository, &paths, Some(&key.0), coord_version)?;
+    let (guide, version, source, has_section_override) = guide_for_detailed_version(
+        db,
+        repository,
+        &paths,
+        Some(&key.0),
+        coord_version,
+        Some(key),
+    )?;
     if source != PlaybookSource::Shipped || has_section_override {
         return Ok(false);
     }
@@ -1751,8 +1838,14 @@ pub fn guide_read_state(
 ) -> Result<Value, DomainStateError> {
     let paths = crate::paths::get_gxserver_paths(None);
     let coord_version = super::v2_rollout::coordinator_version(db, key);
-    let (_, version, _, _) =
-        guide_for_detailed_version(db, repository, &paths, Some(&key.0), coord_version)?;
+    let (_, version, _, _) = guide_for_detailed_version(
+        db,
+        repository,
+        &paths,
+        Some(&key.0),
+        coord_version,
+        Some(key),
+    )?;
     let reads = read_metadata(db, GUIDE_READS_METADATA_KEY)?;
     let state = match recorded(&reads, key) {
         Some(read) if read == version => return Ok(json!({ "state": "current" })),
@@ -1812,8 +1905,14 @@ pub fn playbook_update_note(
     }
     let paths = crate::paths::get_gxserver_paths(None);
     let coord_version = super::v2_rollout::coordinator_version(db, key);
-    let (_, version, source, has_section_override) =
-        guide_for_detailed_version(db, repository, &paths, Some(&key.0), coord_version)?;
+    let (_, version, source, has_section_override) = guide_for_detailed_version(
+        db,
+        repository,
+        &paths,
+        Some(&key.0),
+        coord_version,
+        Some(key),
+    )?;
     let reads = read_metadata(db, GUIDE_READS_METADATA_KEY)?;
     let notes = read_metadata(db, GUIDE_NOTES_METADATA_KEY)?;
     if !guide_note_due(recorded(&reads, key), recorded(&notes, key), &version) {
@@ -1891,6 +1990,7 @@ pub fn carry_guide_records(
         return Ok(());
     }
     in_write_transaction(db, |db| {
+        super::control::carry(db, from, to)?;
         for metadata_key in [GUIDE_READS_METADATA_KEY, GUIDE_NOTES_METADATA_KEY] {
             let mut records = read_metadata(db, metadata_key)?;
             let Some(records_map) = records.as_object_mut() else {
@@ -2017,8 +2117,14 @@ pub fn handle_coordinator_playbook_endpoint(
                 Some(key) => super::v2_rollout::coordinator_version(db, key),
                 None => super::v2_rollout::CoordinatorVersion::V2,
             });
-            let (guide, version, source, _) =
-                guide_for_detailed_version(db, repository, &paths, project_id, coord_version)?;
+            let (guide, version, source, _) = guide_for_detailed_version(
+                db,
+                repository,
+                &paths,
+                project_id,
+                coord_version,
+                reader.as_ref(),
+            )?;
             let wants_changes = params.get("changes").and_then(Value::as_bool) == Some(true);
             let mut upgraded_release = None;
             let changes = match &reader {

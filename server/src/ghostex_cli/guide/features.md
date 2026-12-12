@@ -6266,7 +6266,7 @@ version of the Projects features in Cursor and Claude Code.
     `<project>/.ghostex/coordinator/` (`coordinator.md`, `worker.md`,
     `extra.md`) and reloads saved edits live. Existing `coordinatorChecksByProject`
     entries remain supported for older clients.
-- **Settings > Coordinators**: one setup every coordinator shares. **Thread
+- **Settings > Coordinators** sets the shared defaults. **Thread
   models** picks the agent, model and effort a coordinator starts a thread on
   for large and complex, hard and focused, and simple work: each row opens the
   new session's model picker (agent tabs, every model, and every effort level
@@ -6280,11 +6280,22 @@ version of the Projects features in Cursor and Claude Code.
   Accounts). **Playbook** holds the coordinator playbook, **How coordinators
   work** (a short page about working with a coordinator, opened in your
   browser), every effort level in pickers, how the board opens and Quiet View
-  for coordinators. A change reaches every coordinator at once. To
-  have one coordinator work differently ("use Codex for this project"), tell
-  it; it keeps that as a note. From a terminal: `ghostex coordinator setup
-  show` prints the setup and `ghostex coordinator start-thread --work
-  large|focused|simple` uses it.
+  for coordinators. Run `ghostex coordinator setup show` to see the defaults.
+- **Control panel** opens in a coordinator chat or after turning on **Coordinator**
+  before the first message. Write cases in priority order, such as “For design
+  work”, and choose an agent, model, effort and computer. The coordinator
+  selects the first matching case for a new thread. An explicit pick for that
+  thread takes priority. Keep an approved design with its original designer.
+  **Default computer** means the computer running the coordinator. **Main machine**
+  follows the current Ghostex main. Choose a named computer to stay on it.
+  If a pick is unavailable, wait or choose another. A saved profile copies rules
+  and playbook preferences while the goal, instructions, memory and opening
+  message stay private to this coordinator. Ask the coordinator to propose
+  edits, then review them in **Control panel**. Changes apply to future work.
+  Read `ghostex coordinator panel show` before each launch. Preview with
+  `ghostex coordinator panel resolve --revision <revision> --rule <number|default> --work focused`
+  and pass the same options to `ghostex coordinator start-thread`. Submit edits
+  with `ghostex coordinator panel propose --revision <revision> --body-file -`.
 - **Coordinator v2 and versions**: every coordinator runs a version of
   Ghostex's coordinator instructions, such as Coordinator 1.0 or Coordinator
   2.1. **Use Coordinator v2** (Settings > Coordinators > Playbook, on the

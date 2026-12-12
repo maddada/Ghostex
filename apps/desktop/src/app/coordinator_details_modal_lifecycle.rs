@@ -132,3 +132,50 @@ impl GhostexGpuiApp {
         );
     }
 }
+
+impl GhostexGpuiApp {
+    pub(crate) fn open_coordinator_control(
+        &mut self,
+        chat: gpui::WeakEntity<crate::app::native_chat::state::NativeChatView>,
+        remote: Option<GpuiRemoteGxserverRequestTarget>,
+        project: String,
+        sid: String,
+        initial: Option<Value>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let palette = self.gpui_native_dialog_palette();
+        use coordinator_control::PanelAction;
+        let host = self.native_app_modal_host(cx, move |app, action:PanelAction, cx| {
+            let _=chat.update(cx,|view,cx|{
+                match action {
+                    PanelAction::Close=>{},
+                    PanelAction::Launch(v)=>view.coordinator_control=Some(v),
+                    PanelAction::Ask(request)=>view.append_prompt(&format!("Read ghostex coordinator panel show --json and propose this change for my review with ghostex coordinator panel propose. {request}"),cx),
+                }
+                cx.notify()
+            });
+            if app.native_app_modal_kind()==Some(GpuiAppModalKind::CoordinatorDetails){
+                app.remove_native_app_modal_window(cx);
+            }
+        });
+        self.open_native_app_modal(
+            GpuiAppModalKind::CoordinatorDetails,
+            960.,
+            690.,
+            move |window, cx| {
+                cx.new(|cx| {
+                    coordinator_control::ControlPanel::new(
+                        palette,
+                        host,
+                        remote,
+                        json!({"projectId":project,"sessionId":sid}),
+                        initial,
+                        window,
+                        cx,
+                    )
+                })
+            },
+            cx,
+        );
+    }
+}

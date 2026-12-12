@@ -4,6 +4,7 @@ pub(crate) mod add_session_link_modal;
 pub(crate) mod agent_hooks_required_modal;
 pub(crate) mod chief_new_chat_modal;
 pub(crate) mod close_sessions_confirm_modal;
+pub(crate) mod coordinator_control;
 pub(crate) mod coordinator_details_modal;
 pub(crate) mod coordinators_v2_intro_modal;
 pub(crate) mod create_linear_ticket_modal;
