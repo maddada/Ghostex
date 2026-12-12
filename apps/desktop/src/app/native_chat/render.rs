@@ -601,15 +601,7 @@ impl Render for NativeChatView {
             .capture_action(cx.listener(Self::composer_redo))
             .capture_action(cx.listener(Self::note_paste_started))
             .chat_edit_menu_actions(edit_menu)
-            .on_drop(cx.listener(|chat, paths: &gpui::ExternalPaths, _, cx| {
-                let paths = paths
-                    .0
-                    .iter()
-                    .map(|path| path.to_string_lossy().into_owned())
-                    .collect::<Vec<_>>();
-                chat.attach_to_composer(Vec::new(), paths, cx);
-                cx.stop_propagation();
-            }))
+            .on_drop(cx.listener(Self::drop_composer_files))
             // First, so the transcript and everything else draw over it.
             .children(art_reading_panel)
             .when_some(error_card, |this, card| {

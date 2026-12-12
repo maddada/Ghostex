@@ -77,15 +77,7 @@ impl Render for MaximizedComposer {
                 .capture_action(cx.listener(NativeChatView::composer_redo))
                 .capture_action(cx.listener(NativeChatView::note_paste_started))
                 .chat_edit_menu_actions(edit_menu)
-                .on_drop(cx.listener(|chat, paths: &gpui::ExternalPaths, _, cx| {
-                    let paths = paths
-                        .0
-                        .iter()
-                        .map(|path| path.to_string_lossy().into_owned())
-                        .collect::<Vec<_>>();
-                    chat.attach_to_composer(Vec::new(), paths, cx);
-                    cx.stop_propagation();
-                }))
+                .on_drop(cx.listener(NativeChatView::drop_composer_files))
                 .child(
                     div()
                         .w(px(width))
