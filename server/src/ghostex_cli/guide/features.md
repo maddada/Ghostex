@@ -3396,7 +3396,9 @@ blank or click a choice again to clear it. A question you leave blank is sent to
 without asking again, and Skip all sends with every question marked skipped (asking first whenever you have picks or notes, with no keyboard shortcut and without wiping your picks or text on the page). A
 form with more than one question also ends with an optional notes box
 for anything else you want the agent to know, and every Live page with questions ends
-with an "Anything else?" box just above Send, whatever the agent wrote. You
+with an "Anything else?" box just above Send, whatever the agent wrote.
+If you accept the recommendations without editing a Live page’s form, Send answers
+shows a tooltip. Click the same button again to send or press Esc to cancel. You
 can paste a picture (a screenshot or a copied image) into any note or text
 box, in a Ghostex form or page: it shows as an Image #1 pill (as a
 thumbnail you can remove in a page's "Anything else?" box) and goes to the
