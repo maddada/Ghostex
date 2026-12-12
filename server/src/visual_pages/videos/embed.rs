@@ -381,7 +381,9 @@ impl Step<'_> {
     }
 
     fn download(&mut self, url: &str) -> WebInput {
-        let path = self.temp.join(format!("web-{}", self.downloads));
+        let path = self
+            .temp
+            .join(format!("web-{}.{}", self.downloads, download_extension(url)));
         self.downloads += 1;
         match download(url, &path) {
             Fetched::Saved => WebInput::Saved(path.to_string_lossy().into_owned()),
@@ -737,6 +739,20 @@ fn file_name(path: &Path) -> String {
     path.file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| "video".to_string())
+}
+
+/// The extension a downloaded file keeps: the address's own when it has a short one, else `mp4`.
+/// CDXC:SessionChat 2026-12-12 WHY: the Mac's converter (AVFoundation) tells containers apart by the file's extension and refuses a download saved without one, which turned every linked web video on a Mac without ffmpeg into a "could not be converted" tile.
+fn download_extension(url: &str) -> String {
+    let path = url.split(['?', '#']).next().unwrap_or_default();
+    let last = path.rsplit('/').next().unwrap_or_default();
+    last.rsplit_once('.')
+        .map(|(_, extension)| extension.to_ascii_lowercase())
+        .filter(|extension| {
+            (1..=5).contains(&extension.len())
+                && extension.chars().all(|character| character.is_ascii_alphanumeric())
+        })
+        .unwrap_or_else(|| "mp4".to_string())
 }
 
 fn url_file_name(url: &str) -> String {

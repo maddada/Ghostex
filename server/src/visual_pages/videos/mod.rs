@@ -6,7 +6,7 @@ mod embed;
 mod fetch;
 mod ffmpeg;
 mod files;
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(target_os = "macos")]
 mod native;
 mod scan;
 mod tile;

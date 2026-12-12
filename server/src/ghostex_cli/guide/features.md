@@ -3315,8 +3315,8 @@ text in the page, as in the Browser: Enter and Shift+Enter go to the next and pr
 match, and Escape closes the find bar. Your answers reach the agent the same way
 from all three, and the picture viewer and the remembered scroll position below work in all three.
 Videos on a Live page play right in it. When the agent publishes the page,
-Ghostex converts an MP4 of up to 2 minutes to WebM (with the computer's ffmpeg)
-and embeds it, a linked web MP4 too when it is 50 MB or less and fits in the
+Ghostex converts an MP4 of up to 2 minutes to WebM (with the computer's ffmpeg, or
+on a Mac without it, with Ghostex's own converter) and embeds it, a linked web MP4 too when it is 50 MB or less and fits in the
 page; a longer, larger or signed-in video shows as a picture of it with a
 **Play · 3:12 ↗** button that opens it in your video player (or, for a video
 behind a sign-in, in your web browser).
