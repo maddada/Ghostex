@@ -104,6 +104,14 @@ pub const SYNC_CATEGORIES: &[SyncCategory] = &[
         default_on: false,
         available: true,
     },
+    // CDXC:SettingsSync 2026-12-12 DECISION: User (Q1435 "New Boosts switch, on"): the user's own Boosts and edited prompts sync under a Boosts switch that is on by default, so Boosts made on one computer show in `*` on the others; the one exception to "only Spaces is on by default" (2026-12-05 above). Why they sync: CDXC:Boosts 2026-12-12 in server/src/boosts.rs.
+    SyncCategory {
+        prefix: "boosts",
+        setting_key: "syncBoosts",
+        label: "Boosts",
+        default_on: true,
+        available: true,
+    },
     SyncCategory {
         prefix: "sounds",
         setting_key: "syncSoundsAndNotifications",

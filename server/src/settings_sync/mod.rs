@@ -3,6 +3,7 @@
 //! starts, the bridges to the Spaces documents, the Session Tags and to Accounts, Agents and Skills, and Settings >
 //! Sync's calls.
 
+mod boosts_bridge;
 mod categories;
 mod engine;
 mod exchange;

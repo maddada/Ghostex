@@ -623,6 +623,7 @@ pub const DEFAULT_GHOSTEX_SETTINGS: &[(&str, J)] = &[
     ("syncAgents", J::Bool(false)),
     ("syncSkills", J::Bool(false)),
     ("syncAccounts", J::Bool(false)),
+    ("syncBoosts", J::Bool(true)),
     ("syncSoundsAndNotifications", J::Bool(false)),
     ("syncKeybindings", J::Bool(false)),
     ("syncCoordinator", J::Bool(false)),

@@ -345,6 +345,19 @@ pub fn describe_list_key(conflict: &SyncConflict) -> Option<String> {
         .or_else(|| key.strip_prefix(BUNDLED_SKILL_KEY_PREFIX))
     {
         format!("The skill {skill}")
+    } else if key.starts_with("boosts/custom/") {
+        let label = kept
+            .value
+            .as_ref()
+            .or(lost.value.as_ref())
+            .and_then(|value| value.get("label")?.as_str().map(str::to_string))
+            .filter(|label| !label.is_empty())
+            .unwrap_or_else(|| "Boost".to_string());
+        format!("Your Boost {label}")
+    } else if key == "boosts/customOrder" {
+        "The order of your Boosts".to_string()
+    } else if let Some(id) = key.strip_prefix("boosts/prompt/") {
+        format!("The prompt of the Boost {id}")
     } else {
         return None;
     };

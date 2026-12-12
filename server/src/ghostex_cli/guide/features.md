@@ -3261,8 +3261,9 @@ Right-click the pill for Expand (the same as a double-click), Edit Boost (opens 
 Settings > Boosts to change it for every message) and Remove. Settings > Boosts turns Boosts on or off,
 edits or resets the instruction of every Boost, and adds, edits, reorders and deletes
 your own Boosts; select words in one of your own messages or in the chat box and choose Save as Boost (on
-the small bar by the selection, or in the right-click menu) to start one from them (the agent's replies don't offer it). All of it is kept on this computer for every chat and device that
-uses it. `ghostex visual boosts` lists them, and `ghostex visual boosts reset <id>`
+the small bar by the selection, or in the right-click menu) to start one from them (the agent's replies don't offer it). All of it is kept for every chat and device that
+uses this computer, and Settings > Sync > Boosts (on by default) carries your own Boosts and
+edited prompts to your other computers, so * offers them in every chat. `ghostex visual boosts` lists them, and `ghostex visual boosts reset <id>`
 resets one (`on` or `off` shows or hides Boosts).
 
 Triage asks which sources to use the first time you run it without naming any. It remembers
@@ -8556,7 +8557,11 @@ agents, a connection from either side is enough.
   Sessions or Sort & Filter reaches your computers within seconds.
   The first sync between two computers makes Spaces with the same name one
   Space, and a deleted Space or a group you Ungroup goes on every computer.
-  Turn Sidebar organization off and each computer keeps what it has. Appearance
+  Turn Sidebar organization off and each computer keeps what it has. Boosts,
+  also on by default, keeps your own Boosts, their order and the Boost prompts
+  you edited the same everywhere, so typing * in any chat offers them, whichever
+  computer its agent runs on; turning Boosts on or off stays on each computer.
+  Appearance
   (theme, colours, fonts, the chat's look and the glass; the glass picture or
   video, the interface scale and zoom stay on each computer), Agent defaults
   (the default agent, how new sessions open, the title agent, Agent approvals, each
@@ -8605,7 +8610,7 @@ agents, a connection from either side is enough.
   Ghostex follows the primary through the switches it has on. With No primary,
   sync works as described above.
   Settings:
-  `syncSpaces` (Sidebar organization, on by default), `syncAppearance`, `syncAgentDefaults`,
+  `syncSpaces` (Sidebar organization, on by default), `syncBoosts` (on by default), `syncAppearance`, `syncAgentDefaults`,
   `syncSoundsAndNotifications`, `syncKeybindings`, `syncCoordinator`,
   `syncAgents`, `syncSkills`, `syncAccounts`.
 - **Export and import settings**: to bring your settings to a computer that

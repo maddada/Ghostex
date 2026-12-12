@@ -16177,6 +16177,18 @@
       "agentWritable": true
     },
     {
+      "key": "syncBoosts",
+      "title": "Boosts",
+      "subtitle": "Keep your own Boosts, their order and the Boost prompts you edited the same on your computers, so typing * in any chat offers them. Turning Boosts on or off stays on each computer. On by default.",
+      "tab": "sync",
+      "tabTitle": "Sync",
+      "section": "whatSyncs",
+      "sectionTitle": "What syncs",
+      "type": "boolean",
+      "default": true,
+      "agentWritable": true
+    },
+    {
       "key": "syncSoundsAndNotifications",
       "title": "Sounds and notifications",
       "subtitle": "Keep completion and copy sounds, attention notifications and the finished-work border the same on your computers. Off by default.",

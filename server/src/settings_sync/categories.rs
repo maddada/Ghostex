@@ -17,18 +17,20 @@ use serde_json::{Map, Value};
 
 use crate::domain::DomainStateError;
 
+use super::boosts_bridge::BOOSTS_CATEGORY;
 use super::engine::Engine;
 use super::lists_bridge::LIST_CATEGORIES;
 use super::sidebar_tags::is_session_tag_key;
 use super::spaces_bridge::{project_repo_keys, KeyBy};
 
 /// Every category but Spaces, in Settings > Sync order.
-const VALUE_CATEGORIES: [&str; 8] = [
+const VALUE_CATEGORIES: [&str; 9] = [
     "appearance",
     "agents",
     "agentRoster",
     "skills",
     "accounts",
+    BOOSTS_CATEGORY,
     "sounds",
     "keybindings",
     "coordinator",
@@ -81,7 +83,9 @@ type PlaybookKeys = (&'static str, Vec<(String, String)>);
 /// Keys that carry what agents are told or run: coordinator playbooks, the user's own skills and
 /// the agents' commands.
 fn carries_agent_instructions(key: &str) -> bool {
-    key.starts_with("coordinator/playbook/")
+    key.starts_with(crate::boosts::SYNC_CUSTOM_PREFIX)
+        || key.starts_with(crate::boosts::SYNC_PROMPT_PREFIX)
+        || key.starts_with("coordinator/playbook/")
         || key == SETUP_DEFAULTS
         || key.starts_with(ghostex_gx_core::settings_sync::OWN_SKILL_KEY_PREFIX)
         || key.starts_with(ghostex_gx_core::settings_sync::AGENT_KEY_PREFIX)
@@ -93,7 +97,9 @@ fn log_incoming_instructions(wanted: &[(String, Option<Value>, String)]) {
         if !carries_agent_instructions(key) {
             continue;
         }
-        let what = if key.starts_with("coordinator/playbook/") {
+        let what = if key.starts_with("boosts/") {
+            "A Boost"
+        } else if key.starts_with("coordinator/playbook/") {
             "A coordinator playbook"
         } else if key == SETUP_DEFAULTS {
             "The coordinator setup"
@@ -176,6 +182,7 @@ impl Engine<'_> {
             }
             prefix if LIST_CATEGORIES.contains(&prefix) => values.extend(self.list_values(prefix)?),
             SIDEBAR_ORGANIZATION => values.extend(self.session_tag_values()?),
+            BOOSTS_CATEGORY => values.extend(self.boost_values()?),
             _ => {}
         }
         Ok((values, defaults.into_iter().collect()))
@@ -475,6 +482,9 @@ impl Engine<'_> {
             }
             if prefix == SIDEBAR_ORGANIZATION {
                 self.write_session_tags(&wanted)?;
+            }
+            if prefix == BOOSTS_CATEGORY {
+                self.write_boosts(&wanted)?;
             }
             let mut playbook_all: Option<Option<&Value>> = None;
             let mut playbook_projects: Vec<(String, Option<&Value>)> = Vec::new();

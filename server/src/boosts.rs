@@ -50,8 +50,12 @@ struct Saved {
     hint_seen: bool,
     triage_sources: Vec<String>,
     triage_last_read: BTreeMap<String, BTreeMap<String, u64>>,
-    /// The number the next user's Boost's id ends with, so a deleted id is never reused.
+    /// The number the next user's Boost's id ended with before ids were random; kept in the file
+    /// for an older gxserver that reads it.
     next: u64,
+    /// A user's Boost's numbered id (`custom-4`) → the id it got when Boosts started syncing, so a
+    /// pill saved under the old id still sends its prompt.
+    aliases: BTreeMap<String, String>,
 }
 
 fn file(paths: &GxserverPaths) -> PathBuf {
@@ -91,6 +95,10 @@ fn read(paths: &GxserverPaths) -> Saved {
             .get("triageLastRead")
             .and_then(|last_read| serde_json::from_value(last_read.clone()).ok())
             .unwrap_or_default(),
+        aliases: value
+            .get("aliases")
+            .and_then(|aliases| serde_json::from_value(aliases.clone()).ok())
+            .unwrap_or_default(),
     }
 }
 
@@ -103,6 +111,7 @@ fn write(paths: &GxserverPaths, saved: &Saved) -> std::io::Result<()> {
         "next": saved.next,
         "triageSources": saved.triage_sources,
         "triageLastRead": saved.triage_last_read,
+        "aliases": saved.aliases,
     }))
     .unwrap_or_default();
     let path = file(paths);
@@ -142,11 +151,25 @@ fn prompt_of(saved: &Saved, id: &str) -> Option<String> {
     if let Some(boost) = core::boost(id) {
         return Some(edited(saved, boost).unwrap_or_else(|| boost.prompt.to_string()));
     }
+    let id = saved.aliases.get(id).map_or(id, String::as_str);
     saved
         .custom
         .iter()
         .find(|custom| custom.id == id)
         .map(|custom| custom.prompt.clone())
+}
+
+/// A new id for one of the user's Boosts: `custom-` and a random token, so Boosts made on two
+/// computers never share an id once Settings Sync carries them between the two.
+fn new_custom_id() -> String {
+    let token = uuid::Uuid::new_v4().simple().to_string();
+    format!("custom-{}", &token[..12])
+}
+
+/// An id numbered per computer (`custom-4`), as gxserver made them before ids were random.
+fn numbered_custom_id(id: &str) -> bool {
+    id.strip_prefix("custom-")
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
 /// The text the agent gets for `text`: the message, then its Boosts' prompts. A message with no
@@ -420,7 +443,7 @@ pub(crate) fn handle(
         }
         "addCustom" => {
             let boost = CustomBoost {
-                id: format!("custom-{}", saved.next.max(1)),
+                id: new_custom_id(),
                 label: checked_label(text(params, "label").unwrap_or_default())?,
                 icon: checked_icon(text(params, "icon")),
                 prompt: checked_prompt(
@@ -471,4 +494,149 @@ pub(crate) fn handle(
         answer["added"] = json!(id);
     }
     Ok(answer)
+}
+
+// --- Settings Sync ------------------------------------------------------------------------------
+
+/// A user's Boost synced under `boosts/custom/<id>` (`{label, icon, prompt}`).
+pub(crate) const SYNC_CUSTOM_PREFIX: &str = "boosts/custom/";
+/// The order of the user's Boosts (their ids).
+pub(crate) const SYNC_ORDER_KEY: &str = "boosts/customOrder";
+/// An edited prompt of one of Ghostex's Boosts, synced under `boosts/prompt/<id>`.
+pub(crate) const SYNC_PROMPT_PREFIX: &str = "boosts/prompt/";
+
+/// What Settings Sync carries of the Boosts, by synced key: each of the user's own Boosts, their
+/// order and each edited prompt. The on/off switch and Triage's picks stay this computer's.
+///
+/// CDXC:Boosts 2026-12-12 WHY:
+/// Boosts were kept per computer, and a chat's `*` list reads the Boosts of the computer its agent runs on, so Boosts made on one computer were missing in every chat on another (user: "when i try to use these boosts that i made with * it doesn't work"). They follow the user through Settings Sync's Boosts switch. Ids were numbered per computer (`custom-4`), so two computers' Boosts would have shared keys and one replaced the other: new ids are random, and a numbered id is renamed once before its first sync ([`give_custom_ids_unique`]), the old id kept as an alias so a pill already in a draft still sends its prompt.
+/// SEE-ALSO: server/src/settings_sync/boosts_bridge.rs, packages/gx-core/src/settings_sync/mod.rs (the Boosts switch).
+pub(crate) fn synced_values(paths: &GxserverPaths) -> BTreeMap<String, Value> {
+    let saved = {
+        let _lock = SAVED_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+        read(paths)
+    };
+    let mut values = BTreeMap::new();
+    for boost in &saved.custom {
+        values.insert(
+            format!("{SYNC_CUSTOM_PREFIX}{}", boost.id),
+            json!({ "label": boost.label, "icon": boost.icon, "prompt": boost.prompt }),
+        );
+    }
+    if !saved.custom.is_empty() {
+        let order: Vec<&str> = saved.custom.iter().map(|boost| boost.id.as_str()).collect();
+        values.insert(SYNC_ORDER_KEY.to_string(), json!(order));
+    }
+    for (id, prompt) in &saved.prompts {
+        if prompt
+            .as_str()
+            .is_some_and(|prompt| !prompt.trim().is_empty())
+        {
+            values.insert(format!("{SYNC_PROMPT_PREFIX}{id}"), prompt.clone());
+        }
+    }
+    values
+}
+
+/// Before the Boosts first sync from this computer: each of the user's Boosts with a numbered id
+/// gets a random one, the old id kept as its alias (CDXC:Boosts 2026-12-12 in
+/// [`synced_values`]).
+pub(crate) fn give_custom_ids_unique(paths: &GxserverPaths) -> std::io::Result<()> {
+    let _lock = SAVED_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let mut saved = read(paths);
+    let mut changed = false;
+    for index in 0..saved.custom.len() {
+        if numbered_custom_id(&saved.custom[index].id) {
+            let id = new_custom_id();
+            let old = std::mem::replace(&mut saved.custom[index].id, id.clone());
+            saved.aliases.insert(old, id);
+            changed = true;
+        }
+    }
+    if changed {
+        write(paths, &saved)?;
+    }
+    Ok(())
+}
+
+/// One synced user's Boost as this computer keeps it, `None` when it is not a valid one.
+fn synced_custom(id: &str, value: &Value) -> Option<CustomBoost> {
+    if !id.starts_with("custom-")
+        || !id
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+    {
+        return None;
+    }
+    let field = |key: &str| value.get(key).and_then(Value::as_str).map(str::trim);
+    Some(CustomBoost {
+        id: id.to_string(),
+        label: checked_label(field("label")?).ok()?,
+        icon: checked_icon(field("icon")),
+        prompt: checked_prompt(field("prompt")?, PROMPT_MAX_CHARS).ok()?,
+    })
+}
+
+/// Makes this computer's Boosts say what Settings Sync's `wanted` entries say (key, value or
+/// `None` for a deletion, and the computer that wrote it). Keys it doesn't know are left alone.
+pub(crate) fn write_synced(
+    paths: &GxserverPaths,
+    wanted: &[(String, Option<Value>, String)],
+) -> std::io::Result<()> {
+    let _lock = SAVED_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let mut saved = read(paths);
+    let mut order: Option<Vec<String>> = None;
+    for (key, value, _) in wanted {
+        if key == SYNC_ORDER_KEY {
+            if let Some(ids) = value.as_ref().and_then(Value::as_array) {
+                order = Some(
+                    ids.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect(),
+                );
+            }
+        } else if let Some(id) = key.strip_prefix(SYNC_CUSTOM_PREFIX) {
+            let at = saved.custom.iter().position(|boost| boost.id == id);
+            match (
+                value.as_ref().and_then(|value| synced_custom(id, value)),
+                at,
+            ) {
+                (Some(boost), Some(at)) => saved.custom[at] = boost,
+                (Some(boost), None) => saved.custom.push(boost),
+                (None, Some(at)) if value.is_none() => {
+                    saved.custom.remove(at);
+                }
+                _ => {}
+            }
+        } else if let Some(id) = key.strip_prefix(SYNC_PROMPT_PREFIX) {
+            let known = core::boost(id).is_some() || id == LEGACY_TRIAGE;
+            match value.as_ref().and_then(Value::as_str).map(str::trim) {
+                Some(prompt)
+                    if known
+                        && !prompt.is_empty()
+                        && prompt.chars().count() <= 2 * PROMPT_MAX_CHARS + 2 =>
+                {
+                    saved.prompts.insert(id.to_string(), json!(prompt));
+                }
+                None if value.is_none() => {
+                    saved.prompts.remove(id);
+                }
+                _ => {}
+            }
+        }
+    }
+    // The synced order, then any Boost it doesn't name yet (one made here a moment ago).
+    if let Some(order) = order {
+        let mut ordered: Vec<CustomBoost> = order
+            .iter()
+            .filter_map(|id| {
+                let at = saved.custom.iter().position(|boost| &boost.id == id)?;
+                Some(saved.custom.remove(at))
+            })
+            .collect();
+        ordered.append(&mut saved.custom);
+        saved.custom = ordered;
+    }
+    write(paths, &saved)
 }

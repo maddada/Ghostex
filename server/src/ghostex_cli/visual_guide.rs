@@ -168,7 +168,8 @@ the chat box, or by typing * (Live page, Chart it, Computer use, Plan with
 workers and the rest, plus their own). Ghostex adds each Boost's prompt under
 that message, in a <ghostex-system> block, for that one message. Prompts,
 the user's own Boosts and the on/off switch are kept for every chat on this
-computer; Settings > Boosts edits them all.
+computer; Settings > Boosts edits them all, and Settings > Sync > Boosts (on by
+default) carries the user's own Boosts and edited prompts to their other computers.
 
   ghostex visual boosts              Every Boost, and whether its prompt was edited
   ghostex visual boosts show <id>    One Boost's prompt
