@@ -2,6 +2,42 @@
 
 ## Unreleased
 
+## 13.3.0 - 2026-12-12
+
+**Ghostex 13.3.0 is out.** Manage accounts across computers, check why a computer is unreachable and change how a coordinator works from its chat.
+
+### 🔑 Accounts and connections
+
+- **Accounts has its own page in Settings.** Add a login, check usage and queue an account switch for when a busy chat is free. Cancel a queued switch from the chat. On your computer, Edit name & badge opens both fields directly below the account name.
+- **Finish sign-in from the device you’re using** when the agent runs on another computer. On your phone, open the sign-in page from the code card or choose Sign in another way.
+- **Device checks shows when Ghostex last reached each computer** and what to try next. Open it from the sidebar.
+- **Connectors groups apps by workspace or agent account.** Check which apps an account can reach and open Add app for setup instructions.
+- **Codex Web opens in the sidebar with an account switcher.** Turn it on in Settings > Extensions > Built-in, thanks to @konton-developers. ([#1568](https://github.com/maddada/Ghostex/pull/1568))
+
+### 🧭 Coordinators and Inbox
+
+- **Control panel sits beside Boost in coordinator chats.** Choose how a coordinator starts threads and review changes to its instructions while it works.
+- **Inbox keeps a task’s result together with its Live page.** Finished cards say whether a button opens a preview, report, approved design or original request.
+- **Mark all as read works by section, with Undo.** On your phone, touch and hold a Work or Inbox title for more actions. Expand the card for requests and child tasks.
+- **See what each answer means** by opening the info button beside it. A read-only page explains why you can’t submit answers.
+
+### 💬 Chats and Live pages
+
+- **Pause a queued message** to hold it while other messages go through. Resume it when you’re ready.
+- **Your saved Boosts follow you across computers.** Type `*` in the message box to use one.
+- **Claude Code question cards accept answers from chat again**, thanks to @roypadina. ([#1579](https://github.com/maddada/Ghostex/pull/1579))
+- **Answered Live pages collapse into compact previews.** Use Find to search a page, or open its link in your default browser. On a phone, touch and hold the link.
+- **Play videos inside Live pages** or choose Open in video player when a clip needs another player.
+- **Web terminals open as terminals, including from a link.** Opening one leaves your next agent’s chat view alone.
+
+### 🖥️ Setup and everyday use
+
+- **Setup resumes after a restart.** Your Quick tasks preferences stay intact. When Ghostex can’t check sign-in, setup explains when the agent may ask you to sign in. On Mac, a floating window guides you through permissions. Spaces starts off on fresh installs. Existing profiles keep their choices.
+- **Use Grok Build for new chats in place of Cursor CLI.** An open Cursor session keeps running until you close it. Its history stays searchable and exportable.
+- **Settings labels have more room.** Choose Customize from the Work header menu to change its buttons. Shortcuts stay visible in tooltips without repeating button text.
+- **Look for Update Ghostex in the header.** Agent updates that need a password open in a terminal on the computer running that agent.
+- **Find shows saved results while it refreshes.** Large chats and file changes scroll more smoothly. On phones, you can move between chats more quickly, and the message box opens more reliably.
+
 ## 13.2.0 - 2026-12-11
 
 **Ghostex 13.2.0 is out.** Side chats with `/side` and for Grok Build and Antigravity, an optional name line on each chat message, file links in chat that open, Antigravity plugin skills in the skill menus, connectors through your main computer, and a faster app all round.
