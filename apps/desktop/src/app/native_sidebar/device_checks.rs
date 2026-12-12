@@ -137,7 +137,7 @@ impl GhostexGpuiApp {
     }
 
     fn sync_device_checks_visibility(&mut self, cx: &mut Context<Self>) {
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(ghostex_web)]
         {
             self.web_report_shown_sessions(cx);
             // A draft can switch to a terminal while covered. Defer the
@@ -148,7 +148,7 @@ impl GhostexGpuiApp {
                 self.ensure_terminal(&session, cx);
             }
         }
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(ghostex_web))]
         {
             self.update_active_mode_cef_child_visibility(cx);
             self.sync_agents_gpui_engine_terminal_zmx_visibility(cx);
