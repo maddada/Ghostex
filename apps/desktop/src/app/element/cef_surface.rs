@@ -91,6 +91,10 @@ pub(crate) struct CefSurface {
     _frame_wake: Option<gpui::Task<()>>,
     /// Wakes `_frame_wake` when a hidden windowless surface becomes visible again.
     frame_wake_tx: Option<futures::channel::mpsc::UnboundedSender<()>>,
+    #[cfg(target_os = "macos")]
+    page_corner_clip: super::work_area_frame::NativeWorkAreaClipCache,
+    #[cfg(target_os = "macos")]
+    dev_tools_corner_clip: super::work_area_frame::NativeWorkAreaClipCache,
 }
 
 impl CefSurface {
@@ -354,6 +358,10 @@ impl CefSurface {
             page_pointer_down: std::cell::RefCell::new(None),
             _frame_wake: frame_wake,
             frame_wake_tx,
+            #[cfg(target_os = "macos")]
+            page_corner_clip: Default::default(),
+            #[cfg(target_os = "macos")]
+            dev_tools_corner_clip: Default::default(),
         }
     }
 
@@ -622,8 +630,19 @@ impl CefSurface {
                 .child(
                     canvas(
                         move |bounds, window, cx| {
-                            if view.read(cx).visible {
-                                place_dev_tools_view(&browser, &surface_id, bounds, window);
+                            let surface = view.read(cx);
+                            if surface.visible {
+                                place_dev_tools_view(
+                                    &browser,
+                                    &surface_id,
+                                    bounds,
+                                    #[cfg(target_os = "macos")]
+                                    &surface.dev_tools_corner_clip,
+                                    window,
+                                );
+                            } else {
+                                #[cfg(target_os = "macos")]
+                                surface.dev_tools_corner_clip.clear();
                             }
                             window.occlude_native_region(bounds);
                             bounds
@@ -1095,7 +1114,7 @@ impl Render for CefSurface {
 /// resizes it live, the way a divider drag does. While the view panel itself slides, a page whose
 /// frame would change, or which would poke outside the clip GPUI draws it in, keeps its last frame
 /// and goes transparent until the slide settles, because GPUI cannot clip an AppKit child view.
-fn place_browser_view(browser: &CefBrowser, bounds: Bounds<Pixels>, window: &Window) {
+fn place_browser_view(browser: &CefBrowser, bounds: Bounds<Pixels>, window: &Window) -> bool {
     let scale_factor = window.scale_factor();
     let hold = crate::app::panel_motion::view_panel_sliding() && {
         let mask = window.content_mask().bounds;
@@ -1113,6 +1132,7 @@ fn place_browser_view(browser: &CefBrowser, bounds: Bounds<Pixels>, window: &Win
     if !hold {
         browser.set_bounds(bounds, scale_factor);
     }
+    hold
 }
 
 /// Gives DevTools beside the page its frame, held through a panel slide as the page is
@@ -1121,6 +1141,7 @@ fn place_dev_tools_view(
     browser: &CefBrowser,
     surface_id: &str,
     bounds: Bounds<Pixels>,
+    #[cfg(target_os = "macos")] corner_clip: &super::work_area_frame::NativeWorkAreaClipCache,
     window: &Window,
 ) {
     let scale_factor = window.scale_factor();
@@ -1145,7 +1166,13 @@ fn place_dev_tools_view(
     }
     #[cfg(target_os = "macos")]
     if let Some(native_view) = browser.dev_tools_native_view() {
-        super::work_area_frame::refresh_native_work_area_frame_clip(native_view, window);
+        super::work_area_frame::refresh_native_work_area_frame_clip(
+            native_view,
+            bounds,
+            hold,
+            corner_clip,
+            window,
+        );
     }
     #[cfg(any(target_os = "windows", target_os = "linux"))]
     {
@@ -1334,18 +1361,20 @@ impl Element for CefElement {
         let parent = self.parent.read(cx);
         if !parent.visible {
             self.browser.set_visible(false);
+            #[cfg(target_os = "macos")]
+            parent.page_corner_clip.clear();
             return None;
         }
 
         // A held page shows only once a paint has placed it (`CefSurface::show_when_placed`).
-        match parent.pending_show.get() {
+        let held = match parent.pending_show.get() {
             None => {
                 self.browser.set_visible(true);
-                place_browser_view(&self.browser, bounds, window);
+                place_browser_view(&self.browser, bounds, window)
             }
             Some(moved_before) => {
                 let moves = self.browser.bounds_differ(bounds, window.scale_factor());
-                place_browser_view(&self.browser, bounds, window);
+                let held = place_browser_view(&self.browser, bounds, window);
                 if moves && !moved_before {
                     parent.pending_show.set(Some(true));
                     window.request_animation_frame();
@@ -1353,8 +1382,9 @@ impl Element for CefElement {
                     parent.pending_show.set(None);
                     self.browser.set_visible(true);
                 }
+                held
             }
-        }
+        };
         // CDXC:Tooltips 2026-09-24 SEE-ALSO: the tooltip positioners in gpui (`window.rs`) and gpui-component (`tooltip.rs`) lay tooltips out around the regions recorded here, because the page's native view draws over anything GPUI paints inside its frame.
         window.occlude_native_region(bounds);
         #[cfg(target_os = "macos")]
@@ -1366,7 +1396,13 @@ impl Element for CefElement {
             // when the browser's own cached frame is unchanged.
             // The page clips to the work area card's corners (element/work_area_frame.rs), from
             // bounds the card recorded earlier this frame.
-            super::work_area_frame::refresh_native_work_area_frame_clip(native_view, window);
+            super::work_area_frame::refresh_native_work_area_frame_clip(
+                native_view,
+                bounds,
+                held,
+                &parent.page_corner_clip,
+                window,
+            );
         }
         // Windows and Linux: the page's native window takes the work area card's inner corners
         // where it meets them (element/work_area_frame.rs); square everywhere else.

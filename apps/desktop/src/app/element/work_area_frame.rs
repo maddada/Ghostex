@@ -622,12 +622,39 @@ pub(crate) fn work_area_frame_sidebar_edge_marker() -> impl IntoElement {
     .size_full()
 }
 
+#[cfg(target_os = "macos")]
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct NativeWorkAreaClipKey {
+    native_view: usize,
+    window_id: u64,
+    viewport: (u32, u32),
+    fullscreen: bool,
+    view_bounds: BoundsBits,
+    inner: Option<BoundsBits>,
+}
+
+/// Per-surface cache for `refresh_native_work_area_frame_clip` so steady-state repaints
+/// skip redundant Objective-C / CoreGraphics path checks when neither the card nor the view moved.
+#[cfg(target_os = "macos")]
+#[derive(Default)]
+pub(crate) struct NativeWorkAreaClipCache(std::cell::Cell<Option<NativeWorkAreaClipKey>>);
+
+#[cfg(target_os = "macos")]
+impl NativeWorkAreaClipCache {
+    pub(crate) fn clear(&self) {
+        self.0.set(None);
+    }
+}
+
 /// Clips a web page's native view to the card's inner corners in `window`; nothing before the
 /// window has drawn its card.
 /// SEE-ALSO: native/macos/GpuiWindowCorners.h (`GhostexGpuiClipNativeViewToWorkAreaCard`).
 #[cfg(target_os = "macos")]
 pub(crate) fn refresh_native_work_area_frame_clip(
     native_view: *mut std::ffi::c_void,
+    view_bounds: Bounds<Pixels>,
+    held: bool,
+    cache: &NativeWorkAreaClipCache,
     window: &Window,
 ) {
     unsafe extern "C" {
@@ -638,16 +665,37 @@ pub(crate) fn refresh_native_work_area_frame_clip(
             width: f64,
             height: f64,
             radius: f64,
-        );
+        ) -> bool;
         fn GhostexGpuiCEFClearNativeViewWorkAreaCardCorners(native_view: *mut std::ffi::c_void);
+    }
+    let inner = work_area_frame_inner_bounds(window);
+    let viewport = window.viewport_size();
+    let key = NativeWorkAreaClipKey {
+        native_view: native_view as usize,
+        window_id: window_key(window),
+        viewport: (
+            viewport.width.as_f32().to_bits(),
+            viewport.height.as_f32().to_bits(),
+        ),
+        fullscreen: window.is_fullscreen(),
+        view_bounds: BoundsBits::from_bounds(view_bounds),
+        inner: inner.map(BoundsBits::from_bounds),
+    };
+    if held {
+        cache.clear();
+    } else if cache.0.get() == Some(key) {
+        return;
     }
     // A window with no card (a popped-out side panel) clears the clip: one
     // made in the window the page was last drawn in would cut it to that window's card.
-    let Some(inner) = work_area_frame_inner_bounds(window) else {
+    let Some(inner) = inner else {
         unsafe { GhostexGpuiCEFClearNativeViewWorkAreaCardCorners(native_view) };
+        if !held {
+            cache.0.set(Some(key));
+        }
         return;
     };
-    unsafe {
+    let attached = unsafe {
         GhostexGpuiCEFRefreshNativeViewWorkAreaCardCorners(
             native_view,
             f64::from(inner.left().as_f32()),
@@ -656,6 +704,11 @@ pub(crate) fn refresh_native_work_area_frame_clip(
             f64::from(inner.size.height.as_f32()),
             f64::from(WORK_AREA_FRAME_INNER_RADIUS),
         )
+    };
+    if !held && attached {
+        cache.0.set(Some(key));
+    } else {
+        cache.clear();
     }
 }
 
