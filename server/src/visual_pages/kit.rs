@@ -792,18 +792,25 @@ function tipTarget(e){var path=e.composedPath?e.composedPath():[e.target];for(va
 function showTip(target,confirmation){
   if(confirmingSend&&!confirmation)return;
   var label=confirmation||target.getAttribute("data-gx-tip");if(!label||target.disabled||!document.body)return;
+  var rows=[[label,""]];
+  if(!confirmation){
+    var keys=(target.getAttribute("data-gx-tip-keys")||"").trim();
+    /* CDXC:Tooltips 2026-12-12 DECISION: Keep the keys without repeating a visible button label. Seen and Send share a button, with only one state visible. */
+    if(target.matches("button,[role=button]")){
+      var face=target.querySelector('.gx-btn-state[aria-hidden="false"]>span')||target;
+      if(face.innerText&&face.innerText.trim()===label.trim()&&face.scrollWidth<=face.clientWidth)label="";
+    }
+    rows=label||keys?[[label,keys]]:[];
+    var more=target.getAttribute("data-gx-tip-more"),moreKeys=(target.getAttribute("data-gx-tip-more-keys")||"").trim();
+    if(more&&moreKeys)rows.push([more,moreKeys]);
+    if(!rows.length){hideTip();return;}
+  }
   if(!tip){tip=document.createElement("div");tip.id="gx-tip";tip.setAttribute("role","tooltip");if(tip.showPopover)tip.setAttribute("popover","manual");}
   if(!tip.isConnected)document.body.append(tip);
   confirmingSend=!!confirmation;
   tip.setAttribute("aria-live",confirmingSend?"polite":"off");
-  var rows=[[label,""]];
-  if(!confirmingSend){
-    rows[0][1]=(target.getAttribute("data-gx-tip-keys")||"").trim();
-    var more=target.getAttribute("data-gx-tip-more"),moreKeys=(target.getAttribute("data-gx-tip-more-keys")||"").trim();
-    if(more&&moreKeys)rows.push([more,moreKeys]);
-  }
   tip.textContent="";tip.classList.toggle("gx-tip-rows",rows.length>1);
-  rows.forEach(function(row){var line=rows.length>1?el("div","gx-tip-row"):tip;line.append(el("span","gx-tip-label",row[0]));
+  rows.forEach(function(row){var line=rows.length>1?el("div","gx-tip-row"):tip;if(row[0])line.append(el("span","gx-tip-label",row[0]));
     if(row[1]){var caps=el("span","gx-tip-keys");row[1].split(/\s+/).forEach(function(k){caps.append(el("kbd",null,k));});line.append(caps);}
     if(line!==tip)tip.append(line);});
   if(tip.showPopover&&!tip.matches(":popover-open"))try{tip.showPopover();}catch(x){}
@@ -1330,7 +1337,7 @@ function setup(root){
   /* The shortcuts show in the kit's tooltip as key caps, the keys this platform uses, not on the buttons. */
   button.setAttribute("data-gx-tip",seen?"Seen":"Send answers");button.setAttribute("data-gx-tip-keys",mac?"⌘ Enter":"Ctrl Enter");
   /* Skip all: has no keyboard shortcut, asks before dropping any picks or typed text, and never clears picks, notes or typed text on the page (the draft keeps them until the user really sends). */
-  var skipAll=el("button","gx-skip-all");skipAll.type="button";skipAll.append(el("span",null,"Skip all"));skipAll.setAttribute("data-gx-tip","Skip all");
+  var skipAll=el("button","gx-skip-all");skipAll.type="button";skipAll.append(el("span",null,"Skip all"));
   var skipConfirm=el("div","gx-skip-confirm"),skipMsg=el("span","gx-skip-confirm-msg"),skipActions=el("span","gx-skip-confirm-actions"),skipKeep=el("button","gx-skip-keep","Keep my picks"),skipGo=el("button","gx-skip-go","Skip all");
   skipConfirm.hidden=true;skipConfirm.setAttribute("role","alertdialog");skipConfirm.setAttribute("aria-live","polite");
   skipKeep.type="button";skipGo.type="button";skipActions.append(skipKeep,skipGo);skipConfirm.append(skipMsg,skipActions);

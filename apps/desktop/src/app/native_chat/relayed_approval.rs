@@ -465,13 +465,10 @@ impl NativeChatView {
                 } else {
                     button
                 };
-                let button = if tooltip.is_empty() {
-                    button
-                } else {
-                    button.tooltip(move |window, cx| {
-                        gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
-                    })
-                };
+                let button = button.when_some(
+                    crate::app::window::native_modal_kit::button_tooltip(&label, &tooltip, ""),
+                    |button, tip| button.tooltip(tip),
+                );
                 if busy {
                     return button.into_any_element();
                 }

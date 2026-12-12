@@ -582,11 +582,12 @@ impl NativeChatView {
             .whitespace_nowrap()
             .text_color(tone)
             .chat_cursor_pointer()
-            .when_some(tooltip, |pill, tooltip| {
-                pill.tooltip(move |window, cx| {
-                    gpui_component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx)
-                })
-            })
+            .when_some(
+                tooltip.as_deref().and_then(|title| {
+                    crate::app::window::native_modal_kit::button_tooltip(&label, title, "")
+                }),
+                |pill, tip| pill.tooltip(tip),
+            )
             .when(open, |pill| pill.bg(p.foreground.opacity(0.08)))
             .hover(|style| style.bg(p.foreground.opacity(0.06)))
             .child(

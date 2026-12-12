@@ -9,7 +9,7 @@ import {
   IconLayoutList,
   IconLayoutSidebar,
 } from '@tabler/icons-react';
-import { useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Avatar, Dropdown, MenuItem, cx } from './components';
 import { STATUS_FILTERS } from './format';
 import { GROUP_BY_OPTIONS, type WorkGroupBy } from './grouping';
@@ -72,6 +72,18 @@ export function WorkFilterBar({
   onGroupByChange: (groupBy: WorkGroupBy) => void;
 }) {
   const set = (patch: Partial<WorkFilters>) => onFiltersChange({ ...filters, ...patch });
+  // Follow the container query in work.css. The narrow bar still needs the full names.
+  const issuesText = useRef<HTMLSpanElement>(null);
+  const [compact, setCompact] = useState(false);
+  useLayoutEffect(() => {
+    const text = issuesText.current;
+    if (!text) return;
+    const measure = () => setCompact(text.getClientRects().length === 0);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(text.closest('.w-filterbar') ?? text);
+    return () => observer.disconnect();
+  }, []);
   const type = typeChoiceOf(filters);
   const issuesLabel = tracker === 'github' ? 'GitHub issues' : tracker === 'jira' ? 'Jira issues' : 'Linear issues';
   const count = menuFilterCount(filters);
@@ -82,7 +94,7 @@ export function WorkFilterBar({
       role='radio'
       aria-checked={type === choice}
       aria-label={label}
-      title={label}
+      title={choice === 'issues' && !compact ? undefined : label}
       className={cx('w-seg-item', className, type === choice && 'is-on')}
       onClick={() => set(typeChoicePatch(choice))}
     >
@@ -100,7 +112,9 @@ export function WorkFilterBar({
           issuesLabel,
           <>
             <IconCircleDot size={13} className={tracker === 'github' ? 'c-open' : 'c-linear'} />
-            <span className='w-wide-only'>{issuesLabel}</span>
+            <span ref={issuesText} className='w-wide-only'>
+              {issuesLabel}
+            </span>
           </>
         )}
         {typeButton(
@@ -116,7 +130,8 @@ export function WorkFilterBar({
       <button
         type='button'
         aria-pressed={filters.assignedToMe}
-        title='Assigned to me'
+        aria-label='Assigned to me'
+        title={compact ? 'Assigned to me' : undefined}
         className={cx('w-toggle', 'filter-assigned-to-me', filters.assignedToMe && 'is-on')}
         onClick={() => set({ assignedToMe: !filters.assignedToMe })}
       >
@@ -133,7 +148,8 @@ export function WorkFilterBar({
             type='button'
             aria-haspopup='menu'
             aria-expanded={open}
-            title={count ? `Filters · ${count} active` : 'Filters'}
+            aria-label={count ? `Filters · ${count} active` : 'Filters'}
+            title={compact ? (count ? `Filters · ${count} active` : 'Filters') : count ? `${count} active` : undefined}
             className={cx('w-toggle', 'work-filter-button', count > 0 && 'is-on', open && 'is-focus')}
             onClick={toggle}
           >
@@ -164,7 +180,7 @@ export function WorkFilterBar({
             aria-expanded={open}
             title={
               groupBy === 'none'
-                ? `View: not grouped · ${SORT_LABEL}`
+                ? `${compact ? 'View: not grouped' : 'Not grouped'} · ${SORT_LABEL}`
                 : `View: grouped by ${groupByLabel} · ${SORT_LABEL}`
             }
             className={cx('w-toggle', 'work-view-button', groupBy !== 'none' && 'is-on', open && 'is-focus')}

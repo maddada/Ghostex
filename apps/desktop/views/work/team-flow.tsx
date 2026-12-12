@@ -22,7 +22,7 @@ export function TeamFlowTracker({
         <li
           key={step.id}
           className={cx('w-flow-step', `is-${step.status}`, `step-${step.id}`, step.url && 'has-link')}
-          title={`${step.label}: ${stepStatusText(step)}${step.url ? ' · click to open' : ''}`}
+          title={`${stepStatusText(step)}${step.url ? ' · click to open' : ''}`}
           onClick={step.url ? () => onOpenUrl(step.url ?? '') : undefined}
         >
           <span className='w-flow-node'>

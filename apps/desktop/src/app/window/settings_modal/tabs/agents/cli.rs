@@ -1597,7 +1597,9 @@ fn cli_quiet_link(
         .whitespace_nowrap()
         .hover(move |this| this.bg(hsla(fills.hover)))
         .active(move |this| this.bg(hsla(fills.pressed)))
-        .tooltip(tooltip_text(title))
+        .when_some(button_tooltip(label, &tr_text(title), ""), |this, tip| {
+            this.tooltip(tip)
+        })
         .on_press(cx, move |page, window, cx| {
             on_click(page, window, cx);
         })
@@ -1620,7 +1622,9 @@ fn cli_titled_button(
     div()
         .id(SharedString::from(format!("{id}-title")))
         .flex_shrink_0()
-        .tooltip(tooltip_text(title))
+        .when_some(button_tooltip(label, &tr_text(title), ""), |this, tip| {
+            this.tooltip(tip)
+        })
         .child(cli_icon_button(p, id, label, icon, false, on_click, cx))
         .into_any_element()
 }

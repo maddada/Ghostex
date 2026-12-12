@@ -174,8 +174,11 @@ impl NativeChatView {
                 .when(stacked && has_reply_draft, |segment| {
                     segment.child(super::reply_popover::reply_draft_dot_inset(p))
                 })
-                .tooltip(move |window, cx| {
-                    gpui_component::tooltip::Tooltip::new("Write your own answer").build(window, cx)
+                .when(!stacked, |segment| {
+                    segment.tooltip(|window, cx| {
+                        gpui_component::tooltip::Tooltip::new("Write your own answer")
+                            .build(window, cx)
+                    })
                 })
                 .on_click(
                     cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
