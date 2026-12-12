@@ -267,7 +267,11 @@ pub(crate) fn wrapped_tooltip_text(
 }
 
 /// A Settings tooltip placed like its React `TooltipContent` (`side`, `sideOffset`), after the
-/// provider's 300ms delay.
+/// provider's 300ms delay. `stays_on_press` for a trigger whose press does nothing (an info icon).
+///
+/// CDXC:Tooltips 2026-12-12 DECISION:
+/// User, of the Coordinator line's (i) in the chat box: "make clicking on this do nothing (right now it hides the tooltip if it's shown). do this for all similar tooltips please. I dont want clicking on them to hide the tooltip". Every info icon whose press does nothing keeps its tooltip open when clicked: GPUI tooltips take `.tooltip_stays_on_press()` (zed fork, gpui div.rs) and managed ones `managed_tooltip_staying_on_press` (gpui-component fork, tooltip.rs). Triggers whose press does something (open, expand, reset) still hide their tooltip on press.
+/// SEE-ALSO: `rg tooltip_stays_on_press` / `rg managed_tooltip_staying_on_press` in apps/desktop/src lists every such icon.
 fn placed_tooltip(
     element: Stateful<Div>,
     text: SharedString,
@@ -275,8 +279,9 @@ fn placed_tooltip(
     offset: f32,
     max_width: Option<f32>,
     center: bool,
+    stays_on_press: bool,
 ) -> Stateful<Div> {
-    element.managed_discrete_tooltip_with_placement(placement, TOOLTIP_DELAY, move |window, cx| {
+    let build = move |window: &mut Window, cx: &mut gpui::App| {
         settings_tooltip_bubble(
             text.clone(),
             Some((placement, offset)),
@@ -285,7 +290,12 @@ fn placed_tooltip(
             window,
             cx,
         )
-    })
+    };
+    if stays_on_press {
+        element.managed_tooltip_staying_on_press(placement, Some(TOOLTIP_DELAY), None, build)
+    } else {
+        element.managed_discrete_tooltip_with_placement(placement, TOOLTIP_DELAY, build)
+    }
 }
 
 /// `ModifiedSettingResetButton`: a 14px asterisk hung 3px left of the label.
@@ -320,6 +330,7 @@ fn modified_reset_button(
         6.0,
         None,
         true,
+        false,
     );
     if after_label {
         return div()
@@ -369,6 +380,7 @@ fn label_action_button(
         8.0,
         Some(350.0),
         false,
+        true,
     )
     .into_any_element()
 }
@@ -513,6 +525,7 @@ fn setting_row_bound(
                 6.0,
                 None,
                 false,
+                true,
             )
             .into_any_element(),
         );
@@ -661,6 +674,7 @@ pub(crate) fn row_issue_icon(
     issue: SharedString,
     press: Option<BoundPress>,
 ) -> AnyElement {
+    let inert = press.is_none();
     let icon = div()
         .id(ElementId::Name(format!("{id}-issue").into()))
         .flex_shrink_0()
@@ -684,6 +698,7 @@ pub(crate) fn row_issue_icon(
         8.0,
         Some(350.0),
         false,
+        inert,
     ))
 }
 

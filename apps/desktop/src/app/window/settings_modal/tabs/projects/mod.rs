@@ -220,6 +220,7 @@ pub(super) fn plain_row(
                 .rounded(px(6.0))
                 .opacity(0.0)
                 .group_hover(group.clone(), |this| this.opacity(1.0))
+                .tooltip_stays_on_press()
                 .tooltip(tooltip_text(description.to_string()))
                 .child(settings_icon(icon::INFO_CIRCLE, 15.0, p.muted)),
         );

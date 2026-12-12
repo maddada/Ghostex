@@ -301,6 +301,7 @@ impl NativeChatView {
                             .text_color(p.muted),
                     )
                     .on_click(|_, _, cx| cx.stop_propagation())
+                    .tooltip_stays_on_press()
                     .tooltip(move |window, cx| {
                         crate::app::native_sidebar::tooltips::compact_card_tooltip(
                             benefits.to_owned(),

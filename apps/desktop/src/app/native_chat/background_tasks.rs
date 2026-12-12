@@ -219,6 +219,7 @@ impl NativeChatView {
                     .flex()
                     .items_center()
                     .justify_center()
+                    .tooltip_stays_on_press()
                     .tooltip(move |window, cx| {
                         gpui_component::tooltip::Tooltip::new(info.clone()).build(window, cx)
                     })

@@ -290,6 +290,7 @@ impl ChatOptionMenuPanel {
                 .on_click(|_, _, cx| cx.stop_propagation())
                 // The picker is its own small window and a tooltip cannot draw past it, so the text wraps
                 // at a width that fits inside that window instead of running off its edge on one line.
+                .tooltip_stays_on_press()
                 .tooltip(move |window, cx| {
                     let description = description.clone();
                     gpui_component::tooltip::Tooltip::element(move |_, _| {

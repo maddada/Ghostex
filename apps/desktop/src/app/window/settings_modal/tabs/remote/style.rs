@@ -637,6 +637,7 @@ pub(super) fn info_icon(
         .flex_shrink_0()
         .flex()
         .items_center()
+        .tooltip_stays_on_press()
         .tooltip(wrapped_tooltip_text(text))
         .child(settings_icon(
             "modals/settings/info-circle.svg",

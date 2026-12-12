@@ -1009,8 +1009,9 @@ impl NativeChatView {
                             .size(px(15.0 * s))
                             .text_color(p.muted),
                     )
-                    .managed_tooltip_with(
-                        Some(gpui_component::Placement::Top),
+                    .managed_tooltip_staying_on_press(
+                        gpui_component::Placement::Top.into(),
+                        None,
                         Some(super::ask_card::QUICK_TOOLTIP_DELAY),
                         move |window, cx| {
                             gpui_component::tooltip::Tooltip::new(hint.clone()).build(window, cx)

@@ -504,6 +504,7 @@ impl GhostexGpuiApp {
             }))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(|_, _, cx| cx.stop_propagation())
+            .tooltip_stays_on_press()
             .tooltip_show_delay(tooltip_delay)
             .tooltip(move |window, cx| {
                 super::tooltips::sidebar_style_card_tooltip(info.clone(), 20.0, 0.0, window, cx)

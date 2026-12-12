@@ -233,6 +233,7 @@ fn answer_info_icon(
                 .text_color(p.muted)
                 .group_hover("answer-info", |style| style.text_color(p.foreground)),
         )
+        .tooltip_stays_on_press()
         .tooltip(move |window, cx| {
             gpui_component::tooltip::Tooltip::new(description.clone()).build(window, cx)
         })

@@ -41,8 +41,10 @@ fn undelivered_info(
         .flex()
         .items_center()
         .justify_center()
-        .managed_tooltip_with_placement(
+        .managed_tooltip_staying_on_press(
             ManagedTooltipPlacement::BelowWithin { left, right },
+            None,
+            None,
             move |window, cx| {
                 gpui_component::tooltip::Tooltip::new(reason.clone())
                     .max_w(max_width)

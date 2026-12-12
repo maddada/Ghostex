@@ -570,8 +570,10 @@ impl GhostexGpuiApp {
                             ))
                             // Below the icon, right edges aligned, opening leftwards (CDXC:Tooltips
                             // 2026-10-25 DECISION in window/frosted_host.rs).
-                            .managed_tooltip_with_placement(
+                            .managed_tooltip_staying_on_press(
                                 ManagedTooltipPlacement::BelowLeft,
+                                None,
+                                None,
                                 move |window, cx| search_card_tooltip(note, 4.0, window, cx),
                             ),
                     )

@@ -885,8 +885,9 @@ pub(super) fn ask_info_hint(hint: &'static str, p: &ChatAppearance) -> AnyElemen
                 .size(px(16.0 * s))
                 .text_color(p.muted),
         )
-        .managed_tooltip_with(
-            Some(gpui_component::Placement::Top),
+        .managed_tooltip_staying_on_press(
+            gpui_component::Placement::Top.into(),
+            None,
             Some(QUICK_TOOLTIP_DELAY),
             move |window, cx| gpui_component::tooltip::Tooltip::new(hint).build(window, cx),
         )

@@ -153,6 +153,7 @@ impl NativeChatView {
                                 cx.stop_propagation();
                             })
                             .on_click(|_, _, cx| cx.stop_propagation())
+                            .tooltip_stays_on_press()
                             .tooltip(|window, cx| switch_modes_card(window, cx)),
                     )
                 })

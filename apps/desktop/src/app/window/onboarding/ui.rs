@@ -69,6 +69,7 @@ pub(super) fn info_icon(
         .group_hover(group.into(), |this| this.opacity(1.0))
         .aria_label(SharedString::from("More info"))
         .child(modal_icon(INFO_ICON, 16.0, p.muted))
+        .tooltip_stays_on_press()
         .tooltip(wrapped_tooltip_text(text))
         .into_any_element()
 }
@@ -89,6 +90,7 @@ pub(super) fn info_icon_shown(
         .justify_center()
         .aria_label(SharedString::from("More info"))
         .child(modal_icon(INFO_ICON, 16.0, p.muted))
+        .tooltip_stays_on_press()
         .tooltip(wrapped_tooltip_text(text))
         .into_any_element()
 }

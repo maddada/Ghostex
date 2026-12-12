@@ -874,7 +874,7 @@ impl Render for ChatOptionMenuPanel {
                         .on_mouse_up(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(|_, _, cx| cx.stop_propagation())
                         .when(!modes_card, |button| {
-                            button.tooltip(move |window, cx| {
+                            button.tooltip_stays_on_press().tooltip(move |window, cx| {
                                 crate::app::native_sidebar::tooltips::compact_card_tooltip(
                                     info.clone(),
                                     280.0,

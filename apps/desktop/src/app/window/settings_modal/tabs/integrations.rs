@@ -606,6 +606,7 @@ fn integration_row_with_info(
                 .rounded(px(6.0))
                 .opacity(0.0)
                 .group_hover(group.clone(), |this| this.opacity(1.0))
+                .tooltip_stays_on_press()
                 .tooltip(tooltip_text(title.description))
                 .child(settings_icon(ICON_INFO_CIRCLE, 15.0, p.muted))
                 .into_any_element()

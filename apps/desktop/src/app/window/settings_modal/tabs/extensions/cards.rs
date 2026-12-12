@@ -467,6 +467,7 @@ pub(crate) fn grid_card(p: &SettingsPalette, spec: GridCardSpec) -> AnyElement {
                     .items_center()
                     .opacity(0.0)
                     .group_hover(group.clone(), |this| this.opacity(1.0))
+                    .tooltip_stays_on_press()
                     .tooltip(tooltip_text(tooltip))
                     .child(settings_icon(
                         "modals/settings/info-circle.svg",
