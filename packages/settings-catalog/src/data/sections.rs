@@ -402,7 +402,6 @@ pub const MAIN_SETTINGS_SCROLL_TARGET_SETTING_KEYS: &[(&str, &[&str])] = &[
             "windowGlassWorkAreaTintLight",
             "showActivePaneOutline",
             "workspaceActivePaneBorderColor",
-            "windowLayout",
             "closeButtonsOnRight",
             "appIconSourceId",
         ],
@@ -734,7 +733,6 @@ pub const MAIN_SETTINGS_SCROLL_TARGET_SETTING_KEYS: &[(&str, &[&str])] = &[
     (
         "windowLayout",
         &[
-            "windowLayout",
             "closeButtonsOnRight",
             "scrollbars",
             "showActivePaneOutline",
@@ -968,7 +966,6 @@ pub const MAIN_SETTINGS_SECTION_SETTING_KEYS: &[(&str, &[&str])] = &[
             "windowGlassWorkAreaTintLight",
             "showActivePaneOutline",
             "workspaceActivePaneBorderColor",
-            "windowLayout",
             "closeButtonsOnRight",
             "scrollbars",
             "panelAnimationSpeed",

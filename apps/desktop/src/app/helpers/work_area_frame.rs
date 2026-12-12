@@ -2,7 +2,7 @@
 //! around it and a hairline border, on every desktop platform. The elements that
 //! draw it are in `app/element/work_area_frame.rs`.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use gpui::{BoxShadow, Hsla, Pixels, Point, point, px, rgb};
 
@@ -28,6 +28,9 @@ pub(crate) fn work_area_card_notch_tab_color() -> Hsla {
 
 /// The gutter between the card and the window's edges (and the sidebar), in points.
 ///
+/// CDXC:Workarea 2026-12-12 DECISION:
+/// User: "please remove framed/floating sidebar choice fully from the app everywhere. framed is the only choice from now on". The Floating sidebar layout (the sidebar as a card over a flat work area) and its Settings > Window & Layout > Layout choice (`windowLayout`) are gone on the desktop, the web build and in onboarding; the framed work area card is the only look, and a `windowLayout` left in a settings file is ignored. Supersedes the 2026-11-25 decisions that added Floating sidebar as a choice.
+///
 /// CDXC:Workarea 2026-11-20 DECISION:
 /// User: "let's remove the mode where we don't frame the main area of the product please. make it framed for everyone and remove the code where it's not framed". The work area is always a card inside the frame, on macOS, Linux and Windows, with the sidebar shown or hidden, windowed and in full screen. The Frame the work area setting (`workAreaFrame`) is gone with its edge-to-edge look; a `workAreaFrame` left in a settings file is ignored. Supersedes the 2026-11-05 opt-in (GitHub issue #407), the 2026-11-08 default for new installs that kept existing files unframed, and the 2026-11-15 per-platform switch.
 ///
@@ -47,38 +50,13 @@ pub(crate) const WORK_AREA_FRAME_RADIUS: f32 = 16.5 - WORK_AREA_FRAME_MARGIN;
 pub(crate) const WORK_AREA_FRAME_INNER_RADIUS: f32 =
     WORK_AREA_FRAME_RADIUS - WORK_AREA_FRAME_BORDER;
 
-/// Whether the window uses the Floating sidebar layout (`windowLayout`).
-static FLOATING_SIDEBAR: AtomicBool = AtomicBool::new(false);
-
-/// Reads `windowLayout`: Framed work area (the default) or Floating sidebar.
-///
-/// CDXC:Workarea 2026-11-25 DECISION:
-/// User: "re design the layout the sidebar is floting and the chat is back inverted of current layout", then, told it goes against the 2026-11-20 decision below ("make it framed for everyone"), chose "Floating sidebar as default" with the framed work area kept as an option. Settings > Window & Layout > Layout (`windowLayout`): Floating sidebar (the default until the decision below) draws the sidebar as the card, inset by the gutter with the card's radius and border, and the work area flat behind it, running to the window's right and bottom edges with no border, its panes and web pages square; the gutter around the sidebar and the rail take the work area's colour (under glass and art its tint, `work_area_frame_glass_gutter`). Framed work area is the 2026-11-20 look.
-/// CDXC:Workarea 2026-11-25 DECISION:
-/// User, when PR 757 was merged: "please let's not change the default for people who install the app newly, i like my current default theme", and existing users keep their current sidebar layout. Framed work area (the 2026-11-20 look) stays the default for everyone; Floating sidebar is a choice in Settings > Window & Layout > Layout.
-pub(crate) fn refresh_window_layout(object: &serde_json::Map<String, serde_json::Value>) {
-    let layout = object
-        .get("windowLayout")
-        .and_then(serde_json::Value::as_str)
-        .or_else(|| {
-            ghostex_settings_catalog::default_value("windowLayout")
-                .and_then(ghostex_settings_catalog::J::as_str)
-        });
-    FLOATING_SIDEBAR.store(layout == Some("floatingSidebar"), Ordering::Relaxed);
-}
-
-/// Whether the sidebar is the floating card and the work area flat behind it (`windowLayout`).
-pub(crate) fn floating_sidebar_layout() -> bool {
-    FLOATING_SIDEBAR.load(Ordering::Relaxed)
-}
-
 /// The width the frame's gutter takes from the work area beside the sidebar: a gutter on each side
 /// of the card, less the divider's 1pt that counts toward the left one.
 pub(crate) const WORK_AREA_FRAME_GUTTER_WIDTH: f32 =
     2.0 * WORK_AREA_FRAME_MARGIN - crate::app::consts::SIDEBAR_DIVIDER_WIDTH;
 
 /// The window frame's one line colour (`FRAME_LINE_DARK_RGB` in app/consts.rs, where the decision
-/// is): the work area card's 1pt border, the floating sidebar's edge and border, the rail's divider
+/// is): the work area card's 1pt border, the rail's divider
 /// beside the docked sidebar, and the Linux window's frame.
 pub(crate) fn work_area_frame_border_color() -> Hsla {
     use crate::app::consts::{FRAME_LINE_DARK_RGB, FRAME_LINE_LIGHT_RGB};

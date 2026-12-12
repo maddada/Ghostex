@@ -621,29 +621,6 @@ impl ThemeTab {
         let p = t.p;
         let values = &t.values;
         let mut rows: Vec<AnyElement> = Vec::new();
-        // CDXC:Workarea 2026-11-25 DECISION in helpers/work_area_frame.rs: every platform.
-        if t.visible("windowLayout") {
-            let options = settings_catalog().options(module::SETTINGS, "WINDOW_LAYOUT_OPTIONS");
-            let allowed: Vec<String> = options.iter().map(|option| option.value.clone()).collect();
-            rows.push(segmented_field(
-                &p,
-                "windowLayout",
-                t.spec_plain(
-                    "windowLayout",
-                    "Layout",
-                    "Floating sidebar draws the sidebar as a card floating over the work area, which runs to the window's edges. Framed work area draws the work area as the card beside the sidebar.",
-                ),
-                Some(reset_key::<Self>("windowLayout")),
-                &options,
-                Some(values.choice("windowLayout", &allowed).as_str()),
-                None,
-                |page: &mut Self, next, _window, cx| {
-                    let store = page.store.clone();
-                    store.update(cx, |store, cx| store.update_setting("windowLayout", json!(next), cx));
-                },
-                cx,
-            ));
-        }
         // CDXC:AppModal 2026-11-10 DECISION in window/round_close_button.rs: dialogs and toasts
         // close from their top left on macOS; this row puts the X back on the right.
         if cfg!(target_os = "macos") && t.visible("closeButtonsOnRight") {

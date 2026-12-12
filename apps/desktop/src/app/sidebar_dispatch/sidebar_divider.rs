@@ -444,13 +444,9 @@ impl GhostexGpuiApp {
 /// which side of that line the strip covers.
 ///
 /// CDXC:Sidebar 2026-11-25 DECISION:
-/// User: "can we please make the line for resizing appear exactly on the frame's left line (so when i resize the line isnt off where i expect to hover?". In the Framed work area layout the card's left border sits one gutter right of the divider (the divider's 1pt and the card's 5pt of padding), so the hover line drawn on the divider showed in the middle of the gutter, short of the edge the user sees and aims for. The strip and its line move onto the card's left border, the strip straddling it so the hit area is centred on that border, and the line's extra pixel goes into the gutter, never over the card's content, which may be a CEF page clipped inside the border (`ResizeRailGrabSide::FrameEdge`). The Floating sidebar layout has no frame on the work area, and its sidebar card's right border already runs along the divider, so it keeps the strip on the sidebar's side (`Leading`) as before. The divider stays where it is, so the drag, the double-click reset and the glass ring that starts at its snapped edge are unchanged.
+/// User: "can we please make the line for resizing appear exactly on the frame's left line (so when i resize the line isnt off where i expect to hover?". The card's left border sits one gutter right of the divider (the divider's 1pt and the card's 5pt of padding), so the hover line drawn on the divider showed in the middle of the gutter, short of the edge the user sees and aims for. The strip and its line move onto the card's left border, the strip straddling it so the hit area is centred on that border, and the line's extra pixel goes into the gutter, never over the card's content, which may be a CEF page clipped inside the border (`ResizeRailGrabSide::FrameEdge`). The divider stays where it is, so the drag, the double-click reset and the glass ring that starts at its snapped edge are unchanged.
 pub(crate) fn sidebar_divider_grab_edge() -> (f32, ResizeRailGrabSide) {
-    if floating_sidebar_layout() {
-        (0.0, ResizeRailGrabSide::Leading)
-    } else {
-        (WORK_AREA_FRAME_MARGIN, ResizeRailGrabSide::FrameEdge)
-    }
+    (WORK_AREA_FRAME_MARGIN, ResizeRailGrabSide::FrameEdge)
 }
 
 /// Resumes a parked reveal sweep; a sweep that is running has nothing stored here.

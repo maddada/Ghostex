@@ -1,4 +1,4 @@
-//! The page's root view, laid out as the desktop's window (render/root.rs): the rail, the docked sidebar and the work area card in the frame's gutter, or the Floating sidebar layout's card beside a flat work area, and the hidden sidebar floating out over the work area (app/floating_reveal/). The card's header keeps the desktop's measurements, palette and icons. Chat and terminal switch through the surfaces' own buttons, as on the desktop (the composer's Terminal View, the terminal bar's Chat View); the header carries no toggle.
+//! The page's root view, laid out as the desktop's window (render/root.rs): the rail, the docked sidebar and the work area card in the frame's gutter, and the hidden sidebar floating out over the work area (app/floating_reveal/). The card's header keeps the desktop's measurements, palette and icons. Chat and terminal switch through the surfaces' own buttons, as on the desktop (the composer's Terminal View, the terminal bar's Chat View); the header carries no toggle.
 //!
 //! CDXC:WebGpui 2026-12-08 DECISION: User: "make the web build draw just like the dekstop app in terms of the layout of stuff please so we can use it for testing later". The page draws the desktop's frame with the desktop's own pieces (helpers/work_area_frame.rs, element/work_area_frame.rs, native_sidebar/host.rs, app/sidebar_rail/), so a change to the card, the gutter or the sidebar's forms shows here the same way; what still differs is listed in apps/gpui-web/README.md (Known gaps).
 //!
@@ -505,9 +505,8 @@ impl Render for GhostexGpuiApp {
         self.web_report_chat_grid_claims(cx);
         // An entry waiting in a sidebar that was just hidden ends at once (native_sidebar/keyboard.rs).
         self.check_native_sidebar_keyboard_entry(cx);
-        // The docked sidebar as the desktop's body row draws it: its cached view, and in the Floating
-        // sidebar layout the card's right half (native_sidebar/host.rs).
-        let sidebar = (!self.sidebar_collapsed).then(|| self.render_sidebar_card(cx));
+        // The docked sidebar as the desktop's body row draws it: its cached view (native_sidebar/host.rs).
+        let sidebar = (!self.sidebar_collapsed).then(|| self.render_docked_native_sidebar(cx));
         // The rail, left of the sidebar; it stays when the sidebar hides (app/sidebar_rail/).
         let rail = self.render_sidebar_rail(window, cx);
         let status = self.gx_store.status.clone();
@@ -604,13 +603,7 @@ impl Render for GhostexGpuiApp {
             (shows_terminal && surface.is_some()).then(|| self.render_terminal_action_bar(cx));
         // An art theme's artwork, under everything else on the page (helpers/window_art.rs).
         let art_backdrop = crate::app::helpers::window_art_backdrop(cx);
-        let floating = crate::app::helpers::floating_sidebar_layout();
         let sidebar_shown = sidebar.is_some();
-        let rail = if floating {
-            self.render_rail_card(rail, sidebar_shown)
-        } else {
-            rail
-        };
         let card_left_gutter = self.work_area_frame_left_gutter(sidebar_shown);
         let floating_sidebar = self.render_web_floating_reveal(window, cx);
         let edge_strip = self.render_web_floating_reveal_edge_strip(cx);
@@ -657,22 +650,12 @@ impl Render for GhostexGpuiApp {
                     .children(side_chat),
             )
             .children(terminal_bar);
-        // The gutter between the card and the page's edges; the Floating sidebar layout draws the
-        // work area flat to the right and bottom edges (CDXC:Workarea 2026-11-25 in
-        // helpers/work_area_frame.rs).
-        let margin = px(if floating {
-            0.0
-        } else {
-            WORK_AREA_FRAME_MARGIN
-        });
-        let card = if floating {
-            column
-        } else {
-            column
-                .rounded(px(WORK_AREA_FRAME_RADIUS))
-                .border(px(WORK_AREA_FRAME_BORDER))
-                .border_color(work_area_frame_border_color())
-        };
+        // The gutter between the card and the page's edges.
+        let margin = px(WORK_AREA_FRAME_MARGIN);
+        let card = column
+            .rounded(px(WORK_AREA_FRAME_RADIUS))
+            .border(px(WORK_AREA_FRAME_BORDER))
+            .border_color(work_area_frame_border_color());
         let glass = window_glass_active();
         div()
             .id("ghostex-web-shell")
@@ -732,9 +715,6 @@ impl Render for GhostexGpuiApp {
                     .map(|row| {
                         if glass {
                             row.bg(gpui::transparent_black())
-                        } else if floating {
-                            // The work area's colour behind the floating sidebar card.
-                            row.bg(crate::app::helpers::workspace_column_background())
                         } else {
                             row.bg(work_area_frame_gutter_fill())
                         }

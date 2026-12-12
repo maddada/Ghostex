@@ -10291,30 +10291,6 @@
       "agentWritable": true
     },
     {
-      "key": "windowLayout",
-      "title": "Layout",
-      "subtitle": "Framed work area draws the work area as a card beside the sidebar. Floating sidebar draws the sidebar as the card, floating over the work area, which runs to the window's edges.",
-      "tab": "windowLayout",
-      "tabTitle": "Window & Layout",
-      "group": "appearance",
-      "groupTitle": "Interface",
-      "section": "windowLayout",
-      "sectionTitle": "Window & Layout",
-      "type": "enum",
-      "default": "framedWorkArea",
-      "options": [
-        {
-          "label": "Framed work area",
-          "value": "framedWorkArea"
-        },
-        {
-          "label": "Floating sidebar",
-          "value": "floatingSidebar"
-        }
-      ],
-      "agentWritable": true
-    },
-    {
       "key": "closeButtonsOnRight",
       "title": "Close buttons",
       "subtitle": "Where the X that closes dialogs and pop-up messages sits: Left or Right. Left (the default) is where macOS puts a window's close button.",

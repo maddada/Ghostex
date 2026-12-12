@@ -1,9 +1,9 @@
-//! Customize how Ghostex looks: the colour scheme (Auto, Light, Dark), the window (Solid, Glass),
-//! the layout (Framed, Floating sidebar) and a row of the built-in themes, each drawn as the little
+//! Customize how Ghostex looks: the colour scheme (Auto, Light, Dark), the window (Solid, Glass)
+//! and a row of the built-in themes, each drawn as the little
 //! window Settings > Themes shows and applied the way its tile applies it.
 //!
 //! CDXC:Onboarding 2026-12-10 DECISION:
-//! User, on the reference flow page (Step 2, keep): the reference's "Customize the look" screen comes back as the second screen, in Ghostex's own settings: `sidebarTheme` system / plain-light / dark-2, `windowGlass` opaque / frosted, `windowLayout` framedWorkArea / floatingSidebar, and the built-in themes of Settings > Themes. Every pick saves at once, so the app behind setup changes as you pick. Supersedes the 2026-12-09 "No theme picker in onboarding" and the "Change how Ghostex looks?" popup after setup (app/onboarding_wrap_up.rs), which is gone.
+//! User, on the reference flow page (Step 2, keep): the reference's "Customize the look" screen comes back as the second screen, in Ghostex's own settings: `sidebarTheme` system / plain-light / dark-2, `windowGlass` opaque / frosted, and the built-in themes of Settings > Themes. Every pick saves at once, so the app behind setup changes as you pick. The Layout pick (`windowLayout` framedWorkArea / floatingSidebar) went with the Floating sidebar layout (CDXC:Workarea 2026-12-12 DECISION in app/helpers/work_area_frame.rs). Supersedes the 2026-12-09 "No theme picker in onboarding" and the "Change how Ghostex looks?" popup after setup (app/onboarding_wrap_up.rs), which is gone.
 //!
 //! CDXC:Onboarding 2026-12-10 DECISION:
 //! User: "in onboarding allow disabling the art work and if we do that then show the previews without the art work". An Artwork switch (Show, Hide) sits beside the other picks. Hidden, an art theme is drawn and applied with its own Glass background (Window: Glass) or Solid one (Window: Solid) instead of its artwork, the same backgrounds Settings > Themes offers, and with no artwork in either appearance (`windowArt`, `windowArtLight`: Default carries its own Light artwork, which its Glass or Solid background leaves alone); themes without artwork keep their backgrounds. Hiding with no theme picked here sets both to none, and Show puts back what was there.
@@ -40,10 +40,6 @@ const SCHEMES: [(&str, &str); 3] = [
     ("Dark", "dark-2"),
 ];
 const GLASS: [(&str, &str); 2] = [("Solid", "opaque"), ("Glass", "frosted")];
-const LAYOUTS: [(&str, &str); 2] = [
-    ("Framed", "framedWorkArea"),
-    ("Floating sidebar", "floatingSidebar"),
-];
 /// The Artwork switch is the screen's own, not a setting: `pick_look` turns it into theme changes.
 const ARTWORK_SWITCH: &str = "onboardingArtwork";
 const ARTWORK: [(&str, &str); 2] = [("Show", "show"), ("Hide", "hide")];
@@ -227,7 +223,6 @@ impl GpuiOnboardingWindow {
         let p = self.palette;
         let scheme = self.settings.sidebar_theme.clone();
         let glass = self.settings.window_glass.clone();
-        let layout = self.settings.window_layout.clone();
         let artwork = if self.artwork_hidden() {
             "hide"
         } else {
@@ -251,14 +246,6 @@ impl GpuiOnboardingWindow {
                 "windowGlass",
                 &GLASS,
                 &glass,
-                cx,
-            ))
-            .child(self.segment_row(
-                "onboarding-look-layout",
-                "Layout",
-                "windowLayout",
-                &LAYOUTS,
-                &layout,
                 cx,
             ))
             .child(self.segment_row(

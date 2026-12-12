@@ -229,11 +229,10 @@ pub(crate) struct OnboardingSettings {
     pub(crate) permission_level: ghostex_settings_catalog::permission_level::PermissionLevel,
     /// Anonymous usage analytics (`analyticsEnabled`): default true.
     pub(crate) analytics_enabled: bool,
-    /// The look screen's three picks: `sidebarTheme` (system, plain-light, dark-2), `windowGlass`
-    /// (opaque, frosted) and `windowLayout` (framedWorkArea, floatingSidebar).
+    /// The look screen's picks: `sidebarTheme` (system, plain-light, dark-2) and `windowGlass`
+    /// (opaque, frosted).
     pub(crate) sidebar_theme: String,
     pub(crate) window_glass: String,
-    pub(crate) window_layout: String,
     /// The built-in theme the saved colours are (`applied_theme`, as Settings > Themes marks it),
     /// so the Look screen highlights it when it opens.
     pub(crate) applied_theme: Option<String>,
@@ -276,7 +275,6 @@ impl OnboardingSettings {
                 .unwrap_or(true),
             sidebar_theme: text("sidebarTheme").unwrap_or("dark-2").to_string(),
             window_glass: text("windowGlass").unwrap_or("frosted").to_string(),
-            window_layout: text("windowLayout").unwrap_or("framedWorkArea").to_string(),
             applied_theme: applied_theme_id(object),
             window_art: art("windowArt"),
             window_art_light: art("windowArtLight"),
@@ -307,7 +305,6 @@ impl OnboardingSettings {
         for (key, field) in [
             ("sidebarTheme", &mut self.sidebar_theme),
             ("windowGlass", &mut self.window_glass),
-            ("windowLayout", &mut self.window_layout),
             ("windowArt", &mut self.window_art),
             ("windowArtLight", &mut self.window_art_light),
         ] {

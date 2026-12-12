@@ -367,31 +367,14 @@ pub(crate) fn window_art_floating_frost() -> Option<(FrostedArt, gpui::Hsla)> {
     ))
 }
 
-/// A dark, blurred glass backdrop for a surface over the artwork, rounded by `radius`: the frosted
-/// artwork lined up with the original, its dimming, black smoke (dark mode) and the work area
-/// colour over it. `None` without an ASCII or Dither artwork. Put it first in the surface
-/// (`relative`). The floating sidebar card uses it (Settings takes [`art_window_glass_backdrop`]);
-/// the chat box no longer does (CDXC:SessionChat 2026-11-25 below).
-///
-/// CDXC:SessionChat 2026-11-25 DECISION:
-/// User, after PR 757: "pls revert the chat box to look similar to the inbox above it: 1- wider pills bar that doesn't end before end of the chat box itself 2- bg color. also please make the scrolling in the chat transcript not bring the chat transcript behind my inbox and chat box (like we used to have before i merged this from jay)". The chat box's frosted glass, its pills tray and its floating over the transcript are gone (native_chat/composer.rs, render.rs); the box has its own solid fill with the pills along its top again, and the transcript ends above the Inbox and the box. This backdrop stays for the sidebar card and Settings.
-///
-/// CDXC:Workarea 2026-11-25 DECISION:
-/// User, of the floating sidebar card showing the artwork straight through it: "add a bg to the sidebar man why transparent", "a drak tint blured", then "keep the same amount of transperancy for both". Over an artwork the card is dark frosted glass exactly like the chat box (the sidebar and the rail paint no tint of their own over it); otherwise it takes the sidebar's own solid colour (`render_sidebar_card` in native_sidebar/host.rs).
-pub(crate) fn frosted_glass_backdrop(
-    radii: gpui::Corners<gpui::Pixels>,
-    light: bool,
-) -> Option<AnyElement> {
-    let frost = window_art_frosted()?;
-    let base = crate::app::helpers::workspace_background_color().opacity(1.0);
-    Some(dark_frost(frost, base, radii, light))
-}
-
-/// [`frosted_glass_backdrop`] for a window of its own laid over the artwork (Settings, GBot
-/// Settings, the theme editor), in every artwork style, Picture included: the frosted artwork, the
+/// A dark, blurred glass backdrop for a window of its own laid over the artwork (Settings, GBot
+/// Settings, the theme editor), rounded by `radii`, in every artwork style, Picture included: the frosted artwork, the
 /// dimming the main window lays over the artwork itself (black or white for a Picture, the theme's
 /// colour for ASCII and Dither), black smoke (dark mode) and the work area colour. `None` without
 /// an artwork or while it loads.
+///
+/// CDXC:SessionChat 2026-11-25 DECISION:
+/// User, after PR 757: "pls revert the chat box to look similar to the inbox above it: 1- wider pills bar that doesn't end before end of the chat box itself 2- bg color. also please make the scrolling in the chat transcript not bring the chat transcript behind my inbox and chat box (like we used to have before i merged this from jay)". The chat box's frosted glass, its pills tray and its floating over the transcript are gone (native_chat/composer.rs, render.rs); the box has its own solid fill with the pills along its top again, and the transcript ends above the Inbox and the box. This backdrop stays for Settings (the floating sidebar card it also drew went with the Floating sidebar layout, CDXC:Workarea 2026-12-12).
 pub(crate) fn art_window_glass_backdrop(
     radii: gpui::Corners<gpui::Pixels>,
     light: bool,

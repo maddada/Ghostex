@@ -50,11 +50,9 @@ pub(crate) struct WebFloatingReveal {
 }
 
 impl GhostexGpuiApp {
-    /// Whether the hidden sidebar can float out: it is hidden and the layout is the Framed work area
-    /// (the Floating sidebar layout folds the card to the rail instead; CDXC:Workarea 2026-11-25 on
-    /// the desktop's `floating_reveal_available`).
+    /// Whether the hidden sidebar can float out: it is hidden.
     fn web_reveal_available(&self) -> bool {
-        self.sidebar_collapsed && !crate::app::helpers::floating_sidebar_layout()
+        self.sidebar_collapsed
     }
 
     /// The hidden sidebar is floating over the work area. The links card's hover gate

@@ -388,7 +388,6 @@ How to use this file:
 
 #### Window & Layout
 
-- **Layout** `windowLayout` (one of framedWorkArea | floatingSidebar; default framedWorkArea): Framed work area draws the work area as a card beside the sidebar. Floating sidebar draws the sidebar as the card, floating over the work area, which runs to the window's edges. Option labels: framedWorkArea = Framed work area, floatingSidebar = Floating sidebar.
 - **Close buttons** `closeButtonsOnRight` (boolean, default false) [power user flag]: Where the X that closes dialogs and pop-up messages sits: Left or Right. Left (the default) is where macOS puts a window's close button. Only on macOS.
 - **Scrollbars** `scrollbars` (one of system | always | scrolling; default system) [power user flag]: When scrollbars show in the chat, Settings, the sidebar, Quick Access, the Beads view and terminals. System follows your computer: always when Windows' Always show scrollbars, macOS's Show scroll bars: Always or GNOME's overlay scrolling being off asks for it, and otherwise like While scrolling. Always keeps them on screen; While scrolling shows them while a list moves or the pointer is on them. Option labels: system = System, always = Always, scrolling = While scrolling.
 - **Show active pane outline** `showActivePaneOutline` (boolean, default false) [power user flag]: Show an outline around the currently focused pane.

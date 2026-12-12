@@ -210,7 +210,6 @@ pub(crate) fn refresh_gpui_visual_settings(
     GPUI_TITLEBAR_GRADIENT_RIGHT_RGB.store(u64::from(gradient_right), Ordering::Relaxed);
     GPUI_TITLEBAR_FOREGROUND_RGB.store(u64::from(titlebar_foreground), Ordering::Relaxed);
     refresh_window_glass(object);
-    refresh_window_layout(object);
     crate::app::window::round_close_button::refresh_close_button_side(object);
     crate::app::window::native_modal_kit::refresh_scrollbars_setting(object);
     crate::app::panel_motion::refresh_panel_motion_speed(object);

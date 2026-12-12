@@ -34,10 +34,6 @@ impl GhostexGpuiApp {
         window: &mut gpui::Window,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
-        // The Floating sidebar layout's card (the rail its left half) holds
-        // the docked sidebar only, never the floating reveal's.
-        let in_card = crate::app::helpers::floating_sidebar_layout()
-            && !IN_FLOATING_REVEAL.with(std::cell::Cell::get);
         if !cx.has_active_drag() {
             self.native_sidebar.drop_command = None;
             self.native_sidebar.drop_memo = None;
@@ -276,21 +272,10 @@ impl GhostexGpuiApp {
             }))
             .size_full()
             .min_h_0()
-            // In the Floating sidebar layout over an artwork the card's frosted glass is the fill,
-            // (`render_sidebar_card`), so no tint stacks on it.
-            .bg(
-                if in_card && crate::app::helpers::window_art_frosted().is_some() {
-                    gpui::transparent_black().into()
-                } else {
-                    crate::app::helpers::sidebar_chrome_fill(appearance.glass, 180.0)
-                },
-            )
-            // The Floating sidebar layout's card rounds the fill on its outer corners: the right two,
-            // the rail being the card's left half (`render_sidebar_card`).
-            .when(in_card, |this| {
-                let radius = px(crate::app::helpers::WORK_AREA_FRAME_INNER_RADIUS);
-                this.rounded_tr(radius).rounded_br(radius)
-            })
+            .bg(crate::app::helpers::sidebar_chrome_fill(
+                appearance.glass,
+                180.0,
+            ))
             .text_color(appearance.foreground)
             .text_size(px(super::appearance::SIDEBAR_TEXT_SIZE * appearance.scale))
             .font_family(crate::ui_fonts::UI_FONT)

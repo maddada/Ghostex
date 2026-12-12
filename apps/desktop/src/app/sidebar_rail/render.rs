@@ -157,8 +157,7 @@ impl GhostexGpuiApp {
     /// takes around the traffic lights in the rail's top slot, the rail's glass reaching into it as a
     /// tab (CDXC:Titlebar 2026-12-07 DECISION in app/element/work_area_frame.rs). It runs from the
     /// rail's edge to just short of the header's first button (`sidebar_toggle_leading_x`) and down
-    /// the header's height, so the lights sit in its middle. None in the Floating sidebar layout,
-    /// where the work area is flat and the rail takes its colour, so nothing sets the lights apart.
+    /// the header's height, so the lights sit in its middle.
     ///
     /// While the sidebar slides open the card moves right from the rail's edge, and the step stays,
     /// narrowed by as much, so its edge keeps its window x and the green light never sits on the
@@ -166,7 +165,7 @@ impl GhostexGpuiApp {
     /// sidebar is fully hidden (root.rs), as before.
     #[cfg(not(ghostex_web))]
     pub(crate) fn work_area_card_notch(&self) -> Option<crate::app::element::WorkAreaCardNotch> {
-        if !self.window_lights_in_rail() || crate::app::helpers::floating_sidebar_layout() {
+        if !self.window_lights_in_rail() {
             return None;
         }
         let full = self.work_area_card_notch_full_width();
@@ -350,7 +349,6 @@ pub(super) struct SidebarRailKey {
     has_snapshot: bool,
     sidebar_collapsed: bool,
     lights_in_rail: bool,
-    floating_layout: bool,
     fullscreen: bool,
     window_active: bool,
 }
@@ -384,7 +382,6 @@ impl GhostexGpuiApp {
             has_snapshot: self.native_sidebar.snapshot.is_some(),
             sidebar_collapsed: self.sidebar_layout_collapsed(),
             lights_in_rail: self.window_lights_in_rail(),
-            floating_layout: crate::app::helpers::floating_sidebar_layout(),
             fullscreen: window.is_fullscreen(),
             window_active: window.is_window_active(),
         };
@@ -639,22 +636,10 @@ impl GhostexGpuiApp {
             } else {
                 2.0
             }))
-            // In the Floating sidebar layout the rail is the card's left half and paints what the
-            // sidebar paints, so the two read as one card (`render_rail_card`).
-            .bg(if crate::app::helpers::floating_sidebar_layout() {
-                if crate::app::helpers::window_art_frosted().is_some() {
-                    // The card's frosted glass shows, as behind the sidebar (CDXC:Workarea
-                    // 2026-11-25 in native_sidebar/host.rs).
-                    gpui::transparent_black().into()
-                } else {
-                    crate::app::helpers::sidebar_chrome_fill(appearance.glass, 180.0)
-                }
-            } else {
-                // The whole column, its top slot under the macOS lights included, with a floating
-                // panel open or not (CDXC:Titlebar 2026-12-08 on `floating_reveal_lights_tab` in
-                // app/floating_reveal/model.rs).
-                sidebar_rail_fill(appearance.glass)
-            })
+            // The whole column, its top slot under the macOS lights included, with a floating
+            // panel open or not (CDXC:Titlebar 2026-12-08 on `floating_reveal_lights_tab` in
+            // app/floating_reveal/model.rs).
+            .bg(sidebar_rail_fill(appearance.glass))
             // Which half has the pointer, for the hidden sidebar's reveal
             // (`sidebar_rail_reveal_hover`); a press starts its wait again.
             .on_mouse_move(
@@ -724,37 +709,29 @@ impl GhostexGpuiApp {
             // Above the rail the body row's top gutter shows the sidebar's tint (the work area
             // frame's glass ring); the sidebar's colour at the rail's extra cover laid over it
             // makes the same tint as the rail's, so the rail's column runs to the window's top.
-            .when(
-                appearance.glass
-                    && RAIL_DIVIDER_TOP < 0.0
-                    && !crate::app::helpers::floating_sidebar_layout(),
-                |rail| {
-                    rail.child(
-                        div()
-                            .absolute()
-                            .top(px(RAIL_DIVIDER_TOP))
-                            .left_0()
-                            .right_0()
-                            .h(px(-RAIL_DIVIDER_TOP))
-                            .bg(rail_glass_gutter_tint(sidebar_glass_tint())),
-                    )
-                },
-            )
-            .when(
-                !self.sidebar_layout_collapsed() && !crate::app::helpers::floating_sidebar_layout(),
-                |rail| {
-                    rail.child(
-                        div()
-                            .id("ghostex-gpui-sidebar-rail-divider")
-                            .absolute()
-                            .top(px(divider_top))
-                            .bottom_0()
-                            .right_0()
-                            .w(px(1.0))
-                            .bg(crate::app::helpers::work_area_frame_border_color()),
-                    )
-                },
-            )
+            .when(appearance.glass && RAIL_DIVIDER_TOP < 0.0, |rail| {
+                rail.child(
+                    div()
+                        .absolute()
+                        .top(px(RAIL_DIVIDER_TOP))
+                        .left_0()
+                        .right_0()
+                        .h(px(-RAIL_DIVIDER_TOP))
+                        .bg(rail_glass_gutter_tint(sidebar_glass_tint())),
+                )
+            })
+            .when(!self.sidebar_layout_collapsed(), |rail| {
+                rail.child(
+                    div()
+                        .id("ghostex-gpui-sidebar-rail-divider")
+                        .absolute()
+                        .top(px(divider_top))
+                        .bottom_0()
+                        .right_0()
+                        .w(px(1.0))
+                        .bg(crate::app::helpers::work_area_frame_border_color()),
+                )
+            })
             // The top slot, the sidebar's top row's height: Toggle sidebar on that row's line, in
             // a drag band (`render_sidebar_rail_sidebar_toggle`). The divider runs past it to the
             // window's top.

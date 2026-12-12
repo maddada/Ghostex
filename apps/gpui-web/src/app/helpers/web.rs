@@ -324,8 +324,6 @@ pub(crate) fn apply_settings_theme_colours() {
         Ordering::Relaxed,
     );
     crate::app::helpers::refresh_window_art(object);
-    // Framed work area or Floating sidebar (`windowLayout`), read as the desktop reads it.
-    crate::app::helpers::refresh_window_layout(object);
     // The panels' slide speed (Settings > Window & Layout), which the floating sidebar slides at.
     crate::app::panel_motion::refresh_panel_motion_speed(object);
 }

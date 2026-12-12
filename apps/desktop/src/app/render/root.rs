@@ -291,14 +291,7 @@ impl Render for GhostexGpuiApp {
         #[cfg(target_os = "macos")]
         self.refresh_window_lights_span();
         let sidebar_frame = self.panel_motion.sidebar.frame();
-        let rail = {
-            let rail = self.render_sidebar_rail(window, cx);
-            if floating_sidebar_layout() {
-                self.render_rail_card(rail, sidebar_frame.animating || sidebar_chrome_visible)
-            } else {
-                rail
-            }
-        };
+        let rail = self.render_sidebar_rail(window, cx);
         let card_left_gutter =
             self.work_area_frame_left_gutter(sidebar_frame.animating || sidebar_chrome_visible);
         // The card steps around the macOS lights while it starts at the rail's edge, and while the
@@ -593,9 +586,6 @@ impl Render for GhostexGpuiApp {
                     .map(|row| {
                         if window_glass_active() {
                             row.bg(window_body_row_background())
-                        } else if floating_sidebar_layout() {
-                            // The work area's colour behind the floating sidebar card.
-                            row.bg(workspace_column_background())
                         } else {
                             row.bg(work_area_frame_gutter_fill())
                         }
@@ -630,7 +620,7 @@ impl Render for GhostexGpuiApp {
                                         .id("ghostex-gpui-docked-sidebar")
                                         .w(px(self.sidebar_width))
                                         .h_full()
-                                        .child(self.render_sidebar_card(cx)),
+                                        .child(self.render_docked_native_sidebar(cx)),
                                 )
                                 .child(self.render_sidebar_resize_divider(cx))
                                 .into_any_element(),
@@ -662,7 +652,7 @@ impl Render for GhostexGpuiApp {
                                         this.disarm_floating_reveal_edge();
                                     }
                                 }))
-                                .child(self.render_sidebar_card(cx)),
+                                .child(self.render_docked_native_sidebar(cx)),
                         )
                     })
                     .when(sidebar_chrome_visible && !sidebar_frame.animating, |this| {
@@ -719,21 +709,11 @@ impl Render for GhostexGpuiApp {
                         // The gutter between the card and the window: the body row holds the top one,
                         // this wrapper the others, the divider's 1pt counting toward it beside the
                         // sidebar, and none beside the rail (`work_area_frame_left_gutter`).
-                        // The Floating sidebar layout draws the work area flat, to the window's
-                        // right and bottom edges (CDXC:Workarea 2026-11-25 in
-                        // helpers/work_area_frame.rs).
-                        let floating = floating_sidebar_layout();
-                        let margin = px(if floating {
-                            0.0
-                        } else {
-                            WORK_AREA_FRAME_MARGIN
-                        });
+                        let margin = px(WORK_AREA_FRAME_MARGIN);
                         let left = px(card_left_gutter);
                         // Stepping around the lights, the card keeps its border's room and paints
                         // the line itself, around the step (`work_area_card_notch_overlay`).
-                        let card = if floating {
-                            column
-                        } else if card_notch.is_some() {
+                        let card = if card_notch.is_some() {
                             column
                                 .border(px(WORK_AREA_FRAME_BORDER))
                                 .border_color(gpui::transparent_black())
