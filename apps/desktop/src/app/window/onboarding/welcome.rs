@@ -15,8 +15,10 @@ use std::rc::Rc;
 
 /// The Ghostex v10 launch video.
 const INTRO_VIDEO_ID: &str = "QzjFB4J6-8E";
-const CARD_WIDTH: f32 = 400.0;
-const CARD_HEIGHT: f32 = 225.0;
+/// CDXC:Onboarding 2026-12-12 DECISION:
+/// User, on the Welcome screen: "make the video here bigger please". The card is 576x324 (16:9, was 400x225), still under the 1600x900 still.
+const CARD_WIDTH: f32 = 576.0;
+const CARD_HEIGHT: f32 = 324.0;
 const POPUP_WIDTH: f32 = 768.0;
 const POPUP_HEIGHT: f32 = 432.0;
 
