@@ -1,507 +1,390 @@
-//! What "How Ghostex works" says and shows: the hero, the first chat step by step, five ways people
-//! use Ghostex with the README's pictures (assets/onboarding/way-*.webp), and the button to start.
-use super::super::native_modal_kit::words::tr_text;
-use super::super::native_modal_kit::*;
+//! The first chat, then a walkthrough pairing each short request with its result.
+use super::super::native_modal_kit::{css_mix, hsla, modal_icon, words::tr_text};
+use super::hero::margin;
 use super::window::GpuiGhostexWayModalWindow;
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, Context, FontWeight, InteractiveElement as _, IntoElement, ObjectFit,
-    ParentElement as _, StatefulInteractiveElement as _, Styled as _, StyledImage as _, div, img,
-    px,
+    Context, Div, FontWeight, InteractiveElement as _, ObjectFit, ParentElement as _,
+    StatefulInteractiveElement as _, Styled as _, StyledImage as _, div, img, px,
 };
 
-/// The width every section lines up to.
-const COLUMN_WIDTH: f32 = 880.0;
-const PICTURE_WIDTH: f32 = 500.0;
-/// The README pictures are 1600x1047.
-const PICTURE_HEIGHT: f32 = 327.0;
-const ROW_GAP: f32 = 44.0;
-const CARD_GAP: f32 = 14.0;
-const CARD_WIDTH: f32 = (COLUMN_WIDTH - 2.0 * CARD_GAP) / 3.0;
-
-/// The hero chat box's suggestions.
-const TRY_SAYING: [&str; 5] = [
-    "live page",
-    "show me options",
-    "make a plan",
-    "chart it",
-    "tell me when it's done",
-];
-
-/// The first chat, step by step: icon, title, what to do, and the line to type (step two).
-const FIRST_CHAT: [(&str, &str, &str, Option<&str>); 3] = [
+const START: [(&str, &str, &str); 3] = [
     (
         "titlebar/message-plus.svg",
         "Open a chat",
-        "Press New session at the top of the sidebar, then pick a project and an agent, like Claude Code or Codex.",
-        None,
+        "Click New session in the sidebar. Pick a project and an agent, like Claude Code or Codex.",
+    ),
+    (
+        "titlebar/git-branch.svg",
+        "Choose how to work",
+        "For a single task, just type in a regular thread. For ongoing work, we recommend one coordinator per project.",
     ),
     (
         "titlebar/send.svg",
-        "Say what you want",
-        "Plain words, the way you'd ask a teammate. Add how you want the answer.",
-        Some("Add a dark mode switch to Settings. Live page when you're done."),
-    ),
-    (
-        "titlebar/inbox.svg",
-        "Answer when it asks",
-        "Questions, finished pages and to-dos wait in the Inbox above the chat box. Most take one click.",
-        None,
+        "Start a coordinator",
+        "Turn on Coordinator above the chat box. Tell it your goal. Keep coming back to this chat for new tasks and follow-ups.",
     ),
 ];
 
-struct Way {
-    picture: &'static str,
-    /// The phones picture is taller than wide: it sits on a backdrop instead of filling the frame.
-    contain: bool,
+#[derive(Clone, Copy)]
+enum Picture {
+    Threads,
+    Designs,
+    Inbox,
+    Report,
+    Phones,
+}
+
+struct Lesson {
     title: &'static str,
-    body: &'static str,
-    you_say: &'static str,
+    prompt: &'static str,
+    explanation: &'static str,
+    picture: Picture,
     caption: &'static str,
 }
 
-const WAYS: [Way; 5] = [
-    Way {
-        picture: "onboarding/way-delegate.webp",
-        contain: false,
-        title: "Hand off a whole project",
-        body: "Turn on Coordinator when you start a chat. It splits the work into threads, each in its own worktree and on any agent, and their reports come back to this one chat.",
-        you_say: "Juniper 3.0 goes out Friday. A thread per piece, and show me choices as Live pages.",
-        caption: "The coordinator starts a thread for each piece and says what's done.",
+const GUIDE: [Lesson; 5] = [
+    Lesson {
+        title: "Start with the goal",
+        prompt: "Get Juniper 3.0 ready for Friday.",
+        explanation: "Your coordinator briefs a thread for each task. Separate tasks can run at the same time. If two need to change the same code, it can have one wait for the other.",
+        picture: Picture::Threads,
+        caption: "The threads report back to one chat. You can keep talking there as they work.",
     },
-    Way {
-        picture: "onboarding/way-coordinator.webp",
-        contain: false,
-        title: "Get a report about everything",
-        body: "Say \"live page\" and the agent answers with a page you can read in a minute: what's done, what's moving and what's blocked. The Work panel beside it is sorted by what needs you.",
-        you_say: "live page: where is everything?",
-        caption: "A report with its Live pages, and the Work panel on the right.",
+    Lesson {
+        title: "Follow up in the same chat",
+        prompt: "Show me ways to link a bank.",
+        explanation: "Ask for options right here. Your coordinator can send the request back to the bank sync thread, so you don’t have to find it or explain the feature again.",
+        picture: Picture::Designs,
+        caption: "On the Live page, compare the designs, pick one and send your choice.",
     },
-    Way {
-        picture: "onboarding/way-page-bank.webp",
-        contain: false,
-        title: "Ask for options, get real screens",
-        body: "Designs come back drawn as the real screen, the recommended one marked, with what each costs. Pick one and the agent gets your answer.",
-        you_say: "How should linking a bank look for a new household? Show me options.",
-        caption: "Three ways to link a bank, each drawn as the real screen.",
+    Lesson {
+        title: "Say when to ask you",
+        prompt: "Always ask before posting release notes.",
+        explanation: "Confirm the preference to save it for future tasks. When it’s time to publish, answer Yes or No in the Inbox above the chat box. Other threads can keep going while you decide.",
+        picture: Picture::Inbox,
+        caption: "The Inbox also holds design choices, questions and to-dos.",
     },
-    Way {
-        picture: "onboarding/way-inbox.webp",
-        contain: false,
-        title: "Everything that needs you, in one Inbox",
-        body: "Questions, pages to answer and to-dos wait above the chat box. Answer right from the list: Yes, No, Done or a pick.",
-        you_say: "Ask me before anything goes public.",
-        caption: "Pages, questions and to-dos, answered from the list.",
+    Lesson {
+        title: "Get a report you can scan",
+        prompt: "Show unstarted issues on a Live page.",
+        explanation: "Ask for a Live page to see what’s left. Click Open to read the report, then tell your coordinator which issue to tackle next.",
+        picture: Picture::Report,
+        caption: "This report found 12 open GitHub issues nobody had started.",
     },
-    Way {
-        picture: "onboarding/way-phones.webp",
-        contain: true,
-        title: "Keep going from your phone",
-        body: "Pair your phone with Connect a Phone in the sidebar's menu. The same chats, Inbox and Live pages go with you, so you can answer from anywhere while your computer does the work.",
-        you_say: "Tell me when it's done.",
-        caption: "The same chat and Work panel on iPhone and Android.",
+    Lesson {
+        title: "Pick up from your phone",
+        prompt: "Tell me when the bank tests finish.",
+        explanation: "Choose Connect a Phone in the sidebar menu and scan the code. Open the same chat on your phone to answer questions and review Live pages while your computer works.",
+        picture: Picture::Phones,
+        caption: "Choose which banks to ship from your iPhone or Android phone.",
     },
 ];
 
 impl GpuiGhostexWayModalWindow {
-    pub(super) fn render_hero(&self) -> AnyElement {
-        let p = self.palette;
-        let eyebrow = div()
-            .px(px(12.0))
-            .py(px(4.0))
-            .rounded_full()
-            .border_1()
-            .border_color(hsla(p.hairline))
-            .bg(hsla(p.panel))
-            .text_size(px(12.0))
-            .line_height(px(16.0))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(hsla(p.muted))
-            .child(tr_text("How Ghostex works"));
-        let composer = div()
-            .mt(px(30.0))
-            .w(px(560.0))
-            .h(px(56.0))
-            .pl(px(20.0))
-            .pr(px(10.0))
-            .flex()
-            .items_center()
-            .gap(px(10.0))
-            .rounded(px(16.0))
-            .border_1()
-            .border_color(hsla(p.hairline))
-            .bg(hsla(p.raised))
-            .shadow_lg()
-            .child(
-                div()
-                    .flex_1()
-                    .flex()
-                    .items_center()
-                    .overflow_hidden()
-                    .text_size(px(16.0))
-                    .line_height(px(22.0))
-                    .whitespace_nowrap()
-                    .child(self.typed_text())
-                    .child(
-                        div()
-                            .ml(px(1.0))
-                            .w(px(2.0))
-                            .h(px(20.0))
-                            .rounded(px(1.0))
-                            .bg(hsla(p.foreground)),
-                    ),
-            )
-            .child(
-                div()
-                    .size(px(36.0))
-                    .flex_none()
-                    .rounded(px(11.0))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .bg(hsla(p.foreground))
-                    .child(modal_icon("titlebar/arrow-up.svg", 18.0, p.surface)),
-            );
-        let chips = div()
-            .mt(px(16.0))
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .justify_center()
-            .gap(px(8.0))
-            .child(
-                div()
-                    .mr(px(2.0))
-                    .text_size(px(13.0))
-                    .text_color(hsla(p.muted))
-                    .child(tr_text("Try saying")),
-            )
-            .children(TRY_SAYING.iter().map(|phrase| {
-                div()
-                    .px(px(12.0))
-                    .py(px(5.0))
-                    .rounded_full()
-                    .border_1()
-                    .border_color(hsla(p.hairline))
-                    .bg(hsla(p.panel))
-                    .text_size(px(13.0))
-                    .line_height(px(18.0))
-                    .child(*phrase)
-            }));
+    fn heading(&self, index: usize, label: &'static str, title: &'static str) -> Div {
         div()
-            .w(px(COLUMN_WIDTH))
+            .w_full()
+            .mb(px(21.))
             .flex()
             .flex_col()
-            .items_center()
-            .child(self.enter("ghostex-way-enter-eyebrow", 0, eyebrow))
+            .gap(px(6.))
             .child(
                 self.enter(
-                    "ghostex-way-enter-title",
+                    ("way-kicker", index),
+                    0,
+                    div()
+                        .text_size(px(13.))
+                        .line_height(px(18.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(hsla(self.colors.accent))
+                        .child(tr_text(label)),
+                ),
+            )
+            .child(
+                self.enter(
+                    ("way-heading", index),
                     1,
                     div()
-                        .mt(px(20.0))
-                        .text_size(px(44.0))
-                        .line_height(px(50.0))
+                        .text_size(px(32.))
+                        .line_height(px(39.))
                         .font_weight(FontWeight::BOLD)
-                        .child(tr_text("Just say what you want.")),
+                        .child(tr_text(title)),
                 ),
+            )
+    }
+
+    pub(super) fn render_walkthrough(&self, width: f32) -> Div {
+        let p = self.colors;
+        let available = width - margin(width) * 2.;
+        let narrow = available < 700.;
+        let step_width = if narrow {
+            available
+        } else {
+            (available - 48.) / 3.
+        };
+        let steps = START.iter().enumerate().map(|(i, &(icon, title, body))| {
+            let step = div()
+                .w(px(step_width))
+                .flex_none()
+                .flex()
+                .flex_col()
+                .border_t_1()
+                .border_color(hsla(p.line))
+                .pt(px(17.))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(9.))
+                        .text_color(hsla(p.accent))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(modal_icon(icon, 24., p.accent))
+                        .child(format!("{:02}", i + 1)),
+                )
+                .child(
+                    div()
+                        .mt(px(14.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_size(px(20.))
+                        .line_height(px(25.))
+                        .child(tr_text(title)),
+                )
+                .child(self.explanation(body));
+            self.enter(("way-step", i), 2 + i as u32, step)
+        });
+        div()
+            .w(px(available))
+            .flex_none()
+            .pt(px(30.))
+            .flex()
+            .flex_col()
+            .child(self.heading(0, "Start here", "Your first chat, step by step"))
+            .child(
+                div()
+                    .flex()
+                    .when(narrow, |row| row.flex_col())
+                    .gap(px(24.))
+                    .children(steps),
+            )
+            .child(div().mt(px(66.)).child(self.heading(
+                1,
+                "Try it with a coordinator",
+                "Get an app ready for launch",
+            )))
+            .children(
+                GUIDE
+                    .iter()
+                    .enumerate()
+                    .map(|(i, lesson)| self.lesson(i, lesson, available, narrow)),
+            )
+    }
+
+    fn explanation(&self, text: &'static str) -> Div {
+        div()
+            .mt(px(9.))
+            .text_size(px(15.))
+            .line_height(px(23.))
+            .text_color(hsla(self.colors.muted))
+            .child(tr_text(text))
+    }
+
+    fn lesson(&self, i: usize, lesson: &Lesson, available: f32, narrow: bool) -> Div {
+        let p = self.colors;
+        let gap = if narrow { 20. } else { 36. };
+        let text_width = if narrow { available } else { available * 0.35 };
+        let image_width = if narrow {
+            available
+        } else {
+            available - gap - text_width
+        };
+        let bubble = div().flex().justify_end().w_full().child(
+            div()
+                .max_w_full()
+                .bg(hsla(p.card))
+                .rounded(px(17.))
+                .rounded_br(px(4.))
+                .px(px(16.))
+                .py(px(11.))
+                .text_size(px(15.))
+                .line_height(px(22.))
+                .child(tr_text(lesson.prompt)),
+        );
+        let title = div()
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .child(
+                div()
+                    .text_size(px(13.))
+                    .text_color(hsla(p.accent))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(format!("{:02}", i + 1)),
             )
             .child(
-                self.enter(
-                    "ghostex-way-enter-subtitle",
-                    2,
-                    div()
-                        .mt(px(14.0))
-                        .max_w(px(640.0))
-                        .text_center()
-                        .text_size(px(17.0))
-                        .line_height(px(26.0))
-                        .text_color(hsla(p.muted))
-                        .child(tr_text(
-                            "Every chat is an agent working in one of your projects. Ask in plain words, and Ghostex keeps the work, the questions and the results in one place.",
-                        )),
-                ),
-            )
-            .child(self.enter("ghostex-way-enter-composer", 3, composer))
-            .child(self.enter("ghostex-way-enter-chips", 4, chips))
-            .into_any_element()
-    }
-
-    pub(super) fn render_first_chat(&self) -> AnyElement {
-        let p = self.palette;
-        let cards = FIRST_CHAT
-            .iter()
-            .enumerate()
-            .map(|(index, &(icon, title, body, example))| {
                 div()
-                    .w(px(CARD_WIDTH))
-                    .flex_none()
-                    .flex()
-                    .flex_col()
-                    .p(px(20.0))
-                    .rounded(px(16.0))
-                    .border_1()
-                    .border_color(hsla(p.hairline))
-                    .bg(hsla(p.panel))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(10.0))
-                            .child(
-                                div()
-                                    .size(px(34.0))
-                                    .rounded(px(10.0))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .border_1()
-                                    .border_color(hsla(p.hairline))
-                                    .bg(hsla(p.raised))
-                                    .child(modal_icon(icon, 17.0, p.foreground)),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(12.0))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(hsla(p.muted))
-                                    .child(format!("{}", index + 1)),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .mt(px(14.0))
-                            .text_size(px(17.0))
-                            .line_height(px(23.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(tr_text(title)),
-                    )
-                    .child(
-                        div()
-                            .mt(px(6.0))
-                            .text_size(px(14.0))
-                            .line_height(px(21.0))
-                            .text_color(hsla(p.muted))
-                            .child(tr_text(body)),
-                    )
-                    .children(example.map(|line| self.you_say_bubble(line, 13.5).mt(px(12.0))))
-            });
-        div()
-            .mt(px(80.0))
-            .w(px(COLUMN_WIDTH))
+                    .font_weight(FontWeight::BOLD)
+                    .text_size(px(26.))
+                    .line_height(px(31.))
+                    .child(tr_text(lesson.title)),
+            );
+        let text = div()
+            .w(px(text_width))
+            .flex_none()
             .flex()
             .flex_col()
-            .child(self.section_heading("Start here", "Your first chat, step by step"))
-            .child(div().mt(px(20.0)).flex().gap(px(CARD_GAP)).children(cards))
-            .into_any_element()
-    }
-
-    pub(super) fn render_ways(&self) -> AnyElement {
-        let rows = WAYS
-            .iter()
-            .enumerate()
-            .map(|(index, way)| self.way_row(index, way));
-        div()
-            .mt(px(80.0))
-            .w(px(COLUMN_WIDTH))
+            .child(self.enter(("way-title", i), 0, title))
+            .child(self.enter(("way-bubble", i), 1, bubble.mt(px(18.)).mb(px(8.))))
+            .child(self.enter(("way-detail", i), 2, self.explanation(lesson.explanation)));
+        let picture = div()
+            .w(px(image_width))
+            .flex_none()
             .flex()
             .flex_col()
-            .child(self.section_heading("Every day", "Five ways people use Ghostex"))
-            .children(rows)
-            .into_any_element()
+            .items_center()
+            .gap(px(12.))
+            .child(self.enter(
+                ("way-picture", i),
+                2,
+                self.picture(lesson.picture, image_width),
+            ))
+            .child(
+                self.enter(
+                    ("way-caption", i),
+                    1,
+                    div()
+                        .w_full()
+                        .text_center()
+                        .text_size(px(13.))
+                        .line_height(px(19.))
+                        .text_color(hsla(p.muted))
+                        .child(tr_text(lesson.caption)),
+                ),
+            );
+        let row = div()
+            .w_full()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(gap))
+            .when(narrow, |row| row.flex_col())
+            .border_t_1()
+            .border_color(hsla(p.line))
+            .py(px(36.));
+        if !narrow && i % 2 == 1 {
+            row.child(picture).child(text)
+        } else {
+            row.child(text).child(picture)
+        }
     }
 
-    pub(super) fn render_finish(&self, cx: &mut Context<Self>) -> AnyElement {
-        let p = self.palette;
-        let fills = p.primary_button_fills();
+    fn picture(&self, picture: Picture, width: f32) -> Div {
+        let frame = div()
+            .relative()
+            .rounded(px(12.))
+            .overflow_hidden()
+            .shadow_lg();
+        // Frame the answer and its controls at a readable scale. Coordinates are in the
+        // original README screenshots, including the single report in gx-hero-9.webp.
+        let desktop = (1600., 1047.);
+        let (path, (w, h), (x, y, crop_w, crop_h)) = match picture {
+            Picture::Threads => (
+                "onboarding/way-delegate.webp",
+                desktop,
+                (580., 185., 780., 375.),
+            ),
+            Picture::Designs => (
+                "onboarding/way-page-bank.webp",
+                desktop,
+                (224., 164., 1152., 748.),
+            ),
+            Picture::Inbox => (
+                "onboarding/way-inbox.webp",
+                desktop,
+                (580., 410., 780., 464.),
+            ),
+            Picture::Report => (
+                "onboarding/way-coordinator.webp",
+                (1920., 1199.),
+                (682., 372., 900., 337.),
+            ),
+            Picture::Phones => {
+                let width = width.min(390.);
+                return frame.w(px(width)).h(px(width * 1.037)).child(
+                    img("onboarding/way-phones.webp")
+                        .size_full()
+                        .object_fit(ObjectFit::Contain),
+                );
+            }
+        };
+        let scale = width / crop_w;
+        frame.w(px(width)).h(px(crop_h * scale)).child(
+            img(path)
+                .absolute()
+                .left(px(-x * scale))
+                .top(px(-y * scale))
+                .w(px(w * scale))
+                .h(px(h * scale)),
+        )
+    }
+
+    pub(super) fn render_finish(&self, cx: &mut Context<Self>) -> Div {
+        let p = self.colors;
         let start = div()
             .id("ghostex-way-start")
             .role(gpui::Role::Button)
             .aria_label("Start using Ghostex")
-            .h(px(44.0))
-            .px(px(28.0))
-            .rounded(px(12.0))
+            .h(px(50.))
+            .px(px(26.))
+            .mt(px(24.))
+            .rounded(px(12.))
             .flex()
+            .gap(px(10.))
             .items_center()
             .justify_center()
-            .bg(hsla(fills.rest))
-            .text_color(hsla(p.primary_button_text()))
-            .text_size(px(15.0))
+            .bg(hsla(p.accent))
+            .text_color(hsla(p.ink))
+            .text_size(px(16.))
             .font_weight(FontWeight::SEMIBOLD)
             .cursor_pointer()
-            .hover(move |style| style.bg(hsla(fills.hover)))
-            .active(move |style| style.bg(hsla(fills.pressed)))
+            .hover(move |s| s.bg(hsla(css_mix(p.text, 0.18, p.accent))).shadow_md())
+            .active(move |s| s.bg(hsla(css_mix(p.ink, 0.12, p.accent))))
             .on_click(cx.listener(|this, _, window, cx| this.close(window, cx)))
-            .child(tr_text("Start using Ghostex"));
+            .child(tr_text("Start using Ghostex"))
+            .child(modal_icon("titlebar/arrow-right.svg", 20., p.ink));
+        let title = div()
+            .mt(px(16.))
+            .text_center()
+            .text_size(px(42.))
+            .line_height(px(50.))
+            .font_weight(FontWeight::BOLD)
+            .child(tr_text("Stuck? Just ask."));
+        let help = div()
+            .mt(px(12.))
+            .max_w(px(430.))
+            .text_center()
+            .text_size(px(16.))
+            .line_height(px(24.))
+            .child(tr_text(
+                "Open Ask Ghostex AI in the sidebar. Ask how something works or have it change a setting for you.",
+            ));
         div()
-            .mt(px(72.0))
-            .w(px(COLUMN_WIDTH))
-            .py(px(36.0))
-            .px(px(32.0))
-            .flex()
-            .flex_col()
-            .items_center()
-            .rounded(px(20.0))
-            .border_1()
-            .border_color(hsla(p.hairline))
-            .bg(hsla(p.panel))
-            .child(
-                div()
-                    .text_size(px(24.0))
-                    .line_height(px(30.0))
-                    .font_weight(FontWeight::BOLD)
-                    .child(tr_text("Stuck? Just ask.")),
-            )
-            .child(
-                div()
-                    .mt(px(8.0))
-                    .max_w(px(560.0))
-                    .text_center()
-                    .text_size(px(15.0))
-                    .line_height(px(23.0))
-                    .text_color(hsla(p.muted))
-                    .child(tr_text(
-                        "Ask Ghostex AI, pinned in the sidebar. It knows every setting and can change one for you.",
-                    )),
-            )
-            .child(div().mt(px(22.0)).child(start))
-            .into_any_element()
-    }
-
-    fn section_heading(&self, kicker: &'static str, title: &'static str) -> AnyElement {
-        let p = self.palette;
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(6.0))
-            .child(
-                div()
-                    .text_size(px(12.0))
-                    .line_height(px(16.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(hsla(p.muted))
-                    .child(tr_text(kicker)),
-            )
-            .child(
-                div()
-                    .text_size(px(28.0))
-                    .line_height(px(34.0))
-                    .font_weight(FontWeight::BOLD)
-                    .child(tr_text(title)),
-            )
-            .into_any_element()
-    }
-
-    /// One way to use Ghostex: the words and what you'd type on one side, its picture on the other,
-    /// the sides swapping from row to row.
-    fn way_row(&self, index: usize, way: &Way) -> AnyElement {
-        let p = self.palette;
-        let text = div()
-            .w(px(COLUMN_WIDTH - PICTURE_WIDTH - ROW_GAP))
-            .flex_none()
-            .flex()
-            .flex_col()
-            .child(
-                div()
-                    .size(px(28.0))
-                    .rounded_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .border_1()
-                    .border_color(hsla(p.hairline))
-                    .text_size(px(13.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(format!("{}", index + 1)),
-            )
-            .child(
-                div()
-                    .mt(px(14.0))
-                    .text_size(px(22.0))
-                    .line_height(px(28.0))
-                    .font_weight(FontWeight::BOLD)
-                    .child(tr_text(way.title)),
-            )
-            .child(
-                div()
-                    .mt(px(8.0))
-                    .text_size(px(15.0))
-                    .line_height(px(23.0))
-                    .text_color(hsla(p.muted))
-                    .child(tr_text(way.body)),
-            )
-            .child(
-                div()
-                    .mt(px(18.0))
-                    .text_size(px(12.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(hsla(p.muted))
-                    .child(tr_text("You say")),
-            )
-            .child(self.you_say_bubble(way.you_say, 14.5).mt(px(6.0)));
-        let frame = div()
-            .w(px(PICTURE_WIDTH))
-            .h(px(PICTURE_HEIGHT))
-            .rounded(px(14.0))
-            .overflow_hidden()
-            .border_1()
-            .border_color(hsla(p.hairline))
-            .bg(hsla(if p.light {
-                gpui::rgb(0x1b1d22)
-            } else {
-                p.raised
-            }))
-            .shadow_lg()
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(
-                img(way.picture)
-                    .w(px(PICTURE_WIDTH))
-                    .h(px(PICTURE_HEIGHT))
-                    .object_fit(if way.contain {
-                        ObjectFit::Contain
-                    } else {
-                        ObjectFit::Cover
-                    }),
-            );
-        let picture = div()
-            .flex_none()
-            .flex()
-            .flex_col()
-            .gap(px(10.0))
-            .child(frame)
-            .child(
-                div()
-                    .text_size(px(13.0))
-                    .line_height(px(18.0))
-                    .text_color(hsla(p.muted))
-                    .child(tr_text(way.caption)),
-            );
-        let row = div()
-            .mt(px(if index == 0 { 28.0 } else { 56.0 }))
             .w_full()
+            .relative()
+            .flex_none()
+            .px(px(24.))
+            .py(px(78.))
             .flex()
+            .flex_col()
             .items_center()
-            .gap(px(ROW_GAP));
-        if index % 2 == 1 {
-            row.child(picture).child(text).into_any_element()
-        } else {
-            row.child(text).child(picture).into_any_element()
-        }
-    }
-
-    /// What the user types, drawn like their own message in a chat.
-    fn you_say_bubble(&self, line: &'static str, text_size: f32) -> gpui::Div {
-        let p = self.palette;
-        div()
-            .px(px(14.0))
-            .py(px(10.0))
-            .rounded(px(14.0))
-            .border_1()
-            .border_color(hsla(p.hairline))
-            .bg(hsla(p.raised))
-            .text_size(px(text_size))
-            .line_height(px(text_size + 7.0))
-            .child(tr_text(line))
+            .child(self.landscape(true))
+            .child(self.enter(
+                ("way-flower", 0),
+                0,
+                div().child(modal_icon("titlebar/ghostex.svg", 48., p.accent)),
+            ))
+            .child(self.enter(("way-help", 0), 1, title))
+            .child(self.enter(("way-help-copy", 0), 2, help))
+            .child(self.enter(("way-start-in", 0), 3, start))
     }
 }

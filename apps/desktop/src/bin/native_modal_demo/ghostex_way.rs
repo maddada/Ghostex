@@ -3,7 +3,7 @@
 //! (window/modal_window_frame.rs); the preview draws the same button inside the corner with the
 //! same rule: it shows while the pointer is in the card's top 80px or on the X (state `hover`
 //! shows it without the pointer, for a screenshot), fading in and out as the app's does. With no
-//! state (or `animate`) it opens with its entrance and the chat box types; `still` holds its first
+//! state (or `animate`) it opens with its entrance and the chat box types once; `still` holds its first
 //! line with no motion, `scroll-<points>` also starts that far down.
 use super::ghostex_way_modal::*;
 use super::native_modal_kit::*;
@@ -109,7 +109,33 @@ pub(super) fn open(demo: &super::DemoEnv, cx: &mut App) {
         GHOSTEX_WAY_MODAL_HEIGHT,
         move |window, cx| {
             let content = cx.new(|cx| {
-                let mut view = GpuiGhostexWayModalWindow::new(palette, host, animate, window, cx);
+                let background = cx.background_executor().clone();
+                let mut view = GpuiGhostexWayModalWindow::new(
+                    palette,
+                    host,
+                    animate,
+                    move |id| {
+                        background.spawn(async move {
+                            // Use cached theme artwork without contacting the running app.
+                            let art = ghostex_settings_catalog::artwork_by_id(id)?;
+                            let store = std::env::var_os("GHOSTEX_COMPONENT_STORE_DIR")
+                                .map(std::path::PathBuf::from)
+                                .unwrap_or_else(|| {
+                                    ghostex_paths::GhostexPaths::resolve()
+                                        .data_dir
+                                        .join("components")
+                                });
+                            std::fs::read(
+                                store
+                                    .join("theme-art")
+                                    .join(ghostex_settings_catalog::artwork_file_name(art)),
+                            )
+                            .ok()
+                        })
+                    },
+                    window,
+                    cx,
+                );
                 if let Some(y) = scroll {
                     view.preview_scroll_to(y, cx);
                 }

@@ -161,22 +161,17 @@ pub(crate) async fn serve(
 
 /// The read-only note of a page a v1 coordinator's Resources list opened (`?gx-readonly=1`).
 const WORKER_PAGE_NOTE: &str =
-    "Read-only: a Worker posted this page, so answers sent from here go nowhere.";
+    "You can review this page here, but it belongs to a Worker. To reply, type your answer in the coordinator’s chat.";
 /// The read-only note of a page opened from its file that no session published
 /// (`file_page.rs`).
 const FILE_PAGE_NOTE: &str =
-    "Read-only: no agent sent this page, so answers sent from here go nowhere.";
-
-/// What the page API's `submit` says when a page opened from its file refuses to send
-/// (`window.__gxReadOnlyWhy`); a Worker's page keeps the API's own words.
-const FILE_PAGE_REFUSAL: &str =
-    "No agent sent this page, so it is read-only here. Nothing was sent.";
+    "You can read this file, but it isn’t linked to an agent. To reply, open the original Live page in chat or send a chat message.";
 
 /// The page opened read-only: `window.__gxReadOnly` makes the page API's `submit` refuse (so no
-/// answers leave it, whatever the page's own script does), and a note says why.
+/// answers leave it, whatever the page's own script does), and the info button explains why.
 ///
 /// CDXC:SessionChat 2026-12-08 DECISION:
-/// User (Q4, picked "Send straight to the thread"): a page a v2 coordinator's thread posted takes answers wherever it is opened, and they go straight to that thread (thread_answers.rs), so `serve` no longer opens it read-only. This supersedes the 2026-10-30 rule ("a page opened from the coordinator's list must not send answers on its own") for v2 coordinators only: a v1 coordinator's list still opens its threads' pages read-only, and pressing Send there says nothing was sent and why. A page opened from its file that no session published stays read-only everywhere.
+/// User (Q4, picked "Send straight to the thread"): a page a v2 coordinator's thread posted takes answers wherever it is opened, and they go straight to that thread (thread_answers.rs), so `serve` no longer opens it read-only. This supersedes the 2026-10-30 rule ("a page opened from the coordinator's list must not send answers on its own") for v2 coordinators only: a v1 coordinator's list still opens its threads' pages read-only, with replies handled in the coordinator’s chat. A page opened from its file that no session published stays read-only everywhere.
 pub(super) fn with_read_only(page: Vec<u8>, note: &str) -> Vec<u8> {
     let script = read_only_script(note);
     let Ok(html) = String::from_utf8(page) else {
@@ -187,19 +182,11 @@ pub(super) fn with_read_only(page: Vec<u8>, note: &str) -> Vec<u8> {
 
 /// The script [`with_read_only`] puts after `<head>`.
 fn read_only_script(note: &str) -> String {
-    let why = if note == FILE_PAGE_NOTE {
-        format!(
-            "window.__gxReadOnlyWhy={};",
-            serde_json::Value::from(FILE_PAGE_REFUSAL)
-                .to_string()
-                .replace('<', "\\u003c")
-        )
-    } else {
-        String::new()
-    };
     format!(
-        "<script>window.__gxReadOnly=true;{why}document.addEventListener('DOMContentLoaded',function(){{var n=document.createElement('div');n.textContent={};n.style.cssText='position:fixed;top:8px;right:8px;z-index:2147483647;max-width:280px;padding:6px 10px;border-radius:8px;font:12px/1.35 system-ui,sans-serif;background:rgba(236,236,240,.86);color:#1c1c1e;-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);box-shadow:0 1px 6px rgba(0,0,0,.18);pointer-events:none';document.body.appendChild(n);}});</script>",
-        serde_json::Value::from(note).to_string().replace('<', "\\u003c")
+        "<script>window.__gxReadOnly=true;window.__gxReadOnlyWhy={};</script>",
+        serde_json::Value::from(note)
+            .to_string()
+            .replace('<', "\\u003c")
     )
 }
 

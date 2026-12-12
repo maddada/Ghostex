@@ -9094,7 +9094,10 @@ opens it. The pill says just Resources and stays while the chat has anything to
 list, with a number only while a question is unanswered (none: just its word).
 The count and the list cover the whole conversation, including what the chat hasn't
 loaded. A coordinator's list also has Worker pages: the pages its Workers posted,
-closed Workers included, each with the Worker's name. They open read-only there.
+closed Workers included, each with the Worker's name. In Coordinator v2, replies
+go directly to the thread that asked. In older coordinators, you can review the
+page here and reply in the coordinator's chat. When answers are disabled, hover
+over, focus or tap the info icon at the top right to see why and where to reply.
 Each group (Unanswered, Earlier, Worker pages) shows its newest 30 rows at first
 (Unanswered always in full) with its own "Show all N" under them, which loads the
 rest; a folded group shows none.
@@ -10759,10 +10762,11 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   and Back. Start chatting closes setup and opens a new chat with
   your default agent (in Main Hub on a new computer), ready to type in; with
   no project yet the button is Add a project and Add Project opens. Then
-  Ghostex opens How Ghostex works: your first chat step by step, then five
-  real ways to use Ghostex, each a line you can type (like "live page" for a
-  report about everything, or "show me options") with a picture of what comes
-  back. Escape or the X that shows when you point near its top closes it, and
+  Ghostex opens How Ghostex works. Click a sample prompt to preview the reply
+  without sending anything. Scroll down to see how to start a regular thread
+  or a coordinator. Short requests and screenshots show how to compare designs
+  on a Live page, answer in the Inbox and follow up in the same chat.
+  Escape or the X that shows when you point near the top closes the guide, and
   `ghostex debug show-modal ghostex-way` opens it again. Closing the window
   instead (with no project yet) leaves setup unfinished and opens Add Project;
   it comes back on the next launch only if there is still no project. Reopen

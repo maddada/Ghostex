@@ -1,5 +1,5 @@
-//! The "How Ghostex works" explainer window: `window.rs` (the window, its typing chat box and
-//! keys) and `sections.rs` (what it says and shows).
+//! The "How Ghostex works" window, its interactive example and the illustrated walkthrough.
+mod hero;
 mod sections;
 mod window;
 
