@@ -32,8 +32,15 @@ pub(crate) const UI_HOVER_WASH_ALPHA: f32 = 0.04;
 pub(crate) const UI_TEXT_TITLE: f32 = 15.0;
 /// A dialog's body copy and a setting's title.
 pub(crate) const UI_TEXT_BODY: f32 = 13.0;
-/// Small copy: a setting's subtitle, a field's label.
-pub(crate) const UI_TEXT_SMALL: f32 = 12.0;
+/// Small copy: a setting's subtitle, a field's label. The floor, like every text size.
+pub(crate) const UI_TEXT_SMALL: f32 = UI_TEXT_MIN;
+/// The smallest text the app draws, at 100% zoom: the size of the words in the pills above the chat
+/// box (native_chat/pills_strip.rs, chat_pills.rs). A zoomed area multiplies it by its zoom like
+/// any other size; nothing goes under it.
+///
+/// CDXC:DesignSystem 2026-12-12 DECISION:
+/// User: "font is super tiny please make it bigger! ... we should have minimum size for font in this app which is the font of text in the pills of the chat box pills bar. any smaller is too tiny man". No text in the desktop app or the GPUI web build is smaller than the chat box pills' 13px (times the area's zoom): tooltips, badges, the sidebar, Inbox, menus, Settings, the Board, chat metadata and every other surface.
+pub(crate) const UI_TEXT_MIN: f32 = 13.0;
 /// How wide the focus ring is, outside the element's border.
 pub(crate) const UI_FOCUS_RING_WIDTH: f32 = 3.0;
 /// How strong the focus ring is: the ring colour at this alpha.
