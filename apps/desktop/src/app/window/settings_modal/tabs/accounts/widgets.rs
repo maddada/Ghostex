@@ -85,7 +85,7 @@ pub(crate) fn account_identity(p: &SettingsPalette, account: &Account) -> AnyEle
         .child(
             v_flex()
                 .font_family(MODAL_MONO_FONT)
-                .text_size(px(11.0))
+                .text_size(px(13.0))
                 .line_height(px(14.3))
                 .text_color(hsla(p.foreground))
                 .child(figure(
@@ -175,7 +175,7 @@ pub(crate) fn copy_command<V: 'static>(
                 .flex_1()
                 .min_w_0()
                 .font_family(MODAL_MONO_FONT)
-                .text_size(px(11.0))
+                .text_size(px(13.0))
                 .line_height(px(16.0))
                 .text_color(hsla(p.foreground))
                 .child(command.to_string()),
@@ -233,7 +233,7 @@ pub(crate) fn account_mark(
             div()
                 .font_family(MODAL_MONO_FONT)
                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_size(px(9.9 * scale))
+                .text_size(px(13.0 * scale))
                 .line_height(px(9.9 * scale))
                 .text_color(hsla(if provider == "codex" {
                     gpui::rgb(0x7db8fb)
@@ -278,7 +278,7 @@ pub(crate) fn usage_bar(p: &SettingsPalette, used_percent: f64, height: f32) -> 
 /// The narrowest and widest the usage rows' label column gets.
 const USAGE_LABEL_MIN_WIDTH: f32 = 28.0;
 const USAGE_LABEL_MAX_WIDTH: f32 = 140.0;
-const USAGE_LABEL_SIZE: f32 = 12.0;
+const USAGE_LABEL_SIZE: f32 = 13.0;
 
 /// One card's usage windows as rows, their labels in one column as wide as the longest of them.
 ///
@@ -448,7 +448,7 @@ pub(crate) fn status_tag(
         .items_center()
         .rounded_full()
         .bg(hsla(background))
-        .text_size(px(11.5))
+        .text_size(px(13.0))
         .line_height(px(14.0))
         .whitespace_nowrap()
         .text_color(hsla(foreground))

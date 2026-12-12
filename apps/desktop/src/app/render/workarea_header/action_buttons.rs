@@ -196,7 +196,7 @@ impl GhostexGpuiApp {
             ))
             .when(cfg!(target_os = "windows"), |this| this.occlude())
             .text_color(icon_color)
-            .text_size(px(12.5))
+            .text_size(px(13.0))
             .cursor_default()
             .hover(move |this| {
                 this.bg(titlebar_split_button_hover_color())

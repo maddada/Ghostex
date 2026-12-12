@@ -74,7 +74,7 @@ pub(super) fn notice_button(
         .pr(px(9.0 * scale))
         .gap(px(5.0 * scale))
         .rounded(px(6.0 * scale))
-        .text_size(px(12.0 * scale))
+        .text_size(px(13.0 * scale))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(color)
         .cursor_pointer()
@@ -137,7 +137,7 @@ impl GhostexGpuiApp {
             .bg(notice_fill(appearance))
             .shadow_sm()
             .occlude()
-            .text_size(px(12.0 * scale))
+            .text_size(px(13.0 * scale))
             .child(
                 h_flex()
                     .gap(px(7.0 * scale))
@@ -159,7 +159,7 @@ impl GhostexGpuiApp {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .text_size(px(12.5 * scale))
+                            .text_size(px(13.0 * scale))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(appearance.foreground)
                             .child(notice.title.clone()),
@@ -304,7 +304,7 @@ impl GhostexGpuiApp {
                     .bg(notice_fill(appearance))
                     .shadow_sm()
                     .occlude()
-                    .text_size(px(12.0 * scale))
+                    .text_size(px(13.0 * scale))
                     .text_color(if notice.busy {
                         appearance.muted
                     } else {

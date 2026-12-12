@@ -80,7 +80,7 @@ impl NativeChatView {
                 column = column.child(
                     div()
                         .id("approval-command-cut")
-                        .text_size(px(12.0 * p.scale))
+                        .text_size(px(13.0 * p.scale))
                         .text_color(p.muted)
                         .child(cut),
                 );

@@ -148,7 +148,7 @@ impl UsageWindowRoot {
                     .rounded_full()
                     .border_1()
                     .border_color(p.line)
-                    .text_size(px(10.5))
+                    .text_size(px(13.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(p.ink)
                     .child((index + 1).to_string()),
@@ -351,7 +351,7 @@ fn small_button(
         .border_1()
         .border_color(p.line)
         .bg(p.raised)
-        .text_size(px(12.0))
+        .text_size(px(13.0))
         .text_color(p.ink)
         .child(words)
 }

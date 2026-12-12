@@ -99,7 +99,7 @@ impl GhostexGpuiApp {
                 .px(px(TITLEBAR_BUTTON_HORIZONTAL_PADDING))
                 .rounded(px(TITLEBAR_BUTTON_RADIUS))
                 .cursor_default()
-                .text_size(px(12.0))
+                .text_size(px(13.0))
                 .text_color(text)
                 .when(cfg!(target_os = "windows"), |this| this.occlude())
                 .when(open, |this| this.bg(titlebar_button_hover_color()))

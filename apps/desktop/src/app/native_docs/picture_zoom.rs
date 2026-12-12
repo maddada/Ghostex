@@ -570,7 +570,7 @@ pub(crate) trait DocsPictureHost: Sized + 'static {
                 .flex_none()
                 .min_w(px(40.0))
                 .text_center()
-                .text_size(px(11.5))
+                .text_size(px(13.0))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(p.toolbar_icon)
                 .child(format!("{}%", (scale * 100.0).round() as i32))
@@ -608,7 +608,7 @@ pub(crate) trait DocsPictureHost: Sized + 'static {
         tiles.push(tile(
             "native-docs-picture-actual",
             div()
-                .text_size(px(11.5))
+                .text_size(px(13.0))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(p.toolbar_icon)
                 .child("1:1")

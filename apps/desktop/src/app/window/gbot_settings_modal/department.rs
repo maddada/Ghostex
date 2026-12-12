@@ -425,7 +425,7 @@ impl GpuiGbotSettingsModalWindow {
                     .when(!detail.is_empty(), |this| {
                         this.child(
                             div()
-                                .text_size(px(12.5))
+                                .text_size(px(13.0))
                                 .line_height(px(17.0))
                                 .text_color(hsla(p.muted))
                                 .child(detail),
@@ -568,7 +568,7 @@ impl GpuiGbotSettingsModalWindow {
                                 .px(px(20.0))
                                 .pb(px(12.0))
                                 .mt(px(-6.0))
-                                .text_size(px(12.5))
+                                .text_size(px(13.0))
                                 .line_height(px(17.5))
                                 .text_color(hsla(p.muted))
                                 .child(note),

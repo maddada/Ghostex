@@ -1351,7 +1351,7 @@ impl GhostexGpuiApp {
                                         .px(px(4.0 * scale))
                                         .text_center()
                                         .line_clamp(2)
-                                        .text_size(px(11.0 * scale))
+                                        .text_size(px(13.0 * scale))
                                         .line_height(px(14.0 * scale))
                                         .child(label),
                                 )
@@ -1483,7 +1483,7 @@ impl GhostexGpuiApp {
                         })
                         .when(!disabled && !heading, |row| row.hover(move |row| row.bg(active_fill)))
                         .when(disabled, |row| row.opacity(0.42))
-                        .when(heading, |row| row.text_size(px(11.0 * scale)).opacity(0.6))
+                        .when(heading, |row| row.text_size(px(13.0 * scale)).opacity(0.6))
                         .when(item["danger"] == true, |row| {
                             row.text_color(chrome_color(0xff7b72, 0xd32f2f))
                         })
@@ -1553,7 +1553,7 @@ impl GhostexGpuiApp {
                                                     } else {
                                                         0xffffff0f
                                                     }))
-                                                    .text_size(px(9.0 * scale))
+                                                    .text_size(px(13.0 * scale))
                                                     .child(ghostex_i18n::tr(tag).to_owned()),
                                             )
                                         })
@@ -1564,7 +1564,7 @@ impl GhostexGpuiApp {
                                                     .overflow_hidden()
                                                     .whitespace_nowrap()
                                                     .text_ellipsis()
-                                                    .text_size(px(10.0 * scale))
+                                                    .text_size(px(13.0 * scale))
                                                     .opacity(0.6)
                                                     .child(suffix.to_owned()),
                                             )
@@ -1580,14 +1580,14 @@ impl GhostexGpuiApp {
                                                 .overflow_hidden()
                                                 .when(callout, |note| {
                                                     note.line_clamp(2)
-                                                        .text_size(px(11.0 * scale))
+                                                        .text_size(px(13.0 * scale))
                                                         .line_height(px(15.0 * scale))
                                                         .opacity(0.85)
                                                 })
                                                 .when(!callout, |note| {
                                                     note.whitespace_nowrap()
                                                         .text_ellipsis()
-                                                        .text_size(px(10.0 * scale))
+                                                        .text_size(px(13.0 * scale))
                                                         .opacity(0.6)
                                                 })
                                                 .child(ghostex_i18n::tr(detail).to_owned()),

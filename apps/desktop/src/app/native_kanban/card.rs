@@ -41,7 +41,7 @@ fn priority_tag(priority: Option<i64>, p: &KanbanPalette) -> gpui::Div {
         .border_1()
         .border_color(p.border_strong)
         .font_family(CHAT_MONO)
-        .text_size(px(10.5))
+        .text_size(px(13.0))
         .line_height(px(16.0))
         .text_color(p.muted)
         .child(format!("P{}", priority.unwrap_or(2).clamp(0, 4)))
@@ -59,7 +59,7 @@ fn label_chip(label: String, p: &KanbanPalette) -> gpui::Div {
         .py(px(1.0))
         .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
         .bg(p.control)
-        .text_size(px(11.0))
+        .text_size(px(13.0))
         .text_color(p.muted)
         .child(titlebar_svg_icon("titlebar/tag.svg", 11.0, p.faint))
         .child(div().truncate().child(label))
@@ -268,7 +268,7 @@ impl GhostexGpuiApp {
                                 .child(
                                     div()
                                         .truncate()
-                                        .text_size(px(11.0))
+                                        .text_size(px(13.0))
                                         .text_color(p.faint)
                                         .child(if view.show_id {
                                             ticket.display_id.clone()
@@ -295,7 +295,7 @@ impl GhostexGpuiApp {
                                         .justify_center()
                                         .bg(p.control)
                                         .text_color(p.muted)
-                                        .text_size(px(10.0))
+                                        .text_size(px(13.0))
                                         .font_weight(FontWeight::MEDIUM)
                                         .child(initial),
                                 )
@@ -361,7 +361,7 @@ impl GhostexGpuiApp {
                 |this| {
                     this.child(
                         div()
-                            .text_size(px(12.0))
+                            .text_size(px(13.0))
                             .line_height(px(18.0))
                             .text_color(p.muted)
                             .line_clamp(2)
@@ -375,7 +375,7 @@ impl GhostexGpuiApp {
                     .flex_wrap()
                     .items_center()
                     .gap(px(5.0))
-                    .text_size(px(12.0))
+                    .text_size(px(13.0))
                     .text_color(p.muted);
                 for (index, item) in meta.into_iter().enumerate() {
                     if index > 0 {
@@ -409,7 +409,7 @@ impl GhostexGpuiApp {
                         .items_center()
                         .justify_between()
                         .gap(px(8.0))
-                        .text_size(px(12.0))
+                        .text_size(px(13.0))
                         .text_color(p.muted)
                         .child(
                             div()
@@ -469,7 +469,7 @@ impl GhostexGpuiApp {
                     this.child(
                         div()
                             .truncate()
-                            .text_size(px(11.0))
+                            .text_size(px(13.0))
                             .text_color(p.faint)
                             .child(format!("Created by {creator}")),
                     )

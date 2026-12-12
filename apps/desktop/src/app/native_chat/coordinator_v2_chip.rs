@@ -93,7 +93,7 @@ impl NativeChatView {
                 .border(px(s))
                 .border_color(edge)
                 .bg(fill)
-                .text_size(px(12.5 * s))
+                .text_size(px(13.0 * s))
                 .line_height(px(19.0 * s))
                 .font_weight(FontWeight::MEDIUM)
                 .whitespace_nowrap()

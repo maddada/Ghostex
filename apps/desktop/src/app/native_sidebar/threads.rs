@@ -455,7 +455,7 @@ pub(crate) fn worktree_branch_line(
                 div()
                     .min_w_0()
                     .truncate()
-                    .text_size(px(11.5 * scale))
+                    .text_size(px(13.0 * scale))
                     .text_color(appearance.muted)
                     .child(label),
             )
@@ -597,7 +597,7 @@ impl GhostexGpuiApp {
             .flex()
             .items_center()
             .rounded(px(super::appearance::SIDEBAR_ROW_RADIUS * scale))
-            .text_size(px(11.5 * scale))
+            .text_size(px(13.0 * scale))
             .text_color(appearance.muted)
             .cursor_pointer()
             .hover(|style| style.bg(appearance.session_hover))

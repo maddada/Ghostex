@@ -382,6 +382,7 @@ impl GpuiSecurityUpgradeModalWindow {
     }
 
     fn text(&self, size: f32, line: f32, color: Rgba, text: impl Into<SharedString>) -> gpui::Div {
+        let size = size.max(crate::app::window::native_modal_kit::UI_TEXT_MIN);
         div()
             .text_size(px(size))
             .line_height(px(line))
@@ -451,7 +452,7 @@ impl GpuiSecurityUpgradeModalWindow {
             .flex_shrink_0()
             .gap(px(5.0))
             .items_center()
-            .text_size(px(12.0))
+            .text_size(px(13.0))
             .whitespace_nowrap();
         if paired {
             return base
@@ -644,7 +645,7 @@ impl GpuiSecurityUpgradeModalWindow {
                     .items_center()
                     .rounded(px(7.0))
                     .bg(hsla(fills.rest))
-                    .text_size(px(12.0))
+                    .text_size(px(13.0))
                     .text_color(hsla(p.foreground))
                     .cursor_pointer()
                     .hover(move |this| this.bg(hsla(fills.hover)))
@@ -876,7 +877,7 @@ impl GpuiSecurityUpgradeModalWindow {
                         .size(px(20.0))
                         .rounded_full()
                         .bg(hsla(p.raised))
-                        .text_size(px(11.5))
+                        .text_size(px(13.0))
                         .text_color(hsla(p.muted))
                         .child(number),
                 )
@@ -1054,7 +1055,7 @@ fn small_button<V: 'static>(
         .justify_center()
         .rounded(px(7.0))
         .bg(hsla(fills.rest))
-        .text_size(px(12.0))
+        .text_size(px(13.0))
         .text_color(hsla(p.foreground))
         .whitespace_nowrap()
         .cursor_pointer()

@@ -32,7 +32,7 @@ impl NativeChatView {
                 div()
                     .id("permission-path")
                     .font_family(crate::app::native_chat::fonts::CHAT_MONO)
-                    .text_size(px(12.0 * s))
+                    .text_size(px(13.0 * s))
                     .line_height(px(17.0 * s))
                     .text_color(p.card_muted)
                     .child(approval_text::render_inline(
@@ -63,7 +63,7 @@ impl NativeChatView {
                 .child(
                     div()
                         .font_family(crate::app::native_chat::fonts::CHAT_MONO)
-                        .text_size(px(12.0 * s))
+                        .text_size(px(13.0 * s))
                         .line_height(px(17.0 * s))
                         .child(approval_text::render_spans(
                             code_display,
@@ -102,7 +102,7 @@ impl NativeChatView {
             if !text(approval, "codeCut").is_empty() {
                 well = well.child(
                     div()
-                        .text_size(px(12.0 * s))
+                        .text_size(px(13.0 * s))
                         .text_color(p.muted)
                         .child(text(approval, "codeCut")),
                 );

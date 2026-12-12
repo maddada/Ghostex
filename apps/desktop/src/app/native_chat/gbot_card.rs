@@ -118,7 +118,7 @@ impl NativeChatView {
                         .w_full()
                         .min_w_0()
                         .whitespace_normal()
-                        .text_size(px(12.5 * s))
+                        .text_size(px(13.0 * s))
                         .text_color(if strong { p.foreground } else { p.muted })
                         .child(line)
                         .into_any_element(),
@@ -132,7 +132,7 @@ impl NativeChatView {
                     .w_full()
                     .min_w_0()
                     .whitespace_normal()
-                    .text_size(px(12.5 * s))
+                    .text_size(px(13.0 * s))
                     .text_color(p.muted)
                     .child(note)
                     .into_any_element(),
@@ -145,7 +145,7 @@ impl NativeChatView {
                     .w_full()
                     .min_w_0()
                     .whitespace_normal()
-                    .text_size(px(12.5 * s))
+                    .text_size(px(13.0 * s))
                     .text_color(gpui::rgb(0xef9999))
                     .child(error)
                     .into_any_element(),

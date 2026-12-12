@@ -751,7 +751,7 @@ fn integration_card(
                         .rounded(px(6.0))
                         .border_1()
                         .border_color(hsla(rgba_of(p.foreground, 0.28)))
-                        .text_size(px(11.0))
+                        .text_size(px(13.0))
                         .line_height(px(16.0))
                         .font_weight(FontWeight::MEDIUM)
                         .child(tr_text(chip))

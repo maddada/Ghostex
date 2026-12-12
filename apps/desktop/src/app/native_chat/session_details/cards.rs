@@ -408,7 +408,7 @@ fn context_summary(section: &Value, details: &Value, p: &ChatAppearance) -> AnyE
                 line.child(
                     div()
                         .flex_shrink_0()
-                        .text_size(px(12.0 * s))
+                        .text_size(px(13.0 * s))
                         .text_color(p.card_muted)
                         .child(tokens.to_string()),
                 )
@@ -452,7 +452,7 @@ impl NativeChatView {
         if let Some(error) = details["error"].as_str() {
             column = column.child(
                 div()
-                    .text_size(px(12.0 * s))
+                    .text_size(px(13.0 * s))
                     .text_color(swatch("failed", p))
                     .child(error.to_string()),
             );
@@ -617,7 +617,7 @@ impl NativeChatView {
             column = column.child(
                 div()
                     .px(px(2.0 * s))
-                    .text_size(px(12.0 * s))
+                    .text_size(px(13.0 * s))
                     .text_color(p.card_muted)
                     .child(str_of(usage, "empty")),
             );
@@ -660,7 +660,7 @@ impl NativeChatView {
                             .flex()
                             .items_center()
                             .truncate()
-                            .text_size(px(12.0 * s))
+                            .text_size(px(13.0 * s))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(p.muted)
                             .child(str_of(card, "title")),
@@ -685,7 +685,7 @@ impl NativeChatView {
                         .gap(px(6.0 * s))
                         .rounded(px(6.0 * s))
                         .bg(p.foreground.opacity(0.06))
-                        .text_size(px(12.0 * s))
+                        .text_size(px(13.0 * s))
                         .text_color(p.foreground)
                         .chat_cursor_pointer()
                         .hover(|button| button.bg(p.foreground.opacity(0.10)))
@@ -862,7 +862,7 @@ impl NativeChatView {
             _ => section["meta"].as_str().map(|meta| {
                 div()
                     .flex_shrink_0()
-                    .text_size(px(11.5 * s))
+                    .text_size(px(13.0 * s))
                     .text_color(p.card_muted)
                     .child(meta.to_string())
                     .into_any_element()
@@ -885,7 +885,7 @@ impl NativeChatView {
                     .child(
                         div()
                             .truncate()
-                            .text_size(px(12.0 * s))
+                            .text_size(px(13.0 * s))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(p.muted)
                             .child(str_of(section, "title")),
@@ -990,7 +990,7 @@ impl NativeChatView {
             .flex_shrink_0()
             .px(px(6.0 * s))
             .rounded(px(5.0 * s))
-            .text_size(px(11.5 * s))
+            .text_size(px(13.0 * s))
             .text_color(p.card_muted)
             .chat_cursor_pointer()
             .hover(|button| {
@@ -1082,7 +1082,7 @@ impl NativeChatView {
                 row.child(
                     div()
                         .flex_shrink_0()
-                        .text_size(px(12.0 * s))
+                        .text_size(px(13.0 * s))
                         .text_color(p.card_muted)
                         .child(detail),
                 )
@@ -1128,7 +1128,7 @@ impl NativeChatView {
                         .h(px(ROW_HEIGHT * s))
                         .pb(px(3.0 * s))
                         .px(px(2.0 * s))
-                        .text_size(px(12.0 * s))
+                        .text_size(px(13.0 * s))
                         .text_color(p.card_muted)
                         .truncate()
                         .child(str_of(row, "text")),
@@ -1251,7 +1251,7 @@ impl NativeChatView {
                             .h(px(ROW_HEIGHT * s))
                             .pl(px(19.0 * s))
                             .gap(px(8.0 * s))
-                            .text_size(px(12.0 * s))
+                            .text_size(px(13.0 * s))
                             .text_color(p.card_muted)
                             .id(SharedString::from(format!(
                                 "session-details-message-{part}"
@@ -1325,7 +1325,7 @@ impl NativeChatView {
         };
         // Agents other than Claude have no breakdown (and no refresh), so no status line under it.
         if section["refresh"].is_object() {
-            column = column.child(status_line.text_size(px(11.5 * s)).child(status));
+            column = column.child(status_line.text_size(px(13.0 * s)).child(status));
         }
         column.into_any_element()
     }
@@ -1362,7 +1362,7 @@ impl NativeChatView {
                     .items_center()
                     .rounded(px(6.0 * s))
                     .bg(p.foreground.opacity(0.06))
-                    .text_size(px(12.0 * s))
+                    .text_size(px(13.0 * s))
                     .text_color(if disabled { p.card_muted } else { p.foreground })
                     .when(!disabled, |button| {
                         button
@@ -1385,7 +1385,7 @@ impl NativeChatView {
                     .flex()
                     .items_end()
                     .truncate()
-                    .text_size(px(11.5 * s))
+                    .text_size(px(13.0 * s))
                     .text_color(p.card_muted)
                     .child(reason.to_string()),
             );
@@ -1412,7 +1412,7 @@ impl NativeChatView {
                     .h(px(SUBTITLE_HEIGHT * s))
                     .flex()
                     .items_end()
-                    .text_size(px(11.0 * s))
+                    .text_size(px(13.0 * s))
                     .text_color(p.card_muted)
                     .child(str_of(group, "title")),
             );
@@ -1423,7 +1423,7 @@ impl NativeChatView {
                         .h(px(ROW_HEIGHT * s))
                         .flex()
                         .items_center()
-                        .text_size(px(12.0 * s))
+                        .text_size(px(13.0 * s))
                         .text_color(p.card_muted)
                         .child(group["empty"].as_str().unwrap_or("None").to_string()),
                 );
@@ -1477,7 +1477,7 @@ impl NativeChatView {
                     .h(px(ROW_HEIGHT * s))
                     .flex()
                     .items_center()
-                    .text_size(px(12.0 * s))
+                    .text_size(px(13.0 * s))
                     .text_color(p.card_muted)
                     .child(str_of(section, "usedEmpty")),
             );
@@ -1587,7 +1587,7 @@ impl NativeChatView {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_size(px(12.0 * s))
+                    .text_size(px(13.0 * s))
                     .text_color(p.card_muted)
                     .child(str_of(section, "detail")),
             )
@@ -1612,7 +1612,7 @@ impl NativeChatView {
                 .rounded(px(6.0 * s))
                 .border_1()
                 .border_color(p.border)
-                .text_size(px(11.5 * s))
+                .text_size(px(13.0 * s))
                 .text_color(p.foreground)
                 .chat_cursor_pointer()
                 .hover(|button| button.bg(p.foreground.opacity(0.06)))
@@ -1675,7 +1675,7 @@ impl NativeChatView {
                     .flex()
                     .items_center()
                     .chat_cursor_pointer()
-                    .text_size(px(12.0 * s))
+                    .text_size(px(13.0 * s))
                     .text_color(p.card_muted)
                     .hover(|line| line.text_color(p.foreground))
                     .child(label)

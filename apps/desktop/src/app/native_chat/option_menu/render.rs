@@ -8,7 +8,7 @@ use gpui::{
 use gpui_component::ElementExt as _;
 
 /// The diameter of a row's count badge, unscaled.
-pub(super) const BADGE_SIZE: f32 = 14.0;
+pub(super) const BADGE_SIZE: f32 = 16.0;
 /// The glyph of a row's (i), unscaled; it sits in 2px of padding.
 pub(super) const INFO_ICON: f32 = 14.0;
 
@@ -262,7 +262,7 @@ impl ChatOptionMenuPanel {
                     .rounded(px(6.0 * scale))
                     .bg(fill)
                     .text_color(ink)
-                    .text_size(px(12.0 * scale))
+                    .text_size(px(13.0 * scale))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .when(count == 0, |button| button.opacity(0.42))
                     .when(count > 0, |button| {
@@ -628,7 +628,7 @@ impl Render for ChatOptionMenuPanel {
                         .px(px(m.row_x * scale))
                         .pt(px(4.0 * scale))
                         .pb(px(2.0 * scale))
-                        .text_size(px(11.0 * scale))
+                        .text_size(px(13.0 * scale))
                         .text_color(foreground.opacity(0.58))
                         .child(label)
                         .when_some(description, |this, description| {
@@ -824,8 +824,8 @@ impl Render for ChatOptionMenuPanel {
                                         } else {
                                             0x292929
                                         }))
-                                        .text_size(px(10.0 * scale))
-                                        .line_height(px(10.0 * scale))
+                                        .text_size(px(13.0 * scale))
+                                        .line_height(px(16.0 * scale))
                                         .child(badge),
                                 )
                             }),
@@ -836,7 +836,7 @@ impl Render for ChatOptionMenuPanel {
                             // instead of growing the row to two lines (`measure_rows` agrees).
                             div()
                                 .mt(px(2.0 * scale))
-                                .text_size(px(12.0 * scale))
+                                .text_size(px(13.0 * scale))
                                 .line_height(px(16.0 * scale))
                                 .when(
                                     !disabled && row["toggle"] != true && row["wrap"] != true,
@@ -903,7 +903,7 @@ impl Render for ChatOptionMenuPanel {
             if let Some(detail) = row["detail"].as_str() {
                 item = item.child(
                     div()
-                        .text_size(px(12.0 * scale))
+                        .text_size(px(13.0 * scale))
                         .text_color(foreground.opacity(0.58))
                         .child(detail.to_owned()),
                 );

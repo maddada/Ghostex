@@ -233,7 +233,7 @@ impl GhostexGpuiApp {
             .items_center()
             .border_b_1()
             .border_color(titlebar_popup_menu_border_color())
-            .text_size(px(12.5))
+            .text_size(px(13.0))
             .child(
                 h_flex()
                     .min_w_0()

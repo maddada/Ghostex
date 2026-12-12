@@ -139,7 +139,7 @@ pub(super) fn wide_row(
         .child(div().w_full().min_w_0().child(control))
         .children(note.map(|note| {
             div()
-                .text_size(px(12.5))
+                .text_size(px(13.0))
                 .line_height(px(17.5))
                 .text_color(hsla(p.muted))
                 .child(note)

@@ -56,7 +56,7 @@ impl Render for CloseButtonsDemo {
                     div()
                         .w(px(140.0))
                         .text_color(text)
-                        .text_size(px(12.0))
+                        .text_size(px(13.0))
                         .child(label),
                 )
                 .child(

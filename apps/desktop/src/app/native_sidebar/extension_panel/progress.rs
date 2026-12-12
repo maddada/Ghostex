@@ -33,7 +33,7 @@ pub(super) fn render_panel_progress(
                 .w_full()
                 .min_w_0()
                 .gap(px(8.0 * scale))
-                .text_size(px(12.0 * scale))
+                .text_size(px(13.0 * scale))
                 // The panel's label, or how far along it is when it gives none (never both:
                 // a label usually says the same).
                 .child(

@@ -382,7 +382,7 @@ impl GpuiNewGbotModalWindow {
                 })
                 .hover(|chip| chip.bg(p.raised_hover))
                 .cursor_pointer()
-                .text_size(px(12.5))
+                .text_size(px(13.0))
                 .children(icon.map(|(icon, hex)| {
                     svg()
                         .size(px(14.0))

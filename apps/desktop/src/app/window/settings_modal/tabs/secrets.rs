@@ -334,14 +334,14 @@ impl SecretsTab {
                 .child(settings_text_input(p, &self.account, None, true, window, cx))
                 .child(
                     div()
-                        .text_size(px(12.5))
+                        .text_size(px(13.0))
                         .text_color(hsla(p.muted))
                         .child(ghostex_i18n::tr("The account is its sign-in address, email or ID; run op account list in a terminal to see them.")),
                 )
                 .when_some(self.add_error.clone(), |form, error| {
                     form.child(
                         div()
-                            .text_size(px(12.5))
+                            .text_size(px(13.0))
                             .text_color(hsla(p.destructive))
                             .child(error),
                     )
@@ -550,7 +550,7 @@ impl SecretsTab {
             .when_some(note, |this, (ok, note)| {
                 this.child(
                     div()
-                        .text_size(px(12.5))
+                        .text_size(px(13.0))
                         .text_color(hsla(if ok { p.muted } else { p.destructive }))
                         .child(note),
                 )

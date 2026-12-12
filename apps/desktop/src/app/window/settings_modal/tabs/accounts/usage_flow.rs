@@ -288,7 +288,7 @@ impl AccountsTab {
             };
             children.push(
                 div()
-                    .text_size(px(12.5))
+                    .text_size(px(13.0))
                     .text_color(hsla(p.destructive))
                     .child(message)
                     .into_any_element(),
@@ -376,7 +376,7 @@ impl AccountsTab {
                             )
                             .child(
                                 div()
-                                    .text_size(px(12.5))
+                                    .text_size(px(13.0))
                                     .line_height(px(17.0))
                                     .text_color(hsla(p.muted))
                                     .child(detail),
@@ -441,7 +441,7 @@ impl AccountsTab {
                 children.push(
                     v_flex()
                         .gap(px(6.0))
-                        .child(div().text_size(px(12.0)).text_color(hsla(p.muted)).child(
+                        .child(div().text_size(px(13.0)).text_color(hsla(p.muted)).child(
                             job["note"].as_str().map(str::to_string).unwrap_or_else(|| {
                                 "Paste the code here if your browser shows one.".to_string()
                             }),
@@ -587,7 +587,7 @@ impl AccountsTab {
             )
             .child(
                 div()
-                    .text_size(px(12.5))
+                    .text_size(px(13.0))
                     .line_height(px(17.0))
                     .text_color(hsla(p.muted))
                     .child(if provider == "antigravity" {
@@ -762,7 +762,7 @@ impl AccountsTab {
                                 .overflow_hidden()
                                 .whitespace_nowrap()
                                 .text_ellipsis()
-                                .text_size(px(12.5))
+                                .text_size(px(13.0))
                                 .text_color(hsla(p.muted))
                                 .child(subtitle),
                         ),
@@ -812,7 +812,7 @@ impl AccountsTab {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .text_size(px(12.5))
+                            .text_size(px(13.0))
                             .line_height(px(17.0))
                             .text_color(hsla(p.muted))
                             .child(card_text),
@@ -862,7 +862,7 @@ impl AccountsTab {
                     .children(details.into_iter().map(|(label, value)| {
                         h_flex()
                             .gap(px(8.0))
-                            .text_size(px(12.5))
+                            .text_size(px(13.0))
                             .child(div().flex_1().text_color(hsla(p.muted)).child(label))
                             .child(
                                 div()
@@ -877,7 +877,7 @@ impl AccountsTab {
                             .filter(|_| account.status() != "loginRequired")
                             .map(|error| {
                                 div()
-                                    .text_size(px(12.0))
+                                    .text_size(px(13.0))
                                     .text_color(hsla(p.muted))
                                     .child(error)
                             }),
@@ -1005,7 +1005,7 @@ impl AccountsTab {
 /// User (Q330): "we need to explain that we dont support multi account on 1 machine for antigravity". On the approved page they picked Antigravity only (Q337) and no CLIProxyAPI mention (Q336, which Ghostex refuses for an Antigravity login, server/src/accounts/hub/mod.rs), and added: "please mention that using antigravity regularly on ghostex is safe as per the latest google policy (1st Dec 2026)". A quiet note (not a row subtitle, CDXC:Settings 2026-09-09 in fields/row.rs) says exactly that and no more about the policy: one account per computer, regular use in Ghostex is safe as per that policy, switching between several accounts on one computer can get an account banned, and another account belongs on another computer with a coordinator's threads there.
 fn antigravity_one_account_note(p: &SettingsPalette) -> AnyElement {
     div()
-        .text_size(px(12.0))
+        .text_size(px(13.0))
         .line_height(px(17.0))
         .text_color(hsla(p.muted))
         .child(ANTIGRAVITY_ONE_ACCOUNT)

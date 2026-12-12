@@ -2439,7 +2439,7 @@ impl NativeChatView {
                 .flex()
                 .items_center()
                 .gap(px(3.0 * s))
-                .text_size(px(PROSE_SIZE * 0.84 * s))
+                .text_size(px(PROSE_SIZE * 0.93 * s))
                 .line_height(px(16.0 * s))
                 .text_color(p.card_muted)
                 .chat_cursor_pointer()
@@ -2490,7 +2490,7 @@ impl NativeChatView {
                 .flex()
                 .items_center()
                 .gap(px(4.0 * s))
-                .text_size(px(PROSE_SIZE * 0.84 * s))
+                .text_size(px(PROSE_SIZE * 0.93 * s))
                 .line_height(px(16.0 * s))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(green)
@@ -2762,7 +2762,7 @@ impl NativeChatView {
                             .flex()
                             .items_center()
                             .gap(px(8.0 * s))
-                            .text_size(px(PROSE_SIZE * 0.92 * s))
+                            .text_size(px(PROSE_SIZE * 0.93 * s))
                             .text_color(p.card_muted)
                             .chat_cursor_pointer()
                             .hover(|style| {
@@ -2963,7 +2963,7 @@ impl NativeChatView {
                 .id(gpui::SharedString::from(format!("dock-row-path:{key}")))
                 .min_w_0()
                 .font_family(super::fonts::CHAT_MONO)
-                .text_size(px(PROSE_SIZE * 0.88 * s))
+                .text_size(px(PROSE_SIZE * 0.93 * s))
                 .text_color(p.card_muted)
                 .child(super::approval_text::render_inline(
                     &row["pathDisplay"],
@@ -2989,7 +2989,7 @@ impl NativeChatView {
                 .bg(p.foreground.opacity(0.05))
                 .hover(|style| style.bg(p.foreground.opacity(0.09)))
                 .when(!plain, |block| block.font_family(super::fonts::CHAT_MONO))
-                .text_size(px(PROSE_SIZE * if plain { 1.0 } else { 0.9 } * s))
+                .text_size(px(PROSE_SIZE * if plain { 1.0 } else { 0.93 } * s))
                 .text_color(p.strengthened(p.prose));
             let base = if has_display {
                 base.child(super::approval_text::render_spans(
@@ -3060,7 +3060,7 @@ impl NativeChatView {
                 .role(gpui::Role::Button)
                 .aria_label(label.clone())
                 .chat_cursor_pointer()
-                .text_size(px(PROSE_SIZE * 0.9 * s))
+                .text_size(px(PROSE_SIZE * 0.93 * s))
                 .text_color(p.card_muted)
                 .hover(|style| style.text_color(p.foreground))
                 .child(label)
@@ -3085,7 +3085,7 @@ impl NativeChatView {
                 .when(!cut.is_empty(), |column| {
                     column.child(
                         div()
-                            .text_size(px(PROSE_SIZE * 0.9 * s))
+                            .text_size(px(PROSE_SIZE * 0.93 * s))
                             .text_color(p.card_muted)
                             .child(cut),
                     )
@@ -3172,7 +3172,7 @@ impl NativeChatView {
                 .px(px(if compact { 6.0 } else { 7.0 } * s))
                 .py(px(if compact { 3.0 } else { 4.0 } * s))
                 .rounded(px(6.0 * s))
-                .text_size(px(12.0 * s))
+                .text_size(px(13.0 * s))
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(p.card_muted)
                 .hover(|style| {
@@ -3207,7 +3207,7 @@ impl NativeChatView {
                 .bg(p.foreground.opacity(0.08))
                 .border_1()
                 .border_color(p.foreground.opacity(0.14))
-                .text_size(px(12.0 * s))
+                .text_size(px(13.0 * s))
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(p.strengthened(p.prose))
                 .hover(|style| style.bg(p.foreground.opacity(0.14)))
@@ -3271,7 +3271,7 @@ impl NativeChatView {
                             .when(compact, |el| el.truncate())
                             .when(!compact, |el| el.whitespace_normal())
                             .font_family(super::fonts::CHAT_MONO)
-                            .text_size(px(PROSE_SIZE * 0.9 * s))
+                            .text_size(px(PROSE_SIZE * 0.93 * s))
                             .text_color(p.strengthened(p.prose))
                             .child(display_cmd),
                     )
@@ -3477,7 +3477,7 @@ impl NativeChatView {
                                         .min_w_0()
                                         .when(compact, |el| el.truncate())
                                         .when(!compact, |el| el.whitespace_normal())
-                                        .text_size(px(12.5 * s))
+                                        .text_size(px(13.0 * s))
                                         .font_weight(gpui::FontWeight::MEDIUM)
                                         .text_color(p.strengthened(p.prose))
                                         .child(status_label),
@@ -3500,7 +3500,7 @@ impl NativeChatView {
                             .w_full()
                             .min_w_0()
                             .whitespace_normal()
-                            .text_size(px(12.0 * s))
+                            .text_size(px(13.0 * s))
                             .line_height(px(17.0 * s))
                             .text_color(p.card_muted)
                             .child(default_hint),
@@ -3524,7 +3524,7 @@ impl NativeChatView {
                                 .border_1()
                                 .border_color(p.foreground.opacity(0.08))
                                 .font_family(super::fonts::CHAT_MONO)
-                                .text_size(px(11.5 * s))
+                                .text_size(px(13.0 * s))
                                 .line_height(px(16.0 * s))
                                 .text_color(p.card_muted)
                                 .flex()
@@ -3633,7 +3633,7 @@ impl NativeChatView {
                                 .min_w_0()
                                 .truncate()
                                 .font_family(super::fonts::CHAT_MONO)
-                                .text_size(px(PROSE_SIZE * 0.9 * s))
+                                .text_size(px(PROSE_SIZE * 0.93 * s))
                                 .text_color(p.strengthened(p.prose))
                                 .child(copied.clone()),
                         )
@@ -4903,7 +4903,7 @@ impl NativeChatView {
         // (cards.rs `title_fit`, the user's Q3300 A).
         let room_key = format!("work-turn-card:{}", text(card, "key"));
         let time_width =
-            super::fonts::label_width(&time, &p.font, FontWeight::NORMAL, 12.0 * s, cx) / s;
+            super::fonts::label_width(&time, &p.font, FontWeight::NORMAL, 13.0 * s, cx) / s;
         let (fit, lead_width) = if title.is_empty() {
             (
                 super::cards::TitleFit {
@@ -5016,7 +5016,7 @@ impl NativeChatView {
                     div()
                         .flex_shrink_0()
                         .whitespace_nowrap()
-                        .text_size(px(12.0 * s))
+                        .text_size(px(13.0 * s))
                         .text_color(p.muted)
                         .child(time),
                 )

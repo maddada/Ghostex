@@ -504,7 +504,7 @@ impl ThemeTab {
         let footer = (tab == LibraryTab::Community).then(|| {
             div()
                 .w_full()
-                .text_size(px(12.5))
+                .text_size(px(13.0))
                 .line_height(px(17.0))
                 .text_color(hsla(p.muted))
                 .child(ghostex_i18n::tr(
@@ -679,7 +679,7 @@ impl ThemeTab {
                 })
                 .child(
                     div()
-                        .text_size(px(12.0))
+                        .text_size(px(13.0))
                         .line_height(px(16.0))
                         .text_color(hsla(p.muted))
                         .child(if card.applied {
@@ -733,7 +733,7 @@ impl ThemeTab {
                             .overflow_hidden()
                             .text_ellipsis()
                             .whitespace_nowrap()
-                            .text_size(px(12.0))
+                            .text_size(px(13.0))
                             .line_height(px(16.0))
                             .text_color(hsla(p.muted))
                             .child(card.byline.clone()),
@@ -758,7 +758,7 @@ impl ThemeTab {
                         .overflow_hidden()
                         .text_ellipsis()
                         .whitespace_nowrap()
-                        .text_size(px(11.5))
+                        .text_size(px(13.0))
                         .line_height(px(15.0))
                         .text_color(hsla(css_fade(p.muted, 0.85)))
                         .child(credits),
@@ -890,7 +890,7 @@ impl ThemeTab {
                         )
                         .child(
                             div()
-                                .text_size(px(12.5))
+                                .text_size(px(13.0))
                                 .line_height(px(17.0))
                                 .text_color(hsla(p.muted))
                                 .child(detail),
@@ -1010,7 +1010,7 @@ pub(super) fn page_arrows(
             div()
                 .min_w(px(40.0))
                 .text_center()
-                .text_size(px(12.5))
+                .text_size(px(13.0))
                 .line_height(px(17.0))
                 .text_color(hsla(p.muted))
                 .child(format!("{} / {}", page + 1, pages)),

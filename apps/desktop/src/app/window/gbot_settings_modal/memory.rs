@@ -354,7 +354,7 @@ impl GpuiGbotSettingsModalWindow {
             )
             .child(
                 div()
-                    .text_size(px(12.5))
+                    .text_size(px(13.0))
                     .line_height(px(17.5))
                     .text_color(hsla(p.muted))
                     .child(note),
@@ -446,7 +446,7 @@ impl GpuiGbotSettingsModalWindow {
                             .px(px(20.0))
                             .pb(px(12.0))
                             .mt(px(-6.0))
-                            .text_size(px(12.5))
+                            .text_size(px(13.0))
                             .line_height(px(17.5))
                             .text_color(hsla(p.muted))
                             .child(note),
@@ -558,7 +558,7 @@ impl GpuiGbotSettingsModalWindow {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .text_size(px(12.5))
+                    .text_size(px(13.0))
                     .line_height(px(17.5))
                     .text_color(hsla(p.muted))
                     .child(if self.memory.editing {
@@ -623,7 +623,7 @@ impl GpuiGbotSettingsModalWindow {
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(12.5))
+                                        .text_size(px(13.0))
                                         .line_height(px(17.5))
                                         .text_color(hsla(p.muted))
                                         .child(if topic.description.is_empty() {
@@ -639,7 +639,7 @@ impl GpuiGbotSettingsModalWindow {
                         .child(
                             div()
                                 .flex_shrink_0()
-                                .text_size(px(12.5))
+                                .text_size(px(13.0))
                                 .text_color(hsla(p.muted))
                                 .child(gbot_memory_size(topic.bytes)),
                         )
@@ -729,7 +729,7 @@ impl GpuiGbotSettingsModalWindow {
                             div()
                                 .flex_shrink_0()
                                 .w(px(104.0))
-                                .text_size(px(12.5))
+                                .text_size(px(13.0))
                                 .text_color(hsla(p.muted))
                                 .child(change.when.clone()),
                         )

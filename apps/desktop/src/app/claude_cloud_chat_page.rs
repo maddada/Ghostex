@@ -383,7 +383,7 @@ fn cloud_chat_placeholder(session_id: TerminalSessionId, title: &str, message: &
                 div()
                     .mt(px(5.0))
                     .max_w(px(390.0))
-                    .text_size(px(12.5))
+                    .text_size(px(13.0))
                     .line_height(px(18.0))
                     .text_color(workspace_terminal_placeholder_message_color())
                     .child(message.to_string()),

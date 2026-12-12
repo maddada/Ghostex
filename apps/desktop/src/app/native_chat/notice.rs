@@ -235,7 +235,7 @@ impl NativeChatView {
                 div()
                     .id("notice-collapsed-detail")
                     .font_family(crate::app::native_chat::fonts::CHAT_MONO)
-                    .text_size(px(12.0 * p.scale))
+                    .text_size(px(13.0 * p.scale))
                     .line_height(px(17.0 * p.scale))
                     .text_color(p.card_muted)
                     .child(super::approval_text::render_spans(
@@ -492,7 +492,7 @@ impl NativeChatView {
                                 .bg(p.card_row)
                                 .p(px(12.0 * p.scale))
                                 .font_family(crate::app::native_chat::fonts::CHAT_MONO)
-                                .text_size(px(12.0 * p.scale))
+                                .text_size(px(13.0 * p.scale))
                                 .line_height(px(17.0 * p.scale))
                                 .text_color(p.card_muted)
                                 .child(text(notice, "screenTail"))
@@ -1117,7 +1117,7 @@ impl NativeChatView {
                     .text_ellipsis()
                     .whitespace_nowrap()
                     .font_family(crate::app::native_chat::fonts::CHAT_MONO)
-                    .text_size(px(12.0 * p.scale))
+                    .text_size(px(13.0 * p.scale))
                     .line_height(px(17.0 * p.scale))
                     .text_color(p.card_muted)
                     .child(url),
@@ -1289,7 +1289,7 @@ impl NativeChatView {
                 column.child(
                     div()
                         .id("notice-sign-in-code-error")
-                        .text_size(px(12.0 * p.scale))
+                        .text_size(px(13.0 * p.scale))
                         .line_height(px(17.0 * p.scale))
                         .text_color(p.error())
                         .child(error),

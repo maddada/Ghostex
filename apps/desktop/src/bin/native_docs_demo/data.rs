@@ -90,7 +90,7 @@ impl Render for DataDemo {
                     }
                 })
                 .font_family(p.mono_font.clone())
-                .text_size(px(12.0))
+                .text_size(px(13.0))
                 .child(
                     Editor::new(editor)
                         .appearance(false)
@@ -117,7 +117,7 @@ impl Render for DataDemo {
                     .border_b_1()
                     .border_color(p.border)
                     .bg(p.chrome)
-                    .text_size(px(12.0))
+                    .text_size(px(13.0))
                     .child(SharedString::from(self.title.clone())),
             )
             .child(div().relative().flex_1().min_h_0().child(body))

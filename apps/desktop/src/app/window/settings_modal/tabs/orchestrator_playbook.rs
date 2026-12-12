@@ -671,7 +671,7 @@ fn apply_pending_text<V: HasOrchestratorPlaybook>(
 
 fn note(p: &SettingsPalette, text: String) -> AnyElement {
     div()
-        .text_size(px(12.0))
+        .text_size(px(13.0))
         .line_height(px(17.0))
         .text_color(hsla(p.muted))
         .child(text)
@@ -787,13 +787,13 @@ pub(crate) fn render_playbook_sheet<V: HasOrchestratorPlaybook>(
                 .child(
                     div()
                         .flex_1()
-                        .text_size(px(12.0))
+                        .text_size(px(13.0))
                         .text_color(hsla(p.foreground))
                         .child(format!("## {}", section.heading)),
                 )
                 .child(
                     div()
-                        .text_size(px(11.5))
+                        .text_size(px(13.0))
                         .text_color(hsla(p.muted))
                         .child(status_label),
                 )
@@ -815,7 +815,7 @@ pub(crate) fn render_playbook_sheet<V: HasOrchestratorPlaybook>(
     if let Some(error) = error {
         body.push(
             div()
-                .text_size(px(12.0))
+                .text_size(px(13.0))
                 .text_color(hsla(p.destructive))
                 .child(error)
                 .into_any_element(),
@@ -1011,7 +1011,7 @@ pub(crate) fn playbook_control<V: HasOrchestratorPlaybook>(
                 .overflow_hidden()
                 .text_ellipsis()
                 .whitespace_nowrap()
-                .text_size(px(12.0))
+                .text_size(px(13.0))
                 .text_color(hsla(p.muted))
                 .child(state),
         )

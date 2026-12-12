@@ -12,7 +12,7 @@ use crate::*;
 
 /// A row with a `subtitle`: its label and the dimmed line under it.
 const CONTEXT_MENU_SUBTITLE_ROW_HEIGHT: f32 = 46.0;
-const CONTEXT_MENU_SUBTITLE_TEXT_SIZE: f32 = 11.5;
+const CONTEXT_MENU_SUBTITLE_TEXT_SIZE: f32 = 13.0;
 
 struct ContextMenuRow {
     label: SharedString,

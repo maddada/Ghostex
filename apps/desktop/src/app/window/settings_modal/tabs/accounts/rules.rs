@@ -77,7 +77,7 @@ impl AccountsTab {
                             )
                             .child(
                                 div()
-                                    .text_size(px(12.5))
+                                    .text_size(px(13.0))
                                     .text_color(hsla(p.muted))
                                     .child(format!("For every {label} account. Existing sessions keep their own settings.")),
                             ),

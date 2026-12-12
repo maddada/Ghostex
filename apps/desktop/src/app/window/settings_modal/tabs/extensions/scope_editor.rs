@@ -815,7 +815,7 @@ impl ExtensionsTab {
                         .px(px(6.0))
                         .py(px(2.0))
                         .rounded(px(4.0))
-                        .text_size(px(12.0))
+                        .text_size(px(13.0))
                         .text_color(hsla(p.foreground))
                         .cursor_pointer()
                         .hover(move |this| this.bg(hsla(clear_hover)))

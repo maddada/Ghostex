@@ -585,7 +585,7 @@ impl Render for ShareLinkPopoverWindow {
                                                 .py(px(1.0))
                                                 .rounded_full()
                                                 .bg(gpui::Hsla::from(green).opacity(0.15))
-                                                .text_size(px(11.0))
+                                                .text_size(px(13.0))
                                                 .font_weight(FontWeight::SEMIBOLD)
                                                 .text_color(green)
                                                 .child(div().size(px(6.0)).rounded_full().bg(green))
@@ -596,7 +596,7 @@ impl Render for ShareLinkPopoverWindow {
                             .child(
                                 div()
                                     .truncate()
-                                    .text_size(px(12.0))
+                                    .text_size(px(13.0))
                                     .text_color(hsla(p.muted))
                                     .child(title_label),
                             ),
@@ -638,7 +638,7 @@ impl Render for ShareLinkPopoverWindow {
                     .border_1()
                     .border_color(hsla(p.destructive).opacity(0.35))
                     .bg(hsla(p.destructive).opacity(0.10))
-                    .text_size(px(12.0))
+                    .text_size(px(13.0))
                     .line_height(px(17.0))
                     .text_color(hsla(p.destructive))
                     .child(error.clone()),
@@ -649,7 +649,7 @@ impl Render for ShareLinkPopoverWindow {
             body = body.child(
                 div()
                     .py(px(14.0))
-                    .text_size(px(12.5))
+                    .text_size(px(13.0))
                     .text_color(hsla(p.muted))
                     .child(ghostex_i18n::tr("Checking sharing status…")),
             );
@@ -692,7 +692,7 @@ impl Render for ShareLinkPopoverWindow {
                         .border_1()
                         .border_color(hsla(p.hairline))
                         .bg(hsla(p.panel))
-                        .text_size(px(12.0))
+                        .text_size(px(13.0))
                         .line_height(px(17.0))
                         .text_color(hsla(p.muted))
                         .child(privacy_note),
@@ -709,7 +709,7 @@ impl Render for ShareLinkPopoverWindow {
                                 .child(modal_section_title(&p, "Public URL"))
                                 .child(
                                     div()
-                                        .text_size(px(11.5))
+                                        .text_size(px(13.0))
                                         .text_color(hsla(p.muted))
                                         .child(remaining),
                                 ),
@@ -738,7 +738,7 @@ impl Render for ShareLinkPopoverWindow {
                                                 .min_w_0()
                                                 .truncate()
                                                 .font_family(MODAL_MONO_FONT)
-                                                .text_size(px(12.0))
+                                                .text_size(px(13.0))
                                                 .text_color(hsla(p.foreground))
                                                 .child(url),
                                         ),
@@ -757,7 +757,7 @@ impl Render for ShareLinkPopoverWindow {
                                         ))
                                         .bg(hsla(copy_fills.rest))
                                         .text_color(hsla(p.primary_button_text()))
-                                        .text_size(px(12.5))
+                                        .text_size(px(13.0))
                                         .font_weight(FontWeight::MEDIUM)
                                         .flex()
                                         .items_center()
@@ -812,7 +812,7 @@ impl Render for ShareLinkPopoverWindow {
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(12.5))
+                                        .text_size(px(13.0))
                                         .text_color(hsla(p.muted))
                                         .child(ghostex_i18n::tr("Passcode")),
                                 )
@@ -836,7 +836,7 @@ impl Render for ShareLinkPopoverWindow {
                                 .bg(hsla(p.raised))
                                 .border_1()
                                 .border_color(hsla(p.hairline))
-                                .text_size(px(12.0))
+                                .text_size(px(13.0))
                                 .text_color(hsla(p.foreground))
                                 .cursor_pointer()
                                 .hover(move |style| style.bg(hsla(p.raised_hover)))
@@ -879,7 +879,7 @@ impl Render for ShareLinkPopoverWindow {
                         .border_1()
                         .border_color(hsla(p.hairline))
                         .bg(hsla(p.panel))
-                        .text_size(px(12.0))
+                        .text_size(px(13.0))
                         .line_height(px(17.0))
                         .text_color(hsla(p.muted))
                         .child(privacy_note),

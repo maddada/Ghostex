@@ -1697,7 +1697,7 @@ impl ReplyPopover {
                 .px(px(6.0 * s))
                 .flex()
                 .items_center()
-                .text_size(px(10.0 * s))
+                .text_size(px(13.0 * s))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(p.muted)
                 .child(text.to_uppercase())
@@ -1726,7 +1726,7 @@ impl ReplyPopover {
                     .px(px(6.0 * s))
                     .flex()
                     .items_center()
-                    .text_size(px(12.0 * s))
+                    .text_size(px(13.0 * s))
                     .text_color(p.muted)
                     .child(status.clone()),
             );
@@ -1806,7 +1806,7 @@ impl ReplyPopover {
                         .flex_shrink_0()
                         .max_w(gpui::relative(0.55))
                         .font_weight(FontWeight::MEDIUM)
-                        .text_size(px(12.5 * s))
+                        .text_size(px(13.0 * s))
                         .text_color(p.foreground)
                         .child(label),
                 )
@@ -1815,7 +1815,7 @@ impl ReplyPopover {
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .text_size(px(11.5 * s))
+                        .text_size(px(13.0 * s))
                         .text_color(if working {
                             rgb(super::chat_pills::ATTENTION_COLOR).into()
                         } else {
@@ -2170,7 +2170,7 @@ impl Render for ReplyPopover {
                             .px(px(4.0 * s))
                             .truncate()
                             .font_weight(FontWeight::NORMAL)
-                            .text_size(px(12.0 * s))
+                            .text_size(px(13.0 * s))
                             .when_some(status, |line, (status, error)| {
                                 line.text_color(if error { error_color } else { p.muted })
                                     .child(status)

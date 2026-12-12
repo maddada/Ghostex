@@ -119,7 +119,7 @@ impl NativeChatView {
                 strip.child(
                     div()
                         .flex_shrink_0()
-                        .text_size(px(12.0 * s))
+                        .text_size(px(13.0 * s))
                         .text_color(p.card_muted)
                         .child(desk.counts.join(" · ")),
                 )
@@ -204,7 +204,7 @@ impl NativeChatView {
                                     .rounded(px(6.0 * s))
                                     .border_1()
                                     .border_color(p.foreground.opacity(0.1))
-                                    .text_size(px(12.0 * s))
+                                    .text_size(px(13.0 * s))
                                     .text_color(p.foreground.opacity(0.85))
                                     .chat_cursor_pointer()
                                     .hover(|style| style.bg(p.foreground.opacity(0.06)))
@@ -239,7 +239,7 @@ impl NativeChatView {
             .flex()
             .items_center()
             .gap(px(6.0 * s))
-            .text_size(px(11.5 * s))
+            .text_size(px(13.0 * s))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(p.card_muted)
             .child(section.title.to_uppercase())
@@ -254,7 +254,7 @@ impl NativeChatView {
         let rows: Vec<AnyElement> = if section.rows.is_empty() {
             vec![
                 div()
-                    .text_size(px(12.5 * s))
+                    .text_size(px(13.0 * s))
                     .text_color(p.card_muted.opacity(0.8))
                     .child(section.empty.clone())
                     .into_any_element(),
@@ -332,7 +332,7 @@ impl NativeChatView {
                     .when(!row.detail.is_empty(), |text| {
                         text.child(
                             div()
-                                .text_size(px(12.0 * s))
+                                .text_size(px(13.0 * s))
                                 .text_color(p.card_muted)
                                 .truncate()
                                 .child(row.detail.clone()),
@@ -343,7 +343,7 @@ impl NativeChatView {
                 line.child(
                     div()
                         .flex_shrink_0()
-                        .text_size(px(12.0 * s))
+                        .text_size(px(13.0 * s))
                         .text_color(p.card_muted)
                         .child(row.when.clone()),
                 )

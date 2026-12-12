@@ -52,7 +52,7 @@ impl AccountsTab {
         };
         let paragraph = |text: &str| {
             div()
-                .text_size(px(12.0))
+                .text_size(px(13.0))
                 .line_height(px(19.2))
                 .text_color(hsla(p.muted))
                 .child(text.to_string())
@@ -72,7 +72,7 @@ impl AccountsTab {
                 h_flex()
                     .items_center()
                     .gap(px(8.0))
-                    .text_size(px(12.0))
+                    .text_size(px(13.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(hsla(p.foreground))
                     .child(account_logo(p, id, 21.0))
@@ -211,7 +211,7 @@ impl AccountsTab {
         ];
         let max_height = f32::from(window.viewport_size().height) * 0.9;
         let description = div()
-            .text_size(px(12.0))
+            .text_size(px(13.0))
             .line_height(px(19.2))
             .child(ghostex_i18n::tr("Add an account for usage stats on the computer where your sessions run. This is optional, even for a single account."))
             .into_any_element();

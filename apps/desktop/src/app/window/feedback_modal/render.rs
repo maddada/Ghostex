@@ -152,7 +152,7 @@ impl GpuiFeedbackModalWindow {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .text_size(px(12.0))
+                    .text_size(px(13.0))
                     .line_height(px(17.0))
                     .text_color(hsla(p.foreground))
                     .child(

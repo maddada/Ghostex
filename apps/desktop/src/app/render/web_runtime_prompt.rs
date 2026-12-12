@@ -198,7 +198,7 @@ impl GhostexGpuiApp {
                             .mt(px(if has_title { 6.0 } else { 10.0 }))
                             .max_w_full()
                             .text_center()
-                            .text_size(px(12.5))
+                            .text_size(px(13.0))
                             .line_height(px(18.0))
                             .text_color(ink.opacity(0.55))
                             .child(prompt.message),

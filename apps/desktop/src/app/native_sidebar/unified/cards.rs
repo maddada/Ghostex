@@ -123,7 +123,7 @@ pub(super) fn status_slot(
             .aria_label(status.label())
             .flex_shrink_0()
             .gap(px(4.0 * scale))
-            .text_size(px(12.5 * scale))
+            .text_size(px(13.0 * scale))
             .text_color(color)
             .children(quota_badge.filter(|_| status == UnifiedStatus::Failed))
             .children(timer.map(|timer| div().opacity(0.85).child(timer)))
@@ -476,7 +476,7 @@ impl GhostexGpuiApp {
                 h_flex()
                     .flex_shrink_0()
                     .gap(px(2.0 * scale))
-                    .text_size(px(12.5 * scale))
+                    .text_size(px(13.0 * scale))
                     .text_color(color)
                     .child(
                         gpui::svg()
@@ -597,7 +597,7 @@ impl GhostexGpuiApp {
                                 .flex_1()
                                 .min_w_0()
                                 .truncate()
-                                .text_size(px(12.5 * scale))
+                                .text_size(px(13.0 * scale))
                                 .font_weight(gpui::FontWeight::NORMAL)
                                 .text_color(appearance.muted)
                                 .child(project),
@@ -666,7 +666,7 @@ impl GhostexGpuiApp {
                     h_flex()
                         .h(px(CARD_META_LINE * scale))
                         .gap(px(5.0 * scale))
-                        .text_size(px(12.5 * scale))
+                        .text_size(px(13.0 * scale))
                         .font_weight(gpui::FontWeight::NORMAL)
                         .text_color(appearance.muted)
                         .child(

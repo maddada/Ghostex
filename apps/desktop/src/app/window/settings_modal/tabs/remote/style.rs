@@ -146,7 +146,7 @@ pub(super) fn badge(
         .border_1()
         .border_color(hsla(border))
         .bg(hsla(background))
-        .text_size(px(11.0))
+        .text_size(px(13.0))
         .line_height(px(11.0))
         .text_color(hsla(color))
         .whitespace_nowrap()

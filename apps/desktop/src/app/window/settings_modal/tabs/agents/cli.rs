@@ -1026,7 +1026,7 @@ impl AgentsTab {
         let small = |text: String, color: gpui::Rgba| {
             div()
                 .min_w_0()
-                .text_size(px(12.0))
+                .text_size(px(13.0))
                 .line_height(px(16.0))
                 .text_color(hsla(color))
                 .child(text)
@@ -1041,7 +1041,7 @@ impl AgentsTab {
                 .items_center()
                 .gap(px(4.0))
                 .cursor_pointer()
-                .text_size(px(12.0))
+                .text_size(px(13.0))
                 .line_height(px(16.0))
                 .text_color(hsla(link_color))
                 .hover(|this| this.underline())
@@ -1126,7 +1126,7 @@ impl AgentsTab {
                     .w_full()
                     .min_w_0()
                     .font_family(MODAL_MONO_FONT)
-                    .text_size(px(12.0))
+                    .text_size(px(13.0))
                     .line_height(px(16.0))
                     .text_color(hsla(muted))
                     // The CLI's file opens in Files (CDXC:PathLinks 2026-11-08).
@@ -1149,7 +1149,7 @@ impl AgentsTab {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .text_size(px(12.0))
+                            .text_size(px(13.0))
                             .line_height(px(16.0))
                             .text_color(hsla(muted))
                             .child(format!(
@@ -1307,7 +1307,7 @@ impl AgentsTab {
                             .rounded(px(4.0))
                             .bg(hsla(muted_fill(p)))
                             .font_family(MODAL_MONO_FONT)
-                            .text_size(px(12.0))
+                            .text_size(px(13.0))
                             .line_height(px(16.0))
                             .text_color(hsla(p.foreground))
                             .child(method.command.clone()),
@@ -1388,7 +1388,7 @@ impl AgentsTab {
                         .gap(px(4.0))
                         .items_center()
                         .cursor_pointer()
-                        .text_size(px(12.0))
+                        .text_size(px(13.0))
                         .line_height(px(16.0))
                         .text_color(hsla(muted))
                         .role(gpui::Role::Button)
@@ -1416,7 +1416,7 @@ impl AgentsTab {
                             .rounded(px(4.0))
                             .bg(hsla(muted_fill(p)))
                             .font_family(MODAL_MONO_FONT)
-                            .text_size(px(12.0))
+                            .text_size(px(13.0))
                             .line_height(px(16.0))
                             .text_color(hsla(p.foreground))
                             .child(strip_ansi(&job.output)),
@@ -1432,7 +1432,7 @@ impl AgentsTab {
 /// The `<details>` marker: a small filled triangle, pointing down while open.
 fn disclosure_triangle(open: bool, color: gpui::Rgba) -> AnyElement {
     div()
-        .text_size(px(9.0))
+        .text_size(px(13.0))
         .text_color(hsla(color))
         .child(if open { "▼" } else { "▶" })
         .into_any_element()
@@ -1561,7 +1561,7 @@ fn cli_quiet_link(
         .border_color(transparent())
         .bg(hsla(fills.rest))
         .cursor_pointer()
-        .text_size(px(12.5))
+        .text_size(px(13.0))
         .line_height(px(16.0))
         .text_color(hsla(p.foreground))
         .whitespace_nowrap()

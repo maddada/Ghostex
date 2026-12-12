@@ -501,7 +501,7 @@ impl Render for AreaOverlayView {
                             .py(px(2.0))
                             .rounded(px(5.0))
                             .bg(rgb(0x111111))
-                            .text_size(px(11.0))
+                            .text_size(px(13.0))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(rgb(0xe8e8e8))
                             .child(format!(
@@ -540,7 +540,7 @@ impl Render for AreaOverlayView {
                         .bg(rgba(0x141414eb))
                         .border_1()
                         .border_color(rgba(0xffffff29))
-                        .text_size(px(12.5))
+                        .text_size(px(13.0))
                         .text_color(rgb(0xe8e8e8))
                         .child(
                             "Drag outside the box to select another area · Enter or A capture · Space current app · F full screen · Esc cancel",

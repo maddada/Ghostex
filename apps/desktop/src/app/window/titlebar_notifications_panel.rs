@@ -472,7 +472,7 @@ impl GpuiTitlebarReadingPanel {
             .w_full()
             .px(px(2.0))
             .pb(px(2.0))
-            .text_size(px(11.5))
+            .text_size(px(13.0))
             .text_color(chrome_ink().opacity(0.50))
             .child(notice.to_string())
             .into_any_element()
@@ -486,7 +486,7 @@ impl GpuiTitlebarReadingPanel {
             .px(px(2.0))
             .pt(px(4.0))
             .pb(px(7.0))
-            .text_size(px(11.0))
+            .text_size(px(13.0))
             .font_weight(FontWeight::BOLD)
             .text_color(chrome_ink().opacity(0.62))
             .child(title)
@@ -693,7 +693,7 @@ impl GpuiTitlebarReadingPanel {
         let time_slot = div()
             .flex_shrink_0()
             .whitespace_nowrap()
-            .text_size(px(11.0))
+            .text_size(px(13.0))
             .line_height(px(16.0))
             .text_color(chrome_ink().opacity(0.45))
             .child(time_label);
@@ -780,7 +780,7 @@ impl GpuiTitlebarReadingPanel {
                                 .max_h(px(33.0))
                                 .overflow_hidden()
                                 .line_clamp(2)
-                                .text_size(px(12.0))
+                                .text_size(px(13.0))
                                 .font_weight(FontWeight::MEDIUM)
                                 .line_height(px(16.2))
                                 .text_color(chrome_ink().opacity(0.58))
@@ -803,7 +803,7 @@ impl GpuiTitlebarReadingPanel {
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_ellipsis()
-                            .text_size(px(11.0))
+                            .text_size(px(13.0))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(if unread {
                                 if CHROME_LIGHT_APPEARANCE
@@ -911,7 +911,7 @@ impl GpuiTitlebarReadingPanel {
                     fills.hover,
                 ))
             })
-            .text_size(px(12.0))
+            .text_size(px(13.0))
             .font_weight(FontWeight::MEDIUM)
             .text_color(chrome_ink().opacity(0.92))
             .on_mouse_down(MouseButton::Left, on_press)

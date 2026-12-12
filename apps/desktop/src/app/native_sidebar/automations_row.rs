@@ -65,7 +65,7 @@ impl GhostexGpuiApp {
                 row.child(
                     div()
                         .flex_shrink_0()
-                        .text_size(px(11.0 * scale))
+                        .text_size(px(13.0 * scale))
                         .text_color(appearance.muted)
                         .child(format!("{runs_today} today")),
                 )

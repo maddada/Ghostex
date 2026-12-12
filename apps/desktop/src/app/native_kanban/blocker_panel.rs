@@ -63,9 +63,9 @@ impl GhostexGpuiApp {
                 .flex()
                 .flex_col()
                 .gap(px(6.0))
-                .child(div().text_size(px(12.0)).text_color(p.muted).child(heading))
+                .child(div().text_size(px(13.0)).text_color(p.muted).child(heading))
                 .when(rows.is_empty(), |this| {
-                    this.child(div().text_size(px(12.0)).text_color(p.faint).child(empty))
+                    this.child(div().text_size(px(13.0)).text_color(p.faint).child(empty))
                 })
                 .children(rows)
         };
@@ -127,7 +127,7 @@ impl GhostexGpuiApp {
                             .flex()
                             .items_center()
                             .gap(px(6.0))
-                            .child(div().text_size(px(12.0)).text_color(p.muted).child("Add"))
+                            .child(div().text_size(px(13.0)).text_color(p.muted).child("Add"))
                             .child(direction_pill(
                                 BlockerDirection::BlockedBy,
                                 "Blocked by",
@@ -139,7 +139,7 @@ impl GhostexGpuiApp {
                     .when(searching && results.is_empty(), |this| {
                         this.child(
                             div()
-                                .text_size(px(12.0))
+                                .text_size(px(13.0))
                                 .text_color(p.faint)
                                 .child("No other card matches."),
                         )
@@ -148,7 +148,7 @@ impl GhostexGpuiApp {
                     .when_some(form.blocker_message.clone(), |this, message| {
                         this.child(
                             div()
-                                .text_size(px(12.0))
+                                .text_size(px(13.0))
                                 .text_color(p.danger)
                                 .child(message),
                         )
@@ -213,7 +213,7 @@ impl GhostexGpuiApp {
             .child(
                 div()
                     .flex_none()
-                    .text_size(px(12.0))
+                    .text_size(px(13.0))
                     .text_color(p.muted)
                     .child(display_id),
             )
@@ -238,7 +238,7 @@ impl GhostexGpuiApp {
                         .rounded_full()
                         .border_1()
                         .border_color(p.border)
-                        .text_size(px(11.0))
+                        .text_size(px(13.0))
                         .text_color(p.muted)
                         .child(kind),
                 )
@@ -247,7 +247,7 @@ impl GhostexGpuiApp {
                 this.child(
                     div()
                         .flex_none()
-                        .text_size(px(11.0))
+                        .text_size(px(13.0))
                         .text_color(p.faint)
                         .child(lane),
                 )
@@ -302,7 +302,7 @@ impl GhostexGpuiApp {
             .child(
                 div()
                     .flex_none()
-                    .text_size(px(12.0))
+                    .text_size(px(13.0))
                     .text_color(p.muted)
                     .child(ticket.display_id.clone()),
             )
@@ -318,7 +318,7 @@ impl GhostexGpuiApp {
             .child(
                 div()
                     .flex_none()
-                    .text_size(px(11.0))
+                    .text_size(px(13.0))
                     .text_color(p.faint)
                     .child(board_status_label(
                         &ticket.board_status,

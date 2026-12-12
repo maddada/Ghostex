@@ -445,7 +445,7 @@ impl GhostexGpuiApp {
                     .child(
                         div()
                             .mt(px(6.0))
-                            .text_size(px(12.5))
+                            .text_size(px(13.0))
                             .line_height(px(18.0))
                             .text_color(ink.opacity(0.55))
                             .child("Closing that window brings the board back here."),

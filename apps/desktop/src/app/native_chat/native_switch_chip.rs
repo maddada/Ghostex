@@ -97,7 +97,7 @@ impl NativeChatView {
                 .rounded_full()
                 .border(px(s))
                 .border_color(p.foreground.opacity(0.1))
-                .text_size(px(12.5 * s))
+                .text_size(px(13.0 * s))
                 .line_height(px(19.0 * s))
                 .font_weight(FontWeight::MEDIUM)
                 .whitespace_nowrap()
@@ -235,7 +235,7 @@ const ICON_BOX: f32 = 20.0;
 const ICON_GAP: f32 = 8.0;
 const TITLE_LINE: f32 = 17.0;
 const TEXT_LINE: f32 = 16.0;
-const TEXT_SIZE: f32 = 12.0;
+const TEXT_SIZE: f32 = 13.0;
 const LINE_GAP: f32 = 8.0;
 const FOOTER_LINE: f32 = 15.0;
 
@@ -281,7 +281,7 @@ pub(crate) fn switch_modes_body(
                     .min_w_0()
                     .child(
                         div()
-                            .text_size(px(12.5 * s))
+                            .text_size(px(13.0 * s))
                             .line_height(px(TITLE_LINE * s))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(foreground)
@@ -316,7 +316,7 @@ pub(crate) fn switch_modes_body(
         ))
         .child(
             div()
-                .text_size(px(11.5 * s))
+                .text_size(px(13.0 * s))
                 .line_height(px(FOOTER_LINE * s))
                 .text_color(secondary)
                 .child(SWITCH_MODES_FOOTER),

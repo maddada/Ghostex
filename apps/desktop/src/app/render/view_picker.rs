@@ -143,7 +143,7 @@ impl GhostexGpuiApp {
                 div()
                     .mt(px(4.0))
                     .mb(px(14.0))
-                    .text_size(px(12.5))
+                    .text_size(px(13.0))
                     .text_color(titlebar_inactive_text_color())
                     .child(
                         "Views belong to this project, so they stay put when you switch sessions.",
@@ -156,7 +156,7 @@ impl GhostexGpuiApp {
                         .w_full()
                         .mt(px(12.0))
                         .mb(px(6.0))
-                        .text_size(px(11.0))
+                        .text_size(px(13.0))
                         .text_color(titlebar_disabled_text_color())
                         .child(label),
                 );
@@ -328,7 +328,7 @@ impl GhostexGpuiApp {
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .text_ellipsis()
-                        .text_size(px(12.0))
+                        .text_size(px(13.0))
                         .line_height(px(16.0))
                         .text_color(titlebar_inactive_text_color())
                         .child(description),
@@ -337,7 +337,7 @@ impl GhostexGpuiApp {
             .when_some(item.disabled_reason, |this, reason| {
                 this.child(
                     div()
-                        .text_size(px(12.0))
+                        .text_size(px(13.0))
                         .line_height(px(16.0))
                         .text_color(titlebar_disabled_text_color())
                         .child(reason),
@@ -349,7 +349,7 @@ impl GhostexGpuiApp {
                         .absolute()
                         .top(px(12.0))
                         .right(px(12.0))
-                        .text_size(px(11.0))
+                        .text_size(px(13.0))
                         .font_family(ACCOUNT_INDICATOR_FONT_FAMILY)
                         .text_color(titlebar_disabled_text_color())
                         .child(shortcut.to_string()),
@@ -362,7 +362,7 @@ impl GhostexGpuiApp {
             .id("ghostex-gpui-view-picker-manage")
             .flex_shrink_0()
             .mt(px(14.0))
-            .text_size(px(12.0))
+            .text_size(px(13.0))
             .text_color(titlebar_inactive_text_color())
             .cursor_default()
             .hover(|this| this.text_color(titlebar_active_text_color()))

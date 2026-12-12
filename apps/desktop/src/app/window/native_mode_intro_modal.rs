@@ -150,7 +150,7 @@ impl GpuiNativeModeIntroModalWindow {
                     .bg(hsla(p.panel))
                     .border_1()
                     .border_color(hsla(p.hairline))
-                    .text_size(px(12.0))
+                    .text_size(px(13.0))
                     .line_height(px(16.0))
                     .text_color(hsla(p.foreground))
                     .whitespace_nowrap()
@@ -274,7 +274,7 @@ impl Render for GpuiNativeModeIntroModalWindow {
                     .border_t_1()
                     .border_color(hsla(p.hairline))
                     .text_center()
-                    .text_size(px(12.0))
+                    .text_size(px(13.0))
                     .line_height(px(17.0))
                     .text_color(hsla(p.muted))
                     .child(FOOTER_NOTE),

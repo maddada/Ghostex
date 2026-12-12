@@ -162,7 +162,7 @@ impl GhostexGpuiApp {
                         this.child(
                             div()
                                 .mt(px(2.0))
-                                .text_size(px(12.0))
+                                .text_size(px(13.0))
                                 .text_color(terminal_agent_bar_session_id_color())
                                 .whitespace_nowrap()
                                 .overflow_hidden()

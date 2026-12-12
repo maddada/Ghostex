@@ -210,7 +210,7 @@ impl GpuiAddProjectModalWindow {
             .px(px(if small { 9.0 } else { 12.0 }))
             .rounded(px(7.0))
             .bg(hsla(fills.rest))
-            .text_size(px(if small { 12.5 } else { 13.0 }))
+            .text_size(px(13.0))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(hsla(text))
             .whitespace_nowrap()
@@ -692,7 +692,7 @@ impl GpuiAddProjectModalWindow {
                         .px(px(8.0))
                         .pt(px(12.0))
                         .pb(px(4.0))
-                        .text_size(px(11.5))
+                        .text_size(px(13.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(hsla(skin.muted()))
                         .child(title)
@@ -772,7 +772,7 @@ impl GpuiAddProjectModalWindow {
                                 .overflow_hidden()
                                 .whitespace_nowrap()
                                 .text_ellipsis()
-                                .text_size(px(11.5))
+                                .text_size(px(13.0))
                                 .text_color(hsla(skin.muted()))
                                 .child(note)
                         }))
@@ -902,7 +902,7 @@ impl GpuiAddProjectModalWindow {
         div()
             .px(px(8.0))
             .py(px(10.0))
-            .text_size(px(12.5))
+            .text_size(px(13.0))
             .line_height(px(18.0))
             .text_color(hsla(skin.muted()))
             .child(text.into())
@@ -1236,7 +1236,7 @@ impl GpuiAddProjectModalWindow {
                         .when(!path.is_empty(), |this| {
                             this.child(
                                 div()
-                                    .text_size(px(12.0))
+                                    .text_size(px(13.0))
                                     .line_height(px(16.0))
                                     .text_color(hsla(skin.muted()))
                                     .child(self.tildify(&path)),
@@ -1247,7 +1247,7 @@ impl GpuiAddProjectModalWindow {
             .children(facts.into_iter().map(|(label, value)| {
                 h_flex()
                     .gap(px(8.0))
-                    .text_size(px(12.5))
+                    .text_size(px(13.0))
                     .line_height(px(17.0))
                     .child(
                         div()
@@ -1267,7 +1267,7 @@ impl GpuiAddProjectModalWindow {
             .when(d.will_create_project_path, |this| {
                 this.child(
                     div()
-                        .text_size(px(12.5))
+                        .text_size(px(13.0))
                         .line_height(px(17.0))
                         .text_color(hsla(skin.muted()))
                         .child(ghostex_i18n::tr(
@@ -1370,7 +1370,7 @@ impl GpuiAddProjectModalWindow {
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_ellipsis()
-                            .text_size(px(12.0))
+                            .text_size(px(13.0))
                             .text_color(hsla(skin.muted()))
                             .child(self.tildify(&suggestion.path)),
                     )
@@ -1379,7 +1379,7 @@ impl GpuiAddProjectModalWindow {
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_ellipsis()
-                            .text_size(px(12.0))
+                            .text_size(px(13.0))
                             .text_color(hsla(skin.muted()))
                             .child(details),
                     )
@@ -1432,7 +1432,7 @@ impl GpuiAddProjectModalWindow {
                     .gap(px(10.0))
                     .child(
                         div()
-                            .text_size(px(12.5))
+                            .text_size(px(13.0))
                             .text_color(hsla(skin.muted()))
                             .child(if self.current_places().is_none() {
                                 "Looking for repositories…".to_string()
@@ -1754,7 +1754,7 @@ impl GpuiAddProjectModalWindow {
                     .child(div().flex_1().min_w_0().child(machine.label.clone()))
                     .child(
                         div()
-                            .text_size(px(11.5))
+                            .text_size(px(13.0))
                             .text_color(hsla(skin.muted()))
                             .child(platform_word(machine.platform.as_deref())),
                     )
@@ -1798,7 +1798,7 @@ impl GpuiAddProjectModalWindow {
                     .px(px(8.0))
                     .pt(px(6.0))
                     .pb(px(4.0))
-                    .text_size(px(11.5))
+                    .text_size(px(13.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(hsla(skin.muted()))
                     .child(ghostex_i18n::tr("Add the project on")),

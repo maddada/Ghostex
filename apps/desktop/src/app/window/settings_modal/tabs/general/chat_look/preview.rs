@@ -157,6 +157,7 @@ pub(super) fn block_part(
 }
 
 pub(super) fn label(text: impl Into<gpui::SharedString>, size: f32, color: Rgba) -> gpui::Div {
+    let size = size.max(crate::app::window::native_modal_kit::UI_TEXT_MIN);
     div()
         .text_size(z(size))
         .line_height(z(size * 1.4))
@@ -167,6 +168,7 @@ pub(super) fn label(text: impl Into<gpui::SharedString>, size: f32, color: Rgba)
 
 /// A line of text that may wrap, for message bodies.
 fn text(body: &'static str, size: f32, color: Rgba) -> gpui::Div {
+    let size = size.max(crate::app::window::native_modal_kit::UI_TEXT_MIN);
     div()
         .text_size(z(size))
         .line_height(z(size * 1.45))

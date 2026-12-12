@@ -217,7 +217,7 @@ impl IntegrationsTab {
             h_flex()
                 .items_center()
                 .gap(px(4.0))
-                .text_size(px(12.0))
+                .text_size(px(13.0))
                 .line_height(px(19.2))
                 .text_color(hsla(p.muted))
                 .child(ghostex_i18n::tr("No key yet?"))
@@ -278,7 +278,7 @@ fn heading(p: &SettingsPalette, label: &str) -> AnyElement {
 
 fn paragraph(p: &SettingsPalette, words: &str) -> AnyElement {
     div()
-        .text_size(px(12.0))
+        .text_size(px(13.0))
         .line_height(px(19.2))
         .text_color(hsla(p.muted))
         .child(words.to_string())
@@ -315,7 +315,7 @@ fn step(
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(px(11.0))
+                .text_size(px(13.0))
                 .text_color(hsla(p.foreground))
                 .child(number.to_string()),
         )
@@ -355,7 +355,7 @@ fn table(p: &SettingsPalette, border: gpui::Rgba) -> AnyElement {
             )
             .child(
                 div()
-                    .text_size(px(11.5))
+                    .text_size(px(13.0))
                     .line_height(px(15.0))
                     .text_color(hsla(p.muted))
                     .child(on.to_string()),
@@ -390,7 +390,7 @@ fn table(p: &SettingsPalette, border: gpui::Rgba) -> AnyElement {
                 .border_t_1()
                 .border_color(hsla(border))
                 .bg(hsla(p.foreground_alpha(0.04)))
-                .text_size(px(11.5))
+                .text_size(px(13.0))
                 .line_height(px(15.0))
                 .text_color(hsla(p.muted))
                 .child(group)

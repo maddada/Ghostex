@@ -360,7 +360,7 @@ impl ProjectsTab {
                 .child(control)
                 .child(
                     gpui::div()
-                        .text_size(px(12.0))
+                        .text_size(px(13.0))
                         .line_height(px(17.0))
                         .text_color(super::super::super::super::native_modal_kit::hsla(p.muted))
                         .child(status),

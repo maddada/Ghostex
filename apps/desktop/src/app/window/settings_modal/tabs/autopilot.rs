@@ -732,7 +732,7 @@ pub(super) fn padded_text(p: &SettingsPalette, parts: &[(&str, bool)]) -> AnyEle
                 .bg(p.raised_hover)
                 .text_color(p.foreground)
                 .font_family(MODAL_MONO_FONT)
-                .text_size(px(12.5))
+                .text_size(px(13.0))
                 .child(part.to_string());
             // A path is a link: it opens in Files (CDXC:PathLinks 2026-11-08).
             if looks_like_path(part) {

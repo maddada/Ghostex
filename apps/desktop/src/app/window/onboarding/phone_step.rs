@@ -238,7 +238,7 @@ impl GpuiOnboardingWindow {
                     .max_w(px(380.0))
                     .min_h(px(34.0))
                     .text_center()
-                    .text_size(px(12.0))
+                    .text_size(px(13.0))
                     .line_height(px(17.0))
                     .text_color(hsla(p.muted))
                     .when(android, |this| {
@@ -391,7 +391,7 @@ fn phone_picture(p: &ModalPalette) -> AnyElement {
                 .child(
                     div()
                         .mb(px(4.0))
-                        .text_size(px(10.0))
+                        .text_size(px(13.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .child("Chats"),
                 )

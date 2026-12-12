@@ -85,7 +85,7 @@ impl NativeChatView {
                 .gap(px(8.0 * s))
                 .px(px(16.0 * s))
                 .py(px(12.0 * s))
-                .text_size(px(12.0 * s))
+                .text_size(px(13.0 * s))
                 .line_height(relative(1.4))
                 .chat_cursor_pointer()
                 .child(indicator)

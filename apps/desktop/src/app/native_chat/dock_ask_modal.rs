@@ -895,7 +895,7 @@ impl NativeChatView {
                     .child(
                         div()
                             .pr(px(4.0))
-                            .text_size(px(12.0 * s))
+                            .text_size(px(13.0 * s))
                             .text_color(p.muted)
                             .child(age.to_string()),
                     )
@@ -1377,7 +1377,7 @@ impl NativeChatView {
                     .py(px(2.5 * s))
                     .rounded(px(6.0 * s))
                     .bg(p.foreground.opacity(0.06))
-                    .text_size(px(12.0 * s))
+                    .text_size(px(13.0 * s))
                     .line_height(px(16.0 * s))
                     .text_color(p.muted)
                     .child(
@@ -1428,7 +1428,7 @@ impl NativeChatView {
                     .px(px(4.0 * s))
                     .py(px(2.0 * s))
                     .rounded(px(6.0 * s))
-                    .text_size(px(12.5 * s))
+                    .text_size(px(13.0 * s))
                     .line_height(px(17.0 * s))
                     .text_color(p.muted)
                     .chat_cursor_pointer()
@@ -1466,7 +1466,7 @@ impl NativeChatView {
                         &format!("status-details:{key}"),
                         details,
                         p.muted,
-                        12.5,
+                        13.0,
                         18.0,
                         p,
                         cx,

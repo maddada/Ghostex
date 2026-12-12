@@ -123,7 +123,7 @@ impl NativeChatView {
                     .rounded(px(6.0 * s))
                     .border_1()
                     .chat_filled(p.neutral_button_fills(), true)
-                    .text_size(px(12.5 * s))
+                    .text_size(px(13.0 * s))
                     .text_color(p.foreground)
                     .chat_cursor_pointer()
                     .child("Add a topic")

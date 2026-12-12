@@ -155,7 +155,7 @@ fn titlebar_help_popup_header() -> impl IntoElement {
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .text_ellipsis()
-                        .text_size(px(12.0))
+                        .text_size(px(13.0))
                         .line_height(px(16.0))
                         .text_color(titlebar_inactive_text_color())
                         .child(GPUI_TITLEBAR_HELP_HEADER_SUMMARY),

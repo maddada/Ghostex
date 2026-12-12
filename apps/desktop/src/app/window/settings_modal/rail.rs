@@ -281,7 +281,7 @@ fn render_group_heading(p: &SettingsPalette, tier: RailTier) -> AnyElement {
         .min_w_0()
         .pl(px(SUB_RAIL_ROW_PADDING_X))
         .pb(px(4.0))
-        .text_size(px(12.0))
+        .text_size(px(13.0))
         .line_height(px(16.0))
         .font_weight(FontWeight::MEDIUM)
         .text_color(hsla(p.muted))
@@ -625,7 +625,7 @@ fn render_icon_rail_button(
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
-                .text_size(px(9.5))
+                .text_size(px(13.0))
                 .line_height(px(11.0))
                 .when(selected, |this| this.font_weight(FontWeight::MEDIUM))
                 .child(ghostex_i18n::tr(tier.short_label())),
@@ -637,7 +637,7 @@ fn render_icon_rail_button(
                     .absolute()
                     .top(px(3.0))
                     .right(px(4.0))
-                    .text_size(px(10.0))
+                    .text_size(px(13.0))
                     .line_height(px(12.0))
                     .text_color(hsla(p.muted))
                     .child(count.to_string()),

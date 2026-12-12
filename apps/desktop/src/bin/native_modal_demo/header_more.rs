@@ -137,7 +137,7 @@ fn segment(icon: &'static str, label: &'static str, first: bool) -> impl IntoEle
                 .gap(px(6.0))
                 .pl(px(8.0))
                 .pr(px(4.0))
-                .text_size(px(12.5))
+                .text_size(px(13.0))
                 .text_color(text)
                 .child(header_icon(icon, text))
                 .child(label),
@@ -286,7 +286,7 @@ impl Render for HeaderMoreDemo {
                         header_icon_button("demo-work", false)
                             .gap(px(5.0))
                             .px(px(7.0))
-                            .text_size(px(12.0))
+                            .text_size(px(13.0))
                             .text_color(text)
                             .child(header_icon("titlebar/layout-board-split.svg", text))
                             .child("Work")
@@ -298,7 +298,7 @@ impl Render for HeaderMoreDemo {
                                     .items_center()
                                     .rounded(px(8.0))
                                     .bg(rgb(0xf472b6))
-                                    .text_size(px(10.5))
+                                    .text_size(px(13.0))
                                     .text_color(rgb(0x1a1a1a))
                                     .child("2"),
                             ),
@@ -307,7 +307,7 @@ impl Render for HeaderMoreDemo {
                         header_icon_button("demo-ring", false)
                             .gap(px(5.0))
                             .px(px(7.0))
-                            .text_size(px(12.0))
+                            .text_size(px(13.0))
                             .text_color(text)
                             .child(
                                 div()

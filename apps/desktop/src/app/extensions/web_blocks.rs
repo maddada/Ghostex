@@ -203,7 +203,7 @@ impl GhostexGpuiApp {
                     .items_center()
                     .justify_center()
                     .px(px(8.0 * scale))
-                    .text_size(px(11.5 * scale))
+                    .text_size(px(13.0 * scale))
                     .text_color(appearance.muted);
                 // The failed download, its line and the Try again link, in the block's small type
                 // (CDXC:CefRuntime 2026-12-03 in app/web_runtime_install.rs).

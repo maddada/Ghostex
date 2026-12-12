@@ -445,7 +445,7 @@ impl ChangesView {
                     )
                     .child(
                         div()
-                            .text_size(px(SMALL_SIZE - 1.0))
+                            .text_size(px(SMALL_SIZE))
                             .text_color(hsla(s.muted))
                             .whitespace_normal()
                             .child(detail),
@@ -981,8 +981,8 @@ impl ChangesView {
                         .child(crate::app::element::count_badge_sized(
                             resolved.to_string(),
                             hsla(s.text),
-                            17.0,
-                            10.5,
+                            18.0,
+                            13.0,
                         )),
                 )
             })

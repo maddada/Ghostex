@@ -397,7 +397,7 @@ fn button<V: 'static>(
         .bg(fill)
         .border_1()
         .border_color(border)
-        .text_size(px(if small { 12.0 } else { 12.5 }))
+        .text_size(px(13.0))
         .when(tone == Tone::Primary, |this| {
             this.font_weight(FontWeight::SEMIBOLD)
         })
@@ -443,7 +443,7 @@ fn band(p: Palette, tile: AnyElement, title: AnyElement, subtitle: String) -> An
         .child(
             v_flex().min_w_0().flex_1().child(title).child(
                 div()
-                    .text_size(px(12.0))
+                    .text_size(px(13.0))
                     .text_color(p.ink(0.62))
                     .truncate()
                     .child(subtitle),
@@ -468,7 +468,7 @@ fn band_title(p: Palette, text: &str, live: bool) -> AnyElement {
 
 fn section_label(p: Palette, text: &str) -> AnyElement {
     div()
-        .text_size(px(11.0))
+        .text_size(px(13.0))
         .text_color(p.ink(0.55))
         .mt(px(2.0))
         .mb(px(-4.0))
@@ -482,7 +482,7 @@ fn hint(p: Palette, path: &'static str, text: &str, centered: bool) -> AnyElemen
         .items_start()
         .when(centered, |this| this.justify_center())
         .gap(px(6.0))
-        .text_size(px(11.5))
+        .text_size(px(13.0))
         .text_color(p.ink(0.58))
         .when(!path.is_empty(), |this| {
             this.child(div().mt(px(2.0)).child(icon(p, path, 12.0, 0.58)))
@@ -505,7 +505,7 @@ fn fact(p: Palette, path: &'static str, text: &str) -> AnyElement {
         .w_full()
         .items_center()
         .gap(px(9.0))
-        .text_size(px(12.5))
+        .text_size(px(13.0))
         .text_color(p.ink(0.82))
         .child(
             div()
@@ -584,14 +584,14 @@ fn wait_card<V: 'static>(
                         .min_w_0()
                         .child(
                             div()
-                                .text_size(px(12.5))
+                                .text_size(px(13.0))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(p.ink(0.94))
                                 .child(ghostex_i18n::tr("Waiting for your approval")),
                         )
                         .child(
                             div()
-                                .text_size(px(11.5))
+                                .text_size(px(13.0))
                                 .text_color(p.ink(0.6))
                                 .child(format!("{what}: Touch ID on this Mac, or your phone")),
                         ),
@@ -632,7 +632,7 @@ fn modes<V: 'static>(
             .justify_center()
             .gap(px(4.0))
             .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
-            .text_size(px(12.0))
+            .text_size(px(13.0))
             .text_color(p.ink(if on_seg { 0.96 } else { 0.68 }))
             .when(on_seg, |this| this.bg(p.ink(0.15)))
             .when(!on_seg, |this| this.hover(|this| this.bg(p.ink(0.07))))
@@ -776,7 +776,7 @@ fn guest_row<V: 'static>(
                 )
                 .child(
                     div()
-                        .text_size(px(11.5))
+                        .text_size(px(13.0))
                         .text_color(p.ink(if guest.waiting { 0.85 } else { 0.55 }))
                         .child(if guest.waiting {
                             "Message waiting".to_string()
@@ -874,7 +874,7 @@ fn invite_card<V: 'static>(
                 div()
                     .flex_shrink_0()
                     .w(px(30.0))
-                    .text_size(px(11.5))
+                    .text_size(px(13.0))
                     .text_color(p.ink(0.55))
                     .child(label.to_string()),
             )
@@ -888,7 +888,7 @@ fn invite_card<V: 'static>(
             "Link",
             div()
                 .font_family("Menlo")
-                .text_size(px(12.0))
+                .text_size(px(13.0))
                 .text_color(p.ink(0.86))
                 .truncate()
                 .child(shown_link(link))
@@ -954,7 +954,7 @@ fn invite_row<V: 'static>(
                                 .flex_1()
                                 .min_w_0()
                                 .font_family("Menlo")
-                                .text_size(px(12.0))
+                                .text_size(px(13.0))
                                 .text_color(p.ink(0.86))
                                 .truncate()
                                 .child(shown_link(link)),
@@ -1002,7 +1002,7 @@ fn invite_row<V: 'static>(
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .text_size(px(12.5))
+                                .text_size(px(13.0))
                                 .text_color(p.ink(0.6))
                                 .child(ghostex_i18n::tr("Link and code hidden")),
                         )
@@ -1226,7 +1226,7 @@ pub(crate) fn render_share_popover<V: 'static>(
                     h_flex()
                         .items_center()
                         .gap(px(6.0))
-                        .text_size(px(11.5))
+                        .text_size(px(13.0))
                         .text_color(p.ink(0.6))
                         .child(icon(p, ICON_WORLD, 12.0, 0.6))
                         .child(ghostex_i18n::tr("Opens in any browser"))
@@ -1321,7 +1321,7 @@ pub(crate) fn render_share_popover<V: 'static>(
                                 .min_w_0()
                                 .items_center()
                                 .gap(px(6.0))
-                                .text_size(px(12.0))
+                                .text_size(px(13.0))
                                 .text_color(p.ink(0.6))
                                 .whitespace_nowrap()
                                 .child(icon(p, ICON_CLOCK, 13.0, 0.6))
@@ -1359,7 +1359,7 @@ pub(crate) fn render_share_popover<V: 'static>(
                     div()
                         .px(px(13.0))
                         .py(px(12.0))
-                        .text_size(px(12.5))
+                        .text_size(px(13.0))
                         .text_color(p.ink(0.82))
                         .child(line),
                 )
@@ -1417,7 +1417,7 @@ pub(crate) fn render_share_popover<V: 'static>(
             div()
                 .px(px(13.0))
                 .pb(px(11.0))
-                .text_size(px(12.0))
+                .text_size(px(13.0))
                 .text_color(p.danger())
                 .child(text),
         );
@@ -1448,7 +1448,7 @@ fn lifetime_row<V: 'static>(
         .bg(p.ink(if model.lifetime_menu_open { 0.14 } else { 0.08 }))
         .border_1()
         .border_color(p.ink(0.1))
-        .text_size(px(12.0))
+        .text_size(px(13.0))
         .text_color(p.ink(0.9))
         .whitespace_nowrap()
         .cursor_pointer()
@@ -1460,7 +1460,7 @@ fn lifetime_row<V: 'static>(
         .w_full()
         .items_center()
         .justify_between()
-        .text_size(px(12.0))
+        .text_size(px(13.0))
         .text_color(p.ink(0.62))
         .child(ghostex_i18n::tr("Link lasts"))
         .child(chip);
@@ -1482,7 +1482,7 @@ fn lifetime_row<V: 'static>(
             .items_center()
             .justify_between()
             .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
-            .text_size(px(12.5))
+            .text_size(px(13.0))
             .text_color(p.ink(0.92))
             .when(on_now, |this| this.bg(p.ink(0.12)))
             .hover(|this| this.bg(p.ink(0.1)))

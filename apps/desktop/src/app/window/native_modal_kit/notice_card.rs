@@ -207,7 +207,7 @@ fn render_notice_card(card: NoticeCard, c: NoticeColors) -> AnyElement {
                 div()
                     .mt(px(4.0 * z))
                     .pl(px(NOTICE_TEXT_INDENT * z))
-                    .text_size(px(12.0 * z))
+                    .text_size(px(13.0 * z))
                     .line_height(px(17.4 * z))
                     .text_color(hsla(c.text))
                     .child(tr_text(body)),
@@ -218,7 +218,7 @@ fn render_notice_card(card: NoticeCard, c: NoticeColors) -> AnyElement {
                 div()
                     .mt(px(6.0 * z))
                     .pl(px(NOTICE_TEXT_INDENT * z))
-                    .text_size(px(11.0 * z))
+                    .text_size(px(13.0 * z))
                     .line_height(px(15.0 * z))
                     .text_color(hsla(rgba_of(c.text, 0.85)))
                     .child(detail),
@@ -268,7 +268,7 @@ fn notice_button(
         .justify_center()
         .rounded(px(7.0 * z))
         .bg(hsla(fills.rest))
-        .text_size(px(12.0 * z))
+        .text_size(px(13.0 * z))
         .line_height(px(16.0 * z))
         .font_weight(FontWeight::MEDIUM)
         .text_color(hsla(c.title))

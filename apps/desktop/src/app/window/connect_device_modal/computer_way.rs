@@ -773,7 +773,7 @@ impl GpuiConnectDeviceWindow {
             .child(rule())
             .child(
                 div()
-                    .text_size(px(12.0))
+                    .text_size(px(13.0))
                     .text_color(hsla(p.muted))
                     .child("or"),
             )
@@ -862,7 +862,7 @@ impl GpuiConnectDeviceWindow {
             )
             .children(self.code_error.clone().map(|error| {
                 div()
-                    .text_size(px(12.5))
+                    .text_size(px(13.0))
                     .line_height(px(17.0))
                     .text_color(hsla(p.destructive))
                     .child(error)
@@ -914,7 +914,7 @@ impl GpuiConnectDeviceWindow {
                                         .whitespace_nowrap()
                                         .text_ellipsis()
                                         .font_family(MODAL_MONO_FONT)
-                                        .text_size(px(12.0))
+                                        .text_size(px(13.0))
                                         .text_color(hsla(p.muted))
                                         .child(text),
                                 ),
@@ -941,7 +941,7 @@ impl GpuiConnectDeviceWindow {
                 )
                 .child(
                     self.muted("Works once, for five minutes.")
-                        .text_size(px(12.0)),
+                        .text_size(px(13.0)),
                 )
                 .into_any_element()
         } else {
@@ -958,7 +958,7 @@ impl GpuiConnectDeviceWindow {
                 self.muted(
                     "Copy one code to the other computer, or paste its code here. Either way works.",
                 )
-                .text_size(px(12.0)),
+                .text_size(px(13.0)),
             )
             .into_any_element()
     }
@@ -982,7 +982,7 @@ impl GpuiConnectDeviceWindow {
                     .border_1()
                     .border_color(hsla(p.hairline))
                     .bg(hsla(p.raised))
-                    .text_size(px(11.0))
+                    .text_size(px(13.0))
                     .line_height(px(15.0))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(hsla(p.foreground))
@@ -1020,7 +1020,7 @@ impl GpuiConnectDeviceWindow {
                     .border_color(hsla(p.hairline))
                     .bg(hsla(p.panel))
                     .font_family(MODAL_MONO_FONT)
-                    .text_size(px(12.0))
+                    .text_size(px(13.0))
                     .text_color(hsla(p.foreground))
                     .child(HEADLESS_COMMAND),
             )
@@ -1058,7 +1058,7 @@ impl GpuiConnectDeviceWindow {
             .child(command)
             .child(
                 self.muted("Add --copy to put the code on that terminal's clipboard too.")
-                    .text_size(px(12.0))
+                    .text_size(px(13.0))
                     .line_height(px(17.0)),
             )
             .child(self.numbered_step(3, "Paste the code it prints:"))
@@ -1291,7 +1291,7 @@ impl GpuiConnectDeviceWindow {
                                 "To connect both ways, {name} connects to this computer over SSH, which is off here. {}",
                                 self.ssh_turn_on_line()
                             ))
-                            .text_size(px(12.5))
+                            .text_size(px(13.0))
                             .into_any_element(),
                     })
                     // Linux without an OpenSSH server: its install command to copy (the footer's

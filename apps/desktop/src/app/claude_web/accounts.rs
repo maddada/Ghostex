@@ -488,7 +488,7 @@ impl GhostexGpuiApp {
             .child(
                 div()
                     .flex_shrink_0()
-                    .text_size(px(12.0))
+                    .text_size(px(13.0))
                     .text_color(titlebar_active_text_color())
                     .child(name),
             )
@@ -497,7 +497,7 @@ impl GhostexGpuiApp {
                     div()
                         .min_w_0()
                         .truncate()
-                        .text_size(px(11.0))
+                        .text_size(px(13.0))
                         .text_color(muted)
                         .child(email),
                 )

@@ -327,7 +327,7 @@ impl Render for ViewTabDragPreview {
             .gap(px(6.0))
             .overflow_hidden()
             .px(px(WORKAREA_VIEW_TAB_HORIZONTAL_PADDING))
-            .text_size(px(12.5))
+            .text_size(px(13.0))
             .text_color(titlebar_active_text_color())
             .child(crate::app::render::view_tab_strip::view_tab_artwork(
                 self.icon,

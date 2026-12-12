@@ -201,7 +201,7 @@ impl GpuiGbotSettingsModalWindow {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .text_size(px(12.5))
+                    .text_size(px(13.0))
                     .line_height(px(17.5))
                     .text_color(hsla(p.muted))
                     .child("What every GBot knows about you: names, time zone, how you like answers. Each bot also keeps its own memory above."),

@@ -205,7 +205,7 @@ impl ChatOptionMenuPanel {
                         .pt(px(8.0 * scale))
                         .pb(px(2.0 * scale))
                         .h(px(28.0 * scale))
-                        .text_size(px(11.0 * scale))
+                        .text_size(px(13.0 * scale))
                         .line_height(px(16.0 * scale))
                         .text_color(muted.opacity(0.7))
                         .font_weight(gpui::FontWeight::SEMIBOLD)

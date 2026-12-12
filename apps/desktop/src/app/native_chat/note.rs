@@ -69,7 +69,7 @@ impl NativeChatView {
                         .flex()
                         .items_center()
                         .justify_between()
-                        .text_size(px(12.0 * s))
+                        .text_size(px(13.0 * s))
                         .text_color(p.muted)
                         .child("Session note")
                         .child(

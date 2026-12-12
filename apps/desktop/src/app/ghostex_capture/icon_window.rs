@@ -371,6 +371,7 @@ impl GhostexGpuiApp {
 }
 
 fn count_text(value: u64, color: u32, size: f32) -> gpui::Div {
+    let size = size.max(crate::app::window::native_modal_kit::UI_TEXT_MIN);
     div()
         .text_size(px(size))
         .font_weight(gpui::FontWeight::BOLD)

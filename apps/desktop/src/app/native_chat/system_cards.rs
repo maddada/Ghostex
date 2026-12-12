@@ -116,7 +116,7 @@ impl NativeChatView {
                                     .flex_wrap()
                                     .min_w_0()
                                     .gap_x(px(4.0 * s))
-                                    .text_size(px(12.0 * s))
+                                    .text_size(px(13.0 * s))
                                     .text_color(p.card_muted)
                                     .child("New name:")
                                     .child(
@@ -182,7 +182,7 @@ impl NativeChatView {
             .gap(px(10.0 * s))
             .pt(px(4.0 * s))
             .pb(px(p.inner_gap(13.0) * s))
-            .text_size(px(12.5 * s))
+            .text_size(px(13.0 * s))
             .font_weight(FontWeight::MEDIUM)
             .text_color(p.muted)
             .child(rule())
@@ -270,7 +270,7 @@ impl NativeChatView {
             .w_full()
             .min_w_0()
             .pb(px(12.0 * s))
-            .text_size(px(12.5 * s))
+            .text_size(px(13.0 * s))
             .text_color(p.muted)
             .child(
                 div()
@@ -315,7 +315,7 @@ impl NativeChatView {
                         .gap(px(3.0 * s))
                         .pt(px(6.0 * s))
                         .pl(px(20.0 * s))
-                        .text_size(px(12.0 * s))
+                        .text_size(px(13.0 * s))
                         .children(steps.into_iter().map(|(label, seconds)| {
                             div()
                                 .flex()
@@ -389,7 +389,7 @@ impl NativeChatView {
                                 .rounded_full()
                                 .px(px(6.0 * s))
                                 .bg(pill.opacity(0.15))
-                                .text_size(px(11.0 * s))
+                                .text_size(px(13.0 * s))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(pill)
                                 .child(status),
@@ -400,7 +400,7 @@ impl NativeChatView {
                 header.child(
                     div()
                         .flex_shrink_0()
-                        .text_size(px(12.0 * s))
+                        .text_size(px(13.0 * s))
                         .text_color(p.muted)
                         .child(usage),
                 )
@@ -463,7 +463,7 @@ impl NativeChatView {
                 div()
                     .px(px(12.0 * s))
                     .py(px(8.0 * s))
-                    .text_size(px(12.0 * s))
+                    .text_size(px(13.0 * s))
                     .font_weight(FontWeight::MEDIUM)
                     .child(self.disclosure(
                         key.clone(),
@@ -496,7 +496,7 @@ impl NativeChatView {
                                     // would give it a language header and a copy button the
                                     // card already is the frame for.
                                     .font_family(super::fonts::CHAT_MONO)
-                                    .text_size(px(12.0 * s))
+                                    .text_size(px(13.0 * s))
                                     .line_height(px(19.5 * s))
                                     .child(output.clone()),
                             ),
@@ -537,7 +537,7 @@ impl NativeChatView {
                     div()
                         .flex_shrink_0()
                         .whitespace_nowrap()
-                        .text_size(px(12.0 * s))
+                        .text_size(px(13.0 * s))
                         .text_color(p.muted)
                         .child(time),
                 )
@@ -614,7 +614,7 @@ impl NativeChatView {
                                         .flex()
                                         .items_center()
                                         .gap(px(5.0 * s))
-                                        .text_size(px(12.0 * s))
+                                        .text_size(px(13.0 * s))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(tone)
                                         .child(

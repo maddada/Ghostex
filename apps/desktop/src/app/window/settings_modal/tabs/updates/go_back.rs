@@ -86,7 +86,7 @@ impl UpdatesTab {
                             .rounded(px(6.0))
                             .bg(hsla(p.raised))
                             .font_family(MODAL_MONO_FONT)
-                            .text_size(px(12.0))
+                            .text_size(px(13.0))
                             .line_height(px(18.0))
                             .child(command.clone()),
                     )

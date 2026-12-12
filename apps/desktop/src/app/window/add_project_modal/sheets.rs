@@ -21,7 +21,7 @@ use gpui_component::{Sizable as _, Size as ComponentSize, h_flex, v_flex};
 impl GpuiAddProjectModalWindow {
     fn sheet_label(&self, skin: &AddProjectSkin, text: impl Into<SharedString>) -> AnyElement {
         div()
-            .text_size(px(12.0))
+            .text_size(px(13.0))
             .font_weight(FontWeight::MEDIUM)
             .text_color(hsla(skin.muted()))
             .child(text.into())
@@ -35,7 +35,7 @@ impl GpuiAddProjectModalWindow {
         bad: bool,
     ) -> AnyElement {
         div()
-            .text_size(px(12.0))
+            .text_size(px(13.0))
             .line_height(px(16.0))
             .text_color(hsla(if bad { skin.destructive } else { skin.muted() }))
             .child(text.into())
@@ -270,7 +270,7 @@ impl GpuiAddProjectModalWindow {
                     .gap(px(6.0))
                     .px(px(9.0))
                     .rounded(px(6.0))
-                    .text_size(px(12.5))
+                    .text_size(px(13.0))
                     .text_color(hsla(skin.fg()))
                     .bg(hsla(if chosen {
                         skin.muted_fill
@@ -379,7 +379,7 @@ impl GpuiAddProjectModalWindow {
                     .bg(hsla(skin.p.panel))
                     .child(
                         div()
-                            .text_size(px(12.5))
+                            .text_size(px(13.0))
                             .line_height(px(17.0))
                             .text_color(hsla(skin.fg()))
                             .child(hint),
@@ -634,7 +634,7 @@ impl GpuiAddProjectModalWindow {
                     )
                     .child(
                         div()
-                            .text_size(px(12.0))
+                            .text_size(px(13.0))
                             .text_color(hsla(skin.muted()))
                             .child(description),
                     ),
@@ -695,7 +695,7 @@ impl GpuiAddProjectModalWindow {
                     )
                     .children(row.description.clone().map(|description| {
                         div()
-                            .text_size(px(12.0))
+                            .text_size(px(13.0))
                             .line_height(px(16.0))
                             .text_color(hsla(skin.muted()))
                             .child(description)

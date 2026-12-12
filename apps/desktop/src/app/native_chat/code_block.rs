@@ -164,7 +164,7 @@ pub(super) fn header(
                 .items_center()
                 .min_w_0()
                 .gap(px(5.0 * s))
-                .text_size(px(11.0 * s))
+                .text_size(px(13.0 * s))
                 .text_color(p.muted)
                 .when_some(named.as_ref(), |this, header| {
                     this.child(

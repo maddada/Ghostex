@@ -80,7 +80,7 @@ impl GpuiConnectDeviceWindow {
             .gap(px(6.0))
             .child(self.label(label))
             .child(modal_text_input(&p, input, false, window, cx))
-            .children(hint.map(|hint| self.muted(hint).text_size(px(12.0)).line_height(px(17.0))))
+            .children(hint.map(|hint| self.muted(hint).text_size(px(13.0)).line_height(px(17.0))))
             .into_any_element()
     }
 
@@ -119,7 +119,7 @@ impl GpuiConnectDeviceWindow {
                     .min_w_0()
                     .gap(px(2.0))
                     .child(self.label(title))
-                    .child(self.muted(info).text_size(px(12.0)).line_height(px(17.0))),
+                    .child(self.muted(info).text_size(px(13.0)).line_height(px(17.0))),
             )
             .child(div().flex_shrink_0().child(modal_switch(&p, on, false)))
             .into_any_element()
@@ -226,7 +226,7 @@ impl GpuiConnectDeviceWindow {
                 cx,
             ))
             .child(advanced)
-            .children((!can_save).then(|| self.muted(reason).text_size(px(12.0))))
+            .children((!can_save).then(|| self.muted(reason).text_size(px(13.0))))
             .child(modal_footer(vec![modal_action_button(
                 &p,
                 "connect-computer-ssh-add",

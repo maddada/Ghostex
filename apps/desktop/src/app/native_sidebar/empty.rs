@@ -26,7 +26,7 @@ pub(super) fn empty_action_button(
         .border_1()
         .border_color(appearance.foreground.opacity(0.22))
         .text_color(appearance.foreground.opacity(0.8))
-        .text_size(px(12.5 * scale))
+        .text_size(px(13.0 * scale))
         .font_weight(FontWeight::SEMIBOLD)
         .cursor_pointer()
         .hover(|row| row.bg(appearance.hover))
@@ -178,7 +178,7 @@ impl GhostexGpuiApp {
                 column.child(
                     div()
                         .mt(px(4.0 * scale))
-                        .text_size(px(12.5 * scale))
+                        .text_size(px(13.0 * scale))
                         .font_weight(FontWeight::NORMAL)
                         .text_color(appearance.muted.opacity(0.8))
                         .child(detail),

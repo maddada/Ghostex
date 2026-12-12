@@ -128,7 +128,7 @@ pub(super) fn subhead(
                 .justify_center()
                 .rounded_full()
                 .bg(hsla(p.foreground_alpha(0.1)))
-                .text_size(px(11.0))
+                .text_size(px(13.0))
                 .line_height(px(15.71))
                 .text_color(hsla(p.foreground))
                 .child(step.to_string())

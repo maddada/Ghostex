@@ -47,7 +47,7 @@ impl NativeChatView {
                 .w_full()
                 .min_w_0()
                 .whitespace_normal()
-                .text_size(px(12.5 * s))
+                .text_size(px(13.0 * s))
                 .text_color(color)
                 .child(content)
                 .into_any_element()

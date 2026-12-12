@@ -118,7 +118,7 @@ pub(crate) fn priority_tag(text: &str, p: &KanbanPalette) -> gpui::Div {
         .border_1()
         .border_color(p.border_strong)
         .font_family(crate::app::native_chat::fonts::CHAT_MONO)
-        .text_size(px(11.0))
+        .text_size(px(13.0))
         .text_color(p.foreground)
         .child(text.to_string())
 }
@@ -150,7 +150,7 @@ pub(crate) fn meta_line(row: &BeadRowModel, p: &KanbanPalette) -> gpui::Div {
         .items_center()
         .gap(px(6.0))
         .min_w_0()
-        .text_size(px(12.0))
+        .text_size(px(13.0))
         .text_color(p.muted);
     let mut first = true;
     let mut push = |line: gpui::Div, part: AnyElement| -> gpui::Div {
@@ -270,7 +270,7 @@ pub(crate) fn agent_chip(row: &BeadRowModel, p: &KanbanPalette) -> Option<gpui::
             .flex_none()
             .items_center()
             .gap(px(6.0))
-            .text_size(px(12.0))
+            .text_size(px(13.0))
             .text_color(p.foreground)
             .child(titlebar_svg_icon("titlebar/robot.svg", 13.0, p.muted))
             .child(agent.agent.clone())
@@ -456,7 +456,7 @@ impl BeadsView {
                                                 .font_family(
                                                     crate::app::native_chat::fonts::CHAT_MONO,
                                                 )
-                                                .text_size(px(11.0))
+                                                .text_size(px(13.0))
                                                 .text_color(p.faint)
                                                 .child(epic.id.clone()),
                                         )
@@ -468,7 +468,7 @@ impl BeadsView {
                                         .flex()
                                         .items_center()
                                         .gap(px(10.0))
-                                        .text_size(px(12.0))
+                                        .text_size(px(13.0))
                                         .text_color(p.muted)
                                         .child(
                                             div()
@@ -566,7 +566,7 @@ impl BeadsView {
                     )
                     .child(
                         div()
-                            .text_size(px(12.0))
+                            .text_size(px(13.0))
                             .text_color(p.faint)
                             .child(section.count.to_string()),
                     )
@@ -665,7 +665,7 @@ impl BeadsView {
                                     div()
                                         .flex_none()
                                         .font_family(crate::app::native_chat::fonts::CHAT_MONO)
-                                        .text_size(px(11.0))
+                                        .text_size(px(13.0))
                                         .text_color(p.faint)
                                         .child(row.id.clone()),
                                 )
@@ -750,7 +750,7 @@ impl BeadsView {
                         .flex_none()
                         .w(px(30.0))
                         .text_right()
-                        .text_size(px(12.0))
+                        .text_size(px(13.0))
                         .text_color(p.faint)
                         .child(row.changed.clone()),
                 )

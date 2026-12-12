@@ -495,7 +495,7 @@ impl VoiceAgentTab {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .text_size(px(12.5))
+                    .text_size(px(13.0))
                     .text_color(hsla(if failed { p.destructive } else { p.muted }))
                     .child(status),
             )
@@ -673,14 +673,14 @@ impl VoiceAgentTab {
             // show no description text.
             .child(
                 div()
-                    .text_size(px(12.5))
+                    .text_size(px(13.0))
                     .text_color(hsla(p.muted))
                     .child(subtitle.clone()),
             )
             .when(!status.is_empty() || note.is_some(), |this| {
                 this.child(
                     div()
-                        .text_size(px(12.5))
+                        .text_size(px(13.0))
                         .text_color(hsla(match &note {
                             Some((false, _)) => p.destructive,
                             None if unreadable && !busy => p.destructive,
@@ -1175,14 +1175,14 @@ impl VoiceAgentTab {
             )
             .child(
                 div()
-                    .text_size(px(12.5))
+                    .text_size(px(13.0))
                     .text_color(hsla(p.muted))
                     .child(format!("{subtitle} {which}")),
             )
             .when_some(note, |this, text| {
                 this.child(
                     div()
-                        .text_size(px(12.5))
+                        .text_size(px(13.0))
                         .text_color(hsla(p.destructive))
                         .child(text),
                 )

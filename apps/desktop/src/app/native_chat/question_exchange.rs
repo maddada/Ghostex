@@ -238,7 +238,7 @@ impl NativeChatView {
             let motion = self.disclosure_frame(&options_key, expanded, cx);
             below.push(
                 div()
-                    .text_size(px(12.5 * s))
+                    .text_size(px(13.0 * s))
                     .text_color(p.muted)
                     .child(self.disclosure(
                         options_key.clone(),

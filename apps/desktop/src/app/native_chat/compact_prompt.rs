@@ -180,7 +180,7 @@ impl NativeChatView {
                     .px(px(6.0 * s))
                     .py(px(3.0 * s))
                     .rounded(px(6.0 * s))
-                    .text_size(px(12.5 * s))
+                    .text_size(px(13.0 * s))
                     .line_height(px(16.0 * s))
                     .text_color(p.muted)
                     .hover(|style| {
@@ -207,7 +207,7 @@ impl NativeChatView {
             .child(
                 div()
                     .pr(px(2.0 * s))
-                    .text_size(px(12.5 * s))
+                    .text_size(px(13.0 * s))
                     .line_height(px(16.0 * s))
                     .text_color(p.muted)
                     .child("Don't ask again:"),
@@ -220,7 +220,7 @@ impl NativeChatView {
             ))
             .child(
                 div()
-                    .text_size(px(12.0 * s))
+                    .text_size(px(13.0 * s))
                     .text_color(p.muted.opacity(0.5))
                     .child("·"),
             )

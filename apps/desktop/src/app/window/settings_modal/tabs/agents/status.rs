@@ -71,7 +71,7 @@ pub(super) fn problem_label(p: &SettingsPalette, text: &'static str) -> AnyEleme
     h_flex()
         .flex_shrink_0()
         .items_center()
-        .text_size(px(12.5))
+        .text_size(px(13.0))
         .line_height(px(16.0))
         .text_color(hsla(p.muted))
         .child(text)

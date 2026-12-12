@@ -164,7 +164,7 @@ impl VoicePanelWindow {
                     .bg(colors.raised)
                     .px(px(8.0))
                     .py(px(4.0))
-                    .text_size(px(12.5))
+                    .text_size(px(13.0))
                     .text_color(colors.text)
                     .on_mouse_down(MouseButton::Left, |_, window, _| {
                         if !window.is_window_active() {
@@ -176,7 +176,7 @@ impl VoicePanelWindow {
                             .appearance(false)
                             .bordered(false)
                             .caret_color(colors.text)
-                            .text_size(px(12.5)),
+                            .text_size(px(13.0)),
                     ),
             )
             .into_any_element()

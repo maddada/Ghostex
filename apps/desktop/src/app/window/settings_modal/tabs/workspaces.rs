@@ -805,7 +805,7 @@ impl WorkspacesTab {
                             ))
                             .child(
                                 div()
-                                    .text_size(px(12.5))
+                                    .text_size(px(13.0))
                                     .font_weight(gpui::FontWeight::MEDIUM)
                                     .text_color(super::super::super::native_modal_kit::hsla(
                                         p.foreground,
@@ -815,7 +815,7 @@ impl WorkspacesTab {
                     )
                     .child(
                         div()
-                            .text_size(px(11.5))
+                            .text_size(px(13.0))
                             .line_height(px(16.0))
                             .text_color(super::super::super::native_modal_kit::hsla(p.muted))
                             .child(format!(

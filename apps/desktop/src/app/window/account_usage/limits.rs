@@ -67,7 +67,7 @@ impl AccountUsagePanel {
                     .gap(px(6.0))
                     .py(px(3.0))
                     .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
-                    .text_size(px(12.0))
+                    .text_size(px(13.0))
                     .line_height(px(16.0))
                     .text_color(p.muted)
                     .cursor_pointer()
@@ -114,7 +114,7 @@ impl AccountUsagePanel {
                 .items_center()
                 .justify_between()
                 .gap(px(8.0))
-                .text_size(px(12.5))
+                .text_size(px(13.0))
                 .text_color(p.muted)
                 .child(title)
         };
@@ -215,7 +215,7 @@ impl AccountUsagePanel {
                     .items_center()
                     .justify_between()
                     .gap(px(8.0))
-                    .text_size(px(12.5))
+                    .text_size(px(13.0))
                     .text_color(p.muted)
                     .child(title)
                     .child(label(value, 12.5, chrome_ink().opacity(0.80).into())),
@@ -244,7 +244,7 @@ impl AccountUsagePanel {
             .items_baseline()
             .whitespace_nowrap()
             .font_features(tabular_numbers())
-            .text_size(px(12.0))
+            .text_size(px(13.0))
             .line_height(px(LIMIT_LINE))
             .text_color(p.muted);
         if let Some(percent) = percent {
@@ -319,7 +319,7 @@ impl AccountUsagePanel {
                         .mt(px(6.0))
                         .items_center()
                         .gap(px(5.0))
-                        .text_size(px(11.0))
+                        .text_size(px(13.0))
                         .line_height(px(WARNING_LINE))
                         .text_color(amber())
                         .child(

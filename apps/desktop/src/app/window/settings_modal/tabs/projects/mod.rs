@@ -170,7 +170,7 @@ fn inherited_badge(p: &SettingsPalette, id: &SharedString, tooltip: &'static str
         .rounded_full()
         .border_1()
         .border_color(hsla(css_fade(p.foreground, 0.25)))
-        .text_size(px(11.0))
+        .text_size(px(13.0))
         .line_height(px(15.4))
         .text_color(hsla(p.foreground))
         .opacity(0.65)

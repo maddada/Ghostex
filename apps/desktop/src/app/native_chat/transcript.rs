@@ -1319,7 +1319,7 @@ impl NativeChatView {
                 .gap(px(2.0 * s))
                 .children(from.map(|from| {
                     div()
-                        .text_size(px(12.0 * s))
+                        .text_size(px(13.0 * s))
                         .text_color(p.muted)
                         .child(format!("From {from}"))
                 }))

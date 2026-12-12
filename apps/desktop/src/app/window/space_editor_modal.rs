@@ -560,7 +560,7 @@ impl GpuiSpaceEditorModalWindow {
     fn render_field_label(&self, text: &'static str, line_height: f32) -> AnyElement {
         let p = self.palette;
         div()
-            .text_size(px(12.0))
+            .text_size(px(13.0))
             .line_height(px(line_height))
             .font_weight(FontWeight::MEDIUM)
             .text_color(hsla(p.muted))
@@ -845,7 +845,7 @@ impl GpuiSpaceEditorModalWindow {
             div()
                 .w_full()
                 .p(px(10.0))
-                .text_size(px(12.0))
+                .text_size(px(13.0))
                 .line_height(px(17.4))
                 .text_center()
                 .text_color(hsla(empty_color))
@@ -1078,7 +1078,7 @@ impl GpuiSpaceEditorModalWindow {
             )
             .child(
                 div()
-                    .text_size(px(12.0))
+                    .text_size(px(13.0))
                     .line_height(px(16.0))
                     .text_color(hsla(if self.logo_error.is_some() {
                         p.destructive

@@ -86,7 +86,7 @@ const MORE_HEIGHT: f32 = 28.0;
 const LIST_BOTTOM: f32 = 16.0;
 /// The chat's body text size (render.rs), which the board's titles use; its chips one step down.
 const TITLE_SIZE: f32 = 14.0;
-pub(super) const CHIP_SIZE: f32 = 12.5;
+pub(super) const CHIP_SIZE: f32 = 13.0;
 /// A card's side padding and border, and the room a column keeps for the floating × badge.
 const CARD_PAD: f32 = 12.0;
 const BADGE_ROOM: f32 = 8.0;
@@ -1950,7 +1950,7 @@ impl NativeChatView {
                                             .flex()
                                             .items_center()
                                             .gap(px(4.0 * s))
-                                            .text_size(px(TITLE_SIZE * 0.84 * s))
+                                            .text_size(px(TITLE_SIZE * 0.93 * s))
                                             .line_height(px(16.0 * s))
                                             .font_weight(gpui::FontWeight::MEDIUM)
                                             .text_color(green)
@@ -2049,7 +2049,7 @@ impl NativeChatView {
             if !landed_label.is_empty() {
                 inner = inner.child(
                     div()
-                        .text_size(px(12.5 * s))
+                        .text_size(px(13.0 * s))
                         .line_height(px(18.0 * s))
                         .font_weight(if awaiting_rebuild {
                             gpui::FontWeight::MEDIUM
@@ -2121,13 +2121,13 @@ impl NativeChatView {
                             .gap(px(2.0 * s))
                             .child(
                                 div()
-                                    .text_size(px(11.0 * s))
+                                    .text_size(px(13.0 * s))
                                     .text_color(p.muted)
                                     .child(meta),
                             )
                             .child(
                                 div()
-                                    .text_size(px(12.5 * s))
+                                    .text_size(px(13.0 * s))
                                     .line_height(px(17.5 * s))
                                     .text_color(p.foreground.opacity(0.88))
                                     .child(format!("\"{first_text}\"")),
@@ -2161,7 +2161,7 @@ impl NativeChatView {
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .text_size(px(9.5 * s))
+                                    .text_size(px(13.0 * s))
                                     .text_color(p.foreground.opacity(0.85))
                                     .child(if done { "\u{2713}" } else { "" }),
                             )
@@ -2169,7 +2169,7 @@ impl NativeChatView {
                                 div()
                                     .flex_1()
                                     .min_w_0()
-                                    .text_size(px(12.0 * s))
+                                    .text_size(px(13.0 * s))
                                     .line_height(px(17.0 * s))
                                     .text_color(if done {
                                         p.muted
@@ -2232,7 +2232,7 @@ impl NativeChatView {
                                     .flex_1()
                                     .min_w_0()
                                     .truncate()
-                                    .text_size(px(12.0 * s))
+                                    .text_size(px(13.0 * s))
                                     .text_color(p.foreground.opacity(0.9))
                                     .child(text(child, "title")),
                             )
@@ -2240,7 +2240,7 @@ impl NativeChatView {
                                 div()
                                     .flex_shrink_0()
                                     .whitespace_nowrap()
-                                    .text_size(px(11.0 * s))
+                                    .text_size(px(13.0 * s))
                                     .text_color(p.card_muted)
                                     .child(text(child, "statusLabel")),
                             ),
@@ -3776,7 +3776,7 @@ impl NativeChatView {
             .rounded(px(6.0 * s))
             .border_1()
             .chat_filled(p.neutral_button_fills(), true)
-            .text_size(px(12.5 * s))
+            .text_size(px(13.0 * s))
             .text_color(p.foreground)
             .chat_cursor_pointer()
             .tooltip(|window, cx| {

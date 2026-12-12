@@ -238,7 +238,7 @@ impl GhostexGpuiApp {
                 .child(titlebar_svg_icon(ICON_CLOUD, 14.0, text))
                 .child(
                     div()
-                        .text_size(px(12.0))
+                        .text_size(px(13.0))
                         .text_color(text)
                         .whitespace_nowrap()
                         .child(label),

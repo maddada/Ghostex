@@ -222,7 +222,7 @@ impl AccountsTab {
                     .border_1()
                     .border_color(hsla(p.hairline))
                     .bg(hsla(p.foreground_alpha(0.03)))
-                    .text_size(px(12.5))
+                    .text_size(px(13.0))
                     .line_height(px(17.0))
                     .text_color(hsla(p.muted))
                     .child(format!(
@@ -288,7 +288,7 @@ impl AccountsTab {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .text_size(px(12.5))
+                            .text_size(px(13.0))
                             .line_height(px(17.0))
                             .text_color(hsla(p.muted))
                             .child(reason),
@@ -431,7 +431,7 @@ impl AccountsTab {
         let disabled = account.disabled_reason().filter(|_| !draft.eligible).map(|reason| {
             div()
                 .id(SharedString::from(format!("account-{id}-disabled-reason")))
-                .text_size(px(11.5))
+                .text_size(px(13.0))
                 .text_color(hsla(p.destructive))
                 .tooltip(tooltip_text(format!(
                     "{reason} Ghostex turned Auto-switch off for this account. Set Use this account back to Automatically, reconnect it, or pick it for a session when its access works again."
@@ -477,7 +477,7 @@ impl AccountsTab {
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_ellipsis()
-                            .text_size(px(12.5))
+                            .text_size(px(13.0))
                             .line_height(px(17.0))
                             .text_color(hsla(p.muted))
                             .child(subtitle),
@@ -857,7 +857,7 @@ impl AccountsTab {
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .text_ellipsis()
-                        .text_size(px(12.5))
+                        .text_size(px(13.0))
                         .text_color(hsla(p.muted))
                         .child(ghostex_i18n::tr("Session badge, account number")),
                 )
@@ -1145,7 +1145,7 @@ impl AccountsTab {
                     )
                     .child(
                         div()
-                            .text_size(px(12.5))
+                            .text_size(px(13.0))
                             .line_height(px(17.0))
                             .text_color(hsla(p.muted))
                             .child(if account.usage_only() {

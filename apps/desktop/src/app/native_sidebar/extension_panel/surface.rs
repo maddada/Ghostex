@@ -76,7 +76,7 @@ fn block_heading(
         .h(px(24.0 * scale))
         .px(px(6.0 * scale))
         .gap(px(6.0 * scale))
-        .text_size(px(11.5 * scale))
+        .text_size(px(13.0 * scale))
         .text_color(appearance.muted)
         .font_weight(FontWeight::MEDIUM)
         .child(div().flex_1().min_w_0().truncate().child(title.to_string()))
@@ -128,7 +128,7 @@ impl GhostexGpuiApp {
                         .gap(px(5.0 * scale))
                         .justify_center()
                         .rounded(px(5.0 * scale))
-                        .text_size(px(12.0 * scale))
+                        .text_size(px(13.0 * scale))
                         .text_color(if tab.selected {
                             appearance.foreground
                         } else {
@@ -364,7 +364,7 @@ impl GhostexGpuiApp {
                 .role(gpui::Role::Button)
                 .px(px(6.0 * appearance.scale))
                 .py(px(3.0 * appearance.scale))
-                .text_size(px(12.0 * appearance.scale))
+                .text_size(px(13.0 * appearance.scale))
                 .text_color(appearance.muted)
                 .cursor_pointer()
                 .hover(|more| more.text_color(appearance.foreground))
@@ -417,7 +417,7 @@ impl GhostexGpuiApp {
             .rounded(px(5.0 * scale))
             .cursor_pointer()
             .hover(|row| row.bg(appearance.hover))
-            .text_size(px(11.5 * scale))
+            .text_size(px(13.0 * scale))
             .text_color(appearance.muted)
             .font_weight(FontWeight::MEDIUM)
             .child(crate::app::helpers::titlebar_svg_icon(

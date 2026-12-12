@@ -270,7 +270,7 @@ impl NativeChatView {
                         .border_color(border)
                         .chat_cursor_pointer()
                         .hover(move |style| style.bg(hover_wash))
-                        .text_size(px(12.0 * s))
+                        .text_size(px(13.0 * s))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(p.foreground.opacity(0.88))
                         .child(label)

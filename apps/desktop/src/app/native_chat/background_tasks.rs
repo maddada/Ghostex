@@ -259,7 +259,7 @@ impl NativeChatView {
                     .pt(px(2.0 * s))
                     .min_w_0()
                     .truncate()
-                    .text_size(px(12.0 * s))
+                    .text_size(px(13.0 * s))
                     .line_height(px(16.0 * s))
                     .text_color(p.muted)
                     .child(latest_activity.to_owned()),
@@ -396,7 +396,7 @@ impl NativeChatView {
                         col.child(
                             div()
                                 .mt(px(2.0 * s))
-                                .text_size(px(12.0 * s))
+                                .text_size(px(13.0 * s))
                                 .line_height(px(16.0 * s))
                                 .truncate()
                                 .text_color(p.foreground.opacity(0.58))

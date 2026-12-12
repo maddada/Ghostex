@@ -837,7 +837,7 @@ pub(super) fn table_copy_action(
         )
         .child(
             div()
-                .text_size(px(11.0 * s))
+                .text_size(px(13.0 * s))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(p.muted)
                 .child(format),

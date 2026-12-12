@@ -64,7 +64,7 @@ impl GhostexGpuiApp {
                         .child(label)
                         .child(
                             div()
-                                .text_size(px(11.0))
+                                .text_size(px(13.0))
                                 .text_color(p.faint)
                                 .child("Built-in"),
                         )
@@ -85,7 +85,7 @@ impl GhostexGpuiApp {
                     .when(!shown && has_cards, |this| {
                         this.child(
                             div()
-                                .text_size(px(11.0))
+                                .text_size(px(13.0))
                                 .text_color(p.faint)
                                 .child("Shows while it has cards"),
                         )
@@ -143,7 +143,7 @@ impl GhostexGpuiApp {
                     )
                     .child(
                         div()
-                            .text_size(px(11.0))
+                            .text_size(px(13.0))
                             .text_color(p.faint)
                             .child(if cards == 1 {
                                 "1 card".to_string()
@@ -232,7 +232,7 @@ impl GhostexGpuiApp {
                             .flex_col()
                             .gap(px(3.0))
                             .child(div().text_size(px(15.0)).text_color(p.foreground).child("Board columns"))
-                            .child(div().text_size(px(12.0)).text_color(p.muted).child(
+                            .child(div().text_size(px(13.0)).text_color(p.muted).child(
                                 "Extra columns come from this board's Beads status config. Backlog, Test and Review can be hidden; a hidden column still shows while it has cards.",
                             )),
                     )
@@ -288,7 +288,7 @@ impl GhostexGpuiApp {
                                     ),
                             )
                             .when_some(form.error.clone(), |this, error| {
-                                this.child(div().text_size(px(12.0)).text_color(p.danger).child(error))
+                                this.child(div().text_size(px(13.0)).text_color(p.danger).child(error))
                             }),
                     ),
             )

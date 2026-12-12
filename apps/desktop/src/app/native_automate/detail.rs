@@ -325,7 +325,7 @@ impl NativeAutomateView {
                                         .py(px(1.0))
                                         .rounded(px(ROW_RADIUS))
                                         .bg(unread_pill_bg)
-                                        .text_size(px(11.0))
+                                        .text_size(px(13.0))
                                         .text_color(p.accent)
                                         .child("Unread"),
                                 )
@@ -376,7 +376,7 @@ impl NativeAutomateView {
                         .px(px(8.0))
                         .py(px(2.0))
                         .rounded(px(ROW_RADIUS))
-                        .text_size(px(12.0))
+                        .text_size(px(13.0))
                         .text_color(p.accent)
                         .when(busy, |this| this.opacity(0.4))
                         .when(!busy, |this| {

@@ -615,7 +615,7 @@ impl NativeChatView {
         let status_slot = div()
             .flex_1()
             .min_w_0()
-            .text_size(px(12.5 * s))
+            .text_size(px(13.0 * s))
             .line_height(px(18.0 * s))
             .text_color(status_color)
             .when(!status.is_empty(), |slot| slot.child(status))
@@ -633,7 +633,7 @@ impl NativeChatView {
             let prompt_slot = div()
                 .flex_1()
                 .min_w_0()
-                .text_size(px(12.5 * s))
+                .text_size(px(13.0 * s))
                 .line_height(px(18.0 * s))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(p.foreground)
@@ -873,7 +873,7 @@ impl NativeChatView {
                                 .rounded_full()
                                 .bg(p.muted.opacity(0.18))
                                 .font_family(super::fonts::CHAT_MONO)
-                                .text_size(px(10.5 * s))
+                                .text_size(px(13.0 * s))
                                 .line_height(px(18.0 * s))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(p.muted)
@@ -895,7 +895,7 @@ impl NativeChatView {
             if multiple {
                 column = column.child(
                     div()
-                        .text_size(px(12.0 * s))
+                        .text_size(px(13.0 * s))
                         .text_color(p.muted)
                         .child("Pick any that apply."),
                 );

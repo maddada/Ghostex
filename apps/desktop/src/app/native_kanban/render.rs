@@ -248,7 +248,7 @@ impl GhostexGpuiApp {
                                 .max_w(gpui::relative(0.6))
                                 .child(
                                     div()
-                                        .text_size(px(12.0))
+                                        .text_size(px(13.0))
                                         .text_color(p.muted)
                                         .child("Project"),
                                 )
@@ -267,7 +267,7 @@ impl GhostexGpuiApp {
                                     .min_w_0()
                                     .truncate()
                                     .text_right()
-                                    .text_size(px(12.0))
+                                    .text_size(px(13.0))
                                     .text_color(p.muted)
                                     .child(status),
                             )

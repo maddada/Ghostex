@@ -337,7 +337,7 @@ impl CefSurface {
                 _ => base
                     .bg(chrome_ink().opacity(background))
                     .px(px(12.0))
-                    .text_size(px(12.0))
+                    .text_size(px(13.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(chrome_ink().opacity(text))
                     .hover(|this| this.bg(chrome_ink().opacity(hover_background)))
@@ -398,7 +398,7 @@ impl CefSurface {
                         .min_w_0()
                         .child(
                             div()
-                                .text_size(px(12.5))
+                                .text_size(px(13.0))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(chrome_ink().opacity(0.92))
                                 .child(content.message.clone()),
@@ -406,7 +406,7 @@ impl CefSurface {
                         .when_some(content.detail.clone(), |this, detail| {
                             this.child(
                                 div()
-                                    .text_size(px(11.5))
+                                    .text_size(px(13.0))
                                     .text_color(chrome_ink().opacity(0.62))
                                     .child(detail),
                             )

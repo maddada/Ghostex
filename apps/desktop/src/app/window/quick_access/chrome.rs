@@ -228,7 +228,7 @@ pub(crate) fn quick_access_filter_trigger<V: 'static>(
             p.hairline
         }))
         .bg(hsla(if open { p.raised_hover } else { p.raised }))
-        .text_size(px(12.5))
+        .text_size(px(13.0))
         .line_height(px(18.0))
         .text_color(hsla(if active { p.foreground } else { p.item }))
         .cursor_pointer()
@@ -313,15 +313,15 @@ pub(crate) fn quick_access_keycap(p: &QuickAccessPalette, label: &str) -> AnyEle
 // The footer's measures, shared by its layout and by `FooterFit::choose`.
 const FOOTER_PAD_X: f32 = 8.0;
 const FOOTER_GAP: f32 = 8.0;
-const FOOTER_TEXT_SIZE: f32 = 12.5;
+const FOOTER_TEXT_SIZE: f32 = 13.0;
 const FOOTER_TAB_PAD_X: f32 = 9.0;
 const FOOTER_TAB_GAP: f32 = 6.0;
-const FOOTER_TAB_HOTKEY_SIZE: f32 = 11.0;
+const FOOTER_TAB_HOTKEY_SIZE: f32 = 13.0;
 const FOOTER_TAB_STRIP_GAP: f32 = 2.0;
 const FOOTER_ACTION_PAD_LEFT: f32 = 9.0;
 const FOOTER_ACTION_PAD_RIGHT: f32 = 6.0;
 const FOOTER_ACTION_GAP: f32 = 7.0;
-const FOOTER_KEYCAP_SIZE: f32 = 11.5;
+const FOOTER_KEYCAP_SIZE: f32 = 13.0;
 const FOOTER_KEYCAP_PAD_X: f32 = 5.0;
 const FOOTER_KEYCAP_MIN_WIDTH: f32 = 20.0;
 const FOOTER_KEYCAP_PAIR_GAP: f32 = 3.0;
@@ -709,7 +709,7 @@ pub(crate) fn quick_access_select_trigger<V: 'static>(
                                 .overflow_hidden()
                                 .whitespace_nowrap()
                                 .text_ellipsis()
-                                .text_size(px(11.0))
+                                .text_size(px(13.0))
                                 .line_height(px(16.0))
                                 .text_color(hsla(p.muted))
                                 .child(select.detail.clone())
@@ -845,7 +845,7 @@ pub(crate) fn quick_access_select_menu<V: 'static>(
                                         .overflow_hidden()
                                         .whitespace_nowrap()
                                         .text_ellipsis()
-                                        .text_size(px(11.0))
+                                        .text_size(px(13.0))
                                         .line_height(px(16.0))
                                         .text_color(hsla(p.muted))
                                         .child(option.detail.clone())
@@ -988,7 +988,7 @@ pub(crate) fn quick_access_tooltip(
         v_flex().max_w(px(420.0)).gap(px(2.0)).children(
             text.lines()
                 .take(30)
-                .map(|line| div().text_size(px(12.0)).child(line.to_owned())),
+                .map(|line| div().text_size(px(13.0)).child(line.to_owned())),
         )
     })
     .py(px(6.0))

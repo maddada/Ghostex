@@ -264,7 +264,7 @@ pub(crate) fn panel(
                     .child(
                         div()
                             .truncate()
-                            .text_size(px(11.5))
+                            .text_size(px(13.0))
                             .line_height(px(14.0))
                             .text_color(ink.muted)
                             .child(detail),
@@ -277,7 +277,7 @@ pub(crate) fn panel(
                     .pb(px(4.0))
                     .flex()
                     .items_end()
-                    .text_size(px(11.0))
+                    .text_size(px(13.0))
                     .line_height(px(13.0))
                     .text_color(ink.foreground.opacity(0.58))
                     .child(label)

@@ -52,7 +52,7 @@ pub(crate) fn busy_card(ink: BusyInk, remote: bool, spinner: AnyElement) -> AnyE
         )
         .child(
             div()
-                .text_size(px(12.5))
+                .text_size(px(13.0))
                 .max_w(px(280.0))
                 .child(ghostex_i18n::tr(line)),
         )

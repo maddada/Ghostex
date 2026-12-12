@@ -214,7 +214,7 @@ pub(crate) fn render_conflict_actions(
                     .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
                     .bg(button_bg)
                     .text_color(button_text)
-                    .text_size(px(11.0))
+                    .text_size(px(13.0))
                     .line_height(px(11.0 * 1.35))
                     .cursor_pointer()
                     .hover(move |style| style.bg(hover))
@@ -245,7 +245,7 @@ pub(crate) fn render_conflict_actions(
                             div()
                                 .flex_none()
                                 .whitespace_nowrap()
-                                .text_size(px(11.0))
+                                .text_size(px(13.0))
                                 .text_color(label)
                                 .child(labels),
                         )

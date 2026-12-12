@@ -78,7 +78,7 @@ impl NativeChatView {
         let meta = section["meta"].as_str().map(|meta| {
             div()
                 .flex_shrink_0()
-                .text_size(px(11.5 * s))
+                .text_size(px(13.0 * s))
                 .text_color(p.card_muted)
                 .child(meta.to_string())
         });
@@ -106,7 +106,7 @@ impl NativeChatView {
                 .gap(px(5.0 * s))
                 .rounded(px(6.0 * s))
                 .bg(p.foreground.opacity(0.06))
-                .text_size(px(12.0 * s))
+                .text_size(px(13.0 * s))
                 .text_color(if enabled { p.foreground } else { p.card_muted })
                 .when(enabled, |button| {
                     button
@@ -188,7 +188,7 @@ impl NativeChatView {
                 row.child(
                     div()
                         .flex_shrink_0()
-                        .text_size(px(12.0 * s))
+                        .text_size(px(13.0 * s))
                         .text_color(p.card_muted)
                         .child(detail),
                 )
@@ -333,7 +333,7 @@ impl NativeChatView {
                             .pr(px(2.0 * s))
                             .min_w_0()
                             .truncate()
-                            .text_size(px(11.0 * s))
+                            .text_size(px(13.0 * s))
                             .line_height(px(15.0 * s))
                             .text_color(p.card_muted)
                             .child(activity),
@@ -349,7 +349,7 @@ impl NativeChatView {
                     .pl(px((2.0 + BACKGROUND_ICON_WIDTH + 8.0) * s))
                     .min_w_0()
                     .truncate()
-                    .text_size(px(11.5 * s))
+                    .text_size(px(13.0 * s))
                     .text_color(p.card_muted)
                     .child(reason.to_string()),
             );

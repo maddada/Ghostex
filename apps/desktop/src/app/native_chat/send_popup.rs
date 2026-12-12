@@ -220,7 +220,7 @@ impl NativeChatView {
                     .child(
                         div()
                             .flex_shrink_0()
-                            .text_size(px(12.0 * s))
+                            .text_size(px(13.0 * s))
                             .text_color(glass.ink.opacity(0.58))
                             .child(row.keys),
                     )

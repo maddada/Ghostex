@@ -182,7 +182,7 @@ impl BeadsView {
             .flex_wrap()
             .items_center()
             .gap(px(6.0))
-            .text_size(px(12.0));
+            .text_size(px(13.0));
         for (kind, link) in &links {
             let (kind, link) = (*kind, link.clone());
             let open = link.clone();

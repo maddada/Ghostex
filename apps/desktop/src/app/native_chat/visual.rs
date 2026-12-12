@@ -537,7 +537,7 @@ impl NativeChatView {
                         .max_h(px(480.0 * s))
                         .p(px(PADDING * s))
                         .font_family(CHAT_MONO)
-                        .text_size(px(12.0 * s))
+                        .text_size(px(13.0 * s))
                         .line_height(px(19.2 * s))
                         .text_color(p.code_text)
                         .children(source.lines().map(|line| {

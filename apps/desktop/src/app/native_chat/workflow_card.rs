@@ -109,14 +109,14 @@ impl NativeChatView {
                                     .flex_1()
                                     .min_w_0()
                                     .truncate()
-                                    .text_size(px(12.5 * s))
+                                    .text_size(px(13.0 * s))
                                     .text_color(p.card_muted)
                                     .child(text(card, "heading")),
                             )
                             .child(
                                 div()
                                     .flex_shrink_0()
-                                    .text_size(px(12.5 * s))
+                                    .text_size(px(13.0 * s))
                                     .text_color(p.card_muted)
                                     .font_features(FontFeatures(vec![("tnum".into(), 1)].into()))
                                     .child(text(card, "summary")),
@@ -187,7 +187,7 @@ impl NativeChatView {
                     .items_center()
                     .gap(px(8.0 * s))
                     .pb(px(2.0 * s))
-                    .text_size(px(12.0 * s))
+                    .text_size(px(13.0 * s))
                     .text_color(p.card_muted)
                     .child(div().font_weight(FontWeight::MEDIUM).child(title))
                     .child(
@@ -201,7 +201,7 @@ impl NativeChatView {
                 column = column.child(
                     div()
                         .pb(px(2.0 * s))
-                        .text_size(px(12.0 * s))
+                        .text_size(px(13.0 * s))
                         .line_height(px(16.0 * s))
                         .text_color(p.muted)
                         .child(detail),
@@ -312,7 +312,7 @@ impl NativeChatView {
                             div()
                                 .min_w_0()
                                 .truncate()
-                                .text_size(px(12.5 * s))
+                                .text_size(px(13.0 * s))
                                 .text_color(p.card_muted)
                                 .child(preview),
                         )
@@ -322,7 +322,7 @@ impl NativeChatView {
                 row.child(
                     div()
                         .flex_shrink_0()
-                        .text_size(px(12.5 * s))
+                        .text_size(px(13.0 * s))
                         .text_color(p.card_muted)
                         .font_features(FontFeatures(vec![("tnum".into(), 1)].into()))
                         .child(duration),
@@ -390,7 +390,7 @@ impl NativeChatView {
                 .aria_label(label.clone())
                 .chat_cursor_pointer()
                 .pt(px(6.0 * s))
-                .text_size(px(12.5 * s))
+                .text_size(px(13.0 * s))
                 .text_color(muted)
                 .hover(move |style| style.text_color(foreground))
                 .child(label)

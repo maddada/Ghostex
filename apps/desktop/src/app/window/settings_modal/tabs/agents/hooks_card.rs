@@ -214,7 +214,7 @@ impl AgentsTab {
             let small = |text: String| {
                 div()
                     .min_w_0()
-                    .text_size(px(12.5))
+                    .text_size(px(13.0))
                     .line_height(px(18.0))
                     .text_color(hsla(p.muted))
                     .child(text)
@@ -247,7 +247,7 @@ impl AgentsTab {
                     } else {
                         text = text.child(
                             div()
-                                .text_size(px(12.5))
+                                .text_size(px(13.0))
                                 .text_color(hsla(p.destructive))
                                 .child(message.clone()),
                         );

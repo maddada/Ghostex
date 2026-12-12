@@ -26,7 +26,7 @@ const CHIP_GAP: f32 = 4.0;
 const CHIP_HEIGHT: f32 = 24.0;
 /// The widest a chip's whole width gets, before the zoom.
 const CHIP_MAX_WIDTH: f32 = 112.0;
-const CHIP_TEXT_SIZE: f32 = 12.0;
+const CHIP_TEXT_SIZE: f32 = 13.0;
 /// A chip's left padding and its X with the right padding, before the zoom.
 const CHIP_LEFT: f32 = 5.0;
 const CHIP_X: f32 = 3.0 + 16.0 + 2.0;

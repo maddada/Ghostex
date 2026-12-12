@@ -519,7 +519,7 @@ impl GhostexGpuiApp {
                 .when(!compact, |this| {
                     this.child(
                         div()
-                            .text_size(px(12.5))
+                            .text_size(px(13.0))
                             .text_color(if on { p.text } else { p.toolbar_icon })
                             .child("Annotate"),
                     )
@@ -640,7 +640,7 @@ impl GhostexGpuiApp {
                     .when(!compact, |this| {
                         this.child(
                             div()
-                                .text_size(px(12.5))
+                                .text_size(px(13.0))
                                 .text_color(if send_disabled {
                                     p.toolbar_disabled
                                 } else {
@@ -652,7 +652,7 @@ impl GhostexGpuiApp {
                     .when(notes > 0, |this| {
                         this.child(
                             div()
-                                .text_size(px(12.5))
+                                .text_size(px(13.0))
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(p.text)
                                 .child(notes.to_string()),

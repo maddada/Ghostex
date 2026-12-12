@@ -227,7 +227,7 @@ impl AccountsTab {
                     .when(collapsed, |this| {
                         this.child(
                             div()
-                                .text_size(px(12.0))
+                                .text_size(px(13.0))
                                 .line_height(px(16.0))
                                 .text_color(hsla(p.muted))
                                 .child(ghostex_i18n::tr("One always-on machine holds your Claude and Codex logins so other machines stop re-logging in.")),
@@ -399,14 +399,14 @@ impl AccountsTab {
                 .border_color(hsla(p.hairline))
                 .child(
                     div()
-                        .text_size(px(12.5))
+                        .text_size(px(13.0))
                         .line_height(px(18.5))
                         .text_color(hsla(p.muted))
                         .child(ghostex_i18n::tr("Built-in account management in Ghostex works well when you have 1 to 2 accounts across 1 to 2 machines, since re-logging in rarely gets in the way. Above that, CLIProxyAPI is a better fit.")),
                 )
                 .child(
                     div()
-                        .text_size(px(12.5))
+                        .text_size(px(13.0))
                         .line_height(px(18.5))
                         .text_color(hsla(p.muted))
                         .child(ghostex_i18n::tr("Run CLIProxyAPI on one always-on machine (it acts as your account server) and point every Ghostex machine at it. You sign in to Claude and Codex once there instead of re-logging in on every computer.")),
@@ -450,7 +450,7 @@ impl AccountsTab {
         };
         let paragraph = |text: &str| {
             div()
-                .text_size(px(12.5))
+                .text_size(px(13.0))
                 .line_height(px(18.5))
                 .text_color(hsla(p.muted))
                 .child(text.to_string())
@@ -491,14 +491,14 @@ impl AccountsTab {
             )
             .child(
                 div()
-                    .text_size(px(12.0))
+                    .text_size(px(13.0))
                     .line_height(px(18.0))
                     .text_color(hsla(p.foreground))
                     .child("1. Do not add Antigravity to CLIProxyAPI. Antigravity is known for banning accounts used through third-party proxies. Ghostex supports Claude and Codex hubs only, and won't start sessions on a hub that holds an Antigravity, Gemini, Vertex or AI Studio login."),
             )
             .child(
                 div()
-                    .text_size(px(12.0))
+                    .text_size(px(13.0))
                     .line_height(px(18.0))
                     .text_color(hsla(p.foreground))
                     .child("2. Using 2 accounts of the same provider on the same PC is not recommended. Providers may flag or restrict subscription accounts when multiple logins of the same provider share one machine or proxy."),
@@ -655,7 +655,7 @@ impl AccountsTab {
 
         let max_height = f32::from(window.viewport_size().height) * 0.9;
         let description = div()
-            .text_size(px(12.0))
+            .text_size(px(13.0))
             .line_height(px(18.5))
             .child(ghostex_i18n::tr("Set up CLIProxyAPI on one always-on machine and connect your Ghostex machines to it."))
             .into_any_element();

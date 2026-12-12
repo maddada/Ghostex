@@ -89,7 +89,7 @@ impl Palette {
             .border_color(chrome_ink().opacity(0.105))
             .bg(chrome_ink().opacity(0.055))
             .text_color(chrome_ink().opacity(0.88))
-            .text_size(px(12.0))
+            .text_size(px(13.0))
             .whitespace_nowrap()
             .cursor_pointer()
             .hover(|this| this.bg(chrome_ink().opacity(0.12)))
@@ -108,7 +108,7 @@ impl Palette {
             .border_1()
             .border_color(chrome_ink().opacity(0.16))
             .text_color(self.ink)
-            .text_size(px(12.0))
+            .text_size(px(13.0))
             .font_weight(FontWeight::MEDIUM)
             .cursor_pointer()
             .hover(|this| this.bg(chrome_ink().opacity(0.12)))
@@ -136,6 +136,7 @@ pub(super) fn usage_font_weight(css_weight: f32) -> FontWeight {
 }
 
 pub(super) fn label(text: impl Into<SharedString>, size: f32, color: Hsla) -> gpui::Div {
+    let size = size.max(crate::app::window::native_modal_kit::UI_TEXT_MIN);
     div()
         .text_size(px(size))
         .line_height(px(size * 1.45))

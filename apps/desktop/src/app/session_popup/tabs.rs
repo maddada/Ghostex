@@ -129,7 +129,7 @@ impl GhostexGpuiApp {
                         .max_w(px(140.0))
                         .px(px(6.0))
                         .truncate()
-                        .text_size(px(11.5))
+                        .text_size(px(13.0))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(titlebar_inactive_text_color())
                         .child(project),

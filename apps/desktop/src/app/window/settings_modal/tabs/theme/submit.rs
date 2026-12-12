@@ -281,14 +281,14 @@ impl ThemeTab {
     ) -> AnyElement {
         let muted = |text: String| {
             div()
-                .text_size(px(12.5))
+                .text_size(px(13.0))
                 .line_height(px(17.0))
                 .text_color(hsla(p.muted))
                 .child(text)
         };
         let label = |text: &'static str| {
             div()
-                .text_size(px(12.0))
+                .text_size(px(13.0))
                 .line_height(px(16.0))
                 .text_color(hsla(p.muted))
                 .child(text)
@@ -372,7 +372,7 @@ impl ThemeTab {
             consent,
             Some(
                 div()
-                    .text_size(px(12.5))
+                    .text_size(px(13.0))
                     .line_height(px(17.0))
                     .text_color(hsla(p.foreground))
                     .child(ghostex_i18n::tr(
@@ -442,7 +442,7 @@ impl ThemeTab {
             .when_some(self.submit.error.clone(), |this, error| {
                 this.child(
                     div()
-                        .text_size(px(12.5))
+                        .text_size(px(13.0))
                         .line_height(px(17.0))
                         .text_color(hsla(p.destructive))
                         .child(error),
@@ -455,7 +455,7 @@ impl ThemeTab {
     fn submit_sent(&self, p: &SettingsPalette, sent: &Sent, cx: &mut Context<Self>) -> AnyElement {
         let line = |text: &'static str| {
             div()
-                .text_size(px(12.5))
+                .text_size(px(13.0))
                 .line_height(px(17.0))
                 .text_color(hsla(p.muted))
                 .child(text)

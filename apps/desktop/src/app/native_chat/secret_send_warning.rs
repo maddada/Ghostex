@@ -131,7 +131,7 @@ impl NativeChatView {
                 .gap(px(6.0 * s))
                 .w_full()
                 .px(px(4.0 * s))
-                .text_size(px(12.5 * s))
+                .text_size(px(13.0 * s))
                 .line_height(px(17.0 * s))
                 .text_color(p.muted)
                 .child(

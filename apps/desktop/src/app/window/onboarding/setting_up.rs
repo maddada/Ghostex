@@ -339,7 +339,7 @@ impl GpuiOnboardingWindow {
                                 .max_w(px(560.0))
                                 .truncate()
                                 .font_family(MODAL_MONO_FONT)
-                                .text_size(px(12.0))
+                                .text_size(px(13.0))
                                 .line_height(px(17.0))
                                 .text_color(hsla(p.muted))
                                 .child(line),

@@ -105,7 +105,7 @@ impl NativeChatView {
                 div()
                     .flex_shrink_0()
                     .whitespace_nowrap()
-                    .text_size(px(12.5 * s))
+                    .text_size(px(13.0 * s))
                     .text_color(p.muted)
                     .child(site),
             );
@@ -126,7 +126,7 @@ impl NativeChatView {
                         this.child(
                             div()
                                 .min_w_0()
-                                .text_size(px(12.5 * s))
+                                .text_size(px(13.0 * s))
                                 .line_height(px(18.0 * s))
                                 .text_color(p.muted)
                                 .child(snippet),
@@ -139,7 +139,7 @@ impl NativeChatView {
                             .aria_label(format!("Open {url}"))
                             .min_w_0()
                             .truncate()
-                            .text_size(px(12.5 * s))
+                            .text_size(px(13.0 * s))
                             .line_height(px(18.0 * s))
                             .text_color(link_color)
                             .chat_cursor_pointer()
@@ -198,7 +198,7 @@ impl NativeChatView {
                     .child(filename),
             )
             .when(!parent.is_empty(), |this| {
-                this.child(folder_label(parent, p.muted, 12.5 * s))
+                this.child(folder_label(parent, p.muted, 13.0 * s))
             })
             .child(div().flex_1())
             .when(!meta.is_empty(), |this| {
@@ -206,7 +206,7 @@ impl NativeChatView {
                     div()
                         .flex_shrink_0()
                         .whitespace_nowrap()
-                        .text_size(px(12.0 * s))
+                        .text_size(px(13.0 * s))
                         .text_color(p.muted)
                         .child(meta),
                 )

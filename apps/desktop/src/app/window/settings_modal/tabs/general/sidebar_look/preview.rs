@@ -157,6 +157,7 @@ fn block_part(look: Look, height: f32, ink: &Ink, content: impl IntoElement) -> 
 }
 
 fn label(text: &'static str, size: f32, color: Rgba) -> gpui::Div {
+    let size = size.max(crate::app::window::native_modal_kit::UI_TEXT_MIN);
     div()
         .text_size(z(size))
         .line_height(z(size * 1.35))
@@ -839,7 +840,7 @@ fn project_header(
             .flex()
             .items_center()
             .justify_center()
-            .text_size(z(10.0))
+            .text_size(z(13.0))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(hsla(rgb(0xffffff)))
             .child(letter),

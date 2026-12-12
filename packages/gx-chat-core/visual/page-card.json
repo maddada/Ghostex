@@ -8,7 +8,7 @@
   "footerPaddingX": 14,
   "footerPaddingY": 11,
   "titleSize": 14,
-  "detailSize": 12,
+  "detailSize": 13,
   "thumbnailWidth": 800,
   "thumbnailHeight": 500,
   "retryDelaysMs": [5000, 15000, 30000, 60000]

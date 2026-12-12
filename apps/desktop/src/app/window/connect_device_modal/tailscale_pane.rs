@@ -103,7 +103,7 @@ impl GpuiConnectDeviceWindow {
             .border_1()
             .border_color(hsla(p.hairline))
             .bg(hsla(p.raised))
-            .text_size(px(11.0))
+            .text_size(px(13.0))
             .line_height(px(15.0))
             .font_weight(FontWeight::MEDIUM)
             .text_color(hsla(p.foreground));
@@ -129,7 +129,7 @@ impl GpuiConnectDeviceWindow {
                     )
                     .child(
                         div()
-                            .text_size(px(12.0))
+                            .text_size(px(13.0))
                             .line_height(px(17.0))
                             .text_color(hsla(p.muted))
                             .child(check.detail.clone()),

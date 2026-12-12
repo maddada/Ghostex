@@ -158,7 +158,7 @@ impl Render for DocsDemo {
                     .border_b_1()
                     .border_color(p.border)
                     .bg(p.chrome)
-                    .text_size(px(12.0))
+                    .text_size(px(13.0))
                     .child(SharedString::from(self.doc_path.clone())),
             )
             .child(

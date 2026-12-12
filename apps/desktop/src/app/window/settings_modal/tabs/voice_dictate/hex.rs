@@ -877,7 +877,7 @@ fn mono_block(p: &SettingsPalette, text: String, color: gpui::Rgba) -> AnyElemen
         .border_color(hsla(p.hairline))
         .bg(hsla(p.foreground_alpha(0.035)))
         .font_family(MODAL_MONO_FONT)
-        .text_size(px(12.0))
+        .text_size(px(13.0))
         .line_height(px(17.0))
         .font_weight(FontWeight::NORMAL)
         .text_color(hsla(color))

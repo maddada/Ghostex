@@ -111,7 +111,7 @@ impl GhostexGpuiApp {
                         this.child(
                             div()
                                 .flex_shrink_0()
-                                .text_size(px(11.0))
+                                .text_size(px(13.0))
                                 .text_color(terminal_search_bar_count_color())
                                 .child(count_label),
                         )

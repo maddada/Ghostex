@@ -49,7 +49,7 @@ impl AutopilotTab {
                 )
                 .child(
                     div()
-                        .text_size(px(12.0))
+                        .text_size(px(13.0))
                         .text_color(p.muted)
                         .child(label.to_string()),
                 )

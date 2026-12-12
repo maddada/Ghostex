@@ -81,7 +81,7 @@ fn open_on_computer_row(appearance: &SidebarAppearance) -> AnyElement {
         .min_w_0()
         .px(px(6.0 * scale))
         .py(px(4.0 * scale))
-        .text_size(px(12.0 * scale))
+        .text_size(px(13.0 * scale))
         .text_color(appearance.muted)
         .child(ghostex_i18n::tr("Open on computer"))
         .into_any_element()

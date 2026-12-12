@@ -177,7 +177,7 @@ impl GpuiAgentsHubModalWindow {
                         .rounded(px(4.0))
                         .border_1()
                         .border_color(hsla(hp.line))
-                        .text_size(px(11.0))
+                        .text_size(px(13.0))
                         .line_height(px(16.0))
                         .text_color(hsla(hp.muted))
                         .child(format!("{} versions", group.variant_count)),
@@ -191,7 +191,7 @@ impl GpuiAgentsHubModalWindow {
                         .rounded(px(4.0))
                         .border_1()
                         .border_color(hsla(hp.line))
-                        .text_size(px(11.0))
+                        .text_size(px(13.0))
                         .line_height(px(16.0))
                         .text_color(hsla(hp.muted))
                         .child("Manual only"),
@@ -201,7 +201,7 @@ impl GpuiAgentsHubModalWindow {
                 this.child(
                     div()
                         .flex_shrink_0()
-                        .text_size(px(11.0))
+                        .text_size(px(13.0))
                         .text_color(hsla(hp.muted))
                         .child(format!(
                             "{count} {}",
@@ -303,7 +303,7 @@ impl GpuiAgentsHubModalWindow {
                         .border_color(hsla(hp.raised))
                         .bg(hsla(hp.foreground))
                         .text_color(hsla(hp.page))
-                        .text_size(px(8.0))
+                        .text_size(px(13.0))
                         .line_height(px(8.0))
                         .font_weight(FontWeight::MEDIUM)
                         .child(badge)
@@ -339,7 +339,7 @@ impl GpuiAgentsHubModalWindow {
                 .px(px(8.0))
                 .py(px(5.0))
                 .rounded(px(6.0))
-                .text_size(px(12.0))
+                .text_size(px(13.0))
                 .line_height(px(16.0))
                 .text_color(hsla(if active { hp.foreground } else { hp.muted }))
                 .when(active, |this| this.bg(hsla(hp.wash(0.12))))
@@ -520,7 +520,7 @@ fn small_line(hp: &HubPalette, text: &str, color: gpui::Rgba) -> AnyElement {
         .overflow_hidden()
         .whitespace_nowrap()
         .text_ellipsis()
-        .text_size(px(11.0))
+        .text_size(px(13.0))
         .line_height(px(15.4))
         .text_color(hsla(color))
         .child(SharedString::from(text.to_string()))
@@ -659,7 +659,7 @@ fn profile_tooltip(hp: &HubPalette, profile: &AgentsHubProfile) -> AnyElement {
         div()
             .min_w_0()
             .font_family(MODAL_MONO_FONT)
-            .text_size(px(11.0))
+            .text_size(px(13.0))
             .line_height(px(15.4))
             .text_color(hsla(color))
             .child(SharedString::from(value.to_string()))
@@ -696,7 +696,7 @@ fn profile_tooltip(hp: &HubPalette, profile: &AgentsHubProfile) -> AnyElement {
                 .pt(px(10.0))
                 .border_t_1()
                 .border_color(hsla(rule))
-                .text_size(px(11.0))
+                .text_size(px(13.0))
                 .line_height(px(14.3))
                 .text_color(hsla(text))
                 .child(ghostex_i18n::tr("Click to open file/folder location")),

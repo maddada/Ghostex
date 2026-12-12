@@ -303,7 +303,7 @@ fn chip(p: &SettingsPalette, id: ElementId) -> gpui::Stateful<gpui::Div> {
         .border_1()
         .border_color(hsla(p.hairline))
         .bg(hsla(css_fade(p.surface, 0.95)))
-        .text_size(px(12.0))
+        .text_size(px(13.0))
         .line_height(px(16.0))
         .text_color(hsla(p.muted))
         .cursor_pointer()

@@ -152,7 +152,7 @@ impl GhostexGpuiApp {
                     .border_1()
                     .border_dashed()
                     .border_color(p.border)
-                    .text_size(px(12.0))
+                    .text_size(px(13.0))
                     .text_color(p.faint)
                     .child("No beads")
                     .into_any_element(),
@@ -209,7 +209,7 @@ impl GhostexGpuiApp {
                                 this.child(
                                     div()
                                         .flex_none()
-                                        .text_size(px(12.0))
+                                        .text_size(px(13.0))
                                         .text_color(p.muted)
                                         .child(count.to_string()),
                                 )
@@ -309,7 +309,7 @@ impl GhostexGpuiApp {
                             .rounded(px(crate::app::window::native_modal_kit::UI_RADIUS_SMALL))
                             .border_1()
                             .border_color(p.border)
-                            .text_size(px(12.0))
+                            .text_size(px(13.0))
                             .text_color(p.muted)
                             .child(format!(
                                 "Showing {visible} of {total}. Use search or filters to narrow this lane."

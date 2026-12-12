@@ -85,7 +85,7 @@ impl NativeChatView {
                 .when(stacked, |segment| {
                     segment.w_full().min_h(px(24.0 * s)).py(px(4.0 * s))
                 })
-                .text_size(px(12.5 * s))
+                .text_size(px(13.0 * s))
                 .font_weight(FontWeight::SEMIBOLD)
                 .when(index > 0 && !stacked, |segment| {
                     segment.border_l_1().border_color(edge)
@@ -145,7 +145,7 @@ impl NativeChatView {
                 .px(px(9.0 * s))
                 .when(!stacked, |segment| segment.flex_none())
                 .when(stacked, |segment| segment.w_full())
-                .text_size(px(12.5 * s))
+                .text_size(px(13.0 * s))
                 .text_color(p.card_muted)
                 .bg(p.foreground.opacity(0.035))
                 .when(count > 0 && !stacked, |segment| {
@@ -243,7 +243,7 @@ impl NativeChatView {
                 .flex()
                 .items_center()
                 .gap(px(4.0 * s))
-                .text_size(px(11.5 * s))
+                .text_size(px(13.0 * s))
                 .text_color(p.card_muted)
                 .child(text)
                 .when_some(link, |row, link| {
@@ -311,7 +311,7 @@ impl NativeChatView {
                 ..Default::default()
             };
             system
-                .shape_line(text.to_owned().into(), px(12.5 * s), &[run], None)
+                .shape_line(text.to_owned().into(), px(13.0 * s), &[run], None)
                 .width
                 .as_f32()
         };

@@ -127,6 +127,7 @@ fn agent_icon(agent: &data::Agent, size: f32, p: Ink) -> AnyElement {
 }
 
 pub(super) fn label(text: impl Into<SharedString>, size: f32, color: Hsla) -> gpui::Div {
+    let size = size.max(crate::app::window::native_modal_kit::UI_TEXT_MIN);
     div()
         .text_size(px(size))
         .text_color(color)
@@ -137,7 +138,7 @@ fn section_label(text: &'static str, p: Ink) -> gpui::Div {
     div()
         .mt(px(14.0))
         .mb(px(4.0))
-        .text_size(px(10.5))
+        .text_size(px(13.0))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(p.muted)
         .child(text.to_uppercase())
@@ -175,7 +176,7 @@ fn segment(
                         .id(id)
                         .px(px(if small { 8.0 } else { 10.0 }))
                         .py(px(if small { 2.0 } else { 3.0 }))
-                        .text_size(px(if small { 11.5 } else { 12.0 }))
+                        .text_size(px(13.0))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(if on { p.ink } else { p.muted })
                         .when(on, |this| this.bg(p.selected))
@@ -208,7 +209,7 @@ fn picker_button(
         .border_1()
         .border_color(p.line)
         .bg(p.raised)
-        .text_size(px(12.0))
+        .text_size(px(13.0))
         .text_color(p.ink)
         .cursor_pointer()
         .hover(move |this| this.bg(p.selected))
@@ -289,7 +290,7 @@ impl UsageWindowRoot {
                     .px(px(9.0))
                     .py(px(5.0))
                     .rounded(px(7.0))
-                    .text_size(px(12.5))
+                    .text_size(px(13.0))
                     .text_color(if on { p.ink } else { p.muted })
                     .when(on, |this| this.bg(p.selected))
                     .when(!on, |this| this.hover(move |this| this.bg(p.raised)))
@@ -364,7 +365,7 @@ impl UsageWindowRoot {
                 .child(
                     div()
                         .ml(px(4.0))
-                        .text_size(px(12.0))
+                        .text_size(px(13.0))
                         .text_color(p.muted)
                         .whitespace_nowrap()
                         .child(if view.buckets.is_empty() {
@@ -483,7 +484,7 @@ impl UsageWindowRoot {
                         .flex_wrap()
                         .mt(px(2.0))
                         .gap(px(4.0))
-                        .text_size(px(11.5))
+                        .text_size(px(13.0))
                         .text_color(p.dim)
                         .cursor_pointer()
                         .child(div().child(format!(
@@ -752,7 +753,7 @@ impl UsageWindowRoot {
                     .gap(px(12.0))
                     .child(
                         div()
-                            .text_size(px(12.5))
+                            .text_size(px(13.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(p.ink)
                             .child(title),
@@ -796,7 +797,7 @@ impl UsageWindowRoot {
                     .mt(px(4.0))
                     .ml(px(52.0))
                     .justify_between()
-                    .text_size(px(10.5))
+                    .text_size(px(13.0))
                     .text_color(p.dim)
                     .child(axis(0))
                     .child(axis(slots / 2))
@@ -814,7 +815,7 @@ impl UsageWindowRoot {
                 .py(px(4.0))
                 .border_b_1()
                 .border_color(p.line)
-                .text_size(px(11.0))
+                .text_size(px(13.0))
                 .text_color(p.muted)
                 .children(
                     cells
@@ -849,7 +850,7 @@ impl UsageWindowRoot {
                         .py(px(6.0))
                         .border_b_1()
                         .border_color(p.line)
-                        .text_size(px(12.5))
+                        .text_size(px(13.0))
                         .text_color(p.ink)
                         .cursor_pointer()
                         .hover(move |this| this.bg(p.raised))
@@ -927,7 +928,7 @@ impl UsageWindowRoot {
                         .py(px(4.0))
                         .border_b_1()
                         .border_color(p.line)
-                        .text_size(px(11.0))
+                        .text_size(px(13.0))
                         .text_color(p.muted)
                         .children(cells)
                         .into_any_element(),
@@ -961,7 +962,7 @@ impl UsageWindowRoot {
                         .py(px(6.0))
                         .border_b_1()
                         .border_color(p.line)
-                        .text_size(px(12.5))
+                        .text_size(px(13.0))
                         .text_color(p.ink)
                         .children(cells)
                         .into_any_element()
@@ -989,7 +990,7 @@ impl UsageWindowRoot {
                         .py(px(6.0))
                         .border_b_1()
                         .border_color(p.line)
-                        .text_size(px(12.5))
+                        .text_size(px(13.0))
                         .text_color(p.ink)
                         .child(cell(false, name))
                         .child(cell(true, data::money(sum.cost())))
@@ -1008,7 +1009,7 @@ impl UsageWindowRoot {
                     .gap(px(10.0))
                     .child(
                         div()
-                            .text_size(px(12.5))
+                            .text_size(px(13.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(p.ink)
                             .child("Breakdown"),
@@ -1046,7 +1047,7 @@ impl UsageWindowRoot {
                 this.child(
                     div()
                         .py(px(14.0))
-                        .text_size(px(12.5))
+                        .text_size(px(13.0))
                         .text_color(p.muted)
                         .child("No activity in this window."),
                 )
@@ -1076,7 +1077,7 @@ impl UsageWindowRoot {
                 .px(px(8.0))
                 .py(px(5.0))
                 .rounded(px(7.0))
-                .text_size(px(12.5))
+                .text_size(px(13.0))
                 .text_color(p.ink)
                 .cursor_pointer()
                 .hover(move |this| this.bg(p.raised))
@@ -1194,17 +1195,17 @@ fn row(icon: AnyElement, name: String, sub: String, value: String, p: Ink) -> An
                 .child(
                     div()
                         .truncate()
-                        .text_size(px(12.5))
+                        .text_size(px(13.0))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(p.ink)
                         .child(name),
                 )
-                .child(div().text_size(px(11.0)).text_color(p.muted).child(sub)),
+                .child(div().text_size(px(13.0)).text_color(p.muted).child(sub)),
         )
         .child(
             div()
                 .flex_shrink_0()
-                .text_size(px(12.5))
+                .text_size(px(13.0))
                 .text_color(p.ink)
                 .child(value),
         )
@@ -1276,7 +1277,7 @@ fn render_by_type(
         .child(
             div()
                 .mb(px(5.0))
-                .text_size(px(10.5))
+                .text_size(px(13.0))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(p.muted)
                 .child(
@@ -1332,7 +1333,7 @@ fn button(
         .px(px(11.0))
         .py(px(4.0))
         .rounded(px(7.0))
-        .text_size(px(12.5))
+        .text_size(px(13.0))
         .cursor_pointer()
         .when(primary, |this| {
             this.bg(p.ink)

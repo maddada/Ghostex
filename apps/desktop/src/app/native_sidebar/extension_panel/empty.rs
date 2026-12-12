@@ -43,7 +43,7 @@ impl GhostexGpuiApp {
                 .rounded(px(6.0 * scale))
                 .border_1()
                 .border_color(appearance.foreground.opacity(0.12))
-                .text_size(px(12.0 * scale))
+                .text_size(px(13.0 * scale))
                 .hover(|button| button.bg(appearance.hover))
                 .child(ghostex_i18n::tr("Open"))
                 .on_click(cx.listener(move |app, _, window, cx| {
@@ -80,7 +80,7 @@ impl GhostexGpuiApp {
                 column.child(
                     div()
                         .text_center()
-                        .text_size(px(11.5 * scale))
+                        .text_size(px(13.0 * scale))
                         .text_color(appearance.muted)
                         .child(subtitle.to_string()),
                 )

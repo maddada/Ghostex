@@ -728,7 +728,7 @@ impl SessionLinksList {
                     .opacity(0.06 + crate::app::window::native_modal_kit::UI_HOVER_WASH_ALPHA))
             })
             .cursor_pointer()
-            .text_size(px(11.5))
+            .text_size(px(13.0))
             .text_color(ink)
             .whitespace_nowrap()
             .role(gpui::Role::Button)
@@ -915,7 +915,7 @@ impl SessionLinksList {
                     .rounded(px(5.0))
                     .cursor_pointer()
                     .hover(|row| row.bg(titlebar_popup_menu_hover_color()))
-                    .text_size(px(12.0))
+                    .text_size(px(13.0))
                     .text_color(ink)
                     .whitespace_nowrap()
                     .child(
@@ -1044,7 +1044,7 @@ impl SessionLinksList {
                         h_flex()
                             .min_w_0()
                             .gap(px(6.0))
-                            .text_size(px(12.5))
+                            .text_size(px(13.0))
                             .child(
                                 div()
                                     .flex_shrink_0()
@@ -1093,7 +1093,7 @@ impl SessionLinksList {
                         lines.child(
                             div()
                                 .truncate()
-                                .text_size(px(11.5))
+                                .text_size(px(13.0))
                                 .text_color(if failing {
                                     red
                                 } else {
@@ -1357,7 +1357,7 @@ impl SessionLinksList {
             .px(px(8.0))
             .items_end()
             .pb(px(4.0))
-            .text_size(px(11.0))
+            .text_size(px(13.0))
             .text_color(chrome_ink().opacity(0.55))
             .cursor_pointer()
             .hover(|header| header.text_color(chrome_ink().opacity(0.85)))
@@ -1472,7 +1472,7 @@ impl SessionLinksList {
             .h(px(SECTION_HEIGHT))
             .px(px(8.0))
             .items_center()
-            .text_size(px(11.0))
+            .text_size(px(13.0))
             .text_color(chrome_ink().opacity(0.55))
             .cursor_pointer()
             .hover(|row| row.text_color(chrome_ink().opacity(0.85)))
@@ -1519,7 +1519,7 @@ impl SessionLinksList {
             .px(px(8.0))
             .items_center()
             .gap(px(6.0))
-            .text_size(px(11.0))
+            .text_size(px(13.0))
             .text_color(chrome_ink().opacity(0.55))
             .cursor_pointer()
             .hover(|header| header.text_color(chrome_ink().opacity(0.85)))
@@ -1565,7 +1565,7 @@ impl SessionLinksList {
                                 .border_1()
                                 .border_color(chrome_ink().opacity(0.11))
                                 .bg(chrome_ink().opacity(0.08))
-                                .text_size(px(10.5))
+                                .text_size(px(13.0))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(chrome_ink().opacity(0.82))
                                 .cursor_pointer()
@@ -1592,7 +1592,7 @@ impl SessionLinksList {
                                 .px(px(5.0))
                                 .items_center()
                                 .rounded(px(5.0))
-                                .text_size(px(10.5))
+                                .text_size(px(13.0))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(chrome_ink().opacity(0.55))
                                 .cursor_pointer()
@@ -1774,14 +1774,14 @@ impl SessionLinksList {
                     .child(
                         div()
                             .truncate()
-                            .text_size(px(12.5))
+                            .text_size(px(13.0))
                             .text_color(chrome_ink().opacity(0.92))
                             .child(worktree.branch.clone()),
                     )
                     .child(
                         div()
                             .truncate()
-                            .text_size(px(11.5))
+                            .text_size(px(13.0))
                             .text_color(chrome_ink().opacity(0.55))
                             .child(detail),
                     ),
@@ -1834,7 +1834,7 @@ impl SessionLinksList {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_size(px(11.5))
+                    .text_size(px(13.0))
                     .text_color(chrome_ink().opacity(0.55))
                     .child(label),
             )
@@ -1850,7 +1850,7 @@ impl SessionLinksList {
                         .border_1()
                         .border_color(chrome_ink().opacity(0.11))
                         .bg(chrome_ink().opacity(0.08))
-                        .text_size(px(10.5))
+                        .text_size(px(13.0))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(chrome_ink().opacity(0.82))
                         .cursor_pointer()
@@ -2051,7 +2051,7 @@ impl Render for SessionLinksList {
             body = body.child(
                 div()
                     .p(px(12.0))
-                    .text_size(px(12.0))
+                    .text_size(px(13.0))
                     .text_color(chrome_ink().opacity(0.55))
                     .child(ghostex_i18n::tr("This session has no links.")),
             );
@@ -2116,7 +2116,7 @@ impl Render for SessionLinksList {
                             .child(
                                 div()
                                     .font_weight(FontWeight::NORMAL)
-                                    .text_size(px(12.0))
+                                    .text_size(px(13.0))
                                     .text_color(chrome_ink().opacity(0.55))
                                     .child(summary),
                             )

@@ -303,6 +303,7 @@ impl GpuiNoticeModalWindow {
     }
 
     fn text(size: f32, line: f32, color: Rgba, text: impl Into<SharedString>) -> gpui::Div {
+        let size = size.max(crate::app::window::native_modal_kit::UI_TEXT_MIN);
         div()
             .text_size(px(size))
             .line_height(px(line))
@@ -350,7 +351,7 @@ impl GpuiNoticeModalWindow {
                 .items_center()
                 .rounded_full()
                 .bg(hsla(p.raised))
-                .text_size(px(12.0))
+                .text_size(px(13.0))
                 .text_color(hsla(p.muted))
                 .child(format!("1 of {}", self.items.len()))
         });
@@ -544,7 +545,7 @@ impl GpuiNoticeModalWindow {
             .px(px(6.0))
             .rounded(px(5.0))
             .bg(hsla(p.foreground).opacity(0.1))
-            .text_size(px(12.0))
+            .text_size(px(13.0))
             .line_height(px(16.0))
             .font_weight(FontWeight::MEDIUM)
             .text_color(hsla(p.foreground).opacity(0.8))

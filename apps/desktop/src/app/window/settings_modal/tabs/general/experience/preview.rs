@@ -152,6 +152,7 @@ fn block_part(look: Look, height: f32, ink: &Ink, content: impl IntoElement) -> 
 }
 
 fn label(text: &'static str, size: f32, color: Rgba) -> gpui::Div {
+    let size = size.max(crate::app::window::native_modal_kit::UI_TEXT_MIN);
     div()
         .text_size(z(size))
         .line_height(z(size * 1.35))
@@ -315,7 +316,7 @@ fn project_row(name: &'static str, ghostex: bool, ink: &Ink, state: &PreviewStat
             .flex()
             .items_center()
             .justify_center()
-            .text_size(z(8.5))
+            .text_size(z(13.0))
             .font_weight(FontWeight::BOLD)
             .text_color(hsla(rgb(0xffffff)))
             .child(ghostex_i18n::tr("T3"))
@@ -598,7 +599,7 @@ fn chat(ink: &Ink, state: &PreviewState) -> gpui::Div {
             h_flex()
                 .h(z(16.0))
                 .gap(z(12.0))
-                .text_size(z(11.5))
+                .text_size(z(13.0))
                 .font_family("Menlo")
                 .child(div().w(z(18.0)).text_color(hsla(ink.dim)).child(number))
                 .child(

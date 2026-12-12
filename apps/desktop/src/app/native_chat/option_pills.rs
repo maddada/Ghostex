@@ -171,7 +171,7 @@ fn pill(
                     div()
                         .font_family(crate::app::native_chat::fonts::CHAT_MONO)
                         .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_size(px(9.9 * scale))
+                        .text_size(px(13.0 * scale))
                         .line_height(px(9.9 * scale))
                         .text_color(if icon == "codex" {
                             gpui::Hsla::from(gpui::rgb(0x7db8fb))
@@ -545,7 +545,7 @@ fn agent_chip(name: &str, icon: Option<&str>, appearance: &ChatAppearance) -> An
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(px(9.0 * scale))
+                .text_size(px(13.0 * scale))
                 .font_weight(gpui::FontWeight::BOLD)
                 .text_color(gpui::rgb(0x111111))
                 .child(name.chars().take(1).collect::<String>()),

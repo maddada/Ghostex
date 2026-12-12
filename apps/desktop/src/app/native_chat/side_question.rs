@@ -58,7 +58,7 @@ impl NativeChatView {
             .child(
                 div()
                     .flex_shrink_0()
-                    .text_size(px(12.0 * s))
+                    .text_size(px(13.0 * s))
                     .line_height(px(HEADER_LINE * s))
                     .text_color(p.muted)
                     .child(if answering { "Answering…" } else { "" }),
@@ -84,7 +84,7 @@ impl NativeChatView {
                 .id("side-question-note")
                 .flex_1()
                 .min_w_0()
-                .text_size(px(12.0 * s))
+                .text_size(px(13.0 * s))
                 .text_color(p.muted)
                 .truncate()
                 .tooltip(|window, cx| {
@@ -335,7 +335,7 @@ impl NativeChatView {
                     div()
                         .flex_shrink_0()
                         .whitespace_nowrap()
-                        .text_size(px(12.0 * s))
+                        .text_size(px(13.0 * s))
                         .text_color(p.muted)
                         .child(time),
                 )
@@ -416,7 +416,7 @@ fn side_badge(p: &ChatAppearance) -> AnyElement {
         .border_1()
         .border_color(p.primary.opacity(0.35))
         .bg(p.primary.opacity(0.1))
-        .text_size(px(11.5 * s))
+        .text_size(px(13.0 * s))
         .font_weight(FontWeight::MEDIUM)
         .text_color(p.primary)
         .child(
@@ -492,7 +492,7 @@ pub(super) fn side_button(
                     .rounded(px(4.0 * s))
                     .border_1()
                     .border_color(p.border)
-                    .text_size(px(11.0 * s))
+                    .text_size(px(13.0 * s))
                     .line_height(px(15.0 * s))
                     .text_color(p.muted)
                     .child(key),

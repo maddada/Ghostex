@@ -123,7 +123,7 @@ impl GpuiAgentsHubModalWindow {
                             .whitespace_nowrap()
                             .text_ellipsis()
                             .font_family(super::super::native_modal_kit::MODAL_MONO_FONT)
-                            .text_size(px(12.0))
+                            .text_size(px(13.0))
                             .text_color(hsla(hp.muted))
                             .child(SharedString::from(agent.root.clone())),
                     ),
@@ -415,14 +415,14 @@ impl GpuiAgentsHubModalWindow {
                         .px(px(14.0))
                         .pt(px(8.8))
                         .pb(px(4.0))
-                        .text_size(px(12.0))
+                        .text_size(px(13.0))
                         .text_color(hsla(hp.muted))
                         .child(*label)
                         .child(crate::app::element::count_badge_sized(
                             entries.len().to_string(),
                             hsla(hp.foreground),
-                            17.0,
-                            10.5,
+                            18.0,
+                            13.0,
                         ))
                         .when_some(*sub, |row, sub| {
                             row.child(div().text_color(hsla(hp.muted)).child(format!("· {sub}")))
@@ -477,7 +477,7 @@ impl GpuiAgentsHubModalWindow {
                                             .font_family(
                                                 super::super::native_modal_kit::MODAL_MONO_FONT,
                                             )
-                                            .text_size(px(11.52))
+                                            .text_size(px(13.0))
                                             .line_height(px(16.1))
                                             .text_color(hsla(hp.muted))
                                             .child(detail),
@@ -498,7 +498,7 @@ impl GpuiAgentsHubModalWindow {
                             .pb(px(8.0))
                             .border_t_1()
                             .border_color(line_color)
-                            .text_size(px(12.0))
+                            .text_size(px(13.0))
                             .text_color(hsla(hp.muted))
                             .on_click(cx.listener(
                                 move |this, _: &gpui::ClickEvent, _window, cx| {
@@ -773,7 +773,7 @@ fn part_card(
                 )
                 .child(
                     div()
-                        .text_size(px(12.48))
+                        .text_size(px(13.0))
                         .line_height(px(18.1))
                         .text_color(hsla(hp.muted))
                         .child(state),
@@ -814,7 +814,7 @@ fn part_card(
                     .bg(hsla(hp.detail_fill()))
                     .border_t_1()
                     .border_color(hsla(hp.line))
-                    .text_size(px(12.48))
+                    .text_size(px(13.0))
                     .line_height(px(18.1))
                     .text_color(hsla(hp.muted))
                     .children(lines.into_iter().map(|part_line| {

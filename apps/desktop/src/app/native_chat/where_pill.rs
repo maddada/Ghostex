@@ -295,7 +295,7 @@ fn row_line(row: &Value, ink: CardInk, s: f32, copied: bool) -> gpui::Div {
         .items_center()
         .gap(px(8.0 * s))
         .px(px(2.0 * s))
-        .text_size(px(12.5 * s))
+        .text_size(px(13.0 * s))
         .child(
             svg()
                 .path(icon)

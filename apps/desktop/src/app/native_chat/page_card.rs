@@ -540,7 +540,7 @@ impl NativeChatView {
                     .min_w_0()
                     .truncate()
                     .text_center()
-                    .text_size(px(11.5 * s))
+                    .text_size(px(13.0 * s))
                     .text_color(p.muted)
                     .child(bar_label),
             )
@@ -637,7 +637,7 @@ impl NativeChatView {
                         div()
                             .max_w(gpui::relative(0.8))
                             .truncate()
-                            .text_size(px(11.5 * s))
+                            .text_size(px(13.0 * s))
                             .text_color(p.muted)
                             .child(placeholder_label),
                     ),
@@ -713,7 +713,7 @@ impl NativeChatView {
                         .py(px(2.0 * s))
                         .rounded_full()
                         .bg(p.muted.opacity(0.14))
-                        .text_size(px(11.0 * s))
+                        .text_size(px(13.0 * s))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(p.muted)
                         .role(gpui::Role::Status)
@@ -735,7 +735,7 @@ impl NativeChatView {
                         .py(px(2.0 * s))
                         .rounded_full()
                         .bg(p.muted.opacity(0.14))
-                        .text_size(px(11.0 * s))
+                        .text_size(px(13.0 * s))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(p.muted)
                         .child(
@@ -762,7 +762,7 @@ impl NativeChatView {
                         .py(px(2.0 * s))
                         .rounded_full()
                         .bg(good.opacity(0.14))
-                        .text_size(px(11.0 * s))
+                        .text_size(px(13.0 * s))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(good)
                         .child(
@@ -786,7 +786,7 @@ impl NativeChatView {
                         .py(px(2.0 * s))
                         .rounded_full()
                         .bg(good.opacity(0.14))
-                        .text_size(px(11.0 * s))
+                        .text_size(px(13.0 * s))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(good)
                         .child(
@@ -999,7 +999,7 @@ fn later_button(
         .rounded(px(8.0 * s))
         .bg(p.foreground.opacity(rest))
         .text_color(p.foreground)
-        .text_size(px(12.5 * s))
+        .text_size(px(13.0 * s))
         .font_weight(FontWeight::MEDIUM)
         .chat_cursor_pointer()
         .hover(move |style| style.bg(hover_fill))
@@ -1155,7 +1155,7 @@ fn primary_button(label: &'static str, p: &ChatAppearance) -> AnyElement {
         .px(px(11.0 * s))
         .rounded(px(8.0 * s))
         .bg(p.control_primary)
-        .text_size(px(12.5 * s))
+        .text_size(px(13.0 * s))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(p.background)
         .child(label)

@@ -266,7 +266,7 @@ fn memory_group_title(p: &SettingsPalette) -> AnyElement {
     div()
         .pt(px(6.0))
         .pb(px(2.0))
-        .text_size(px(11.5))
+        .text_size(px(13.0))
         .line_height(px(16.0))
         .text_color(hsla(css_fade(p.muted, 0.85)))
         .child(ghostex_i18n::tr("MEMORY"))

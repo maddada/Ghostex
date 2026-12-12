@@ -81,7 +81,7 @@ impl Render for PageWindowBandDemo {
             .flex_col()
             .gap(px(20.0))
             .text_color(rgb(0xe7e7ea))
-            .text_size(px(12.0))
+            .text_size(px(13.0))
             .child(format!(
                 "Band {TOP_BAND_HEIGHT}pt, controls {CONTROL_SIZE}pt, {CONTROL_INSET}pt from the top and from the side"
             ))

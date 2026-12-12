@@ -389,7 +389,7 @@ fn settings_select_shared<V: SettingsPage>(
                 .child(
                     div()
                         .w_full()
-                        .text_size(px(11.5))
+                        .text_size(px(13.0))
                         .line_height(px(15.5))
                         .text_color(hsla(p.muted))
                         .child(tr_text(desc)),
@@ -490,7 +490,7 @@ fn settings_select_shared<V: SettingsPage>(
                     .px(px(8.0))
                     .pt(px(6.0))
                     .pb(px(4.0))
-                    .text_size(px(12.0))
+                    .text_size(px(13.0))
                     .line_height(px(16.0))
                     .text_color(hsla(p.muted))
                     .child(footer),

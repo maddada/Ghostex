@@ -756,7 +756,7 @@ impl GpuiAddProjectModalWindow {
             RepoList::Loading => div()
                 .px(px(12.0))
                 .py(px(10.0))
-                .text_size(px(12.0))
+                .text_size(px(13.0))
                 .text_color(hsla(skin.muted()))
                 .child(ghostex_i18n::tr("Loading your GitHub repositories…"))
                 .into_any_element(),
@@ -766,7 +766,7 @@ impl GpuiAddProjectModalWindow {
                 .py(px(10.0))
                 .child(
                     div()
-                        .text_size(px(12.0))
+                        .text_size(px(13.0))
                         .line_height(px(16.0))
                         .text_color(hsla(skin.muted()))
                         .child(detail),
@@ -861,7 +861,7 @@ impl GpuiAddProjectModalWindow {
             .gap(px(6.0))
             .px(px(8.0))
             .pt(px(4.0))
-            .text_size(px(11.5))
+            .text_size(px(13.0))
             .text_color(hsla(skin.muted()))
             .child(
                 div()
@@ -933,7 +933,7 @@ impl GpuiAddProjectModalWindow {
             .gap(px(6.0))
             .px(px(8.0))
             .rounded(px(5.0))
-            .text_size(px(12.5))
+            .text_size(px(13.0))
             .text_color(hsla(skin.fg()))
             .when(chosen, |this| this.bg(hsla(skin.muted_fill)))
             .hover(move |this| this.bg(hsla(hover)))
@@ -961,7 +961,7 @@ impl GpuiAddProjectModalWindow {
                 div()
                     .flex_shrink_0()
                     .pl(px(8.0))
-                    .text_size(px(11.5))
+                    .text_size(px(13.0))
                     .text_color(hsla(skin.muted()))
                     .child(pushed_ago(repo.pushed_at.as_deref())),
             )
@@ -980,7 +980,7 @@ impl GpuiAddProjectModalWindow {
             return div()
                 .px(px(8.0))
                 .py(px(6.0))
-                .text_size(px(11.5))
+                .text_size(px(13.0))
                 .text_color(hsla(skin.muted()))
                 .child(if empty_account {
                     "No repositories on this GitHub account yet."
@@ -999,7 +999,7 @@ impl GpuiAddProjectModalWindow {
                     .px(px(8.0))
                     .rounded(px(5.0))
                     .bg(hsla(skin.muted_fill))
-                    .text_size(px(12.5))
+                    .text_size(px(13.0))
                     .text_color(hsla(skin.fg()))
                     .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
@@ -1019,7 +1019,7 @@ impl GpuiAddProjectModalWindow {
                     .child(
                         div()
                             .flex_shrink_0()
-                            .text_size(px(11.5))
+                            .text_size(px(13.0))
                             .text_color(hsla(skin.muted()))
                             .child(ghostex_i18n::tr("Enter")),
                     ),
@@ -1029,7 +1029,7 @@ impl GpuiAddProjectModalWindow {
                     .px(px(8.0))
                     .pt(px(4.0))
                     .pb(px(6.0))
-                    .text_size(px(11.5))
+                    .text_size(px(13.0))
                     .line_height(px(15.0))
                     .text_color(hsla(skin.muted()))
                     .child(ghostex_i18n::tr("Not one of your repositories. Ghostex looks it up on GitHub when you pick it.")),
@@ -1045,7 +1045,7 @@ impl GpuiAddProjectModalWindow {
                 .rounded(px(4.0))
                 .bg(hsla(skin.p.raised))
                 .text_color(hsla(skin.fg()))
-                .text_size(px(10.5))
+                .text_size(px(13.0))
                 .line_height(px(16.0))
                 .child(label)
         };
@@ -1057,7 +1057,7 @@ impl GpuiAddProjectModalWindow {
             .py(px(6.0))
             .border_t_1()
             .border_color(hsla(skin.p.menu_border))
-            .text_size(px(11.0))
+            .text_size(px(13.0))
             .text_color(hsla(skin.muted()))
             .child(key("↑"))
             .child(key("↓"))
@@ -1089,7 +1089,7 @@ impl GpuiAddProjectModalWindow {
         let title = h_flex()
             .gap(px(7.0))
             .items_center()
-            .text_size(px(12.5))
+            .text_size(px(13.0))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(hsla(skin.p.foreground))
             .child(
@@ -1104,7 +1104,7 @@ impl GpuiAddProjectModalWindow {
             );
         let line = |text: String, bad: bool| {
             div()
-                .text_size(px(11.5))
+                .text_size(px(13.0))
                 .line_height(px(15.0))
                 .text_color(hsla(if bad { skin.destructive } else { skin.muted() }))
                 .child(text)

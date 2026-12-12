@@ -531,7 +531,7 @@ fn permission_row_layout(
                 )
                 .child(
                     div()
-                        .text_size(px(12.0))
+                        .text_size(px(13.0))
                         .line_height(px(16.0))
                         .text_color(hsla(p.muted))
                         .child(detail),

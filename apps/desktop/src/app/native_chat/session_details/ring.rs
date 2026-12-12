@@ -12,7 +12,7 @@ pub(crate) fn session_details_ring_label(label: String, color: Hsla) -> AnyEleme
     div()
         .flex_shrink_0()
         .min_w(px(30.0))
-        .text_size(px(12.0))
+        .text_size(px(13.0))
         .text_color(color)
         .child(label)
         .into_any_element()

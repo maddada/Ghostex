@@ -111,6 +111,7 @@ impl GpuiEasyConnectHelperNoticeWindow {
     }
 
     fn text(size: f32, line: f32, color: Rgba, text: impl Into<SharedString>) -> gpui::Div {
+        let size = size.max(crate::app::window::native_modal_kit::UI_TEXT_MIN);
         div()
             .text_size(px(size))
             .line_height(px(line))

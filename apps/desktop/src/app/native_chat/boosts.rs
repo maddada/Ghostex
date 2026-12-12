@@ -467,7 +467,7 @@ impl NativeChatView {
                 .rounded_full()
                 .border_1()
                 .border_color(p.foreground.opacity(0.1))
-                .text_size(px(12.0 * s))
+                .text_size(px(13.0 * s))
                 .line_height(px(16.0 * s))
                 .font_weight(FontWeight::MEDIUM)
                 .whitespace_nowrap()
@@ -764,7 +764,7 @@ impl NativeChatView {
                     .items_end()
                     .px(px(10.0 * s))
                     .pb(px(3.0 * s))
-                    .text_size(px(10.5 * s))
+                    .text_size(px(13.0 * s))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(p.card_muted.opacity(0.8))
                     .child(label.to_uppercase())
@@ -825,7 +825,7 @@ impl NativeChatView {
                                 .child(
                                     div()
                                         .truncate()
-                                        .text_size(px(12.0 * s))
+                                        .text_size(px(13.0 * s))
                                         .line_height(px(DETAIL_LINE * s))
                                         .text_color(p.card_muted)
                                         .child(text(row, "description")),
@@ -860,7 +860,7 @@ impl NativeChatView {
                                     .h(px(LABEL_LINE * s))
                                     .px(px(6.0 * s))
                                     .rounded(px(5.0 * s))
-                                    .text_size(px(12.0 * s))
+                                    .text_size(px(13.0 * s))
                                     .text_color(p.card_muted)
                                     .chat_cursor_pointer()
                                     .opacity(0.0)
@@ -984,7 +984,7 @@ impl NativeChatView {
                         .py(px(2.0 * s))
                         .rounded_full()
                         .border(px(s))
-                        .text_size(px(12.0 * s))
+                        .text_size(px(13.0 * s))
                         .whitespace_nowrap()
                         .chat_cursor_pointer()
                         .map(|chip| {
@@ -1024,7 +1024,7 @@ impl NativeChatView {
             .px(px(8.0 * s))
             .py(px(3.0 * s))
             .rounded(px(6.0 * s))
-            .text_size(px(12.5 * s))
+            .text_size(px(13.0 * s))
             .text_color(p.card_muted)
             .chat_cursor_pointer()
             .hover(|style| {
@@ -1145,7 +1145,7 @@ impl NativeChatView {
                         )
                         .child(
                             div()
-                                .text_size(px(11.0 * s))
+                                .text_size(px(13.0 * s))
                                 .text_color(p.card_muted)
                                 .child(if custom { "Your Boost" } else { "Boost" }),
                         ),
@@ -1158,7 +1158,7 @@ impl NativeChatView {
                 // The whole description, which the menu's row cuts to one line.
                 .child(
                     div()
-                        .text_size(px(12.0 * s))
+                        .text_size(px(13.0 * s))
                         .line_height(px(16.0 * s))
                         .line_clamp(3)
                         .text_color(p.foreground.opacity(0.88))
@@ -1166,7 +1166,7 @@ impl NativeChatView {
                 )
                 .child(
                     div()
-                        .text_size(px(11.5 * s))
+                        .text_size(px(13.0 * s))
                         .line_height(px(15.0 * s))
                         .text_color(p.card_muted)
                         .child(if row["inDraft"] == true {
@@ -1333,8 +1333,8 @@ fn preview_art(kind: &str, prompt: &str, p: &ChatAppearance) -> AnyElement {
     };
     let small = move |label: &'static str, color: Hsla| {
         div()
-            .text_size(px(8.5 * s))
-            .line_height(px(11.0 * s))
+            .text_size(px(13.0 * s))
+            .line_height(px(16.0 * s))
             .text_color(color)
             .child(label)
     };
@@ -1851,7 +1851,7 @@ fn preview_art(kind: &str, prompt: &str, p: &ChatAppearance) -> AnyElement {
         _ => div()
             .size_full()
             .p(px(9.0 * s))
-            .text_size(px(11.0 * s))
+            .text_size(px(13.0 * s))
             .line_height(px(15.0 * s))
             .text_color(p.card_muted)
             .overflow_hidden()

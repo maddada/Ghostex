@@ -209,7 +209,7 @@ impl NativeChatView {
                     div()
                         .flex_shrink_0()
                         .mt(px(-6.0 * s))
-                        .text_size(px(12.0 * s))
+                        .text_size(px(13.0 * s))
                         .text_color(p.muted)
                         .child("Select one or more options."),
                 )
@@ -507,7 +507,7 @@ impl NativeChatView {
                     .items_start()
                     .max_h(px((PREVIEW_MAX_LINES * 18.0 + 16.0) * s))
                     .font_family(super::fonts::CHAT_MONO)
-                    .text_size(px(12.6 * s))
+                    .text_size(px(13.0 * s))
                     .line_height(px(18.0 * s))
                     .text_color(p.muted)
                     .whitespace_nowrap()
@@ -595,7 +595,7 @@ fn prompt_hash(prompt: &str, index: usize) -> u64 {
 pub(super) fn reconnecting_note(p: &ChatAppearance) -> AnyElement {
     div()
         .flex_shrink_0()
-        .text_size(px(12.0 * p.scale))
+        .text_size(px(13.0 * p.scale))
         .line_height(px(17.0 * p.scale))
         .text_color(p.muted)
         .child("Reconnecting to Ghostex… your answer goes out as soon as it's back.")

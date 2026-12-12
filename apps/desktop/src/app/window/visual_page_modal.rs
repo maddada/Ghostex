@@ -1072,7 +1072,7 @@ impl GpuiVisualPageModalWindow {
             .h(px(CONTROL_SIZE))
             .px(px(10.0))
             .rounded_full()
-            .text_size(px(12.0))
+            .text_size(px(13.0))
             .font_weight(FontWeight::MEDIUM)
             .text_color(glass.text)
             .cursor_pointer()
@@ -1263,14 +1263,14 @@ impl Render for GpuiVisualPageModalWindow {
                                         failure,
                                     ))),
                             )
-                            .child(div().text_size(px(12.5)).max_w(px(250.0)).child(
+                            .child(div().text_size(px(13.0)).max_w(px(250.0)).child(
                                 ghostex_i18n::tr(web_runtime_download_failure_line(failure)),
                             ))
                             .child(
                                 div()
                                     .id("visual-page-web-runtime-try-again")
                                     .cursor_pointer()
-                                    .text_size(px(12.5))
+                                    .text_size(px(13.0))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(hsla(p.foreground))
                                     .underline()

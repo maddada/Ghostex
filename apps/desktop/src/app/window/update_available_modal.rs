@@ -870,7 +870,7 @@ impl GpuiUpdateAvailableModalWindow {
                     .border_color(hsla(edge))
                     .bg(hsla(fill))
                     .font_family(MODAL_MONO_FONT)
-                    .text_size(px(12.0))
+                    .text_size(px(13.0))
                     .line_height(px(16.0))
                     .text_color(hsla(p.foreground))
                     .child(command.to_string()),

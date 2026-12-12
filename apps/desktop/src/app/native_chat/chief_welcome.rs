@@ -214,7 +214,7 @@ impl NativeChatView {
                     .py(px(5.0 * s))
                     .rounded_full()
                     .bg(tile(p))
-                    .text_size(px(12.5 * s))
+                    .text_size(px(13.0 * s))
                     .text_color(p.muted)
                     .chat_cursor_pointer()
                     .child(div().size(px(7.0 * s)).rounded_full().flex_shrink_0().bg(
@@ -394,7 +394,7 @@ impl NativeChatView {
                     .child(
                         div()
                             .flex_shrink_0()
-                            .text_size(px(12.0 * s))
+                            .text_size(px(13.0 * s))
                             .text_color(p.muted)
                             .child(format!("{done} of {}", welcome.steps.len())),
                     ),
@@ -477,7 +477,7 @@ impl NativeChatView {
                     .child(
                         div()
                             .mt(px(1.0 * s))
-                            .text_size(px(12.0 * s))
+                            .text_size(px(13.0 * s))
                             .line_height(px(16.0 * s))
                             .text_color(p.muted)
                             .child(welcome.ask_detail.clone()),
@@ -510,7 +510,7 @@ impl NativeChatView {
             .rounded_full()
             .border_1()
             .border_color(p.composer_border)
-            .text_size(px(12.5 * s))
+            .text_size(px(13.0 * s))
             .font_weight(FontWeight::MEDIUM)
             .text_color(p.foreground)
             .chat_cursor_pointer()

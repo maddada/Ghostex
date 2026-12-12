@@ -43,7 +43,7 @@ pub(crate) fn shared_screen_bar(
         .bg(wash)
         .border_b_1()
         .border_color(text.opacity(0.12))
-        .text_size(px(12.5))
+        .text_size(px(13.0))
         .child(div().flex_none().size(px(7.0)).rounded_full().bg(text))
         .child(
             h_flex()

@@ -79,7 +79,7 @@ pub(crate) fn sleeping_card(
                     .flex_shrink_0()
                     .whitespace_nowrap()
                     .pr(px(8.0))
-                    .text_size(px(12.5))
+                    .text_size(px(13.0))
                     .text_color(ink.opacity(0.5))
                     .child("press any key"),
             )
@@ -136,7 +136,7 @@ pub(crate) fn view_card_button(label: impl Into<gpui::SharedString>) -> gpui::Di
         .justify_center()
         .rounded(px(8.0))
         .bg(ink.opacity(0.08))
-        .text_size(px(12.5))
+        .text_size(px(13.0))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(ink.opacity(0.9))
         .cursor_pointer()

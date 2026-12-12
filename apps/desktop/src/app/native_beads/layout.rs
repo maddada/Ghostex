@@ -226,7 +226,7 @@ impl BeadsView {
             .bg(p.control)
             .cursor_pointer()
             .hover(move |style| style.bg(hover))
-            .text_size(px(12.0))
+            .text_size(px(13.0))
             .text_color(if failed { p.danger } else { p.muted })
             .child(titlebar_svg_icon(
                 if failed {

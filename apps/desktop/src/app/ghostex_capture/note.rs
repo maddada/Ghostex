@@ -128,14 +128,14 @@ impl Render for NoteView {
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_ellipsis()
-                    .text_size(px(12.5))
+                    .text_size(px(13.0))
                     .text_color(c.strong)
                     .child(self.text.clone()),
             )
             .child(
                 div()
                     .id("ghostex-capture-sent-open")
-                    .text_size(px(12.5))
+                    .text_size(px(13.0))
                     .text_color(c.link)
                     .cursor_pointer()
                     .child("Open")

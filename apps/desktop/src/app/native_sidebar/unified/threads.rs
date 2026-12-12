@@ -57,7 +57,7 @@ pub(super) fn folded_slot(
             .id("unified-card-folded-status")
             .flex_shrink_0()
             .gap(px(4.0 * scale))
-            .text_size(px(12.5 * scale))
+            .text_size(px(13.0 * scale))
             .text_color(appearance.muted)
             .children(quota_badge)
             .children(timer.map(|timer| div().opacity(0.85).child(timer)))

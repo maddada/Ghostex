@@ -84,13 +84,13 @@ impl ContextEditorWindow {
                     .min_w_0()
                     .child(
                         div()
-                            .text_size(px(10.0 * s))
+                            .text_size(px(13.0 * s))
                             .text_color(p.muted)
                             .child(label.to_uppercase()),
                     )
                     .child(
                         div()
-                            .text_size(px(11.0 * s))
+                            .text_size(px(13.0 * s))
                             .text_color(p.muted.opacity(0.8))
                             .child(text(group, "subtitle")),
                     ),
@@ -197,7 +197,7 @@ impl Render for ContextEditorWindow {
                     div()
                         .pt(px(8.0 * s))
                         .pb(px(2.0 * s))
-                        .text_size(px(10.0 * s))
+                        .text_size(px(13.0 * s))
                         .text_color(p.muted)
                         .child(text(group, "label").to_uppercase()),
                 );
@@ -303,7 +303,7 @@ impl Render for ContextEditorWindow {
                             .flex()
                             .justify_between()
                             .mb(px(6.0 * s))
-                            .text_size(px(11.0 * s))
+                            .text_size(px(13.0 * s))
                             .text_color(p.muted)
                             .child("CHAT STATUS LINE")
                             .child(if no_stars {

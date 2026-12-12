@@ -271,7 +271,7 @@ fn first_line_opening(
                         .border_color(color.opacity(edge))
                         .bg(color.opacity(fill + 0.05))
                         .text_color(color)
-                        .text_size(px(11.0 * s))
+                        .text_size(px(13.0 * s))
                         .line_height(px(13.0 * s))
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(div().size(px(6.0 * s)).rounded_full().bg(color))

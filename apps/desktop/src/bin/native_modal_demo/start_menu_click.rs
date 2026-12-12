@@ -142,7 +142,7 @@ impl Render for Harness {
             .size_full()
             .bg(rgb(0x1f2024))
             .p(px(12.0))
-            .text_size(px(12.0))
+            .text_size(px(13.0))
             .text_color(titlebar_popup_menu_foreground())
             .children(lines.into_iter().map(|line| div().py(px(2.0)).child(line)))
     }

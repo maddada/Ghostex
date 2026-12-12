@@ -371,7 +371,7 @@ impl WorkspacesTab {
                                         .cursor_pointer()
                                 })
                                 .when(disabled, |chip| chip.opacity(0.55))
-                                .text_size(px(12.5))
+                                .text_size(px(13.0))
                                 .text_color(hsla(if disabled { muted } else { fg }))
                                 .child(settings_checkbox(p, selected, disabled))
                                 .child(display_name)
@@ -383,7 +383,7 @@ impl WorkspacesTab {
                                             .rounded(px(4.0))
                                             .border_1()
                                             .border_color(hsla(hairline))
-                                            .text_size(px(10.5))
+                                            .text_size(px(13.0))
                                             .text_color(hsla(muted))
                                             .child(badge),
                                     )
@@ -409,7 +409,7 @@ impl WorkspacesTab {
                         .gap(px(8.0))
                         .child(
                             div()
-                                .text_size(px(11.5))
+                                .text_size(px(13.0))
                                 .text_color(hsla(muted))
                                 .child(summary),
                         )
@@ -545,7 +545,7 @@ impl WorkspacesTab {
                 .gap(px(8.0))
                 .child(
                     div()
-                        .text_size(px(12.0))
+                        .text_size(px(13.0))
                         .text_color(hsla(if missing_count > 0 && !shown_accounts.is_empty() {
                             warn_color
                         } else {
@@ -635,7 +635,7 @@ impl WorkspacesTab {
                         .border_1()
                         .border_color(hsla(p.hairline))
                         .bg(hsla(p.surface))
-                        .text_size(px(11.0))
+                        .text_size(px(13.0))
                         .text_color(hsla(p.muted))
                         .child(app.clone()),
                 );
@@ -643,7 +643,7 @@ impl WorkspacesTab {
             if other_apps.len() > shown_other {
                 badges = badges.child(
                     div()
-                        .text_size(px(11.0))
+                        .text_size(px(13.0))
                         .text_color(hsla(p.muted))
                         .child(format!("+{} more", other_apps.len() - shown_other)),
                 );
@@ -685,7 +685,7 @@ impl WorkspacesTab {
                                     .items_center()
                                     .child(
                                         div()
-                                            .text_size(px(12.5))
+                                            .text_size(px(13.0))
                                             .font_weight(FontWeight::MEDIUM)
                                             .text_color(hsla(p.foreground))
                                             .child(display_name),
@@ -693,7 +693,7 @@ impl WorkspacesTab {
                                     .when(!account.slot.is_empty(), |row| {
                                         row.child(
                                             div()
-                                                .text_size(px(11.0))
+                                                .text_size(px(13.0))
                                                 .text_color(hsla(p.muted))
                                                 .child(format!("#{}", account.slot)),
                                         )
@@ -703,7 +703,7 @@ impl WorkspacesTab {
                             .when(!connectors.detected, |col| {
                                 col.child(
                                     div()
-                                        .text_size(px(11.0))
+                                        .text_size(px(13.0))
                                         .text_color(hsla(p.muted))
                                         .child(ghostex_i18n::tr("Not seen in local Claude profile yet. Connect on claude.ai, start a Claude session on this account, then click Refresh.")),
                                 )
@@ -759,7 +759,7 @@ impl WorkspacesTab {
                         .child(settings_icon("modals/settings/info-circle.svg", 13.0, p.muted))
                         .child(
                             div()
-                                .text_size(px(12.0))
+                                .text_size(px(13.0))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(hsla(p.foreground))
                                 .child(ghostex_i18n::tr("Connecting Slack and Linear via claude.ai")),
@@ -827,7 +827,7 @@ fn connector_pill(
         .child(div().size(px(6.0)).rounded_full().bg(hsla(fg)))
         .child(
             div()
-                .text_size(px(11.0))
+                .text_size(px(13.0))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(hsla(fg))
                 .child(label),
@@ -837,7 +837,7 @@ fn connector_pill(
 
 fn guide_line(p: &SettingsPalette, text: &'static str) -> AnyElement {
     div()
-        .text_size(px(11.5))
+        .text_size(px(13.0))
         .line_height(px(16.0))
         .text_color(hsla(p.muted))
         .child(text)

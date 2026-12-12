@@ -54,7 +54,7 @@ pub(crate) fn render_agents_remote_connect_status_overlay(
             this.child(
                 div()
                     .mt(px(5.0))
-                    .text_size(px(12.0))
+                    .text_size(px(13.0))
                     .font_weight(FontWeight::NORMAL)
                     .text_color(ink.opacity(0.58))
                     .child(detail.to_string()),

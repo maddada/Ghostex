@@ -243,7 +243,7 @@ pub(crate) fn keycap(text: &'static str, lit: bool, colors: ControlColors) -> An
             colors.border
         })
         .when(lit, |this| this.bg(colors.ink.opacity(0.12)))
-        .text_size(px(10.5))
+        .text_size(px(13.0))
         .font_weight(gpui::FontWeight::MEDIUM)
         .text_color(if lit { colors.text } else { colors.muted })
         .child(text)
@@ -272,7 +272,7 @@ pub(crate) fn status_strip(
                 .border_1()
                 .border_color(colors.border)
                 .bg(colors.background)
-                .text_size(px(12.0))
+                .text_size(px(13.0))
                 .text_color(colors.text)
                 .cursor_default()
                 .hover(move |this| this.bg(colors.ink.opacity(0.10)))
@@ -296,7 +296,7 @@ pub(crate) fn status_strip(
                 .items_center()
                 .rounded_full()
                 .bg(colors.ink.opacity(0.06))
-                .text_size(px(12.0))
+                .text_size(px(13.0))
                 .text_color(colors.text)
                 .child(text)
                 .into_any_element(),

@@ -91,7 +91,7 @@ impl GhostexGpuiApp {
                 .rounded_full()
                 .border_1()
                 .border_color(if selected { p.border_strong } else { p.border })
-                .text_size(px(12.0))
+                .text_size(px(13.0))
                 .text_color(if selected { p.foreground } else { p.muted })
                 .cursor_pointer()
                 .hover(move |style| style.bg(hover))
@@ -143,7 +143,7 @@ impl GhostexGpuiApp {
             .when(comments.is_empty(), |this| {
                 this.child(
                     div()
-                        .text_size(px(12.0))
+                        .text_size(px(13.0))
                         .text_color(p.faint)
                         .child("No comments yet."),
                 )
@@ -185,17 +185,17 @@ impl GhostexGpuiApp {
                                     .when_some(agent, |this, agent| {
                                         this.child(
                                             div()
-                                                .text_size(px(12.0))
+                                                .text_size(px(13.0))
                                                 .text_color(p.muted)
                                                 .child(format!("({agent})")),
                                         )
                                     }),
                             )
-                            .child(div().text_size(px(11.0)).text_color(p.faint).child(date)),
+                            .child(div().text_size(px(13.0)).text_color(p.faint).child(date)),
                     )
                     .child(
                         div()
-                            .text_size(px(12.0))
+                            .text_size(px(13.0))
                             .line_height(px(18.0))
                             .text_color(p.primary)
                             .child(if body.is_empty() { comment.text } else { body }),
@@ -344,7 +344,7 @@ impl GhostexGpuiApp {
                         self.render_native_kanban_blockers(form, p, window, cx),
                     ))
                     .when_some(people, |this, people| {
-                        this.child(div().text_size(px(12.0)).text_color(p.muted).child(people))
+                        this.child(div().text_size(px(13.0)).text_color(p.muted).child(people))
                     })
                     .when(editing, |this| {
                         this.child(field(
@@ -501,7 +501,7 @@ impl GhostexGpuiApp {
                             )
                             .child(
                                 div()
-                                    .text_size(px(12.0))
+                                    .text_size(px(13.0))
                                     .text_color(p.muted)
                                     .child(subtitle),
                             ),

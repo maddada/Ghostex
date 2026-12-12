@@ -164,7 +164,7 @@ fn status(label: &'static str, color: u32, breathing: bool) -> AnyElement {
         .flex()
         .items_center()
         .gap(px(6.0))
-        .text_size(px(12.0))
+        .text_size(px(13.0))
         .font_weight(gpui::FontWeight::MEDIUM)
         .text_color(ink(color))
         .child(dot)
@@ -225,7 +225,7 @@ fn exec_icon() -> AnyElement {
                 .left(px(4.0))
                 .top(px(3.0))
                 .font_family("Menlo")
-                .text_size(px(9.0))
+                .text_size(px(13.0))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(rgb(0x3ae35a))
                 .child("exec"),
@@ -327,7 +327,7 @@ pub(crate) fn render_tag<V: 'static>(
                 .child(
                     div()
                         .mt(px(1.0))
-                        .text_size(px(11.5))
+                        .text_size(px(13.0))
                         .line_height(px(14.0))
                         .text_color(rgb(MUTED))
                         .child(tile_note),
@@ -400,7 +400,7 @@ pub(crate) fn render_tag<V: 'static>(
                 .child(
                     div()
                         .mt(px(2.0))
-                        .text_size(px(12.0))
+                        .text_size(px(13.0))
                         .line_height(px(SUB_LINE))
                         .text_color(rgb(MUTED))
                         .child(content.subtitle),
@@ -412,7 +412,7 @@ pub(crate) fn render_tag<V: 'static>(
                         .flex()
                         .items_center()
                         .gap(px(5.0))
-                        .text_size(px(12.0))
+                        .text_size(px(13.0))
                         .text_color(rgb(GREEN))
                         .child(
                             svg()
@@ -456,7 +456,7 @@ pub(crate) fn render_tag<V: 'static>(
             .child(div().flex_1())
             .child(
                 div()
-                    .text_size(px(11.5))
+                    .text_size(px(13.0))
                     .text_color(rgb(MUTED))
                     .child(format!("{step} of 2")),
             ),
@@ -486,7 +486,7 @@ pub(crate) fn render_tag<V: 'static>(
             )
             .child(
                 div()
-                    .text_size(px(11.5))
+                    .text_size(px(13.0))
                     .text_color(rgb(MUTED))
                     .child("Closing"),
             ),

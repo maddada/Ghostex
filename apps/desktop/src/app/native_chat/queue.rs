@@ -100,7 +100,7 @@ fn wait_chip(
         .mr(px(3.0 * s))
         .rounded(px(9.0 * s))
         .bg(p.foreground.opacity(0.06))
-        .text_size(px(10.5 * s))
+        .text_size(px(13.0 * s))
         .line_height(px(18.0 * s))
         .text_color(p.muted)
         .whitespace_nowrap()
@@ -151,7 +151,7 @@ fn queued_text(
                 .flex_1()
                 .min_w_0()
                 .text_ellipsis()
-                .text_size(px(12.0 * s))
+                .text_size(px(13.0 * s))
                 .line_height(px(20.0 * s))
                 .child(preview),
         );
@@ -171,7 +171,7 @@ fn queued_text(
         div()
             .flex_shrink_0()
             .whitespace_nowrap()
-            .text_size(px(10.5 * s))
+            .text_size(px(13.0 * s))
             .line_height(px(18.0 * s))
             .text_color(p.muted.opacity(0.75))
             .child(more_lines),
@@ -196,7 +196,7 @@ fn picture_chip(id: &str, label: String, count: usize, p: &ChatAppearance) -> An
         .mr(px(3.0 * s))
         .rounded(px(9.0 * s))
         .bg(p.foreground.opacity(0.06))
-        .text_size(px(10.5 * s))
+        .text_size(px(13.0 * s))
         .line_height(px(18.0 * s))
         .text_color(p.muted)
         .whitespace_nowrap()

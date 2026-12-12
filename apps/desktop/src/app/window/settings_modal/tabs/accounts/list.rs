@@ -328,7 +328,7 @@ impl AccountsTab {
                         div()
                             .flex_shrink_0()
                             .font_family(MODAL_MONO_FONT)
-                            .text_size(px(10.5))
+                            .text_size(px(13.0))
                             .text_color(hsla(p.muted))
                             .child(format!("{}%", used.round() as i64)),
                     )
@@ -433,7 +433,7 @@ pub(super) fn list_item_with_title(
                 .children(detail.map(|detail| {
                     div()
                         .min_w_0()
-                        .text_size(px(11.5))
+                        .text_size(px(13.0))
                         .line_height(px(15.0))
                         .child(detail)
                 })),

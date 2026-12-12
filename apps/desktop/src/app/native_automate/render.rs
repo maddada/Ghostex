@@ -60,7 +60,7 @@ impl NativeAutomateView {
                 v_flex()
                     .flex_1()
                     .min_w_0()
-                    .child(div().text_size(px(12.0)).text_color(p.muted).child(eyebrow))
+                    .child(div().text_size(px(13.0)).text_color(p.muted).child(eyebrow))
                     .child(
                         truncated(title)
                             .text_size(px(15.0))
@@ -270,7 +270,7 @@ impl NativeAutomateView {
                         .border_color(p.border)
                         .child(
                             truncated(format!("Unread \u{b7} {name}"))
-                                .text_size(px(12.0))
+                                .text_size(px(13.0))
                                 .text_color(p.muted),
                         )
                         .child(
@@ -287,7 +287,7 @@ impl NativeAutomateView {
                                             .px(px(8.0))
                                             .py(px(3.0))
                                             .rounded(px(ROW_RADIUS))
-                                            .text_size(px(12.0))
+                                            .text_size(px(13.0))
                                             .text_color(p.accent)
                                             .when(busy, |this| this.opacity(0.4))
                                             .when(!busy, |this| {
@@ -313,7 +313,7 @@ impl NativeAutomateView {
                                         .px(px(8.0))
                                         .py(px(3.0))
                                         .rounded(px(ROW_RADIUS))
-                                        .text_size(px(12.0))
+                                        .text_size(px(13.0))
                                         .text_color(p.muted)
                                         .cursor_pointer()
                                         .hover(move |this| this.bg(hover))

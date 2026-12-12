@@ -26,7 +26,7 @@ pub(crate) fn render_static_diff(
     let Some(file) = parse_patch(patch).into_iter().next() else {
         return div()
             .p(px(16.0))
-            .text_size(px(12.0))
+            .text_size(px(13.0))
             .text_color(hsla(s.muted))
             .child("No differences.")
             .into_any_element();
@@ -40,7 +40,7 @@ pub(crate) fn render_static_diff(
             .bg(hsla(s.header_bg))
             .border_b_1()
             .border_color(hsla(s.hairline))
-            .text_size(px(12.0))
+            .text_size(px(13.0))
             .text_color(hsla(s.muted))
             .child("On disk \u{2192} your changes")
             .child(stat(&s, file.additions, file.deletions))
@@ -56,7 +56,7 @@ pub(crate) fn render_static_diff(
                 .items_center()
                 .bg(hsla(s.hunk_row))
                 .font_family(MODAL_MONO_FONT)
-                .text_size(px(11.5))
+                .text_size(px(13.0))
                 .text_color(hsla(s.hunk_text))
                 .child(hunk.header.clone())
                 .into_any_element(),

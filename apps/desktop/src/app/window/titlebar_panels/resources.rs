@@ -143,7 +143,7 @@ impl GpuiTitlebarReadingPanel {
                     .border_l_1()
                     .border_color(chrome_ink().opacity(0.12))
                     .px(px(12.0))
-                    .text_size(px(12.0))
+                    .text_size(px(13.0))
                     .text_color(chrome_ink().opacity(0.72))
                     .child(
                         h_flex()
@@ -353,7 +353,7 @@ impl GpuiTitlebarReadingPanel {
                 .border_color(chrome_ink().opacity(0.14))
                 .bg(chrome_color(0x3a3a3a, 0xe5e5e5))
                 .p(px(10.0))
-                .text_size(px(12.0))
+                .text_size(px(13.0))
                 .line_height(px(16.2))
                 .text_color(chrome_ink().opacity(0.62))
                 .child(ghostex_i18n::tr("This app uses native Ghostty terminals as they're lighter on CPU & RAM than electron/web terminals."))
@@ -387,7 +387,7 @@ impl GpuiTitlebarReadingPanel {
                 div()
                     .p(px(4.0))
                     .py(px(10.0))
-                    .text_size(px(12.0))
+                    .text_size(px(13.0))
                     .text_color(chrome_ink().opacity(0.54))
                     .child(ghostex_i18n::tr(
                         "No grouped sessions matched running processes.",
@@ -466,7 +466,7 @@ impl GpuiTitlebarReadingPanel {
                     chrome_ink().opacity(0.08)
                 })
                 .px(px(8.0))
-                .text_size(px(11.0))
+                .text_size(px(13.0))
                 .text_color(chrome_ink().opacity(0.86))
                 .cursor_pointer()
                 .hover(move |this| {
@@ -944,7 +944,7 @@ impl GpuiTitlebarReadingPanel {
                                     h_flex()
                                         .min_w_0()
                                         .flex_1()
-                                        .text_size(px(12.0))
+                                        .text_size(px(13.0))
                                         .text_color(chrome_ink().opacity(0.58))
                                         .child(child.label)
                                         .child(

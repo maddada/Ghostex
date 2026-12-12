@@ -254,11 +254,11 @@ impl GhostexGpuiApp {
             .border_1()
             .border_color(appearance.foreground.opacity(0.12))
             .bg(super::github_star::card_fill(appearance))
-            .text_size(px(12.0 * scale))
+            .text_size(px(13.0 * scale))
             .font_weight(FontWeight::NORMAL)
             .child(
                 div()
-                    .text_size(px(12.5 * scale))
+                    .text_size(px(13.0 * scale))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(appearance.foreground)
                     .child("Bring your chats over"),

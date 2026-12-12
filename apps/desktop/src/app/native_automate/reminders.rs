@@ -159,7 +159,7 @@ impl NativeAutomateView {
                     )
                     .child(
                         div()
-                            .text_size(px(12.0))
+                            .text_size(px(13.0))
                             .text_color(status_color)
                             .truncate()
                             .child(match reminder.tag.trim() {

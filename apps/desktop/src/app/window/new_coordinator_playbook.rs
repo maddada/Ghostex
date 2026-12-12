@@ -195,7 +195,7 @@ pub(crate) fn playbook_view_body(
             .justify_between()
             .child(
                 div()
-                    .text_size(px(12.0))
+                    .text_size(px(13.0))
                     .line_height(px(17.0))
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .text_color(hsla(c.muted))
@@ -208,7 +208,7 @@ pub(crate) fn playbook_view_body(
                     .rounded(px(999.0))
                     .border_1()
                     .border_color(hsla(c.hairline))
-                    .text_size(px(11.0))
+                    .text_size(px(13.0))
                     .line_height(px(16.0))
                     .text_color(hsla(c.muted))
                     .child(label),
@@ -666,7 +666,7 @@ impl GpuiNewCoordinatorModalWindow {
                         .child(
                             div()
                                 .id("new-coordinator-playbook-source")
-                                .text_size(px(12.0))
+                                .text_size(px(13.0))
                                 .text_color(p.muted)
                                 .child(label),
                         ),

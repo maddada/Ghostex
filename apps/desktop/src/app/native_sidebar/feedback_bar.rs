@@ -88,7 +88,7 @@ impl GhostexGpuiApp {
                 .gap(px(7.0 * scale))
                 .items_center()
                 .rounded(px(7.0 * scale))
-                .text_size(px(12.0 * scale))
+                .text_size(px(13.0 * scale))
                 .text_color(appearance.muted)
                 .cursor_pointer()
                 .hover(|row| row.bg(appearance.hover))

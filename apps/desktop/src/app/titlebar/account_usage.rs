@@ -635,7 +635,7 @@ pub(crate) struct GpuiAccountUsageMeter {
 
 /// The badge text size beside a meter's glyph. A host that lines its meters up in columns
 /// needs it, and the renderer below, to agree on how wide a character cell is.
-pub(crate) const ACCOUNT_USAGE_BADGE_TEXT_SIZE: f32 = 9.5;
+pub(crate) const ACCOUNT_USAGE_BADGE_TEXT_SIZE: f32 = 13.0;
 
 /// The glyph box drawn beside the badge, and the gap between the two.
 pub(crate) const ACCOUNT_USAGE_BADGE_GLYPH_WIDTH: f32 = 19.2;
@@ -1153,7 +1153,7 @@ impl GhostexGpuiApp {
                         div()
                             .relative()
                             .text_color(indicator_color)
-                            .text_size(px(9.9 * scale))
+                            .text_size(px(13.0 * scale))
                             .line_height(px(9.9 * scale))
                             .font_family(ACCOUNT_INDICATOR_FONT_FAMILY)
                             .font_weight(FontWeight::SEMIBOLD)

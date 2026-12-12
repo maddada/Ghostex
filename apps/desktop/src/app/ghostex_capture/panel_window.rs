@@ -501,7 +501,7 @@ fn project_header(
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
-                .text_size(px(12.0))
+                .text_size(px(13.0))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(palette.title)
                 .child(SharedString::from(title.to_string())),
@@ -512,7 +512,7 @@ fn project_header(
                 .filter(|(value, _)| *value > 0)
                 .map(|(value, color)| {
                     div()
-                        .text_size(px(11.5))
+                        .text_size(px(13.0))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(rgb(color))
                         .child(value.to_string())
@@ -520,7 +520,7 @@ fn project_header(
         )
         .child(
             div()
-                .text_size(px(11.5))
+                .text_size(px(13.0))
                 .text_color(palette.faint)
                 .child(sessions.len().to_string()),
         )
@@ -594,7 +594,7 @@ fn machine_header(
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_ellipsis()
-                .text_size(px(12.0))
+                .text_size(px(13.0))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(if machine.connected {
                     palette.title
@@ -608,7 +608,7 @@ fn machine_header(
             div()
                 .flex_none()
                 .whitespace_nowrap()
-                .text_size(px(11.5))
+                .text_size(px(13.0))
                 .text_color(palette.faint)
                 .child(SharedString::from(machine.status.clone())),
         );
@@ -619,7 +619,7 @@ fn machine_header(
             .filter(|(value, _)| *value > 0)
             .map(|(value, color)| {
                 div()
-                    .text_size(px(11.5))
+                    .text_size(px(13.0))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(rgb(color))
                     .child(value.to_string())
@@ -627,7 +627,7 @@ fn machine_header(
     )
     .child(
         div()
-            .text_size(px(11.5))
+            .text_size(px(13.0))
             .text_color(palette.faint)
             .child(sessions.len().to_string()),
     )
@@ -641,7 +641,7 @@ fn machine_note(text: String, palette: &PanelPalette) -> AnyElement {
         .py(px(6.0))
         .flex()
         .items_center()
-        .text_size(px(12.0))
+        .text_size(px(13.0))
         .text_color(palette.faint)
         .child(SharedString::from(text))
         .into_any_element()
@@ -688,7 +688,7 @@ fn action_button(
         .child(
             div()
                 .w_full()
-                .text_size(px(11.5))
+                .text_size(px(13.0))
                 .text_color(palette.strong)
                 .text_center()
                 .line_height(px(14.0))
@@ -696,7 +696,7 @@ fn action_button(
         )
         .child(
             div()
-                .text_size(px(10.0))
+                .text_size(px(13.0))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(palette.strong)
                 .px(px(5.0))
@@ -725,7 +725,7 @@ fn footer_button(
         .bg(palette.button)
         .border_1()
         .border_color(palette.button_edge)
-        .text_size(px(12.0))
+        .text_size(px(13.0))
         .text_color(palette.muted)
         .hover(move |style| style.bg(palette.button_hover).text_color(palette.strong))
         .cursor_pointer()
@@ -772,7 +772,7 @@ impl CapturePanelView {
                     .bg(accent.accent_fill)
                     .border_1()
                     .border_color(accent.accent_edge)
-                    .text_size(px(12.0))
+                    .text_size(px(13.0))
                     .text_color(accent.accent)
                     .hover(move |style| style.bg(accent.accent_fill_hover))
                     .cursor_pointer()
@@ -858,7 +858,7 @@ impl CapturePanelView {
             )
             .child(
                 div()
-                    .text_size(px(12.0))
+                    .text_size(px(13.0))
                     .text_color(palette.faint)
                     .child(SharedString::from(session.trailing)),
             )
@@ -992,7 +992,7 @@ impl CapturePanelView {
                     .bg(button.button)
                     .border_1()
                     .border_color(button.button_edge)
-                    .text_size(px(11.0))
+                    .text_size(px(13.0))
                     .text_color(button.body)
                     .hover(move |style| style.bg(button.button_hover).text_color(button.strong))
                     .cursor_pointer()
@@ -1132,7 +1132,7 @@ impl CapturePanelView {
                             .flex_1()
                             .px(px(0.0))
                             .py(px(0.0))
-                            .text_size(px(12.5))
+                            .text_size(px(13.0))
                             .text_color(palette.strong),
                     ),
             )
@@ -1195,7 +1195,7 @@ impl Render for CapturePanelView {
             .flex()
             .items_center()
             .justify_between()
-            .text_size(px(11.0))
+            .text_size(px(13.0))
             .text_color(palette.muted)
             .child("RUNNING AGENTS")
             .child(crate::app::render::window_drag_region::window_drag_region(

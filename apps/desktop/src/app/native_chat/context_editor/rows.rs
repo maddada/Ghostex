@@ -109,7 +109,7 @@ impl ContextEditorWindow {
                 .when(!disabled,|item|item.cursor_grab().on_drag(source,|drag,_,_,cx|cx.new(|_|drag.clone()))));
         if chip {
             row = row
-                .child(div().text_size(px(11.0 * p.scale)).child(label.clone()))
+                .child(div().text_size(px(13.0 * p.scale)).child(label.clone()))
                 .child(self.icon_button(
                     format!("remove-star-{id}"),
                     format!("Unstar {label}"),
@@ -128,13 +128,13 @@ impl ContextEditorWindow {
                         .min_w_0()
                         .child(
                             div()
-                                .text_size(px(12.0 * p.scale))
+                                .text_size(px(13.0 * p.scale))
                                 .text_ellipsis()
                                 .child(label.clone()),
                         )
                         .child(
                             div()
-                                .text_size(px(11.0 * p.scale))
+                                .text_size(px(13.0 * p.scale))
                                 .text_color(p.muted)
                                 .text_ellipsis()
                                 .child(text(item, "description")),
@@ -143,7 +143,7 @@ impl ContextEditorWindow {
                 .child(
                     div()
                         .max_w(px(150.0 * p.scale))
-                        .text_size(px(11.0 * p.scale))
+                        .text_size(px(13.0 * p.scale))
                         .text_color(p.muted)
                         .text_ellipsis()
                         .child(sample),

@@ -215,7 +215,7 @@ impl Render for SharePopoverDemo {
                         b: 1.0,
                         a: if light { 0.45 } else { 0.14 },
                     })
-                    .text_size(px(12.0))
+                    .text_size(px(13.0))
                     .text_color(ink)
                     .child(
                         svg()

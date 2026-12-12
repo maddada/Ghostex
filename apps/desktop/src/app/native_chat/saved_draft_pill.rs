@@ -187,7 +187,7 @@ impl NativeChatView {
             .py(px(PREVIEW_PAD_Y * s))
             .rounded(px(8.0 * s))
             .bg(p.foreground.opacity(0.05))
-            .text_size(px(12.5 * s))
+            .text_size(px(13.0 * s))
             .line_height(px(PREVIEW_LINE_HEIGHT * s))
             .text_color(p.foreground)
             .child(
@@ -212,7 +212,7 @@ impl NativeChatView {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .text_size(px(11.5 * s))
+                    .text_size(px(13.0 * s))
                     .text_color(p.card_muted)
                     .child(hint),
             )
@@ -255,7 +255,7 @@ impl NativeChatView {
             .h(px(24.0 * s))
             .px(px(10.0 * s))
             .rounded(px(7.0 * s))
-            .text_size(px(12.0 * s))
+            .text_size(px(13.0 * s))
             .chat_cursor_pointer()
             .map(|button| {
                 if primary {

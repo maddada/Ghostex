@@ -274,7 +274,7 @@ pub(crate) fn render_table_actions(
             .when_some(format, |this, format| {
                 this.child(
                     div()
-                        .text_size(px(11.0))
+                        .text_size(px(13.0))
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(text)
                         .child(format),

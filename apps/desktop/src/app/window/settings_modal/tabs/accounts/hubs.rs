@@ -203,7 +203,7 @@ fn account_state(account: &Account) -> Option<(String, TagTone)> {
 
 fn muted(p: &SettingsPalette, text: impl Into<SharedString>) -> AnyElement {
     div()
-        .text_size(px(12.5))
+        .text_size(px(13.0))
         .line_height(px(18.0))
         .text_color(hsla(p.muted))
         .child(text.into())
@@ -338,7 +338,7 @@ impl AccountsTab {
                     div()
                         .flex_shrink_0()
                         .font_family(MODAL_MONO_FONT)
-                        .text_size(px(10.5))
+                        .text_size(px(13.0))
                         .text_color(hsla(p.muted))
                         .child(format!("{}%", used.round() as i64)),
                 )
@@ -653,7 +653,7 @@ impl AccountsTab {
                         )
                         .child(
                             div()
-                                .text_size(px(12.5))
+                                .text_size(px(13.0))
                                 .text_color(hsla(p.muted))
                                 .child(format!("CLIProxyAPI · {}", hub.host())),
                         ),
@@ -845,7 +845,7 @@ impl AccountsTab {
                     .bg(hsla(p.foreground_alpha(0.03)))
                     .child(
                         div()
-                            .text_size(px(12.5))
+                            .text_size(px(13.0))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(hsla(p.foreground))
                             .child(ghostex_i18n::tr("Choose a provider to sign in to this hub")),
@@ -963,7 +963,7 @@ impl AccountsTab {
                         div()
                             .flex_shrink_0()
                             .font_family(MODAL_MONO_FONT)
-                            .text_size(px(11.0))
+                            .text_size(px(13.0))
                             .text_color(hsla(p.muted))
                             .child(format!("{}%", used.round() as i64)),
                     )
@@ -1002,7 +1002,7 @@ impl AccountsTab {
                         )
                         .child(
                             div()
-                                .text_size(px(11.5))
+                                .text_size(px(13.0))
                                 .text_color(hsla(p.muted))
                                 .child(provider_label(&provider)),
                         ),
@@ -1537,7 +1537,7 @@ impl AccountsTab {
             if let Some(err) = error.clone() {
                 parts.push(
                     div()
-                        .text_size(px(12.5))
+                        .text_size(px(13.0))
                         .line_height(px(18.0))
                         .text_color(hsla(p.destructive))
                         .child(err)
@@ -1593,7 +1593,7 @@ impl AccountsTab {
             if let Some(err) = error {
                 parts.push(
                     div()
-                        .text_size(px(12.0))
+                        .text_size(px(13.0))
                         .text_color(hsla(p.destructive))
                         .child(err)
                         .into_any_element(),
@@ -1784,7 +1784,7 @@ impl AccountsTab {
                         )
                         .child(
                             div()
-                                .text_size(px(12.5))
+                                .text_size(px(13.0))
                                 .text_color(hsla(p.muted))
                                 .child(subtitle),
                         ),

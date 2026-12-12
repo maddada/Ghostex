@@ -107,7 +107,7 @@ impl ShareLinkPopoverDemo {
                                             .py(px(1.0))
                                             .rounded_full()
                                             .bg(gpui::Hsla::from(green).opacity(0.15))
-                                            .text_size(px(11.0))
+                                            .text_size(px(13.0))
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(green)
                                             .child(div().size(px(6.0)).rounded_full().bg(green))
@@ -120,7 +120,7 @@ impl ShareLinkPopoverDemo {
                             .child(
                                 div()
                                     .truncate()
-                                    .text_size(px(12.0))
+                                    .text_size(px(13.0))
                                     .text_color(hsla(p.muted))
                                     .child("Release Readiness Sign-Off"),
                             ),
@@ -149,7 +149,7 @@ impl ShareLinkPopoverDemo {
             .border_1()
             .border_color(hsla(p.hairline))
             .bg(hsla(p.panel))
-            .text_size(px(12.0))
+            .text_size(px(13.0))
             .line_height(px(17.0))
             .text_color(hsla(p.muted))
             .child("Anyone with the link can view this Live page and answer its questions. Outside answers arrive in this chat labeled with their name.");
@@ -171,7 +171,7 @@ impl ShareLinkPopoverDemo {
                                 .child(modal_section_title(&p, "Public URL"))
                                 .child(
                                     div()
-                                        .text_size(px(11.5))
+                                        .text_size(px(13.0))
                                         .text_color(hsla(p.muted))
                                         .child("Expires in 24 h"),
                                 ),
@@ -198,7 +198,7 @@ impl ShareLinkPopoverDemo {
                                                 .min_w_0()
                                                 .truncate()
                                                 .font_family(MODAL_MONO_FONT)
-                                                .text_size(px(12.0))
+                                                .text_size(px(13.0))
                                                 .text_color(hsla(p.foreground))
                                                 .child(
                                                     "https://5b10d844.4ero2wvq7hxb.opentunnel.xyz",
@@ -213,7 +213,7 @@ impl ShareLinkPopoverDemo {
                                         .rounded(px(8.0))
                                         .bg(hsla(p.primary_button_fills().rest))
                                         .text_color(hsla(p.primary_button_text()))
-                                        .text_size(px(12.5))
+                                        .text_size(px(13.0))
                                         .font_weight(FontWeight::MEDIUM)
                                         .flex()
                                         .items_center()
@@ -251,7 +251,7 @@ impl ShareLinkPopoverDemo {
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(12.5))
+                                        .text_size(px(13.0))
                                         .text_color(hsla(p.muted))
                                         .child("Passcode"),
                                 )
@@ -272,7 +272,7 @@ impl ShareLinkPopoverDemo {
                                 .bg(hsla(p.raised))
                                 .border_1()
                                 .border_color(hsla(p.hairline))
-                                .text_size(px(12.0))
+                                .text_size(px(13.0))
                                 .text_color(hsla(p.foreground))
                                 .child("Copy"),
                         ),
@@ -570,14 +570,14 @@ impl Render for ShareInboxPingDemo {
                                             .bg(green.opacity(0.16))
                                             .border_1()
                                             .border_color(green.opacity(0.32))
-                                            .text_size(px(11.0))
+                                            .text_size(px(13.0))
                                             .font_weight(FontWeight::MEDIUM)
                                             .text_color(green)
                                             .child(div().size(px(6.0)).rounded_full().bg(green))
                                             .child("Shared"),
                                     ),
                             )
-                            .child(div().text_size(px(12.0)).text_color(hsla(p.muted)).child(
+                            .child(div().text_size(px(13.0)).text_color(hsla(p.muted)).child(
                                 "Live page · 2 questions open · Anyone with the link can answer",
                             )),
                     ),
@@ -596,7 +596,7 @@ impl Render for ShareInboxPingDemo {
                             .bg(rgba(0xffffff0f))
                             .border_1()
                             .border_color(hairline)
-                            .text_size(px(12.5))
+                            .text_size(px(13.0))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(hsla(p.foreground))
                             .child(
@@ -613,7 +613,7 @@ impl Render for ShareInboxPingDemo {
                             .py(px(6.0))
                             .rounded(px(8.0))
                             .bg(hsla(p.primary_button_fills().rest))
-                            .text_size(px(12.5))
+                            .text_size(px(13.0))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(hsla(p.primary_button_text()))
                             .child("Open page"),
@@ -654,7 +654,7 @@ impl Render for ShareInboxPingDemo {
                         .when(!row.count.is_empty(), |el| {
                             el.child(
                                 div()
-                                    .text_size(px(12.5))
+                                    .text_size(px(13.0))
                                     .text_color(hsla(p.muted))
                                     .child(row.count.clone()),
                             )
@@ -671,7 +671,7 @@ impl Render for ShareInboxPingDemo {
                                     .bg(green.opacity(0.16))
                                     .border_1()
                                     .border_color(green.opacity(0.32))
-                                    .text_size(px(11.5))
+                                    .text_size(px(13.0))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(green)
                                     .child(
@@ -691,7 +691,7 @@ impl Render for ShareInboxPingDemo {
                         .gap(px(10.0))
                         .child(
                             div()
-                                .text_size(px(12.0))
+                                .text_size(px(13.0))
                                 .text_color(hsla(p.muted))
                                 .child(format!("{} · {}", row.detail, row.age)),
                         )
@@ -703,7 +703,7 @@ impl Render for ShareInboxPingDemo {
                                 .bg(rgba(0xffffff12))
                                 .border_1()
                                 .border_color(hairline)
-                                .text_size(px(12.0))
+                                .text_size(px(13.0))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(hsla(p.foreground))
                                 .child(row.open_label.clone()),
@@ -751,13 +751,13 @@ impl Render for ShareInboxPingDemo {
                                     .py(px(1.5))
                                     .rounded_full()
                                     .bg(pink.opacity(0.18))
-                                    .text_size(px(11.0))
+                                    .text_size(px(13.0))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(pink)
                                     .child(format!("{} open", self.rows.len())),
                             ),
                     )
-                    .child(div().text_size(px(12.0)).text_color(hsla(p.muted)).child(
+                    .child(div().text_size(px(13.0)).text_color(hsla(p.muted)).child(
                         "Outside answers arrive labeled · you can still answer or override",
                     )),
             )
@@ -966,7 +966,7 @@ impl Render for ShareTranscriptCardDemo {
                     .gap(px(4.0))
                     .child(
                         div()
-                            .text_size(px(11.5))
+                            .text_size(px(13.0))
                             .text_color(hsla(p.muted))
                             .child(self.data.note_label.clone()),
                     )
@@ -991,7 +991,7 @@ impl Render for ShareTranscriptCardDemo {
                     .gap(px(5.0))
                     .child(
                         div()
-                            .text_size(px(12.5))
+                            .text_size(px(13.0))
                             .text_color(hsla(p.muted))
                             .child(row.label.clone()),
                     )
@@ -1007,7 +1007,7 @@ impl Render for ShareTranscriptCardDemo {
                                     .bg(pill_bg)
                                     .border_1()
                                     .border_color(pill_border)
-                                    .text_size(px(12.5))
+                                    .text_size(px(13.0))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(hsla(p.foreground))
                                     .child(pick.clone())
@@ -1019,7 +1019,7 @@ impl Render for ShareTranscriptCardDemo {
                                 .pl(px(10.0))
                                 .border_l_2()
                                 .border_color(rgba(0xffffff1a))
-                                .text_size(px(12.5))
+                                .text_size(px(13.0))
                                 .text_color(hsla(p.muted))
                                 .child(row.note.clone()),
                         )
@@ -1082,7 +1082,7 @@ impl Render for ShareTranscriptCardDemo {
             .child(
                 div()
                     .flex_shrink_0()
-                    .text_size(px(12.5))
+                    .text_size(px(13.0))
                     .text_color(hsla(p.muted))
                     .child(self.data.summary.clone()),
             );
@@ -1102,7 +1102,7 @@ impl Render for ShareTranscriptCardDemo {
                 div()
                     .w(px(820.0))
                     .pt(px(14.0))
-                    .text_size(px(11.5))
+                    .text_size(px(13.0))
                     .text_color(hsla(p.muted))
                     .child("Collapsed card (Full View)"),
             )

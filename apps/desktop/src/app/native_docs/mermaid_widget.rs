@@ -410,7 +410,7 @@ impl Render for DocsMermaidWidget {
                 .overflow_scroll()
                 .p(px(VIEWPORT_PADDING))
                 .font_family(colors.mono)
-                .text_size(px(12.0))
+                .text_size(px(13.0))
                 .line_height(px(SOURCE_LINE))
                 .children(self.source.lines().map(|line| {
                     div().whitespace_nowrap().child(if line.is_empty() {

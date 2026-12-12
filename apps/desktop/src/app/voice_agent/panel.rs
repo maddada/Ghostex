@@ -914,7 +914,7 @@ impl VoicePanelWindow {
             .when(!danger, |this| this.border_1().border_color(colors.border))
             .bg(fill)
             .text_color(foreground)
-            .text_size(px(12.5))
+            .text_size(px(13.0))
             .cursor_default()
             .hover(move |this| this.bg(hover))
             .on_mouse_down(
@@ -1263,7 +1263,7 @@ impl VoicePanelWindow {
                 .gap(px(8.0))
                 .items_center()
                 .rounded(px(6.0))
-                .text_size(px(12.5))
+                .text_size(px(13.0))
                 .text_color(colors.text)
                 .cursor_default()
                 .when(selected, |this| this.bg(selected_fill))
@@ -1272,7 +1272,7 @@ impl VoicePanelWindow {
                 .when(next, |this| {
                     this.child(
                         div()
-                            .text_size(px(11.0))
+                            .text_size(px(13.0))
                             .text_color(colors.muted)
                             .child("Next conversation"),
                     )
@@ -1526,7 +1526,7 @@ impl VoicePanelWindow {
                     .gap(px(2.0))
                     .child(
                         div()
-                            .text_size(px(10.5))
+                            .text_size(px(13.0))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(colors.muted)
                             .child(if you { "You" } else { "Agent" }),
@@ -1534,7 +1534,7 @@ impl VoicePanelWindow {
                     .child(
                         v_flex()
                             .gap(px(7.0))
-                            .text_size(px(12.5))
+                            .text_size(px(13.0))
                             .line_height(px(17.0))
                             .text_color(if you {
                                 colors.ink.opacity(0.78)
@@ -1558,7 +1558,7 @@ impl VoicePanelWindow {
             VoiceRow::Tool { label, ok, .. } => h_flex()
                 .gap(px(6.0))
                 .items_center()
-                .text_size(px(11.5))
+                .text_size(px(13.0))
                 .text_color(colors.muted)
                 .child(titlebar_svg_icon(ICON_TOOL, 12.0, colors.muted))
                 .child(div().flex_1().min_w_0().truncate().child(label.clone()))
@@ -1570,7 +1570,7 @@ impl VoicePanelWindow {
                 })
                 .into_any_element(),
             VoiceRow::Announcement { text } => div()
-                .text_size(px(11.5))
+                .text_size(px(13.0))
                 .italic()
                 .text_color(colors.muted)
                 .child(text.clone())
@@ -1689,7 +1689,7 @@ impl VoicePanelWindow {
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .text_size(px(12.0))
+                                .text_size(px(13.0))
                                 .line_height(px(17.0))
                                 .text_color(colors.text)
                                 .child(problem.message),
@@ -1747,7 +1747,7 @@ impl VoicePanelWindow {
                             .when(!with_card, |this| {
                                 this.child(
                                     div()
-                                        .text_size(px(11.5))
+                                        .text_size(px(13.0))
                                         .line_height(px(16.0))
                                         .text_color(colors.ink.opacity(0.50))
                                         .child("Ask what your agents are doing, send one a prompt, answer a question, or start a new agent."),
@@ -1796,12 +1796,12 @@ impl VoicePanelWindow {
                             h_flex()
                                 .gap(px(6.0))
                                 .items_center()
-                                .text_size(px(11.5))
+                                .text_size(px(13.0))
                                 .text_color(colors.muted)
                                 .child(titlebar_svg_icon(ICON_HISTORY, 12.0, accent))
                                 .child(
                                     div()
-                                        .text_size(px(12.0))
+                                        .text_size(px(13.0))
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                         .text_color(colors.text)
                                         .child("Last conversation"),
@@ -1818,7 +1818,7 @@ impl VoicePanelWindow {
                         )
                         .child(
                             div()
-                                .text_size(px(12.0))
+                                .text_size(px(13.0))
                                 .line_height(px(16.5))
                                 .text_color(colors.text.opacity(0.85))
                                 .child(gist),
@@ -1881,7 +1881,7 @@ impl VoicePanelWindow {
                                         .gap(px(6.0))
                                         .items_center()
                                         .rounded(px(6.0))
-                                        .text_size(px(11.5))
+                                        .text_size(px(13.0))
                                         .text_color(colors.muted)
                                         .cursor_default()
                                         .hover(move |this| this.bg(hover))
@@ -1939,7 +1939,7 @@ impl VoicePanelWindow {
                                 div()
                                     .px(px(4.0))
                                     .pb(px(2.0))
-                                    .text_size(px(12.0))
+                                    .text_size(px(13.0))
                                     .line_height(px(16.5))
                                     .text_color(colors.text.opacity(0.85))
                                     .child(memory.summary.clone()),

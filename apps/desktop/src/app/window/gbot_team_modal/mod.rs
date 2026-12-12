@@ -359,7 +359,7 @@ pub(super) fn line_list(
                 h_flex()
                     .gap(px(6.0))
                     .items_start()
-                    .text_size(px(12.0))
+                    .text_size(px(13.0))
                     .line_height(px(17.4))
                     .text_color(color)
                     .child(div().flex_shrink_0().child("•"))

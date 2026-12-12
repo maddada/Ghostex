@@ -446,7 +446,7 @@ impl NativeChatView {
                     .when(composer, |button| {
                         button.child(
                             div()
-                                .text_size(px(12.0 * s))
+                                .text_size(px(13.0 * s))
                                 .text_color(look.icon_color)
                                 .whitespace_nowrap()
                                 .child(label.clone()),

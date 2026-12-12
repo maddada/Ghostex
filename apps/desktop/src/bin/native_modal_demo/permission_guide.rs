@@ -113,7 +113,7 @@ fn system_settings(left: f32, screen: bool, spaceo_in: bool) -> impl IntoElement
                         .px(px(8.0))
                         .py(px(5.0))
                         .rounded(px(6.0))
-                        .text_size(px(12.5))
+                        .text_size(px(13.0))
                         .when(selected, |this| this.bg(rgb(0x2463d5)))
                         .child(item)
                 })),
@@ -140,14 +140,14 @@ fn system_settings(left: f32, screen: bool, spaceo_in: bool) -> impl IntoElement
                                 .p(px(12.0))
                                 .child(
                                     div()
-                                        .text_size(px(12.5))
+                                        .text_size(px(13.0))
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                         .child(pane),
                                 )
                                 .child(
                                     div()
                                         .mt(px(3.0))
-                                        .text_size(px(11.0))
+                                        .text_size(px(13.0))
                                         .text_color(rgb(0xa0a0a4))
                                         .child("Allow the applications below to use this."),
                                 ),

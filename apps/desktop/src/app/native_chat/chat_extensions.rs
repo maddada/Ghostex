@@ -218,7 +218,7 @@ impl NativeChatView {
                         .px(px(10.0 * s))
                         .pt(px(if index == 0 { 2.0 } else { 6.0 } * s))
                         .pb(px(2.0 * s))
-                        .text_size(px(11.5 * s))
+                        .text_size(px(13.0 * s))
                         .text_color(glass.ink.opacity(0.58))
                         .child(label)
                         .into_any_element();
@@ -263,7 +263,7 @@ impl NativeChatView {
                         row.child(
                             div()
                                 .flex_shrink_0()
-                                .text_size(px(12.0 * s))
+                                .text_size(px(13.0 * s))
                                 .text_color(glass.ink.opacity(0.58))
                                 .child(keys),
                         )

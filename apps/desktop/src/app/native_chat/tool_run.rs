@@ -505,7 +505,7 @@ impl NativeChatView {
                     .min_w_0()
                     .truncate()
                     .font_family(CHAT_MONO)
-                    .text_size(px(12.6 * s))
+                    .text_size(px(13.0 * s))
                     .text_color(if failed { p.error() } else { p.primary })
                     .child(command),
             )
@@ -522,7 +522,7 @@ impl NativeChatView {
                 this.child(
                     div()
                         .flex_shrink_0()
-                        .text_size(px(12.25 * s))
+                        .text_size(px(13.0 * s))
                         .text_color(if failed { p.error() } else { p.muted })
                         .child(status),
                 )
@@ -1036,7 +1036,7 @@ impl NativeChatView {
             trigger = trigger.child(
                 div()
                     .flex_shrink_0()
-                    .text_size(px(11.5 * s))
+                    .text_size(px(13.0 * s))
                     .text_color(p.muted.opacity(0.75))
                     .child(duration),
             );
@@ -1256,7 +1256,7 @@ impl NativeChatView {
             .p(px(0.0))
             .bg(gpui::transparent_black())
             .font_family(CHAT_MONO)
-            .text_size(px(12.6 * s))
+            .text_size(px(13.0 * s))
             .line_height(px(20.5 * s))
             .text_color(color);
         let text_view = self.cached_tool_text_view(
@@ -1284,7 +1284,7 @@ impl NativeChatView {
                         .bg(p.input)
                         .rounded(px(6.0 * s))
                         .font_family(CHAT_MONO)
-                        .text_size(px(12.6 * s))
+                        .text_size(px(13.0 * s))
                         .line_height(px(20.5 * s))
                         .text_color(color)
                         .child(text_view),
@@ -1312,7 +1312,7 @@ pub(super) fn tool_body_header(
             div()
                 .min_w_0()
                 .truncate()
-                .text_size(px(12.25 * s))
+                .text_size(px(13.0 * s))
                 .text_color(p.muted)
                 .child(label.unwrap_or_default().to_string()),
         )
@@ -1353,7 +1353,7 @@ pub(super) fn show_all_button(
         .rounded_full()
         .border_1()
         .border_color(p.border)
-        .text_size(px(12.0 * s))
+        .text_size(px(13.0 * s))
         .text_color(p.foreground)
         .chat_cursor_pointer()
         .hover(|style| style.bg(p.foreground.opacity(0.04)))

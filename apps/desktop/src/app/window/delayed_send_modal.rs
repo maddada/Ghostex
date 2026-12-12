@@ -872,7 +872,7 @@ impl GpuiDelayedSendModalWindow {
     fn render_field_label(&self, text: &'static str) -> AnyElement {
         let p = self.palette;
         div()
-            .text_size(px(12.0))
+            .text_size(px(13.0))
             .line_height(px(16.5))
             .font_weight(FontWeight::MEDIUM)
             .text_color(hsla(p.muted))

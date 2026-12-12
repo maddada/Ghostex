@@ -758,7 +758,7 @@ impl NativeChatView {
                     .gap(px(6.0 * s))
                     .min_w_0()
                     .px(px(PART_PADDING * s))
-                    .text_size(px(12.5 * s))
+                    .text_size(px(13.0 * s))
                     .text_color(p.muted)
                     .child(
                         svg()
@@ -789,7 +789,7 @@ impl NativeChatView {
                         .gap(px(6.0 * s))
                         .min_w_0()
                         .px(px(PART_PADDING * s))
-                        .text_size(px(12.5 * s))
+                        .text_size(px(13.0 * s))
                         .text_color(rgb(FAILED_COLOR))
                         .child(
                             svg()
@@ -949,7 +949,7 @@ impl NativeChatView {
                 .items_center()
                 .gap(px(4.0 * s))
                 .px(px(PART_PADDING * s))
-                .text_size(px(12.5 * s))
+                .text_size(px(13.0 * s))
                 .child(
                     div()
                         .flex()

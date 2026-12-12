@@ -280,7 +280,7 @@ pub(crate) fn modal_raised_tab_rail<V: 'static>(
             .children(item.trailing.clone().map(|hint| {
                 div()
                     .flex_shrink_0()
-                    .text_size(px(11.0))
+                    .text_size(px(13.0))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(hsla(if pressed { trailing_active } else { trailing }))
                     .child(hint)

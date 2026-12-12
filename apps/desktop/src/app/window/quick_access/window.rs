@@ -1157,7 +1157,7 @@ impl GpuiQuickAccessWindow {
                     .min_h(px(QUICK_ACCESS_GROUP_HEADING_HEIGHT))
                     .px(px(QUICK_ACCESS_ROW_PADDING_X))
                     .py(px(5.0))
-                    .text_size(px(11.0))
+                    .text_size(px(13.0))
                     .font_weight(FontWeight::MEDIUM)
                     .line_height(px(16.0))
                     .text_color(hsla(p.muted))
@@ -1241,7 +1241,7 @@ fn quick_access_loading(p: &QuickAccessPalette, label: &str) -> AnyElement {
         .gap(px(9.0))
         .justify_center()
         .items_center()
-        .text_size(px(12.0))
+        .text_size(px(13.0))
         .line_height(px(18.0))
         .text_color(hsla(p.muted))
         .child(

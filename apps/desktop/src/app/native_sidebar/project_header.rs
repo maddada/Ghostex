@@ -575,7 +575,7 @@ pub(in crate::app::native_sidebar) fn letter_tile(
         .rounded(px(3.0 * scale))
         .bg(background)
         .text_color(foreground)
-        .text_size(px(10.0 * scale))
+        .text_size(px(13.0 * scale))
         .line_height(px(16.0 * scale))
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .child(

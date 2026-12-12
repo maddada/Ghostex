@@ -556,7 +556,7 @@ fn picker_input(state: &Entity<InputState>, width: f32, label: &'static str) -> 
             div()
                 .w_full()
                 .h(px(13.0))
-                .text_size(px(11.0))
+                .text_size(px(13.0))
                 .line_height(px(13.0))
                 .font_weight(gpui::FontWeight::BOLD)
                 .text_color(gpui::rgb(0xd4d4d4))

@@ -727,7 +727,7 @@ impl NativeBotFeedView {
                     .px(px(6.0))
                     .gap(px(4.0))
                     .rounded(px(6.0))
-                    .text_size(px(12.0))
+                    .text_size(px(13.0))
                     .text_color(p.muted)
                     .cursor_pointer()
                     .hover(|this| this.bg(p.hover))
@@ -760,7 +760,7 @@ impl NativeBotFeedView {
                         .flex()
                         .items_center()
                         .rounded(px(6.0))
-                        .text_size(px(12.0))
+                        .text_size(px(13.0))
                         .cursor_pointer()
                         .when(active, |this| this.bg(p.selected).text_color(p.foreground))
                         .when(!active, |this| {
@@ -829,7 +829,7 @@ impl NativeBotFeedView {
                 row.child(
                     div()
                         .flex_shrink_0()
-                        .text_size(px(11.0))
+                        .text_size(px(13.0))
                         .text_color(p.muted)
                         .child(detail),
                 )
@@ -1097,7 +1097,7 @@ impl NativeBotFeedView {
                 .pt(px(14.0))
                 .pb(px(6.0))
                 .gap(px(10.0))
-                .text_size(px(11.0))
+                .text_size(px(13.0))
                 .text_color(p.muted)
                 .child(div().flex_1().h(px(1.0)).bg(p.border))
                 .child(label.clone())
@@ -1108,7 +1108,7 @@ impl NativeBotFeedView {
                 let job = &self.jobs()[entry.job];
                 let run = &job.runs[entry.run];
                 let meta =
-                    |text: SharedString| div().text_size(px(12.0)).text_color(p.muted).child(text);
+                    |text: SharedString| div().text_size(px(13.0)).text_color(p.muted).child(text);
                 let header = h_flex()
                     .gap(px(8.0))
                     .child(
@@ -1129,7 +1129,7 @@ impl NativeBotFeedView {
                             div()
                                 .px(px(6.0))
                                 .rounded(px(4.0))
-                                .text_size(px(11.0))
+                                .text_size(px(13.0))
                                 .text_color(p.danger)
                                 .bg(p.danger.opacity(0.14))
                                 .child("failed"),
@@ -1231,7 +1231,7 @@ fn unread_pill(p: &AutomatePalette, unread: usize) -> AnyElement {
         .rounded(px(8.0))
         .bg(p.accent.opacity(0.18))
         .text_color(p.accent)
-        .text_size(px(11.0))
+        .text_size(px(13.0))
         .font_weight(FontWeight::SEMIBOLD)
         .child(notification_feed_badge_label(unread))
         .into_any_element()

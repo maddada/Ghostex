@@ -180,7 +180,7 @@ impl GhostexGpuiApp {
                     this.child(
                         div()
                             .flex_shrink_0()
-                            .text_size(px(11.0))
+                            .text_size(px(13.0))
                             .text_color(terminal_agent_bar_session_id_color())
                             .child(detail),
                     )

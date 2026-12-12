@@ -190,7 +190,7 @@ impl MarkdownPlugin for MathPlugin {
                     .border_color(self.border)
                     .child(
                         div()
-                            .text_size(px(11.0 * s))
+                            .text_size(px(13.0 * s))
                             .text_color(self.muted)
                             .child("Formula"),
                     )

@@ -123,7 +123,7 @@ fn op_line(
         .items_start()
         .gap(px(10.0))
         .font_family(MODAL_MONO_FONT)
-        .text_size(px(12.0))
+        .text_size(px(13.0))
         .line_height(px(19.2))
         .child(
             div()
@@ -376,7 +376,7 @@ impl GpuiAgentsHubModalWindow {
                         .flex_wrap()
                         .items_center()
                         .gap(px(6.0))
-                        .text_size(px(12.0))
+                        .text_size(px(13.0))
                         .text_color(hsla(hp.muted))
                         .child(ghostex_i18n::tr("Seed ~/.agents/main.md from:"));
                     for (idx, candidate) in plan.seed_candidates.iter().enumerate() {
@@ -458,7 +458,7 @@ impl GpuiAgentsHubModalWindow {
                             .px(px(2.0))
                             .child(
                                 div()
-                                    .text_size(px(12.0))
+                                    .text_size(px(13.0))
                                     .text_color(hsla(hp.muted))
                                     .child(ghostex_i18n::tr("Existing instruction files")),
                             )
@@ -664,7 +664,7 @@ impl GpuiAgentsHubModalWindow {
         let kind = group.kind.clone();
         let muted_note = |text: String| {
             div()
-                .text_size(px(12.0))
+                .text_size(px(13.0))
                 .text_color(hsla(hp.muted))
                 .child(text)
         };
@@ -679,7 +679,7 @@ impl GpuiAgentsHubModalWindow {
             .gap(px(8.0))
             .mt(px(6.0))
             .mb(px(4.0))
-            .text_size(px(12.0))
+            .text_size(px(13.0))
             .text_color(hsla(hp.muted))
             .switch_row_press(
                 switch_row_wash(hp.foreground),
@@ -736,7 +736,7 @@ impl GpuiAgentsHubModalWindow {
                     .px(px(14.0))
                     .pt(px(6.0))
                     .pb(px(8.0))
-                    .text_size(px(12.0))
+                    .text_size(px(13.0))
                     .text_color(hsla(hp.muted))
                     .hover(move |this| this.text_color(hsla(foreground)))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {

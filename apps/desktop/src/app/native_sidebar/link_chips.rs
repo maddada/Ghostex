@@ -213,7 +213,7 @@ fn session_links_badge_body(
         .border_1()
         .border_dashed()
         .border_color(color.opacity(0.45))
-        .text_size(px(10.5 * scale))
+        .text_size(px(13.0 * scale))
         .text_color(color)
         .child(titlebar_svg_icon("titlebar/link.svg", 10.0 * scale, color))
         .child(text)
@@ -461,7 +461,7 @@ impl GhostexGpuiApp {
         let text_system = WindowTextSystem::new(cx.text_system().clone());
         let chip_widths: Vec<f32> = items
             .iter()
-            .map(|link| link_chip_width(&text_system, link, 11.5))
+            .map(|link| link_chip_width(&text_system, link, 13.0))
             .collect();
         // Under Badge there is no line (the badge names a link and counts the rest).
         let never_shown = if row.badge.is_some() {
@@ -482,7 +482,7 @@ impl GhostexGpuiApp {
             10.0,
             |hidden| {
                 let shown = (items.len() + never_shown).saturating_sub(hidden);
-                overflow_pill_width(&text_system, hidden, failing_beyond(shown), 11.0)
+                overflow_pill_width(&text_system, hidden, failing_beyond(shown), 13.0)
             },
         );
         let hidden = items.len() + never_shown - shown;
@@ -494,7 +494,7 @@ impl GhostexGpuiApp {
             let click = open_session_link_command(link, &session_id);
             let tooltip = link.hover_card_text();
             let foreground = appearance.foreground;
-            session_link_chip_body(link, scale, 11.5, appearance.muted)
+            session_link_chip_body(link, scale, 13.0, appearance.muted)
                 .id(format!("native-session-link-{index}-{session_id}"))
                 .role(gpui::Role::Link)
                 .aria_label(link.summary())

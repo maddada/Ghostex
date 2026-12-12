@@ -191,7 +191,7 @@ impl GoBackModalWindow {
             .px(px(10.0))
             .py(px(8.0))
             .font_family(MODAL_MONO_FONT)
-            .text_size(px(12.0))
+            .text_size(px(13.0))
             .line_height(px(18.0))
             .child(command.to_string())
             .into_any_element()
