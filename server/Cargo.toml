@@ -134,8 +134,3 @@ windows-sys = { version = "0.61", features = [
 [patch.crates-io]
 # The chat's Markdown parser with its crash fixes (.dependencies/markdown-rs/GHOSTEX-PATCH.md).
 markdown = { path = "../.dependencies/markdown-rs" }
-
-[profile.release.package.gxserver]
-# Optimize the large server leaf crate for size while keeping all engine/hot-loop dependencies
-# (tokio, hyper, rusqlite, rquickjs, libvpx, libopus, ring, etc.) at release opt-level 3.
-opt-level = "s"

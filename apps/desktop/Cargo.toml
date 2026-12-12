@@ -320,8 +320,3 @@ freeze-detector = ["dep:backtrace"]
 # Marks a Linux `cargo xtask start` build, which installs into the packaged path (/opt/ghostex)
 # but is not a release: scripts/build-linux-rust.sh turns it on, release packaging never does.
 local-start = []
-
-[profile.release.package.ghostex-gpui]
-# Optimize the large UI leaf crate for size while keeping all engine/hot-loop dependencies
-# (gpui, tree-sitter, rusqlite, ghostty, serde_json, etc.) at release opt-level 3.
-opt-level = "s"
