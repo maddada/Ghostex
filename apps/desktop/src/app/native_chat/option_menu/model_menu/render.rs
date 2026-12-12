@@ -480,14 +480,17 @@ impl ChatOptionMenuPanel {
                     palette.text
                 };
                 let lit = open == Some(index) || active == rows + index;
-                let tooltip = if value.is_empty() {
+                // The value stays in the accessible name; the tooltip of a lettered button names
+                // only the button, with its key as a key cap (CDXC:SessionChat 2026-12-12 below).
+                let spoken = match (value.is_empty(), letter) {
+                    (true, _) => label.clone(),
+                    (false, Some(letter)) => format!("{label}: {value}, shortcut {letter}"),
+                    (false, None) => format!("{label}: {value}"),
+                };
+                let tooltip = if value.is_empty() || letter.is_some() {
                     label.clone()
                 } else {
                     format!("{label}: {value}")
-                };
-                let tooltip = match letter {
-                    Some(letter) => format!("{tooltip} ({letter})"),
-                    None => tooltip,
                 };
                 // The core's note (Codex keeps Fast for new sessions) is a corner ⓘ on the icon and
                 // a line in the tooltip, so the row gets no wider.
@@ -507,7 +510,7 @@ impl ChatOptionMenuPanel {
                     div()
                         .id(("model-menu-setting", index))
                         .role(gpui::Role::MenuItem)
-                        .aria_label(tooltip.clone())
+                        .aria_label(spoken)
                         .aria_expanded(open == Some(index))
                         .flex_auto()
                         .map(|button| {
@@ -528,7 +531,9 @@ impl ChatOptionMenuPanel {
                         .opacity(if disabled { 0.42 } else { 1.0 })
                         .when(lit, |button| button.bg(palette.ink(0.11)))
                         .when(shaking, |button| button.relative().left(px(shake * scale)))
+                        // CDXC:SessionChat 2026-12-12 DECISION: User (W406, Q1466) picked "Key cap after the label" for the Reasoning, Context and Fast tooltips, noting "remove the word \": High\"": the tooltip names the button ("Reasoning") with its hotkey as the app's key cap on the right, and no value, which the button already shows.
                         .tooltip(move |window, cx| {
+                            let keys = letter.unwrap_or_default();
                             if wraps {
                                 // The picker is its own small window, so a long note wraps inside it.
                                 let tooltip = tooltip.clone();
@@ -538,9 +543,11 @@ impl ChatOptionMenuPanel {
                                         .whitespace_normal()
                                         .child(tooltip.clone())
                                 })
+                                .keys(keys)
                                 .build(window, cx)
                             } else {
                                 gpui_component::tooltip::Tooltip::new(tooltip.clone())
+                                    .keys(keys)
                                     .build(window, cx)
                             }
                         })
