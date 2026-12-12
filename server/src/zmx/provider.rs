@@ -1002,23 +1002,36 @@ pub(crate) fn session_daemon_alive_fallback(zmx_name: &str) -> Result<Option<&'s
 fn probe_zmx_session(session_name: &str, _zmx_executable_path: &str) -> ProviderProbe {
     let probed_at = now_iso();
     let socket_path = zmx_session_socket_path(session_name);
-    if super::ipc_frame::probe_zmx_socket_info_pid(
+    let probe_err = match super::ipc_frame::probe_zmx_socket_info_pid(
         &socket_path,
         super::ipc_frame::ZMX_IPC_PROBE_TIMEOUT,
-    )
-    .is_ok()
-    {
-        return ProviderProbe {
-            error: None,
-            lifecycle_state: "exists".to_string(),
-            probed_at,
-            zmx_name: session_name.to_string(),
-        };
+    ) {
+        Ok(_) => {
+            return ProviderProbe {
+                error: None,
+                lifecycle_state: "exists".to_string(),
+                probed_at,
+                zmx_name: session_name.to_string(),
+            };
+        }
+        Err(err) => err,
+    };
+    if probe_err.kind() == std::io::ErrorKind::ConnectionRefused {
+        // Match zmx CLI's `socket.cleanupStaleSocket` on ECONNREFUSED.
+        let _ = std::fs::remove_file(&socket_path);
     }
+    let definitively_absent = matches!(
+        probe_err.kind(),
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
+    );
     let mut fallback_error: Option<String> = None;
     let lifecycle_state = match session_daemon_alive_fallback(session_name) {
         Ok(Some(_)) => "exists",
-        Ok(None) => "missing",
+        Ok(None) if definitively_absent => "missing",
+        Ok(None) => {
+            fallback_error = Some(format!("zmx socket probe failed: {probe_err}"));
+            "unknown"
+        }
         Err(()) => {
             fallback_error = Some("Could not inspect session daemon process list.".to_string());
             "unknown"
