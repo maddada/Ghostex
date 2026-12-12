@@ -205,7 +205,7 @@ impl GhostexGpuiApp {
                                                 .when(labelled, |this| {
                                                     this.child(div().relative()
                                                         .text_color(if progress.provider == "codex" { gpui::rgb(0x7db8fb).into() } else { workspace_terminal_placeholder_message_color() })
-                                                        .text_size(px(13.0)).line_height(px(9.9)).font_family(ACCOUNT_INDICATOR_FONT_FAMILY)
+                                                        .text_size(px(crate::app::window::native_modal_kit::UI_TEXT_MARK)).line_height(px(9.9)).font_family(ACCOUNT_INDICATOR_FONT_FAMILY)
                                                         .font_weight(gpui::FontWeight::SEMIBOLD).child(progress.indicator.clone()))
                                                 }),
                                         )

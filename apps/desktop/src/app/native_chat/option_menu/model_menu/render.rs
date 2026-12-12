@@ -569,7 +569,7 @@ impl ChatOptionMenuPanel {
                                     .flex_shrink_0()
                                     // Room for the hotkey letter's circle beside the icon, so it
                                     // covers neither the icon nor the label.
-                                    .when(letter.is_some(), |icon| icon.mr(px(18.0 * scale)))
+                                    .when(letter.is_some(), |icon| icon.mr(px(16.0 * scale)))
                                     .child(
                                         svg()
                                             .path(path)
@@ -583,16 +583,19 @@ impl ChatOptionMenuPanel {
                                         icon.child(
                                             div()
                                                 .absolute()
-                                                .right(px(-18.0 * scale))
-                                                .bottom(px(-1.0 * scale))
-                                                .size(px(16.0 * scale))
+                                                .right(px(-16.0 * scale))
+                                                .bottom(px(0.0))
+                                                .size(px(14.0 * scale))
                                                 .rounded_full()
                                                 .bg(palette.muted)
                                                 .flex()
                                                 .items_center()
                                                 .justify_center()
-                                                .text_size(px(13.0 * scale))
-                                                .line_height(px(16.0 * scale))
+                                                .text_size(px(
+                                                    crate::app::window::native_modal_kit::UI_TEXT_MARK
+                                                        * scale,
+                                                ))
+                                                .line_height(px(14.0 * scale))
                                                 .font_weight(gpui::FontWeight::BOLD)
                                                 .text_color(palette.surface)
                                                 .child(letter),

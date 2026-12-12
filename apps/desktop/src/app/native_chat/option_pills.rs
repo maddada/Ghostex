@@ -171,7 +171,9 @@ fn pill(
                     div()
                         .font_family(crate::app::native_chat::fonts::CHAT_MONO)
                         .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_size(px(13.0 * scale))
+                        .text_size(px(
+                            crate::app::window::native_modal_kit::UI_TEXT_MARK * scale
+                        ))
                         .line_height(px(9.9 * scale))
                         .text_color(if icon == "codex" {
                             gpui::Hsla::from(gpui::rgb(0x7db8fb))

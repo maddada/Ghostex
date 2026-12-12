@@ -42,6 +42,15 @@ pub(crate) const UI_TEXT_SMALL: f32 = UI_TEXT_MIN;
 /// User: "font is super tiny please make it bigger! ... we should have minimum size for font in this app which is the font of text in the pills of the chat box pills bar. any smaller is too tiny man". No text in the desktop app or the GPUI web build is smaller than the chat box pills' 13px (times the area's zoom): tooltips, badges, the sidebar, Inbox, menus, Settings, the Board, chat metadata and every other surface. A badge grows to hold its number instead. `cargo xtask typecheck` fails on a literal text size under it (tooling/xtask/src/min_text_size.rs).
 /// SEE-ALSO: apps/mobile/app/src/theme/palette.ts (`GhostexUiScale.textMin`, the phone's floor, its chat box pills' size).
 pub(crate) const UI_TEXT_MIN: f32 = 13.0;
+/// The exceptions to [`UI_TEXT_MIN`] the user asked for: the account number or initials drawn
+/// over an agent's logo (the chat's model pill, the usage meters, the drop feedback), the usage
+/// meters' two percentages, and the hotkey letters beside the model menu's Reasoning, Context and
+/// Fast icons. Each is 2px under the floor.
+///
+/// CDXC:DesignSystem 2026-12-12 DECISION:
+/// User, two hours after the 13px floor, with screenshots of the usage meters, the model menu's R / C / F letters and the "70" over the model pill's logo: "please reduce size of font here ... they should be smaller by 2px pls these are too big actually". These marks are 11px; everything else keeps the floor.
+// text-floor: the user's exception (the DECISION above)
+pub(crate) const UI_TEXT_MARK: f32 = UI_TEXT_MIN - 2.0;
 /// How wide the focus ring is, outside the element's border.
 pub(crate) const UI_FOCUS_RING_WIDTH: f32 = 3.0;
 /// How strong the focus ring is: the ring colour at this alpha.

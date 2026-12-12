@@ -1,8 +1,9 @@
 //! The `cargo xtask typecheck` step that fails when desktop or web-build code draws text under the
 //! app's floor: a literal under 13 inside `.text_size(...)`, or a `*TEXT*`/`*FONT*` size constant
 //! under 13. The floor is `UI_TEXT_MIN` in apps/desktop/src/app/window/native_modal_kit/scale.rs,
-//! where the user's decision is written. A glyph used as an ornament (a ◆ between items) is not
-//! text: put `text-floor: ornament` in a comment on its line or the line above.
+//! where the user's decision is written. A glyph used as an ornament (a ◆ between items) or a size
+//! the user asked to be smaller (`UI_TEXT_MARK`) opts out with a `text-floor: <why>` comment on
+//! its line or the line above.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -11,7 +12,7 @@ use crate::util::{root, Res};
 
 const FLOOR: f32 = 13.0;
 const ROOTS: &[&str] = &["apps/desktop/src", "apps/gpui-web/src"];
-const ALLOW: &str = "text-floor: ornament";
+const ALLOW: &str = "text-floor:";
 
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(entries) = fs::read_dir(dir) else {
