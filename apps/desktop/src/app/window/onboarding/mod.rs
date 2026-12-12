@@ -335,8 +335,10 @@ impl GpuiOnboardingWindow {
     /// CDXC:Onboarding 2026-11-24 DECISION:
     /// User: "pls make native chat default for all new useres and dont even offerthem anything about terminal based chat which we're taking out soon". Brand-new users start straight in Native Chat (`preferredAgentInterface = "chat"`) with the first-run Experience preset, while any explicit preference an existing user already saved is kept.
     ///
-    /// CDXC:Onboarding 2026-11-11 DECISION:
-    /// User: "keep this but make spaces enabled by default". A first run turns Spaces on, as it turns Browser and Files on; the setting's own default stays off, so nobody who already uses Ghostex finds Spaces turned on by an update.
+    /// CDXC:Spaces 2026-12-12 DECISION:
+    /// User: "no need for spaces to be enabled by default". Only a brand-new profile starts
+    /// with Spaces off. Desktop or gxserver seeds it before sync, alongside Native mode.
+    /// Setup must never overwrite a saved or synced choice, including when resuming.
     fn apply_first_run_defaults(&mut self, cx: &mut Context<Self>) {
         let mut patch = model::views_patch(&[
             (model::ViewKey::Browser, true),
@@ -345,7 +347,6 @@ impl GpuiOnboardingWindow {
             (model::ViewKey::Kanban, false),
             (model::ViewKey::Automate, false),
         ]);
-        patch.insert("sidebarSpacesEnabled".to_string(), Value::Bool(true));
         if !self.settings.preferred_interface_explicit {
             patch.insert(
                 "preferredAgentInterface".to_string(),

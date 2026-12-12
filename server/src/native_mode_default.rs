@@ -19,6 +19,11 @@ use crate::paths::GxserverPaths;
 const SETTINGS_FILE_NAME: &str = "native-sidebar-settings.json";
 const MARKER_FILE_NAME: &str = "native-mode-fresh-default-v1";
 
+pub(crate) fn spaces_started_off(paths: &GxserverPaths) -> bool {
+    fs::read_to_string(paths.app_state_dir.join(MARKER_FILE_NAME))
+        .is_ok_and(|marker| marker.trim() == ghostex_paths::settings_file::SPACES_OPT_IN_INSTALL)
+}
+
 fn onboarding_state(state_dir: &Path) -> Option<bool> {
     fs::read_to_string(state_dir.join("gpui-first-run-onboarding-state.json"))
         .ok()
@@ -61,7 +66,7 @@ fn db_has_projects_or_sessions(paths: &GxserverPaths) -> bool {
 
 /// Seeds `agentSessionMode` to `"non-cli"` (Native) for Antigravity, Claude Code and Codex once on
 /// a fresh install whose preferred view is Chat.
-pub(crate) fn seed_fresh_install_native_mode_once(paths: &GxserverPaths) {
+pub(crate) fn seed_fresh_install_native_mode_once(paths: &GxserverPaths, new_database: bool) {
     let marker = paths.app_state_dir.join(MARKER_FILE_NAME);
     if marker.exists() {
         return;
@@ -82,6 +87,9 @@ pub(crate) fn seed_fresh_install_native_mode_once(paths: &GxserverPaths) {
     let outcome = if existing_install {
         "existing install, session mode unchanged"
     } else {
+        // CDXC:Spaces 2026-12-12 SEE-ALSO: desktop shared_settings/native_mode_intro.rs.
+        // The shared marker guards the first write. Missing keys on older profiles still mean on.
+        let first_setup = read.is_first_setup(&paths.app_state_dir, new_database);
         let existed = read.object.is_some();
         let mut settings = read.object.unwrap_or_default();
         if !ghostex_settings_catalog::preferred_interface_is_chat(&settings) {
@@ -91,6 +99,12 @@ pub(crate) fn seed_fresh_install_native_mode_once(paths: &GxserverPaths) {
                 // Save through headless_settings so a headless box / throwaway server keeps owning
                 // the settings file for `ghostex settings set`, while desktop can still adopt it.
                 let mut patch = Map::new();
+                if first_setup {
+                    patch.insert(
+                        ghostex_settings_catalog::spaces::SWITCH_KEY.into(),
+                        Value::Bool(false),
+                    );
+                }
                 if let Some(modes) = settings.get("agentSessionMode").cloned() {
                     patch.insert("agentSessionMode".to_string(), modes);
                 }
@@ -106,6 +120,7 @@ pub(crate) fn seed_fresh_install_native_mode_once(paths: &GxserverPaths) {
                     })
             };
             match saved {
+                Ok(true) if first_setup => ghostex_paths::settings_file::SPACES_OPT_IN_INSTALL,
                 Ok(true) => "fresh install, preferred view chat, native defaults applied",
                 Ok(false) => "fresh install, settings owned elsewhere, skipping headless write",
                 Err(error) => {

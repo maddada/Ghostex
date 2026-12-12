@@ -1469,9 +1469,11 @@ Delete moves its projects and Spaces to Personal. From the command line:
 `ghostex workspace delete <workspace>` (a workspace or project can be named by
 its name or id; a project also by its folder).
 Spaces group projects or groups together; they are not saved filters, and a
-filter cannot be saved as a Space. Spaces is off by default: turn it on with
-its switch in Settings > Sidebar, with the Active projects star and the Space
-tint under it; what switching Spaces does is in Settings > Sessions > Spaces. While it is off the sidebar has no Space row or Space menus, the Space settings are
+filter cannot be saved as a Space. Spaces starts off on new installs. Existing
+profiles keep their previous setting. Turn it on in Settings > Sidebar. The
+Active projects star and Space tint controls appear below it. Choose what
+switching Spaces does in Settings > Sessions > Spaces. While Spaces is off,
+the sidebar has no Space row or Space menus, the Space settings are
 hidden, and a view limited to some Spaces shows everywhere; your Spaces are
 kept and come back when you turn it on (`sidebarSpacesEnabled`). Spaces follow the
 machine: a remote machine shows its own Spaces when Spaces is turned on on that
@@ -10035,8 +10037,8 @@ backend: `ghostex team deploy|identity|status|ping|leave`. Slack:
   the single Enable Experimental Features switch; anyone who had it on keeps
   each of these as it was.
   Built-in holds whole parts of Ghostex you can switch off to keep the app
-  simple: Actions (off by default), Open In (on by default), Spaces (off by
-  default), Cloud Boxes (off by default), Delayed Send (off by default), Close
+  simple: Actions (off by default), Open In (on by default), Spaces (off on
+  new installs), Cloud Boxes (off by default), Delayed Send (off by default), Close
   After Done (off by default), Workspaces (off by default; it brings workspaces and the team's
   Slack flow). Turning one off removes it everywhere at once (its header button,
   Settings pages and rows, hotkeys, Quick Access rows and menus) and turning it
