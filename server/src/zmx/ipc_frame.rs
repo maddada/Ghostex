@@ -1,10 +1,43 @@
 //! The frame header of zmx's private IPC, for the few requests gxserver writes
 //! to a session socket itself instead of running the `zmx` CLI.
 
+use std::path::PathBuf;
+
 /// `@sizeOf(ipc.Header)`.
 pub(crate) const ZMX_IPC_HEADER_BYTES: usize = 8;
 /// `ipc.PROTOCOL_VERSION`.
 const ZMX_IPC_PROTOCOL_VERSION: u8 = 1;
+/// `ipc.MAX_PAYLOAD_LEN`.
+pub(crate) const ZMX_IPC_MAX_PAYLOAD_LEN: usize = 64 * 1024 * 1024;
+/// `ipc.Tag.Info`.
+pub(crate) const ZMX_IPC_TAG_INFO: u8 = 6;
+/// `ipc.Tag.TitleSubscribe`.
+pub(crate) const ZMX_IPC_TAG_TITLE_SUBSCRIBE: u8 = 201;
+/// `ipc.Tag.TitleObserved`.
+pub(crate) const ZMX_IPC_TAG_TITLE_OBSERVED: u8 = 202;
+/// `ipc.Tag.ProgramStatusSubscribe`.
+pub(crate) const ZMX_IPC_TAG_PROGRAM_STATUS_SUBSCRIBE: u8 = 211;
+/// `ipc.Tag.ProgramStatus`.
+pub(crate) const ZMX_IPC_TAG_PROGRAM_STATUS: u8 = 212;
+
+/// Directory the zmx daemon binds its session sockets in, resolved exactly as
+/// `Cfg.socketDir` does in `.dependencies/zmx/src/main.zig`. Both ends agree: gxserver exports
+/// this same environment into every daemon it launches, and the macOS launchd
+/// supervisor already watches the resulting path as its liveness signal.
+pub(crate) fn zmx_socket_directory() -> PathBuf {
+    if let Some(zmx_dir) = std::env::var_os("ZMX_DIR") {
+        return PathBuf::from(zmx_dir);
+    }
+    if let Some(xdg_runtime_dir) = std::env::var_os("XDG_RUNTIME_DIR") {
+        return PathBuf::from(xdg_runtime_dir).join("zmx");
+    }
+    let temporary_directory = std::env::var("TMPDIR")
+        .unwrap_or_else(|_| "/tmp".to_string())
+        .trim_end_matches('/')
+        .to_string();
+    let uid = unsafe { libc::getuid() };
+    PathBuf::from(format!("{temporary_directory}/zmx-{uid}"))
+}
 
 /// The header for a message with `tag` and a payload of `payload_len` bytes.
 ///

@@ -7,7 +7,10 @@ use std::{
 };
 
 #[cfg(unix)]
-use super::ipc_frame::{parse_zmx_ipc_header, zmx_ipc_header, ZMX_IPC_HEADER_BYTES};
+use super::ipc_frame::{
+    parse_zmx_ipc_header, zmx_ipc_header, zmx_socket_directory, ZMX_IPC_HEADER_BYTES,
+    ZMX_IPC_TAG_INFO,
+};
 
 #[cfg(all(not(unix), not(windows)))]
 use crate::toolchain::require_bundled_zmx;
@@ -39,8 +42,6 @@ pub(super) const ZMX_SCREEN_CAPTURE_SCROLLBACK_ROWS: u32 = 512;
 /// `ipc.Tag.Capture` and the compatibility ordering barrier `ipc.Tag.Info`.
 #[cfg(unix)]
 const ZMX_IPC_TAG_CAPTURE: u8 = 22;
-#[cfg(unix)]
-const ZMX_IPC_TAG_INFO: u8 = 6;
 /// `ipc.Tag.History`.
 #[cfg(unix)]
 const ZMX_IPC_TAG_HISTORY: u8 = 8;
@@ -58,26 +59,6 @@ pub(super) const ZMX_SCREEN_CAPTURE_TIMEOUT: Duration = Duration::from_millis(5_
 /// Maximum retained text on bounded and legacy captures. Oversized captures
 /// retain their newest tail (the live screen) without unbounded memory growth.
 const ZMX_SCREEN_CAPTURE_TAIL_BYTES: usize = 256 * 1024;
-
-/// Directory the zmx daemon binds its session sockets in, resolved exactly as
-/// `Cfg.socketDir` does in .dependencies/zmx/src/main.zig. Both ends agree: gxserver exports
-/// this same environment into every daemon it launches, and the macOS launchd
-/// supervisor already watches the resulting path as its liveness signal.
-#[cfg(unix)]
-fn zmx_socket_directory() -> PathBuf {
-    if let Some(zmx_dir) = std::env::var_os("ZMX_DIR") {
-        return PathBuf::from(zmx_dir);
-    }
-    if let Some(xdg_runtime_dir) = std::env::var_os("XDG_RUNTIME_DIR") {
-        return PathBuf::from(xdg_runtime_dir).join("zmx");
-    }
-    let temporary_directory = std::env::var("TMPDIR")
-        .unwrap_or_else(|_| "/tmp".to_string())
-        .trim_end_matches('/')
-        .to_string();
-    let uid = unsafe { libc::getuid() };
-    PathBuf::from(format!("{temporary_directory}/zmx-{uid}"))
-}
 
 /// CDXC:ServerDaemon 2026-11-06 DECISION:
 /// User: a test gxserver came up with the real server's id (S90), read the shared zmx socket folder and ended every real `S90-…` daemon as unowned, three times in one night; "gxserver must never end zmx daemons it did not start in its own folder". A separate profile (GHOSTEX_HOME) owns its socket folder only when ZMX_DIR points inside that home (`cargo xtask test-server` sets it); otherwise the folder is the default one every profile on this account shares, and nothing found there may be ended as this profile's.
