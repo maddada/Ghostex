@@ -807,7 +807,7 @@ impl AccountsTab {
             if account.provider() == "claude" && !cfg!(target_arch = "wasm32") {
                 rows.push(self.render_claude_ai_row(p, account, cx));
             }
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(not(ghostex_web))]
             if account.provider() == "codex" && crate::app::claude_web::WebPlace::Codex.enabled() {
                 let web_id = account.id();
                 let open = settings_sized_button(
