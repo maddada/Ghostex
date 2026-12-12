@@ -143,7 +143,7 @@ impl GhostexGpuiApp {
         initial: Option<Value>,
         cx: &mut gpui::Context<Self>,
     ) {
-        let palette = self.gpui_native_dialog_palette();
+        let palette = self.gpui_native_panel_palette();
         use coordinator_control::PanelAction;
         let host = self.native_app_modal_host(cx, move |app, action:PanelAction, cx| {
             let _=chat.update(cx,|view,cx|{
@@ -158,10 +158,14 @@ impl GhostexGpuiApp {
                 app.remove_native_app_modal_window(cx);
             }
         });
+        let (width, height) = settings_dialog_modal_size(
+            settings_modal::SETTINGS_MODAL_WIDTH,
+            settings_modal::SETTINGS_MODAL_HEIGHT,
+        );
         self.open_native_app_modal(
             GpuiAppModalKind::CoordinatorDetails,
-            960.,
-            690.,
+            width,
+            height,
             move |window, cx| {
                 cx.new(|cx| {
                     coordinator_control::ControlPanel::new(

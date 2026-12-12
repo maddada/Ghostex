@@ -538,20 +538,7 @@ impl Render for GpuiSettingsModalWindow {
                 )
         });
         let page = self.tabs.get(&active_tab).cloned();
-        // Over an art theme the window is frosted glass (CDXC:Settings 2026-11-25 on
-        // `SettingsPalette::over_artwork`).
-        let frost = p.window_backdrop();
-        div()
-            .id("settings-modal")
-            .relative()
-            .size_full()
-            .overflow_hidden()
-            .bg(hsla(p.surface))
-            .children(frost)
-            .font_family(SETTINGS_FONT)
-            .text_size(px(14.0))
-            .line_height(px(20.0))
-            .text_color(hsla(p.foreground))
+        settings_surface("settings-modal", &p)
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key_down))
             .on_mouse_down(
@@ -562,42 +549,63 @@ impl Render for GpuiSettingsModalWindow {
                 MouseButton::Navigate(NavigationDirection::Forward),
                 cx.listener(|shell, _, window, cx| shell.navigate_page_history(false, window, cx)),
             )
-            .child(
+            .child(settings_layout(
+                rail,
                 v_flex()
-                    .size_full()
-                    // The top band moves the window (CDXC:Settings 2026-12-05 on `close`).
-                    .child(
-                        crate::app::render::window_drag_region::child_window_move_region(
-                            div().id("settings-drag-band"),
-                        )
-                        .flex_shrink_0()
-                        .w_full()
-                        .h(px(HEADING_HEIGHT)),
-                    )
-                    .child(
-                        h_flex()
-                            .flex_1()
-                            .min_h_0()
-                            .w_full()
-                            .items_stretch()
-                            // No right padding: the page's scroll area reaches the window's right
-                            // edge so its scrollbar sits by it (CDXC:AppModal 2026-10-14 on
-                            // `modal_edge_scrollbar`); the search row and the page column pad it back.
-                            .pl(px(BODY_PADDING))
-                            .pb(px(BODY_PADDING))
-                            .child(rail)
-                            .child(
-                                v_flex()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .h_full()
-                                    .child(search)
-                                    .children(hidden_hits)
-                                    .child(div().flex_1().min_h_0().w_full().children(page)),
-                            ),
-                    ),
-            )
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .child(search)
+                    .children(hidden_hits)
+                    .child(div().flex_1().min_h_0().w_full().children(page)),
+            ))
     }
+}
+
+/// The same surface and drag band for Settings and the coordinator's private settings.
+pub(crate) fn settings_surface(id: &'static str, p: &SettingsPalette) -> gpui::Stateful<gpui::Div> {
+    // Over an art theme the window is frosted glass (CDXC:Settings 2026-11-25 on
+    // `SettingsPalette::over_artwork`).
+    let frost = p.window_backdrop();
+    div()
+        .id(id)
+        .relative()
+        .size_full()
+        .overflow_hidden()
+        .bg(hsla(p.surface))
+        .children(frost)
+        .font_family(SETTINGS_FONT)
+        .text_size(px(14.0))
+        .line_height(px(20.0))
+        .text_color(hsla(p.foreground))
+}
+
+pub(crate) fn settings_layout(rail: AnyElement, content: impl IntoElement) -> gpui::Div {
+    v_flex()
+        .size_full()
+        // The top band moves the window (CDXC:Settings 2026-12-05 on `close`).
+        .child(
+            crate::app::render::window_drag_region::child_window_move_region(
+                div().id("settings-drag-band"),
+            )
+            .flex_shrink_0()
+            .w_full()
+            .h(px(HEADING_HEIGHT)),
+        )
+        .child(
+            h_flex()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .items_stretch()
+                // No right padding: the page's scroll area reaches the window's right
+                // edge so its scrollbar sits by it (CDXC:AppModal 2026-10-14 on
+                // `modal_edge_scrollbar`); the search row and the page column pad it back.
+                .pl(px(BODY_PADDING))
+                .pb(px(BODY_PADDING))
+                .child(rail)
+                .child(content),
+        )
 }
 
 impl ModalCornerClose for GpuiSettingsModalWindow {

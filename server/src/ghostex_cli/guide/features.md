@@ -6285,7 +6285,9 @@ version of the Projects features in Cursor and Claude Code.
   for coordinators. Run `ghostex coordinator setup show` to see the defaults.
 - Find **Control panel** beside **Boost** in a coordinator chat or after turning
   on **Coordinator** before the first message. In a narrow chat, look for the
-  crown or open **+N**. Write cases in priority order, such as “For design
+  crown or open **+N**. Inside, choose a group and then a page, such as
+  **Instructions** → **Playbook**. On a phone or in a narrow window, use
+  the page picker instead. Write cases in priority order, such as “For design
   work”, and choose an agent, model, effort and computer. The coordinator
   selects the first matching case for a new thread. An explicit pick for that
   thread takes priority. Keep an approved design with its original designer.

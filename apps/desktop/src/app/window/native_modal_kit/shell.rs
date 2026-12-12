@@ -534,6 +534,8 @@ const MODAL_CORNER_CLOSE_ICON: &str = "modals/kit/x.svg";
 /// The hover-only close button a native app modal's window frame draws in its top-right corner
 /// (window/modal_window_frame.rs).
 pub(crate) trait ModalCornerClose: Render {
+    /// Opt in per view, because a compact dialog and a full editor can share a modal kind.
+    const RESIZE_MIN: Option<(f32, f32)> = None;
     /// Closes the modal the way its Escape key does.
     fn close_from_corner(&mut self, window: &mut Window, cx: &mut Context<Self>);
 

@@ -351,7 +351,7 @@ impl GhostexGpuiApp {
                 )
             })
             .unwrap_or((1280.0, 800.0));
-        let (width, initial_height) = if kind.is_large_panel() {
+        let (width, initial_height) = if kind.is_large_panel() || V::RESIZE_MIN.is_some() {
             // Kept inside the page the way the desktop keeps it on screen.
             let fit = |value: f32, page: f32| {
                 let room = page - crate::app::window::MODAL_SCROLL_FIT_SCREEN_MARGIN * 2.0;
@@ -370,7 +370,9 @@ impl GhostexGpuiApp {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             focus: true,
             show: true,
-            is_resizable: false,
+            is_resizable: V::RESIZE_MIN.is_some(),
+            window_min_size: V::RESIZE_MIN
+                .map(|(w, h)| size(px(w.min(width)), px(h.min(initial_height)))),
             is_minimizable: false,
             titlebar: None,
             ..Default::default()

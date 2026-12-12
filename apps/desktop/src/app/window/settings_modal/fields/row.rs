@@ -449,6 +449,16 @@ pub(crate) fn setting_row<V: SettingsPage>(
     )
 }
 
+/// For a private editor with no global setting, reset action or command binding.
+pub(crate) fn editor_row(
+    p: &SettingsPalette,
+    id: impl Into<SharedString>,
+    spec: RowSpec,
+    control: AnyElement,
+) -> AnyElement {
+    setting_row_bound(p, id.into(), spec, None, control, None, None)
+}
+
 fn setting_row_bound(
     p: &SettingsPalette,
     id: SharedString,
