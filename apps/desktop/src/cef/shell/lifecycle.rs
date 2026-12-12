@@ -413,19 +413,6 @@ wrap_app! {
                     Some(&CefString::from("disk-cache-size")),
                     Some(&CefString::from("134217728")),
                 );
-                // Disable Chrome-only component updater, component extension background pages
-                // (WasmTtsEngine spawns a ~29 MB renderer at startup and downloads ~50 MB of
-                // WASM), and Chrome background services (WidevineCdm ~41 MB, OnDeviceHeadSuggest
-                // ~16 MB, crl-set ~19 MB, domain reliability, UMA uploads) that embedded Alloy
-                // views do not use. Normal web browsing, DevTools, OAuth, cookies, fetch,
-                // WebSockets and Service Workers are unaffected.
-                command_line.append_switch(Some(&CefString::from(
-                    "disable-component-extensions-with-background-pages",
-                )));
-                command_line.append_switch(Some(&CefString::from("disable-component-update")));
-                command_line.append_switch(Some(&CefString::from("disable-background-networking")));
-                command_line.append_switch(Some(&CefString::from("disable-domain-reliability")));
-                command_line.append_switch(Some(&CefString::from("metrics-recording-only")));
                 // Per-OS Chromium switches (e.g. Linux forcing Ozone onto
                 // X11 to match the app-wide X11 embedding constraint) stay
                 // behind the platform seam like every other OS-specific
@@ -448,17 +435,6 @@ wrap_app! {
                 Chromium draws a page's one-tap sign-in (the Federated Credential Management API, which sign-in pages such as Trello's use for Google One Tap) on a Chrome browser window. Every Ghostex page is an embedded (Alloy-style) view with no such window, so CEF 158 has nowhere to put the account chooser (GitHub issues 870 and 871). With the feature off on every OS a page is not offered the API at all and uses its ordinary sign-in button, whose window opens as a sign-in popup (sign_in_popup.rs). Keep it off until embedded pages can show that chooser.
                 */
                 append_chromium_feature(command_line, "disable-features", "FedCm");
-                append_chromium_feature(command_line, "disable-features", "WasmTtsEngine");
-                append_chromium_feature(
-                    command_line,
-                    "disable-features",
-                    "OmniboxOnDeviceHeadProviderNonIncognito",
-                );
-                append_chromium_feature(
-                    command_line,
-                    "disable-features",
-                    "OmniboxOnDeviceHeadProviderIncognito",
-                );
             }
         }
     }
